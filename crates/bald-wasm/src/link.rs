@@ -35,8 +35,13 @@ fn select_comdats(objects: &mut [Object], active: &[bool]) {
 fn definitions(
     objects: &[Object],
     active: &[bool],
-    allow_multiple: bool,
-) -> Result<HashMap<String, Ref>> {
+    opts: &Options,
+    warnings: &mut Vec<String>,
+) -> Result<(
+    HashMap<String, Ref>,
+    BTreeMap<String, crate::variants::Resolution>,
+)> {
+    let variants = crate::variants::analyze(objects, active, opts, warnings)?;
     let mut defs: HashMap<String, Ref> = HashMap::new();
     for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in o
@@ -45,16 +50,31 @@ fn definitions(
             .enumerate()
             .filter(|(_, s)| !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s))
         {
+            if s.kind == 0
+                && let Some(variant) = variants.get(&s.name)
+            {
+                if let Some(&(pi, ps)) = defs.get(&s.name) {
+                    ensure!(
+                        objects[pi].symbols[ps].kind == 0,
+                        "symbol kind mismatch for {}",
+                        s.name
+                    );
+                }
+                defs.insert(s.name.clone(), variant.selected);
+                continue;
+            }
             if let Some(&(pi, ps)) = defs.get(&s.name) {
                 let prev = &objects[pi].symbols[ps];
                 ensure!(prev.kind == s.kind, "symbol kind mismatch for {}", s.name);
-                ensure!(
-                    allow_multiple || prev.weak() || s.weak() || prev.common() || s.common(),
-                    "duplicate symbol {} in {} and {}",
-                    s.name,
-                    objects[pi].name,
-                    o.name
-                );
+                let duplicate = !prev.weak() && !s.weak() && !prev.common() && !s.common();
+                if duplicate && !opts.allow_multiple_definition {
+                    let message = format!(
+                        "duplicate symbol {} in {} and {}",
+                        s.name, objects[pi].name, o.name
+                    );
+                    ensure!(opts.no_inhibit_exec, "{message}");
+                    warnings.push(message);
+                }
                 let rank = |s: &Symbol| {
                     if s.weak() {
                         0
@@ -64,7 +84,9 @@ fn definitions(
                         2
                     }
                 };
-                if rank(s) > rank(prev) {
+                if rank(s) > rank(prev)
+                    || (duplicate && opts.no_inhibit_exec && !opts.allow_multiple_definition)
+                {
                     defs.insert(s.name.clone(), (oi, si));
                 }
             } else {
@@ -72,7 +94,7 @@ fn definitions(
             }
         }
     }
-    Ok(defs)
+    Ok((defs, variants))
 }
 
 pub(crate) fn resolve(objects: &[Object], defs: &HashMap<String, Ref>, r: Ref) -> Ref {
@@ -193,25 +215,34 @@ fn recover_signature_mismatches(
     // with a local function. Existing GC, tables, GOT, compression and relocation
     // handling then treat the stub like any other defined function.
     let signature_stubs: HashSet<_> = mismatched_declarations.iter().copied().collect();
-    for (oi, si) in mismatched_declarations {
-        let object = &mut objects[oi];
-        let symbol = &mut object.symbols[si];
-        let ty = object.imports[symbol.index as usize].ty;
-        symbol.index = (object.imports.len() + object.code.len()).try_into()?;
-        symbol.flags = (symbol.flags & !(0x10 | 0x20 | 3)) | 2 | 4;
-        symbol.name = format!("signature_mismatch:{}", symbol.name);
-        object.functions.push(ty);
-        object.code.push(Chunk {
-            bytes: TRAP_BODY,
-            start: 0,
-            align: 0,
-            retain: false,
-            relocs: vec![],
-            discarded: false,
-            tls: false,
-        });
+    for r in mismatched_declarations {
+        make_signature_stub(objects, r)?;
     }
     Ok(signature_stubs)
+}
+
+fn make_signature_stub(objects: &mut [Object<'_>], (oi, si): Ref) -> Result<()> {
+    let object = &mut objects[oi];
+    let symbol = &mut object.symbols[si];
+    let ty = if (symbol.index as usize) < object.imports.len() {
+        object.imports[symbol.index as usize].ty
+    } else {
+        object.functions[symbol.index as usize - object.imports.len()]
+    };
+    symbol.index = (object.imports.len() + object.code.len()).try_into()?;
+    symbol.flags = (symbol.flags & !(0x10 | 0x20 | 3)) | 2 | 4;
+    symbol.name = format!("signature_mismatch:{}", symbol.name);
+    object.functions.push(ty);
+    object.code.push(Chunk {
+        bytes: TRAP_BODY,
+        start: 0,
+        align: 0,
+        retain: false,
+        relocs: vec![],
+        discarded: false,
+        tls: false,
+    });
+    Ok(())
 }
 
 fn align(n: u64, power: u32) -> Result<u64> {
@@ -222,27 +253,57 @@ fn align(n: u64, power: u32) -> Result<u64> {
 }
 
 pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) -> Result<Vec<u8>> {
+    let storage = bald_input_storage::LinkStorage::new();
+    let context = bald_input_load::InputContext::new(
+        &storage,
+        bald_input_cache_state::CacheRecorder::disabled(),
+        opts.reproduce.is_some(),
+        opts.verbose,
+        None,
+    );
+    let result = link_impl(opts, diagnostics, &storage, &context);
+    if let Some(path) = &opts.reproduce {
+        let transaction = bald_output_io::OutputTransaction::default();
+        let mut argv: Vec<_> = opts.command_line.iter().map(String::as_str).collect();
+        // The replay output belongs to the extracted directory.
+        argv.extend(["-o", "reproduced.wasm"]);
+        bald_reproduce::write(
+            path,
+            &opts.output,
+            &opts.aux_files,
+            context.dependencies(),
+            &argv,
+            env!("CARGO_PKG_VERSION"),
+            &transaction,
+            |path, error| {
+                diagnostics.warn(format_args!("cannot reproduce {}: {error}", path.display()))
+            },
+        )?;
+        transaction.commit();
+    }
+    result
+}
+
+fn link_impl<'a>(
+    opts: &Options,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    storage: &'a bald_input_storage::LinkStorage,
+    context: &bald_input_load::InputContext<'a>,
+) -> Result<Vec<u8>> {
     let mut objects = Vec::new();
     let mut active = Vec::new();
     let mut lazy = Vec::new();
+    let mut extraction_rows = Vec::new();
     let mut lto = crate::lto::Lto::new();
     let mut libraries = Vec::<crate::dso::Library>::new();
     let mut library_paths = Vec::new();
     let mut shared_definitions = BTreeMap::new();
     let mut stubs = BTreeMap::<String, Vec<String>>::new();
-    let storage = bald_input_storage::LinkStorage::new();
-    let context = bald_input_load::InputContext::new(
-        &storage,
-        bald_input_cache_state::CacheRecorder::disabled(),
-        false,
-        false,
-        None,
-    );
     let environment = bald_env::workers();
     ensure!(!environment.invalid(), "invalid RAYON_NUM_THREADS");
     let mut archive_pool = None;
     for (input_index, (path, whole)) in opts.inputs.iter().enumerate() {
-        let bytes = bald_input_load::mmap_input(&context, path)?;
+        let bytes = bald_input_load::mmap_input(context, path)?;
         if bytes.starts_with(b"#STUB") {
             for line in std::str::from_utf8(bytes)?
                 .lines()
@@ -301,7 +362,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             }
             let archive_name = storage.retain(path.display().to_string());
             let members = archive_pool.as_ref().unwrap().install(|| {
-                bald_input_archive::parse_archive(&context, archive_name, bytes, thin)
+                bald_input_archive::parse_archive(context, archive_name, bytes, thin)
             })?;
             for member in members {
                 if member.name.ends_with(".rmeta)") || member.name.ends_with(".rmeta") {
@@ -309,7 +370,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                 }
                 if bald_llvm_lto::is_bitcode(member.data) {
                     if *whole {
-                        lto.add(member.data, opts)?;
+                        lto.add(member.name, member.data, opts)?;
                     } else {
                         let metadata = lto.metadata(member.data, opts)?;
                         lazy.push(crate::archive::Lazy {
@@ -320,7 +381,11 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                         });
                     }
                 } else if *whole {
-                    objects.push(Object::parse(member.name.to_owned(), member.data)?);
+                    objects.push(crate::reports::parse(
+                        opts,
+                        member.name.to_owned(),
+                        member.data,
+                    )?);
                     active.push(true);
                 } else {
                     lazy.push(crate::archive::Lazy::new(member.name, member.data)?);
@@ -340,9 +405,13 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                 lazy.push(crate::archive::Lazy::new(name, bytes)?);
             }
         } else if bald_llvm_lto::is_bitcode(bytes) {
-            lto.add(bytes, opts)?;
+            lto.add(&path.display().to_string(), bytes, opts)?;
         } else {
-            objects.push(Object::parse(path.display().to_string(), bytes)?);
+            objects.push(crate::reports::parse(
+                opts,
+                path.display().to_string(),
+                bytes,
+            )?);
             active.push(true);
         }
     }
@@ -350,9 +419,10 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     if let Some(entry) = &opts.entry {
         roots.push(entry.clone());
     }
-    let mut defs = loop {
+    let (mut defs, variants, duplicate_warnings) = loop {
         select_comdats(&mut objects, &active);
-        let defs = definitions(&objects, &active, opts.allow_multiple_definition)?;
+        let mut duplicate_warnings = Vec::new();
+        let (defs, variants) = definitions(&objects, &active, opts, &mut duplicate_warnings)?;
         let mut needed: HashSet<String> = roots.iter().chain(&opts.undefined).cloned().collect();
         for (_, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
             needed.extend(
@@ -363,6 +433,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             );
         }
         lto.extend_needed(&mut needed)?;
+        crate::wrap::needed(opts, &objects, &active, &lto, &mut needed);
         needed.retain(|n| !defs.contains_key(n) && !shared_definitions.contains_key(n));
         loop {
             let dependencies: Vec<_> = needed
@@ -389,28 +460,99 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             .position(|m| !m.selected && m.definitions.iter().any(|n| needed.contains(n)));
         if let Some(index) = selected {
             let member = &mut lazy[index];
+            if opts.why_extract.is_some() {
+                let symbol = member
+                    .definitions
+                    .iter()
+                    .find(|n| needed.contains(*n))
+                    .unwrap()
+                    .clone();
+                let reference = objects
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| active[*i])
+                    .find(|(_, o)| o.symbols.iter().any(|s| s.undefined() && s.name == symbol))
+                    .map(|(_, o)| o.name.clone())
+                    .unwrap_or_else(|| "<internal>".into());
+                extraction_rows.push((reference, member.name.to_owned(), symbol));
+            }
             member.selected = true;
             if bald_llvm_lto::is_bitcode(member.bytes) {
-                lto.add(member.bytes, opts)?;
+                lto.add(member.name, member.bytes, opts)?;
             } else {
-                objects.push(Object::parse(member.name.to_owned(), member.bytes)?);
+                objects.push(crate::reports::parse(
+                    opts,
+                    member.name.to_owned(),
+                    member.bytes,
+                )?);
                 active.push(true);
             }
         } else if lto.dirty {
             for index in lto.generated.drain(..) {
                 active[index] = false;
             }
-            for (index, bytes) in lto.compile(opts)?.into_iter().enumerate() {
+            let native = defs
+                .iter()
+                .filter(|(_, (oi, _))| active[*oi])
+                .map(|(name, &(oi, si))| (name.clone(), objects[oi].symbols[si].weak()))
+                .collect();
+            let skipped = lazy
+                .iter()
+                .filter(|m| !m.selected && bald_llvm_lto::is_bitcode(m.bytes))
+                .map(|m| m.name.to_owned())
+                .collect::<Vec<_>>();
+            let generated = lto.compile(opts, &native, &skipped, diagnostics)?;
+            if opts.lto_worker.index_only {
+                return Ok(Vec::new());
+            }
+            for (index, bytes) in generated.into_iter().enumerate() {
                 let bytes = storage.retain(bytes);
                 lto.generated.push(objects.len());
-                objects.push(Object::parse(format!("<LTO object {index}>"), bytes)?);
+                objects.push(crate::reports::parse(
+                    opts,
+                    format!("<LTO object {index}>"),
+                    bytes,
+                )?);
                 active.push(true);
             }
         } else {
-            break defs;
+            break (defs, variants, duplicate_warnings);
         }
     };
+    let mut effective_opts;
+    let opts = if opts.wrap.is_empty() {
+        opts
+    } else {
+        effective_opts = opts.clone();
+        effective_opts.wrap.retain(|name| {
+            objects
+                .iter()
+                .enumerate()
+                .any(|(i, o)| active[i] && o.symbols.iter().any(|s| !s.local() && s.name == *name))
+        });
+        &effective_opts
+    };
+    crate::reports::extracted(opts, &extraction_rows)?;
+    let mut definition_stubs = HashSet::new();
+    let mut suppressed_exports = HashSet::new();
+    for warning in duplicate_warnings {
+        diagnostics.warn(format_args!("{warning}"));
+    }
+    for (name, resolution) in variants {
+        if resolution.primary_loses {
+            suppressed_exports.insert(name.clone());
+        }
+        for refs in resolution.stubs {
+            diagnostics.warn(format_args!("function signature mismatch for {name}; calls through the incompatible variant will trap"));
+            for r in refs {
+                make_signature_stub(&mut objects, r)?;
+                definition_stubs.insert(r);
+            }
+        }
+    }
+    roots.retain(|name| !suppressed_exports.contains(name));
     let features = crate::features::collect(opts, &objects, &active)?;
+    crate::wrap::apply(opts, &mut objects, &mut active, &mut defs, storage)?;
     normalize_import_signatures(&mut objects, &active, &defs)?;
     if opts.relocatable {
         recover_signature_mismatches(&mut objects, &active, &defs, diagnostics)?;
@@ -518,7 +660,8 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         blob(&mut metadata, &symbols);
         let mut bytes = b"\0asm\x01\0\0\0".to_vec();
         section(&mut bytes, 0, &metadata);
-        objects.push(Object::parse(
+        objects.push(crate::reports::parse(
+            opts,
             "<linker-defined symbols>".into(),
             storage.retain(bytes),
         )?);
@@ -578,7 +721,9 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             }
         }
     }
-    let signature_stubs = recover_signature_mismatches(&mut objects, &active, &defs, diagnostics)?;
+    let mut signature_stubs =
+        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics)?;
+    signature_stubs.extend(definition_stubs);
     let runtime_names = ["__wasm_init_tls", "__tls_base", "__tls_size", "__tls_align"];
     let mut runtime_exports = BTreeSet::new();
     let mut exports: BTreeMap<String, Ref> = BTreeMap::new();
@@ -597,7 +742,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             continue;
         }
         exports.insert(
-            name.clone(),
+            crate::wrap::export_name(opts, &name),
             *defs
                 .get(&name)
                 .with_context(|| format!("exported symbol not defined: {name}"))?,
@@ -606,14 +751,18 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     if opts.shared_memory && opts.export_all {
         runtime_exports.extend(runtime_names.map(str::to_owned));
     }
-    for name in &opts.export_if_defined {
+    for name in opts
+        .export_if_defined
+        .iter()
+        .filter(|name| !suppressed_exports.contains(*name))
+    {
         if opts.shared_memory && runtime_names.contains(&name.as_str()) && !defs.contains_key(name)
         {
             runtime_exports.insert(name.clone());
             continue;
         }
         if let Some(&r) = defs.get(name) {
-            add_export(&mut exports, name.clone(), r)?;
+            add_export(&mut exports, crate::wrap::export_name(opts, name), r)?;
         }
     }
     let mut queue: Vec<Ref> = exports
@@ -651,7 +800,11 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                     || opts.export_all
                     || (opts.export_dynamic && s.flags & 4 == 0))
             {
-                add_export(&mut exports, s.name.clone(), r)?;
+                add_export(
+                    &mut exports,
+                    crate::wrap::output_name(opts, &s.name).into(),
+                    r,
+                )?;
                 queue.push(r);
             }
             if s.flags & 0x80 != 0 || (!opts.gc && s.kind == 5) {
@@ -665,7 +818,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                 .position(|s| s.kind == 0 && s.index == *index)
                 .context("export has no function symbol")?;
             let r = resolve(&objects, &defs, (i, si));
-            add_export(&mut exports, name.clone(), r)?;
+            add_export(&mut exports, crate::wrap::export_name(opts, name), r)?;
             queue.push(r);
         }
         for &(priority, si) in &o.constructors {
@@ -854,6 +1007,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     let mut imports = Vec::<(Import, u32)>::new();
     let mut import_ids = HashMap::new();
     let mut values = HashMap::<Ref, u64>::new();
+    crate::reports::garbage_collection(opts, &objects, &active, &live_code, &live_data);
     let mut symbols: Vec<_> = live_symbols.iter().copied().collect();
     symbols.sort_unstable();
     let mut synthetic_globals = Vec::new();
@@ -896,6 +1050,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             ));
         }
     };
+    let mut unresolved_errors = BTreeSet::new();
     for r in &symbols {
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
@@ -914,7 +1069,8 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             let compatible = match s.kind {
                 0 => {
                     export.kind == wasmparser::ExternalKind::Func
-                        && export.signature == function_type(&objects, *r)?
+                        && (!opts.check_shared_signatures
+                            || export.signature == function_type(&objects, *r)?)
                 }
                 1 => {
                     export.kind == wasmparser::ExternalKind::Global
@@ -1007,15 +1163,14 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             }
             (5, "__indirect_function_table") => {}
             (5, _) => {
-                ensure!(
-                    opts.allow_undefined
-                        || opts.import_dynamic
-                        || opts.allowed_undefined.contains(&s.name)
-                        || o.tables[s.index as usize].module != "env",
-                    "undefined symbol: {} (in {})",
-                    s.name,
-                    o.name
-                );
+                if !(opts.allow_undefined
+                    || opts.import_dynamic
+                    || opts.allowed_undefined.contains(&s.name)
+                    || o.tables[s.index as usize].module != "env")
+                {
+                    unresolved_errors
+                        .insert(format!("undefined symbol: {} (in {})", s.name, o.name));
+                }
             }
             (1, name) if linker_names.contains(name) => {}
             (1, _)
@@ -1131,9 +1286,18 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                 };
                 values.insert(*r, u64::from(index));
             }
-            _ => bail!("undefined symbol: {} (in {})", s.name, o.name),
+            _ => {
+                unresolved_errors.insert(format!("undefined symbol: {} (in {})", s.name, o.name));
+            }
         }
     }
+    ensure!(
+        unresolved_errors.is_empty(),
+        "{}",
+        diagnostics
+            .apply_error_limit(unresolved_errors.into_iter().collect())
+            .join("\n")
+    );
     if opts.pic() {
         for &(oi, ci) in &live_code {
             ensure!(
@@ -1185,7 +1349,11 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             let s = &objects[r.0].symbols[r.1];
             if !s.undefined() {
                 // Even --no-export-dynamic must expose definitions needed by GOT lookup.
-                add_export(&mut exports, s.name.clone(), r)?;
+                add_export(
+                    &mut exports,
+                    crate::wrap::output_name(opts, &s.name).into(),
+                    r,
+                )?;
             }
             let index = global_imports.len() as u32;
             global_imports.push(Import {
@@ -1223,11 +1391,13 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     data.sort_unstable_by_key(|&(oi, di)| {
         (
             !objects[oi].data[di].tls,
+            objects[oi].data_names[di].starts_with(".bss"),
             objects[oi].data_names[di].clone(),
             oi,
             di,
         )
     });
+    let mut strings = crate::strings::Strings::new(opts, &objects, &data)?;
     let mut data_addrs = HashMap::new();
     let data_start = opts.global_base.unwrap_or(if opts.stack_first {
         opts.stack_size
@@ -1252,6 +1422,16 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     let mut tls_end = tls_base;
     for &(i, di) in &data {
         let d = &objects[i].data[di];
+        if let Some(pool) = strings.pool((i, di)) {
+            if strings.pools[pool].base.is_none() {
+                strings.pools[pool].base = Some(memory_end);
+                memory_end = memory_end
+                    .checked_add(strings.pools[pool].bytes.len() as u64)
+                    .context("string pool overflow")?;
+            }
+            data_addrs.insert((i, di), strings.address((i, di), 0).unwrap());
+            continue;
+        }
         memory_end = align(memory_end, d.align)?;
         data_addrs.insert((i, di), memory_end);
         memory_end = memory_end
@@ -1374,6 +1554,11 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                     .iter()
                     .filter(|&&(oi, di)| objects[oi].data_names[di] == *section)
                     .map(|&(oi, di)| {
+                        if let Some(pool) = strings.pool((oi, di)) {
+                            let pool = &strings.pools[pool];
+                            let base = pool.base.unwrap();
+                            return (base, base + pool.bytes.len() as u64);
+                        }
                         (
                             data_addrs[&(oi, di)],
                             data_addrs[&(oi, di)] + objects[oi].data[di].bytes.len() as u64,
@@ -1421,9 +1606,13 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                     function_ids[&(r.0, s.index as usize - o.imports.len())],
                 )),
                 1 => Some(
-                    data_addrs[&(r.0, s.index as usize)]
-                        .checked_add(s.offset)
-                        .context("symbol address overflow")?,
+                    strings
+                        .address((r.0, s.index as usize), s.offset)
+                        .unwrap_or(
+                            data_addrs[&(r.0, s.index as usize)]
+                                .checked_add(s.offset)
+                                .context("symbol address overflow")?,
+                        ),
                 ),
                 _ => None,
             }
@@ -1605,14 +1794,25 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             wrappers.push((ty, body));
         }
     }
+    let initialize_imported_bss = opts.import_memory.is_some()
+        && !opts.emit_relocs
+        && features.contains_key("bulk-memory")
+        && (!commons.is_empty()
+            || data.iter().any(|&(oi, di)| {
+                let d = &objects[oi].data[di];
+                (d.tls || objects[oi].data_names[di].starts_with(".bss"))
+                    && d.bytes.iter().all(|&b| b == 0)
+            }));
+    let emit_memory_init = opts.shared_memory || initialize_imported_bss;
     let init_memory_id = ctors_id + u32::from(emit_ctors) + wrappers.len() as u32;
-    let data_relocs_id = init_memory_id + u32::from(opts.shared_memory);
+    let data_relocs_id = init_memory_id + u32::from(emit_memory_init);
     let global_relocs_id = data_relocs_id + 1;
     let emit_global_relocs = opts.pic() && local_got_count != 0;
     let function_count = u32::from(emit_global_relocs)
         + u32::from(opts.pic())
         + functions.len() as u32
-        + 2 * u32::from(opts.shared_memory)
+        + u32::from(opts.shared_memory)
+        + u32::from(emit_memory_init)
         + weak_functions.len() as u32
         + u32::from(emit_ctors)
         + wrappers.len() as u32;
@@ -1635,11 +1835,16 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             .checked_add(objects[oi].code[ci].bytes.len().try_into()?)
             .context("code section overflow")?;
     }
+    let custom_strings = crate::strings::Strings::custom(opts, &objects, &active)?;
     let mut custom_offsets = HashMap::new();
     let mut custom_sizes = BTreeMap::<String, u32>::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for custom in &object.custom {
             if !opts.keep_custom(&custom.name) {
+                continue;
+            }
+            if let Some(offset) = custom_strings.address((oi, custom.section), 0) {
+                custom_offsets.insert((oi, custom.section), u32::try_from(offset)?);
                 continue;
             }
             let size = custom_sizes.entry(custom.name.clone()).or_default();
@@ -1724,7 +1929,27 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                     symbol.kind == 1 && symbol.undefined()
                 })
             {
-                let n = i128::from(value) + i128::from(r.addend);
+                let merged = if r.kind == 9 {
+                    u64::try_from(r.addend).ok().and_then(|offset| {
+                        custom_strings
+                            .address((oi, objects[oi].symbols[r.index].index as usize), offset)
+                    })
+                } else {
+                    target.and_then(|target| {
+                        let symbol = &objects[target.0].symbols[target.1];
+                        if symbol.kind != 1
+                            || symbol.undefined()
+                            || symbol.common()
+                            || symbol.absolute()
+                        {
+                            return None;
+                        }
+                        let offset =
+                            u64::try_from(i128::from(symbol.offset) + i128::from(r.addend)).ok()?;
+                        strings.address((target.0, symbol.index as usize), offset)
+                    })
+                };
+                let n = merged.map_or(i128::from(value) + i128::from(r.addend), i128::from);
                 ensure!(
                     (0..=i128::from(address_limit)).contains(&n),
                     "memory relocation overflow"
@@ -1954,7 +2179,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     for (ty, _) in &wrappers {
         uint(&mut p, *ty);
     }
-    for _ in 0..(u32::from(opts.shared_memory) + u32::from(opts.pic())) {
+    for _ in 0..(u32::from(emit_memory_init) + u32::from(opts.pic())) {
         uint(&mut p, void_type);
     }
     if emit_global_relocs {
@@ -2130,7 +2355,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         uint(&mut p, i);
     }
     section(&mut output, 7, &p);
-    if opts.shared_memory {
+    if emit_memory_init {
         p.clear();
         uint(&mut p, init_memory_id);
         section(&mut output, 8, &p);
@@ -2184,33 +2409,62 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         };
         crate::shared::Address {
             global,
-            offset: value.wrapping_add(addend as u64) & address_limit,
+            offset: if symbol.kind == 1
+                && !symbol.undefined()
+                && !symbol.common()
+                && !symbol.absolute()
+            {
+                u64::try_from(i128::from(symbol.offset) + i128::from(addend))
+                    .ok()
+                    .and_then(|offset| strings.address((r.0, symbol.index as usize), offset))
+                    .unwrap_or_else(|| value.wrapping_add(addend as u64))
+                    & address_limit
+            } else {
+                value.wrapping_add(addend as u64) & address_limit
+            },
         }
     };
-    let mut output_segments = Vec::new();
+    let mut pending_segments = Vec::new();
     for &(oi, di) in &data {
+        if strings.pool((oi, di)).is_some() {
+            continue;
+        }
         let d = &objects[oi].data[di];
         let name =
             crate::segments::name(&objects[oi].data_names[di], d.tls, opts.merge_data_segments);
-        crate::segments::append(
-            &mut output_segments,
-            name,
+        pending_segments.push((
+            name.to_owned(),
             data_addrs[&(oi, di)],
             patch(oi, d, false, &code_offsets)?,
             d.tls,
             (name.starts_with(".bss") || d.tls)
-                && (opts.shared_memory || (!opts.pic() && opts.import_memory.is_none())),
-        )?;
+                && !opts.emit_relocs
+                && (emit_memory_init || (!opts.pic() && opts.import_memory.is_none())),
+        ));
     }
     for &(address, size) in commons.values() {
-        crate::segments::append(
-            &mut output_segments,
-            ".bss",
+        pending_segments.push((
+            ".bss".to_owned(),
             address,
             vec![0; usize::try_from(size)?],
             false,
-            opts.shared_memory || (!opts.pic() && opts.import_memory.is_none()),
-        )?;
+            !opts.emit_relocs
+                && (emit_memory_init || (!opts.pic() && opts.import_memory.is_none())),
+        ));
+    }
+    for pool in &strings.pools {
+        pending_segments.push((
+            pool.name.clone(),
+            pool.base.unwrap(),
+            pool.bytes.clone(),
+            false,
+            false,
+        ));
+    }
+    pending_segments.sort_by_key(|s| s.1);
+    let mut output_segments = Vec::new();
+    for (name, address, bytes, tls, omit) in pending_segments {
+        crate::segments::append(&mut output_segments, &name, address, bytes, tls, omit)?;
     }
     let mut data_count = 0;
     for segment in &mut output_segments {
@@ -2303,6 +2557,12 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             ),
         );
     }
+    if initialize_imported_bss && !opts.shared_memory {
+        blob(
+            &mut p,
+            &crate::runtime::init_bss(&segments, memory64, opts.pic().then_some(0)),
+        );
+    }
     if opts.pic() {
         let initializers: Vec<_> = got
             .iter()
@@ -2339,11 +2599,16 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     }
     section(&mut output, 10, &p);
     if opts.pic() && !opts.shared_memory && data_end != 0 {
-        let mut merged = vec![0; usize::try_from(data_end)?];
-        for &(oi, di) in &data {
-            let bytes = patch(oi, &objects[oi].data[di], false, &code_offsets)?;
-            let start = data_addrs[&(oi, di)] as usize;
-            merged[start..start + bytes.len()].copy_from_slice(&bytes);
+        let stored_end = output_segments
+            .iter()
+            .filter(|s| s.runtime.index.is_some())
+            .map(|s| s.runtime.address + s.bytes.len() as u64)
+            .max()
+            .unwrap_or(0);
+        let mut merged = vec![0; usize::try_from(stored_end)?];
+        for segment in output_segments.iter().filter(|s| s.runtime.index.is_some()) {
+            let start = segment.runtime.address as usize;
+            merged[start..start + segment.bytes.len()].copy_from_slice(&segment.bytes);
         }
         p.clear();
         uint(&mut p, 1);
@@ -2368,7 +2633,9 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     let mut custom_output = BTreeMap::<String, Vec<u8>>::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for custom in &object.custom {
-            if custom_offsets.contains_key(&(oi, custom.section)) {
+            if custom_offsets.contains_key(&(oi, custom.section))
+                && custom_strings.pool((oi, custom.section)).is_none()
+            {
                 custom_output
                     .entry(custom.name.clone())
                     .or_default()
@@ -2376,11 +2643,42 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             }
         }
     }
+    for pool in &custom_strings.pools {
+        custom_output.insert(pool.name.clone(), pool.bytes.clone());
+    }
     for (section_name, bytes) in custom_output {
         p.clear();
         name(&mut p, &section_name);
         p.extend(bytes);
         section(&mut output, 0, &p);
+    }
+    if opts.emit_relocs {
+        crate::emit::Final {
+            opts,
+            objects: &objects,
+            active: &active,
+            defs: &defs,
+            symbols: &symbols,
+            values: &values,
+            functions: &functions,
+            data: &data,
+            data_addrs: &data_addrs,
+            code_offsets: &code_offsets,
+            type_maps: &type_maps,
+            custom_offsets: &custom_offsets,
+            custom_strings: &custom_strings,
+            strings: &strings,
+            segments: &output_segments,
+            imported: [
+                imports.len(),
+                0,
+                global_imports.len(),
+                0,
+                tag_imports.len(),
+                tables.imports.len(),
+            ],
+        }
+        .append(&mut output)?;
     }
     if opts.keep_metadata("name") {
         let mut literal = BTreeSet::new();
@@ -2414,6 +2712,8 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         }
         if opts.shared_memory {
             names.insert(tls_id, "__wasm_init_tls".into());
+        }
+        if emit_memory_init {
             names.insert(init_memory_id, "__wasm_init_memory".into());
         }
         if opts.pic() {
@@ -2502,5 +2802,44 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         );
     }
     crate::metadata::append(&mut output, &objects, &active, features, opts);
+    if opts.print_map || opts.map.is_some() {
+        let rows = symbols
+            .iter()
+            .map(|&r| {
+                let s = &objects[r.0].symbols[r.1];
+                let value = values[&r];
+                let location = if s.kind == 0 {
+                    crate::reports::Location::Function(value as u32)
+                } else if s.kind == 1 {
+                    let segment = output_segments.iter().find(|o| {
+                        value >= o.runtime.address
+                            && value < o.runtime.address + u64::from(o.runtime.size)
+                    });
+                    let (index, offset) = if opts.pic() && !opts.shared_memory {
+                        ((data_end != 0).then_some(0), value)
+                    } else {
+                        (
+                            segment.and_then(|o| o.runtime.index),
+                            segment.map_or(0, |o| value - o.runtime.address),
+                        )
+                    };
+                    crate::reports::Location::Data {
+                        segment: index,
+                        offset,
+                        address: value,
+                    }
+                } else {
+                    crate::reports::Location::Index(value)
+                };
+                crate::reports::MapSymbol {
+                    location,
+                    size: s.size,
+                    name: s.name.clone(),
+                    source: objects[r.0].name.clone(),
+                }
+            })
+            .collect();
+        crate::reports::map(opts, &output, imports.len() as u32, rows)?;
+    }
     Ok(output)
 }

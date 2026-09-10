@@ -71,7 +71,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('IMPORTS', imports).replace(
             out = self.link(objects, *flags, linker=linker)
             self.assertEqual(self.execute(out, expression, imports), expected, linker)
 
-    def shared_execute(self, path, expression, overrides='{}', memory64=False):
+    def shared_execute(self, path, expression, overrides='{}', memory64=False, initial_fill=0):
         saved = self.dir/'side-module.wasm'
         saved.write_bytes(path.read_bytes()); path=saved
         helper = self.obj('host_callback', 'int callback(int x) { return x*2; }')
@@ -81,6 +81,7 @@ const host = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(pro
 const module = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
 const wide=MEMORY64, ptr=n=>wide?BigInt(n):n, type=wide?'i64':'i32';
 const memory = new WebAssembly.Memory({initial:4,...(wide?{address:'i64'}:{})});
+new Uint8Array(memory.buffer).fill(INITIAL_FILL);
 const table = new WebAssembly.Table({initial:128, element:'anyfunc'});
 table.set(1,host.callback);
 new DataView(memory.buffer).setInt32(1024,10,true);
@@ -102,11 +103,11 @@ function load(base,tableBase) {
   else if(!e[name]) g.value=ptr(0);
   else { table.set(next,e[name]); g.value=ptr(next++); }
  }
- e.__wasm_apply_data_relocs(); e.__wasm_call_ctors();
+ e.__wasm_apply_data_relocs?.(); e.__wasm_call_ctors?.();
  return e;
 }
 const a=load(4096,16),b=load(8192,32);
-console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).replace('OVERRIDES',overrides).replace('MEMORY64',str(memory64).lower())
+console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).replace('OVERRIDES',overrides).replace('MEMORY64',str(memory64).lower()).replace('INITIAL_FILL',str(initial_fill))
         return json.loads(run(NODE, *(MEMORY64_NODE_FLAGS if memory64 else []), '-e', js, path, host).stdout)
 
     def test_pie_entry_and_local_binding(self):
@@ -399,6 +400,13 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         out=self.link([source,provider,fallback],'--shared','--export=result')
         self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[99,99])
 
+    def test_shared_signature_check_override(self):
+        provider=self.make_dso('int callback(int x){return x;}')
+        obj=self.obj('sigcheck','extern int callback(void); int result(void){return callback();}','-fPIC')
+        for linker in [BINARY]+([LLD] if 'LLD 18.' not in run(LLD,'--version').stdout else []):
+            out=self.link([obj,provider],'--shared','--export=result','--no-shlib-sigcheck',linker=linker)
+            self.assertEqual(self.execute(out,'e.result()', '{env:{callback:()=>42,memory:new WebAssembly.Memory({initial:4}),__memory_base:0,__table_base:0,__stack_pointer:new WebAssembly.Global({value:"i32",mutable:true},200000),__indirect_function_table:new WebAssembly.Table({initial:16,element:"anyfunc"})}}'),42)
+
     def test_shared_interface_mismatches_preserve_output(self):
         provider=self.make_dso('int callback(int x){return x;} int data=42;')
         out=self.dir/'kept.wasm';out.write_bytes(b'previous')
@@ -467,6 +475,45 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
                     e.__tls_size.value > 0, e.address() % 64, other.address() % 64];
             })()''', [42, 42, 42, 30, 20, 42, 196608, 131072, 64, True, 0, 0],
             '{env: {memory: globalThis.memory = new WebAssembly.Memory({initial:4, maximum:8, shared:true})}}')
+
+    def test_element_segment_object_forms(self):
+        obj=self.obj('element_forms','int twice(int x){return x*2;} int (*pointer)(int)=twice; int result(void){return pointer(21);}', '-mreference-types')
+        original=obj.read_bytes()
+        def leb(n):
+            b=[]
+            while n>=128:b.append((n&127)|128);n>>=7
+            return bytes(b+[n])
+        def read(b,p):
+            n=shift=0
+            while True:
+                v=b[p];p+=1;n|=(v&127)<<shift
+                if v<128:return n,p
+                shift+=7
+        p=8
+        while p<len(original):
+            start=p;kind=original[p];p+=1;size,p=read(original,p);end=p+size
+            if kind==9:break
+            p=end
+        else:raise AssertionError('missing element section')
+        count,q=read(original,p);self.assertEqual(count,1)
+        mode,q=read(original,q);self.assertEqual(mode,0)
+        self.assertEqual(original[q],0x41);q+=1
+        offset,q=read(original,q);self.assertEqual(original[q],0x0b);q+=1
+        count,q=read(original,q);functions=[]
+        for _ in range(count):
+            index,q=read(original,q);functions.append(index)
+        for flags in range(8):
+            body=leb(1)+leb(flags)
+            if flags in [2,6]:body+=leb(0)
+            if flags&1==0:body+=b'\x41'+leb(offset)+b'\x0b'
+            if flags&3:body+=bytes([0x70 if flags&4 else 0])
+            body+=leb(len(functions))
+            for index in functions:body+=(b'\xd2'+leb(index)+b'\x0b') if flags&4 else leb(index)
+            altered=self.dir/('elements'+str(flags)+'.o')
+            altered.write_bytes(original[:start]+b'\x09'+leb(len(body))+body+original[end:])
+            for inputs in [[altered],[self.partial([altered])]]:
+                linkers=[BINARY] if flags>=3 and inputs==[altered] and 'LLD 18.' in run(LLD,'--version').stdout else [BINARY,LLD]
+                self.compare(inputs,['--export=result'],'e.result()',42,linkers=linkers)
 
     def test_multiple_tables_and_partial_indices(self):
         source=self.dir/'tables.s'
@@ -846,6 +893,19 @@ helper:
             out = self.link(inputs, '--gc-sections', '--global-base=1024')
             self.assertEqual(self.execute(out, 'new DataView(e.memory.buffer).getUint32(1024,true)'), 0x12345678)
 
+    def test_imported_memory_bss_fill(self):
+        for wide in [False,True]:
+            self.node_flags=MEMORY64_NODE_FLAGS if wide else []
+            for bulk in [False,True]:
+                obj=self.obj('imported_bss','int zeros[16384]; int data=42; int result(void){return data+zeros[0]+zeros[16383];}',
+                    *(['--target=wasm64'] if wide else []),*(['-mbulk-memory'] if bulk else []))
+                for linker in [BINARY,LLD]:
+                    out=self.link([obj],'--export=result','--import-memory',*(['-mwasm64'] if wide else []),linker=linker)
+                    imports='(()=>{const memory=new WebAssembly.Memory({initial:4'+(",address:'i64'" if wide else '')+'});new Uint8Array(memory.buffer).fill(0x55);return {env:{memory}}})()'
+                    self.assertEqual(self.execute(out,'e.result()',imports),42)
+                    if bulk:self.assertLess(out.stat().st_size,2000)
+                    else:self.assertGreater(out.stat().st_size,65536)
+
     def test_cross_object_calls_data_and_bss(self):
         a = self.obj('a', 'extern int value; extern int twice(int); int zero; int result(void) { zero = twice(value); return zero; }')
         b = self.obj('b', 'int value = 21; int twice(int x) { return x * 2; }')
@@ -860,6 +920,50 @@ helper:
         a = self.obj('a', 'extern int sum(int*); int result(void) { int x[3] = {10,20,12}; return sum(x); }')
         b = self.obj('b', 'int sum(int *x) { return x[0]+x[1]+x[2]; }')
         self.compare([a, b], ['--export=result'], 'e.result()', 42)
+
+    def test_link_map_offsets_and_partial_output(self):
+        obj=self.obj('map_input','int storage=42; int result(void){return storage;} int dead(void){return 99;}', '-g')
+        for linker in [BINARY,LLD]:
+            for partial in [False,True]:
+                for compressed in ([False] if partial else [False,True]):
+                    out=self.dir/'map_output.wasm';path=self.dir/'link.map'
+                    flags=['-r'] if partial else ['--no-entry','--export=result']
+                    if compressed:flags+=['--strip-all','--compress-relocations']
+                    run(linker,*flags,'--Map='+str(path),obj,'-o',out)
+                    text=path.read_text()
+                    result=run(linker,*flags,'--print-map',obj,'-o',out)
+                    self.assertEqual(result.stdout,text)
+                    self.assertIn('CODE',text)
+                    self.assertIn('map_input',text)
+                    line=next(line for line in text.splitlines() if line.rstrip().endswith((' storage','(storage)')))
+                    address,offset,size=[int(v,16) for v in line.split()[:3]]
+                    self.assertEqual(size,4)
+                    if linker==BINARY:
+                        self.assertEqual(out.read_bytes()[offset:offset+size],bytes([42,0,0,0]))
+                    if not partial:
+                        self.assertGreaterEqual(address,1024)
+                        self.assertEqual(self.execute(out,'e.result()'),42)
+
+    def test_trace_extraction_and_gc_reports(self):
+        entry=self.obj('report_entry','extern int middle(void); int result(void){return middle();} int dead(void){return 99;} int dead_data=1;')
+        middle=self.obj('report_middle','extern int last(void); int middle(void){return last();}')
+        last=self.obj('report_last','int last(void){return 42;}')
+        unused=self.obj('report_unused','int unused(void){return 4;}')
+        archive=self.dir/'reports.a';run(AR,'rcs',archive,middle,last,unused)
+        for linker in [BINARY,LLD]:
+            why=self.dir/'why.tsv';out=self.dir/'reports.wasm'
+            result=run(linker,'--no-entry','--export=result','--trace','--trace-symbol=middle',
+                '--print-gc-sections','--why-extract='+str(why),entry,archive,'-o',out)
+            report=result.stdout+result.stderr
+            self.assertIn(str(entry),report)
+            self.assertIn('definition of middle',report)
+            self.assertIn('reference to middle',report)
+            self.assertIn('removing unused section',report)
+            self.assertIn('dead',report)
+            rows=[line.split('\t') for line in why.read_text().splitlines()]
+            self.assertEqual(rows[0],['reference','extracted','symbol'])
+            self.assertEqual([row[2] for row in rows[1:]],['middle','last'])
+            self.assertEqual(self.execute(out,'e.result()'),42)
 
     def test_start_lib_lazy_native_and_bitcode(self):
         for mode in [None,'full','thin']:
@@ -1084,6 +1188,24 @@ helper:
                     self.assertEqual(self.execute(out,
                         'WebAssembly.Module.customSections(m,'+json.dumps(section)+').length'),1)
 
+    def test_mergeable_strings_and_suffixes(self):
+        for wide in [False,True]:
+            self.node_flags=MEMORY64_NODE_FLAGS if wide else []
+            compiler=['--target=wasm64'] if wide else []
+            a=self.obj('string_a','const char *a(void){return "prefixsuffix";}',*compiler)
+            b=self.obj('string_b','const char *b(void){return "prefixsuffix";}',*compiler)
+            c=self.obj('string_c','const char *c(void){return "suffix";}',*compiler)
+            d=self.obj('string_d','const char *d(void){return "prefixsuffix"+6;}',*compiler)
+            for partial in [False,True]:
+                inputs=[self.partial([a,b,c,d],'-O0')] if partial else [a,b,c,d]
+                for level in [0,1,2]:
+                    flags=['--export='+n for n in ['a','b','c','d']]+['-O'+str(level)]+(['-mwasm64'] if wide else [])
+                    self.compare(inputs,flags,'[e.a()==e.b(),e.c()==e.a()+6'+('n' if wide else '')+',e.d()==e.a()+6'+('n' if wide else '')+']',
+                        [level>0,level>0,level>0])
+            combined=self.partial([a,b,c,d],'-O1',*(['-mwasm64'] if wide else []),linker=LLD)
+            self.compare([combined],['--export='+n for n in ['a','b','c','d']]+(['-mwasm64'] if wide else []),
+                '[e.a()==e.b(),e.c()==e.d()]',[True,True])
+
     def test_data_merging_and_zero_fill(self):
         obj = self.obj('segments', 'int a=20,b=22; int zeros[16384]; int result(void){return a+b+zeros[0]+zeros[16383];}')
         for linker in [BINARY,LLD]:
@@ -1096,6 +1218,19 @@ helper:
             self.assertLess(sizes[1],sizes[0])
             self.assertLess(max(sizes),2000)
 
+    def test_undefined_error_limit_and_warning_color(self):
+        obj=self.obj('missing_many','extern int missing_a(void), missing_b(void), missing_c(void); int result(void){return missing_a()+missing_b()+missing_c();}')
+        for linker in [BINARY,LLD]:
+            for limit,expected in [(1,1),(2,2),(0,3)]:
+                out=self.dir/'missing.wasm';out.write_bytes(b'previous')
+                result=run(linker,'--no-entry','--export=result','--error-limit='+str(limit),obj,'-o',out,ok=False)
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(result.stderr.count('undefined symbol:'),expected)
+                self.assertEqual(out.read_bytes(),b'previous')
+            for mode,color in [('always',True),('never',False)]:
+                result=run(linker,'--no-entry','--export=result','--warn-unresolved-symbols','--color-diagnostics='+mode,obj,'-o',self.dir/'warnings.wasm')
+                self.assertEqual('\x1b[' in result.stderr,color)
+
     def test_duplicate_and_signature_errors_preserve_output(self):
         a = self.obj('a', 'int value(void) { return 42; }')
         b = self.obj('b', 'int value(void) { return 1; }')
@@ -1107,6 +1242,85 @@ helper:
             self.assertNotEqual(p.returncode, 0, f"expected {expected}: {p.stderr}")
             self.assertIn(expected, p.stderr)
             self.assertEqual(out.read_bytes(), b'keep me')
+
+    def test_wrap_native_lto_archives_and_partial(self):
+        for mode in [None,'full','thin']:
+            flags=['-flto='+mode] if mode else []
+            original=self.obj('wrap_original','int value(int x){return x+1;}',*flags)
+            caller=self.obj('wrap_caller','extern int value(int); int (*pointer)(int)=value; int result(void){return value(20);} int indirect(void){return pointer(20);}',*flags)
+            wrapper=self.obj('wrap_wrapper','extern int __real_value(int); int __wrap_value(int x){return __real_value(x)*2;}',*flags)
+            late=self.obj('wrap_later','extern int value(int); int later(void){return value(1);}')
+            archive=self.dir/'wrap.a';run(AR,'rcs',archive,original,wrapper)
+            for linker in [BINARY,LLD]:
+                for inputs in [[original,caller,wrapper],[caller,archive]]:
+                    out=self.link(inputs,'--wrap=value','--export=result','--export=indirect',linker=linker)
+                    self.assertEqual(self.execute(out,'[e.result(),e.indirect()]'),[42,42],(mode,linker))
+                    partial=self.partial(inputs,'--wrap=value',linker=linker)
+                    self.compare([partial,late],['--export=result','--export=indirect','--export=later'],
+                        '[e.result(),e.indirect(),e.later()]',[42,42,2])
+
+    def test_wrap_exports_and_missing_wrapper(self):
+        original=self.obj('wrap_original','int value(int x){return x+1;}')
+        wrapper=self.obj('wrap_wrapper','extern int __real_value(int); int __wrap_value(int x){return __real_value(x)*2;}')
+        for linker in [BINARY,LLD]:
+            for requested,export,expected in [('value','__wrap_value',42),('__real_value','value',21),('__wrap_value','__wrap_value',42)]:
+                out=self.link([original,wrapper],'--wrap=value','--export='+requested,linker=linker)
+                self.assertEqual(self.execute(out,'e['+json.dumps(export)+'](20)'),expected)
+            failed=run(linker,'--no-entry','--wrap=value','--export=value',original,'-o',self.dir/'missing.wasm',ok=False)
+            self.assertNotEqual(failed.returncode,0)
+            self.assertIn('value',failed.stderr)
+            out=self.link([original],'--wrap=absent','--export=value',linker=linker)
+            self.assertEqual(self.execute(out,'e.value(41)'),42)
+
+    def test_competing_signature_definitions(self):
+        for weak in [False,True]:
+            a=self.obj('variant_a',('__attribute__((weak)) ' if weak else '')+'int value(int x){return x+1;} int good(void){return value(41);}', '-O0')
+            b=self.obj('variant_b','int value(void){return 9;} int bad(void){return value();}', '-O0')
+            decl=self.obj('variant_decl','extern int value(void); int caller(void){return value();}', '-O0')
+            for objects in [[a,b],[b,a],[decl,a,b],[decl,b,a]]:
+                probe=run(LLD,'--no-entry','--export=good','--export=bad',*objects,'-o',self.dir/'probe.wasm',ok=False)
+                if probe.returncode:
+                    failed=run(BINARY,'--no-entry','--export=good','--export=bad',*objects,'-o',self.dir/'probe.wasm',ok=False)
+                    self.assertNotEqual(failed.returncode,0)
+                    self.assertIn('duplicate symbol',failed.stderr)
+                    continue
+                for partial in [False,True]:
+                    results=[]
+                    # LLD 18 can emit invalid function relocations when partially
+                    # linking competing definitions; verify bald's object with both consumers.
+                    inputs=[self.partial(objects)] if partial else objects
+                    for linker in [BINARY,LLD]:
+                        flags=['--export=good','--export=bad']+(['--export=caller'] if decl in objects else [])
+                        if not partial: flags+=['--export=value']
+                        out=self.link(inputs,*flags,linker=linker)
+                        results.append(self.execute(out,
+                            '[... ["good","bad","caller"].filter(n=>e[n]).map(n=>{try{return e[n]()}catch(x){return x instanceof WebAssembly.RuntimeError?"trap":"other"}}),typeof e.value]'))
+                    self.assertEqual(results[0],results[1],(weak,objects,partial,results))
+
+    def test_competing_signature_pointers_and_three_variants(self):
+        import itertools
+        for bindings in [(False,False,False),(True,False,True),(True,True,True)]:
+            specs=[('a','int value(int x){return x+1;}','int','int','41'),
+                   ('b','int value(void){return 9;}','int','void',''),
+                   ('c','double value(double x){return x+0.5;}','double','double','1.0')]
+            objs=[]
+            for weak,(label,definition,result,params,arg) in zip(bindings,specs):
+                code=('__attribute__((weak)) ' if weak else '')+definition
+                code+=f'{result} {label}(void){{return value({arg});}} {result} (*{label}_ptr)({params})=value; int {label}_address(void){{return {label}_ptr!=0;}}'
+                objs.append(self.obj(label,code,'-O0'))
+            for inputs in itertools.permutations(objs):
+                for flags in [[],['--strip-all','--compress-relocations']]:
+                    results=[]
+                    for linker in [BINARY,LLD]:
+                        out=self.dir/'variants.wasm'
+                        linked=run(linker,'--no-entry','--export-all',*flags,*inputs,'-o',out,ok=False)
+                        if linked.returncode:
+                            self.assertIn('duplicate symbol',linked.stderr)
+                            results.append('duplicate')
+                        else:
+                            results.append(self.execute(out,
+                                '[... ["a","b","c"].map(n=>{try{return e[n]()}catch(x){return "trap"}}),e.a_address(),e.b_address(),e.c_address()]'))
+                    self.assertEqual(results[0],results[1],(bindings,inputs,flags,results))
 
     def test_signature_mismatch_stubs_keep_valid_callers(self):
         definition=self.obj('signature_def','int value(int x){return x+1;}')
@@ -1429,6 +1643,243 @@ counter:
                 out = self.link([a,archive], *flags)
                 self.assertEqual(self.execute(out, 'e.result()'), 42)
                 self.assertTrue(any((self.dir/'cache').iterdir()))
+
+    def test_lto_duplicate_resolution_controls(self):
+        if not Path(BINARY).with_name('bald-lto-worker').is_file():self.skipTest('requires LLVM resolution worker')
+        for mode in ['full','thin']:
+            a=self.obj('lto_duplicate_a','int result(void){return 21;}','-flto='+mode)
+            b=self.obj('lto_duplicate_b','int result(void){return 42;}','-flto='+mode)
+            for flag,expected in [('--allow-multiple-definition',21),('--noinhibit-exec',42)]:
+                out=self.link([a,b],'--export=result',flag)
+                self.assertEqual(self.execute(out,'e.result()'),expected)
+            out=self.dir/'protected.wasm';out.write_bytes(b'previous')
+            p=run(BINARY,'--no-entry','--export=result','--noinhibit-exec','--fatal-warnings',a,b,'-o',out,ok=False)
+            self.assertNotEqual(p.returncode,0)
+            self.assertEqual(out.read_bytes(),b'previous')
+
+    def test_passive_and_explicit_memory_data_objects(self):
+        def read(b,p):
+            v=0;shift=0
+            while True:
+                x=b[p];p+=1;v|=(x&127)<<shift
+                if x<128:return v,p
+                shift+=7
+        def leb(n):
+            b=bytearray()
+            while n>127:b.append((n&127)|128);n>>=7
+            b.append(n);return b
+        for wide in [False,True]:
+            obj=self.obj('data_forms','int data=42; int result(void){return data;}',*(['--target=wasm64'] if wide else []))
+            original=obj.read_bytes()
+            for flag in [1,2]:
+                rewritten=bytearray(original[:8]);p=8
+                while p<len(original):
+                    kind=original[p];size,start=read(original,p+1);end=start+size
+                    payload=original[start:end]
+                    if kind==11:
+                        count,q=read(payload,0);self.assertEqual(count,1)
+                        old,q=read(payload,q);self.assertEqual(old,0)
+                        begin=q;q+=1;_,q=read(payload,q);self.assertEqual(payload[q],11);q+=1
+                        payload=leb(1)+leb(flag)+(leb(0)+payload[begin:q] if flag==2 else b'')+payload[q:]
+                    rewritten+=bytes([kind])+leb(len(payload))+payload;p=end
+                changed=self.dir/('data-form-'+str(flag)+'.o');changed.write_bytes(rewritten)
+                flags=['--export=result',*(['-mwasm64'] if wide else [])]
+                self.node_flags=MEMORY64_NODE_FLAGS if wide else []
+                for linker in [BINARY,LLD]:
+                    self.assertEqual(self.execute(self.link([changed],*flags,linker=linker),'e.result()'),42)
+                    partial=self.partial([changed],*(['-mwasm64'] if wide else []),linker=linker)
+                    for consumer in [BINARY,LLD]:
+                        self.assertEqual(self.execute(self.link([partial],*flags,linker=consumer),'e.result()'),42)
+
+    def test_reproduction_archive_and_response_quoting(self):
+        import tarfile
+        obj=self.obj('input with spaces','int result(void){return 42;}')
+        for quoting in ['posix','windows']:
+            archive=self.dir/(quoting+'.tar')
+            out=self.dir/(quoting+'.wasm')
+            response=self.dir/(quoting+'.rsp')
+            response.write_text('--no-entry --export=result "'+str(obj)+'" -o "'+str(out)+'"')
+            run(BINARY,'--rsp-quoting='+quoting,'--reproduce',archive,'@'+str(response))
+            self.assertEqual(self.execute(out,'e.result()'),42)
+            extracted=self.dir/(quoting+'-extracted')
+            with tarfile.open(archive) as tar:
+                tar.extractall(extracted,filter='data')
+            root=extracted/quoting
+            obj.rename(obj.with_suffix('.saved'))
+            try:
+                command=[BINARY,*shlex.split(os.environ.get('BALD_WASM_ARGS','')),'--rsp-quoting='+quoting,'@response.txt']
+                result=subprocess.run(command,cwd=root,capture_output=True,text=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(self.execute(root/'reproduced.wasm','e.result()'),42)
+            finally:obj.with_suffix('.saved').rename(obj)
+        missing=self.obj('missing','extern int absent(void); int result(void){return absent();}')
+        archive=self.dir/'failure.tar'
+        failed=run(BINARY,'--no-entry','--export=result','--reproduce='+str(archive),missing,'-o',out,ok=False)
+        self.assertNotEqual(failed.returncode,0)
+        self.assertTrue(archive.is_file())
+
+    def test_pic_bss_without_stored_zeros(self):
+        for wide in [False,True]:
+            sizes=[]
+            for bulk in [False,True]:
+                obj=self.obj('pic_zeros','int zero[4096]; int data=21; int result(void){return data*2+zero[7];}',
+                    '-fPIC',*(['-mbulk-memory'] if bulk else []),*(['--target=wasm64'] if wide else []))
+                for linker in [BINARY,LLD]:
+                    out=self.link([obj],'--shared','--export-all',*(['-mwasm64'] if wide else []),linker=linker)
+                    size=out.stat().st_size
+                    self.assertEqual(self.shared_execute(out,'a.result()',memory64=wide,initial_fill=85),42)
+                    if linker == BINARY:sizes.append(size)
+            self.assertLess(sizes[1]+12000,sizes[0])
+
+    def test_distributed_thinlto_path_mapping_and_lazy_inputs(self):
+        worker=Path(BINARY).with_name('bald-lto-worker')
+        if not worker.is_file():self.skipTest('requires LLVM resolution worker')
+        a=self.obj('index_main','int result(void){return 42;}','-flto=thin')
+        unused=self.obj('index_unused','int unused(void){return 9;}','-flto=thin')
+        for linker in [BINARY,LLD]:
+            if linker != BINARY and 'LLD 18.' in run(linker,'--version').stdout:continue
+            destination=self.dir/(Path(linker).name+'.indexes')
+            destination.mkdir()
+            native=self.dir/'native'
+            listing=self.dir/(Path(linker).name+'.listed')
+            run(linker,'--no-entry','--export=result','--thinlto-index-only='+str(listing),
+                '--thinlto-emit-imports-files','--thinlto-object-suffix-replace=.o;.native',
+                '--thinlto-prefix-replace='+str(self.dir)+';'+str(destination)+';'+str(native),
+                a,'--start-lib',unused,'--end-lib','-o',self.dir/'unused.wasm')
+            for obj in [a,unused]:
+                path=destination/(obj.stem+'.native.thinlto.bc')
+                run('llvm-bcanalyzer',path)
+                self.assertTrue(path.with_name(obj.stem+'.native.imports').exists())
+            self.assertEqual(listing.read_text().splitlines(),[str(native/(a.stem+'.native'))])
+
+    def test_resolution_lto_controls(self):
+        worker = Path(BINARY).with_name('bald-lto-worker')
+        if not worker.is_file():
+            self.skipTest('build scripts/build-lto-worker.py to test LLVM resolution controls')
+        for mode in ['full','thin']:
+            a=self.obj('worker_a','extern int twice(int); int result(int x){return twice(x)+2;}', '-flto='+mode)
+            b=self.obj('worker_b','int twice(int x){return x*2;}', '-flto='+mode)
+            for linker in [BINARY,LLD]:
+                for cgo in [0,3]:
+                    native=self.dir/(Path(linker).name+mode+str(cgo)+'.native')
+                    dump_objects=linker==BINARY or 'LLD 18.' not in run(linker,'--version').stdout
+                    out=self.link([a,b],'--export=result','--lto-O2','--lto-CGO'+str(cgo),
+                        '--lto-partitions=2','--thinlto-jobs=2','--save-temps',
+                        *(['--lto-obj-path='+str(native)] if dump_objects else []),linker=linker)
+                    self.assertEqual(self.execute(out,'e.result(20)'),42)
+                    saved=list(self.dir.glob('*.bc'))
+                    self.assertTrue(saved)
+                    for bitcode in saved:
+                        if bitcode.stat().st_size:
+                            run('llvm-bcanalyzer',bitcode)
+                    if dump_objects:
+                        objects=sorted(self.dir.glob(native.name+'*'))
+                        self.assertGreaterEqual(len(objects),2)
+                        out=self.link(objects,'--export=result',linker=linker)
+                        self.assertEqual(self.execute(out,'e.result(20)'),42)
+
+    def test_distributed_thinlto_and_cache_policy(self):
+        worker=Path(BINARY).with_name('bald-lto-worker')
+        if not worker.is_file():
+            self.skipTest('build scripts/build-lto-worker.py to test distributed ThinLTO')
+        a=self.obj('distributed_a','extern int twice(int); int result(int x){return twice(x)+2;}','-flto=thin')
+        b=self.obj('distributed_b','int twice(int x){return x*2;}','-flto=thin')
+        for linker in [BINARY,LLD]:
+            if linker != BINARY and 'LLD 18.' in run(linker,'--version').stdout:
+                continue
+            cache=self.dir/(Path(linker).name+'.cache')
+            for _ in range(2):
+                out=self.link([a,b],'--export=result','--thinlto-emit-index-files','--thinlto-emit-imports-files',
+                    '--thinlto-cache-dir='+str(cache),'--thinlto-cache-policy=prune_interval=0s:cache_size_files=1',linker=linker)
+                self.assertEqual(self.execute(out,'e.result(20)'),42)
+                self.assertLessEqual(len(list(cache.glob('llvmcache-*'))),1)
+                for obj in [a,b]:
+                    run('llvm-bcanalyzer',str(obj)+'.thinlto.bc')
+                    self.assertTrue(Path(str(obj)+'.imports').exists())
+            listing=self.dir/(Path(linker).name+'.objects')
+            protected=self.dir/'no-final-output.wasm'
+            protected.write_bytes(b'preserve')
+            run(linker,'--no-entry','--export=result','--thinlto-index-only='+str(listing),
+                '--thinlto-emit-imports-files',a,b,'-o',protected)
+            self.assertEqual(protected.read_bytes(),b'preserve')
+            self.assertEqual(set(listing.read_text().splitlines()),{str(a),str(b)})
+            generated=[]
+            for obj in [a,b]:
+                native=obj.with_suffix('.native.o')
+                backend_clang = str(Path(linker).with_name('clang')) if linker != BINARY and Path(linker).with_name('clang').is_file() else CLANG
+                run(backend_clang,'--target=wasm32-unknown-unknown','-x','ir','-c',obj,
+                    '-fthinlto-index='+str(obj)+'.thinlto.bc','-o',native)
+                generated.append(native)
+            self.assertEqual(self.execute(self.link(generated,'--export=result',linker=linker),'e.result(20)'),42)
+
+    def test_emit_relocations(self):
+        for wide in [False, True]:
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            target = ['--target=wasm64-unknown-unknown'] if wide else []
+            a = self.obj('retained_a', 'extern int twice(int); int data=21; int zero[32]; int *ptr=&data; int result(void){return twice(*ptr)+zero[7];}', '-g', *target)
+            b = self.obj('retained_b', 'int twice(int n){return n*2;}', '-g', *target)
+            for linker in [BINARY, LLD]:
+                for flags in [[], ['--strip-all','--compress-relocations']]:
+                    out = self.link([a,b], '--export=result', '--emit-relocs', *(['-mwasm64'] if wide else []), *flags, linker=linker)
+                    self.assertEqual(self.execute(out,'e.result()'),42)
+                    reader = str(Path(linker).with_name('llvm-readobj')) if linker != BINARY and Path(linker).with_name('llvm-readobj').is_file() else 'llvm-readobj'
+                    probe = run(reader,'--relocations','--symbols',out,ok=False)
+                    if linker != BINARY and wide and flags and probe.returncode:
+                        self.assertIn('invalid relocation offset',probe.stderr)
+                        continue  # Both pinned references retain invalid compressed memory64 offsets.
+                    self.assertEqual(probe.returncode,0,probe.stderr)
+                    dump = probe.stdout
+                    self.assertIn(b'reloc.CODE',out.read_bytes())
+                    self.assertIn(b'reloc.DATA',out.read_bytes())
+                    self.assertIn('Name: zero',dump)
+                    self.assertIn('R_WASM_FUNCTION_INDEX_LEB',dump)
+                    if not flags:
+                        self.assertIn(b'reloc..debug_info',out.read_bytes())
+                        self.assertIn('No errors.',run('llvm-dwarfdump','--verify',out).stdout)
+                        # LLVM validates symbol and relocation coordinates while reading.
+                        run('obj2yaml',out)
+            pic = self.obj('retained_pic','int value=21; int *p=&value; int result(void){return *p*2;}', '-fPIC', *target)
+            for linker in [BINARY,LLD]:
+                out=self.link([pic],'--shared','--export-all','--emit-relocs',*(['-mwasm64'] if wide else []),linker=linker)
+                run('llvm-readobj','--relocations','--symbols',out)
+                run('obj2yaml',out)
+                self.assertEqual(self.shared_execute(out,'a.result()',memory64=wide),42)
+
+    def test_noinhibit_duplicate_policy(self):
+        a = self.obj('duplicate_first', 'int value(void){return 21;}')
+        b = self.obj('duplicate_last', 'int value(void){return 42;}')
+        caller = self.obj('duplicate_caller', 'extern int value(void); int result(void){return value();}')
+        for linker in [BINARY, LLD]:
+            if linker != BINARY and 'LLD 18.' in run(linker, '--version').stdout:
+                continue
+            for extra, expected in [([],42), (['--allow-multiple-definition'],21), (['-z','muldefs'],21)]:
+                out = self.dir/'duplicate.wasm'
+                p = run(linker, '--no-entry', '--export=result', '--noinhibit-exec', *extra, caller,a,b,'-o',out)
+                self.assertEqual(self.execute(out,'e.result()'),expected)
+                self.assertEqual('duplicate symbol' in p.stderr, not extra)
+            p = run(linker, '--no-entry','--export=result','--noinhibit-exec',caller,'-o',out,ok=False)
+            self.assertNotEqual(p.returncode,0)
+            self.assertIn('undefined symbol',p.stderr)
+
+    def test_debug_string_merging(self):
+        a = self.obj('strings_debug_a', 'extern int twice(int); int result(void) { return twice(21); }', '-g')
+        b = self.obj('strings_debug_b', 'int twice(int n) { return n*2; }', '-g')
+        for linker in [BINARY, LLD]:
+            sizes = []
+            for level in [0, 1, 2]:
+                out = self.link([a,b], '--export=result', '-O'+str(level), linker=linker)
+                self.assertEqual(self.execute(out, 'e.result()'), 42)
+                self.assertIn('No errors.', run('llvm-dwarfdump', '--verify', out).stdout)
+                dump = run('llvm-dwarfdump', '--debug-info', out).stdout
+                self.assertIn('twice', dump)
+                self.assertIn('result', dump)
+                sizes.append(out.stat().st_size)
+            self.assertLess(sizes[1], sizes[0])
+            partial = self.partial([a,b], linker=linker)
+            for consumer in [BINARY, LLD]:
+                out = self.link([partial], '--export=result', linker=consumer)
+                self.assertIn('No errors.', run('llvm-dwarfdump', '--verify', out).stdout)
+                self.assertEqual(self.execute(out, 'e.result()'), 42)
 
     def test_debug_relocations_and_stripping(self):
         a = self.obj('debug_a', 'extern int twice(int); int result(void) { return twice(21); }', '-g')

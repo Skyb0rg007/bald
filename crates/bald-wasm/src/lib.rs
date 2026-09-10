@@ -5,39 +5,59 @@ mod binary;
 mod build_id;
 mod compress;
 mod dso;
+mod emit;
 mod features;
 mod link;
 mod lto;
 mod metadata;
 mod object;
 mod partial;
+mod reports;
 mod runtime;
 mod segments;
 mod shared;
+mod strings;
 mod tables;
 mod types;
+mod variants;
+mod wrap;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::path::PathBuf;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Options {
     pub output: PathBuf,
+    pub reproduce: Option<PathBuf>,
+    pub command_line: Vec<String>,
+    pub aux_files: Vec<PathBuf>,
+    pub verbose: bool,
+    pub trace: bool,
+    pub map: Option<PathBuf>,
+    pub print_map: bool,
+    pub trace_symbols: std::collections::HashSet<String>,
+    pub why_extract: Option<PathBuf>,
+    pub print_gc: bool,
     pub build_id: Option<build_id::BuildId>,
     pub relocatable: bool,
+    pub emit_relocs: bool,
     pub shared: bool,
     pub pie: bool,
     pub symbolic: bool,
+    pub wrap: std::collections::BTreeSet<String>,
     pub check_features: bool,
     pub features: Option<std::collections::BTreeSet<String>>,
     pub extra_features: std::collections::BTreeSet<String>,
     pub merge_data_segments: bool,
+    pub optimize: u8,
     pub allow_multiple_definition: bool,
+    pub no_inhibit_exec: bool,
     pub keep_sections: std::collections::HashSet<String>,
     pub soname: Option<String>,
     pub demangle: bool,
     pub runtime_paths: Vec<String>,
     pub lto_library: Option<PathBuf>,
+    pub lto_worker: bald_llvm_lto::worker::Options,
     pub lto_optimization: Option<u8>,
     pub lto_threads: Option<usize>,
     pub lto_object: Option<PathBuf>,
@@ -68,6 +88,9 @@ pub struct Options {
     pub allow_undefined: bool,
     pub ignore_undefined: bool,
     pub warn_unresolved: bool,
+    pub error_limit: usize,
+    pub color_diagnostics: bool,
+    pub check_shared_signatures: bool,
     pub fatal_warnings: bool,
     pub no_warnings: bool,
     pub import_dynamic: bool,
@@ -96,21 +119,36 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             output: "a.out.wasm".into(),
+            reproduce: None,
+            command_line: vec![],
+            aux_files: vec![],
+            verbose: false,
+            trace: false,
+            map: None,
+            print_map: false,
+            trace_symbols: Default::default(),
+            why_extract: None,
+            print_gc: false,
             build_id: None,
             relocatable: false,
+            emit_relocs: false,
             shared: false,
             pie: false,
             symbolic: false,
+            wrap: Default::default(),
             check_features: true,
             features: None,
             extra_features: Default::default(),
             merge_data_segments: true,
+            optimize: 1,
             allow_multiple_definition: false,
+            no_inhibit_exec: false,
             keep_sections: Default::default(),
             soname: None,
             demangle: true,
             runtime_paths: vec![],
             lto_library: None,
+            lto_worker: Default::default(),
             lto_optimization: None,
             lto_threads: None,
             lto_object: None,
@@ -141,6 +179,9 @@ impl Default for Options {
             allow_undefined: false,
             ignore_undefined: false,
             warn_unresolved: false,
+            error_limit: 20,
+            color_diagnostics: false,
+            check_shared_signatures: true,
             fatal_warnings: false,
             no_warnings: false,
             import_dynamic: false,
@@ -157,12 +198,34 @@ impl Default for Options {
 }
 
 pub fn run(args: &[&str]) -> Result<()> {
+    use std::io::IsTerminal;
+    let color = args
+        .iter()
+        .take_while(|arg| **arg != "--")
+        .fold(false, |color, arg| match *arg {
+            "--color-diagnostics" | "--color-diagnostics=always" => true,
+            "--no-color-diagnostics" | "--color-diagnostics=never" => false,
+            "--color-diagnostics=auto" => std::io::stderr().is_terminal(),
+            _ => color,
+        });
+    run_impl(args).map_err(|error| {
+        if color {
+            anyhow::anyhow!("\x1b[1;31merror:\x1b[0m {error:#}")
+        } else {
+            error
+        }
+    })
+}
+
+fn run_impl(args: &[&str]) -> Result<()> {
     let mut opts = Options::default();
+    let original_args = args;
     let mut args = args.iter().copied();
     let mut search = Vec::<PathBuf>::new();
     let mut whole = false;
     let mut start_lib = None;
     let mut allow_all_undefined = false;
+    let mut allow_muldefs = false;
     let mut static_libraries = None;
     let mut libraries = Vec::new();
     while let Some(arg) = args.next() {
@@ -175,8 +238,33 @@ pub fn run(args: &[&str]) -> Result<()> {
                 .with_context(|| format!("missing value for {key}"))
         };
         match key {
+            "--reproduce" => opts.reproduce = Some(value()?.into()),
+            "--verbose" => opts.verbose = true,
+            "--rsp-quoting" => ensure!(
+                matches!(value()?, "posix" | "windows"),
+                "invalid response-file quoting"
+            ),
+            "--Map" | "-Map" => {
+                opts.map = Some(value()?.into());
+                opts.print_map = false;
+            }
+            "--print-map" | "-M" => {
+                opts.print_map = true;
+                opts.map = None;
+            }
+            "--wrap" | "-wrap" => {
+                opts.wrap.insert(value()?.to_owned());
+            }
+            "--trace" | "-t" => opts.trace = true,
+            "--trace-symbol" | "-y" => {
+                opts.trace_symbols.insert(value()?.to_owned());
+            }
+            "--why-extract" => opts.why_extract = Some(value()?.into()),
+            "--print-gc-sections" => opts.print_gc = true,
+            "--no-print-gc-sections" => opts.print_gc = false,
             "--build-id" => opts.build_id = build_id::BuildId::parse(inline.unwrap_or("fast"))?,
-            "--wasm" | "-O0" | "-O1" | "-O2" | "-O3" => {}
+            "--wasm" => {}
+            "-O0" | "-O1" | "-O2" | "-O3" => opts.optimize = arg.as_bytes()[2] - b'0',
             "-flavor" => ensure!(value()? == "wasm", "expected wasm linker flavor"),
             "-mllvm" => opts.llvm_args.push(value()?.to_owned()),
             "--page-size" => {
@@ -237,6 +325,8 @@ pub fn run(args: &[&str]) -> Result<()> {
             "--keep-section" => {
                 opts.keep_sections.insert(value()?.to_owned());
             }
+            "--emit-relocs" => opts.emit_relocs = true,
+            "--noinhibit-exec" => opts.no_inhibit_exec = true,
             "--allow-multiple-definition" => opts.allow_multiple_definition = true,
             "--no-allow-multiple-definition" => opts.allow_multiple_definition = false,
             "--lto-O" => {
@@ -246,6 +336,42 @@ pub fn run(args: &[&str]) -> Result<()> {
                 ensure!(level <= 3, "LTO optimization level must be 0 through 3");
                 opts.lto_optimization = Some(level);
             }
+            "--lto-worker" => opts.lto_worker.executable = Some(value()?.into()),
+            "--lto-CGO" => {
+                let n = value()?.parse()?;
+                ensure!(n <= 3, "LTO code-generation level must be 0 through 3");
+                opts.lto_worker.codegen_level = Some(n);
+            }
+            "--lto-partitions" => {
+                let n = value()?.parse()?;
+                ensure!(n > 0, "LTO partitions must be positive");
+                opts.lto_worker.partitions = Some(n);
+            }
+            "--save-temps" => opts.lto_worker.save_temps = true,
+            "--thinlto-cache-policy" => opts.lto_worker.cache_policy = Some(value()?.into()),
+            "--thinlto-emit-index-files" => opts.lto_worker.emit_indexes = true,
+            "--thinlto-emit-imports-files" => opts.lto_worker.emit_imports = true,
+            "--thinlto-index-only" => {
+                opts.lto_worker.index_only = true;
+                opts.lto_worker.linked_objects = inline.map(Into::into);
+            }
+            "--thinlto-prefix-replace" => {
+                let s = value()?;
+                ensure!(
+                    (2..=3).contains(&s.split(';').count()),
+                    "ThinLTO prefix replacement requires OLD;NEW[;NATIVE]"
+                );
+                opts.lto_worker.prefix_replace = Some(s.into());
+            }
+            "--thinlto-object-suffix-replace" => {
+                let s = value()?;
+                ensure!(
+                    s.split(';').count() == 2,
+                    "ThinLTO suffix replacement requires OLD;NEW"
+                );
+                opts.lto_worker.suffix_replace = Some(s.into());
+            }
+            "--lto-debug-pass-manager" => opts.lto_worker.debug_pass_manager = true,
             "--disable-verify" => opts.llvm_args.push("-disable-llvm-verifier".into()),
             "--lto-obj-path" => opts.lto_object = Some(value()?.into()),
             "--thinlto-jobs" => {
@@ -266,7 +392,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\n  --start-lib  --end-lib  --[no-]allow-multiple-definition\n  --soname=NAME  --[no-]demangle  --keep-section=NAME\n  --[no-]merge-data-segments  --page-size=1|65536\n  --build-id[=fast|sha1|uuid|0xHEX|none]\n  --features=LIST  --extra-features=LIST  --[no-]check-features\n  --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify\nShared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\n  --start-lib  --end-lib  --[no-]allow-multiple-definition\n  --soname=NAME  --[no-]demangle  --keep-section=NAME\n  --[no-]merge-data-segments  --page-size=1|65536\n  --build-id[=fast|sha1|uuid|0xHEX|none]\n  --features=LIST  --extra-features=LIST  --[no-]check-features\n  --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify\n  --wrap=NAME  --emit-relocs  --Map=FILE  --print-map\n  --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections\n  --error-limit=N  --color-diagnostics=auto|always|never\n  --noinhibit-exec  --no-shlib-sigcheck  --reproduce=FILE\n  --rsp-quoting=posix|windows  --verbose\n  --lto-worker=PATH  --lto-CGO0..3  --lto-partitions=N  --save-temps\n  --thinlto-cache-policy=POLICY  --thinlto-emit-index-files\n  --thinlto-emit-imports-files  --thinlto-index-only[=FILE]\n  --thinlto-prefix-replace=OLD;NEW[;NATIVE]\n  --thinlto-object-suffix-replace=OLD;NEW  --lto-debug-pass-manager\nShared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory."
                 );
                 return Ok(());
             }
@@ -289,6 +415,20 @@ pub fn run(args: &[&str]) -> Result<()> {
             "--no-export-dynamic" => opts.export_dynamic = false,
             "--fatal-warnings" => opts.fatal_warnings = true,
             "--no-fatal-warnings" => opts.fatal_warnings = false,
+            "--no-shlib-sigcheck" => opts.check_shared_signatures = false,
+            "--error-limit" => {
+                opts.error_limit = value()?.parse().context("invalid error limit")?
+            }
+            "--color-diagnostics" => {
+                use std::io::IsTerminal;
+                opts.color_diagnostics = match inline.unwrap_or("always") {
+                    "always" => true,
+                    "never" => false,
+                    "auto" => std::io::stderr().is_terminal(),
+                    _ => bail!("invalid diagnostics color mode"),
+                };
+            }
+            "--no-color-diagnostics" => opts.color_diagnostics = false,
             "--warn-unresolved-symbols" => opts.warn_unresolved = true,
             "--error-unresolved-symbols" => opts.warn_unresolved = false,
             "--no-warnings" | "-w" => opts.no_warnings = true,
@@ -339,6 +479,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             },
             "--allow-undefined-file" => {
                 let path = value()?;
+                opts.aux_files.push(path.into());
                 let text =
                     std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
                 opts.allowed_undefined.extend(
@@ -373,6 +514,10 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "-z" => {
                 let v = value()?;
+                if v == "muldefs" {
+                    allow_muldefs = true;
+                    continue;
+                }
                 opts.stack_size = v
                     .strip_prefix("stack-size=")
                     .context("only -z stack-size=BYTES is supported")?
@@ -389,12 +534,20 @@ pub fn run(args: &[&str]) -> Result<()> {
                 opts.inputs.extend(args.map(|a| (a.into(), whole)));
                 break;
             }
+            _ if arg.starts_with("--lto-CGO") => {
+                let n = arg[9..].parse()?;
+                ensure!(n <= 3, "LTO code-generation level must be 0 through 3");
+                opts.lto_worker.codegen_level = Some(n);
+            }
             _ if arg.starts_with("--lto-O") => {
                 let level = arg[7..]
                     .parse::<u8>()
                     .context("invalid LTO optimization level")?;
                 ensure!(level <= 3, "LTO optimization level must be 0 through 3");
                 opts.lto_optimization = Some(level);
+            }
+            _ if arg.starts_with("-y") => {
+                opts.trace_symbols.insert(arg[2..].to_owned());
             }
             _ if arg.starts_with("-u") => opts.undefined.push(arg[2..].to_owned()),
             _ if arg.starts_with("-L") => search.push(arg[2..].into()),
@@ -407,6 +560,23 @@ pub fn run(args: &[&str]) -> Result<()> {
         }
     }
     ensure!(start_lib.is_none(), "missing --end-lib");
+    ensure!(
+        !(opts.lto_worker.emit_indexes
+            && !opts.lto_worker.index_only
+            && (opts.lto_worker.prefix_replace.is_some()
+                || opts.lto_worker.suffix_replace.is_some())),
+        "ThinLTO path replacement requires --thinlto-index-only"
+    );
+    ensure!(
+        !(opts
+            .lto_worker
+            .prefix_replace
+            .as_ref()
+            .is_some_and(|s| s.split(';').count() == 3)
+            && opts.lto_worker.linked_objects.is_none()),
+        "ThinLTO native prefix requires --thinlto-index-only=FILE"
+    );
+    opts.allow_multiple_definition |= allow_muldefs;
     // The legacy allow-all flag overrides the unresolved policy regardless
     // of argument order, matching wasm-ld.
     if allow_all_undefined {
@@ -492,10 +662,18 @@ pub fn run(args: &[&str]) -> Result<()> {
     );
     ensure!(!opts.inputs.is_empty(), "no WebAssembly input files");
     let diagnostics = bald_args_diagnostics::Diagnostics::default();
+    diagnostics.set_color(opts.color_diagnostics);
+    diagnostics.set_error_limit(opts.error_limit);
     if opts.no_warnings {
         diagnostics.silence();
     }
+    if opts.reproduce.is_some() {
+        opts.command_line = original_args.iter().map(|s| (*s).to_owned()).collect();
+    }
     let mut bytes = link::link(&opts, &diagnostics)?;
+    if opts.lto_worker.index_only {
+        return Ok(());
+    }
     if let Some(build_id) = &opts.build_id {
         build_id.append(&mut bytes)?;
     }

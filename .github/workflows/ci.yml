@@ -50,6 +50,8 @@ jobs:
           sudo apt-get install --no-install-recommends -y clang lld llvm llvm-dev nodejs wasi-libc libclang-rt-18-dev-wasm32
       - name: Build wasm32 linker
         run: cargo build --profile ci-test --locked -p bald-wasm -p bald
+      - name: Build LLVM resolution worker
+        run: python3 scripts/build-lto-worker.py
       - name: Parser contracts
         run: cargo test --profile ci-test --locked -p bald-wasm
       - name: Differential links and runtime tests

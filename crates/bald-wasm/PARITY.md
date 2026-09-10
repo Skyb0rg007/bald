@@ -4,21 +4,18 @@ The goal is wasm-ld feature parity. Static wasm32 support is a completed milesto
 not the definition of full parity. This file tracks the remaining substantial
 work; accepting a flag without implementing its behavior does not close a gap.
 
-| Area | Current state | Remaining work |
+| Area | Implemented behavior | Validation boundary |
 | --- | --- | --- |
-| Static wasm32 | C/C++, Rust, WASI and Emscripten runtime cases pass | Broader application compatibility and diagnostics |
-| Tables | Table32/table64 import/export, arbitrary imported/defined funcref and externref tables, relocated table indices in final and partial output | Additional element-segment forms and object-model coverage |
-| Undefined symbols | Report, warn, ignore/trap, explicit import and allow-list policies; fatal/suppressed warnings; typed trap recovery in final and partial links for declarations mismatching a selected definition; address-only signature casts in final/partial links, including unresolved imports | Competing-definition variants and broader diagnostic/object-form parity |
-| Runtime symbol imports | PIC data/function GOT imports, symbolic binding, shared-library data fixups and weak-symbol metadata | Additional dynamic symbol policies and loader coverage |
-| Output compression | Code LEB padding removal, body lengths and custom function offsets remapped | Mergeable strings and imported-memory BSS initialization without stored zero bytes |
-| LTO | Shared full/ThinLTO, cache/backend options, optimization levels, worker counts and saved native objects | Separate code-generation levels, partitions, saved IR and distributed ThinLTO controls |
-| Memory64 | 64-bit layout/relocations, memory/global ABI, LTO, shared TLS, table64 and real Emscripten programs | Broader application, compiler and engine coverage |
-| Shared memory | Merged passive segments, omitted BSS payloads with once-only memory.fill, retained TLS templates and concurrent worker tests | Broader pthread application and SDK coverage; imported nonshared-memory BSS initialization |
-| TLS | Static and per-thread TLS; shared/PIE TLS exports and imports; local GOT updates; per-thread pointer fixups; allocation metadata, retained templates and __wasm_init_tls | Broader loader, application and object-form coverage |
-| Shared libraries | wasm32/wasm64 shared output, dylink.0 allocation/weak-import metadata, imported bases, GOT preemption, runtime data fixups, shared-library interfaces/dependencies, PIE main executables, runtime search paths, static/dynamic library selection and real dlopen tests | Broader dynamic symbol policies and loaders |
-| Relocatable output | Symbolic relocations, COMDAT/constructor/TLS metadata, native/LTO/archive input, mixed bald/LLD link chains and real toolchains | Additional object forms and broader application coverage |
-| Modern reference types | funcref, externref and exnref value types | GC/typed-reference objects are rejected by the pinned LLVM 22 reference too; not a current parity gap |
-| Metadata | DWARF; module/function/global/table/data names; preserved input debug names; C++ demangling; soname; custom-section stripping; build IDs | Advanced debug relocation coverage and remaining LLVM object forms |
+| Static wasm32 and memory64 | Native/LTO/archive resolution, final/partial output, layouts and exports | C/C++, Rust, WASI and Emscripten acceptance programs |
+| Tables and object forms | Imported/defined funcref and externref tables, table32/table64, exnref values, eight element forms, active/passive data forms | Differential LLVM object fixtures and mixed partial-link consumers |
+| Symbol policies | Weak/strong selection, competing signatures, typed traps, wrapping, duplicates and dynamic signature controls | Input-order, pointer, native/full/ThinLTO and partial cases |
+| Output optimization | Compressed relocations, suffix-shared data/DWARF strings, merged partial/final segments, omitted BSS | Reader, DWARF and runtime checks; imported memory starts nonzero |
+| Retained metadata | Final relocations/symbols, names, producers/features, build IDs and stripping | LLVM reader and DWARF verifier; memory64 and shared cases |
+| Runtime linking | Shared libraries, PIE, GOT, symbolic binding, dependencies, rpaths, allocation metadata | Emscripten dlopen/dlsym, direct and partial libraries/hosts |
+| Shared memory and TLS | Once-only initialization, per-thread templates, TLS imports/exports and GOT fixups | Pthread workers, dependency libraries, both address widths |
+| LTO controls | Optimization/codegen levels, partitions, native/IR outputs, caching/pruning, distributed indexes/imports/path mapping | Matching LLVM worker required for C++ API controls; individual backend round trip tested |
+| Reporting and replay | Link maps, trace/symbol trace, extraction/GC reports, limits/colors, reproduce archives, response quoting | Actual output offsets and extracted replay with removed original inputs |
+| Modern GC/typed references | Rejected by the pinned LLVM 22 object reader too | Outside current reference parity; not implemented as an extension |
 
 ## Current validation
 
@@ -43,8 +40,7 @@ and constructors. Dependency-chain cases cover libraries produced by bald and th
 with automatic dependency loading, constructors and cross-library data/function
 references. The pinned Emscripten loader mishandles unresolved weak imports during
 recursive dependency loading even with SDK-linked libraries; direct weak-import
-cases remain covered separately. Remaining dynamic symbol policies and
-object-model/partial-link work are still open.
+cases remain covered separately. Further projects and compiler versions can extend this acceptance coverage.
 
 Runtime-path tests cover `$ORIGIN` lookup in a separate Emscripten filesystem
 directory, including failure without the path. The pinned loader uses this
@@ -72,26 +68,29 @@ function, global and data names; full specification-level name subsections are
 not a parity requirement. See the pinned [input reader](https://github.com/llvm/llvm-project/blob/1cc84bcc08f723a6ba9d845c3fed1777547f45f9/lld/wasm/InputFiles.cpp)
 and [metadata writer](https://github.com/llvm/llvm-project/blob/1cc84bcc08f723a6ba9d845c3fed1777547f45f9/lld/wasm/SyntheticSections.cpp).
 
-## Concrete remaining audit
+## Concrete audit closure
 
-The following LLVM features still require implementation or differential closure:
+The previously listed implementation gaps are now covered: competing signature
+definitions, additional element/data forms, mergeable data/debug strings, partial
+data merging, imported-memory/PIC BSS initialization, wrapping, retained relocations,
+link maps and tracing, diagnostics/dynamic signature policy, and advanced LTO controls.
+Reproduction archives and response quoting were also included in the final option audit.
 
-- Competing function-signature definitions, including weak/strong input ordering.
-- Additional element/object forms and mergeable string sections; partial data merging.
-- Imported nonshared-memory BSS startup optimization.
-- `--wrap`, `--emit-relocs`, link maps, symbol tracing and archive extraction reports.
-- Remaining diagnostics controls and dynamic signature policy.
-- Separate LTO code-generation levels, partitions, saved IR, cache policies and
-  distributed ThinLTO controls supported by the pinned reference.
-- Broader debug relocation and loader/application acceptance cases.
+Advanced LTO features require the matching `bald-lto-worker` described in the
+[README](README.md#llvm-resolution-worker). It uses LLVM's resolution API while
+bald retains input selection and final linking. Without the worker, wrapped LTO
+uses a functional but less optimized libLTO fallback. This dependency is explicit;
+accepting a flag without executing its behavior is not used to claim parity.
 
-Completed option work includes `--allow-multiple-definition` (and its inverse),
-`--start-lib`/`--end-lib`, explicit/extra target features and feature-check controls,
-`--keep-section`, `--soname`, demangling switches, data merging switches,
-`--page-size=1`, build IDs, `--lto-O`, `--thinlto-jobs`, `--disable-verify` and
-`--lto-obj-path`. The SDK removed the legacy `=` required-feature prefix that
-LLVM 18 accepts; the linker supports the older object form as well.
+The integration suite contains 140 tests per entry point. Differential tests use
+LLVM 18 and the pinned LLVM 22 SDK where flags were added later. Both pinned linkers emit
+unreadable retained relocations for compressed memory64 output; that combination
+is checked against bald's reader/runtime result and the reference's runtime result.
+LLVM 18's retained debug relocations to discarded functions can also be invalid; bald
+omits those already-tombstoned relocation records.
 
-The latest integration suite has 119 tests per entry point. New SDK comparisons
-cover newer duplicate-definition, memory-page and LTO-object options. Instruction
-results are recorded in [the output-layout report](../../scripts/results/wasm-2026-09-10/output-layout.md).
+This closes the enumerated feature audit, not an assertion that every application,
+compiler release or loader has been tested. Existing application and pthread/TLS
+acceptance suites remain the regression boundary. The earlier instruction-count
+baseline is in [the output-layout report](../../scripts/results/wasm-2026-09-10/output-layout.md);
+current measurements are in [the closure report](../../scripts/results/wasm-2026-09-10/parity-closure.md).

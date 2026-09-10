@@ -23,5 +23,7 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-pool = { path = "../bald-pool" }
 bald-env = { path = "../bald-env" }
 bald-response = { path = "../bald-response" }
+bald-reproduce = { path = "../bald-reproduce" }
+bald-output-io = { path = "../bald-output-io" }
 tempfile.workspace = true
 wasmparser = { version = "0.258.0", default-features = false, features = ["std", "validate", "features", "simd", "hash-collections"] }

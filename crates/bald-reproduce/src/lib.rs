@@ -99,7 +99,12 @@ pub fn write(
     // way, so a `-l` still finds what the link found.
     let mut response = String::new();
     let mut skip_value = false;
+    let mut skip_reproduce_value = false;
     for arg in argv {
+        if skip_reproduce_value {
+            skip_reproduce_value = false;
+            continue;
+        }
         if skip_value {
             skip_value = false;
             response.push_str(arg);
@@ -150,7 +155,7 @@ pub fn write(
         }
         if arg.starts_with("--reproduce") {
             if *arg == "--reproduce" {
-                skip_value = true;
+                skip_reproduce_value = true;
             }
             continue;
         }
@@ -207,6 +212,41 @@ pub fn write(
         }
     }
 
+    // Response tokens are separate lines, but whitespace within a path is not
+    // a token separator. Preserve it under the replay's selected quoting mode.
+    let windows = argv.iter().fold(cfg!(windows), |mode, arg| match *arg {
+        "--rsp-quoting=windows" => true,
+        "--rsp-quoting=posix" => false,
+        _ => mode,
+    });
+    let fixed = fixed
+        .lines()
+        .map(|line| {
+            if windows {
+                let mut result = String::from("\"");
+                let mut slashes = 0;
+                for c in line.chars() {
+                    if c == '\\' {
+                        slashes += 1;
+                        continue;
+                    }
+                    result.extend(std::iter::repeat_n(
+                        '\\',
+                        if c == '\"' { slashes * 2 + 1 } else { slashes },
+                    ));
+                    result.push(c);
+                    slashes = 0;
+                }
+                result.extend(std::iter::repeat_n('\\', slashes * 2));
+                result.push('\"');
+                result
+            } else {
+                format!("\"{}\"", line.replace('\\', "\\\\").replace('\"', "\\\""))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
     let mut tar = Vec::new();
     tar_append(&mut tar, &format!("{stem}/response.txt"), fixed.as_bytes())?;
     tar_append(

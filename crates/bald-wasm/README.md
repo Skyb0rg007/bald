@@ -4,8 +4,8 @@
 It implements linking itself; it does not invoke LLD. The same backend is
 available through `bald --wasm`, `bald -m wasm32`, and `bald -m wasm64`, on any host
 that builds bald.
-The first release is experimental and intentionally has a narrower contract
-than `wasm-ld`.
+The backend is experimental. The parity record describes the implemented LLVM
+object/linker features and the acceptance tests used to validate them.
 
 ## Use
 
@@ -230,16 +230,64 @@ modes. The same workloads also pass through a partial link using the scripts’
 `dlopen` and pthread TLS with `--main-linker`, `--partial`, `--symbolic` and
 `--dependency`, in both address widths. These establish tested workloads rather than compatibility with every application or SDK version.
 
-## Separate parity work
+## Output and diagnostic controls
 
-Multiple/custom tables,
-GC/reference-type objects and passive input data/element segments remain
-unsupported. Shared output is supported as described above. Ordinary active object data segments are supported and become
-passive output segments when linking shared memory. `--compress-relocations` removes padding from code relocations using the shared
-LEB encoders. It requires `--strip-debug` or `--strip-all`, preserves fixed-width
-fields and adjusts retained function-offset metadata. Identical-code folding is
-not implemented. Unsupported
-options or input semantics fail explicitly.
+`--wrap=NAME` redirects function references to `__wrap_NAME` and exposes the original
+through `__real_NAME`, including native, archive, LTO and partial links.
+Competing function signatures follow LLVM's ordered variant resolution; incompatible
+calls use typed traps. `--noinhibit-exec` warns for duplicate strong definitions
+and selects the last; `--allow-multiple-definition` keeps the first.
+
+`--emit-relocs` retains final symbols and relocations, including compressed code,
+merged data and debug sections. `-O0` disables string pooling; the default `-O1`
+shares identical strings and suffixes in mergeable data and DWARF string sections.
+Imported-memory BSS uses `memory.fill` when bulk memory is available, including
+PIC output. Partial links merge compatible data while keeping COMDAT inputs
+independently discardable.
+
+`--Map=FILE` / `--print-map`, `--trace`, `--trace-symbol=NAME`,
+`--why-extract=FILE` and `--print-gc-sections` report final layout and input
+selection. Diagnostic controls include `--error-limit`, `--color-diagnostics`,
+warning policies and `--no-shlib-sigcheck`. `--reproduce=FILE` records consumed
+inputs and a replay response file in a tar archive, including on link failure.
+Response quoting reuses the shared `--rsp-quoting=posix|windows` parser.
+
+## LLVM resolution worker
+
+Advanced LTO controls use a small worker compiled against the compiler's matching
+LLVM development SDK. It invokes LLVM's LTO API, not another linker. Input
+selection, symbol resolution and final linking remain in bald.
+
+```sh
+python3 scripts/build-lto-worker.py --llvm-config llvm-config \
+  --output target/release/bald-lto-worker
+```
+
+Place the worker beside bald, on PATH, set `BALD_LTO_WORKER`, or pass
+`--lto-worker=PATH`. This enables `--lto-CGO0..3`, `--lto-partitions=N`,
+`--save-temps`, `--thinlto-cache-policy`, `--lto-debug-pass-manager`, and distributed
+ThinLTO's `--thinlto-emit-index-files`, `--thinlto-emit-imports-files`,
+`--thinlto-index-only[=FILE]`, prefix replacement and object-suffix replacement.
+Duplicate-definition controls on bitcode also use this resolution API.
+Index-only mode preserves any existing final executable. Backend compilation must
+use the same LLVM version as the generated index.
+
+Wrapping uses per-symbol `LinkerRedefined` resolutions when the worker is available,
+so other IR optimization can run normally. Without the worker, wrapping still
+works through libLTO's code-generation-only path, with reduced interprocedural
+optimization. Ordinary full/ThinLTO continues to use the shared libLTO implementation.
+The worker build and distributed backend round trip are tested with LLVM 18;
+newer option behavior is compared with the pinned LLVM 22 linker.
+
+## Object contract
+
+Imported and defined custom tables, all eight LLVM element forms, active/passive
+data object forms, and funcref/externref/exnref values are supported. Linking rebuilds
+segments from symbolic LLVM object metadata. GC/typed-reference object models remain
+outside the pinned LLVM 22 reference's supported input contract. Identical-code
+folding is not a wasm-ld option. Relocation compression requires stripped DWARF;
+unsupported input semantics fail explicitly. See [PARITY.md](PARITY.md) for evidence
+and the boundaries of application/toolchain coverage.
 
 ## Shared implementation
 

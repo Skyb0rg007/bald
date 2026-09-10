@@ -49,14 +49,16 @@ type CodegenDispose = unsafe extern "C" fn(LtoCodeGen);
 type CodegenSetPicModel = unsafe extern "C" fn(LtoCodeGen, u32) -> bool;
 type CodegenAddModule = unsafe extern "C" fn(LtoCodeGen, LtoModule) -> bool;
 type CodegenAddMustPreserveSymbol = unsafe extern "C" fn(LtoCodeGen, *const c_char);
+type CodegenWriteMerged = unsafe extern "C" fn(LtoCodeGen, *const c_char) -> bool;
 type CodegenCompile = unsafe extern "C" fn(LtoCodeGen, *mut usize) -> *const c_void;
 type GetErrorMessage = unsafe extern "C" fn() -> *const c_char;
 
+mod full_worker;
 mod library;
 mod mixed;
-mod worker;
-pub use worker::maybe_run_worker;
+pub use full_worker::maybe_run_worker;
 mod thin;
+pub mod worker;
 use library::DynamicLibrary;
 
 struct Lib {
@@ -76,6 +78,8 @@ struct Lib {
     codegen_add_module: CodegenAddModule,
     codegen_add_must_preserve_symbol: CodegenAddMustPreserveSymbol,
     codegen_compile: CodegenCompile,
+    codegen_only: CodegenCompile,
+    codegen_write_merged: CodegenWriteMerged,
     get_error_message: GetErrorMessage,
 }
 
@@ -125,6 +129,16 @@ impl Lib {
                 CodegenAddMustPreserveSymbol
             ),
             codegen_compile: library::symbol!(&handle, "lto_codegen_compile", CodegenCompile),
+            codegen_only: library::symbol!(
+                &handle,
+                "lto_codegen_compile_optimized",
+                CodegenCompile
+            ),
+            codegen_write_merged: library::symbol!(
+                &handle,
+                "lto_codegen_write_merged_modules",
+                CodegenWriteMerged
+            ),
             get_error_message: library::symbol!(&handle, "lto_get_error_message", GetErrorMessage),
             path: path.to_owned(),
             _handle: handle,
@@ -241,11 +255,36 @@ impl<'session> Codegen<'session> {
         }
     }
 
-    fn compile(&mut self) -> Result<Vec<u8>> {
+    fn compile(&mut self, codegen_only: bool) -> Result<Vec<u8>> {
+        if codegen_only {
+            // The C API's compile_optimized path assumes a target machine was
+            // initialized. Writing merged IR initializes it without optimizing
+            // away interposable calls (LLVM 18 otherwise dereferences null).
+            let directory = tempfile::tempdir()?;
+            let path = directory.path().join("interposable.bc");
+            #[cfg(windows)]
+            let bytes = path
+                .to_str()
+                .context("LTO temporary path is not UTF-8")?
+                .as_bytes();
+            #[cfg(not(windows))]
+            let bytes = path.as_os_str().as_encoded_bytes();
+            let path = CString::new(bytes)?;
+            // SAFETY: this generator and the terminated path are live; LLVM
+            // writes the file synchronously and does not retain the path.
+            if unsafe { (self.lib.codegen_write_merged)(self.raw, path.as_ptr()) } {
+                bail!("LTO target initialization failed: {}", self.lib.err());
+            }
+        }
         let mut len = 0usize;
         // SAFETY: the code generator and every module it references are live;
         // `len` is writable for the duration of the call.
-        let buffer = unsafe { (self.lib.codegen_compile)(self.raw, &mut len) };
+        let compile = if codegen_only {
+            self.lib.codegen_only
+        } else {
+            self.lib.codegen_compile
+        };
+        let buffer = unsafe { compile(self.raw, &mut len) };
         if buffer.is_null() {
             bail!("LTO code generation failed: {}", self.lib.err());
         }
@@ -311,7 +350,7 @@ impl Session {
             // full-LTO generator in a process. Isolate configured generators
             // so archive extraction rounds and mixed links honor them too.
             drop(modules);
-            return worker::compile(&self.lib.path, data, preserve, model, options);
+            return full_worker::compile(&self.lib.path, data, preserve, model, options);
         }
         compile_full(&self.lib, modules, preserve, model)
     }
@@ -338,6 +377,16 @@ impl Session {
         Ok(())
     }
 
+    /// Version of the loaded library, used to match a resolution worker.
+    pub fn version(&self) -> Result<String> {
+        type Version = unsafe extern "C" fn() -> *const c_char;
+        let get = library::symbol!(&self.lib._handle, "lto_get_version", Version);
+        // SAFETY: the loaded library owns the static terminated version string.
+        let p = unsafe { get() };
+        anyhow::ensure!(!p.is_null(), "libLTO returned a null version");
+        Ok(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+    }
+
     /// Load LLVM and configure backend options before parsing any modules.
     /// LLVM's process-global option parser must be configured only once.
     pub fn open_with_options(path: &Path, options: &[String]) -> Result<Self> {
@@ -358,8 +407,8 @@ impl Session {
             // SAFETY: the typed function belongs to the live library; all strings
             // and the pointer array remain alive throughout this synchronous call.
             unsafe { set_options(pointers.as_ptr(), count) };
-         }
-         Ok(session)
+        }
+        Ok(session)
     }
 
     /// Compile bitcode modules into position-independent native objects.
@@ -374,7 +423,13 @@ impl Session {
         preserve: impl IntoIterator<Item = &'name [u8]>,
         options: CompileOptions<'_>,
     ) -> Result<Vec<Vec<u8>>> {
-        self.compile_model(modules, preserve, LTO_CODEGEN_PIC_MODEL_DYNAMIC, options)
+        self.compile_model(
+            modules,
+            preserve,
+            LTO_CODEGEN_PIC_MODEL_DYNAMIC,
+            options,
+            false,
+        )
     }
 
     /// Use the target's default relocation model for PE/COFF code generation.
@@ -384,7 +439,7 @@ impl Session {
         preserve: impl IntoIterator<Item = &'name [u8]>,
         options: CompileOptions<'_>,
     ) -> Result<Vec<Vec<u8>>> {
-        self.compile_model(modules, preserve, 3, options)
+        self.compile_model(modules, preserve, 3, options, false)
     }
 
     /// Compile a static WebAssembly link using LLVM's static relocation model.
@@ -394,7 +449,30 @@ impl Session {
         preserve: impl IntoIterator<Item = &'name [u8]>,
         options: CompileOptions<'_>,
     ) -> Result<Vec<Vec<u8>>> {
-        self.compile_model(modules, preserve, 0, options)
+        self.compile_model(modules, preserve, 0, options, false)
+    }
+
+    /// Preserve link-time interposition through the C API, which lacks LLVM
+    /// LTO's per-symbol canInline resolution. Backend optimization still runs;
+    /// cross-function IR optimization must not remove calls before wrapping.
+    pub fn compile_interposable<'name>(
+        &self,
+        modules: &[&[u8]],
+        preserve: impl IntoIterator<Item = &'name [u8]>,
+        options: CompileOptions<'_>,
+        pic: bool,
+    ) -> Result<Vec<Vec<u8>>> {
+        self.compile_model(
+            modules,
+            preserve,
+            if pic {
+                LTO_CODEGEN_PIC_MODEL_DYNAMIC
+            } else {
+                0
+            },
+            options,
+            true,
+        )
     }
 
     fn compile_model<'name>(
@@ -403,6 +481,7 @@ impl Session {
         preserve: impl IntoIterator<Item = &'name [u8]>,
         model: u32,
         options: CompileOptions<'_>,
+        codegen_only: bool,
     ) -> Result<Vec<Vec<u8>>> {
         self.configure(options)?;
         let mut parsed = Vec::with_capacity(modules.len());
@@ -429,7 +508,29 @@ impl Session {
             }
         }
         if !parsed.is_empty() && parsed.iter().all(Option::is_none) {
-            return thin::compile(self, modules, preserve, &cross_references, model, options);
+            return thin::compile(
+                self,
+                modules,
+                preserve,
+                &cross_references,
+                model,
+                options,
+                codegen_only,
+            );
+        }
+        if codegen_only {
+            let mut codegen = Codegen::new(&self.lib)?;
+            codegen.set_pic(model)?;
+            for (module, data) in parsed.into_iter().zip(modules) {
+                codegen.add_module(match module {
+                    Some(module) => module,
+                    None => Module::parse(&self.lib, data)?,
+                })?;
+            }
+            for name in preserve {
+                codegen.preserve(name);
+            }
+            return Ok(vec![codegen.compile(true)?]);
         }
         if parsed.iter().any(Option::is_none) {
             return mixed::compile(self, modules, parsed, preserve, model, options);
@@ -528,5 +629,5 @@ fn compile_full<'session, 'name>(
     for name in preserve {
         codegen.preserve(name);
     }
-    codegen.compile()
+    codegen.compile(false)
 }
