@@ -6,6 +6,7 @@ mod compress;
 mod link;
 mod lto;
 mod object;
+mod runtime;
 mod types;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -17,6 +18,7 @@ pub struct Options {
     pub lto_library: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
     pub llvm_args: Vec<String>,
+    pub shared_memory: bool,
     pub initial_heap: u32,
     pub no_growable_memory: bool,
     pub strip_debug: bool,
@@ -54,6 +56,7 @@ impl Default for Options {
             lto_library: None,
             lto_cache: None,
             llvm_args: vec![],
+            shared_memory: false,
             initial_heap: 0,
             no_growable_memory: false,
             strip_debug: false,
@@ -109,6 +112,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             "--initial-heap" => {
                 opts.initial_heap = value()?.parse().context("invalid initial heap")?
             }
+            "--shared-memory" => opts.shared_memory = true,
             "--compress-relocations" => opts.compress_relocations = true,
             "--no-growable-memory" => opts.no_growable_memory = true,
             "--table-base" => opts.table_base = value()?.parse().context("invalid table base")?,
@@ -124,7 +128,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32 static linker\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nMemory64, shared memory, dynamic linking and relocatable output are unsupported."
+                    "bald --wasm [options] objects...\nwasm32 static linker\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nMemory64, dynamic linking and relocatable output are unsupported."
                 );
                 return Ok(());
             }

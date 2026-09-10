@@ -27,12 +27,30 @@ with tempfile.TemporaryDirectory(prefix='bald-wasm-emcc-') as tmp:
         ('em_js', 'c', '#include <emscripten.h>\n#include <stdio.h>\nEM_JS(int, twice, (int n), { return n*2; });\nint main(){printf("answer=%d\\n",twice(21));}', []),
         ('cpp', 'cpp', '#include <iostream>\n#include <vector>\n#include <numeric>\nint main(){std::vector<int> v{1,2,3,4,5,6};std::cout<<"answer="<<std::accumulate(v.begin(),v.end(),0)*2<<"\\n";}', []),
         ('exceptions', 'cpp', '#include <iostream>\n#include <stdexcept>\nint main(){try{throw std::runtime_error("answer=42");}catch(const std::exception& e){std::cout<<e.what()<<"\\n";}}', ['-fwasm-exceptions']),
+        ('pthread_tls', 'c', r"""
+#include <pthread.h>
+#include <stdio.h>
+static _Thread_local int value = 17;
+static _Thread_local int zero;
+static void *worker(void *arg) {
+    if (value != 17 || zero != 0) return (void *)1;
+    value = 42; zero = 9;
+    return (void *)(long)value;
+}
+int main(void) {
+    value = 41; zero = 3;
+    pthread_t thread; void *result;
+    if (pthread_create(&thread, 0, worker, 0) || pthread_join(thread, &result)) return 1;
+    if (value != 41 || zero != 3 || (long)result != 42) return 2;
+    puts("answer=42");
+}
+""", ['-pthread', '-sPTHREAD_POOL_SIZE=2', '-sEXIT_RUNTIME=1']),
     ]
     for name, extension, source, flags in cases:
         src, out = d/(name+'.'+extension), d/(name+'.js')
         src.write_text(source)
         command = [str(sdk/'upstream/emscripten'/('emcc' if extension == 'c' else 'em++')), str(src), '-sENVIRONMENT=node', *flags, '-o', str(out)]
         subprocess.run(command, env=env, check=True)
-        result = subprocess.run([os.environ.get('NODE', 'node'), str(out)], text=True, capture_output=True, check=True)
+        result = subprocess.run([os.environ.get('NODE', 'node'), str(out)], text=True, capture_output=True, check=True, timeout=60)
         assert result.stdout.strip() == 'answer=42', result.stdout
         print(f'PASS: Emscripten {name}')

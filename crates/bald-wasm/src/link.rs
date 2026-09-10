@@ -365,9 +365,28 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             }
         }
     }
+    if opts.shared_memory {
+        ensure!(
+            features.get("shared-mem") != Some(&b'-'),
+            "--shared-memory is disallowed by an input compiled without atomics or bulk-memory"
+        );
+        for feature in ["atomics", "bulk-memory"] {
+            ensure!(
+                features.get(feature) == Some(&b'+'),
+                "--shared-memory requires {feature}"
+            );
+        }
+    }
+    let runtime_names = ["__wasm_init_tls", "__tls_base", "__tls_size", "__tls_align"];
+    let mut runtime_exports = BTreeSet::new();
     let mut exports: BTreeMap<String, Ref> = BTreeMap::new();
     let mut want_ctors = false;
     for name in roots {
+        if opts.shared_memory && runtime_names.contains(&name.as_str()) && !defs.contains_key(&name)
+        {
+            runtime_exports.insert(name);
+            continue;
+        }
         if name == "__wasm_call_ctors" && !defs.contains_key(&name) {
             want_ctors = true;
             continue;
@@ -379,7 +398,15 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 .with_context(|| format!("exported symbol not defined: {name}"))?,
         );
     }
+    if opts.shared_memory && opts.export_all {
+        runtime_exports.extend(runtime_names.map(str::to_owned));
+    }
     for name in &opts.export_if_defined {
+        if opts.shared_memory && runtime_names.contains(&name.as_str()) && !defs.contains_key(name)
+        {
+            runtime_exports.insert(name.clone());
+            continue;
+        }
         if let Some(&r) = defs.get(name) {
             add_export(&mut exports, name.clone(), r)?;
         }
@@ -577,6 +604,11 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         }
     }
     let void_type = types.intern(&[0x60, 0, 0])?;
+    let tls_type = if opts.shared_memory {
+        types.intern(&[0x60, 1, 0x7f, 0])?
+    } else {
+        void_type
+    };
     let mut imports = Vec::<(Import, u32)>::new();
     let mut import_ids = HashMap::new();
     let mut values = HashMap::<Ref, u32>::new();
@@ -599,8 +631,28 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         }
         match (s.kind, s.name.as_str()) {
             (0, "__wasm_call_ctors") => want_ctors = true,
-            (2, name @ ("__stack_pointer" | "__memory_base" | "__table_base" | "__tls_base")) => {
+            (0, "__wasm_init_tls") if opts.shared_memory => {
+                ensure!(
+                    function_type(&objects, *r)? == [0x60, 1, 0x7f, 0],
+                    "invalid __wasm_init_tls signature"
+                );
+            }
+            (
+                2,
+                name @ ("__stack_pointer" | "__memory_base" | "__table_base" | "__tls_base"
+                | "__tls_size" | "__tls_align"),
+            ) => {
+                ensure!(
+                    opts.shared_memory || !matches!(name, "__tls_size" | "__tls_align"),
+                    "{name} requires --shared-memory"
+                );
                 let mutable = o.globals[s.index as usize].ty & 0x100 != 0;
+                if opts.shared_memory && name.starts_with("__tls_") {
+                    ensure!(
+                        mutable == (name == "__tls_base"),
+                        "invalid mutability for {name}"
+                    );
+                }
                 ensure!(
                     o.globals[s.index as usize].ty == if mutable { 0x17f } else { 0x7f },
                     "invalid {name} type: {:#x}",
@@ -747,6 +799,18 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             _ => bail!("undefined symbol: {} (in {})", s.name, o.name),
         }
     }
+    if opts.shared_memory {
+        for (name, mutable) in [
+            ("__tls_base", true),
+            ("__tls_size", false),
+            ("__tls_align", false),
+        ] {
+            if !synthetic_global_ids.contains_key(name) {
+                synthetic_global_ids.insert(name.to_owned(), synthetic_globals.len() as u32);
+                synthetic_globals.push((name.to_owned(), mutable));
+            }
+        }
+    }
     for (r, index) in synthetic_refs {
         values.insert(r, global_imports.len() as u32 + index);
     }
@@ -787,6 +851,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         .unwrap_or(0);
     let tls_base = align(data_start, tls_alignment)?;
     let mut memory_end = tls_base;
+    let mut tls_end = tls_base;
     for &(i, di) in &data {
         let d = &objects[i].data[di];
         memory_end = align(memory_end, d.align)?;
@@ -794,7 +859,11 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         memory_end = memory_end
             .checked_add(d.bytes.len().try_into()?)
             .context("linear memory overflow")?;
+        if d.tls {
+            tls_end = memory_end;
+        }
     }
+    let tls_size = tls_end - tls_base;
     let mut commons = BTreeMap::new();
     for &r in &symbols {
         let symbol = &objects[r.0].symbols[r.1];
@@ -817,6 +886,16 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             .checked_add(size)
             .context("common allocation overflow")?;
     }
+    let init_flag = if opts.shared_memory {
+        memory_end = align(memory_end, 2)?;
+        let flag = memory_end;
+        memory_end = memory_end
+            .checked_add(4)
+            .context("initialization flag overflow")?;
+        flag
+    } else {
+        0
+    };
     let data_end = memory_end;
     let stack_bottom = if opts.stack_first {
         0
@@ -845,13 +924,16 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let maximum = if opts.no_growable_memory {
         Some(initial)
     } else {
-        opts.max_memory.map(|n| n / 65536)
+        opts.max_memory
+            .map(|n| n / 65536)
+            .or(opts.shared_memory.then_some(65536))
     };
     let weak_start = imports.len() as u32 + functions.len() as u32;
     for (i, (r, _)) in weak_functions.iter().enumerate() {
         values.insert(*r, weak_start + i as u32);
     }
-    let ctors_id = weak_start + weak_functions.len() as u32;
+    let tls_id = weak_start + weak_functions.len() as u32;
+    let ctors_id = tls_id + u32::from(opts.shared_memory);
     for r in &symbols {
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
@@ -890,6 +972,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         } else if s.undefined() {
             match (s.kind, s.name.as_str()) {
                 (0, "__wasm_call_ctors") => Some(ctors_id),
+                (0, "__wasm_init_tls") if opts.shared_memory => Some(tls_id),
                 (1, "__heap_base") => Some(heap_base),
                 (1, "__data_end") => Some(data_end),
                 (1, "__global_base" | "__dso_handle") => Some(data_start),
@@ -964,7 +1047,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 || (matches!(r.kind, 7 | 13) && objects[i].symbols[r.index].kind == 0)
             {
                 let value = values[&resolve(&objects, &defs, (i, r.index))];
-                if !(weak_start..ctors_id).contains(&value) {
+                if !(weak_start..tls_id).contains(&value) {
                     table_functions.insert(value);
                 }
             }
@@ -1039,7 +1122,9 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             wrappers.push((ty, body));
         }
     }
+    let init_memory_id = ctors_id + u32::from(emit_ctors) + wrappers.len() as u32;
     let function_count = functions.len() as u32
+        + 2 * u32::from(opts.shared_memory)
         + weak_functions.len() as u32
         + u32::from(emit_ctors)
         + wrappers.len() as u32;
@@ -1124,7 +1209,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 value = got[&target.unwrap()];
             }
             if matches!(r.kind, 1 | 2 | 12) {
-                value = if (weak_start..ctors_id).contains(&value) {
+                value = if (weak_start..tls_id).contains(&value) {
                     0
                 } else {
                     table_ids[&value] - if r.kind == 12 { opts.table_base } else { 0 }
@@ -1247,7 +1332,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             name(&mut p, module);
             name(&mut p, field);
             p.push(2);
-            uint(&mut p, u32::from(maximum.is_some()));
+            uint(
+                &mut p,
+                u32::from(maximum.is_some()) | (u32::from(opts.shared_memory) << 1),
+            );
             uint(&mut p, initial);
             if let Some(max) = maximum {
                 uint(&mut p, max);
@@ -1265,11 +1353,17 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     for &(_, ty) in &weak_functions {
         uint(&mut p, ty);
     }
+    if opts.shared_memory {
+        uint(&mut p, tls_type);
+    }
     if emit_ctors {
         uint(&mut p, void_type);
     }
     for (ty, _) in &wrappers {
         uint(&mut p, *ty);
+    }
+    if opts.shared_memory {
+        uint(&mut p, void_type);
     }
     section(&mut output, 3, &p);
     let need_table = opts.export_table
@@ -1288,7 +1382,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     }
     p.clear();
     uint(&mut p, 1);
-    uint(&mut p, u32::from(maximum.is_some()));
+    uint(
+        &mut p,
+        u32::from(maximum.is_some()) | (u32::from(opts.shared_memory) << 1),
+    );
     uint(&mut p, initial);
     if let Some(max) = maximum {
         uint(&mut p, max);
@@ -1318,7 +1415,16 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             "__stack_pointer" => (true, stack_top),
             "__memory_base" => (mutable, 0),
             "__table_base" => (mutable, opts.table_base),
-            "__tls_base" => (mutable, tls_base),
+            "__tls_base" => (mutable, if opts.shared_memory { 0 } else { tls_base }),
+            "__tls_size" => (false, tls_size),
+            "__tls_align" => (
+                false,
+                if tls_size == 0 {
+                    0
+                } else {
+                    1u32 << tls_alignment
+                },
+            ),
             _ => unreachable!(),
         };
         let mut init = Vec::new();
@@ -1350,7 +1456,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     for (&r, _) in got_rows {
         let mut value = values[&r];
         if objects[r.0].symbols[r.1].kind == 0 {
-            value = if (weak_start..ctors_id).contains(&value) {
+            value = if (weak_start..tls_id).contains(&value) {
                 0
             } else {
                 table_ids[&value]
@@ -1380,6 +1486,14 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     if want_ctors && !export_rows.iter().any(|(n, _, _)| n == "__wasm_call_ctors") {
         export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
     }
+    for name in runtime_exports {
+        let (kind, index) = if name == "__wasm_init_tls" {
+            (0, tls_id)
+        } else {
+            (3, global_imports.len() as u32 + synthetic_global_ids[&name])
+        };
+        export_rows.push((name, kind, index));
+    }
     if !globals.is_empty() {
         p.clear();
         uint(&mut p, globals.len() as u32);
@@ -1398,6 +1512,11 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         uint(&mut p, i);
     }
     section(&mut output, 7, &p);
+    if opts.shared_memory {
+        p.clear();
+        uint(&mut p, init_memory_id);
+        section(&mut output, 8, &p);
+    }
     if !table_functions.is_empty() {
         p.clear();
         uint(&mut p, 1);
@@ -1408,6 +1527,30 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             uint(&mut p, f);
         }
         section(&mut output, 9, &p);
+    }
+    let segments: Vec<_> = data
+        .iter()
+        .filter(|_| opts.shared_memory)
+        .map(|&(oi, di)| crate::runtime::Segment {
+            address: data_addrs[&(oi, di)],
+            size: objects[oi].data[di].bytes.len() as u32,
+            tls: objects[oi].data[di].tls,
+        })
+        .chain(
+            commons
+                .values()
+                .filter(|_| opts.shared_memory)
+                .map(|&(address, size)| crate::runtime::Segment {
+                    address,
+                    size,
+                    tls: false,
+                }),
+        )
+        .collect();
+    if opts.shared_memory {
+        p.clear();
+        uint(&mut p, segments.len() as u32);
+        section(&mut output, 12, &p);
     }
     p.clear();
     uint(&mut p, function_count);
@@ -1424,6 +1567,17 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     for _ in &weak_functions {
         blob(&mut p, &[0, 0, 0x0b]);
     }
+    if opts.shared_memory {
+        blob(
+            &mut p,
+            &crate::runtime::init_tls(
+                &segments,
+                tls_base,
+                tls_size,
+                global_imports.len() as u32 + synthetic_global_ids["__tls_base"],
+            ),
+        );
+    }
     if emit_ctors {
         let mut body = vec![0];
         constructors.sort_by_key(|(priority, _)| *priority);
@@ -1437,21 +1591,36 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     for (_, body) in wrappers {
         blob(&mut p, &body);
     }
+    if opts.shared_memory {
+        blob(
+            &mut p,
+            &crate::runtime::init_memory(
+                &segments,
+                init_flag,
+                tls_base,
+                global_imports.len() as u32 + synthetic_global_ids["__tls_base"],
+            ),
+        );
+    }
     section(&mut output, 10, &p);
     if !data.is_empty() || !commons.is_empty() {
         p.clear();
         uint(&mut p, data.len() as u32 + commons.len() as u32);
         for &(i, di) in &data {
-            uint(&mut p, 0);
-            constant(&mut p, data_addrs[&(i, di)]);
+            uint(&mut p, u32::from(opts.shared_memory));
+            if !opts.shared_memory {
+                constant(&mut p, data_addrs[&(i, di)]);
+            }
             blob(
                 &mut p,
                 &patch(i, &objects[i].data[di], false, &code_offsets)?,
             );
         }
         for &(address, size) in commons.values() {
-            uint(&mut p, 0);
-            constant(&mut p, address);
+            uint(&mut p, u32::from(opts.shared_memory));
+            if !opts.shared_memory {
+                constant(&mut p, address);
+            }
             uint(&mut p, size);
             p.try_reserve(size as usize)
                 .context("allocating common data output")?;
@@ -1500,6 +1669,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 weak_start + index as u32,
                 objects[r.0].symbols[r.1].name.clone(),
             );
+        }
+        if opts.shared_memory {
+            names.insert(tls_id, "__wasm_init_tls".into());
+            names.insert(init_memory_id, "__wasm_init_memory".into());
         }
         if emit_ctors {
             names.insert(ctors_id, "__wasm_call_ctors".into());

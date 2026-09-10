@@ -51,8 +51,12 @@ serial. These flags control linker workers, not WebAssembly application threads.
 - Function/data/global/tag COMDAT selection, garbage collection, retained
   sections, ordered constructors, command export wrappers and destructors.
 - Functions, globals and exception tags; function pointer tables; static linking
-  of PIC inputs, including GOT globals; single-thread TLS and atomics in
-  unshared memory. Relocations 0–13, 20, 21, 23 and 26 are implemented.
+  of PIC inputs, including GOT globals; static TLS and atomic instructions. Relocations 0–13, 20, 21, 23 and 26 are implemented.
+- Shared wasm32 memory with passive data segments, atomic once-only startup,
+  retained TLS templates, `__wasm_init_tls`, and TLS size/alignment/base globals.
+  Compile with atomics and bulk-memory support; `--shared-memory`
+  enables this output mode. Worker runtimes allocate aligned TLS storage and call
+  `__wasm_init_tls` separately for each instance.
 - Memory imports/exports, imported or exported/growable function tables, configurable
   table bases, stack-first layout,
   explicit stack/data/heap bounds, linker-defined layout and named-section
@@ -69,17 +73,16 @@ serial. These flags control linker workers, not WebAssembly application threads.
 
 The acceptance scripts execute real C WASI libc allocation/stdio, Rust WASI
 standard-library and core-module allocator programs, and Emscripten C, `EM_JS`,
-C++ iostream/vector, and native C++ exception programs. These establish tested
+C++ iostream/vector, native C++ exceptions, and pthread creation/join with TLS. These establish tested
 workloads rather than compatibility with every application or SDK version.
 
 ## Separate parity work
 
-Memory64, shared-memory threads and per-thread TLS initialization, dynamic
-linking, relocatable output, multiple/custom tables, GC/reference-type objects,
+Memory64, dynamic linking, relocatable output, multiple/custom tables, GC/reference-type objects,
 and passive input data/element segments remain unsupported. Static modules can
 import unresolved PIC data, but producing or consuming shared libraries is not
-yet supported. The static ABI's
-ordinary active data segments are supported. `--compress-relocations` removes padding from code relocations using the shared
+yet supported. Ordinary active object data segments are supported and become
+passive output segments when linking shared memory. `--compress-relocations` removes padding from code relocations using the shared
 LEB encoders. It requires `--strip-debug` or `--strip-all`, preserves fixed-width
 fields and adjusts retained function-offset metadata. Identical-code folding is
 not implemented. Unsupported

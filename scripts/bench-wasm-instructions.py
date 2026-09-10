@@ -26,6 +26,7 @@ def main():
     parser.add_argument('--bald', default='target/release/bald-wasm')
     parser.add_argument('--lld', default='wasm-ld')
     parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
+    parser.add_argument('--shared-memory', action='store_true')
     parser.add_argument('--compress-relocations', action='store_true')
     parser.add_argument('--samples', type=int, default=5)
     parser.add_argument('--output', type=Path, required=True)
@@ -34,10 +35,14 @@ def main():
         parser.error('object and sample counts must be positive')
     bald = Path(args.bald).resolve()
     flags = ['--compress-relocations'] if args.compress_relocations else []
+    if args.shared_memory:
+        flags.append('--shared-memory')
+    compile_flags = ['-matomics', '-mbulk-memory'] if args.shared_memory else []
     report = {
         'metric': 'retired user-mode instructions (perf instructions:u)',
         'scope': 'whole process; bald includes output validation; no LTO; fresh output; warm input cache',
         'build': 'bald-wasm standalone release profile (ThinLTO); system LLD',
+        'shared_memory': args.shared_memory,
         'compress_relocations': args.compress_relocations,
         'kernel': platform.release(),
         'cpu': next((line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')), 'unknown'),
@@ -57,8 +62,10 @@ def main():
                 source.write_text(
                     (f'extern int f{i+1}(int); int f{i}(int x) {{ return f{i+1}(x)+1; }}' if i+1 < n else f'int f{i}(int x) {{ return x+1; }}')
                     + f' int unused{i}(int x) {{ return x*{i+2}; }}\n')
+                if args.shared_memory:
+                    source.write_text(f'volatile int value{i} = 1;\n' + source.read_text().replace('return x+1;', f'return x+value{i};').replace('(x)+1;', f'(x)+value{i};'))
                 obj = source.with_suffix('.o')
-                run(['clang','--target=wasm32-unknown-unknown','-O2','-ffunction-sections','-c',source,'-o',obj])
+                run(['clang','--target=wasm32-unknown-unknown','-O2','-ffunction-sections',*compile_flags,'-c',source,'-o',obj])
                 objects.append(obj)
             response = work / 'inputs.rsp'
             response.write_text('\n'.join(f'"{o}"' for o in objects))

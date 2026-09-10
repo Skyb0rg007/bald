@@ -67,6 +67,144 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('IMPORTS', imports).replace(
             out = self.link(objects, *flags, linker=linker)
             self.assertEqual(self.execute(out, expression, imports), expected, linker)
 
+    def test_shared_memory_initializes_once(self):
+        obj = self.obj('shared', '''
+            volatile int initialized = 42, zero;
+            int get(void) { return initialized + zero; }
+            void set(int x) { initialized = x; zero = 3; }
+        ''', '-matomics', '-mbulk-memory')
+        for extra in [[], ['--strip-all', '--compress-relocations']]:
+            self.compare([obj], ['--shared-memory', '--import-memory', '--export=get',
+                '--export=set', '--initial-memory=131072', '--max-memory=262144', *extra],
+                '''(() => {
+                    const first = e.get(); e.set(96);
+                    const other = new WebAssembly.Instance(m, {env: {memory}}).exports;
+                    return [first, other.get(), e.get(), memory.buffer instanceof SharedArrayBuffer];
+                })()''', [42, 99, 99, True],
+                '{env: {memory: globalThis.memory = new WebAssembly.Memory({initial:2, maximum:4, shared:true})}}')
+
+    def test_shared_tls_allocations_and_template_reuse(self):
+        obj = self.obj('tls', '''
+            _Thread_local volatile int value = 42;
+            _Thread_local volatile int zero __attribute__((aligned(64)));
+            int get(void) { return value + zero; }
+            void set(int n) { value = n; zero = 1; }
+            int *address(void) { return (int *)&zero; }
+            extern void __wasm_init_tls(void *);
+            void reset(void *p) { __wasm_init_tls(p); }
+        ''', '-matomics', '-mbulk-memory')
+        self.compare([obj], ['--shared-memory', '--import-memory', '--export=get',
+            '--export=set', '--export=address', '--export=reset', '--export=__wasm_init_tls',
+            '--export=__tls_base', '--export=__tls_size', '--export=__tls_align',
+            '--initial-memory=262144', '--max-memory=524288'], '''(() => {
+                const first = e.get(); e.set(9);
+                const other = new WebAssembly.Instance(m, {env: {memory}}).exports;
+                new Uint8Array(memory.buffer, 131072, 1024).fill(255);
+                other.reset(131072);
+                const fresh = other.get(); other.set(19);
+                e.__wasm_init_tls(196608);
+                const freshAgain = e.get(); e.set(29);
+                const isolated = [e.get(), other.get()];
+                other.reset(131072);
+                return [first, fresh, freshAgain, ...isolated, other.get(),
+                    e.__tls_base.value, other.__tls_base.value, e.__tls_align.value,
+                    e.__tls_size.value > 0, e.address() % 64, other.address() % 64];
+            })()''', [42, 42, 42, 30, 20, 42, 196608, 131072, 64, True, 0, 0],
+            '{env: {memory: globalThis.memory = new WebAssembly.Memory({initial:4, maximum:8, shared:true})}}')
+
+    def test_shared_memory_concurrent_workers(self):
+        obj = self.obj('workers', '''
+            int counter = 7;
+            int increment(void) { return __atomic_add_fetch(&counter, 1, __ATOMIC_SEQ_CST); }
+            int get(void) { return __atomic_load_n(&counter, __ATOMIC_SEQ_CST); }
+        ''', '-matomics', '-mbulk-memory')
+        for linker in (BINARY, LLD):
+            out = self.link([obj], '--shared-memory', '--import-memory', '--export=increment',
+                '--export=get', '--initial-memory=131072', '--max-memory=262144', linker=linker)
+            js = r'''
+                const {Worker} = require('worker_threads');
+                const module = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));
+                const memory = new WebAssembly.Memory({initial:2, maximum:4, shared:true});
+                const gate = new SharedArrayBuffer(4);
+                const timeout = setTimeout(() => { console.error('worker timeout'); process.exit(1); }, 30000);
+                const workers = Array.from({length:4}, () => new Worker(`
+                    const {workerData:d,parentPort:p} = require('worker_threads');
+                    const gate = new Int32Array(d.gate);
+                    p.postMessage('ready'); Atomics.wait(gate, 0, 0);
+                    const e = new WebAssembly.Instance(d.module, {env:{memory:d.memory}}).exports;
+                    for (let i=0;i<1000;i++) e.increment();
+                    p.postMessage('done');
+                `, {eval:true,workerData:{module,memory,gate}}));
+                let ready=0, done=0;
+                for (const w of workers) {
+                    w.on('error', error => { console.error(error); process.exit(1); });
+                    w.on('message', message => {
+                        if (message === 'ready' && ++ready === workers.length) {
+                            Atomics.store(new Int32Array(gate),0,1); Atomics.notify(new Int32Array(gate),0);
+                        }
+                        if (message === 'done' && ++done === workers.length) {
+                            const e = new WebAssembly.Instance(module,{env:{memory}}).exports;
+                            console.log(e.get()); clearTimeout(timeout);
+                        }
+                    });
+                }
+            '''
+            self.assertEqual(run(NODE, '-e', js, out).stdout.strip(), '4007', linker)
+
+    def test_shared_memory_empty_tls_and_feature_errors(self):
+        plain = self.obj('plain', 'int get(void) { return 42; }')
+        out = self.dir / 'preserved.wasm'
+        out.write_bytes(b'previous output')
+        p = run(BINARY, '--no-entry', '--shared-memory', '--export=get', plain, '-o', out, ok=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('--shared-memory', p.stderr)
+        self.assertEqual(out.read_bytes(), b'previous output')
+        obj = self.obj('empty_tls', '_Thread_local int unused = 42; int get(void) { return 42; }',
+            '-matomics', '-mbulk-memory')
+        self.compare([obj], ['--shared-memory', '--initial-memory=131072', '--max-memory=131072', '--export=get',
+            '--export=__wasm_init_tls', '--export=__tls_size', '--export=__tls_align'],
+            '[e.get(), e.__wasm_init_tls(80000) === undefined, e.__tls_size.value, e.__tls_align.value, '
+            'e.memory.buffer instanceof SharedArrayBuffer]', [42, True, 0, 0, True])
+        out = self.link([obj], '--shared-memory', '--no-growable-memory', '--export=get')
+        self.assertEqual(self.execute(out, '(() => { try { e.memory.grow(1); return false; } catch (_) { return true; } })()'), True)
+
+    def test_shared_memory_assembly_feature_policy(self):
+        source = self.dir/'helper.s'
+        source.write_text("""
+.globl helper
+helper:
+  .functype helper () -> (i32)
+  i32.const 42
+  end_function
+""")
+        helper = source.with_suffix('.o')
+        run(CLANG, '--target=wasm32', '-c', source, '-o', helper)
+        caller = self.obj('caller', 'extern int helper(void); int get(void) { return helper(); }',
+            '-matomics', '-mbulk-memory')
+        self.compare([caller, helper], ['--shared-memory', '--export=get'], 'e.get()', 42)
+        # A disallowed shared-mem policy must still reject the combined link.
+        source.write_text(source.read_text() + """
+.section .custom_section.target_features,"",@
+.int8 1
+.int8 45
+.int8 10
+.ascii "shared-mem"
+""")
+        run(CLANG, '--target=wasm32', '-c', source, '-o', helper)
+        for linker in [BINARY, LLD]:
+            p = run(linker, '--no-entry', '--shared-memory', '--export=get', caller, helper,
+                '-o', self.dir/'bad.wasm', ok=False)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn('disallowed', p.stderr)
+
+    def test_shared_memory_tls_lto(self):
+        for mode in ['-flto', '-flto=thin']:
+            obj = self.obj('tls_lto', '_Thread_local volatile int x = 42; int get(void) { return x; }',
+                '-matomics', '-mbulk-memory', mode)
+            self.compare([obj], ['--shared-memory', '--export=get', '--export=__wasm_init_tls'],
+                '[e.get(), (e.__wasm_init_tls(80000), e.get())]', [42, 42])
+
+
     def test_cross_object_calls_data_and_bss(self):
         a = self.obj('a', 'extern int value; extern int twice(int); int zero; int result(void) { zero = twice(value); return zero; }')
         b = self.obj('b', 'int value = 21; int twice(int x) { return x * 2; }')
