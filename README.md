@@ -123,8 +123,10 @@ or `llvm-cvtres` and `llvm-mt` elsewhere. These tools run inside each full link.
 `--subsystem console|windows` selects the subsystem. `--pdb` writes a
 deterministic PDB with per-object modules, merged embedded CodeView types in
 TPI/IPI, remapped function/local/inline symbols, source checksums, and relocated
-line tables. Type-server PDBs and precompiled type streams are not supported;
-compile with `/Z7` without a PCH. Name/address indexes and section metadata support CDB symbol lookup, source
+line tables. Compiler type-server PDBs (`/Zi`) and precompiled type streams
+(`/Z7` with `/Yc` and `/Yu`) are supported; include the PCH provider object in the
+link. PCH types use the scalar merger and fall back to full links for debug-type
+edits. Name/address indexes and section metadata support CDB symbol lookup, source
 breakpoints, locals, and stacks; application-level debugger parity is still to
 be validated (see [Windows validation](scripts/windows-perf.md)). The **ARM64** target
 runs the same pipeline (machine inferred from the objects) with the ARM64

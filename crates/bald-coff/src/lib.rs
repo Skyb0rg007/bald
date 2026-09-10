@@ -22,6 +22,11 @@ pub const IMAGE_FILE_MACHINE_UNKNOWN: u16 = 0;
 pub const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 pub const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
 
+/// Embedded CodeView types, including the precompiled-header provider stream.
+pub fn is_codeview_type_section(name: &[u8]) -> bool {
+    matches!(name, b".debug$T" | b".debug$P")
+}
+
 // --- Section characteristics (flags) --------------------------------------
 pub const IMAGE_SCN_CNT_CODE: u32 = 0x0000_0020;
 pub const IMAGE_SCN_CNT_INITIALIZED_DATA: u32 = 0x0000_0040;

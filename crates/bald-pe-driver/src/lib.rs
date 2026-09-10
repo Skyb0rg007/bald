@@ -1394,7 +1394,7 @@ fn link_inner<'link>(
         if input_context.cache_recorder().is_enabled() {
             for object in &objects {
                 for section in &object.sections {
-                    if object.section_name(section) == b".debug$T" {
+                    if bald_coff::is_codeview_type_section(object.section_name(section)) {
                         for path in bald_pe_pdb::type_server_search_paths(
                             object.section_data(section),
                             &object.name,

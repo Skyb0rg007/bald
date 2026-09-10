@@ -3,6 +3,229 @@
 use bald_test_support::pe::*;
 use std::{path::Path, process::Command};
 
+/// Handwritten MSVC PCH records exercise the actual format on every host:
+/// clang-cl's /Yc does not emit LF_PRECOMP/LF_ENDPRECOMP.
+#[test]
+fn precompiled_codeview_types_match_lld() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let provider = t.cc(
+        "pch.s",
+        r#"
+        .text
+        .globl pch_anchor
+    pch_anchor:
+        ret
+        .section .debug$P,"dr"
+        .long 4
+        .short 10, 0x1001
+        .long 0x74
+        .short 1
+        .byte 0xf2, 0xf1
+        .short 6, 0x0014
+        .long 42
+        .short 10, 0x1002
+        .long 0x1000, 0x1000c
+    "#,
+    );
+    let consumer_source = r#"
+        .text
+        .globl entry
+    entry:
+        mov $42, %eax
+        ret
+        .section .debug$T,"dr"
+        .long 4
+        .short precomp_end-precomp
+    precomp:
+        .short 0x1509
+        .long 0x1000, 1, 42
+        .asciz "C:\\old\\pch.obj"
+        .p2align 2, 0xf1
+    precomp_end:
+        .short 10, 0x1002
+        .long 0x1000, 0x1000c
+        .section .debug$S,"dr"
+        .long 4, 0xf1, symbols_end-symbols
+    symbols:
+        .short udt_end-udt
+    udt:
+        .short 0x1108
+        .long 0x1001
+        .asciz "PchPointer"
+        .p2align 2, 0
+    udt_end:
+    symbols_end:
+    "#;
+    let consumer = t.cc("consumer.s", consumer_source);
+    let mut dumps = Vec::new();
+    for linker in [env!("CARGO_BIN_EXE_bald"), "lld-link"] {
+        let stem = if linker == "lld-link" { "lld" } else { "bald" };
+        let pdb = t.path(&format!("{stem}.pdb"));
+        let mut command = Command::new(linker);
+        if stem == "bald" {
+            command.args(["--no-fork", "/incremental", "--stats"]);
+        }
+        command
+            .args([
+                "/entry:entry",
+                "/nodefaultlib",
+                "/subsystem:console",
+                "/debug:full",
+            ])
+            .arg(format!("/out:{}", t.path(&format!("{stem}.exe")).display()))
+            .arg(format!("/pdb:{}", pdb.display()))
+            .arg(&consumer)
+            .arg(&provider);
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{stem}: {output:?}");
+        let dump = Command::new("llvm-pdbutil")
+            .args(["dump", "-types", "-ids", "-symbols", "-globals"])
+            .arg(&pdb)
+            .output()
+            .unwrap();
+        assert!(dump.status.success(), "{dump:?}");
+        let text = String::from_utf8(dump.stdout).unwrap();
+        for expected in ["LF_MODIFIER", "LF_POINTER", "PchPointer", "0x1001"] {
+            assert!(text.contains(expected), "missing {expected}: {text}");
+        }
+        assert!(
+            !text.contains("LF_ENDPRECOMP") && !text.contains("LF_PRECOMP"),
+            "{text}"
+        );
+        dumps.push(text);
+        if stem == "bald" {
+            let warm = command.output().unwrap();
+            assert!(warm.status.success(), "{warm:?}");
+            assert!(
+                String::from_utf8_lossy(&warm.stderr).contains("null-link"),
+                "{warm:?}"
+            );
+            // Editing the shared prefix must invalidate every consumer map.
+            let source = std::fs::read_to_string(t.path("pch.s")).unwrap();
+            t.cc("pch.s", &source.replace(".long 0x74", ".long 0x75"));
+            let changed = command.output().unwrap();
+            assert!(changed.status.success(), "{changed:?}");
+            assert!(!String::from_utf8_lossy(&changed.stderr).contains("null-link"));
+            let changed_types = Command::new("llvm-pdbutil")
+                .args(["dump", "-types"])
+                .arg(&pdb)
+                .output()
+                .unwrap();
+            assert!(changed_types.status.success(), "{changed_types:?}");
+            assert!(
+                String::from_utf8_lossy(&changed_types.stdout).contains("0x0075"),
+                "{changed_types:?}"
+            );
+            t.cc(
+                "consumer.s",
+                &consumer_source.replace("0x1000, 1, 42", "0x1000, 2, 42"),
+            );
+            let mismatch = command.output().unwrap();
+            assert!(!mismatch.status.success(), "{mismatch:?}");
+            assert!(
+                String::from_utf8_lossy(&mismatch.stderr).contains("PCH type count mismatch"),
+                "{mismatch:?}"
+            );
+            t.cc("consumer.s", consumer_source);
+            t.cc("pch.s", &source);
+        }
+    }
+    for kind in ["LF_MODIFIER", "LF_POINTER"] {
+        assert_eq!(dumps[0].matches(kind).count(), 1);
+        assert_eq!(
+            dumps[0].matches(kind).count(),
+            dumps[1].matches(kind).count()
+        );
+    }
+    let type_dump = |text: &str| {
+        text.split("Types (IPI Stream)")
+            .next()
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(type_dump(&dumps[0]), type_dump(&dumps[1]));
+}
+
+/// The native compiler complements the portable record fixture with real PCHs.
+#[cfg(windows)]
+#[test]
+fn msvc_precompiled_types_survive_archive_relocation() {
+    let t = P::new();
+    std::fs::write(t.path("pch.h"), "struct PchValue { int number; };\n").unwrap();
+    std::fs::write(
+        t.path("pch.cpp"),
+        "#include \"pch.h\"\nextern \"C\" int helper(PchValue* p){return p->number+1;}\n",
+    )
+    .unwrap();
+    std::fs::write(t.path("consumer.cpp"), "#include \"pch.h\"\nextern \"C\" int helper(PchValue*);\nextern \"C\" int entry(){PchValue local={41};return helper(&local);}\n").unwrap();
+    for (stem, mode) in [("pch", "/Ycpch.h"), ("consumer", "/Yupch.h")] {
+        let output = Command::new("cl.exe")
+            .current_dir(t.dir.path())
+            .args([
+                "/nologo",
+                "/c",
+                "/Z7",
+                "/Od",
+                "/GS-",
+                "/GR-",
+                "/Fppch.pch",
+                mode,
+            ])
+            .arg(format!("/Fo{stem}.obj"))
+            .arg(format!("{stem}.cpp"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    let records = Command::new("llvm-readobj")
+        .arg("--codeview")
+        .arg(t.path("consumer.obj"))
+        .output()
+        .unwrap();
+    assert!(records.status.success(), "{records:?}");
+    assert!(
+        String::from_utf8_lossy(&records.stdout).contains("LF_PRECOMP"),
+        "{records:?}"
+    );
+    let archive = t.path("relocated.lib");
+    let output = Command::new("llvm-lib")
+        .arg(format!("/out:{}", archive.display()))
+        .arg(t.path("pch.obj"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    std::fs::remove_file(t.path("pch.obj")).unwrap();
+    std::fs::remove_file(t.path("pch.pch")).unwrap();
+    let image = t.path("pch.exe");
+    let pdb = t.path("pch.pdb");
+    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "/entry:entry", "/nodefaultlib", "/debug:full"])
+        .arg(format!("/out:{}", image.display()))
+        .arg(format!("/pdb:{}", pdb.display()))
+        .arg(t.path("consumer.obj"))
+        .arg(archive)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
+    let dump = Command::new("llvm-pdbutil")
+        .args(["dump", "-types", "-symbols"])
+        .arg(pdb)
+        .output()
+        .unwrap();
+    assert!(dump.status.success(), "{dump:?}");
+    let text = String::from_utf8_lossy(&dump.stdout);
+    for name in ["PchValue", "helper", "local"] {
+        assert!(text.contains(name), "missing {name}: {text}");
+    }
+    assert!(!text.contains("<unknown UDT>"), "{text}");
+}
+
 /// MSVC /Zi objects use independently numbered TPI/IPI streams in a shared
 /// compiler PDB. Relocation beside an archive must work after its build path
 /// disappears, including objects compiled at earlier ages of that same PDB.

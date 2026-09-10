@@ -255,7 +255,7 @@ fn collect_pdb_module<'a>(
     }
     let mut debug = Vec::new();
     for (section_index, section) in object.sections.iter().enumerate() {
-        if object.section_name_at(section_index) == b".debug$T" {
+        if bald_coff::is_codeview_type_section(object.section_name_at(section_index)) {
             if !module.types.is_empty() {
                 bail!("{}: multiple CodeView type sections", object.name);
             }
