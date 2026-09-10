@@ -153,6 +153,20 @@ pub struct ValidationOptions {
     pub heap_commit: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IcfMode {
+    #[default]
+    None,
+    Safe,
+    All,
+}
+
+impl IcfMode {
+    pub fn enabled(self) -> bool {
+        self != Self::None
+    }
+}
+
 pub struct PeOptions {
     pub auto_import: bool,
     pub runtime_pseudo_reloc: bool,
@@ -171,7 +185,7 @@ pub struct PeOptions {
     /// Discard unreferenced COMDAT sections after duplicate selection.
     pub gc_sections: bool,
     /// Fold identical code and compatible COMDAT metadata.
-    pub icf: bool,
+    pub icf: IcfMode,
     pub image_base: u64,
     pub subsystem: u16,
     pub entry: String,
@@ -218,7 +232,7 @@ impl Default for PeOptions {
             pdb_source_path: None,
             natvis: Vec::new(),
             gc_sections: false,
-            icf: false,
+            icf: IcfMode::None,
             image_base: 0x1_4000_0000,
             subsystem: SUBSYSTEM_CONSOLE,
             entry: "mainCRTStartup".into(),

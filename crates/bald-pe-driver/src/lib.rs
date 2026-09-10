@@ -5,6 +5,7 @@ mod directives;
 mod lto;
 mod relink;
 mod resources;
+pub use bald_pe_write_plan::IcfMode;
 pub use relink::try_relink;
 
 use anyhow::{Context, Result};
@@ -826,7 +827,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub image_base: Option<u64>,
     pub allow_multiple_definition: bool,
     pub gc_sections: bool,
-    pub icf: bool,
+    pub icf: IcfMode,
     pub incremental: bool,
     pub options: &'view PeArgs,
 }

@@ -1,9 +1,17 @@
 //! Input-section placement and traditional import contribution planning.
 
+mod addrsig;
 mod gc;
 mod icf;
 mod merge;
 pub use gc::GcOptions;
+
+#[derive(Clone, Copy, Default)]
+pub struct IcfOptions<'a> {
+    pub mode: bald_pe_write_plan::IcfMode,
+    pub exports: &'a [String],
+    pub export_all: bool,
+}
 
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -137,13 +145,13 @@ pub fn plan_with_gc<'a>(
     objects: &'a [CoffObject<'a>],
     gc: Option<GcOptions<'_>>,
 ) -> Result<SectionPlan<'a>> {
-    plan_with_optimizations(objects, gc, false)
+    plan_with_optimizations(objects, gc, IcfOptions::default())
 }
 
 pub fn plan_with_optimizations<'a>(
     objects: &'a [CoffObject<'a>],
     gc: Option<GcOptions<'_>>,
-    icf: bool,
+    icf: IcfOptions<'_>,
 ) -> Result<SectionPlan<'a>> {
     plan_with_security(objects, gc, icf, false)
 }
@@ -151,7 +159,7 @@ pub fn plan_with_optimizations<'a>(
 pub fn plan_with_security<'a>(
     objects: &'a [CoffObject<'a>],
     gc: Option<GcOptions<'_>>,
-    icf: bool,
+    icf: IcfOptions<'_>,
     guard_cf: bool,
 ) -> Result<SectionPlan<'a>> {
     plan_with_security_timed(objects, gc, icf, guard_cf, false, &mut |_| {})
@@ -160,7 +168,7 @@ pub fn plan_with_security<'a>(
 pub fn plan_with_security_timed<'a>(
     objects: &'a [CoffObject<'a>],
     gc: Option<GcOptions<'_>>,
-    icf: bool,
+    icf: IcfOptions<'_>,
     guard_cf: bool,
     incremental: bool,
     phase: &mut dyn FnMut(&str),
@@ -197,8 +205,20 @@ pub fn plan_with_security_timed<'a>(
         None
     };
     phase("pe-gc");
-    let folds = if icf {
-        icf::fold(objects, &comdat_info, &comdat_kept, definitions, phase)
+    let folds = if icf.mode.enabled() {
+        let unique = if icf.mode == bald_pe_write_plan::IcfMode::Safe {
+            Some(addrsig::keep_unique(objects, icf)?)
+        } else {
+            None
+        };
+        icf::fold(
+            objects,
+            &comdat_info,
+            &comdat_kept,
+            definitions,
+            unique.as_deref(),
+            phase,
+        )
     } else {
         drop(definitions);
         FxHashMap::default()

@@ -16,7 +16,9 @@ use bald_pe_write_plan::{
     AssignedExport, DebugPlan, OutSec, Placement, TraditionalImportPlan, ValidationOptions,
     validate_options,
 };
-use bald_pe_write_sections::{GcOptions, SectionPlan, plan_with_security_timed as plan_sections};
+use bald_pe_write_sections::{
+    GcOptions, IcfOptions, SectionPlan, plan_with_security_timed as plan_sections,
+};
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 pub struct Prepared<'a> {
@@ -59,7 +61,7 @@ pub struct Prepared<'a> {
 pub struct PrepareOptions<'a> {
     pub incremental: bool,
     pub gc_entry: Option<&'a str>,
-    pub icf: bool,
+    pub icf: bald_pe_write_plan::IcfMode,
     pub guard_cf: bool,
     pub delay_load: &'a [String],
     pub validation: ValidationOptions,
@@ -136,7 +138,11 @@ pub fn prepare_timed<'a>(
             export_all: opts.exports.all_symbols,
             imports: source_imports,
         }),
-        opts.icf,
+        IcfOptions {
+            mode: opts.icf,
+            exports: opts.exports.requests,
+            export_all: opts.exports.all_symbols,
+        },
         opts.guard_cf,
         opts.incremental,
         phase,

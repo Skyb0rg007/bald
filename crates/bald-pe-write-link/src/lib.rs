@@ -320,22 +320,23 @@ fn link_output<'a>(
             let section = &prepared.outsecs[def.out.index()];
             (section.file_off + def.rva - section.rva) as usize
         });
-    let incremental = (opts.incremental && opts.incremental_record && !opts.icf).then(|| {
-        incremental::record(
-            objects,
-            imports,
-            &prepared,
-            &file,
-            protected,
-            &pdb.patches,
-            opts.incremental_inputs.as_ref(),
-            &symbols,
-            &import_addresses,
-            &section_numbers,
-            opts,
-            &pdb.states,
-        )
-    });
+    let incremental =
+        (opts.incremental && opts.incremental_record && !opts.icf.enabled()).then(|| {
+            incremental::record(
+                objects,
+                imports,
+                &prepared,
+                &file,
+                protected,
+                &pdb.patches,
+                opts.incremental_inputs.as_ref(),
+                &symbols,
+                &import_addresses,
+                &section_numbers,
+                opts,
+                &pdb.states,
+            )
+        });
     Ok(LinkOutput {
         incremental,
         image: file,

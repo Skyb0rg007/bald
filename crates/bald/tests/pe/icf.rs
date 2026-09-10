@@ -2,6 +2,9 @@
 use bald_test_support::{bald_executable, pe::*};
 use std::{collections::BTreeMap, path::Path, process::Command};
 
+#[path = "icf_safe.rs"]
+mod safe;
+
 fn run(command: &mut Command) -> String {
     let output = command.output().unwrap();
     assert!(

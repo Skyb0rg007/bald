@@ -188,27 +188,6 @@ int mainCRTStartup(void) { return 42; }
 }
 
 #[test]
-fn pe_rejects_requested_safe_icf_instead_of_ignoring_it() {
-    if !tools() {
-        eprintln!("skipping: LLVM PE tools unavailable");
-        return;
-    }
-    let t = P::new();
-    let obj = t.cc("icf.c", "int mainCRTStartup(void) { return 42; }");
-    let out = Command::new(bald_executable())
-        .args(["--no-fork", "--icf=safe", "-e", "mainCRTStartup", "-o"])
-        .arg(t.path("icf.exe"))
-        .arg(obj)
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("address-significance-aware safe ICF is not implemented")
-    );
-}
-
-#[test]
 fn gc_keeps_strong_comdat_data_that_overrides_an_earlier_common() {
     if !tools() {
         eprintln!("skipping: LLVM PE tools unavailable");

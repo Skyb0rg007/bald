@@ -2857,6 +2857,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-binary-read",
  "bald-coff",
  "bald-coff-archive",
  "bald-parallel-write",

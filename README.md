@@ -88,8 +88,10 @@ selected leader. `--gc-sections` (also `/OPT:REF`) then discards unreachable
 COMDAT code/data and their unwind/debug contributions; entry points, exports,
 `/INCLUDE` roots and TLS metadata remain live. `/OPT:ICF` (also `--icf=all`)
 folds identical functions and compatible unwind metadata, comparing bytes and
-relocation graphs while preserving symbol/debug aliases. `--icf=safe` remains
-unsupported and is rejected explicitly.
+relocation graphs while preserving symbol/debug aliases. `--icf=safe` (also
+`/OPT:SAFEICF`) uses Clang's `.llvm_addrsig` metadata to keep address-significant
+functions and exports distinct. Objects without that metadata conservatively
+protect their definitions and references, including targets in other objects.
 **Static archives** are extracted lazily by a reachability fixpoint — only
 referenced members are pulled, including transitive roots introduced by COFF
 `.drectve` `/INCLUDE:` options and libraries requested transitively through

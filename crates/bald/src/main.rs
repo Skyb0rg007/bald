@@ -766,12 +766,6 @@ fn link<'arg: 'link, 'link>(
             };
         }
         InputFormat::Coff => {
-            if args.common.icf == bald_args_common::IcfArg::Safe {
-                return Err(bald_error::message(
-                    ErrorKind::UnsupportedFeature,
-                    "PE address-significance-aware safe ICF is not implemented",
-                ));
-            }
             let request = bald_pe_driver::LinkRequest {
                 worker_route: pe_route,
                 inputs: &args.common.inputs,
@@ -784,7 +778,11 @@ fn link<'arg: 'link, 'link>(
                 allow_multiple_definition: args.common.allow_multiple_def,
                 options: &args.pe,
                 gc_sections: args.elf.layout.gc_sections,
-                icf: args.common.icf == bald_args_common::IcfArg::All,
+                icf: match args.common.icf {
+                    bald_args_common::IcfArg::None => bald_pe_driver::IcfMode::None,
+                    bald_args_common::IcfArg::Safe => bald_pe_driver::IcfMode::Safe,
+                    bald_args_common::IcfArg::All => bald_pe_driver::IcfMode::All,
+                },
                 incremental: args.elf.linking.incremental,
             };
             if let Some(result) = bald_pe_driver::try_relink(

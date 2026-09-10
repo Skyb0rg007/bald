@@ -94,6 +94,9 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
                 } else if option.eq_ignore_ascii_case("icf") {
                     state.common.icf = bald_args_common::IcfArg::All;
                     explicit_icf = true;
+                } else if option.eq_ignore_ascii_case("safeicf") {
+                    state.common.icf = bald_args_common::IcfArg::Safe;
+                    explicit_icf = true;
                 } else if option.eq_ignore_ascii_case("noicf") {
                     state.common.icf = Default::default();
                     explicit_icf = true;
@@ -101,7 +104,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
                     // PE string tail merging is disabled.
                 } else {
                     bail!(
-                        "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, ICF, NOICF"
+                        "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, ICF, SAFEICF, NOICF"
                     );
                 }
             }
