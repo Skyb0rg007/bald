@@ -112,6 +112,9 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let mut active = Vec::new();
     let mut lazy = Vec::new();
     let mut lto = crate::lto::Lto::new();
+    let mut libraries = Vec::<crate::dso::Library>::new();
+    let mut library_paths = Vec::new();
+    let mut shared_definitions = BTreeMap::new();
     let mut stubs = BTreeMap::<String, Vec<String>>::new();
     let storage = bald_input_storage::LinkStorage::new();
     let context = bald_input_load::InputContext::new(
@@ -142,6 +145,29 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                         .collect(),
                 );
             }
+            continue;
+        }
+        if let Some(library) = crate::dso::Library::parse(path, bytes)? {
+            ensure!(
+                opts.shared,
+                "shared-library inputs currently require --shared"
+            );
+            let canonical = path.canonicalize()?;
+            if let Some(index) = libraries.iter().position(|old| old.name == library.name) {
+                ensure!(
+                    library_paths[index] == canonical,
+                    "conflicting shared-library dependency name: {}",
+                    library.name
+                );
+                continue;
+            }
+            library_paths.push(canonical);
+            for name in library.exports.keys() {
+                shared_definitions
+                    .entry(name.clone())
+                    .or_insert(libraries.len());
+            }
+            libraries.push(library);
             continue;
         }
         let thin = bytes.starts_with(bald_input_archive::THIN_MAGIC);
@@ -210,7 +236,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             );
         }
         lto.extend_needed(&mut needed)?;
-        needed.retain(|n| !defs.contains_key(n));
+        needed.retain(|n| !defs.contains_key(n) && !shared_definitions.contains_key(n));
         loop {
             let dependencies: Vec<_> = needed
                 .iter()
@@ -265,6 +291,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             .iter()
             .enumerate()
             .any(|(i, o)| active[i] && o.memory64)
+            || (!active.iter().any(|a| *a) && libraries.iter().any(|lib| lib.memory64))
     });
     for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         ensure!(
@@ -282,6 +309,13 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         .enumerate()
         .filter(|(i, _)| active[*i])
         .any(|(_, object)| object.tables.iter().any(|table| table.ty == 4));
+    for library in &libraries {
+        ensure!(
+            library.memory64 == memory64,
+            "memory width mismatch in shared library {}",
+            library.name
+        );
+    }
     let pointer_type = if memory64 { 0x7e } else { 0x7f };
     let address_limit = if memory64 {
         u64::MAX
@@ -684,6 +718,40 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         let s = &o.symbols[r.1];
         if !s.undefined() {
             continue;
+        }
+        if let Some(&index) = shared_definitions.get(&s.name) {
+            let library = &libraries[index];
+            let export = &library.exports[&s.name];
+            ensure!(
+                export.flags & 0x100 == 0,
+                "dynamic TLS import {} is unsupported",
+                s.name
+            );
+            let compatible = match s.kind {
+                0 => {
+                    export.kind == wasmparser::ExternalKind::Func
+                        && export.signature == function_type(&objects, *r)?
+                }
+                1 => {
+                    export.kind == wasmparser::ExternalKind::Global
+                        && export.ty == u32::from(pointer_type)
+                }
+                2 => {
+                    export.kind == wasmparser::ExternalKind::Global
+                        && export.ty == o.globals[s.index as usize].ty
+                }
+                4 => {
+                    export.kind == wasmparser::ExternalKind::Tag
+                        && export.signature == o.types[o.tag_imports[s.index as usize].ty as usize]
+                }
+                _ => false,
+            };
+            ensure!(
+                compatible,
+                "shared-library symbol type mismatch for {} in {}",
+                s.name,
+                library.name
+            );
         }
         match (s.kind, s.name.as_str()) {
             (0, "__wasm_call_ctors") => want_ctors = true,
@@ -1445,6 +1513,15 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         }
         code_offsets = locations;
     }
+    // A module with no table operations is compatible with either host table
+    // width. Do not impose a guessed table32 import on table-free wasm64 code.
+    let import_table = opts.import_table
+        && (!opts.shared
+            || !table_functions.is_empty()
+            || objects
+                .iter()
+                .enumerate()
+                .any(|(i, o)| active[i] && !o.tables.is_empty()));
     let mut output = b"\0asm\x01\0\0\0".to_vec();
     let mut p = vec![];
     if opts.shared {
@@ -1474,6 +1551,15 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         name(&mut p, "dylink.0");
         p.push(1);
         blob(&mut p, &info);
+        if !libraries.is_empty() {
+            info.clear();
+            uint(&mut info, libraries.len() as u32);
+            for library in &libraries {
+                name(&mut info, &library.name);
+            }
+            p.push(2);
+            blob(&mut p, &info);
+        }
         let mut weak = BTreeSet::new();
         for r in &symbols {
             let sym = &objects[r.0].symbols[r.1];
@@ -1511,7 +1597,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     if !imports.is_empty()
         || !global_imports.is_empty()
         || !tag_imports.is_empty()
-        || opts.import_table
+        || import_table
         || opts.import_memory.is_some()
     {
         p.clear();
@@ -1521,7 +1607,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 + global_imports.len() as u32
                 + tag_imports.len() as u32
                 + u32::from(opts.import_memory.is_some())
-                + u32::from(opts.import_table),
+                + u32::from(import_table),
         );
         for (i, ty) in &imports {
             name(&mut p, &i.module);
@@ -1542,7 +1628,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             p.push(import.ty as u8);
             p.push((import.ty >> 8) as u8);
         }
-        if opts.import_table {
+        if import_table {
             name(&mut p, "env");
             name(&mut p, "__indirect_function_table");
             p.extend([1, 0x70, if table64 { 4 } else { 0 }]);
@@ -1591,7 +1677,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let need_table = opts.export_table
         || !table_functions.is_empty()
         || symbols.iter().any(|r| objects[r.0].symbols[r.1].kind == 5);
-    if need_table && !opts.import_table {
+    if need_table && !import_table {
         p.clear();
         uint(&mut p, 1);
         p.push(0x70);

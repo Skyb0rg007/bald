@@ -94,8 +94,22 @@ are recomputed by the fixup function, so applying fixups again does not add the
 base twice. Full/ThinLTO and partial-link inputs reuse the existing pipeline with
 PIC code generation. Legacy memory64/table32 and newer table64 ABIs are supported.
 
-Shared-library inputs, dependency records, dynamic main executables (`--pie`),
-dynamic TLS and shared-memory side modules remain unsupported. Final memory and
+Shared links can consume other `dylink.0` libraries. Their public interfaces
+participate in symbol resolution and type checks; their code/data remain in the
+separate runtime-loaded module. `-lfoo` searches each `-L` directory for
+`libfoo.so` before `libfoo.a`; `-l:libfoo.a` selects an exact archive name.
+Explicit native definitions override shared providers, and shared providers
+satisfy references before lazy archive extraction. Listed dependencies are
+recorded by basename in input order. Repeating the same library is deduplicated;
+different files with the same dependency basename are rejected.
+
+```sh
+target/release/bald-wasm --shared consumer.o -L libraries -lprovider -o consumer.so
+```
+
+Only shared output currently accepts shared-library inputs. `--as-needed`,
+runtime search paths, dynamic main executables (`--pie`), dynamic TLS and
+shared-memory side modules remain unsupported. Final memory and
 stack layout options are rejected. Emscripten loader acceptance tests deliberately
 use its SDK linker for the host executable and bald for side modules:
 
@@ -141,7 +155,7 @@ modes. The same workloads also pass through a partial link using the scripts’
 
 ## Separate parity work
 
-Shared-library inputs, dynamic main executables, multiple/custom tables,
+Dynamic main executables, multiple/custom tables,
 GC/reference-type objects and passive input data/element segments remain
 unsupported. Shared output is supported as described above. Ordinary active object data segments are supported and become
 passive output segments when linking shared memory. `--compress-relocations` removes padding from code relocations using the shared

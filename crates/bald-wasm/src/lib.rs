@@ -3,6 +3,7 @@
 mod archive;
 mod binary;
 mod compress;
+mod dso;
 mod link;
 mod lto;
 mod metadata;
@@ -147,7 +148,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nDynamic main executables and shared-library inputs are unsupported."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nShared-library inputs require --shared; dynamic main executables are unsupported."
                 );
                 return Ok(());
             }
@@ -296,7 +297,7 @@ pub fn run(args: &[&str]) -> Result<()> {
         opts.table_base = opts.table_base.max(1);
     }
     for (index, n) in libraries {
-        opts.inputs[index].0 = library(&n, &search)?;
+        opts.inputs[index].0 = library(&n, &search, opts.shared)?;
     }
     ensure!(
         !opts.compress_relocations || opts.strip_debug,
@@ -352,14 +353,17 @@ pub fn run(args: &[&str]) -> Result<()> {
         .with_context(|| format!("writing {}", opts.output.display()))?;
     Ok(())
 }
-fn library(name: &str, search: &[PathBuf]) -> Result<PathBuf> {
-    let filename = name
-        .strip_prefix(':')
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("lib{name}.a"));
+fn library(name: &str, search: &[PathBuf], shared: bool) -> Result<PathBuf> {
+    let filenames = if let Some(exact) = name.strip_prefix(':') {
+        vec![exact.to_owned()]
+    } else if shared {
+        vec![format!("lib{name}.so"), format!("lib{name}.a")]
+    } else {
+        vec![format!("lib{name}.a")]
+    };
     search
         .iter()
-        .map(|dir| dir.join(&filename))
+        .flat_map(|dir| filenames.iter().map(move |name| dir.join(name)))
         .find(|p| p.is_file())
         .with_context(|| format!("cannot find library {name}"))
 }

@@ -27,6 +27,7 @@ def main():
     parser.add_argument('--bald', default='target/release/bald-wasm')
     parser.add_argument('--lld', default='wasm-ld')
     parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
+    parser.add_argument('--dependency', action='store_true', help='link against a shared-library dependency')
     parser.add_argument('--shared-library', action='store_true')
     parser.add_argument('--relocatable', action='store_true')
     parser.add_argument('--memory64', action='store_true')
@@ -37,6 +38,8 @@ def main():
     args = parser.parse_args()
     if args.samples < 1 or any(n < 1 for n in args.objects):
         parser.error('object and sample counts must be positive')
+    if args.dependency and not args.shared_library:
+        parser.error('--dependency requires --shared-library')
     if args.shared_library and (args.relocatable or args.shared_memory):
         parser.error('shared libraries cannot combine with partial/shared-memory output')
     if args.relocatable and (args.shared_memory or args.compress_relocations):
@@ -63,6 +66,7 @@ def main():
         'memory64': args.memory64,
         'relocatable': args.relocatable,
         'shared_library': args.shared_library,
+        'dependency': args.dependency,
         'link_flags': [*base_flags, *flags],
         'shared_memory': args.shared_memory,
         'compress_relocations': args.compress_relocations,
@@ -86,11 +90,20 @@ def main():
                     + f' int unused{i}(int x) {{ return x*{i+2}; }}\n')
                 if args.shared_memory or args.shared_library:
                     source.write_text(f'volatile int value{i} = 1;\n' + source.read_text().replace('return x+1;', f'return x+value{i};').replace('(x)+1;', f'(x)+value{i};'))
+                if args.dependency and i == n-1:
+                    source.write_text('extern int external_value(void);\n'+source.read_text().replace(f'x+value{i}', 'x+external_value()'))
                 if args.memory64:
                     source.write_text(re.sub(r'\bint\b', 'long', source.read_text()))
                 obj = source.with_suffix('.o')
                 run(['clang','--target='+('wasm64' if args.memory64 else 'wasm32')+'-unknown-unknown','-O2','-ffunction-sections',*compile_flags,'-c',source,'-o',obj])
                 objects.append(obj)
+            dependency = work / 'libexternal.so'
+            if args.dependency:
+                provider = work / 'provider.c'
+                provider.write_text(('long' if args.memory64 else 'int')+' external_value(void){return 1;}')
+                run(['clang','--target='+('wasm64' if args.memory64 else 'wasm32')+'-unknown-unknown','-fPIC','-fvisibility=default','-O2','-c',provider,'-o',provider.with_suffix('.o')])
+                run([args.lld,'--shared',*(['-mwasm64'] if args.memory64 else []),provider.with_suffix('.o'),'-o',dependency])
+                objects.append(dependency)
             response = work / 'inputs.rsp'
             response.write_text('\n'.join(f'"{o}"' for o in objects))
             results = {name: {'instructions': [], 'counter_running_percent': [], 'output_bytes': 0} for name in ['bald', 'lld']}
@@ -107,12 +120,15 @@ def main():
                     js = """const fs=require('fs'); const wide=process.argv[3]==='64',ptr=n=>wide?BigInt(n):n;
                     const memory=new WebAssembly.Memory({initial:16,...(wide?{address:'i64'}:{})});
                     const table=new WebAssembly.Table({initial:2048,element:'anyfunc'});
-                    const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1])),{env:{
+                    const env={
                     memory,__indirect_function_table:table,__memory_base:ptr(4096),__table_base:ptr(1),__table_base32:1,
-                    __stack_pointer:new WebAssembly.Global({value:wide?'i64':'i32',mutable:true},ptr(65536))}}).exports;
+                    __stack_pointer:new WebAssembly.Global({value:wide?'i64':'i32',mutable:true},ptr(65536))};
+                    if(process.argv[4]) { const d=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[4])),{env}).exports;
+                    d.__wasm_apply_data_relocs?.();d.__wasm_call_ctors?.();env.external_value=d.external_value; }
+                    const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1])),{env}).exports;
                     e.__wasm_apply_data_relocs();e.__wasm_call_ctors();
                     if(Number(e.f0(ptr(0)))!==Number(process.argv[2]))process.exit(1);"""
-                run(['node',*node_flags,'-e',js,executable,n,'64' if args.memory64 else '32'])
+                run(['node',*node_flags,'-e',js,executable,n,'64' if args.memory64 else '32',*([dependency] if args.dependency else [])])
                 results[name]['output_bytes'] = out.stat().st_size
             for sample in range(args.samples):
                 order = [('bald',bald),('lld',args.lld)]

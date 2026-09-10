@@ -20,6 +20,20 @@ def expand(args):
             yield arg
 
 
+def shared_library(path):
+    with open(path, 'rb') as source:
+        head = source.read(64)
+    if not head.startswith(b'\0asm\1\0\0\0\0'):
+        return False
+    pos = 9
+    try:
+        while head[pos] & 128: pos += 1
+        pos += 1
+        return head[pos:pos+9] == b'\x08dylink.0'
+    except IndexError:
+        return False  # The actual linker reports malformed inputs.
+
+
 real = os.environ['BALD_REAL_LINKER']
 args = list(expand(sys.argv[1:]))
 if any(arg in ('--version', '-v', '--help', '-h', '-r', '--relocatable') for arg in args):
@@ -45,6 +59,9 @@ while i < len(args):
     elif key in shared_options or arg.startswith(('-mwasm', '-u')) and not arg.startswith('--'):
         partial.extend(group); final.extend(group)
     elif not arg.startswith('-'):
+        if shared_library(arg):
+            final.append(arg)
+            continue
         partial.append(arg)
         # JS stubs supply import policy as well as lazy archive dependencies.
         with open(arg, 'rb') as source:

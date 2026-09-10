@@ -59,3 +59,21 @@ int main(int argc,char **argv){
         result=subprocess.run([node,str(d/'main.js'),'side.wasm'],check=True,text=True,capture_output=True,timeout=60)
         assert result.stdout.strip()=='answer=42',result.stdout
         print('PASS: Emscripten dlopen/dlsym '+('memory64/table64' if wide else 'wasm32'),flush=True)
+        # The pinned loader loses its weak-import set during recursive loading
+        # (also with SDK-linked modules). Keep weak imports in the direct case.
+        (d/'dependent.c').write_text((d/'side.c').read_text().replace('if(&absent || absent_function)return -1;', ''))
+        # Dependency is loaded from dylink.0, not explicitly named by the host.
+        (d/'leaf.c').write_text('int external=9; __attribute__((constructor)) static void init(void){external++;} int callback(int x){return x;}')
+        main = (d/'main.c').read_text().replace('EMSCRIPTEN_KEEPALIVE int external=10;', '').replace('EMSCRIPTEN_KEEPALIVE int callback(int x){return x;}', '')
+        (d/'dependency-main.c').write_text(main)
+        subprocess.run([emcc,str(d/'dependency-main.c'),'-sMAIN_MODULE=2','-sENVIRONMENT=node',*flags,'-o',str(d/'dependency-main.js')],
+            env=dict(env,EM_LLVM_ROOT=str(sdk/'upstream/bin')),check=True)
+        for producer, root in [('sdk',sdk/'upstream/bin'),('bald',tools)]:
+            subprocess.run([emcc,str(d/'leaf.c'),'-sSIDE_MODULE=1','-O1',*flags,'-o',str(d/'libleaf.so')],
+                env=dict(env,EM_LLVM_ROOT=str(root)),check=True)
+            subprocess.run([emcc,str(d/'dependent.c'),str(d/'libleaf.so'),'-sSIDE_MODULE=1','-O1',*flags,'-o',str(d/'dependent.wasm')],
+                env=dict(env,EM_LLVM_ROOT=str(tools)),check=True)
+            result=subprocess.run([node,str(d/'dependency-main.js'),'dependent.wasm'],text=True,capture_output=True,timeout=60)
+            assert result.returncode == 0,(result.stdout,result.stderr)
+            assert result.stdout.strip()=='answer=42',result.stdout
+            print('PASS: Emscripten dependency '+producer+' '+('memory64/table64' if wide else 'wasm32'),flush=True)

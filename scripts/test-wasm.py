@@ -205,6 +205,72 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         self.assertIn('-fPIC',result.stderr)
         self.assertEqual(out.read_bytes(),b'previous')
 
+    def dependency_names(self, path):
+        raw=path.read_bytes();pos=9
+        def leb():
+            nonlocal pos
+            value=0;shift=0
+            while True:
+                byte=raw[pos];pos+=1;value|=(byte&127)<<shift;shift+=7
+                if byte<128:return value
+        def string():
+            nonlocal pos
+            size=leb();value=raw[pos:pos+size].decode();pos+=size;return value
+        size=leb();end=pos+size
+        self.assertEqual(string(),'dylink.0')
+        while pos<end:
+            kind=raw[pos];pos+=1;size=leb();next_pos=pos+size
+            if kind==2:return [string() for _ in range(leb())]
+            pos=next_pos
+        return []
+
+    def make_dso(self, source, linker=LLD, name='libprovider.so', *flags):
+        obj=self.obj(name.replace('.','_'),source,'-fPIC','-fvisibility=default',*flags)
+        linked=self.link([obj],'--shared','--export=__wasm_call_ctors',linker=linker)
+        out=self.dir/name;out.write_bytes(linked.read_bytes());return out
+
+    def test_shared_library_inputs_and_search(self):
+        provider=self.make_dso('int callback(int x){return x*2;}')
+        source=self.obj('dependent','extern int callback(int); int result(void){return callback(21);}', '-fPIC')
+        for inputs in [[source,provider],[source,provider,provider],[source,'-L'+str(self.dir),'-lprovider'],[source,'-L'+str(self.dir),'-l:libprovider.so']]:
+            out=self.link(inputs,'--shared','--export=result')
+            self.assertEqual(self.dependency_names(out),['libprovider.so'])
+            self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
+
+    def test_shared_provider_prevents_archive_extraction(self):
+        provider=self.make_dso('int callback(int x){return x*2;}')
+        source=self.obj('dependent','extern int callback(int); int result(void){return callback(21);}', '-fPIC')
+        fallback=self.obj('fallback','int callback(int x){return 99;}', '-fPIC')
+        archive=self.dir/'fallback.a';run(AR,'rcs',archive,fallback)
+        out=self.link([source,provider,archive],'--shared','--export=result')
+        self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
+        out=self.link([source,provider,fallback],'--shared','--export=result')
+        self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[99,99])
+
+    def test_shared_interface_mismatches_preserve_output(self):
+        provider=self.make_dso('int callback(int x){return x;} int data=42;')
+        out=self.dir/'kept.wasm';out.write_bytes(b'previous')
+        for declaration,expression in [('extern int callback(void);','callback()'),('extern int data(void);','data()')]:
+            obj=self.obj('bad_interface',declaration+'int result(void){return '+expression+';}','-fPIC')
+            p=run(BINARY,'--shared','--export=result',obj,provider,'-o',out,ok=False)
+            self.assertNotEqual(p.returncode,0);self.assertIn('symbol type mismatch',p.stderr)
+            self.assertEqual(out.read_bytes(),b'previous')
+        obj=self.obj('wide_interface','int result(void){return 42;}','--target=wasm64','-fPIC')
+        p=run(BINARY,'--shared','--export=result',obj,provider,'-o',out,ok=False)
+        self.assertNotEqual(p.returncode,0);self.assertIn('memory width mismatch',p.stderr)
+        self.assertEqual(out.read_bytes(),b'previous')
+
+    def test_malformed_shared_metadata_and_unsupported_modes(self):
+        provider=self.make_dso('int callback(int x){return x;}')
+        obj=self.obj('dependent','extern int callback(int); int result(void){return callback(42);}','-fPIC')
+        for flags in [[],['-r']]:
+            p=run(BINARY,*flags,obj,provider,'-o',self.dir/'bad.wasm',ok=False)
+            self.assertNotEqual(p.returncode,0);self.assertIn('require --shared',p.stderr)
+        data=provider.read_bytes();bad=self.dir/'malformed.so'
+        for length in [10,20,len(data)-1]:
+            bad.write_bytes(data[:length]);p=run(BINARY,'--shared',obj,bad,'-o',self.dir/'bad.wasm',ok=False)
+            self.assertNotEqual(p.returncode,0);self.assertNotIn('panicked',p.stderr)
+
     def test_shared_memory_initializes_once(self):
         obj = self.obj('shared', '''
             volatile int initialized = 42, zero;
