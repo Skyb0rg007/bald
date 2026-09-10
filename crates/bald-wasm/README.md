@@ -98,6 +98,9 @@ Shared and PIE links can consume other `dylink.0` libraries. Their public interf
 participate in symbol resolution and type checks; their code/data remain in the
 separate runtime-loaded module. `-lfoo` searches each `-L` directory for
 `libfoo.so` before `libfoo.a`; `-l:libfoo.a` selects an exact archive name.
+`-Bstatic` limits subsequent `-lfoo` searches to archives; `-Bdynamic` restores
+shared-library preference. Each library uses the mode in effect at its argument
+position. Exact filenames and explicit input paths bypass that selection.
 Explicit native definitions override shared providers, and shared providers
 satisfy references before lazy archive extraction. Listed dependencies are
 recorded by basename in input order. Repeating the same library is deduplicated;
@@ -121,7 +124,19 @@ remain explicit loader calls.
 target/release/bald-wasm --pie main.o -L libraries -lprovider -o main.wasm
 ```
 
-`--as-needed`, runtime search paths, dynamic TLS and shared-memory PIC modules
+`--rpath=PATH` (also `-rpath PATH`) records loader search paths in `dylink.0`
+for shared and PIE output. Repeated options preserve order, duplicates, empty
+entries and colon-separated values. Paths such as `$ORIGIN/../plugins` stay
+literal for the loader to interpret; quote `$ORIGIN` in shell commands. Runtime
+paths do not add link-time `-L` directories. Static and partial outputs have no
+runtime-path metadata; pass the option to the final PIC link.
+
+Emscripten acceptance tests locate a dependency in a separate virtual filesystem
+directory using `$ORIGIN`, and verify failure without the path. The pinned SDK
+uses this filesystem search after runtime initialization; startup preloading has
+its own search behavior and is not covered by that runtime-path test.
+
+`--as-needed`, dynamic TLS and shared-memory PIC modules
 remain unsupported. Shared output rejects final memory and stack layout options.
 Emscripten tests cover SDK-linked hosts and, with `--main-linker`, bald-linked
 main executables, including startup dependencies and runtime `dlopen`:

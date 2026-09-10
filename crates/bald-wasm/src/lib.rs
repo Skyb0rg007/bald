@@ -22,6 +22,7 @@ pub struct Options {
     pub relocatable: bool,
     pub shared: bool,
     pub pie: bool,
+    pub runtime_paths: Vec<String>,
     pub lto_library: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
     pub llvm_args: Vec<String>,
@@ -69,6 +70,7 @@ impl Default for Options {
             relocatable: false,
             shared: false,
             pie: false,
+            runtime_paths: vec![],
             lto_library: None,
             lto_cache: None,
             llvm_args: vec![],
@@ -112,6 +114,7 @@ pub fn run(args: &[&str]) -> Result<()> {
     let mut args = args.iter().copied();
     let mut search = Vec::<PathBuf>::new();
     let mut whole = false;
+    let mut static_libraries = None;
     let mut libraries = Vec::new();
     while let Some(arg) = args.next() {
         let (key, inline) = arg
@@ -139,6 +142,12 @@ pub fn run(args: &[&str]) -> Result<()> {
                 opts.export_dynamic = true;
             }
             "--pie" | "-pie" => opts.pie = true,
+            "--rpath" | "-rpath" => opts.runtime_paths.push(value()?.to_owned()),
+            "--Bstatic" | "-Bstatic" | "--static" | "-static" | "--non_shared" | "-non_shared"
+            | "--dn" | "-dn" => static_libraries = Some(true),
+            "--Bdynamic" | "-Bdynamic" | "--call_shared" | "-call_shared" | "--dy" | "-dy" => {
+                static_libraries = Some(false)
+            }
             "--experimental-pic" => {}
             "--shared-memory" => opts.shared_memory = true,
             "--compress-relocations" => opts.compress_relocations = true,
@@ -156,7 +165,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nShared-library inputs require --shared or --pie; shared-memory PIC and dynamic TLS are unsupported."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nShared-library inputs require --shared or --pie; shared-memory PIC and dynamic TLS are unsupported."
                 );
                 return Ok(());
             }
@@ -259,7 +268,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             "-L" => search.push(value()?.into()),
             "-l" => {
                 let n = value()?;
-                libraries.push((opts.inputs.len(), n.to_owned()));
+                libraries.push((opts.inputs.len(), n.to_owned(), static_libraries));
                 opts.inputs.push((Default::default(), whole));
             }
             "--" => {
@@ -269,7 +278,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             _ if arg.starts_with("-u") => opts.undefined.push(arg[2..].to_owned()),
             _ if arg.starts_with("-L") => search.push(arg[2..].into()),
             _ if arg.starts_with("-l") => {
-                libraries.push((opts.inputs.len(), arg[2..].to_owned()));
+                libraries.push((opts.inputs.len(), arg[2..].to_owned(), static_libraries));
                 opts.inputs.push((Default::default(), whole));
             }
             _ if arg.starts_with('-') => bail!("unsupported WebAssembly option: {arg}"),
@@ -319,8 +328,8 @@ pub fn run(args: &[&str]) -> Result<()> {
     } else {
         opts.table_base = opts.table_base.max(1);
     }
-    for (index, n) in libraries {
-        opts.inputs[index].0 = library(&n, &search, opts.pic())?;
+    for (index, n, is_static) in libraries {
+        opts.inputs[index].0 = library(&n, &search, !is_static.unwrap_or(!opts.pic()))?;
     }
     ensure!(
         !opts.compress_relocations || opts.strip_debug,

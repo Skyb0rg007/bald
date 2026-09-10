@@ -266,7 +266,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         self.assertIn('-fPIC',result.stderr)
         self.assertEqual(out.read_bytes(),b'previous')
 
-    def dependency_names(self, path):
+    def dependency_names(self, path, subsection=2):
         raw=path.read_bytes();pos=9
         def leb():
             nonlocal pos
@@ -281,7 +281,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         self.assertEqual(string(),'dylink.0')
         while pos<end:
             kind=raw[pos];pos+=1;size=leb();next_pos=pos+size
-            if kind==2:return [string() for _ in range(leb())]
+            if kind==subsection:return [string() for _ in range(leb())]
             pos=next_pos
         return []
 
@@ -297,6 +297,42 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             out=self.link(inputs,'--shared','--export=result')
             self.assertEqual(self.dependency_names(out),['libprovider.so'])
             self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
+
+    def test_runtime_search_path_metadata(self):
+        obj=self.obj('paths','int result(void){return 42;}','-fPIC')
+        for mode in ['--shared','--pie']:
+            for inputs in [[obj],[self.partial([obj])]]:
+                out=self.link(inputs,mode,'--rpath=$ORIGIN/../lib','-rpath','/one:/two',
+                    '--rpath=','--rpath=lib space/λ','--rpath=$ORIGIN/../lib','--strip-all')
+                self.assertEqual(self.dependency_names(out,5),
+                    ['$ORIGIN/../lib','/one:/two','','lib space/λ','$ORIGIN/../lib'])
+                self.assertEqual(self.dependency_names(out),[])
+        out=self.link([obj],'--pie')
+        self.assertEqual(self.dependency_names(out,5),[])
+        p=run(BINARY,'--rpath',ok=False)
+        self.assertNotEqual(p.returncode,0)
+        self.assertIn('missing value',p.stderr)
+
+    def test_static_dynamic_library_selection(self):
+        provider=self.make_dso('int callback(int x){return x*2;}')
+        source=self.obj('selection','extern int callback(int); int result(void){return callback(21);}', '-fPIC')
+        fallback=self.obj('selection_fallback','int callback(int x){return 42;}', '-fPIC')
+        archive=self.dir/'libprovider.a';run(AR,'rcs',archive,fallback)
+        for linker in [BINARY,LLD]:
+            for mode in ['--shared','--pie']:
+                for flags,needed in [(['-Bstatic','-lprovider'],[]),
+                    (['-Bstatic','-Bdynamic','-lprovider'],['libprovider.so']),
+                    (['-Bdynamic','-lprovider','-Bstatic'],['libprovider.so']),
+                    (['-Bstatic','-l:libprovider.so'],['libprovider.so']),
+                    (['-Bdynamic','-l:libprovider.a'],[])]:
+                    out=self.link([source],mode,'--export=result','--export=__wasm_call_ctors',
+                        '-L'+str(self.dir),*flags,linker=linker)
+                    self.assertEqual(self.dependency_names(out),needed)
+                    self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]'),[42,42])
+        archive.unlink()
+        p=run(BINARY,'--shared','-L'+str(self.dir),'-Bstatic','-lprovider',source,ok=False)
+        self.assertNotEqual(p.returncode,0)
+        self.assertIn('cannot find library provider',p.stderr)
 
     def test_shared_provider_prevents_archive_extraction(self):
         provider=self.make_dso('int callback(int x){return x*2;}')

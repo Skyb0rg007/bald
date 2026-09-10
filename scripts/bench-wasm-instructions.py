@@ -30,6 +30,7 @@ def main():
     parser.add_argument('--dependency', action='store_true', help='link against a shared-library dependency')
     parser.add_argument('--shared-library', action='store_true')
     parser.add_argument('--pie', action='store_true')
+    parser.add_argument('--rpath', action='append', default=[])
     parser.add_argument('--relocatable', action='store_true')
     parser.add_argument('--memory64', action='store_true')
     parser.add_argument('--shared-memory', action='store_true')
@@ -53,6 +54,7 @@ def main():
         base_flags = [*(['--pie','--no-entry','--import-memory'] if args.pie else ['--shared']), '--export=f0', '--export=__wasm_call_ctors', '--strip-all']
     bald = Path(args.bald).resolve()
     flags = ['--compress-relocations'] if args.compress_relocations else []
+    flags.extend('--rpath='+path for path in args.rpath)
     if args.shared_memory:
         flags.append('--shared-memory')
     if args.memory64:
@@ -66,7 +68,7 @@ def main():
     report = {
         'metric': 'retired user-mode instructions (perf instructions:u)',
         'scope': 'whole process; bald includes output validation; no LTO; fresh output; warm input cache',
-        'build': 'bald-wasm standalone release profile (ThinLTO); system LLD',
+        'build': 'bald-wasm standalone release profile (ThinLTO); comparison LLD identified below',
         'memory64': args.memory64,
         'relocatable': args.relocatable,
         'shared_library': args.shared_library,
@@ -131,7 +133,7 @@ def main():
                     if(process.argv[4]) { const d=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[4])),{env}).exports;
                     d.__wasm_apply_data_relocs?.();d.__wasm_call_ctors?.();env.external_value=d.external_value; }
                     const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1])),{env}).exports;
-                    e.__wasm_apply_data_relocs();e.__wasm_call_ctors();
+                    e.__wasm_apply_data_relocs?.();e.__wasm_call_ctors?.();
                     if(Number(e.f0(ptr(0)))!==Number(process.argv[2]))process.exit(1);"""
                 run(['node',*node_flags,'-e',js,executable,n,'64' if args.memory64 else '32',*([dependency] if args.dependency else [])])
                 results[name]['output_bytes'] = out.stat().st_size

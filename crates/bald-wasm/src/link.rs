@@ -1571,6 +1571,15 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             p.push(2);
             blob(&mut p, &info);
         }
+        if !opts.runtime_paths.is_empty() {
+            info.clear();
+            uint(&mut info, opts.runtime_paths.len().try_into()?);
+            for path in &opts.runtime_paths {
+                name(&mut info, path);
+            }
+            p.push(5);
+            blob(&mut p, &info);
+        }
         let mut weak = BTreeSet::new();
         for r in &symbols {
             let sym = &objects[r.0].symbols[r.1];

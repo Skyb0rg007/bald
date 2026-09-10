@@ -98,3 +98,23 @@ int main(void){
             assert result.returncode==0,(result.stdout,result.stderr)
             assert result.stdout.strip()=='answer=42',result.stdout
             print('PASS: Emscripten PIE startup dependency '+('memory64/table64' if wide else 'wasm32'),flush=True)
+
+        # Locate a dependency only through the parent's runtime path. Both
+        # modules live in the virtual filesystem; no default-path copy exists.
+        subprocess.run([emcc,str(d/'dependent.c'),str(d/'libleaf.so'),'-sSIDE_MODULE=1','-O1',
+            '-Wl,--rpath=$ORIGIN/../plugins',*flags,'-o',str(d/'with-path.wasm')],
+            env=dict(env,EM_LLVM_ROOT=str(tools)),check=True)
+        (d/'runtime-leaf.bin').write_bytes((d/'libleaf.so').read_bytes())
+        (d/'libleaf.so').unlink()
+        subprocess.run([emcc,str(d/'dependency-main.c'),'-sMAIN_MODULE=2','-sENVIRONMENT=node',
+            '--embed-file',str(d/'runtime-leaf.bin')+'@/plugins/libleaf.so',
+            '--embed-file',str(d/'with-path.wasm')+'@/modules/with-path.wasm',
+            '--embed-file',str(d/'dependent.wasm')+'@/modules/no-path.wasm',
+            *flags,'-o',str(d/'path-main.js')],
+            env=dict(env,EM_LLVM_ROOT=str(tools if a.main_linker else sdk/'upstream/bin')),check=True)
+        result=subprocess.run([node,str(d/'path-main.js'),'/modules/with-path.wasm'],text=True,capture_output=True,timeout=60)
+        assert result.returncode==0,(result.stdout,result.stderr)
+        assert result.stdout.strip()=='answer=42',result.stdout
+        missing=subprocess.run([node,str(d/'path-main.js'),'/modules/no-path.wasm'],text=True,capture_output=True,timeout=60)
+        assert missing.returncode!=0,'dependency unexpectedly found without runtime path'
+        print('PASS: Emscripten $ORIGIN runtime path '+('memory64/table64' if wide else 'wasm32'),flush=True)
