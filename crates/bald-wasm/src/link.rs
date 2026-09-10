@@ -4,6 +4,34 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 type Ref = (usize, usize);
 
+fn select_comdats(objects: &mut [Object], active: &[bool]) {
+    let mut selected = HashSet::new();
+    for (i, o) in objects.iter_mut().enumerate().filter(|(i, _)| active[*i]) {
+        let _ = i;
+        for c in o
+            .code
+            .iter_mut()
+            .chain(o.data.iter_mut())
+            .chain(o.defined_globals.iter_mut())
+        {
+            c.discarded = false;
+        }
+        o.discarded_tags.fill(false);
+        for group in &o.comdats {
+            let discard = !selected.insert(group.name.clone());
+            for &(kind, index) in &group.entries {
+                match kind {
+                    0 => o.data[index as usize].discarded = discard,
+                    1 => o.code[index as usize - o.imports.len()].discarded = discard,
+                    2 => o.defined_globals[index as usize - o.globals.len()].discarded = discard,
+                    3 => o.discarded_tags[index as usize - o.tag_imports.len()] = discard,
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+}
+
 fn definitions(objects: &[Object], active: &[bool]) -> Result<HashMap<String, Ref>> {
     let mut defs: HashMap<String, Ref> = HashMap::new();
     for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
@@ -11,19 +39,28 @@ fn definitions(objects: &[Object], active: &[bool]) -> Result<HashMap<String, Re
             .symbols
             .iter()
             .enumerate()
-            .filter(|(_, s)| !s.undefined() && !s.local() && s.kind != 3)
+            .filter(|(_, s)| !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s))
         {
             if let Some(&(pi, ps)) = defs.get(&s.name) {
                 let prev = &objects[pi].symbols[ps];
                 ensure!(prev.kind == s.kind, "symbol kind mismatch for {}", s.name);
                 ensure!(
-                    prev.weak() || s.weak(),
+                    prev.weak() || s.weak() || prev.common() || s.common(),
                     "duplicate symbol {} in {} and {}",
                     s.name,
                     objects[pi].name,
                     o.name
                 );
-                if prev.weak() && !s.weak() {
+                let rank = |s: &Symbol| {
+                    if s.weak() {
+                        0
+                    } else if s.common() {
+                        1
+                    } else {
+                        2
+                    }
+                };
+                if rank(s) > rank(prev) {
                     defs.insert(s.name.clone(), (oi, si));
                 }
             } else {
@@ -73,6 +110,9 @@ fn align(n: u32, power: u32) -> Result<u32> {
 pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let mut objects = Vec::new();
     let mut active = Vec::new();
+    let mut lazy = Vec::new();
+    let mut lto = crate::lto::Lto::new();
+    let mut stubs = BTreeMap::<String, Vec<String>>::new();
     let storage = bald_input_storage::LinkStorage::new();
     let context = bald_input_load::InputContext::new(
         &storage,
@@ -86,6 +126,24 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let mut archive_pool = None;
     for (path, whole) in &opts.inputs {
         let bytes = bald_input_load::mmap_input(&context, path)?;
+        if bytes.starts_with(b"#STUB") {
+            for line in std::str::from_utf8(bytes)?
+                .lines()
+                .skip(1)
+                .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+            {
+                let (symbol, deps) = line.split_once(':').context("invalid stub library line")?;
+                stubs.insert(
+                    symbol.trim().to_owned(),
+                    deps.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                );
+            }
+            continue;
+        }
         let thin = bytes.starts_with(bald_input_archive::THIN_MAGIC);
         if thin || bytes.starts_with(bald_input_archive::ARCHIVE_MAGIC) {
             // The shared parser owns GNU/BSD names, thin-member loading and
@@ -105,10 +163,31 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             let members = archive_pool.as_ref().unwrap().install(|| {
                 bald_input_archive::parse_archive(&context, archive_name, bytes, thin)
             })?;
-            active.extend(std::iter::repeat_n(*whole, members.len()));
             for member in members {
-                objects.push(Object::parse(member.name.to_owned(), member.data)?);
+                if member.name.ends_with(".rmeta)") || member.name.ends_with(".rmeta") {
+                    continue;
+                }
+                if bald_llvm_lto::is_bitcode(member.data) {
+                    if *whole {
+                        lto.add(member.data, opts)?;
+                    } else {
+                        let metadata = lto.metadata(member.data, opts)?;
+                        lazy.push(crate::archive::Lazy {
+                            name: member.name,
+                            bytes: member.data,
+                            definitions: crate::lto::Lto::definitions(&metadata)?,
+                            selected: false,
+                        });
+                    }
+                } else if *whole {
+                    objects.push(Object::parse(member.name.to_owned(), member.data)?);
+                    active.push(true);
+                } else {
+                    lazy.push(crate::archive::Lazy::new(member.name, member.data)?);
+                }
             }
+        } else if bald_llvm_lto::is_bitcode(bytes) {
+            lto.add(bytes, opts)?;
         } else {
             objects.push(Object::parse(path.display().to_string(), bytes)?);
             active.push(true);
@@ -118,35 +197,125 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     if let Some(entry) = &opts.entry {
         roots.push(entry.clone());
     }
-    let defs = loop {
+    let mut defs = loop {
+        select_comdats(&mut objects, &active);
         let defs = definitions(&objects, &active)?;
-        let mut needed: HashSet<&str> = roots.iter().map(String::as_str).collect();
+        let mut needed: HashSet<String> = roots.iter().chain(&opts.undefined).cloned().collect();
         for (_, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
             needed.extend(
                 o.symbols
                     .iter()
                     .filter(|s| s.undefined() && !s.weak())
-                    .map(|s| s.name.as_str()),
+                    .map(|s| s.name.clone()),
             );
         }
-        needed.retain(|n| !defs.contains_key(*n));
-        let mut changed = false;
-        for (i, o) in objects.iter().enumerate().filter(|(i, _)| !active[*i]) {
-            if o.symbols
+        lto.extend_needed(&mut needed)?;
+        needed.retain(|n| !defs.contains_key(n));
+        loop {
+            let dependencies: Vec<_> = needed
                 .iter()
-                .any(|s| !s.undefined() && !s.local() && needed.contains(s.name.as_str()))
-            {
-                // Extract one member then recompute definitions, avoiding pulling
-                // multiple archive definitions for the same newly satisfied name.
-                active[i] = true;
-                changed = true;
+                .filter_map(|name| stubs.get(name))
+                .flatten()
+                .cloned()
+                .collect();
+            let mut changed = false;
+            for name in dependencies {
+                if !roots.contains(&name) {
+                    roots.push(name.clone());
+                }
+                if !defs.contains_key(&name) {
+                    changed |= needed.insert(name);
+                }
+            }
+            if !changed {
                 break;
             }
         }
-        if !changed {
+        let selected = lazy
+            .iter()
+            .position(|m| !m.selected && m.definitions.iter().any(|n| needed.contains(n)));
+        if let Some(index) = selected {
+            let member = &mut lazy[index];
+            member.selected = true;
+            if bald_llvm_lto::is_bitcode(member.bytes) {
+                lto.add(member.bytes, opts)?;
+            } else {
+                objects.push(Object::parse(member.name.to_owned(), member.bytes)?);
+                active.push(true);
+            }
+        } else if lto.dirty {
+            for index in lto.generated.drain(..) {
+                active[index] = false;
+            }
+            for (index, bytes) in lto.compile(opts)?.into_iter().enumerate() {
+                let bytes = storage.retain(bytes);
+                lto.generated.push(objects.len());
+                objects.push(Object::parse(format!("<LTO object {index}>"), bytes)?);
+                active.push(true);
+            }
+        } else {
             break defs;
         }
     };
+    let mut linker_names: BTreeSet<String> = [
+        "__heap_base",
+        "__heap_end",
+        "__data_end",
+        "__global_base",
+        "__stack_low",
+        "__stack_high",
+        "__dso_handle",
+        "__wasm_first_page_end",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let mut section_bounds = HashMap::new();
+    for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for section in &object.data_names {
+            if !section.is_empty()
+                && section
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                && !section.as_bytes()[0].is_ascii_digit()
+            {
+                for prefix in ["__start_", "__stop_"] {
+                    let symbol = format!("{prefix}{section}");
+                    linker_names.insert(symbol.clone());
+                    section_bounds.insert(symbol, section.clone());
+                }
+            }
+        }
+    }
+    linker_names.retain(|name| !defs.contains_key(name));
+    let synthetic_object = objects.len();
+    if !linker_names.is_empty() {
+        let mut symbols = Vec::new();
+        uint(&mut symbols, linker_names.len() as u32);
+        for name_ in &linker_names {
+            symbols.push(1);
+            uint(&mut symbols, 0x204);
+            name(&mut symbols, name_);
+            uint(&mut symbols, 0);
+            uint(&mut symbols, 0);
+            uint(&mut symbols, 0);
+        }
+        let mut metadata = Vec::new();
+        name(&mut metadata, "linking");
+        uint(&mut metadata, 2);
+        metadata.push(8);
+        blob(&mut metadata, &symbols);
+        let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+        section(&mut bytes, 0, &metadata);
+        objects.push(Object::parse(
+            "<linker-defined symbols>".into(),
+            storage.retain(bytes),
+        )?);
+        active.push(true);
+        for (si, symbol) in objects[synthetic_object].symbols.iter().enumerate() {
+            defs.insert(symbol.name.clone(), (synthetic_object, si));
+        }
+    }
     let mut features = BTreeMap::new();
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (prefix, name) in &o.features {
@@ -158,6 +327,35 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             let target = resolve(&objects, &defs, (i, si));
             let other = &objects[target.0].symbols[target.1];
             ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
+            if s.kind == 4 {
+                let ty = |object: &Object, index: usize| {
+                    let ty = if index < object.tag_imports.len() {
+                        object.tag_imports[index].ty
+                    } else {
+                        object.tags[index - object.tag_imports.len()]
+                    };
+                    object.types[ty as usize].to_vec()
+                };
+                ensure!(
+                    ty(o, s.index as usize) == ty(&objects[target.0], other.index as usize),
+                    "tag type mismatch for {}",
+                    s.name
+                );
+            }
+            if s.kind == 2 {
+                let ty = |object: &Object, index: usize| {
+                    if index < object.globals.len() {
+                        object.globals[index].ty
+                    } else {
+                        object.global_types[index - object.globals.len()]
+                    }
+                };
+                ensure!(
+                    ty(o, s.index as usize) == ty(&objects[target.0], other.index as usize),
+                    "global type mismatch for {}",
+                    s.name
+                );
+            }
             if s.kind == 0 {
                 ensure!(
                     function_type(&objects, (i, si))? == function_type(&objects, target)?,
@@ -181,17 +379,45 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 .with_context(|| format!("exported symbol not defined: {name}"))?,
         );
     }
-    let mut queue: Vec<Ref> = exports.values().copied().collect();
+    for name in &opts.export_if_defined {
+        if let Some(&r) = defs.get(name) {
+            add_export(&mut exports, name.clone(), r)?;
+        }
+    }
+    let mut queue: Vec<Ref> = exports
+        .values()
+        .copied()
+        .chain(
+            opts.undefined
+                .iter()
+                .filter_map(|name| defs.get(name).copied()),
+        )
+        .collect();
+    let dtors = defs.get("__wasm_call_dtors").copied();
+    if let Some(r) = dtors {
+        ensure!(
+            function_type(&objects, r)? == [0x60, 0, 0],
+            "destructor dispatcher must have type () -> ()"
+        );
+        queue.push(r);
+    }
     let mut live_code = HashSet::new();
     let mut live_data = HashSet::new();
+    let mut live_globals = BTreeSet::new();
+    let mut live_tags = BTreeSet::new();
     let mut constructors = Vec::new();
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in o.symbols.iter().enumerate() {
-            if s.kind == 3 {
+            if s.kind == 3 || o.discarded(s) {
                 continue;
             }
             let r = resolve(&objects, &defs, (i, si));
-            if !s.undefined() && !s.local() && (s.flags & 0x20 != 0 || opts.export_all) {
+            if !s.undefined()
+                && !s.local()
+                && (s.flags & 0x20 != 0
+                    || opts.export_all
+                    || (opts.export_dynamic && s.flags & 4 == 0))
+            {
                 add_export(&mut exports, s.name.clone(), r)?;
                 queue.push(r);
             }
@@ -210,6 +436,9 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             queue.push(r);
         }
         for &(priority, si) in &o.constructors {
+            if o.discarded(&o.symbols[si]) {
+                continue;
+            }
             let r = resolve(&objects, &defs, (i, si));
             ensure!(
                 function_type(&objects, r)? == [0x60, 0, 0],
@@ -219,7 +448,7 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             queue.push(r);
         }
         for (ci, c) in o.code.iter().enumerate() {
-            if !opts.gc {
+            if !opts.gc && !c.discarded {
                 live_code.insert((i, ci));
                 queue.extend(
                     c.relocs
@@ -229,8 +458,31 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 );
             }
         }
+        if !opts.gc {
+            for (ti, discarded) in o.discarded_tags.iter().enumerate() {
+                if !discarded {
+                    live_tags.insert((i, ti));
+                }
+            }
+            for (gi, global) in o.defined_globals.iter().enumerate() {
+                if global.discarded {
+                    continue;
+                }
+                live_globals.insert((i, gi));
+                for reference in &o.global_refs[gi] {
+                    queue.push((i, o.initializer_symbol(reference)?));
+                }
+                queue.extend(
+                    global
+                        .relocs
+                        .iter()
+                        .filter(|r| r.kind != 6)
+                        .map(|r| (i, r.index)),
+                );
+            }
+        }
         for (di, d) in o.data.iter().enumerate() {
-            if !opts.gc || d.retain {
+            if (!opts.gc || d.retain) && !d.discarded {
                 live_data.insert((i, di));
                 queue.extend(
                     d.relocs
@@ -252,6 +504,32 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         if s.undefined() {
             continue;
         }
+        ensure!(
+            !o.discarded(s),
+            "reference to discarded COMDAT local symbol {}",
+            s.name
+        );
+        if r.0 == synthetic_object
+            && let Some(section) = section_bounds.get(&s.name)
+        {
+            for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+                for (di, name) in object.data_names.iter().enumerate() {
+                    let chunk = &object.data[di];
+                    if name == section && !chunk.discarded && live_data.insert((oi, di)) {
+                        queue.extend(
+                            chunk
+                                .relocs
+                                .iter()
+                                .filter(|rel| rel.kind != 6)
+                                .map(|rel| (oi, rel.index)),
+                        );
+                    }
+                }
+            }
+        }
+        if s.common() || s.absolute() {
+            continue;
+        }
         let chunk = match s.kind {
             0 => {
                 let ci = s.index as usize - o.imports.len();
@@ -266,6 +544,20 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                     continue;
                 }
                 &o.data[di]
+            }
+            4 => {
+                live_tags.insert((r.0, s.index as usize - o.tag_imports.len()));
+                continue;
+            }
+            2 => {
+                let gi = s.index as usize - o.globals.len();
+                if !live_globals.insert((r.0, gi)) {
+                    continue;
+                }
+                for reference in &o.global_refs[gi] {
+                    queue.push((r.0, o.initializer_symbol(reference)?));
+                }
+                &o.defined_globals[gi]
             }
             _ => bail!("unsupported live symbol {}", s.name),
         };
@@ -290,7 +582,14 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     let mut values = HashMap::<Ref, u32>::new();
     let mut symbols: Vec<_> = live_symbols.iter().copied().collect();
     symbols.sort_unstable();
-    let mut need_stack = false;
+    let mut synthetic_globals = Vec::new();
+    let mut synthetic_global_ids = HashMap::new();
+    let mut weak_functions = Vec::new();
+    let mut tag_imports = Vec::<(Import, u32)>::new();
+    let mut tag_import_ids = HashMap::new();
+    let mut global_imports = Vec::<Import>::new();
+    let mut global_import_ids = HashMap::new();
+    let mut synthetic_refs = Vec::new();
     for r in &symbols {
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
@@ -299,19 +598,57 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         }
         match (s.kind, s.name.as_str()) {
             (0, "__wasm_call_ctors") => want_ctors = true,
-            (2, "__stack_pointer") => {
+            (2, name @ ("__stack_pointer" | "__memory_base" | "__table_base" | "__tls_base")) => {
+                let mutable = o.globals[s.index as usize].ty & 0x100 != 0;
                 ensure!(
-                    o.globals[s.index as usize].ty == 0x17f,
-                    "invalid __stack_pointer type"
+                    o.globals[s.index as usize].ty == if mutable { 0x17f } else { 0x7f },
+                    "invalid {name} type: {:#x}",
+                    o.globals[s.index as usize].ty
                 );
-                need_stack = true;
-                values.insert(*r, 0);
+                let next = synthetic_globals.len() as u32;
+                let id = *synthetic_global_ids
+                    .entry(name.to_owned())
+                    .or_insert_with(|| {
+                        synthetic_globals.push((name.to_owned(), mutable));
+                        next
+                    });
+                ensure!(
+                    name != "__stack_pointer" || mutable,
+                    "stack pointer must be mutable"
+                );
+                ensure!(
+                    synthetic_globals[id as usize].1 == mutable,
+                    "global type mismatch for {name}"
+                );
+                synthetic_refs.push((*r, id));
             }
             (5, "__indirect_function_table") => {
                 values.insert(*r, 0);
             }
-            (1, "__heap_base" | "__data_end") => {}
-            (0, _) if opts.allow_undefined || o.imports[s.index as usize].module != "env" => {
+            (
+                1,
+                "__heap_base"
+                | "__data_end"
+                | "__global_base"
+                | "__wasm_first_page_end"
+                | "__heap_end"
+                | "__stack_low"
+                | "__stack_high"
+                | "__dso_handle",
+            ) => {}
+            (1, _) if s.weak() => {
+                values.insert(*r, 0);
+            }
+            (0, _) if s.weak() => {
+                weak_functions.push((*r, type_maps[r.0][o.imports[s.index as usize].ty as usize]));
+            }
+
+            (0, _)
+                if opts.allow_undefined
+                    || stubs.contains_key(&s.name)
+                    || s.flags & 0x40 != 0
+                    || o.imports[s.index as usize].module != "env" =>
+            {
                 ensure!(
                     !s.weak(),
                     "undefined weak function {} is unsupported",
@@ -331,13 +668,49 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 };
                 values.insert(*r, index);
             }
+            (2, _) if opts.allow_undefined || o.globals[s.index as usize].module != "env" => {
+                let import = &o.globals[s.index as usize];
+                let key = (import.module.clone(), import.name.clone());
+                let index = if let Some(&index) = global_import_ids.get(&key) {
+                    ensure!(
+                        global_imports[index as usize].ty == import.ty,
+                        "global import type mismatch for {}",
+                        s.name
+                    );
+                    index
+                } else {
+                    let index = global_imports.len() as u32;
+                    global_import_ids.insert(key, index);
+                    global_imports.push(import.clone());
+                    index
+                };
+                values.insert(*r, index);
+            }
+            (4, _) if opts.allow_undefined || o.tag_imports[s.index as usize].module != "env" => {
+                let import = &o.tag_imports[s.index as usize];
+                let ty = type_maps[r.0][import.ty as usize];
+                let key = (import.module.clone(), import.name.clone());
+                let index = if let Some(&index) = tag_import_ids.get(&key) {
+                    ensure!(
+                        tag_imports[index as usize].1 == ty,
+                        "tag type mismatch for {}",
+                        s.name
+                    );
+                    index
+                } else {
+                    let index = tag_imports.len() as u32;
+                    tag_import_ids.insert(key, index);
+                    tag_imports.push((import.clone(), ty));
+                    index
+                };
+                values.insert(*r, index);
+            }
             _ => bail!("undefined symbol: {} (in {})", s.name, o.name),
         }
     }
-    ensure!(
-        constructors.is_empty() || want_ctors,
-        "constructors require an explicit __wasm_call_ctors call or --export=__wasm_call_ctors; automatic export wrappers are not yet supported"
-    );
+    for (r, index) in synthetic_refs {
+        values.insert(r, global_imports.len() as u32 + index);
+    }
     let mut functions: Vec<_> = live_code.into_iter().collect();
     functions.sort_unstable();
     let function_ids: HashMap<_, _> = functions
@@ -346,9 +719,35 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         .map(|(i, r)| (*r, imports.len() as u32 + i as u32))
         .collect();
     let mut data: Vec<_> = live_data.into_iter().collect();
-    data.sort_unstable();
+    data.sort_unstable_by_key(|&(oi, di)| {
+        (
+            !objects[oi].data[di].tls,
+            objects[oi].data_names[di].clone(),
+            oi,
+            di,
+        )
+    });
     let mut data_addrs = HashMap::new();
-    let mut memory_end = 1024u32;
+    let data_start = opts.global_base.unwrap_or(if opts.stack_first {
+        opts.stack_size
+    } else {
+        1024
+    });
+    ensure!(
+        !opts.stack_first || data_start >= opts.stack_size,
+        "global base overlaps stack"
+    );
+    let tls_alignment = data
+        .iter()
+        .filter_map(|&(oi, di)| {
+            objects[oi].data[di]
+                .tls
+                .then_some(objects[oi].data[di].align)
+        })
+        .max()
+        .unwrap_or(0);
+    let tls_base = align(data_start, tls_alignment)?;
+    let mut memory_end = tls_base;
     for &(i, di) in &data {
         let d = &objects[i].data[di];
         memory_end = align(memory_end, d.align)?;
@@ -357,24 +756,108 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             .checked_add(d.bytes.len().try_into()?)
             .context("linear memory overflow")?;
     }
+    let mut commons = BTreeMap::new();
+    for &r in &symbols {
+        let symbol = &objects[r.0].symbols[r.1];
+        if !symbol.common() {
+            continue;
+        }
+        let mut size = symbol.size;
+        let mut alignment = symbol.alignment;
+        for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+            for s in &object.symbols {
+                if s.common() && s.name == symbol.name {
+                    size = size.max(s.size);
+                    alignment = alignment.max(s.alignment);
+                }
+            }
+        }
+        memory_end = align(memory_end, alignment)?;
+        commons.insert(r, (memory_end, size));
+        memory_end = memory_end
+            .checked_add(size)
+            .context("common allocation overflow")?;
+    }
     let data_end = memory_end;
-    let stack_bottom = align(memory_end, 4)?;
+    let stack_bottom = if opts.stack_first {
+        0
+    } else {
+        align(memory_end, 4)?
+    };
     ensure!(
         opts.stack_size.is_multiple_of(16),
         "stack size must be a multiple of 16"
     );
-    let heap_base = stack_bottom
+    let stack_top = stack_bottom
         .checked_add(opts.stack_size)
         .context("stack size overflow")?;
-    let ctors_id = imports.len() as u32 + functions.len() as u32;
+    let heap_base = align(stack_top.max(data_end), 4)?;
+    let pages = (u64::from(heap_base) + u64::from(opts.initial_heap)).div_ceil(65536) as u32;
+    let initial = opts.initial_memory.map(|n| n / 65536).unwrap_or(pages);
+    ensure!(
+        opts.initial_memory.is_none_or(|n| n.is_multiple_of(65536)) && initial >= pages,
+        "initial memory must be page-aligned and cover data and stack"
+    );
+    ensure!(
+        opts.max_memory
+            .is_none_or(|n| n.is_multiple_of(65536) && n / 65536 >= initial),
+        "maximum memory must be page-aligned and at least initial memory"
+    );
+    let maximum = if opts.no_growable_memory {
+        Some(initial)
+    } else {
+        opts.max_memory.map(|n| n / 65536)
+    };
+    let weak_start = imports.len() as u32 + functions.len() as u32;
+    for (i, (r, _)) in weak_functions.iter().enumerate() {
+        values.insert(*r, weak_start + i as u32);
+    }
+    let ctors_id = weak_start + weak_functions.len() as u32;
     for r in &symbols {
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
-        let value = if s.undefined() {
+        let value = if r.0 == synthetic_object {
+            Some(if let Some(section) = section_bounds.get(&s.name) {
+                let bounds = data
+                    .iter()
+                    .filter(|&&(oi, di)| objects[oi].data_names[di] == *section)
+                    .map(|&(oi, di)| {
+                        (
+                            data_addrs[&(oi, di)],
+                            data_addrs[&(oi, di)] + objects[oi].data[di].bytes.len() as u32,
+                        )
+                    });
+                if s.name.starts_with("__start_") {
+                    bounds.map(|(start, _)| start).min().unwrap_or(data_start)
+                } else {
+                    bounds.map(|(_, end)| end).max().unwrap_or(data_start)
+                }
+            } else {
+                match s.name.as_str() {
+                    "__heap_base" => heap_base,
+                    "__heap_end" => initial.wrapping_mul(65536),
+                    "__data_end" => data_end,
+                    "__global_base" | "__dso_handle" => data_start,
+                    "__stack_low" => stack_bottom,
+                    "__stack_high" => stack_top,
+                    "__wasm_first_page_end" => 65536,
+                    _ => unreachable!(),
+                }
+            })
+        } else if s.common() {
+            Some(commons[r].0)
+        } else if s.absolute() {
+            Some(s.offset)
+        } else if s.undefined() {
             match (s.kind, s.name.as_str()) {
                 (0, "__wasm_call_ctors") => Some(ctors_id),
                 (1, "__heap_base") => Some(heap_base),
                 (1, "__data_end") => Some(data_end),
+                (1, "__global_base" | "__dso_handle") => Some(data_start),
+                (1, "__wasm_first_page_end") => Some(65536),
+                (1, "__heap_end") => Some(initial.wrapping_mul(65536)),
+                (1, "__stack_low") => Some(stack_bottom),
+                (1, "__stack_high") => Some(stack_top),
                 _ => None,
             }
         } else {
@@ -392,18 +875,67 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             values.insert(*r, v);
         }
     }
+    let global_ids: HashMap<_, _> = live_globals
+        .iter()
+        .enumerate()
+        .map(|(index, &r)| {
+            (
+                r,
+                global_imports.len() as u32 + synthetic_globals.len() as u32 + index as u32,
+            )
+        })
+        .collect();
+    for &r in &symbols {
+        let s = &objects[r.0].symbols[r.1];
+        if s.kind == 2 && !s.undefined() {
+            values.insert(
+                r,
+                global_ids[&(r.0, s.index as usize - objects[r.0].globals.len())],
+            );
+        }
+    }
+    let tag_ids: HashMap<_, _> = live_tags
+        .iter()
+        .enumerate()
+        .map(|(i, &r)| (r, tag_imports.len() as u32 + i as u32))
+        .collect();
+    for &r in &symbols {
+        let s = &objects[r.0].symbols[r.1];
+        if s.kind == 4 && !s.undefined() {
+            values.insert(
+                r,
+                tag_ids[&(r.0, s.index as usize - objects[r.0].tag_imports.len())],
+            );
+        }
+    }
+    let chunks: Vec<_> = functions
+        .iter()
+        .map(|&(oi, ci)| (oi, &objects[oi].code[ci]))
+        .chain(data.iter().map(|&(oi, di)| (oi, &objects[oi].data[di])))
+        .chain(
+            live_globals
+                .iter()
+                .map(|&(oi, gi)| (oi, &objects[oi].defined_globals[gi])),
+        )
+        .collect();
     let mut table_functions = BTreeSet::new();
-    for &(i, ci) in &functions {
-        for r in &objects[i].code[ci].relocs {
-            if matches!(r.kind, 1 | 2) {
-                table_functions.insert(values[&resolve(&objects, &defs, (i, r.index))]);
+    for &(i, chunk) in &chunks {
+        for r in &chunk.relocs {
+            if matches!(r.kind, 1 | 2 | 12)
+                || (matches!(r.kind, 7 | 13) && objects[i].symbols[r.index].kind == 0)
+            {
+                let value = values[&resolve(&objects, &defs, (i, r.index))];
+                if !(weak_start..ctors_id).contains(&value) {
+                    table_functions.insert(value);
+                }
             }
         }
     }
-    for &(i, di) in &data {
-        for r in &objects[i].data[di].relocs {
-            if matches!(r.kind, 1 | 2) {
-                table_functions.insert(values[&resolve(&objects, &defs, (i, r.index))]);
+    for &(oi, gi) in &live_globals {
+        for reference in &objects[oi].global_refs[gi] {
+            if reference.kind == 0 {
+                let si = objects[oi].initializer_symbol(reference)?;
+                table_functions.insert(values[&resolve(&objects, &defs, (oi, si))]);
             }
         }
     }
@@ -412,20 +944,128 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         .enumerate()
         .map(|(i, f)| (*f, i as u32 + 1))
         .collect();
-    let patch = |oi: usize, c: &Chunk| -> Result<Vec<u8>> {
+    let mut got = BTreeMap::new();
+    for &(oi, chunk) in &chunks {
+        for rel in &chunk.relocs {
+            if matches!(rel.kind, 7 | 13) {
+                let r = resolve(&objects, &defs, (oi, rel.index));
+                if matches!(objects[r.0].symbols[r.1].kind, 0 | 1) {
+                    let index = global_imports.len() as u32
+                        + synthetic_globals.len() as u32
+                        + live_globals.len() as u32
+                        + got.len() as u32;
+                    got.entry(r).or_insert(index);
+                }
+            }
+        }
+    }
+    let emit_ctors = want_ctors || !constructors.is_empty();
+    let mut wrappers = Vec::new();
+    let mut wrapper_ids = HashMap::new();
+    if !want_ctors && (!constructors.is_empty() || dtors.is_some()) {
+        for &r in exports.values() {
+            if objects[r.0].symbols[r.1].kind != 0 || wrapper_ids.contains_key(&r) {
+                continue;
+            }
+            let signature = function_type(&objects, r)?;
+            let ty = types.intern(signature)?;
+            let mut reader = Reader::new(signature);
+            reader.byte()?;
+            let params = reader.u32()?;
+            let mut body = vec![0];
+            if emit_ctors {
+                body.push(0x10);
+                uint(&mut body, ctors_id);
+            }
+            for p in 0..params {
+                body.push(0x20);
+                uint(&mut body, p);
+            }
+            body.push(0x10);
+            uint(&mut body, values[&r]);
+            if let Some(dtor) = dtors {
+                body.push(0x10);
+                uint(&mut body, values[&dtor]);
+            }
+            body.push(0x0b);
+            wrapper_ids.insert(r, ctors_id + u32::from(emit_ctors) + wrappers.len() as u32);
+            wrappers.push((ty, body));
+        }
+    }
+    let function_count = functions.len() as u32
+        + weak_functions.len() as u32
+        + u32::from(emit_ctors)
+        + wrappers.len() as u32;
+    let mut code_offsets = HashMap::new();
+    let mut prefix = Vec::new();
+    uint(&mut prefix, function_count);
+    let mut code_offset = prefix.len() as u32;
+    for &(oi, ci) in &functions {
+        prefix.clear();
+        uint(&mut prefix, objects[oi].code[ci].bytes.len().try_into()?);
+        code_offset += prefix.len() as u32;
+        code_offsets.insert((oi, ci), code_offset);
+        code_offset = code_offset
+            .checked_add(objects[oi].code[ci].bytes.len().try_into()?)
+            .context("code section overflow")?;
+    }
+    let mut custom_offsets = HashMap::new();
+    let mut custom_sizes = BTreeMap::<String, u32>::new();
+    for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for custom in &object.custom {
+            if opts.strip_all || (opts.strip_debug && custom.name.starts_with(".debug_")) {
+                continue;
+            }
+            let size = custom_sizes.entry(custom.name.clone()).or_default();
+            custom_offsets.insert((oi, custom.section), *size);
+            *size = size
+                .checked_add(custom.chunk.bytes.len().try_into()?)
+                .context("custom section overflow")?;
+        }
+    }
+    let patch = |oi: usize, c: &Chunk, debug: bool| -> Result<Vec<u8>> {
         let mut bytes = c.bytes.to_vec();
         for r in &c.relocs {
             let mut value = if r.kind == 6 {
                 type_maps[oi][r.index]
+            } else if r.kind == 8 {
+                let target = resolve(&objects, &defs, (oi, r.index));
+                let obj = &objects[target.0];
+                let sym = &obj.symbols[target.1];
+                sym.index
+                    .checked_sub(obj.imports.len() as u32)
+                    .and_then(|ci| code_offsets.get(&(target.0, ci as usize)).copied())
+                    .unwrap_or(0)
+            } else if r.kind == 9 {
+                *custom_offsets
+                    .get(&(oi, objects[oi].symbols[r.index].index as usize))
+                    .context("relocation to missing custom section")?
+            } else if debug {
+                values
+                    .get(&resolve(&objects, &defs, (oi, r.index)))
+                    .copied()
+                    .unwrap_or(0)
             } else {
                 *values
                     .get(&resolve(&objects, &defs, (oi, r.index)))
                     .context("missing relocation value")?
             };
-            if matches!(r.kind, 1 | 2) {
-                value = table_ids[&value];
+            let target = if r.kind == 6 {
+                None
+            } else {
+                Some(resolve(&objects, &defs, (oi, r.index)))
+            };
+            if matches!(r.kind, 7 | 13) && target.is_some_and(|r| got.contains_key(&r)) {
+                value = got[&target.unwrap()];
             }
-            if matches!(r.kind, 3..=5) {
+            if matches!(r.kind, 1 | 2 | 12) {
+                value = if (weak_start..ctors_id).contains(&value) {
+                    0
+                } else {
+                    table_ids[&value] - u32::from(r.kind == 12)
+                };
+            }
+            if matches!(r.kind, 3..=5 | 8 | 9 | 11 | 21 | 23) {
                 let n = i64::from(value) + i64::from(r.addend);
                 ensure!(
                     (0..=i64::from(u32::MAX)).contains(&n),
@@ -433,14 +1073,25 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
                 );
                 value = n as u32;
             }
-            if matches!(r.kind, 2 | 5) {
+            if r.kind == 21 {
+                value = value.wrapping_sub(tls_base);
+            }
+            if r.kind == 23 {
+                let di = objects[oi]
+                    .data
+                    .iter()
+                    .position(|chunk| std::ptr::eq(chunk, c))
+                    .context("local-relative memory relocation outside data")?;
+                value = value.wrapping_sub(data_addrs[&(oi, di)] + r.offset as u32);
+            }
+            if matches!(r.kind, 2 | 5 | 8 | 9 | 13 | 23 | 26) {
                 bytes[r.offset..r.offset + 4].copy_from_slice(&value.to_le_bytes());
             } else {
                 for j in 0..5 {
                     bytes[r.offset + j] =
                         ((value >> (j * 7)) & 127) as u8 | if j < 4 { 128 } else { 0 };
                 }
-                if matches!(r.kind, 1 | 4) && value & 0x80000000 != 0 {
+                if matches!(r.kind, 1 | 4 | 11 | 12 | 21) && value & 0x80000000 != 0 {
                     bytes[r.offset + 4] |= 0x70;
                 }
             }
@@ -454,75 +1105,166 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         p.extend(ty);
     }
     section(&mut output, 1, &p);
-    if !imports.is_empty() {
+    if !imports.is_empty()
+        || !global_imports.is_empty()
+        || !tag_imports.is_empty()
+        || opts.import_memory.is_some()
+    {
         p.clear();
-        uint(&mut p, imports.len() as u32);
+        uint(
+            &mut p,
+            imports.len() as u32
+                + global_imports.len() as u32
+                + tag_imports.len() as u32
+                + u32::from(opts.import_memory.is_some()),
+        );
         for (i, ty) in &imports {
             name(&mut p, &i.module);
             name(&mut p, &i.name);
             p.push(0);
             uint(&mut p, *ty);
         }
+        for (import, ty) in &tag_imports {
+            name(&mut p, &import.module);
+            name(&mut p, &import.name);
+            p.extend([4, 0]);
+            uint(&mut p, *ty);
+        }
+        for import in &global_imports {
+            name(&mut p, &import.module);
+            name(&mut p, &import.name);
+            p.push(3);
+            p.push(import.ty as u8);
+            p.push((import.ty >> 8) as u8);
+        }
+        if let Some((module, field)) = &opts.import_memory {
+            name(&mut p, module);
+            name(&mut p, field);
+            p.push(2);
+            uint(&mut p, u32::from(maximum.is_some()));
+            uint(&mut p, initial);
+            if let Some(max) = maximum {
+                uint(&mut p, max);
+            }
+        }
         section(&mut output, 2, &p);
     }
     // Always offer the constructor dispatcher. Like wasm-ld it is called by
     // startup code, not installed as a start section that could run it twice.
-    let emit_ctors = want_ctors || !constructors.is_empty();
     p.clear();
-    uint(&mut p, functions.len() as u32 + u32::from(emit_ctors));
+    uint(&mut p, function_count);
     for &(i, ci) in &functions {
         uint(&mut p, type_maps[i][objects[i].functions[ci] as usize]);
+    }
+    for &(_, ty) in &weak_functions {
+        uint(&mut p, ty);
     }
     if emit_ctors {
         uint(&mut p, void_type);
     }
+    for (ty, _) in &wrappers {
+        uint(&mut p, *ty);
+    }
     section(&mut output, 3, &p);
-    let need_table =
-        !table_functions.is_empty() || symbols.iter().any(|r| objects[r.0].symbols[r.1].kind == 5);
+    let need_table = opts.export_table
+        || !table_functions.is_empty()
+        || symbols.iter().any(|r| objects[r.0].symbols[r.1].kind == 5);
     if need_table {
         p.clear();
         uint(&mut p, 1);
         p.push(0x70);
-        p.push(1);
+        p.push(u8::from(!opts.growable_table));
         uint(&mut p, table_functions.len() as u32 + 1);
-        uint(&mut p, table_functions.len() as u32 + 1);
+        if !opts.growable_table {
+            uint(&mut p, table_functions.len() as u32 + 1);
+        }
         section(&mut output, 4, &p);
     }
-    let pages = u64::from(heap_base).div_ceil(65536) as u32;
-    let initial = opts.initial_memory.map(|n| n / 65536).unwrap_or(pages);
-    ensure!(
-        opts.initial_memory.is_none_or(|n| n.is_multiple_of(65536)) && initial >= pages,
-        "initial memory must be page-aligned and cover data and stack"
-    );
-    ensure!(
-        opts.max_memory
-            .is_none_or(|n| n.is_multiple_of(65536) && n / 65536 >= initial),
-        "maximum memory must be page-aligned and at least initial memory"
-    );
     p.clear();
     uint(&mut p, 1);
-    uint(&mut p, u32::from(opts.max_memory.is_some()));
+    uint(&mut p, u32::from(maximum.is_some()));
     uint(&mut p, initial);
-    if let Some(max) = opts.max_memory {
-        uint(&mut p, max / 65536);
+    if let Some(max) = maximum {
+        uint(&mut p, max);
     }
-    section(&mut output, 5, &p);
+    if opts.import_memory.is_none() {
+        section(&mut output, 5, &p);
+    }
+    if !live_tags.is_empty() {
+        p.clear();
+        uint(&mut p, live_tags.len() as u32);
+        for &(oi, ti) in &live_tags {
+            p.push(0);
+            uint(&mut p, type_maps[oi][objects[oi].tags[ti] as usize]);
+        }
+        section(&mut output, 13, &p);
+    }
     let mut export_rows = Vec::new();
-    export_rows.push(("memory".to_owned(), 2, 0));
-    let mut globals = Vec::new();
-    if need_stack {
-        globals.push((true, heap_base));
+    if let Some(name) = &opts.export_memory {
+        export_rows.push((name.clone(), 2, 0));
+    }
+    if opts.export_table {
+        export_rows.push(("__indirect_function_table".into(), 1, 0));
+    }
+    let mut globals = Vec::<(u32, Vec<u8>)>::new();
+    for (name, mutable) in synthetic_globals {
+        let (mutable, value) = match name.as_str() {
+            "__stack_pointer" => (true, stack_top),
+            "__memory_base" => (mutable, 0),
+            "__table_base" => (mutable, 1),
+            "__tls_base" => (mutable, tls_base),
+            _ => unreachable!(),
+        };
+        let mut init = Vec::new();
+        constant(&mut init, value);
+        globals.push((0x7f | (u32::from(mutable) << 8), init));
+    }
+    for &(oi, gi) in &live_globals {
+        let chunk = &objects[oi].defined_globals[gi];
+        let patched = patch(oi, chunk, false)?;
+        let mut init = Vec::new();
+        let mut last = 0;
+        for reference in &objects[oi].global_refs[gi] {
+            if chunk.relocs.iter().any(|rel| rel.offset == reference.start) {
+                continue;
+            }
+            init.extend_from_slice(&patched[last..reference.start]);
+            let si = objects[oi].initializer_symbol(reference)?;
+            uint(&mut init, values[&resolve(&objects, &defs, (oi, si))]);
+            last = reference.end;
+        }
+        init.extend_from_slice(&patched[last..]);
+        globals.push((objects[oi].global_types[gi], init));
+    }
+    let mut got_rows: Vec<_> = got.iter().collect();
+    got_rows.sort_unstable_by_key(|(_, index)| **index);
+    for (&r, _) in got_rows {
+        let mut value = values[&r];
+        if objects[r.0].symbols[r.1].kind == 0 {
+            value = if (weak_start..ctors_id).contains(&value) {
+                0
+            } else {
+                table_ids[&value]
+            };
+        }
+        let mut init = Vec::new();
+        constant(&mut init, value);
+        globals.push((0x7f, init));
     }
     for (name, r) in exports {
         let s = &objects[r.0].symbols[r.1];
         let value = *values.get(&r).context("missing export value")?;
         match s.kind {
-            0 => export_rows.push((name, 0, value)),
+            0 => export_rows.push((name, 0, wrapper_ids.get(&r).copied().unwrap_or(value))),
             1 => {
-                let id = globals.len() as u32;
-                globals.push((false, value));
+                let id = global_imports.len() as u32 + globals.len() as u32;
+                let mut init = Vec::new();
+                constant(&mut init, value);
+                globals.push((0x7f, init));
                 export_rows.push((name, 3, id));
             }
+            2 => export_rows.push((name, 3, value)),
+            4 => export_rows.push((name, 4, value)),
             _ => bail!("unsupported export {name}"),
         }
     }
@@ -532,10 +1274,10 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
     if !globals.is_empty() {
         p.clear();
         uint(&mut p, globals.len() as u32);
-        for (mutable, value) in globals {
-            p.push(0x7f);
-            p.push(u8::from(mutable));
-            constant(&mut p, value);
+        for (ty, init) in globals {
+            p.push(ty as u8);
+            p.push((ty >> 8) as u8);
+            p.extend(init);
         }
         section(&mut output, 6, &p);
     }
@@ -559,9 +1301,12 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         section(&mut output, 9, &p);
     }
     p.clear();
-    uint(&mut p, functions.len() as u32 + u32::from(emit_ctors));
+    uint(&mut p, function_count);
     for &(i, ci) in &functions {
-        blob(&mut p, &patch(i, &objects[i].code[ci])?);
+        blob(&mut p, &patch(i, &objects[i].code[ci], false)?);
+    }
+    for _ in &weak_functions {
+        blob(&mut p, &[0, 0, 0x0b]);
     }
     if emit_ctors {
         let mut body = vec![0];
@@ -573,16 +1318,118 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
         body.push(0x0b);
         blob(&mut p, &body);
     }
+    for (_, body) in wrappers {
+        blob(&mut p, &body);
+    }
     section(&mut output, 10, &p);
-    if !data.is_empty() {
+    if !data.is_empty() || !commons.is_empty() {
         p.clear();
-        uint(&mut p, data.len() as u32);
+        uint(&mut p, data.len() as u32 + commons.len() as u32);
         for &(i, di) in &data {
             uint(&mut p, 0);
             constant(&mut p, data_addrs[&(i, di)]);
-            blob(&mut p, &patch(i, &objects[i].data[di])?);
+            blob(&mut p, &patch(i, &objects[i].data[di], false)?);
+        }
+        for &(address, size) in commons.values() {
+            uint(&mut p, 0);
+            constant(&mut p, address);
+            uint(&mut p, size);
+            p.try_reserve(size as usize)
+                .context("allocating common data output")?;
+            p.resize(
+                p.len()
+                    .checked_add(size as usize)
+                    .context("common data output overflow")?,
+                0,
+            );
         }
         section(&mut output, 11, &p);
+    }
+    let mut custom_output = BTreeMap::<String, Vec<u8>>::new();
+    for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for custom in &object.custom {
+            if custom_offsets.contains_key(&(oi, custom.section)) {
+                custom_output
+                    .entry(custom.name.clone())
+                    .or_default()
+                    .extend(patch(oi, &custom.chunk, true)?);
+            }
+        }
+    }
+    for (section_name, bytes) in custom_output {
+        p.clear();
+        name(&mut p, &section_name);
+        p.extend(bytes);
+        section(&mut output, 0, &p);
+    }
+    if !opts.strip_debug {
+        let mut names = BTreeMap::new();
+        for (i, (import, _)) in imports.iter().enumerate() {
+            names.insert(i as u32, import.name.clone());
+        }
+        for (&(oi, ci), &index) in &function_ids {
+            if let Some(symbol) = objects[oi]
+                .symbols
+                .iter()
+                .find(|s| s.kind == 0 && s.index as usize == ci + objects[oi].imports.len())
+            {
+                names.insert(index, symbol.name.clone());
+            }
+        }
+        for (index, (r, _)) in weak_functions.iter().enumerate() {
+            names.insert(
+                weak_start + index as u32,
+                objects[r.0].symbols[r.1].name.clone(),
+            );
+        }
+        if emit_ctors {
+            names.insert(ctors_id, "__wasm_call_ctors".into());
+        }
+        for (&r, &index) in &wrapper_ids {
+            names.insert(
+                index,
+                format!("{}.command_export", objects[r.0].symbols[r.1].name),
+            );
+        }
+        if !names.is_empty() {
+            let mut entries = Vec::new();
+            uint(&mut entries, names.len() as u32);
+            for (index, symbol) in names {
+                uint(&mut entries, index);
+                name(&mut entries, &symbol);
+            }
+            p.clear();
+            name(&mut p, "name");
+            p.push(1);
+            blob(&mut p, &entries);
+            section(&mut output, 0, &p);
+        }
+    }
+    if !opts.strip_all {
+        let mut producers = BTreeMap::<String, BTreeMap<String, String>>::new();
+        for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+            for (field, tool, version) in &object.producers {
+                producers
+                    .entry(field.clone())
+                    .or_default()
+                    .entry(tool.clone())
+                    .or_insert_with(|| version.clone());
+            }
+        }
+        if !producers.is_empty() {
+            p.clear();
+            name(&mut p, "producers");
+            uint(&mut p, producers.len() as u32);
+            for (field, tools) in producers {
+                name(&mut p, &field);
+                uint(&mut p, tools.len() as u32);
+                for (tool, version) in tools {
+                    name(&mut p, &tool);
+                    name(&mut p, &version);
+                }
+            }
+            section(&mut output, 0, &p);
+        }
     }
     if !features.is_empty() {
         p.clear();

@@ -338,6 +338,30 @@ impl Session {
         Ok(())
     }
 
+    /// Load LLVM and configure backend options before parsing any modules.
+    /// LLVM's process-global option parser must be configured only once.
+    pub fn open_with_options(path: &Path, options: &[String]) -> Result<Self> {
+        let session = Self::open(path)?;
+        if !options.is_empty() {
+            type SetOptions = unsafe extern "C" fn(*const *const c_char, i32);
+            let set_options =
+                library::symbol!(&session.lib._handle, "lto_set_debug_options", SetOptions);
+            let strings: Vec<_> = options
+                .iter()
+                .map(|s| CString::new(s.as_str()))
+                .collect::<std::result::Result<_, _>>()?;
+            let pointers: Vec<_> = strings.iter().map(|s| s.as_ptr()).collect();
+            let count = pointers
+                .len()
+                .try_into()
+                .context("too many LLVM backend options")?;
+            // SAFETY: the typed function belongs to the live library; all strings
+            // and the pointer array remain alive throughout this synchronous call.
+            unsafe { set_options(pointers.as_ptr(), count) };
+         }
+         Ok(session)
+    }
+
     /// Compile bitcode modules into position-independent native objects.
     ///
     /// `preserve` names the symbols that must survive: anything a non-bitcode
@@ -361,6 +385,16 @@ impl Session {
         options: CompileOptions<'_>,
     ) -> Result<Vec<Vec<u8>>> {
         self.compile_model(modules, preserve, 3, options)
+    }
+
+    /// Compile a static WebAssembly link using LLVM's static relocation model.
+    pub fn compile_wasm<'name>(
+        &self,
+        modules: &[&[u8]],
+        preserve: impl IntoIterator<Item = &'name [u8]>,
+        options: CompileOptions<'_>,
+    ) -> Result<Vec<Vec<u8>>> {
+        self.compile_model(modules, preserve, 0, options)
     }
 
     fn compile_model<'name>(

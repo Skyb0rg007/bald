@@ -238,6 +238,187 @@ process.exitCode = wasi.start(instance);'''
             if p.returncode == 0:
                 self.assertEqual(self.execute(self.dir/'bad.wasm','e.result()'),42)
 
+    def test_automatic_constructor_wrappers(self):
+        a = self.obj('a', 'volatile int x; __attribute__((constructor)) void init(void) { x += 21; } int result(int y) { return x+y; }')
+        self.compare([a], ['--export=result'], '[e.result(1), e.result(1)]', [22,43])
+
+    def test_weak_undefined_function_and_data(self):
+        a = self.obj('a', '__attribute__((weak)) extern int absent(void); __attribute__((weak)) extern int data; int result(void) { return (absent ? absent() : 21) + (&data ? data : 21); }')
+        self.compare([a], ['--export=result'], 'e.result()', 42)
+
+    def test_cpp_comdat_groups(self):
+        objects = []
+        for name, code in [('a','extern "C" int helper(); extern "C" int result() { return twice(10)+helper(); }'), ('b','extern "C" int helper() { return twice(11); }')]:
+            source = self.dir/(name+'.cc')
+            source.write_text('template<class T> __attribute__((noinline)) T twice(T x) { return x*2; } '+code)
+            obj = source.with_suffix('.o')
+            run(CLANG, '--target=wasm32-unknown-unknown', '-O1', '-fno-exceptions', '-c', source, '-o', obj)
+            objects.append(obj)
+        for gc in ['--gc-sections','--no-gc-sections']:
+            self.compare(objects, ['--export=result', gc], 'e.result()', 42)
+
+    def test_defined_and_imported_globals(self):
+        source = self.dir/'globals.s'
+        source.write_text("""
+.globl result
+.globl counter
+.globaltype counter, i32
+.globaltype external, i32, immutable
+.globaltype __stack_pointer, i32
+result:
+  .functype result (i32) -> (i32)
+  local.get 0
+  global.set counter
+  global.get __stack_pointer
+  drop
+  global.get counter
+  global.get external
+  i32.add
+  end_function
+counter:
+.section .custom_section.target_features,"",@
+.int8 1
+.int8 43
+.int8 15
+.ascii "mutable-globals"
+""")
+        obj = source.with_suffix('.o')
+        run(CLANG, '--target=wasm32-unknown-unknown', '-mmutable-globals', '-c', source, '-o', obj)
+        self.compare([obj], ['--export=result', '--export=counter', '--allow-undefined'],
+                     '[e.result(21),e.counter.value]', [42,21], '{env:{external:21}}')
+
+    def test_full_and_thin_lto_with_lazy_archives(self):
+        for mode in ('full', 'thin'):
+            a = self.obj('a', 'extern int middle(void); int result(void) { return middle(); }', '-flto='+mode)
+            b = self.obj('b', 'extern int last(void); int middle(void) { return last(); }', '-flto='+mode)
+            c = self.obj('c', 'int last(void) { return 42; }')
+            unused = self.obj('unused', 'extern int missing(void); int unused(void) { return missing(); }', '-flto='+mode)
+            archive = self.dir/(mode+'.a')
+            run(AR, 'rcs', archive, unused, b, c)
+            flags = ['--export=result', '-mllvm', '-disable-lsr']
+            if mode == 'thin':
+                flags += ['--thinlto-cache-dir='+str(self.dir/'cache')]
+            self.compare([a,archive], flags, 'e.result()', 42)
+            if mode == 'thin':
+                out = self.link([a,archive], *flags)
+                self.assertEqual(self.execute(out, 'e.result()'), 42)
+                self.assertTrue(any((self.dir/'cache').iterdir()))
+
+    def test_debug_relocations_and_stripping(self):
+        a = self.obj('debug_a', 'extern int twice(int); int result(void) { return twice(21); }', '-g')
+        b = self.obj('debug_b', 'int twice(int n) { return n*2; }', '-g')
+        out = self.link([a,b], '--export=result')
+        self.assertEqual(self.execute(out, 'e.result()'), 42)
+        verified = run('llvm-dwarfdump', '--verify', out)
+        self.assertIn('No errors.', verified.stdout)
+        self.assertIn(b'.debug_info', out.read_bytes())
+        self.assertIn(b'producers', out.read_bytes())
+        for flag in ('--strip-debug', '--strip-all'):
+            out = self.link([a,b], '--export=result', flag)
+            self.assertNotIn(b'.debug_info', out.read_bytes())
+            self.assertEqual(self.execute(out, 'e.result()'), 42)
+
+    def test_tls_in_unshared_memory(self):
+        a = self.obj('a', '_Thread_local int value=21; int result(void) { return value*2; }', '-matomics', '-mbulk-memory', '-ftls-model=local-exec')
+        # LLVM 18 mishandles single-thread TLS; LLVM 22 and bald return 42.
+        self.assertEqual(self.execute(self.link([a], '--export=result'), 'e.result()'), 42)
+
+    def test_common_and_absolute_symbols(self):
+        def leb(n):
+            result = bytearray()
+            while n >= 128:
+                result.append((n & 127)|128)
+                n >>= 7
+            return bytes(result)+bytes([n])
+        def symbol_object(filename, flags, payload):
+            symbol = bytes([1])+leb(flags)+bytes([6])+b'shared'+payload
+            symbols = bytes([1])+symbol
+            linking = bytes([7])+b'linking'+bytes([2,8])+leb(len(symbols))+symbols
+            path = self.dir/filename
+            path.write_bytes(b'\0asm\1\0\0\0'+bytes([0])+leb(len(linking))+linking)
+            return path
+        a = self.obj('a', 'extern int shared[16]; int result(void) { shared[15]=42; return shared[15]+((unsigned long)shared%64); }')
+        b = symbol_object('small.o', 3, leb(4)+bytes([2]))
+        c = symbol_object('large.o', 3, leb(64)+bytes([6]))
+        archive = self.dir/'common.a'
+        # The current system LLVM predates common-symbol metadata; no LLVM index is needed.
+        payload = c.read_bytes()
+        header = f'{"large.o/":<16}{0:<12}{0:<6}{0:<6}{"644":<8}{len(payload):<10}`\n'.encode()
+        archive.write_bytes(b'!<arch>\n'+header+payload+(b'\n' if len(payload)%2 else b''))
+        out = self.link([a,b,c], '--export=result', '--export=shared')
+        self.assertEqual(self.execute(out, '[e.result(),e.shared.value%64]'), [42,0])
+        out = self.link([a,archive], '--export=result')
+        self.assertEqual(self.execute(out, 'e.result()'), 42)
+        d = symbol_object('absolute.o', 0x200, leb(0xffffffff)+leb(42)+bytes([0]))
+        a = self.obj('address', 'extern char shared; int result(void) { return (unsigned long)&shared; }')
+        self.assertEqual(self.execute(self.link([a,d], '--export=result'), 'e.result()'), 42)
+
+    def test_named_section_boundaries(self):
+        a = self.obj('a', '__attribute__((section("items"))) int first=21; extern int __start_items[],__stop_items[]; int result(void) { int n=0; for(int *p=__start_items;p<__stop_items;p++) n+=*p; return n; }')
+        b = self.obj('b', '__attribute__((section("items"))) int second=21;')
+        self.compare([a,b], ['--export=result','--no-gc-sections'], 'e.result()', 42)
+        self.assertEqual(self.execute(self.link([a,b], '--export=result'), 'e.result()'), 42)
+
+    def test_forced_archive_symbol_and_conditional_export(self):
+        a = self.obj('a', 'int result(void) { return 42; }')
+        b = self.obj('b', 'int helper(void) { return 21; }')
+        archive = self.dir/'force.a'
+        run(AR,'rcs',archive,b)
+        self.compare([a,archive], ['--export=result','-uhelper','--export-if-defined=helper'], '[e.result(),e.helper()]', [42,21])
+
+    def test_global_initializer_indices_are_remapped(self):
+        def string(s):
+            b = s.encode()
+            return bytes([len(b)])+b
+        def section(kind, payload):
+            assert len(payload)<128
+            return bytes([kind,len(payload)])+payload
+        def obj(prefix):
+            output=b'\0asm\1\0\0\0'
+            output+=section(1,bytes([1,0x60,0,1,0x7f]))
+            output+=section(2,bytes([1])+string('env')+string(prefix)+bytes([3,0x7f,0]))
+            output+=section(3,bytes([1,0]))
+            output+=section(6,bytes([1,0x7f,0,0x23,0,0x0b]))
+            output+=section(10,bytes([1,8,0,0x23,0x81,0x80,0x80,0x80,0,0x0b]))
+            symbols=bytes([3,0,0,0])+string(prefix+'_read')
+            symbols+=bytes([2,0x50,0])+string(prefix)
+            symbols+=bytes([2,0,1])+string(prefix+'_copy')
+            output+=section(0,string('linking')+bytes([2])+section(8,symbols))
+            output+=section(0,string('reloc.CODE')+bytes([4,1,7,4,2]))
+            path=self.dir/(prefix+'.o')
+            path.write_bytes(output)
+            return path
+        out=self.link([obj('left'),obj('right')], '--export=left_read','--export=right_read','--allow-undefined')
+        self.assertEqual(self.execute(out,'[e.left_read(),e.right_read()]','{env:{left:7,right:42}}'),[7,42])
+
+    def test_pic_static_link(self):
+        a = self.obj('a', 'extern int value; extern int twice(int); int (*volatile ptr)(int)=twice; int result(void) { return ptr(value); }', '-fPIC')
+        b = self.obj('b', 'int value=21; int twice(int x) { return x*2; }', '-fPIC')
+        self.compare([a,b], ['--export=result'], 'e.result()', 42)
+
+    def test_memory_import_and_table_export(self):
+        a = self.obj('a', 'int value=42; int result(void) { return value; }')
+        self.compare([a], ['--export=result', '--import-memory', '--export-table', '--growable-table'],
+                     '[e.result(), e.__indirect_function_table.grow(2), e.__indirect_function_table.length]',
+                     [42,1,3], '{env:{memory:new WebAssembly.Memory({initial:2})}}')
+
+    def test_stack_first_and_conditional_exports(self):
+        a = self.obj('a', 'extern char __stack_low, __stack_high; int result(void) { return &__stack_high-&__stack_low; }')
+        self.compare([a], ['--stack-first', '-z', 'stack-size=32768', '--export-if-defined=result', '--export-if-defined=absent'],
+                     '[e.result(), "absent" in e]', [32768,False])
+
+    def test_command_destructor_wrapper(self):
+        a = self.obj('a', 'volatile int x; void __wasm_call_dtors(void) { x+=21; } int result(int n) { return x+n; }')
+        self.compare([a], ['--export=result'], '[e.result(0),e.result(0),e.result(0)]', [0,21,42])
+
+    def test_unused_unsupported_archive_member(self):
+        a = self.obj('a', 'extern int helper(void); int result(void) { return helper(); }')
+        b = self.obj('b', 'int helper(void) { return 42; }')
+        c = self.obj('unsupported', 'int unused(void) { return 0; }', '--target=wasm64-unknown-unknown')
+        archive = self.dir/'liblazy.a'
+        run(AR, 'rcs', archive, c, b)
+        self.assertEqual(self.execute(self.link([a,archive], '--export=result'), 'e.result()'), 42)
+
     def test_conflicting_export_names(self):
         a = self.obj('a', '__attribute__((export_name("same"))) int one(void) { return 1; }')
         b = self.obj('b', '__attribute__((export_name("same"))) int two(void) { return 2; }')
@@ -247,13 +428,12 @@ process.exitCode = wasi.start(instance);'''
 
     def test_unsupported_features_fail_explicitly(self):
         ctor = self.obj('ctor', 'volatile int x; __attribute__((constructor)) void init(void) { x+=42; } int result(void) { return x; }')
-        bitcode = self.obj('bitcode', 'int result(void) { return 42; }', '-flto')
         wide = self.obj('wide', 'int result(void) { return 42; }', '--target=wasm64-unknown-unknown')
         cpp = self.dir/'template.cc'
         cpp.write_text('template<typename T> __attribute__((noinline)) T twice(T x) { return x*2; } extern "C" int result(void) { return twice(21); }')
         comdat = self.dir/'template.o'
         run(CLANG, '--target=wasm32-unknown-unknown', '-O1', '-fno-exceptions', '-c', cpp, '-o', comdat)
-        for obj, expected in [(ctor, 'constructors require'), (bitcode, 'LLVM bitcode'), (wide, 'wasm32'), (comdat, 'COMDAT')]:
+        for obj, expected in [(wide, 'wasm32')]:
             p = run(BINARY, '--no-entry', '--export=result', obj, '-o', self.dir/'fail.wasm', ok=False)
             self.assertNotEqual(p.returncode, 0, f"expected {expected}: {p.stderr}")
             self.assertIn(expected, p.stderr)

@@ -3198,6 +3198,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-storage",
+ "bald-llvm-lto",
  "bald-name-table",
  "bald-pool",
  "bald-response",

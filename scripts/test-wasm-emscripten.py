@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Run real Emscripten C, C++ and exception programs through bald.
+
+Uses a temporary LLVM tool directory containing symlinks, overriding only
+wasm-ld. The supplied SDK and its original linker are never modified.
+"""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument('--sdk', required=True, type=Path, help='activated emsdk directory (tested: 4.0.14)')
+p.add_argument('--linker', required=True, type=Path)
+a = p.parse_args()
+sdk, linker = a.sdk.resolve(), a.linker.resolve()
+with tempfile.TemporaryDirectory(prefix='bald-wasm-emcc-') as tmp:
+    d = Path(tmp)
+    tools = d/'llvm'
+    tools.mkdir()
+    for tool in (sdk/'upstream/bin').iterdir():
+        (tools/tool.name).symlink_to(linker if tool.name == 'wasm-ld' else tool)
+    env = dict(os.environ, EM_LLVM_ROOT=str(tools), EMCC_CORES='2', RAYON_NUM_THREADS='2', EMCC_SKIP_SANITY_CHECK='1')
+    cases = [
+        ('c', 'c', '#include <stdio.h>\n#include <stdlib.h>\nint main(){int *p=malloc(16);p[0]=42;printf("answer=%d\\n",p[0]);free(p);}', []),
+        ('em_js', 'c', '#include <emscripten.h>\n#include <stdio.h>\nEM_JS(int, twice, (int n), { return n*2; });\nint main(){printf("answer=%d\\n",twice(21));}', []),
+        ('cpp', 'cpp', '#include <iostream>\n#include <vector>\n#include <numeric>\nint main(){std::vector<int> v{1,2,3,4,5,6};std::cout<<"answer="<<std::accumulate(v.begin(),v.end(),0)*2<<"\\n";}', []),
+        ('exceptions', 'cpp', '#include <iostream>\n#include <stdexcept>\nint main(){try{throw std::runtime_error("answer=42");}catch(const std::exception& e){std::cout<<e.what()<<"\\n";}}', ['-fwasm-exceptions']),
+    ]
+    for name, extension, source, flags in cases:
+        src, out = d/(name+'.'+extension), d/(name+'.js')
+        src.write_text(source)
+        command = [str(sdk/'upstream/emscripten'/('emcc' if extension == 'c' else 'em++')), str(src), '-sENVIRONMENT=node', *flags, '-o', str(out)]
+        subprocess.run(command, env=env, check=True)
+        result = subprocess.run([os.environ.get('NODE', 'node'), str(out)], text=True, capture_output=True, check=True)
+        assert result.stdout.strip() == 'answer=42', result.stdout
+        print(f'PASS: Emscripten {name}')

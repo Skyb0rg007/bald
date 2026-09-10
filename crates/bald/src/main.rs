@@ -86,7 +86,20 @@ fn run() -> std::result::Result<(), CliFailure> {
     let diagnostics = Diagnostics::default();
     let arguments = Arguments::load()?;
     let argv: Vec<&str> = arguments.iter().collect();
-    if argv.first() == Some(&"--wasm") || argv.windows(2).any(|pair| pair == ["-m", "wasm32"]) {
+    let wasm_program_name = std::env::args_os().next().is_some_and(|program| {
+        matches!(
+            std::path::Path::new(&program)
+                .file_stem()
+                .and_then(|name| name.to_str()),
+            Some("wasm-ld" | "bald-wasm")
+        )
+    });
+    if wasm_program_name
+        || argv.first() == Some(&"--wasm")
+        || argv
+            .windows(2)
+            .any(|pair| pair == ["-m", "wasm32"] || pair == ["-flavor", "wasm"])
+    {
         return bald_wasm::run(&argv)
             .map_err(|error| CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1));
     }

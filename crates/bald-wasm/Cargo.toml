@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-llvm-lto = { path = "../bald-llvm-lto" }
 hashbrown.workspace = true
 bald-name-table = { path = "../bald-name-table" }
 bald-binary-read = { path = "../bald-binary-read" }

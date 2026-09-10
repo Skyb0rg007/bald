@@ -1,4 +1,4 @@
-# Initial wasm32 linker
+# wasm32 linker
 
 `bald-wasm` links LLVM wasm32 relocatable objects into core WebAssembly modules.
 It implements linking itself; it does not invoke LLD. The same backend is
@@ -29,50 +29,51 @@ exported as `memory`. Data starts at address 1024 and the default stack is 64 Ki
 `-z stack-size=BYTES`, `--initial-memory=BYTES`, and `--max-memory=BYTES` configure
 memory bounds. Stack size must be a multiple of 16, and memory sizes a multiple
 of 64 KiB. Unresolved function imports require `--allow-undefined`, except those
-explicitly assigned a non-`env` import module by the compiler, such as WASI calls.
-Unresolved data and unsupported globals remain errors.
+explicitly named compiler imports, non-`env` imports such as WASI calls, and
+functions provided by JS stub libraries.
+Unresolved strong data remains an error. Other global imports follow the function
+import policy.
 
 Archive expansion uses bald's existing local worker-pool sizing and archive
 fan-out policy. `--threads=N` / `--no-threads` override `RAYON_NUM_THREADS`.
 The pool is created only for archive inputs; Wasm resolution and layout remain
 serial. These flags control linker workers, not WebAssembly application threads.
 
-## Supported scope
+## Static wasm32 feature set
 
-- Function type merging, cross-object function calls, strong/weak/local symbols,
-  signature checks, explicit imports, compiler export names, `--export` and
-  `--export-all`.
-- Active data segments, alignment, data addresses and addends, stack pointer,
-  `__heap_base` and `__data_end` references, function-pointer tables, and the
-  wasm32 relocations numbered 0–7 and 20 in the linking convention.
-- Reachability-based function/data collection (default), `--no-gc-sections`,
-  retained symbols/segments, and constructor dispatch in priority order.
-- GNU/BSD regular archives and GNU thin archives, long member names, transitive lazy member selection,
-  `--whole-archive`, `-L`, `-l`, and the shared GNU response-file reader.
-- Target feature conflict checking, output validation with `wasmparser`, and
-  atomic output publication. Failed links preserve an existing output file.
+- Strong, weak, local, common and absolute symbols; common size/alignment
+  merging; function/global/tag type checks; lazy native and bitcode archives.
+- Function/data/global/tag COMDAT selection, garbage collection, retained
+  sections, ordered constructors, command export wrappers and destructors.
+- Functions, globals and exception tags; function pointer tables; static linking
+  of PIC inputs, including GOT globals; single-thread TLS and atomics in
+  unshared memory. Relocations 0–13, 20, 21, 23 and 26 are implemented.
+- Memory imports/exports, exported/growable tables, stack-first layout,
+  explicit stack/data/heap bounds, linker-defined layout and named-section
+  boundary symbols.
+- Explicit/conditional/dynamic exports, forced archive references, Emscripten
+  JS stub dependencies and `EM_JS`, Rust `.rlib` metadata handling, Clang and
+  Rust driver argument conventions.
+- Full LTO and ThinLTO through `bald-llvm-lto`, including mixed native/bitcode
+  archives, LLVM backend options and ThinLTO cache directories. Supply the
+  compiler's matching `--lto-library=PATH`; SDKs do not always ship libLTO.
+- Relocated DWARF and other custom sections, generated function names, merged
+  producer/target-feature metadata, `--strip-debug` and `--strip-all`.
+- Output validation and atomic publication; errors preserve existing output.
 
-Constructors currently require the program to reference `__wasm_call_ctors`, or
-an explicit `--export=__wasm_call_ctors` followed by a host call to that dispatcher.
-Automatic constructor wrappers around exported functions are not implemented;
-links that would need them fail explicitly.
+The acceptance scripts execute real C WASI libc allocation/stdio, Rust WASI
+standard-library and core-module allocator programs, and Emscripten C, `EM_JS`,
+C++ iostream/vector, and native C++ exception programs. These establish tested
+workloads rather than compatibility with every application or SDK version.
 
-## Limits
+## Separate parity work
 
-COMDAT groups, undefined weak functions, common/TLS/absolute symbols, defined
-Wasm globals, imported globals other than `__stack_pointer`, memory64, threads,
-exception tags, passive data segments, relocatable output, dynamic linking, and
-LLVM bitcode/LTO are not implemented. Archive
-members are parsed eagerly, even though selection and emission are lazy; an
-unsupported member currently rejects its archive even when unselected.
-
-Debug information and other custom sections are stripped, except merged target
-features. `--strip-all`/`--strip-debug` are accepted, but retaining debug information
-is not yet an option. LEB relocation slots remain padded; there is no relocation
-compression or identical-code folding. Unsupported command-line options fail.
-
-This supports small freestanding C programs and directly imported WASI APIs;
-it is not a claim that arbitrary WASI libc, Emscripten, C++, or Rust projects link.
+Memory64, shared-memory threads and per-thread TLS initialization, dynamic
+linking, relocatable output, multiple/custom tables, GC/reference-type objects,
+and passive input data/element segments remain unsupported. The static ABI's
+ordinary active data segments are supported. LEB relocation slots remain padded;
+relocation compression and identical-code folding are not implemented. Unsupported
+options or input semantics fail explicitly.
 
 ## Shared implementation
 
@@ -109,9 +110,21 @@ python3 scripts/bench-wasm-instructions.py \
   --output /tmp/wasm-instructions.json
 ```
 
-Integration tests require Clang, LLVM ar, wasm-ld, and Node. They compare executable
+Integration tests require Clang, LLVM ar, llvm-dwarfdump, libLTO, wasm-ld, and Node. They compare executable
 behavior against LLD, include an actual WASI program, and exercise malformed
 inputs and preservation of previous output. CI runs both CLI entry points.
+Real toolchain scripts require additional SDKs:
+
+```sh
+rustup target add wasm32-wasip1 wasm32-unknown-unknown
+python3 scripts/test-wasm-toolchains.py --linker target/release/bald-wasm --sysroot /usr
+python3 scripts/test-wasm-emscripten.py --linker target/release/bald-wasm --sdk /path/to/activated/emsdk
+```
+
+CI installs WASI libc and Emscripten 4.0.14 and exercises both entry points.
+The backend also accepts Rust's `-flavor wasm` and dispatches from a `wasm-ld`
+symlink to the unified bald binary.
+
 The benchmark measures whole-process user instructions on deterministic live
 call chains with dead functions, alternates the two linkers, and records counter
 scheduling percentages. It uses fresh outputs and warm input caches; startup
