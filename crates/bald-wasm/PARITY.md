@@ -15,7 +15,7 @@ work; accepting a flag without implementing its behavior does not close a gap.
 | Memory64 | 64-bit layout/relocations, memory/global ABI, LTO, shared TLS, table64 and real Emscripten programs | Broader application, compiler and engine coverage |
 | Shared memory | Passive output segments, atomic once-only startup, concurrent worker tests | Broader pthread application and SDK coverage; segment merging and BSS output-size optimization |
 | TLS | Static and per-thread TLS, allocation metadata, retained templates and __wasm_init_tls | Dynamic-library TLS relocations and broader runtime coverage |
-| Shared libraries | wasm32/wasm64 shared output, dylink.0 allocation/weak-import metadata, imported bases, GOT preemption, runtime data fixups shared-library interfaces/dependencies and real dlopen tests | Dynamic main executables, dynamic TLS, as-needed/search-path policies and broader loaders |
+| Shared libraries | wasm32/wasm64 shared output, dylink.0 allocation/weak-import metadata, imported bases, GOT preemption, runtime data fixups, shared-library interfaces/dependencies, PIE main executables and real dlopen tests | Dynamic TLS, as-needed/search-path policies and broader loaders |
 | Relocatable output | Symbolic relocations, COMDAT/constructor/TLS metadata, native/LTO/archive input, mixed bald/LLD link chains and real toolchains | Partial-link GC, additional object forms and broader application coverage |
 | Modern reference types | Basic function/reference value types | GC/typed-reference types and related index spaces |
 | Metadata | DWARF, function names, producers and custom sections | Complete name subsections and advanced debug relocation coverage |
@@ -37,10 +37,11 @@ run directly and through an intermediate relocatable object. These are acceptanc
 not proof that every project or compiler version is supported.
 
 Shared output is tested with Emscripten dlopen/dlsym in wasm32 and memory64/table64,
-including through a partial link. The host executable and loader use the SDK
-linker. Dependency-chain cases cover libraries produced by bald and the SDK,
+including through a partial link. Host executables and loaders are linked with
+both bald and the SDK. PIE cases also exercise startup dependencies, allocation
+and constructors. Dependency-chain cases cover libraries produced by bald and the SDK,
 with automatic dependency loading, constructors and cross-library data/function
 references. The pinned Emscripten loader mishandles unresolved weak imports during
 recursive dependency loading even with SDK-linked libraries; direct weak-import
-cases remain covered separately. Dynamic main executables, dynamic TLS and
-remaining object-model/partial-link work are still open.
+cases remain covered separately. Dynamic TLS, remaining dynamic symbol policies and
+object-model/partial-link work are still open.

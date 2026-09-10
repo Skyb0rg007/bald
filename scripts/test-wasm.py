@@ -109,6 +109,67 @@ const a=load(4096,16),b=load(8192,32);
 console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).replace('OVERRIDES',overrides).replace('MEMORY64',str(memory64).lower())
         return json.loads(run(NODE, *(MEMORY64_NODE_FLAGS if memory64 else []), '-e', js, path, host).stdout)
 
+    def test_pie_entry_and_local_binding(self):
+        obj = self.obj('pie', '''
+            int value=20; int *p=&value; static int result;
+            __attribute__((constructor)) static void init(void){value++;}
+            void _start(void){result=*p+21;}
+            int read_result(void){return result;}
+            int *address(void){return &value;}
+            int unused(void){return -1;}
+        ''', '-fPIC')
+        for linker in [BINARY, LLD]:
+            for inputs in [[obj], [self.partial([obj])]]:
+                for flags in [[], ['--compress-relocations','--strip-all']]:
+                    out=self.link(inputs,'--pie','--entry=_start','--import-memory',
+                        '--export=read_result','--export=address','--export=__wasm_call_ctors',*flags,linker=linker)
+                    self.assertEqual(self.shared_execute(out,
+                        '[a.read_result(),(a._start(),a.read_result()),b.read_result(),(b._start(),b.read_result()),a.address()>=4096,a.address()<8192,b.address()-a.address(),"unused" in a]',
+                        '{value:1024}'),[0,42,0,42,True,True,4096,False])
+                    self.assertNotIn('GOT.mem',run(NODE,'-e',
+                        'console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1])))))',out).stdout)
+        out=self.dir/'entry.wasm'
+        run(BINARY,'--pie',obj,'-o',out)
+        self.assertIn('_start',run(NODE,'-e','console.log(WebAssembly.Module.exports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))))',out).stdout)
+        missing=self.obj('missing','int result(void){return 42;}', '-fPIC')
+        p=run(BINARY,'--pie',missing,'-o',out,ok=False)
+        self.assertNotEqual(p.returncode,0)
+        self.assertIn('_start',p.stderr)
+
+    def test_pie_local_got_initialized_before_loader_callbacks(self):
+        obj=self.obj('got', '''
+            extern char __dso_handle;
+            unsigned long handle(void){return (unsigned long)&__dso_handle;}
+            int value=42;
+            int read_value(void){return value;}
+            int *address(void){return &value;}
+        ''','-fPIC')
+        imports='''{env:{__memory_base:4096,__table_base:1,
+            __stack_pointer:new WebAssembly.Global({value:'i32',mutable:true},65536)}}'''
+        for linker in [BINARY,LLD]:
+            out=self.link([obj],'--pie','--export=read_value','--export=address','--export=handle',linker=linker)
+            # No apply_data_relocs call: allocators can be called during loading.
+            self.assertEqual(self.execute(out,'[e.read_value(),e.address(),e.memory.buffer.byteLength,e.handle()]',imports),[42,4096,65536,4096])
+
+    def test_pie_loader_owned_bounds_and_lto(self):
+        for lto in [[],['-flto']]:
+            obj=self.obj('bounds','''
+                extern char __heap_base[],__stack_low[],__stack_high[],__wasm_first_page_end[];
+                int result(void){return (__stack_high-__stack_low)+((unsigned long)__heap_base==131072 && (unsigned long)__wasm_first_page_end==65536);}
+            ''','-fPIC',*lto)
+            for inputs in [[obj],[self.partial([obj])]]:
+                out=self.link(inputs,'--pie','--import-memory','--export=result','--export=__wasm_call_ctors',
+                    '--stack-first','-z','stack-size=65536','--initial-memory=262144')
+                self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]',
+                    '{__heap_base:131072,__stack_low:65536,__stack_high:65577,__wasm_first_page_end:65536}'),[42,42])
+
+    def test_pie_rejects_incompatible_output_modes(self):
+        obj=self.obj('pie_bad','int result(void){return 42;}','-fPIC')
+        for flags in [['--shared'],['-r'],['--shared-memory'],['--global-base=1024'],['--table-base=5']]:
+            p=run(BINARY,'--pie','--no-entry',*flags,obj,'-o',self.dir/'bad.wasm',ok=False)
+            self.assertNotEqual(p.returncode,0,flags)
+            self.assertNotIn('panicked',p.stderr)
+
     def test_shared_library_runtime_relocations(self):
         obj = self.obj('sharedlib', '''
             extern int external; extern int callback(int);
@@ -1114,7 +1175,7 @@ counter:
 
     def test_invalid_options_and_memory(self):
         a = self.obj('a', 'int result(void) { return 42; }')
-        for flag in ('--pie', '--initial-memory=1', '--max-memory=0', '--initial-memory=65536', '--global-base=4294967296', '--max-memory=4295032832'):
+        for flag in ('--as-needed', '--initial-memory=1', '--max-memory=0', '--initial-memory=65536', '--global-base=4294967296', '--max-memory=4295032832'):
             p = run(BINARY, '--no-entry', '--export=result', flag, a, '-o', self.dir/'bad.wasm', ok=False)
             self.assertNotEqual(p.returncode, 0)
             self.assertNotIn('panicked', p.stderr)

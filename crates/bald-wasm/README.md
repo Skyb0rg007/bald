@@ -74,7 +74,7 @@ undefined rather than becoming runtime imports simply because they passed
 through a partial link. Both object metadata and the emitted Wasm instruction
 stream are validated before atomic publication.
 
-## Shared-library output
+## Shared libraries and dynamic executables
 
 `--shared` emits position-independent wasm32/wasm64 side modules. Compile native
 inputs with `-fPIC`. The loader supplies memory, a function table, stack pointer,
@@ -89,12 +89,12 @@ target/release/bald-wasm --shared library.o -o library.wasm
 ```
 
 Default-visible data/function addresses can be resolved through the loader's GOT;
-local and hidden addresses use module bases. Stored pointers and local GOT values
-are recomputed by the fixup function, so applying fixups again does not add the
-base twice. Full/ThinLTO and partial-link inputs reuse the existing pipeline with
+local and hidden addresses use module bases. A start function initializes local
+GOT values at instantiation. The data fixup function recomputes stored pointers,
+so applying it again does not add the base twice. Full/ThinLTO and partial-link inputs reuse the existing pipeline with
 PIC code generation. Legacy memory64/table32 and newer table64 ABIs are supported.
 
-Shared links can consume other `dylink.0` libraries. Their public interfaces
+Shared and PIE links can consume other `dylink.0` libraries. Their public interfaces
 participate in symbol resolution and type checks; their code/data remain in the
 separate runtime-loaded module. `-lfoo` searches each `-L` directory for
 `libfoo.so` before `libfoo.a`; `-l:libfoo.a` selects an exact archive name.
@@ -107,15 +107,29 @@ different files with the same dependency basename are rejected.
 target/release/bald-wasm --shared consumer.o -L libraries -lprovider -o consumer.so
 ```
 
-Only shared output currently accepts shared-library inputs. `--as-needed`,
-runtime search paths, dynamic main executables (`--pie`), dynamic TLS and
-shared-memory side modules remain unsupported. Final memory and
-stack layout options are rejected. Emscripten loader acceptance tests deliberately
-use its SDK linker for the host executable and bald for side modules:
+`--pie` (or `-pie`) emits a dynamic main executable using the same relocation,
+GOT, dependency and LTO machinery. It retains the default `_start` entry point
+unless `--no-entry` or `--entry=NAME` changes it. Definitions bind locally, and
+ordinary default-visible definitions require explicit exports or
+`--export-dynamic`. Memory can be defined or supplied with `--import-memory`;
+the loader supplies bases, the stack pointer and heap/stack bounds. Stack layout
+flags do not allocate a stack in PIC output. Local GOT entries are initialized
+by a start function before loader callbacks; data pointer fixups and constructors
+remain explicit loader calls.
+
+```sh
+target/release/bald-wasm --pie main.o -L libraries -lprovider -o main.wasm
+```
+
+`--as-needed`, runtime search paths, dynamic TLS and shared-memory PIC modules
+remain unsupported. Shared output rejects final memory and stack layout options.
+Emscripten tests cover SDK-linked hosts and, with `--main-linker`, bald-linked
+main executables, including startup dependencies and runtime `dlopen`:
 
 ```sh
 python3 scripts/test-wasm-dylink.py --sdk /path/to/emsdk --linker target/release/bald-wasm
-python3 scripts/test-wasm-dylink.py --partial --sdk /path/to/emsdk --linker target/release/bald-wasm
+python3 scripts/test-wasm-dylink.py --main-linker --sdk /path/to/emsdk --linker target/release/bald-wasm
+python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /path/to/emsdk --linker target/release/bald-wasm
 ```
 
 ## Static WebAssembly feature set

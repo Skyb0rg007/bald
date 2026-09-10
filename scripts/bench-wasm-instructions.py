@@ -29,6 +29,7 @@ def main():
     parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
     parser.add_argument('--dependency', action='store_true', help='link against a shared-library dependency')
     parser.add_argument('--shared-library', action='store_true')
+    parser.add_argument('--pie', action='store_true')
     parser.add_argument('--relocatable', action='store_true')
     parser.add_argument('--memory64', action='store_true')
     parser.add_argument('--shared-memory', action='store_true')
@@ -38,15 +39,18 @@ def main():
     args = parser.parse_args()
     if args.samples < 1 or any(n < 1 for n in args.objects):
         parser.error('object and sample counts must be positive')
-    if args.dependency and not args.shared_library:
-        parser.error('--dependency requires --shared-library')
-    if args.shared_library and (args.relocatable or args.shared_memory):
+    pic = args.shared_library or args.pie
+    if args.pie and args.shared_library:
+        parser.error('--pie and --shared-library are mutually exclusive')
+    if args.dependency and not pic:
+        parser.error('--dependency requires --shared-library or --pie')
+    if pic and (args.relocatable or args.shared_memory):
         parser.error('shared libraries cannot combine with partial/shared-memory output')
     if args.relocatable and (args.shared_memory or args.compress_relocations):
         parser.error('partial links do not use final shared-memory/compression modes')
     base_flags = ['-r', '--strip-debug'] if args.relocatable else ['--no-entry', '--export=f0', '--gc-sections', '--strip-all']
-    if args.shared_library:
-        base_flags = ['--shared', '--export=f0', '--export=__wasm_call_ctors', '--strip-all']
+    if pic:
+        base_flags = [*(['--pie','--no-entry','--import-memory'] if args.pie else ['--shared']), '--export=f0', '--export=__wasm_call_ctors', '--strip-all']
     bald = Path(args.bald).resolve()
     flags = ['--compress-relocations'] if args.compress_relocations else []
     if args.shared_memory:
@@ -57,7 +61,7 @@ def main():
             flags.append('--max-memory=16777216')
     node_flags = ['--experimental-wasm-memory64'] if args.memory64 and '--experimental-wasm-memory64' in run(['node','--v8-options']).stdout else []
     compile_flags = ['-matomics', '-mbulk-memory'] if args.shared_memory else []
-    if args.shared_library:
+    if pic:
         compile_flags.extend(['-fPIC', '-fvisibility=hidden'])
     report = {
         'metric': 'retired user-mode instructions (perf instructions:u)',
@@ -66,6 +70,7 @@ def main():
         'memory64': args.memory64,
         'relocatable': args.relocatable,
         'shared_library': args.shared_library,
+        'pie': args.pie,
         'dependency': args.dependency,
         'link_flags': [*base_flags, *flags],
         'shared_memory': args.shared_memory,
@@ -88,7 +93,7 @@ def main():
                 source.write_text(
                     (f'extern int f{i+1}(int); int f{i}(int x) {{ return f{i+1}(x)+1; }}' if i+1 < n else f'int f{i}(int x) {{ return x+1; }}')
                     + f' int unused{i}(int x) {{ return x*{i+2}; }}\n')
-                if args.shared_memory or args.shared_library:
+                if args.shared_memory or pic:
                     source.write_text(f'volatile int value{i} = 1;\n' + source.read_text().replace('return x+1;', f'return x+value{i};').replace('(x)+1;', f'(x)+value{i};'))
                 if args.dependency and i == n-1:
                     source.write_text('extern int external_value(void);\n'+source.read_text().replace(f'x+value{i}', 'x+external_value()'))
@@ -116,7 +121,7 @@ def main():
                     executable = work / f'{name}.linked.wasm'
                     run([args.lld, '--no-entry', '--export=f0', '--gc-sections', '--strip-all', *flags, out, '-o', executable])
                 js = "const fs=require('fs'); const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports; if(Number(e.f0(process.argv[3]==='64'?0n:0))!==Number(process.argv[2])) process.exit(1);"
-                if args.shared_library:
+                if pic:
                     js = """const fs=require('fs'); const wide=process.argv[3]==='64',ptr=n=>wide?BigInt(n):n;
                     const memory=new WebAssembly.Memory({initial:16,...(wide?{address:'i64'}:{})});
                     const table=new WebAssembly.Table({initial:2048,element:'anyfunc'});

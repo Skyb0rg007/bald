@@ -76,6 +76,10 @@ jobs:
           python3 scripts/test-wasm-dylink.py --sdk /tmp/bald-emsdk --linker target/ci-test/bald
           python3 scripts/test-wasm-dylink.py --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
           python3 scripts/test-wasm-dylink.py --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald
+          python3 scripts/test-wasm-dylink.py --main-linker --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
+          python3 scripts/test-wasm-dylink.py --main-linker --sdk /tmp/bald-emsdk --linker target/ci-test/bald
+          python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
+          python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald
 
   linux-cross:
     # Cross compilers and QEMU turn the AArch64/RISC-V integration tests from

@@ -1,4 +1,4 @@
-//! wasm32/wasm64 static linker. Unsupported semantics fail before publishing output.
+//! wasm32/wasm64 linker. Unsupported semantics fail before publishing output.
 #![forbid(unsafe_code)]
 mod archive;
 mod binary;
@@ -21,6 +21,7 @@ pub struct Options {
     pub output: PathBuf,
     pub relocatable: bool,
     pub shared: bool,
+    pub pie: bool,
     pub lto_library: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
     pub llvm_args: Vec<String>,
@@ -56,12 +57,18 @@ pub struct Options {
     pub initial_memory: Option<u64>,
     pub max_memory: Option<u64>,
 }
+impl Options {
+    pub(crate) fn pic(&self) -> bool {
+        self.shared || self.pie
+    }
+}
 impl Default for Options {
     fn default() -> Self {
         Self {
             output: "a.out.wasm".into(),
             relocatable: false,
             shared: false,
+            pie: false,
             lto_library: None,
             lto_cache: None,
             llvm_args: vec![],
@@ -131,6 +138,7 @@ pub fn run(args: &[&str]) -> Result<()> {
                 opts.shared = true;
                 opts.export_dynamic = true;
             }
+            "--pie" | "-pie" => opts.pie = true,
             "--experimental-pic" => {}
             "--shared-memory" => opts.shared_memory = true,
             "--compress-relocations" => opts.compress_relocations = true,
@@ -148,7 +156,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nShared-library inputs require --shared; dynamic main executables are unsupported."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nShared-library inputs require --shared or --pie; shared-memory PIC and dynamic TLS are unsupported."
                 );
                 return Ok(());
             }
@@ -268,43 +276,58 @@ pub fn run(args: &[&str]) -> Result<()> {
             _ => opts.inputs.push((arg.into(), whole)),
         }
     }
-    // Static links reserve slot zero for the null function pointer.
-    if opts.shared {
+    ensure!(
+        !(opts.shared && opts.pie),
+        "--shared and --pie cannot be combined"
+    );
+    if opts.pic() {
         ensure!(
-            !opts.relocatable
-                && !opts.shared_memory
-                && !opts.stack_first
-                && opts.global_base.is_none()
-                && opts.initial_memory.is_none()
-                && opts.max_memory.is_none()
-                && opts.initial_heap == 0
-                && opts.stack_size == 65536
-                && !opts.export_table
-                && !opts.no_growable_memory
-                && !opts.growable_table
-                && opts.table_base == 1,
-            "shared output does not support partial links, shared-memory TLS or final memory layout options"
+            !opts.relocatable && !opts.shared_memory,
+            "PIC output does not support partial links or shared-memory TLS"
         );
-        opts.entry = None;
+        ensure!(
+            opts.global_base.is_none_or(|base| base == 0) && opts.table_base == 1,
+            "PIC output uses loader-provided memory and table bases"
+        );
+        ensure!(
+            opts.stack_size.is_multiple_of(16),
+            "stack size must be a multiple of 16"
+        );
+        if opts.shared {
+            ensure!(
+                !opts.stack_first
+                    && opts.initial_memory.is_none()
+                    && opts.max_memory.is_none()
+                    && opts.initial_heap == 0
+                    && opts.stack_size == 65536
+                    && !opts.export_table
+                    && !opts.no_growable_memory
+                    && !opts.growable_table,
+                "shared output does not support final memory/table layout options"
+            );
+            opts.entry = None;
+            opts.import_memory = Some(("env".into(), "memory".into()));
+            opts.export_memory = None;
+        }
         opts.import_dynamic = true;
         opts.import_table = true;
-        opts.import_memory = Some(("env".into(), "memory".into()));
-        opts.export_memory = None;
         opts.table_base = 0;
         opts.global_base = Some(0);
+        // The dynamic loader owns stack allocation for both PIE and shared output.
         opts.stack_size = 0;
+        opts.stack_first = false;
     } else {
         opts.table_base = opts.table_base.max(1);
     }
     for (index, n) in libraries {
-        opts.inputs[index].0 = library(&n, &search, opts.shared)?;
+        opts.inputs[index].0 = library(&n, &search, opts.pic())?;
     }
     ensure!(
         !opts.compress_relocations || opts.strip_debug,
         "--compress-relocations requires --strip-debug or --strip-all"
     );
     ensure!(
-        !(opts.import_table && opts.export_table),
+        opts.pic() || !(opts.import_table && opts.export_table),
         "--import-table and --export-table may not be used together"
     );
     ensure!(

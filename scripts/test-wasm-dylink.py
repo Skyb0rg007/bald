@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Load bald side modules using Emscripten's real dlopen/dlsym runtime.
 
-The main executable and its dynamic loader use the SDK linker. Only side-module
-links use bald; dynamic main executables are a separate parity milestone.
+By default the SDK links the main executable. With --main-linker, bald also
+links the PIE main executable and its dynamic loader.
 """
 import argparse
 import os
@@ -14,6 +14,7 @@ p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--sdk',required=True,type=Path)
 p.add_argument('--linker',required=True,type=Path)
 p.add_argument('--partial',action='store_true')
+p.add_argument('--main-linker',action='store_true')
 a=p.parse_args()
 sdk,linker=a.sdk.resolve(),a.linker.resolve()
 env=dict(os.environ,EMCC_CORES='2',RAYON_NUM_THREADS='2',EMCC_SKIP_SANITY_CHECK='1')
@@ -52,9 +53,9 @@ int main(int argc,char **argv){
         flags=['-sMEMORY64=1'] if wide else []
         subprocess.run([emcc,str(d/'side.c'),'-sSIDE_MODULE=1','-O1',*flags,'-o',str(d/'side.wasm')],
             env=dict(env,EM_LLVM_ROOT=str(tools)),check=True)
-        # Use the original SDK tool directory for the main module.
+        # Exercise both SDK-hosted libraries and bald PIE hosts.
         subprocess.run([emcc,str(d/'main.c'),'-sMAIN_MODULE=2','-sENVIRONMENT=node',*flags,'-o',str(d/'main.js')],
-            env=dict(env,EM_LLVM_ROOT=str(sdk/'upstream/bin')),check=True)
+            env=dict(env,EM_LLVM_ROOT=str(tools if a.main_linker else sdk/'upstream/bin')),check=True)
         node=os.environ.get('NODE') or (str(next((sdk/'node').glob('*/bin/node'))) if wide else 'node')
         result=subprocess.run([node,str(d/'main.js'),'side.wasm'],check=True,text=True,capture_output=True,timeout=60)
         assert result.stdout.strip()=='answer=42',result.stdout
@@ -67,7 +68,7 @@ int main(int argc,char **argv){
         main = (d/'main.c').read_text().replace('EMSCRIPTEN_KEEPALIVE int external=10;', '').replace('EMSCRIPTEN_KEEPALIVE int callback(int x){return x;}', '')
         (d/'dependency-main.c').write_text(main)
         subprocess.run([emcc,str(d/'dependency-main.c'),'-sMAIN_MODULE=2','-sENVIRONMENT=node',*flags,'-o',str(d/'dependency-main.js')],
-            env=dict(env,EM_LLVM_ROOT=str(sdk/'upstream/bin')),check=True)
+            env=dict(env,EM_LLVM_ROOT=str(tools if a.main_linker else sdk/'upstream/bin')),check=True)
         for producer, root in [('sdk',sdk/'upstream/bin'),('bald',tools)]:
             subprocess.run([emcc,str(d/'leaf.c'),'-sSIDE_MODULE=1','-O1',*flags,'-o',str(d/'libleaf.so')],
                 env=dict(env,EM_LLVM_ROOT=str(root)),check=True)
@@ -77,3 +78,23 @@ int main(int argc,char **argv){
             assert result.returncode == 0,(result.stdout,result.stderr)
             assert result.stdout.strip()=='answer=42',result.stdout
             print('PASS: Emscripten dependency '+producer+' '+('memory64/table64' if wide else 'wasm32'),flush=True)
+
+        if a.main_linker:
+            (d/'startup.c').write_text('''
+#include <stdio.h>
+#include <stdlib.h>
+extern int result(void);
+static int initialized;
+__attribute__((constructor)) static void init(void){initialized=1;}
+int main(void){
+    int *p=malloc(sizeof(int)); if(!p)return 1;
+    *p=result(); if(*p!=42 || !initialized)return 2;
+    printf("answer=%d\\n",*p);free(p);return 0;
+}
+''')
+            subprocess.run([emcc,str(d/'startup.c'),str(d/'dependent.wasm'),'-L'+str(d),'-sMAIN_MODULE=2','-sENVIRONMENT=node',*flags,'-o',str(d/'startup.js')],
+                env=dict(env,EM_LLVM_ROOT=str(tools)),check=True)
+            result=subprocess.run([node,str(d/'startup.js')],text=True,capture_output=True,timeout=60)
+            assert result.returncode==0,(result.stdout,result.stderr)
+            assert result.stdout.strip()=='answer=42',result.stdout
+            print('PASS: Emscripten PIE startup dependency '+('memory64/table64' if wide else 'wasm32'),flush=True)
