@@ -143,8 +143,12 @@ directory using `$ORIGIN`, and verify failure without the path. The pinned SDK
 uses this filesystem search after runtime initialization; startup preloading has
 its own search behavior and is not covered by that runtime-path test.
 
-`--as-needed`, dynamic TLS and shared-memory PIC modules
-remain unsupported. Shared output rejects final memory and stack layout options.
+Shared-memory PIC modules support module-local and imported TLS, loader-visible
+TLS export metadata, local TLS GOT updates and pointer fixups in thread templates.
+The loader allocates each thread's TLS and calls `__wasm_init_tls` (normally through
+Emscripten's `_emscripten_tls_init`). Shared output accepts `--max-memory` with
+`--shared-memory`; other final memory and stack layout options remain restricted.
+`--as-needed` is not supported by Bald or the tested wasm-ld versions.
 Emscripten tests cover SDK-linked hosts and, with `--main-linker`, bald-linked
 main executables, including startup dependencies and runtime `dlopen`:
 
@@ -183,9 +187,11 @@ declarations share it. If no declaration calls directly, the first declaration's
 signature is used. Indirect calls retain their own runtime type checks.
 
 Unresolved globals/tags without an import policy remain errors. Incompatible
-direct-call import signatures, mismatched competing definitions and directly called
-mixed-signature partial links still fail. Separately produced partial objects can participate
-in a final link that recovers mismatched declarations.
+direct-call import signatures and mismatched competing definitions still fail.
+Partial links now use the same typed-trap recovery as final links. The resulting
+local trap functions preserve calls and symbolic relocations for later links;
+their addresses become ordinary non-null function pointers after a subsequent
+link, matching LLD's partial-object behavior.
 
 ## Static WebAssembly feature set
 
@@ -220,11 +226,13 @@ standard-library and core-module allocator programs, and Emscripten C, `EM_JS`,
 C++ iostream/vector, native C++ exceptions, and pthread creation/join with TLS.
 The Emscripten C, C++, exception and pthread cases run in both wasm32 and wasm64
 modes. The same workloads also pass through a partial link using the scripts’
-`--partial` option. These establish tested workloads rather than compatibility with every application or SDK version.
+`--partial` option. `scripts/test-wasm-dylink-tls.py` additionally checks real
+`dlopen` and pthread TLS with `--main-linker`, `--partial`, `--symbolic` and
+`--dependency`, in both address widths. These establish tested workloads rather than compatibility with every application or SDK version.
 
 ## Separate parity work
 
-Dynamic main executables, multiple/custom tables,
+Multiple/custom tables,
 GC/reference-type objects and passive input data/element segments remain
 unsupported. Shared output is supported as described above. Ordinary active object data segments are supported and become
 passive output segments when linking shared memory. `--compress-relocations` removes padding from code relocations using the shared

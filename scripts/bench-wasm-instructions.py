@@ -35,6 +35,7 @@ def main():
     parser.add_argument('--relocatable', action='store_true')
     parser.add_argument('--memory64', action='store_true')
     parser.add_argument('--shared-memory', action='store_true')
+    parser.add_argument('--tls', action='store_true', help='use thread-local data in shared-memory fixtures')
     parser.add_argument('--compress-relocations', action='store_true')
     parser.add_argument('--samples', type=int, default=5)
     parser.add_argument('--output', type=Path, required=True)
@@ -48,8 +49,10 @@ def main():
         parser.error('--pie and --shared-library are mutually exclusive')
     if args.dependency and not pic:
         parser.error('--dependency requires --shared-library or --pie')
-    if pic and (args.relocatable or args.shared_memory):
-        parser.error('shared libraries cannot combine with partial/shared-memory output')
+    if pic and args.relocatable:
+        parser.error('shared libraries cannot combine with partial output')
+    if args.tls and not args.shared_memory:
+        parser.error('--tls requires --shared-memory')
     if args.relocatable and (args.shared_memory or args.compress_relocations):
         parser.error('partial links do not use final shared-memory/compression modes')
     base_flags = ['-r', '--strip-debug'] if args.relocatable else ['--no-entry', '--export=f0', '--gc-sections', '--strip-all']
@@ -82,6 +85,7 @@ def main():
         'dependency': args.dependency,
         'link_flags': [*base_flags, *flags],
         'shared_memory': args.shared_memory,
+        'tls': args.tls,
         'compress_relocations': args.compress_relocations,
         'kernel': platform.release(),
         'cpu': next((line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')), 'unknown'),
@@ -103,6 +107,8 @@ def main():
                     + f' int unused{i}(int x) {{ return x*{i+2}; }}\n')
                 if args.shared_memory or pic:
                     source.write_text(f'volatile int value{i} = 1;\n' + source.read_text().replace('return x+1;', f'return x+value{i};').replace('(x)+1;', f'(x)+value{i};'))
+                if args.tls:
+                    source.write_text('_Thread_local ' + source.read_text())
                 if args.dependency and i == n-1:
                     source.write_text('extern int external_value(void);\n'+source.read_text().replace(f'x+value{i}', 'x+external_value()'))
                 if args.memory64:
@@ -141,6 +147,8 @@ def main():
                     const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1])),{env}).exports;
                     e.__wasm_apply_data_relocs?.();e.__wasm_call_ctors?.();
                     if(Number(e.f0(ptr(0)))!==Number(process.argv[2]))process.exit(1);"""
+                    if args.shared_memory:
+                        js=js.replace('initial:16,...', 'initial:16,maximum:256,shared:true,...')
                 run(['node',*node_flags,'-e',js,executable,n,'64' if args.memory64 else '32',*([dependency] if args.dependency else [])])
                 results[name]['output_bytes'] = out.stat().st_size
             for sample in range(args.samples):

@@ -158,6 +158,58 @@ fn normalize_import_signatures(
     }
     Ok(())
 }
+fn recover_signature_mismatches(
+    objects: &mut [Object<'_>],
+    active: &[bool],
+    defs: &HashMap<String, Ref>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+) -> Result<HashSet<Ref>> {
+    let mut mismatched_declarations = Vec::new();
+    for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for (si, s) in o.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
+            let target = resolve(objects, defs, (i, si));
+            let other = &objects[target.0].symbols[target.1];
+            ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
+            if s.kind == 0 && function_type(objects, (i, si))? != function_type(objects, target)? {
+                ensure!(
+                    s.undefined() && !other.undefined(),
+                    "function signature mismatch for {}",
+                    s.name
+                );
+                if !o.is_called_directly(si) {
+                    continue;
+                }
+                diagnostics.warn(format_args!("function signature mismatch for {} (declared in {}, defined in {}); calls through this declaration will trap",
+                    s.name, o.name, objects[target.0].name));
+                mismatched_declarations.push((i, si));
+            }
+        }
+    }
+    // Keep each declaration's type and symbol index, replacing its resolution
+    // with a local function. Existing GC, tables, GOT, compression and relocation
+    // handling then treat the stub like any other defined function.
+    let signature_stubs: HashSet<_> = mismatched_declarations.iter().copied().collect();
+    for (oi, si) in mismatched_declarations {
+        let object = &mut objects[oi];
+        let symbol = &mut object.symbols[si];
+        let ty = object.imports[symbol.index as usize].ty;
+        symbol.index = (object.imports.len() + object.code.len()).try_into()?;
+        symbol.flags = (symbol.flags & !(0x10 | 0x20 | 3)) | 2 | 4;
+        symbol.name = format!("signature_mismatch:{}", symbol.name);
+        object.functions.push(ty);
+        object.code.push(Chunk {
+            bytes: TRAP_BODY,
+            start: 0,
+            align: 0,
+            retain: false,
+            relocs: vec![],
+            discarded: false,
+            tls: false,
+        });
+    }
+    Ok(signature_stubs)
+}
+
 fn align(n: u64, power: u32) -> Result<u64> {
     let alignment = 1u64.checked_shl(power).context("alignment overflow")?;
     let aligned =
@@ -343,6 +395,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     };
     normalize_import_signatures(&mut objects, &active, &defs)?;
     if opts.relocatable {
+        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics)?;
         return crate::partial::link(opts, &objects, &active, &defs, &roots);
     }
     let memory64 = opts.memory64.unwrap_or_else(|| {
@@ -451,7 +504,6 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             defs.insert(symbol.name.clone(), (synthetic_object, si));
         }
     }
-    let mut mismatched_declarations = Vec::new();
     let mut features = BTreeMap::new();
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (prefix, name) in &o.features {
@@ -459,7 +511,12 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                 ensure!(prev == *prefix, "incompatible target feature {name}");
             }
         }
-        for (si, s) in o.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
+        for (si, s) in o
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.local() && matches!(s.kind, 2 | 4))
+        {
             let target = resolve(&objects, &defs, (i, si));
             let other = &objects[target.0].symbols[target.1];
             ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
@@ -492,44 +549,9 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                     s.name
                 );
             }
-            if s.kind == 0 && function_type(&objects, (i, si))? != function_type(&objects, target)?
-            {
-                ensure!(
-                    s.undefined() && !other.undefined(),
-                    "function signature mismatch for {}",
-                    s.name
-                );
-                if !o.is_called_directly(si) {
-                    continue;
-                }
-                diagnostics.warn(format_args!("function signature mismatch for {} (declared in {}, defined in {}); calls through this declaration will trap",
-                    s.name, o.name, objects[target.0].name));
-                mismatched_declarations.push((i, si));
-            }
         }
     }
-    // Keep each declaration's type and symbol index, replacing its resolution
-    // with a local function. Existing GC, tables, GOT, compression and relocation
-    // handling then treat the stub like any other defined function.
-    let signature_stubs: HashSet<_> = mismatched_declarations.iter().copied().collect();
-    for (oi, si) in mismatched_declarations {
-        let object = &mut objects[oi];
-        let symbol = &mut object.symbols[si];
-        let ty = object.imports[symbol.index as usize].ty;
-        symbol.index = (object.imports.len() + object.code.len()).try_into()?;
-        symbol.flags = (symbol.flags & !(0x10 | 0x20 | 3)) | 2 | 4;
-        symbol.name = format!("signature_mismatch:{}", symbol.name);
-        object.functions.push(ty);
-        object.code.push(Chunk {
-            bytes: TRAP_BODY,
-            start: 0,
-            align: 0,
-            retain: false,
-            relocs: vec![],
-            discarded: false,
-            tls: false,
-        });
-    }
+    let signature_stubs = recover_signature_mismatches(&mut objects, &active, &defs, diagnostics)?;
     if opts.shared_memory {
         ensure!(
             features.get("shared-mem") != Some(&b'-'),
@@ -868,8 +890,9 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             let library = &libraries[index];
             let export = &library.exports[&s.name];
             ensure!(
-                export.flags & 0x100 == 0,
-                "dynamic TLS import {} is unsupported",
+                export.flags & 0x100 == 0
+                    || (opts.shared_memory && s.kind == 1 && s.flags & 0x100 != 0),
+                "dynamic TLS import {} requires a TLS declaration and --shared-memory",
                 s.name
             );
             let compatible = match s.kind {
@@ -1097,10 +1120,11 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             );
         }
         ensure!(
-            !symbols
-                .iter()
-                .any(|r| objects[r.0].symbols[r.1].flags & 0x100 != 0),
-            "dynamic TLS is not yet supported"
+            opts.shared_memory
+                || !symbols
+                    .iter()
+                    .any(|r| objects[r.0].symbols[r.1].flags & 0x100 != 0),
+            "PIC TLS requires --shared-memory"
         );
         let mut imported_addresses = BTreeSet::new();
         for (oi, chunk) in live_code
@@ -1112,7 +1136,10 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                     .map(|&(oi, di)| (oi, &objects[oi].data[di])),
             )
         {
-            ensure!(!chunk.tls, "dynamic TLS is not yet supported");
+            ensure!(
+                !chunk.tls || opts.shared_memory,
+                "PIC TLS requires --shared-memory"
+            );
             for rel in &chunk.relocs {
                 if !matches!(rel.kind, 2 | 5 | 7 | 13 | 16 | 19) {
                     continue;
@@ -1289,7 +1316,9 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     } else {
         opts.max_memory
             .map(|n| n / 65536)
-            .or(opts.shared_memory.then_some(max_pages))
+            .or(opts
+                .shared_memory
+                .then_some(if memory64 { 1 << 18 } else { max_pages }))
     };
     let weak_start = imports.len() as u32 + functions.len() as u32;
     for (i, (r, _)) in weak_functions.iter().enumerate() {
@@ -1502,6 +1531,8 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         }
     }
     let init_memory_id = ctors_id + u32::from(emit_ctors) + wrappers.len() as u32;
+    let data_relocs_id = init_memory_id + u32::from(opts.shared_memory);
+    let global_relocs_id = data_relocs_id + 1;
     let emit_global_relocs = opts.pic() && local_got_count != 0;
     let function_count = u32::from(emit_global_relocs)
         + u32::from(opts.pic())
@@ -1729,6 +1760,20 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             p.push(5);
             blob(&mut p, &info);
         }
+        let tls_exports: Vec<_> = exports
+            .iter()
+            .filter(|(_, r)| objects[r.0].symbols[r.1].flags & 0x100 != 0)
+            .collect();
+        if !tls_exports.is_empty() {
+            info.clear();
+            uint(&mut info, tls_exports.len() as u32);
+            for (field, r) in tls_exports {
+                name(&mut info, field);
+                uint(&mut info, objects[r.0].symbols[r.1].flags & (0x100 | 3 | 4));
+            }
+            p.push(3);
+            blob(&mut p, &info);
+        }
         let mut weak = BTreeSet::new();
         for r in &symbols {
             let sym = &objects[r.0].symbols[r.1];
@@ -1839,7 +1884,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
     for (ty, _) in &wrappers {
         uint(&mut p, *ty);
     }
-    if opts.shared_memory || opts.pic() {
+    for _ in 0..(u32::from(opts.shared_memory) + u32::from(opts.pic())) {
         uint(&mut p, void_type);
     }
     if emit_global_relocs {
@@ -1948,7 +1993,14 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         }
         let mut init = Vec::new();
         pointer(&mut init, value, memory64);
-        globals.push((u32::from(pointer_type) | (u32::from(opts.pic()) << 8), init));
+        globals.push((
+            u32::from(pointer_type)
+                | (u32::from(
+                    opts.pic()
+                        || (opts.shared_memory && objects[r.0].symbols[r.1].flags & 0x100 != 0),
+                ) << 8),
+            init,
+        ));
     }
     for (name, r) in exports {
         let s = &objects[r.0].symbols[r.1];
@@ -1962,6 +2014,11 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             1 => {
                 let id = global_imports.len() as u32 + globals.len() as u32;
                 let mut init = Vec::new();
+                let value = if opts.pic() && s.flags & 0x100 != 0 {
+                    value - tls_base
+                } else {
+                    value
+                };
                 pointer(&mut init, value, memory64);
                 globals.push((u32::from(pointer_type), init));
                 export_rows.push((name, 3, id));
@@ -1972,7 +2029,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         }
     }
     if opts.pic() {
-        export_rows.push(("__wasm_apply_data_relocs".into(), 0, init_memory_id));
+        export_rows.push(("__wasm_apply_data_relocs".into(), 0, data_relocs_id));
     }
     if want_ctors && !export_rows.iter().any(|(n, _, _)| n == "__wasm_call_ctors") {
         export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
@@ -2009,7 +2066,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         section(&mut output, 8, &p);
     } else if emit_global_relocs {
         p.clear();
-        uint(&mut p, init_memory_id + 1);
+        uint(&mut p, global_relocs_id);
         section(&mut output, 8, &p);
     }
     if !table_functions.is_empty() {
@@ -2029,6 +2086,30 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         }
         section(&mut output, 9, &p);
     }
+    let target_address = |r: Ref, addend: i64| {
+        let symbol = &objects[r.0].symbols[r.1];
+        let (global, value) = if let Some(&global) = dynamic_got.get(&r) {
+            (Some(global), 0)
+        } else if symbol.kind == 0 {
+            (
+                Some(1),
+                if is_stub(values[&r]) {
+                    0
+                } else {
+                    table_ids[&values[&r]]
+                },
+            )
+        } else {
+            (
+                (!symbol.absolute() || r.0 == synthetic_object).then_some(0),
+                values[&r],
+            )
+        };
+        crate::shared::Address {
+            global,
+            offset: value.wrapping_add(addend as u64) & address_limit,
+        }
+    };
     let segments: Vec<_> = data
         .iter()
         .filter(|_| opts.shared_memory)
@@ -2048,6 +2129,40 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
                 }),
         )
         .collect();
+    let tls_got: Vec<_> = got
+        .iter()
+        .filter(|(r, _)| {
+            opts.shared_memory
+                && !dynamic_got.contains_key(r)
+                && !objects[r.0].symbols[r.1].undefined()
+                && objects[r.0].symbols[r.1].flags & 0x100 != 0
+        })
+        .map(|(&r, &index)| (index, values[&r] - tls_base))
+        .collect();
+    let mut tls_stores = Vec::new();
+    if opts.pic() {
+        for &(oi, di) in &data {
+            if !objects[oi].data[di].tls {
+                continue;
+            }
+            for rel in &objects[oi].data[di].relocs {
+                if matches!(rel.kind, 2 | 5 | 16 | 19) {
+                    tls_stores.push((
+                        data_addrs[&(oi, di)] - tls_base + rel.offset as u64,
+                        target_address(resolve(&objects, &defs, (oi, rel.index)), rel.addend),
+                    ));
+                }
+            }
+        }
+    }
+    let tls = crate::runtime::Tls {
+        base: tls_base,
+        size: tls_size,
+        global: global_imports.len() as u32
+            + synthetic_global_ids.get("__tls_base").copied().unwrap_or(0),
+        got: &tls_got,
+        stores: &tls_stores,
+    };
     if opts.shared_memory {
         p.clear();
         uint(&mut p, segments.len() as u32);
@@ -2069,16 +2184,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         blob(&mut p, TRAP_BODY);
     }
     if opts.shared_memory {
-        blob(
-            &mut p,
-            &crate::runtime::init_tls(
-                &segments,
-                tls_base,
-                tls_size,
-                global_imports.len() as u32 + synthetic_global_ids["__tls_base"],
-                memory64,
-            ),
-        );
+        blob(&mut p, &crate::runtime::init_tls(&segments, &tls, memory64));
     }
     if emit_ctors {
         let mut body = vec![0];
@@ -2099,40 +2205,19 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             &crate::runtime::init_memory(
                 &segments,
                 init_flag,
-                tls_base,
-                global_imports.len() as u32 + synthetic_global_ids["__tls_base"],
+                &tls,
                 memory64,
+                opts.pic().then_some(0),
+                emit_global_relocs.then_some(global_relocs_id),
             ),
         );
     }
     if opts.pic() {
-        let target_address = |r: Ref, addend: i64| {
-            let symbol = &objects[r.0].symbols[r.1];
-            let (global, value) = if let Some(&global) = dynamic_got.get(&r) {
-                (Some(global), 0)
-            } else if symbol.kind == 0 {
-                (
-                    Some(1),
-                    if is_stub(values[&r]) {
-                        0
-                    } else {
-                        table_ids[&values[&r]]
-                    },
-                )
-            } else {
-                (
-                    (!symbol.absolute() || r.0 == synthetic_object).then_some(0),
-                    values[&r],
-                )
-            };
-            crate::shared::Address {
-                global,
-                offset: value.wrapping_add(addend as u64) & address_limit,
-            }
-        };
         let initializers: Vec<_> = got
             .iter()
-            .filter(|(r, _)| !dynamic_got.contains_key(r))
+            .filter(|(r, _)| {
+                !dynamic_got.contains_key(r) && objects[r.0].symbols[r.1].flags & 0x100 == 0
+            })
             .map(|(&r, &index)| (index, target_address(r, 0)))
             .collect();
         let mut stores = vec![];
@@ -2162,7 +2247,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         }
     }
     section(&mut output, 10, &p);
-    if opts.pic() && data_end != 0 {
+    if opts.pic() && !opts.shared_memory && data_end != 0 {
         let mut merged = vec![0; usize::try_from(data_end)?];
         for &(oi, di) in &data {
             let bytes = patch(oi, &objects[oi].data[di], false, &code_offsets)?;
@@ -2174,7 +2259,7 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         p.extend([0, 0x23, 0, 0x0b]);
         blob(&mut p, &merged);
         section(&mut output, 11, &p);
-    } else if !opts.pic() && (!data.is_empty() || !commons.is_empty()) {
+    } else if (!opts.pic() || opts.shared_memory) && (!data.is_empty() || !commons.is_empty()) {
         p.clear();
         uint(&mut p, data.len() as u32 + commons.len() as u32);
         for &(i, di) in &data {
@@ -2250,10 +2335,10 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
             names.insert(init_memory_id, "__wasm_init_memory".into());
         }
         if opts.pic() {
-            names.insert(init_memory_id, "__wasm_apply_data_relocs".into());
+            names.insert(data_relocs_id, "__wasm_apply_data_relocs".into());
         }
         if emit_global_relocs {
-            names.insert(init_memory_id + 1, "__wasm_apply_global_relocs".into());
+            names.insert(global_relocs_id, "__wasm_apply_global_relocs".into());
         }
         if emit_ctors {
             names.insert(ctors_id, "__wasm_call_ctors".into());

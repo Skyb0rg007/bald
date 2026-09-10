@@ -468,6 +468,61 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             })()''', [42, 42, 42, 30, 20, 42, 196608, 131072, 64, True, 0, 0],
             '{env: {memory: globalThis.memory = new WebAssembly.Memory({initial:4, maximum:8, shared:true})}}')
 
+    def test_dynamic_local_tls(self):
+        for wide in [False,True]:
+            self.node_flags=MEMORY64_NODE_FLAGS if wide else []
+            target=['--target=wasm64'] if wide else []
+            obj=self.obj('dynamic_tls','''
+                _Thread_local volatile int value=42;
+                _Thread_local volatile int zero __attribute__((aligned(64)));
+                __attribute__((visibility("hidden"))) volatile int normal=7;
+                __attribute__((visibility("hidden"))) volatile int *volatile pointer=&normal;
+                _Thread_local volatile int *tls_pointer=&normal;
+                int through_tls(void){return *tls_pointer;}
+                int get(void){return value+zero;}
+                void set(int n){value=n;zero=1;}
+                int ordinary(void){return *pointer;}
+                void mutate(void){normal=19;}
+            ''','-fPIC','-fvisibility=default','-matomics','-mbulk-memory',*target)
+            expression='''(()=>{
+                const first=e.get();e.set(9);e.mutate();
+                const other=new WebAssembly.Instance(m,imports(4096)).exports;
+                other.__wasm_apply_data_relocs();other.__wasm_init_tls(ptr(131072));
+                const fresh=other.get();other.set(19);
+                const separate=new WebAssembly.Instance(m,imports(8192)).exports;
+                separate.__wasm_apply_data_relocs();
+                separate.__wasm_init_tls(ptr(200704));
+                e.__wasm_init_tls(ptr(196608));
+                return [first,fresh,e.get(),other.get(),separate.get(),
+                    e.ordinary(),other.ordinary(),separate.ordinary(),
+                    e.through_tls(),other.through_tls(),separate.through_tls(),
+                    Number(e.__tls_base.value),Number(other.__tls_base.value),
+                    Number(e.__tls_align.value),e.__tls_size.value>0,
+                    new DataView(memory.buffer).getInt32(196608+Number(e.value.value),true),Number(e.zero.value)%64];
+            })()'''
+            imports='''(()=>{
+                globalThis.ptr=n=>WIDE?BigInt(n):n;
+                globalThis.memory=new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([
+                  0,97,115,109,1,0,0,0,5,4,1,LIMITS,4,8,7,10,1,6,109,101,109,111,114,121,2,0
+                ]))).exports.memory;
+                globalThis.table=new WebAssembly.Table({initial:128,element:'anyfunc'});
+                globalThis.imports=base=>({env:{memory,__indirect_function_table:table,
+                  __memory_base:ptr(base),__table_base:ptr(1),__table_base32:1,
+                  __stack_pointer:new WebAssembly.Global({value:WIDE?'i64':'i32',mutable:true},ptr(250000))}});
+                return imports(4096);
+            })()'''.replace('WIDE',str(wide).lower()).replace('LIMITS','7' if wide else '3')
+            # The loader applies data fixups before allowing application calls.
+            expression='(e.__wasm_apply_data_relocs(),'+expression+')'
+            for linker in [BINARY,LLD]:
+                for objects in [[obj],[self.partial([obj])]]:
+                    for extra in [[],['--strip-all','--compress-relocations']]:
+                        if linker==LLD and extra:
+                            continue # LLD 18 crashes compressing this shared TLS fixture.
+                        out=self.link(objects,'--shared','--shared-memory','--max-memory=524288','--export=__wasm_init_tls',
+                            '--export=__tls_base','--export=__tls_size','--export=__tls_align',
+                            *(['-mwasm64'] if wide else []),*extra,linker=linker)
+                        self.assertEqual(self.execute(out,expression,imports),[42,42,42,20,42,19,19,7,19,19,7,196608,131072,64,True,42,0],(wide,linker,extra))
+
     def test_shared_memory_concurrent_workers(self):
         obj = self.obj('workers', '''
             int counter = 7;
@@ -800,6 +855,31 @@ helper:
             for caller in [bad,self.partial([bad])]:
                 out=self.link([definition,caller],'--export=value','--export=bad')
                 self.assertEqual(self.execute(out,'[e.value(41),(()=>{try{e.bad();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})()]'),[42,True])
+
+    def test_signature_mismatch_partial_recovery(self):
+        for wide in [False,True]:
+            self.node_flags=MEMORY64_NODE_FLAGS if wide else []
+            target=['--target=wasm64-unknown-unknown'] if wide else []
+            link_flags=['-mwasm64'] if wide else []
+            definition=self.obj('partial_signature_def','int value(int x){return x+1;}',*target)
+            bad=self.obj('partial_signature_bad','''extern int value(void);
+int bad(void){return value();} int (*volatile p)(void)=value;
+int indirect(void){return p();} int address(void){return p!=0;}''','-g',*target)
+            for producer in [BINARY,LLD]:
+                partial=self.dir/'signature-partial.o'
+                result=run(producer,'-r',*link_flags,definition,bad,'-o',partial)
+                self.assertIn('function signature mismatch',result.stderr)
+                for consumer in [BINARY,LLD]:
+                    for flags in [[],['--strip-all','--compress-relocations']]:
+                        out=self.link([partial],*link_flags,*flags,'--export=value','--export=bad','--export=indirect','--export=address','--fatal-warnings',linker=consumer)
+                        self.assertEqual(self.execute(out,'[e.value(41),e.address(),... [e.bad,e.indirect].map(f=>{try{f();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})]'),[42,1,True,True])
+                partial.write_bytes(b'previous')
+                result=run(producer,'-r','--fatal-warnings',*link_flags,definition,bad,'-o',partial,ok=False)
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(partial.read_bytes(),b'previous')
+                if producer == BINARY:
+                    result=run(producer,'-r','--no-warnings',*link_flags,definition,bad,'-o',partial)
+                    self.assertNotIn('warning:',result.stderr)
 
     def test_signature_mismatch_shared_memory64(self):
         for wide in [False,True]:

@@ -80,6 +80,17 @@ jobs:
           python3 scripts/test-wasm-dylink.py --main-linker --sdk /tmp/bald-emsdk --linker target/ci-test/bald
           python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
           python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald
+      - name: Dynamic WebAssembly TLS and pthreads
+        run: |
+          for linker in target/ci-test/bald-wasm target/ci-test/bald; do
+            for partial in '' '--partial'; do
+              for host in '' '--main-linker'; do
+                for scenario in '' '--symbolic' '--dependency'; do
+                  python3 scripts/test-wasm-dylink-tls.py --sdk /tmp/bald-emsdk --linker "$linker" $partial $host $scenario
+                done
+              done
+            done
+          done
 
   linux-cross:
     # Cross compilers and QEMU turn the AArch64/RISC-V integration tests from
