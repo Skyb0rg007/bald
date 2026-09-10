@@ -1032,6 +1032,76 @@ counter:
         allowed.write_text('missing\nabsent\n')
         self.compare([a], [*flags,'--allow-undefined-file='+str(allowed)], '[e.address(),e.call()]',[0,42],'{env:{missing:()=>42}}')
 
+    def test_unresolved_warnings_and_fatal_output_preservation(self):
+        obj=self.obj('warning','extern int missing(void); extern int absent; int call(void){return missing();} unsigned long address(void){return (unsigned long)&absent;}')
+        for linker in [BINARY,LLD]:
+            out=self.dir/'warnings.wasm'
+            flags=['--no-entry','--export=call','--export=address','--warn-unresolved-symbols']
+            result=run(linker,*flags,obj,'-o',out)
+            self.assertIn('warning:',result.stderr)
+            self.assertIn('undefined symbol: missing',result.stderr)
+            self.assertIn('undefined symbol: absent',result.stderr)
+            self.assertEqual(self.execute(out,'[e.address(),(()=>{try{e.call();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})()]'),[0,True])
+            out.write_bytes(b'previous output')
+            failed=run(linker,*flags,'--fatal-warnings',obj,'-o',out,ok=False)
+            self.assertNotEqual(failed.returncode,0)
+            self.assertEqual(out.read_bytes(),b'previous output')
+            run(linker,*flags,'--fatal-warnings','--no-fatal-warnings',obj,'-o',out)
+        result=run(BINARY,*flags,'--fatal-warnings','--no-warnings',obj,'-o',out)
+        self.assertNotIn('warning:',result.stderr)
+
+    def test_warning_policy_precedence(self):
+        obj=self.obj('policy_warning','extern int missing(void); int call(void){return missing();}')
+        for linker in [BINARY,LLD]:
+            for flags,success,warning in [
+                (['--warn-unresolved-symbols'],True,True),
+                (['--warn-unresolved-symbols','--error-unresolved-symbols'],False,False),
+                (['--error-unresolved-symbols','--warn-unresolved-symbols'],True,True),
+                (['--warn-unresolved-symbols','--unresolved-symbols=ignore-all'],True,False),
+                (['--unresolved-symbols=ignore-all','--warn-unresolved-symbols'],True,False),
+                (['--warn-unresolved-symbols','--unresolved-symbols=report-all'],True,True),
+                (['--warn-unresolved-symbols','--allow-undefined'],True,False),
+                (['--warn-unresolved-symbols','--import-undefined'],True,False),
+                (['--warn-unresolved-symbols','--unresolved-symbols=import-dynamic','--experimental-pic'],True,False),
+            ]:
+                result=run(linker,'--no-entry','--export=call',*flags,obj,'-o',self.dir/'policy.wasm',ok=False)
+                self.assertEqual(result.returncode==0,success,(linker,flags,result.stderr))
+                self.assertEqual('warning:' in result.stderr,warning,(linker,flags,result.stderr))
+
+    def test_allow_undefined_overrides_warning_policy(self):
+        obj=self.obj('allow_warning','extern int absent; unsigned long address(void){return (unsigned long)&absent;}')
+        for linker in [BINARY,LLD]:
+            for flags in [['--allow-undefined','--unresolved-symbols=report-all'],
+                          ['--unresolved-symbols=report-all','--allow-undefined']]:
+                out=self.dir/'allow.wasm'
+                result=run(linker,'--no-entry','--export=address','--warn-unresolved-symbols','--fatal-warnings',*flags,obj,'-o',out)
+                self.assertNotIn('warning:',result.stderr)
+                self.assertEqual(self.execute(out,'e.address()'),0)
+
+    def test_warning_liveness_and_allow_lists(self):
+        obj=self.obj('warning_live','''
+            extern int dead(void); int unused(void){return dead();}
+            __attribute__((weak)) extern int weak(void);
+            extern int host(void); int result(void){return host()+(weak?weak():0);}
+        ''')
+        allowed=self.dir/'allowed.txt';allowed.write_text('host\n')
+        for linker in [BINARY,LLD]:
+            out=self.dir/'allowed.wasm'
+            result=run(linker,'--no-entry','--export=result','--warn-unresolved-symbols',
+                '--fatal-warnings','--allow-undefined-file='+str(allowed),obj,'-o',out)
+            self.assertNotIn('warning:',result.stderr)
+            self.assertEqual(self.execute(out,'e.result()','{env:{host:()=>42}}'),42)
+
+    def test_warning_lto_partial_and_memory64(self):
+        for flags in [[],['-flto'],['-flto=thin'],['--target=wasm64-unknown-unknown']]:
+            obj=self.obj('warning_modes','extern int missing(void); int call(void){return missing();}',*flags)
+            for inputs in [[obj],[self.partial([obj])]]:
+                out=self.dir/'mode.wasm'
+                result=run(BINARY,'--no-entry','--export=call','--warn-unresolved-symbols',*inputs,'-o',out)
+                self.assertEqual(result.stderr.count('undefined symbol: missing'),1)
+                self.node_flags=MEMORY64_NODE_FLAGS if flags==['--target=wasm64-unknown-unknown'] else []
+                self.assertEqual(self.execute(out,'(()=>{try{e.call();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})()'),True)
+
     def test_compressed_relocations(self):
         a = self.obj('calls', 'extern int helper(int); int result(int n) {'+'n=helper(n);'*25+'return n;}', '-g')
         b = self.obj('helper', 'int helper(int n) { return n+1; }', '-g')

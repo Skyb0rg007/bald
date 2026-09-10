@@ -8,7 +8,7 @@ work; accepting a flag without implementing its behavior does not close a gap.
 | --- | --- | --- |
 | Static wasm32 | C/C++, Rust, WASI and Emscripten runtime cases pass | Broader application compatibility and diagnostics |
 | Tables | Table32/table64 import/export, table base, growable function tables | Multiple and arbitrary tables, full element-segment remapping |
-| Undefined symbols | Report, ignore/trap, explicit import and allow-list policies | Warning-mode parity and signature-mismatch stubs |
+| Undefined symbols | Report, warn, ignore/trap, explicit import and allow-list policies; fatal/suppressed warnings | Signature-mismatch stubs and broader diagnostic/object-form parity |
 | Runtime symbol imports | PIC data/function GOT imports, symbolic binding, shared-library data fixups and weak-symbol metadata | Additional dynamic symbol policies and loader coverage |
 | Output compression | Code LEB padding removal, body lengths and custom function offsets remapped | Additional output-size optimizations |
 | LTO | Shared full/ThinLTO, cache and backend options | Additional wasm-ld tuning flags and SDK-version coverage |

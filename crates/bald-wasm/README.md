@@ -154,6 +154,25 @@ python3 scripts/test-wasm-dylink.py --main-linker --sdk /path/to/emsdk --linker 
 python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /path/to/emsdk --linker target/release/bald-wasm
 ```
 
+## Unresolved-symbol diagnostics
+
+`--warn-unresolved-symbols` reports unresolved function/data symbols while
+producing the existing fallback behavior: function calls trap and data addresses
+resolve to zero. `--error-unresolved-symbols` restores errors; the last of those
+two flags wins. `--unresolved-symbols=ignore-all` and `import-dynamic` select their
+own behavior. The legacy `--allow-undefined` flag overrides the unresolved policy
+regardless of argument order.
+
+Allowed imports, undefined weak symbols and references removed by garbage
+collection do not produce these warnings. Diagnostics are coalesced by symbol
+name and identify a referring object. `--fatal-warnings` makes emitted warnings
+fail the link before output publication; `--no-fatal-warnings` restores successful
+warning links. `--no-warnings` / `-w` suppresses both display and counting using
+bald's shared diagnostics policy.
+
+Unresolved globals/tags without an import policy remain errors. Signature
+mismatch recovery is still a separate parity gap.
+
 ## Static WebAssembly feature set
 
 - Strong, weak, local, common and absolute symbols; common size/alignment

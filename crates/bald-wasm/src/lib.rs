@@ -49,6 +49,9 @@ pub struct Options {
     pub entry: Option<String>,
     pub allow_undefined: bool,
     pub ignore_undefined: bool,
+    pub warn_unresolved: bool,
+    pub fatal_warnings: bool,
+    pub no_warnings: bool,
     pub import_dynamic: bool,
     pub allowed_undefined: std::collections::HashSet<String>,
     pub gc: bool,
@@ -98,6 +101,9 @@ impl Default for Options {
             entry: Some("_start".into()),
             allow_undefined: false,
             ignore_undefined: false,
+            warn_unresolved: false,
+            fatal_warnings: false,
+            no_warnings: false,
             import_dynamic: false,
             allowed_undefined: Default::default(),
             gc: true,
@@ -116,6 +122,7 @@ pub fn run(args: &[&str]) -> Result<()> {
     let mut args = args.iter().copied();
     let mut search = Vec::<PathBuf>::new();
     let mut whole = false;
+    let mut allow_all_undefined = false;
     let mut static_libraries = None;
     let mut libraries = Vec::new();
     while let Some(arg) = args.next() {
@@ -168,7 +175,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nShared-library inputs require --shared or --pie; shared-memory PIC and dynamic TLS are unsupported."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\nShared-library inputs require --shared or --pie; shared-memory PIC and dynamic TLS are unsupported."
                 );
                 return Ok(());
             }
@@ -189,7 +196,11 @@ pub fn run(args: &[&str]) -> Result<()> {
             "--undefined" | "-u" => opts.undefined.push(value()?.to_owned()),
             "--export-dynamic" => opts.export_dynamic = true,
             "--no-export-dynamic" => opts.export_dynamic = false,
-            "--fatal-warnings" | "--no-fatal-warnings" => {}
+            "--fatal-warnings" => opts.fatal_warnings = true,
+            "--no-fatal-warnings" => opts.fatal_warnings = false,
+            "--warn-unresolved-symbols" => opts.warn_unresolved = true,
+            "--error-unresolved-symbols" => opts.warn_unresolved = false,
+            "--no-warnings" | "-w" => opts.no_warnings = true,
             "--export" => opts.exports.push(value()?.to_owned()),
             "--export-if-defined" => opts.export_if_defined.push(value()?.to_owned()),
             "--import-memory" => {
@@ -214,6 +225,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             "--no-entry" => opts.entry = None,
             "--export-all" => opts.export_all = true,
             "--allow-undefined" => {
+                allow_all_undefined = true;
                 opts.allow_undefined = true;
                 opts.ignore_undefined = true;
                 opts.import_dynamic = false;
@@ -287,6 +299,13 @@ pub fn run(args: &[&str]) -> Result<()> {
             _ if arg.starts_with('-') => bail!("unsupported WebAssembly option: {arg}"),
             _ => opts.inputs.push((arg.into(), whole)),
         }
+    }
+    // The legacy allow-all flag overrides the unresolved policy regardless
+    // of argument order, matching wasm-ld.
+    if allow_all_undefined {
+        opts.allow_undefined = true;
+        opts.ignore_undefined = true;
+        opts.import_dynamic = false;
     }
     ensure!(
         !(opts.shared && opts.pie),
@@ -364,7 +383,16 @@ pub fn run(args: &[&str]) -> Result<()> {
         "relocatable output does not support GC, compression or final memory/table layout options"
     );
     ensure!(!opts.inputs.is_empty(), "no WebAssembly input files");
-    let bytes = link::link(&opts)?;
+    let diagnostics = bald_args_diagnostics::Diagnostics::default();
+    if opts.no_warnings {
+        diagnostics.silence();
+    }
+    let bytes = link::link(&opts, &diagnostics)?;
+    ensure!(
+        !opts.fatal_warnings || diagnostics.warnings() == 0,
+        "link failed because --fatal-warnings is enabled ({} warnings)",
+        diagnostics.warnings()
+    );
     // Validation catches malformed instruction streams as well as linker mistakes.
     // Keep this enabled until the backend's object validation is comprehensive.
     if opts.relocatable {

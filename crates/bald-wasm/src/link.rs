@@ -107,7 +107,7 @@ fn align(n: u64, power: u32) -> Result<u64> {
     Ok(aligned)
 }
 
-pub fn link(opts: &Options) -> Result<Vec<u8>> {
+pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) -> Result<Vec<u8>> {
     let mut objects = Vec::new();
     let mut active = Vec::new();
     let mut lazy = Vec::new();
@@ -759,6 +759,16 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             ty: 0x7f,
         });
     }
+    let warn_unresolved = opts.warn_unresolved && !opts.ignore_undefined && !opts.import_dynamic;
+    let mut warned = BTreeSet::new();
+    let mut warn = |symbol: &Symbol, object: &Object| {
+        if warn_unresolved && !symbol.weak() && warned.insert(symbol.name.clone()) {
+            diagnostics.warn(format_args!(
+                "undefined symbol: {} (in {})",
+                symbol.name, object.name
+            ));
+        }
+    };
     for r in &symbols {
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
@@ -874,8 +884,13 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             (1, _)
                 if (s.weak() && !opts.pic())
                     || (!opts.import_dynamic
-                        && (opts.ignore_undefined || opts.allowed_undefined.contains(&s.name))) =>
+                        && (opts.ignore_undefined
+                            || warn_unresolved
+                            || opts.allowed_undefined.contains(&s.name))) =>
             {
+                if !opts.allowed_undefined.contains(&s.name) {
+                    warn(s, o);
+                }
                 values.insert(*r, 0);
             }
             (1, _) if opts.import_dynamic => {
@@ -894,13 +909,14 @@ pub fn link(opts: &Options) -> Result<Vec<u8>> {
             }
             (0, _)
                 if (s.weak() && !opts.pic())
-                    || (opts.ignore_undefined
+                    || ((opts.ignore_undefined || warn_unresolved)
                         && !opts.allow_undefined
                         && !opts.allowed_undefined.contains(&s.name)
                         && !stubs.contains_key(&s.name)
                         && s.flags & 0x40 == 0
                         && o.imports[s.index as usize].module == "env") =>
             {
+                warn(s, o);
                 weak_functions.push((*r, type_maps[r.0][o.imports[s.index as usize].ty as usize]));
             }
 
