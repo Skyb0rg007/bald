@@ -132,10 +132,16 @@ mixed native objects, exports, compiler-requested libraries, and CodeView debug
 information. PE and Mach-O share the LLVM C LTO implementation. PE searches for
 the compiler's libLTO beside tools on `PATH`; `--lto-library PATH` selects it
 explicitly. For bitcode-only inputs, select PE with `/MACHINE:x64` or
-`/MACHINE:arm64` (an explicit `--lto-library` also selects PE). This uses full
-LTO, including for `-flto=thin` inputs, and retains externally visible definitions
-for native references and subsequent library discovery. Bitcode edits recompile;
-unchanged links can reuse the output. MSVC `/GL` objects are not LLVM bitcode.
+`/MACHINE:arm64` (an explicit `--lto-library` also selects PE). ThinLTO-only
+input sets use LLVM's parallel per-module compilation and respect `--threads=N`.
+Persistent object caching is enabled with `--lto-cache-dir PATH` on PE or
+`-cache_path_lto PATH` on Mach-O. Changed modules and their affected dependents
+recompile; unaffected objects are reused. Mixed full-LTO/ThinLTO input sets use
+full LTO and require compatible LLVM module flags. PE retains externally visible definitions for native references and
+subsequent library discovery. On Mach-O, `-object_path_lto PATH` retains the
+native debug object, or a directory of numbered objects when ThinLTO produces
+several. Unchanged links can reuse the output. MSVC `/GL` objects are not LLVM
+bitcode.
 
 `--subsystem console|windows` selects the subsystem. `--pdb` writes a
 deterministic PDB with per-object modules, merged embedded CodeView types in

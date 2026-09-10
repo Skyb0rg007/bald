@@ -1039,7 +1039,11 @@ fn link_inner<'link>(
     }
     paths = object_paths;
     datas = object_datas;
-    let mut lto = lto::Lto::new(input_context, pe_args.lto_library.clone());
+    let mut lto = lto::Lto::new(
+        input_context,
+        pe_args.lto_library.clone(),
+        pe_args.lto_cache.clone(),
+    );
     let mut command_directives = pe_args.directives.clone();
     if !pe_args.delay_load.is_empty() {
         command_directives.push("/include:__delayLoadHelper2".into());
@@ -1082,7 +1086,7 @@ fn link_inner<'link>(
     // Default-library discovery can revisit extraction. Thin members are real
     // inputs: stage each path once and retain the same bytes for every round.
     let mut extraction_cache = ExtractionCache::default();
-    let mut generated_slot = None;
+    let mut generated_slots: Vec<usize> = Vec::new();
     let mut auto_imports = auto_import::Aliases::default();
     let mut default_libraries = DefaultLibraryCache::default();
     for (path, data) in paths.iter().zip(&datas) {
@@ -1180,12 +1184,21 @@ fn link_inner<'link>(
                 continue;
             }
             if let Some(generated) = lto.compile(&objects)? {
-                if let Some(slot) = generated_slot {
-                    datas[slot] = generated;
-                } else {
-                    generated_slot = Some(datas.len());
-                    paths.push("<lto>".into());
-                    datas.push(generated);
+                // A new extraction round can change the number of generated
+                // objects (including a ThinLTO-to-full-LTO transition).
+                let empty = directives::object(objects[0].header.machine, &[])?;
+                let empty = input_context.storage().retain(empty).as_slice();
+                for &slot in &generated_slots {
+                    datas[slot] = empty;
+                }
+                for (i, object) in generated.into_iter().enumerate() {
+                    if let Some(&slot) = generated_slots.get(i) {
+                        datas[slot] = object;
+                    } else {
+                        generated_slots.push(datas.len());
+                        paths.push(format!("<lto:{i}>").into());
+                        datas.push(object);
+                    }
                 }
                 // Replace every selected IR view with an empty symbol table;
                 // definitions now belong to the generated object. Resolve any

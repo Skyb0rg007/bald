@@ -248,14 +248,8 @@ fn a_stripped_function_takes_its_exception_table_with_it() {
 
 /// `-flto=thin` links and optimises, through the same path as full LTO.
 ///
-/// ThinLTO bitcode carries a module summary that full-LTO code generation
-/// ignores, so libLTO accepts it and the link is correct — but it is FULL LTO
-/// being performed on ThinLTO input, not ThinLTO. What that costs is build
-/// behaviour, not output: ThinLTO's parallel, incremental compilation needs
-/// the separate `thinlto_*` API, which bald does not implement.
-///
-/// This exists so that stays true. If bitcode with a summary ever stopped
-/// being accepted, `-flto=thin` would break with no other test noticing.
+/// The native ThinLTO pipeline preserves cross-module references and eliminates
+/// unused definitions while producing independently compiled objects.
 #[test]
 fn thin_lto_bitcode_links_and_optimises() {
     if !can_execute_macho() {
@@ -1461,4 +1455,112 @@ fn chained_imports_preserve_wide_and_negative_addends() {
         String::from_utf8_lossy(&link.stderr)
     );
     assert_eq!(Command::new(&exe).status().unwrap().code(), Some(42));
+}
+
+#[test]
+fn thinlto_cache_and_retained_objects_support_incremental_debug_builds() {
+    use bald_test_support::lto::cache_snapshot;
+    if !can_execute_macho() {
+        return;
+    }
+    let t = Md::new();
+    let run = |c: &mut Command| {
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out
+    };
+    let compile = |name: &str, code: &str| {
+        let src = t.path(&format!("{name}.c"));
+        let obj = t.path(&format!("{name}.o"));
+        std::fs::write(&src, code).unwrap();
+        run(Command::new("xcrun")
+            .args(["clang", "-flto=thin", "-O2", "-g", "-c"])
+            .arg(src)
+            .arg("-o")
+            .arg(&obj));
+        obj
+    };
+    let root = compile(
+        "root",
+        "int changing(void), stable(void); int main(void) { return changing() + stable(); }",
+    );
+    let changing = compile(
+        "changing",
+        "__attribute__((noinline)) int changing(void) { return 21; }",
+    );
+    let stable = compile(
+        "stable",
+        "__attribute__((noinline)) int stable(void) { return 20; }",
+    );
+    let clang = run(Command::new("xcrun").args(["-f", "clang"]));
+    let clang = String::from_utf8(clang.stdout).unwrap();
+    let library = Path::new(clang.trim())
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("lib/libLTO.dylib");
+    let sdk = run(Command::new("xcrun").arg("--show-sdk-path"));
+    let sdk = String::from_utf8(sdk.stdout).unwrap();
+    let cache = t.path("thin-cache");
+    let retained = t.path("native-objects");
+    let exe = t.path("app");
+    let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
+    c.args(["--no-fork", "-arch", "arm64", "-syslibroot"])
+        .arg(sdk.trim())
+        .arg("-lSystem")
+        .arg("-lto_library")
+        .arg(library)
+        .arg("-cache_path_lto")
+        .arg(&cache)
+        .arg("-object_path_lto")
+        .arg(&retained)
+        .arg("-o")
+        .arg(&exe)
+        .args([&root, &changing, &stable])
+        .env("BALD_CACHE", "0");
+    run(c.arg("--threads=1"));
+    assert_eq!(Command::new(&exe).status().unwrap().code(), Some(41));
+    let cold = cache_snapshot(&cache);
+    assert_eq!(cold.len(), 3);
+    assert_eq!(std::fs::read_dir(&retained).unwrap().count(), 3);
+    let first = std::fs::read(&exe).unwrap();
+    std::fs::remove_dir_all(&retained).unwrap();
+    run(c.arg("--threads=4"));
+    assert_eq!(cache_snapshot(&cache), cold);
+    assert_eq!(std::fs::read(&exe).unwrap(), first);
+    assert_eq!(std::fs::read_dir(&retained).unwrap().count(), 3);
+    run(Command::new("dsymutil")
+        .arg(&exe)
+        .arg("-o")
+        .arg(t.path("app.dSYM")));
+    compile(
+        "changing",
+        "__attribute__((noinline)) int changing(void) { return 22; }",
+    );
+    run(&mut c);
+    assert_eq!(Command::new(&exe).status().unwrap().code(), Some(42));
+    let edited = std::fs::read(&exe).unwrap();
+    let warm = cache_snapshot(&cache);
+    assert!(warm.len() > cold.len() && warm.len() < cold.len() * 2);
+    assert!(cold.iter().any(|(key, old)| warm.get(key) == Some(old)));
+    std::fs::remove_dir_all(&cache).unwrap();
+    run(&mut c);
+    assert_eq!(std::fs::read(&exe).unwrap(), edited);
+    // Every retained object participates in the output transaction.
+    for i in 0..3 {
+        std::fs::write(retained.join(format!("{i}.o")), b"previous object").unwrap();
+    }
+    let failed = c
+        .args(["-sectcreate", "__TEXT", "__probe"])
+        .arg(t.path("missing-section-data"))
+        .output()
+        .unwrap();
+    assert!(!failed.status.success(), "{failed:?}");
+    for i in 0..3 {
+        assert_eq!(
+            std::fs::read(retained.join(format!("{i}.o"))).unwrap(),
+            b"previous object"
+        );
+    }
 }

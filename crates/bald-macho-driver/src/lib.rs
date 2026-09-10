@@ -111,7 +111,7 @@ fn link_inner(
         dylib_paths,
         target_cputype,
         explicit_dylibs,
-        lto_object,
+        lto_objects,
     } = load(
         input_context,
         LoadRequest {
@@ -128,7 +128,7 @@ fn link_inner(
         &mut |phase| timer.phase(phase),
     )?;
 
-    if let (Some(path), Some(bytes)) = (&macho_args.object_path_lto, lto_object) {
+    for (path, bytes) in &lto_objects {
         // Refuse an input alias before opening the side output for writing.
         if let Ok(existing) = std::fs::canonicalize(path) {
             anyhow::ensure!(
@@ -137,6 +137,10 @@ fn link_inner(
                     .any(|input| std::fs::canonicalize(input).ok().as_ref() == Some(&existing)),
                 "-object_path_lto must not overwrite an input"
             );
+        }
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating LTO object directory {}", parent.display()))?;
         }
         write_artifact(path, bytes, output_transaction)
             .with_context(|| format!("cannot write -object_path_lto {}", path.display()))?;

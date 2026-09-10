@@ -218,47 +218,61 @@ fn lto_discovers_codegen_runtime_bitcode_and_default_libraries() {
     let Some(library) = library() else {
         return;
     };
-    let t = P::new();
-    let target = "x86_64-pc-windows-msvc";
-    let entry = cc(
-        &t,
-        "entry",
-        "#pragma comment(lib, \"runtime\")\n__declspec(dllexport) void entry(void*d,void*s,unsigned long long n){__builtin_memcpy(d,s,n);}",
-        target,
-        "-flto",
-    );
-    let runtime = cc(
-        &t,
-        "runtime",
-        "void* memcpy(void*d,const void*s,unsigned long long n){volatile char *a=d;const volatile char *b=s;for(unsigned long long i=0;i<n;++i)a[i]=b[i];return d;}",
-        target,
-        "-flto",
-    );
-    archive(&t, "runtime", &[&runtime], false);
-    // Allow the pragma's default library. Its bitcode memcpy member becomes
-    // needed only after the first code-generation pass lowers llvm.memcpy.
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "/machine:x64",
-            "/entry:entry",
-            "--stats",
-            "--lto-library",
-        ])
-        .arg(&library)
-        .arg(format!("/libpath:{}", t.dir.path().display()))
-        .arg(format!("/out:{}", t.path("runtime.exe").display()))
-        .arg(entry)
-        .output()
-        .unwrap();
-    let out = success(out);
-    assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .matches("pe-lto:")
-            .count()
-            >= 2,
-        "{out:?}"
-    );
+    for (entry_mode, runtime_mode) in [
+        ("-flto", "-flto"),
+        ("-flto=thin", "-flto=thin"),
+        ("-flto=thin", "-flto"),
+    ] {
+        let t = P::new();
+        let target = "x86_64-pc-windows-msvc";
+        // The full-LTO fallback requires compatible module flags. Clang sets
+        // EnableSplitLTOUnit differently by default for full and thin inputs.
+        let compile = |stem: &str, source: &str, mode: &str| {
+            t.cc_flags(
+                target,
+                &format!("{stem}.c"),
+                source,
+                &[mode, "-fsplit-lto-unit", "-O2", "-g", "-gcodeview"],
+            )
+        };
+        let entry = compile(
+            "entry",
+            "#pragma comment(lib, \"runtime\")\n__declspec(dllexport) void entry(void*d,void*s,unsigned long long n){__builtin_memcpy(d,s,n);}",
+            entry_mode,
+        );
+        let runtime = compile(
+            "runtime",
+            "void* memcpy(void*d,const void*s,unsigned long long n){volatile char *a=d;const volatile char *b=s;for(unsigned long long i=0;i<n;++i)a[i]=b[i];return d;}",
+            runtime_mode,
+        );
+        let other = compile("other", "int anchor(void) { return 0; }", entry_mode);
+        archive(&t, "runtime", &[&runtime], false);
+        // Allow the pragma's default library. Its bitcode memcpy member becomes
+        // needed only after the first code-generation pass lowers llvm.memcpy.
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args([
+                "--no-fork",
+                "/machine:x64",
+                "/entry:entry",
+                "--stats",
+                "--lto-library",
+            ])
+            .arg(&library)
+            .arg(format!("/libpath:{}", t.dir.path().display()))
+            .arg(format!("/out:{}", t.path("runtime.exe").display()))
+            .arg(entry)
+            .arg(other)
+            .output()
+            .unwrap();
+        let out = success(out);
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .matches("pe-lto:")
+                .count()
+                >= 2,
+            "{out:?}"
+        );
+    }
 }
 
 #[test]
@@ -350,4 +364,88 @@ fn native_definitions_override_weak_bitcode_and_library_discovery_works() {
     if let Some(mut run) = pe_command(&t.path("app.exe")) {
         assert_eq!(run.status().unwrap().code(), Some(42));
     }
+}
+
+#[test]
+fn thinlto_cache_reuses_objects_across_parallel_and_edited_links() {
+    use bald_test_support::lto::cache_snapshot;
+    let Some(library) = library() else {
+        return;
+    };
+    let t = P::new();
+    let target = "x86_64-pc-windows-msvc";
+    let root = cc(
+        &t,
+        "root",
+        "int changing(void), stable(void); int entry(void) { return changing() + stable(); }",
+        target,
+        "-flto=thin",
+    );
+    let changing = cc(
+        &t,
+        "changing",
+        "__declspec(noinline) int changing(void) { return 21; }",
+        target,
+        "-flto=thin",
+    );
+    let stable = cc(
+        &t,
+        "stable",
+        "__declspec(noinline) int stable(void) { return 20; }",
+        target,
+        "-flto=thin",
+    );
+    let cache = t.path("thin-cache");
+    let mut c = command(&t, &library, "x64");
+    c.args([&root, &changing, &stable])
+        .arg("--lto-cache-dir")
+        .arg(&cache)
+        .env("BALD_CACHE", "0");
+    success(c.arg("--threads=1").output().unwrap());
+    let cold = cache_snapshot(&cache);
+    assert_eq!(cold.len(), 3, "ThinLTO must cache separate module objects");
+    let first = std::fs::read(t.path("app.exe")).unwrap();
+    success(c.arg("--threads=4").output().unwrap());
+    assert_eq!(
+        cache_snapshot(&cache),
+        cold,
+        "warm link must reuse backend objects"
+    );
+    assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), first);
+    cc(
+        &t,
+        "changing",
+        "__declspec(noinline) int changing(void) { return 22; }",
+        target,
+        "-flto=thin",
+    );
+    success(c.output().unwrap());
+    let edited = std::fs::read(t.path("app.exe")).unwrap();
+    assert_ne!(edited, first);
+    let warm = cache_snapshot(&cache);
+    assert!(warm.len() > cold.len() && warm.len() < cold.len() * 2);
+    assert!(
+        cold.iter().any(|(key, old)| warm.get(key) == Some(old)),
+        "unaffected backend objects should survive an edit"
+    );
+    let pdb = std::fs::read(t.path("app.pdb")).unwrap();
+    std::fs::remove_dir_all(&cache).unwrap();
+    success(c.output().unwrap());
+    assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), edited);
+    assert_eq!(std::fs::read(t.path("app.pdb")).unwrap(), pdb);
+    if let Some(mut run) = pe_command(&t.path("app.exe")) {
+        assert_eq!(run.output().unwrap().status.code(), Some(42));
+    }
+    let invalid = t.path("cache-is-a-file");
+    std::fs::write(&invalid, b"keep me").unwrap();
+    let failed = c
+        .arg(format!("--lto-cache-dir={}", invalid.display()))
+        .output()
+        .unwrap();
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("ThinLTO cache"),
+        "{failed:?}"
+    );
+    assert_eq!(std::fs::read(invalid).unwrap(), b"keep me");
 }

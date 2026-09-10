@@ -5,14 +5,10 @@
 //! plugin drives the linker through callbacks; it is what gold and BFD use and
 //! it does not exist on macOS. Here the linker drives instead: hand every
 //! bitcode module to a code generator, say which symbols must survive, and get
-//! back one native object to link normally.
+//! back native objects to link normally.
 //!
-//! ThinLTO input (`-flto=thin`) links correctly through this path: its
-//! bitcode carries a module summary that full-LTO code generation ignores, so
-//! libLTO accepts it. But that is FULL LTO being performed on ThinLTO input.
-//! What differs is build behaviour rather than output — ThinLTO's parallel,
-//! incremental compilation needs the separate `thinlto_*` API, which is not
-//! implemented here.
+//! ThinLTO-only input sets use LLVM's parallel, cached ThinLTO pipeline.
+//! Mixed full/ThinLTO input sets retain full-LTO compilation.
 //!
 //! The library is loaded dynamically on Unix and Windows. The driver supplies
 //! its path, using `-lto_library` for Mach-O or `--lto-library` for PE. Use the
@@ -56,10 +52,12 @@ type CodegenCompile = unsafe extern "C" fn(LtoCodeGen, *mut usize) -> *const c_v
 type GetErrorMessage = unsafe extern "C" fn() -> *const c_char;
 
 mod library;
+mod thin;
 use library::DynamicLibrary;
 
 struct Lib {
     _handle: DynamicLibrary,
+    thin: thin::Api,
     module_create_from_memory: ModuleCreateFromMemory,
     module_get_num_symbols: ModuleGetNumSymbols,
     module_get_symbol_name: ModuleGetSymbolName,
@@ -79,44 +77,50 @@ struct Lib {
 impl Lib {
     fn open(path: &Path) -> Result<Self> {
         let handle = DynamicLibrary::open(path)?;
-        macro_rules! sym {
-            ($n:literal, $ty:ty) => {{
-                let name = CString::new($n).unwrap();
-                // SAFETY: `handle` remains live in `Lib`, and `name` is a
-                // NUL-terminated symbol name for the duration of this call.
-                let p = unsafe { handle.symbol(name.as_ptr()) };
-                if p.is_null() {
-                    bail!("{} has no {}", path.display(), $n);
-                }
-                // SAFETY: libLTO publishes this name with the C signature
-                // recorded by the corresponding type alias above.
-                unsafe { std::mem::transmute::<*mut c_void, $ty>(p) }
-            }};
-        }
         Ok(Self {
-            module_create_from_memory: sym!(
+            thin: thin::Api::load(&handle)?,
+            module_create_from_memory: library::symbol!(
+                &handle,
                 "lto_module_create_from_memory",
                 ModuleCreateFromMemory
             ),
-            module_get_num_symbols: sym!("lto_module_get_num_symbols", ModuleGetNumSymbols),
-            module_get_symbol_name: sym!("lto_module_get_symbol_name", ModuleGetSymbolName),
-            module_get_symbol_attribute: sym!(
+            module_get_num_symbols: library::symbol!(
+                &handle,
+                "lto_module_get_num_symbols",
+                ModuleGetNumSymbols
+            ),
+            module_get_symbol_name: library::symbol!(
+                &handle,
+                "lto_module_get_symbol_name",
+                ModuleGetSymbolName
+            ),
+            module_get_symbol_attribute: library::symbol!(
+                &handle,
                 "lto_module_get_symbol_attribute",
                 ModuleGetSymbolAttribute
             ),
-            module_dispose: sym!("lto_module_dispose", ModuleDispose),
-            module_target: sym!("lto_module_get_target_triple", ModuleString),
-            module_linkeropts: sym!("lto_module_get_linkeropts", ModuleString),
-            codegen_create: sym!("lto_codegen_create", CodegenCreate),
-            codegen_dispose: sym!("lto_codegen_dispose", CodegenDispose),
-            codegen_set_pic_model: sym!("lto_codegen_set_pic_model", CodegenSetPicModel),
-            codegen_add_module: sym!("lto_codegen_add_module", CodegenAddModule),
-            codegen_add_must_preserve_symbol: sym!(
+            module_dispose: library::symbol!(&handle, "lto_module_dispose", ModuleDispose),
+            module_target: library::symbol!(&handle, "lto_module_get_target_triple", ModuleString),
+            module_linkeropts: library::symbol!(&handle, "lto_module_get_linkeropts", ModuleString),
+            codegen_create: library::symbol!(&handle, "lto_codegen_create", CodegenCreate),
+            codegen_dispose: library::symbol!(&handle, "lto_codegen_dispose", CodegenDispose),
+            codegen_set_pic_model: library::symbol!(
+                &handle,
+                "lto_codegen_set_pic_model",
+                CodegenSetPicModel
+            ),
+            codegen_add_module: library::symbol!(
+                &handle,
+                "lto_codegen_add_module",
+                CodegenAddModule
+            ),
+            codegen_add_must_preserve_symbol: library::symbol!(
+                &handle,
                 "lto_codegen_add_must_preserve_symbol",
                 CodegenAddMustPreserveSymbol
             ),
-            codegen_compile: sym!("lto_codegen_compile", CodegenCompile),
-            get_error_message: sym!("lto_get_error_message", GetErrorMessage),
+            codegen_compile: library::symbol!(&handle, "lto_codegen_compile", CodegenCompile),
+            get_error_message: library::symbol!(&handle, "lto_get_error_message", GetErrorMessage),
             _handle: handle,
         })
     }
@@ -276,17 +280,19 @@ pub enum ModuleSymbolKind {
 /// session also makes archive scanning pay for `dlopen`/`dlsym` only once.
 pub struct Session {
     lib: Lib,
+    thin_threads: std::cell::RefCell<Option<CString>>,
 }
 
 impl Session {
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {
+            thin_threads: std::cell::RefCell::new(None),
             lib: Lib::open(path)
                 .with_context(|| format!("loading the LTO library {}", path.display()))?,
         })
     }
 
-    /// Compile every bitcode module into one position-independent native object.
+    /// Compile bitcode modules into position-independent native objects.
     ///
     /// `preserve` names the symbols that must survive: anything a non-bitcode
     /// object refers to, the entry point, and — for a dylib — everything it
@@ -296,8 +302,9 @@ impl Session {
         &self,
         modules: &[&[u8]],
         preserve: impl IntoIterator<Item = &'name [u8]>,
-    ) -> Result<Vec<u8>> {
-        self.compile_model(modules, preserve, LTO_CODEGEN_PIC_MODEL_DYNAMIC)
+        options: CompileOptions<'_>,
+    ) -> Result<Vec<Vec<u8>>> {
+        self.compile_model(modules, preserve, LTO_CODEGEN_PIC_MODEL_DYNAMIC, options)
     }
 
     /// Use the target's default relocation model for PE/COFF code generation.
@@ -305,8 +312,9 @@ impl Session {
         &self,
         modules: &[&[u8]],
         preserve: impl IntoIterator<Item = &'name [u8]>,
-    ) -> Result<Vec<u8>> {
-        self.compile_model(modules, preserve, 3)
+        options: CompileOptions<'_>,
+    ) -> Result<Vec<Vec<u8>>> {
+        self.compile_model(modules, preserve, 3, options)
     }
 
     fn compile_model<'name>(
@@ -314,17 +322,47 @@ impl Session {
         modules: &[&[u8]],
         preserve: impl IntoIterator<Item = &'name [u8]>,
         model: u32,
-    ) -> Result<Vec<u8>> {
-        let mut codegen = Codegen::new(&self.lib)?;
-        codegen.set_pic(model)?;
+        options: CompileOptions<'_>,
+    ) -> Result<Vec<Vec<u8>>> {
+        let mut parsed = Vec::with_capacity(modules.len());
+        let mut cross_references = Vec::new();
         for data in modules {
             let module = Module::parse(&self.lib, data)?;
+            // SAFETY: the module belongs to this live library.
+            if unsafe { (self.lib.thin.is_thin)(module.raw) } {
+                for index in 0..module.num_symbols() {
+                    if matches!(
+                        module.symbol_attribute(index) & LTO_SYMBOL_DEFINITION_MASK,
+                        LTO_SYMBOL_DEFINITION_UNDEFINED | LTO_SYMBOL_DEFINITION_WEAKUNDEF
+                    ) {
+                        if let Some(name) = module.symbol_name(index) {
+                            cross_references.push(name.to_vec());
+                        }
+                    }
+                }
+                // ThinLTO borrows the original bitcode, not this parsed IR.
+                // Keep only names so peak memory scales with backend workers.
+                parsed.push(None);
+            } else {
+                parsed.push(Some(module));
+            }
+        }
+        if !parsed.is_empty() && parsed.iter().all(Option::is_none) {
+            return thin::compile(self, modules, preserve, &cross_references, model, options);
+        }
+        let mut codegen = Codegen::new(&self.lib)?;
+        codegen.set_pic(model)?;
+        for (module, data) in parsed.into_iter().zip(modules) {
+            let module = match module {
+                Some(module) => module,
+                None => Module::parse(&self.lib, data)?,
+            };
             codegen.add_module(module)?;
         }
         for name in preserve {
             codegen.preserve(name);
         }
-        codegen.compile()
+        Ok(vec![codegen.compile()?])
     }
 
     /// Copy the metadata needed for format-specific symbol resolution.
@@ -388,4 +426,11 @@ pub struct ModuleMetadata {
     pub triple: Vec<u8>,
     pub linker_options: Vec<u8>,
     pub symbols: Vec<(Vec<u8>, u32)>,
+}
+
+/// Compiler scheduling and persistent per-module object reuse.
+#[derive(Clone, Copy)]
+pub struct CompileOptions<'a> {
+    pub threads: usize,
+    pub cache_dir: Option<&'a Path>,
 }

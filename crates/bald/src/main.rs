@@ -292,7 +292,10 @@ fn run() -> std::result::Result<(), CliFailure> {
     // here and then repeated both probes inside `link`.
     // /MACHINE is an explicit PE target. Its library inputs can require
     // /LIBPATH lookup before any concrete object is available to inspect.
-    let detection = if parsed.pe.machine.is_some() || parsed.pe.lto_library.is_some() {
+    let detection = if parsed.pe.machine.is_some()
+        || parsed.pe.lto_library.is_some()
+        || parsed.pe.lto_cache.is_some()
+    {
         Detection::Recognized(InputFormat::Coff)
     } else {
         detect_input_format(&parsed.common.inputs, &parsed.pe.definitions)

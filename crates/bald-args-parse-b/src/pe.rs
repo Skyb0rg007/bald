@@ -8,6 +8,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         // ---- PE/COFF options.
+        "--lto-cache-dir" => pe.lto_cache = Some(PathBuf::from(next(arg)?)),
+        s if s.starts_with("--lto-cache-dir=") => pe.lto_cache = Some(PathBuf::from(&s[16..])),
         "--lto-library" => pe.lto_library = Some(PathBuf::from(next(arg)?)),
         s if s.starts_with("--lto-library=") => pe.lto_library = Some(PathBuf::from(&s[14..])),
         "--stack" => {

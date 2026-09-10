@@ -7,7 +7,7 @@ use bald_args_macho::MachoArgs;
 use bald_input_archive as archive;
 use bald_input_cache_state as cache;
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta};
-use bald_input_storage::{LinkStorage, par_collect_ok};
+use bald_input_storage::par_collect_ok;
 use bald_macho as macho;
 use bald_macho_core::Arch;
 use bald_macho_fat::{fat_slice, is_fat};
@@ -428,7 +428,7 @@ pub struct LoadedInputs<'link> {
     pub dylib_paths: Vec<(std::path::PathBuf, DylibKind, bool, &'link [u8])>,
     pub target_cputype: i32,
     pub explicit_dylibs: usize,
-    pub lto_object: Option<&'link [u8]>,
+    pub lto_objects: Vec<(std::path::PathBuf, &'link [u8])>,
 }
 enum LoadedInput<'link> {
     Object(macho_input::MachoObject<'link>),
@@ -453,7 +453,7 @@ struct LoadedState<'link> {
     dylibs: Vec<(std::path::PathBuf, DylibKind, bool, &'link [u8])>,
     archive_members: Vec<ArchiveMember<'link>>,
     bitcode: Vec<&'link [u8]>,
-    lto_object: Option<&'link [u8]>,
+    lto_objects: Vec<(std::path::PathBuf, &'link [u8])>,
     bitcode_members: Vec<(String, &'link [u8])>,
 }
 
@@ -475,7 +475,7 @@ pub fn load<'link>(
 
     add_autolinked_dylibs(input_context, &mut state, &request)?;
     phase("parse");
-    run_lto(input_context.storage(), &mut state, &request, phase)?;
+    run_lto(input_context, &mut state, &request, phase)?;
 
     let entry_root = (!(request.shared || request.options.bundle || request.relocatable))
         .then(|| format!("_{}", request.entry));
@@ -504,7 +504,7 @@ pub fn load<'link>(
         dylib_paths: state.dylibs,
         target_cputype,
         explicit_dylibs,
-        lto_object: state.lto_object,
+        lto_objects: state.lto_objects,
     })
 }
 
@@ -751,7 +751,7 @@ fn add_autolinked_dylibs<'link>(
 }
 
 fn run_lto<'link>(
-    storage: &'link LinkStorage,
+    input_context: &InputContext<'link>,
     state: &mut LoadedState<'link>,
     request: &LoadRequest<'_, '_>,
     phase: &mut dyn FnMut(&str),
@@ -769,6 +769,7 @@ fn run_lto<'link>(
                 "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
             )
         })?;
+    mmap_input(input_context, &library)?;
     let lto = bald_llvm_lto::Session::open(&library)?;
 
     select_bitcode_archive_members(state, request, &lto)?;
@@ -777,17 +778,34 @@ fn run_lto<'link>(
     }
 
     let preserve = lto_preserve_set(state, request, &lto)?;
-    let object = lto.compile(&state.bitcode, preserve.iter())?;
-    let generated = storage.retain(object).as_slice();
-    state.lto_object = Some(generated);
-    let name = request
-        .options
-        .object_path_lto
-        .as_ref()
-        .map_or_else(|| "<lto>".to_string(), |path| path.display().to_string());
-    state
-        .objects
-        .push(macho_input::parse_bytes(name, generated).map_err(bald_error::Error::into_anyhow)?);
+    let objects = lto.compile(
+        &state.bitcode,
+        preserve.iter(),
+        bald_llvm_lto::CompileOptions {
+            threads: rayon::current_num_threads(),
+            cache_dir: request.options.lto_cache.as_deref(),
+        },
+    )?;
+    let multiple = objects.len() > 1;
+    for (i, object) in objects.into_iter().enumerate() {
+        let generated = input_context.storage().retain(object).as_slice();
+        let path = request.options.object_path_lto.as_ref().map(|path| {
+            if multiple || path.is_dir() {
+                path.join(format!("{i}.o"))
+            } else {
+                path.clone()
+            }
+        });
+        let name = path
+            .as_ref()
+            .map_or_else(|| format!("<lto:{i}>"), |p| p.display().to_string());
+        if let Some(path) = path {
+            state.lto_objects.push((path, generated));
+        }
+        state.objects.push(
+            macho_input::parse_bytes(name, generated).map_err(bald_error::Error::into_anyhow)?,
+        );
+    }
     phase("lto");
     Ok(())
 }
