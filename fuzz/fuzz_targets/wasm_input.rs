@@ -108,20 +108,22 @@ fn passive_gc_seed() -> Vec<u8> {
     wasm
 }
 
-/// Passive function elements exercise symbol conversion and segment operands.
+/// Constructed passive elements exercise nested type and symbol references.
 fn element_gc_seed() -> Vec<u8> {
     let mut wasm = b"\0asm\x01\0\0\0".to_vec();
-    section(&mut wasm, 1, &[2, 0x60, 0, 1, 0x7f, 0x5e, 0x63, 0, 1]);
+    section(&mut wasm, 1, &[3, 0x60, 0, 1, 0x7f, 0x5f, 1, 0x63, 0, 0, 0x5e, 0x63, 1, 1]);
     section(&mut wasm, 3, &[2, 0, 0]);
-    section(&mut wasm, 9, &[1, 5, 0x63, 0, 1, 0xd2, 0, 0x0b]);
+    section(&mut wasm, 9, &[1, 5, 0x63, 1, 1, 0xd2, 0, 0xfb, 0, 1, 0x0b]);
     let mut body = vec![0, 0x41, 0, 0x41, 1, 0xfb, 10];
     let first = body.len() as u8 + 7;
-    body.extend([0x81, 0x80, 0x80, 0x80, 0]);
+    body.extend([0x82, 0x80, 0x80, 0x80, 0]);
     body.extend([0x80, 0x80, 0x80, 0x80, 0]);
     body.extend([0x41, 0, 0xfb, 11]);
     let second = body.len() as u8 + 7;
-    body.extend([0x81, 0x80, 0x80, 0x80, 0, 0xd4, 0x14]);
+    body.extend([0x82, 0x80, 0x80, 0x80, 0, 0xfb, 2]);
     let third = body.len() as u8 + 7;
+    body.extend([0x81, 0x80, 0x80, 0x80, 0, 0, 0xd4, 0x14]);
+    let fourth = body.len() as u8 + 7;
     body.extend([0x80, 0x80, 0x80, 0x80, 0, 0x0b]);
     let mut code = vec![2, 4, 0, 0x41, 42, 0x0b];
     blob(&mut code, &body);
@@ -137,7 +139,7 @@ fn element_gc_seed() -> Vec<u8> {
     section(&mut wasm, 0, &linking);
     let mut reloc = Vec::new();
     blob(&mut reloc, b"reloc.CODE");
-    reloc.extend([3, 3, 6, first, 1, 6, second, 1, 6, third, 0]);
+    reloc.extend([3, 4, 6, first, 2, 6, second, 2, 6, third, 1, 6, fourth, 0]);
     section(&mut wasm, 0, &reloc);
     wasm
 }

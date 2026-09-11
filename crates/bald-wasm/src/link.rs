@@ -1051,8 +1051,8 @@ fn link_impl<'a>(
         }
         for (_, element) in o.runtime_elements() {
             for value in &element.values {
-                if let crate::elements::Value::Function(index) = *value {
-                    queue.push((i, index as usize));
+                for &(_, si) in &value.symbols {
+                    queue.push((i, si as usize));
                 }
             }
         }
@@ -2699,7 +2699,7 @@ fn link_impl<'a>(
             element.write(&mut p, &type_maps[oi], |si| {
                 Ok(values
                     .get(&resolve((oi, si as usize)))
-                    .context("passive element references a discarded function")?
+                    .context("passive element references a discarded symbol")?
                     .to_owned()
                     .try_into()?)
             })?;

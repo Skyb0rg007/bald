@@ -427,15 +427,20 @@ segments are rejected. Use `-r`, not `--emit-relocs`, to retain object metadata
 for objects containing GC passive data.
 
 `array.new_elem`, `array.init_elem`, `table.init` and `elem.drop` can reference
-passive element segments with function or typed-null initializers. Segment
+passive element segments with constant-expression initializers. Segment
 indices use the same padded five-byte contract; `table.init` additionally needs
 a padded `R_WASM_TABLE_NUMBER_LEB` relocation. Passive elements and their function
-targets are conservatively retained, with structural type remapping, symbol
+and global targets are conservatively retained, with structural type remapping, symbol
 resolution, wrapping and signature-mismatch handling. Both expression and legacy
 function-index segment forms are supported. Use `-r`, not `--emit-relocs`, to
 retain their object metadata. Active/declarative elements remain LLVM-style
 pointer/declaration metadata and cannot be referenced by runtime segment indices.
-Other element constant expressions remain unsupported.
+Initializers support function/typed-null references, immutable global references,
+struct/array construction, scalar and SIMD constants, extended integer constant
+arithmetic, i31 construction, and extern/any conversions. Their type and symbol
+operands are remapped without requiring relocation records inside expressions;
+invalid indices or non-constant instructions are rejected. Full output validation
+checks expression result types and global mutability before publication.
 
 Shared-everything types, custom descriptors/exact references and continuation
 types are still outside this support.

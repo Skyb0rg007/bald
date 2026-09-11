@@ -377,6 +377,71 @@ class GcTests(unittest.TestCase):
         for out in self.roundtrips([pad, obj]):
             self.execute(out)
 
+    def test_constructed_struct_elements(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)])
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\xfb\x02').index(6, 0).op(b'\x00').end()
+        obj = self.object('struct-elements', [STRUCT, b'\x5e' + ref(0) + b'\x01', func(results=[I32])], [('result', 2, body)], elements=[b'\x05' + ref(0, False) + b'\x01\x41\x2a\xfb\x00\x00\x0b'])
+        for out in self.roundtrips([pad, obj]):
+            self.execute(out)
+
+    def test_nested_array_elements_and_arithmetic(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)])
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\x41\x00\xfb\x0b').index(6, 0).end()
+        expr = b'\x41\x28\x41\x02\x6a\xfb\x08\x00\x01\x0b'
+        obj = self.object('array-elements', [ARRAY, b'\x5e' + ref(0) + b'\x01', func(results=[I32])], [('result', 2, body)], elements=[b'\x05' + ref(0) + b'\x01' + expr])
+        for out in self.roundtrips([pad, obj]):
+            self.execute(out)
+
+    def test_i31_element_constants(self):
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 0).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 0).op(b'\xfb\x1d').end()
+        obj = self.object('i31-elements', [b'\x5e\x6c\x01', func(results=[I32])], [('result', 1, body)], elements=[b'\x05\x6c\x01\x41\x2a\xfb\x1c\x0b'])
+        for out in self.roundtrips([obj]):
+            self.execute(out)
+
+    def test_element_simd_constants(self):
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\xfb\x02').index(6, 0).op(b'\x00\xfd\x1b\x00').end()
+        expr = b'\xfd\x0c' + bytes([42] + [0] * 15) + b'\xfb\x00\x00\x0b'
+        obj = self.object('vector-element', [b'\x5f\x01\x7b\x00', b'\x5e' + ref(0) + b'\x01', func(results=[I32])], [('result', 2, body)], elements=[b'\x05' + ref(0) + b'\x01' + expr])
+        for out in self.roundtrips([obj], '--extra-features=simd128'):
+            self.execute(out)
+
+    def test_element_extern_any_conversions(self):
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 0).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 0).op(b'\xfb\x16\x6c\xfb\x1d').end()
+        expr = b'\x41\x2a\xfb\x1c\xfb\x1b\xfb\x1a\x0b'
+        obj = self.object('extern-element', [b'\x5e\x6e\x01', func(results=[I32])], [('result', 1, body)], elements=[b'\x05\x6e\x01' + expr])
+        for out in self.roundtrips([obj]):
+            self.execute(out)
+
+    def test_element_global_references(self):
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\xfb\x02').index(6, 0).op(b'\x00').end()
+        obj = self.object('global-element', [STRUCT, b'\x5e' + ref(0) + b'\x01', func(results=[I32])], [('result', 2, body)], global_imports=[('seed', I32 + b'\x00')], elements=[b'\x05' + ref(0) + b'\x01\x23\x00\xfb\x00\x00\x0b'])
+        for out in self.roundtrips([obj], '--allow-undefined'):
+            self.execute(out, imports='{env:{seed:42}}')
+        provider = self.object('global-provider', [], globals=[('seed', I32 + b'\x00', b'\x41\x2a\x0b')])
+        for out in self.roundtrips([obj, provider]):
+            self.execute(out)
+
+    def test_nested_element_function_references(self):
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 2).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 2).op(b'\xfb\x02').index(6, 1).op(b'\x00\xd4\x14').index(6, 0).end()
+        obj = self.object('nested-function', [func(results=[I32]), b'\x5f\x01' + ref(0) + b'\x00', b'\x5e' + ref(1) + b'\x01'], [('hidden', 0, Body().op(b'\x41\x2a').end()), ('result', 0, body)], elements=[b'\x05' + ref(1) + b'\x01\xd2\x00\xfb\x00\x01\x0b'])
+        for out in self.roundtrips([obj]):
+            self.execute(out)
+
+    def test_element_expression_errors_are_rejected(self):
+        for expr, message in ((b'\x41\x01\xfb\x00\x09\x0b', 'invalid element type index'),
+                              (b'\x23\x00\x0b', 'invalid element global index'),
+                              (b'\x10\x00\x0b', 'unsupported element constant instruction')):
+            obj = self.object('bad-expression', [STRUCT, func(results=[I32])], [('result', 1, Body().op(b'\x41\x2a').end())], elements=[b'\x05' + ref(0) + b'\x01' + expr])
+            self.assertIn(message, self.link([obj], '--export=result', ok=False))
+        output = self.dir / 'out.wasm'
+        output.write_bytes(b'keep existing output')
+        obj = self.object('wrong-expression-type', [STRUCT, func(results=[I32])], [('result', 1, Body().op(b'\x41\x2a').end())], elements=[b'\x05' + ref(0) + b'\x01\x41\x2a\x0b'])
+        self.link([obj], '--export=result', ok=False)
+        self.assertEqual(output.read_bytes(), b'keep existing output')
+        obj = self.object('mutable-expression', [STRUCT, func(results=[I32])], [('result', 1, Body().op(b'\x41\x2a').end())], global_imports=[('seed', I32 + b'\x01')], elements=[b'\x05' + ref(0) + b'\x01\x23\x00\xfb\x00\x00\x0b'])
+        self.link([obj], '--export=result', '--allow-undefined', ok=False)
+        self.assertEqual(output.read_bytes(), b'keep existing output')
+
     def test_passive_elements_imports_wrapping_and_mismatch(self):
         body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\xd4\x14').index(6, 0).end()
         obj = self.object('element-import', [func(results=[I32]), b'\x5e' + ref(0) + b'\x01'], [('result', 0, body)], imports=[('hidden', 0)], elements=[b'\x05' + ref(0) + b'\x01\xd2\x00\x0b'])
