@@ -24,10 +24,8 @@ impl LiveSections {
 
     #[inline]
     fn mark(&mut self, atom: AtomId) -> bool {
-        let live = &mut self.sections[atom.object().index()][atom.section().index()];
-        let newly_live = !*live;
-        *live = true;
-        newly_live
+        self.sections
+            .mark(atom.object().index(), atom.section().index())
     }
 }
 

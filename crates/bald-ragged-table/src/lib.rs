@@ -77,6 +77,59 @@ impl<T> RaggedTable<T> {
     }
 }
 
+impl RaggedTable<bool> {
+    /// Mark a valid position, returning true only on its first visit.
+    #[inline]
+    pub fn mark(&mut self, row: usize, column: usize) -> bool {
+        !std::mem::replace(&mut self[row][column], true)
+    }
+}
+
+/// A set of valid table positions, with dense membership and insertion-order
+/// iteration. The row lengths must remain fixed while the set is in use.
+///
+/// Use `RaggedTable<bool>` directly when recording marked positions is unneeded.
+pub struct RaggedSet {
+    marks: RaggedTable<bool>,
+    positions: Vec<(usize, usize)>,
+}
+
+impl RaggedSet {
+    pub fn new(lengths: impl IntoIterator<Item = usize>) -> Self {
+        Self {
+            marks: RaggedTable::filled(lengths, false),
+            positions: Vec::new(),
+        }
+    }
+
+    /// Insert a valid position, returning true only on its first visit.
+    #[inline]
+    pub fn insert(&mut self, position: (usize, usize)) -> bool {
+        if !self.marks.mark(position.0, position.1) {
+            return false;
+        }
+        self.positions.push(position);
+        true
+    }
+
+    #[inline]
+    pub fn contains(&self, &(row, column): &(usize, usize)) -> bool {
+        self.marks
+            .get(row)
+            .and_then(|row| row.get(column))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, (usize, usize)> {
+        self.positions.iter()
+    }
+
+    pub fn into_positions(self) -> Vec<(usize, usize)> {
+        self.positions
+    }
+}
+
 impl<T: Clone> RaggedTable<T> {
     pub fn filled(lengths: impl IntoIterator<Item = usize>, value: T) -> Self {
         Self::from_fn(lengths, |_, _| value.clone())
@@ -102,6 +155,50 @@ impl<T> IndexMut<usize> for RaggedTable<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dense_reachability_matches_hash_set() {
+        use std::collections::HashSet;
+
+        // Empty rows, cycles, repeated roots, converging edges, and unreachable
+        // nodes exercise the mark-once contract used by linker GC worklists.
+        let edges = RaggedTable::from_fn([3, 0, 4, 2], |row, column| match (row, column) {
+            (0, 0) => vec![(2, 0), (2, 1), (2, 0)],
+            (2, 0) => vec![(0, 0), (2, 2)],
+            (2, 1) => vec![(2, 2)],
+            (3, 1) => vec![(3, 1)],
+            _ => vec![],
+        });
+        let mut dense = RaggedSet::new(edges.iter().map(|row| row.len()));
+        let mut reference = HashSet::new();
+        let roots = vec![(0, 0), (3, 1), (0, 0)];
+        let mut work = roots.clone();
+        let mut order = Vec::new();
+        while let Some(position) = work.pop() {
+            if reference.insert(position) {
+                order.push(position);
+                work.extend(&edges[position.0][position.1]);
+            }
+        }
+        let mut work = roots;
+        while let Some(position) = work.pop() {
+            if dense.insert(position) {
+                work.extend(&edges[position.0][position.1]);
+            }
+        }
+        for (row, entries) in edges.iter().enumerate() {
+            for column in 0..entries.len() {
+                assert_eq!(
+                    dense.contains(&(row, column)),
+                    reference.contains(&(row, column))
+                );
+            }
+        }
+        assert!(!dense.contains(&(1, 0)));
+        assert!(!dense.contains(&(4, 0)));
+        assert_eq!(dense.iter().copied().collect::<Vec<_>>(), order);
+        assert_eq!(dense.into_positions(), order);
+    }
 
     #[test]
     fn preserves_ragged_shape_in_one_allocation() {

@@ -28,3 +28,4 @@ bald-reproduce = { path = "../bald-reproduce" }
 bald-output-io = { path = "../bald-output-io" }
 tempfile.workspace = true
 wasmparser = { version = "0.258.0", default-features = false, features = ["std", "validate", "features", "simd", "hash-collections"] }
+bald-ragged-table = { path = "../bald-ragged-table" }

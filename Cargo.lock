@@ -3205,6 +3205,7 @@ dependencies = [
  "bald-name-table",
  "bald-output-io",
  "bald-pool",
+ "bald-ragged-table",
  "bald-reproduce",
  "bald-response",
  "cpp_demangle",

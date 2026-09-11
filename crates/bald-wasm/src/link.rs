@@ -1,5 +1,6 @@
 use crate::{Options, binary::*, object::*};
 use anyhow::{Context, Result, bail, ensure};
+use bald_ragged_table::RaggedSet;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(crate) type Ref = (usize, usize);
@@ -891,8 +892,10 @@ fn link_impl<'a>(
         );
         queue.push(r);
     }
-    let mut live_code = HashSet::new();
-    let mut live_data = HashSet::new();
+    // Archive extraction, LTO, and synthetic object creation are complete: the
+    // object/item indices remain stable throughout reachability.
+    let mut live_code = RaggedSet::new(objects.iter().map(|object| object.code.len()));
+    let mut live_data = RaggedSet::new(objects.iter().map(|object| object.data.len()));
     let mut live_globals = BTreeSet::new();
     let mut live_tags = BTreeSet::new();
     let mut constructors = Vec::new();
@@ -988,7 +991,7 @@ fn link_impl<'a>(
             }
         }
     }
-    let mut live_symbols = HashSet::new();
+    let mut live_symbols = RaggedSet::new(objects.iter().map(|object| object.symbols.len()));
     while let Some(r) = queue.pop() {
         let r = resolve(&objects, &defs, r);
         if !live_symbols.insert(r) {
@@ -1408,7 +1411,7 @@ fn link_impl<'a>(
             .join("\n")
     );
     if opts.pic() {
-        for &(oi, ci) in &live_code {
+        for &(oi, ci) in live_code.iter() {
             ensure!(
                 !objects[oi].code[ci]
                     .relocs
@@ -1489,14 +1492,14 @@ fn link_impl<'a>(
     for (r, index) in synthetic_refs {
         values.insert(r, u64::from(global_imports.len() as u32 + index));
     }
-    let mut functions: Vec<_> = live_code.into_iter().collect();
+    let mut functions: Vec<_> = live_code.into_positions();
     functions.sort_unstable();
     let function_ids: HashMap<_, _> = functions
         .iter()
         .enumerate()
         .map(|(i, r)| (*r, imports.len() as u32 + i as u32))
         .collect();
-    let mut data: Vec<_> = live_data.into_iter().collect();
+    let mut data: Vec<_> = live_data.into_positions();
     data.sort_unstable_by_key(|&(oi, di)| {
         (
             !objects[oi].data[di].tls,
