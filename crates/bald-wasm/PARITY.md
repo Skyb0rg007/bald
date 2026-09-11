@@ -162,5 +162,9 @@ direct/partial links, wasm32/memory64, optimized and unoptimized debug builds,
 and full/ThinLTO. Zlib also runs with Clang/LLD/libLTO 18 and WASI under both
 Node and Wasmtime. Lua with the installed 2023 WASI libc is unsupported at
 compilation because `setjmp.h` is absent; it is not counted as passing.
+The newer WASI SDK 33 resolves that boundary with compiler SJLJ support and a
+small Lua portability configuration. Optimized/unoptimized direct and partial
+links now pass both entry points under Node and Wasmtime; see
+[the follow-up](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33.md).
 See [the application report](../../scripts/results/wasm-2026-09-11/application-compatibility.md)
 for reproducible inputs, the complete matrix and validation bounds.

@@ -571,9 +571,31 @@ On this Linux host, additionally pass `--wasi-sysroot /path/to/sysroot/usr`,
 exercise zlib with `/usr/bin/clang-18`, LLD/libLTO 18 and WASI libc.
 These wasm32 outputs execute under both Node and Wasmtime, including filesystem
 preopens for gzip I/O. The installed 2023 WASI libc cannot build Lua because it
-lacks `setjmp.h`; Lua is tested under Emscripten. The JSON C++ workload uses
+lacks `setjmp.h`. Lua now also passes WASI SDK 33 with the configuration below.
+The JSON C++ workload uses
 Emscripten's libc++ and native Wasm exceptions. These are targeted application workloads, not the complete
 upstream test suites or an assertion of arbitrary SDK compatibility.
+
+With WASI SDK 33, Lua's `setjmp`/`longjmp` calls can use the compiler's Wasm
+exception transformation and `libsetjmp`. The harness additionally supplies
+`lua-wasi-config.h`: temporary files use a preopened working directory, shell
+execution reports unsupported, and the SDK's signal/clock emulation is enabled.
+The clock emulation uses wall time rather than process CPU time.
+
+```sh
+python3 scripts/test-wasm-applications.py --sdk /path/to/emsdk \
+  --wasi-sdk /path/to/wasi-sdk-33 --wasi-only --case lua \
+  --mode native --mode unoptimized \
+  --linker /path/to/bald-wasm --linker /path/to/bald \
+  --wasmtime /path/to/wasmtime --directory /tmp/lua-wasi
+```
+
+Here `--sdk` supplies Node; compilation and the reference linker come from
+`--wasi-sdk`. Tests cover both entry points and partial links under Node and
+Wasmtime, including actual temporary-file I/O and the unavailable-shell result.
+Wasmtime exception support is enabled explicitly. LTO with the newer WASI SDK
+is not included yet; the harness rejects those modes until its matching LTO
+backend is configured. See [the Lua/WASI follow-up](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33.md).
 
 ### Additional host and runtime acceptance
 

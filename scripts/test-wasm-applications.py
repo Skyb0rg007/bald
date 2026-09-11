@@ -45,8 +45,15 @@ def main():
     p.add_argument('--width', action='append', type=int, choices=[32, 64])
     p.add_argument('--wasi-sysroot', type=Path, help='also test zlib with system LLVM 18 and WASI (this libc cannot build Lua)')
     p.add_argument('--wasi-resource-dir', type=Path)
+    p.add_argument('--wasi-sdk', type=Path, help='use a newer WASI SDK, including the Lua port configuration')
+    p.add_argument('--wasi-only', action='store_true', help='run only the WASI application configurations')
     p.add_argument('--wasmtime', type=Path)
     a = p.parse_args()
+    if a.wasi_sdk:
+        a.wasi_sdk = a.wasi_sdk.resolve()
+        a.wasi_sysroot = a.wasi_sdk/'share/wasi-sysroot'
+    if a.wasi_only and not a.wasi_sysroot:
+        p.error('--wasi-only requires --wasi-sdk or --wasi-sysroot')
     sdk, d = a.sdk.resolve(), a.directory.resolve()
     d.mkdir(parents=True, exist_ok=True)
     source_dir = d/'sources'; source_dir.mkdir(exist_ok=True)
@@ -63,17 +70,23 @@ def main():
     apps = a.case or list(SOURCES)
     modes = a.mode or MODES
     widths = a.width or [32, 64]
-    cells = len(apps)*len(widths) + (sum(app == 'zlib' for app in apps) if a.wasi_sysroot else 0)
+    wasi_apps = {'zlib', 'lua'} if a.wasi_sdk else {'zlib'}
+    if a.wasi_only and any(app not in wasi_apps for app in apps):
+        p.error('--wasi-only requires --case zlib and/or --case lua (Lua requires --wasi-sdk)')
+    if a.wasi_sdk and any(mode in ('full', 'thin') for mode in modes):
+        p.error('new WASI SDK acceptance currently requires explicit native/debug/unoptimized modes; its LTO backend is not configured')
+    cells = (0 if a.wasi_only else len(apps)*len(widths)) + (sum(app in wasi_apps for app in apps) if a.wasi_sysroot else 0)
     report['expected_runs'] = cells*len(modes)*(1+2*len(linkers))
     report['node'] = run([node, '--version'], env, d/'node-version.log')
     (d/'acceptance.json').write_text(json.dumps(report, indent=2)+'\n')
     wasi_js = d/'wasi.js'
     wasi_js.write_text("const fs=require('fs');const {WASI}=require('wasi');const w=new WASI({version:'preview1',args:[],env:{},preopens:{'.':process.cwd()},returnOnExit:true});const m=new WebAssembly.Module(fs.readFileSync(process.argv[2]));process.exitCode=w.start(new WebAssembly.Instance(m,{wasi_snapshot_preview1:w.wasiImport}));\n")
     if a.wasi_sysroot:
-        if not a.wasi_resource_dir or not a.wasmtime:
+        if (not a.wasi_resource_dir and not a.wasi_sdk) or not a.wasmtime:
             p.error('WASI checks require --wasi-resource-dir and --wasmtime')
         report['wasmtime'] = run([a.wasmtime.resolve(), '--version'], env, d/'wasmtime-version.log')
-        report['wasi_compiler'] = run(['/usr/bin/clang-18', '--version'], env, d/'wasi-version.log')
+        wasi_compiler = a.wasi_sdk/'bin/clang' if a.wasi_sdk else Path('/usr/bin/clang-18')
+        report['wasi_compiler'] = run([wasi_compiler, '--version'], env, d/'wasi-version.log')
     for app in apps:
         version, url, sha = SOURCES[app]
         download = source_dir/(app+('.hpp' if app == 'json' else '.tar.gz'))
@@ -89,7 +102,7 @@ def main():
             sources = sorted(x for x in root.glob('*.c') if x.name not in ('lua.c', 'luac.c', 'example.c', 'minigzip.c'))
         fixture = fixtures/(app+('.cpp' if app == 'json' else '.c'))
         report['sources'][app] = {'version': version, 'url': url, 'sha256': sha, 'fixture_sha256': digest(fixture)}
-        environments = ['emscripten'] + (['wasi'] if a.wasi_sysroot and app == 'zlib' else [])
+        environments = ([] if a.wasi_only else ['emscripten']) + (['wasi'] if a.wasi_sysroot and app in wasi_apps else [])
         for environment in environments:
             for width in ([32] if environment == 'wasi' else widths):
                 for mode in modes:
@@ -105,10 +118,18 @@ def main():
                         if width == 64: flags += ['-sMEMORY64=1']
                         if app == 'json': flags += ['-std=c++17', '-fwasm-exceptions']
                     else:
-                        compiler, ar = Path('/usr/bin/clang-18'), Path('/usr/bin/llvm-ar-18')
-                        flags += ['--target=wasm32-wasi', '--sysroot='+str(a.wasi_sysroot.resolve()), '-resource-dir='+str(a.wasi_resource_dir.resolve()), '-isystem', '/usr/lib/llvm-18/lib/clang/18/include']
-                    inputs = [*sources, fixture]
-                    identity = {'flags': flags, 'compiler': str(compiler), 'version': sdk_version if environment == 'emscripten' else report['wasi_compiler'], 'source': sha, 'fixture': digest(fixture)}
+                        compiler = wasi_compiler
+                        ar = a.wasi_sdk/'bin/llvm-ar' if a.wasi_sdk else Path('/usr/bin/llvm-ar-18')
+                        flags += ['--target=wasm32-wasip1' if a.wasi_sdk else '--target=wasm32-wasi', '--sysroot='+str(a.wasi_sysroot.resolve())]
+                        if not a.wasi_sdk:
+                            flags += ['-resource-dir='+str(a.wasi_resource_dir.resolve()), '-isystem', '/usr/lib/llvm-18/lib/clang/18/include']
+                        if app == 'lua':
+                            flags += ['-D_POSIX_C_SOURCE=200809L', '-D_WASI_EMULATED_SIGNAL', '-D_WASI_EMULATED_PROCESS_CLOCKS', '-include', str(fixtures/'lua-wasi-config.h'), '-mllvm', '-wasm-enable-sjlj', '-mllvm', '-wasm-use-legacy-eh=false']
+                    selected_fixture = fixtures/'lua-wasi.c' if environment == 'wasi' and app == 'lua' else fixture
+                    fixture_files = [fixture, selected_fixture, fixtures/'lua-wasi-config.h'] if selected_fixture != fixture else [fixture]
+                    fixture_hashes = {x.name: digest(x) for x in fixture_files}
+                    inputs = [*sources, selected_fixture]
+                    identity = {'flags': flags, 'compiler': str(compiler), 'version': sdk_version if environment == 'emscripten' else report['wasi_compiler'], 'source': sha, 'fixtures': fixture_hashes}
                     stamp = work/'build.json'
                     objects = [work/(str(i)+'.o') for i in range(len(inputs))]
                     if not stamp.exists() or json.loads(stamp.read_text()) != identity or not all(x.exists() for x in objects):
@@ -140,8 +161,10 @@ def main():
                                 link_env['EM_LLVM_ROOT'] = str(tools)
                         else:
                             selected = partial_driver if partial else linker
-                            link_flags += ['-fuse-ld='+str(selected or '/usr/bin/wasm-ld-18'), '-Wl,-z,stack-size=1048576']
-                            if linker: link_flags += ['-Wl,--lto-library=/usr/lib/llvm-18/lib/libLTO.so']
+                            reference = a.wasi_sdk/'bin/wasm-ld' if a.wasi_sdk else '/usr/bin/wasm-ld-18'
+                            link_flags += ['-fuse-ld='+str(selected or reference), '-Wl,-z,stack-size=1048576']
+                            if linker and not a.wasi_sdk: link_flags += ['-Wl,--lto-library=/usr/lib/llvm-18/lib/libLTO.so']
+                            if app == 'lua': link_flags += ['-lsetjmp', '-lwasi-emulated-signal', '-lwasi-emulated-process-clocks']
                         if partial: link_env['BALD_REAL_LINKER'] = str(linker)
                         command = [compiler, *flags, *link_inputs, *link_flags, '-o', output]
                         run(command, link_env, work/(label+'-link.log'))
@@ -150,11 +173,11 @@ def main():
                         if result != app+'=ok': raise RuntimeError((case, label, result))
                         engines = ['Node']
                         if environment == 'wasi':
-                            result = run([a.wasmtime.resolve(), 'run', '--dir=.', output], env, work/(label+'-wasmtime.log'), cwd=work)
+                            result = run([a.wasmtime.resolve(), 'run', '-W', 'exceptions=y', '--dir=.', output], env, work/(label+'-wasmtime.log'), cwd=work)
                             if result != app+'=ok': raise RuntimeError((case, label, result))
                             engines.append('Wasmtime')
                         wasm = output.with_suffix('.wasm')
-                        report['runs'].append({'case': case, 'linker': name, 'partial': partial, 'result': result, 'engines': engines, 'compile_flags': flags, 'wasm_sha256': digest(wasm), 'wasm_bytes': wasm.stat().st_size})
+                        report['runs'].append({'case': case, 'linker': name, 'partial': partial, 'result': result, 'engines': engines, 'compile_flags': flags, 'fixture_sha256': fixture_hashes, 'wasm_sha256': digest(wasm), 'wasm_bytes': wasm.stat().st_size})
                         (d/'acceptance.json').write_text(json.dumps(report, indent=2)+'\n')
                         print('PASS:', case, label, ','.join(engines), flush=True)
     assert len(report['runs']) == report['expected_runs'], 'incomplete application matrix'
