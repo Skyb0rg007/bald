@@ -113,6 +113,11 @@ fn link_output<'a>(
             timer.phase(name);
         }
     };
+    anyhow::ensure!(
+        !(opts.machine == bald_coff::IMAGE_FILE_MACHINE_ARM64
+            && (opts.fixed || !opts.dynamic_base)),
+        "/FIXED and /DYNAMICBASE:NO are not compatible with ARM64"
+    );
     let prepare_options = PrepareOptions {
         incremental: opts.incremental,
         gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
@@ -214,7 +219,7 @@ fn link_output<'a>(
         &mut prepared,
         &image_layout,
         &mut section_numbers,
-        &base_relocations,
+        if opts.fixed { &[] } else { &base_relocations },
     )?;
     let exception_directory = metadata::exception_directory(&mut file, &prepared)?;
     section_attributes::apply(objects, &mut prepared.outsecs)?;
@@ -238,11 +243,14 @@ fn link_output<'a>(
                     machine: opts.machine,
                     large_address_aware: opts.large_address_aware,
                     dll: opts.dll,
+                    fixed: opts.fixed,
                 },
                 optional: OptionalHeaderOptions {
                     image_base: opts.image_base,
                     subsystem: opts.subsystem,
                     guard_cf: opts.guard_cf,
+                    dynamic_base: opts.dynamic_base,
+                    nx_compat: opts.nx_compat,
                     file_alignment: opts.file_alignment,
                     section_alignment: opts.section_alignment,
                     stack_reserve: opts.stack_reserve,
@@ -327,6 +335,7 @@ fn link_output<'a>(
     let incremental = (opts.incremental
         && opts.incremental_record
         && !opts.icf.enabled()
+        && !opts.fixed
         && !(opts.call_graph_profile_sort
             && (!opts.call_graph_order.is_empty()
                 || objects.iter().any(|o| {

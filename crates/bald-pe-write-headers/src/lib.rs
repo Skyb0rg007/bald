@@ -52,11 +52,14 @@ pub struct CoffOptions {
     pub machine: u16,
     pub large_address_aware: bool,
     pub dll: bool,
+    pub fixed: bool,
 }
 
 #[derive(Clone, Copy)]
 pub struct OptionalHeaderOptions {
     pub guard_cf: bool,
+    pub dynamic_base: bool,
+    pub nx_compat: bool,
     pub image_base: u64,
     pub subsystem: u16,
     pub file_alignment: u32,
@@ -79,9 +82,12 @@ impl Default for HeaderOptions {
                 machine: bald_coff::IMAGE_FILE_MACHINE_AMD64,
                 large_address_aware: true,
                 dll: false,
+                fixed: false,
             },
             optional: OptionalHeaderOptions {
                 guard_cf: false,
+                dynamic_base: true,
+                nx_compat: true,
                 image_base: 0x1_4000_0000,
                 subsystem: 3,
                 file_alignment: 0x200,
@@ -284,7 +290,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     put32(file, coff + 12, 0); // NumberOfSymbols
     put16(file, coff + 16, 240); // SizeOfOptionalHeader
     // Characteristics: EXECUTABLE_IMAGE, optional LARGE_ADDRESS_AWARE, plus DLL.
-    let mut characteristics = 0x0002;
+    let mut characteristics = 0x0002 | u16::from(opts.coff.fixed);
     if opts.coff.large_address_aware {
         characteristics |= 0x0020;
     }
@@ -320,7 +326,14 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     put16(
         file,
         opt + 70,
-        0x0020 | 0x0040 | 0x0100 | if opts.optional.guard_cf { 0x4000 } else { 0 },
+        0x0020
+            | if opts.optional.dynamic_base {
+                0x0040
+            } else {
+                0
+            }
+            | if opts.optional.nx_compat { 0x0100 } else { 0 }
+            | if opts.optional.guard_cf { 0x4000 } else { 0 },
     );
     put64(file, opt + 72, opts.optional.stack_reserve);
     put64(file, opt + 80, opts.optional.stack_commit);

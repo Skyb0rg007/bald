@@ -238,6 +238,10 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     if native_subsystem && !explicit_os_version {
         state.pe.os_version = state.pe.subsystem_version;
     }
+    anyhow::ensure!(
+        !(state.pe.fixed && state.pe.dynamic_base == Some(true)),
+        "/FIXED must not be specified with /DYNAMICBASE"
+    );
     if state.pe.profile {
         if !explicit_ref {
             state.elf_layout.gc_sections = true;

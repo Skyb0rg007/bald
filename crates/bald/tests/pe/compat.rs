@@ -1044,3 +1044,91 @@ addresses:
         );
     }
 }
+
+#[test]
+fn fixed_images_and_optional_security_flags_match_lld() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        let object = t.cc_flags(
+            target,
+            "fixed.c",
+            "int value=42; int *volatile pointer=&value; int entry(void){return *pointer;}",
+            &[],
+        );
+        for (flags, fixed, dynamic, nx) in [
+            (vec![], false, true, true),
+            (vec!["/FIXED"], true, false, true),
+            (vec!["/FIXED", "/FIXED:NO"], false, true, true),
+            (vec!["/DYNAMICBASE:NO"], false, false, true),
+            (vec!["/FIXED", "/NXCOMPAT:NO"], true, false, false),
+            (vec!["/NXCOMPAT:NO"], false, true, false),
+        ] {
+            for linker in [bald_executable(), std::path::PathBuf::from("lld-link")] {
+                let image = t.path("fixed.exe");
+                if target.starts_with("aarch64") && !dynamic {
+                    let result = Command::new(&linker)
+                        .args(["/ENTRY:entry", "/NODEFAULTLIB", "/SUBSYSTEM:CONSOLE"])
+                        .args(&flags)
+                        .arg(format!("/OUT:{}", image.display()))
+                        .arg(&object)
+                        .output()
+                        .unwrap();
+                    assert!(!result.status.success(), "{linker:?}: {flags:?}");
+                    assert!(
+                        String::from_utf8_lossy(&result.stderr)
+                            .to_ascii_lowercase()
+                            .contains("not compatible with arm64"),
+                        "{result:?}"
+                    );
+                    continue;
+                }
+                run(Command::new(linker)
+                    .args([
+                        "/ENTRY:entry",
+                        "/NODEFAULTLIB",
+                        "/SUBSYSTEM:CONSOLE",
+                        "/ALIGN:16384",
+                        "/FILEALIGN:1024",
+                    ])
+                    .args(&flags)
+                    .arg(format!("/OUT:{}", image.display()))
+                    .arg(&object));
+                let bytes = std::fs::read(&image).unwrap();
+                let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+                let u32_at = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+                let pe = u32_at(0x3c) as usize;
+                let opt = pe + 24;
+                assert_eq!(u16_at(pe + 22) & 1 != 0, fixed);
+                assert_eq!(u16_at(opt + 70) & 0x40 != 0, dynamic);
+                assert_eq!(u16_at(opt + 70) & 0x100 != 0, nx);
+                assert_eq!(pe_data_directory(&image, 5) == (0, 0), fixed);
+                assert_eq!(u32_at(opt + 32), 16384);
+                assert_eq!(u32_at(opt + 36), 1024);
+                if target.starts_with("aarch64") {
+                    if let Some(code) = run_arm64_pe_payload_on_macos(&t, &image) {
+                        assert_eq!(code, 42);
+                    }
+                } else if cfg!(all(windows, target_arch = "x86_64")) {
+                    assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
+                }
+            }
+        }
+        for flags in [["/FIXED", "/DYNAMICBASE"], ["/DYNAMICBASE", "/FIXED"]] {
+            let result = Command::new(bald_executable())
+                .args(["--no-fork", "/ENTRY:entry"])
+                .args(flags)
+                .arg(format!("/OUT:{}", t.path("bad-fixed.exe").display()))
+                .arg(&object)
+                .output()
+                .unwrap();
+            assert!(!result.status.success());
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains("/FIXED must not"),
+                "{result:?}"
+            );
+        }
+    }
+}

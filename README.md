@@ -120,7 +120,10 @@ data directory is wired to
 `_tls_used` when present (for `__declspec(thread)` data), and
 Native MSVC/LLD spellings support Windows response-file quoting and UTF-16
 response files, explicit `/MACHINE`, SDK `/LIBPATH` lookup, `/DEFAULTLIB`,
-`/INCLUDE` and `/ALTERNATENAME`. Thin COFF archives load referenced members
+`/INCLUDE` and `/ALTERNATENAME`. `/FIXED` omits base relocations on x64;
+`/DYNAMICBASE:NO` retains them but disables ASLR. ARM64 requires ASLR.
+`/NXCOMPAT:NO`, `/ALIGN` and `/FILEALIGN` control the corresponding PE header fields.
+Thin COFF archives load referenced members
 lazily. On x64 and ARM64, `/DELAYLOAD` builds delayed import descriptors, lazy thunks,
 and unwind records using `__delayLoadHelper2`. `/GUARD:CF` emits live function,
 IAT and longjmp target tables and the load-configuration directory;
