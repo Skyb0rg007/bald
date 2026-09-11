@@ -2194,6 +2194,30 @@ counter:
                 self.node_flags=MEMORY64_NODE_FLAGS if flags==['--target=wasm64-unknown-unknown'] else []
                 self.assertEqual(self.execute(out,'(()=>{try{e.call();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})()'),True)
 
+    def test_local_relative_data_relocations_use_containing_chunk(self):
+        source = self.dir/'local_relative.s'
+        source.write_text(""".section .data.z_target,"",@
+.globl target
+target:
+.int32 42
+.size target, 4
+.section .data.a_delta,"",@
+.globl delta
+delta:
+.int32 target - .
+.int32 target - .
+.size delta, 8
+""")
+        obj = source.with_suffix('.o')
+        run(CLANG, '--target=wasm32', '-c', source, '-o', obj)
+        entry = self.obj('read_relative', 'extern int delta[2]; int result(void) {'
+                         'return *(int*)((char*)&delta[0]+delta[0])+'
+                         '*(int*)((char*)&delta[1]+delta[1]);}')
+        # The containing chunk is second in the object but sorts before target.
+        # Its two relocations also have different offsets within that chunk.
+        for flags in [[], ['--emit-relocs']]:
+            self.compare([entry, obj], ['--export=result', *flags], 'e.result()', 84)
+
     def test_compressed_relocations(self):
         a = self.obj('calls', 'extern int helper(int); int result(int n) {'+'n=helper(n);'*25+'return n;}', '-g')
         b = self.obj('helper', 'int helper(int n) { return n+1; }', '-g')

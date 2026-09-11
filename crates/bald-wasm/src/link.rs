@@ -1970,6 +1970,7 @@ fn link_impl<'a>(
     }
     let patch = |oi: usize,
                  c: &Chunk,
+                 data_index: Option<usize>,
                  debug: bool,
                  code_offsets: &RaggedTable<Option<crate::compress::Location>>|
      -> Result<Vec<u8>> {
@@ -1977,7 +1978,7 @@ fn link_impl<'a>(
         for r in &c.relocs {
             if opts.pic() && !debug && matches!(r.kind, 2 | 5 | 16 | 19) {
                 ensure!(
-                    objects[oi].data.iter().any(|d| std::ptr::eq(d, c)),
+                    data_index.is_some(),
                     "absolute dynamic relocation outside data; compile with -fPIC"
                 );
                 bytes[r.offset..r.offset + r.width()].fill(0);
@@ -2077,11 +2078,7 @@ fn link_impl<'a>(
                 value = value.wrapping_sub(tls_base);
             }
             if r.kind == 23 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
-                let di = objects[oi]
-                    .data
-                    .iter()
-                    .position(|chunk| std::ptr::eq(chunk, c))
-                    .context("local-relative memory relocation outside data")?;
+                let di = data_index.context("local-relative memory relocation outside data")?;
                 value = value.wrapping_sub(
                     data_addrs[oi][di].expect("missing data address") + r.offset as u64,
                 );
@@ -2106,7 +2103,7 @@ fn link_impl<'a>(
                 !chunk.relocs.iter().any(|r| matches!(r.kind, 8 | 22)),
                 "function-offset relocation in compressed code is unsupported"
             );
-            let patched = patch(oi, chunk, false, &code_offsets)?;
+            let patched = patch(oi, chunk, None, false, &code_offsets)?;
             let (bytes, mut location) = crate::compress::body(&patched, &chunk.relocs)?;
             offset.clear();
             uint(&mut offset, bytes.len().try_into()?);
@@ -2375,7 +2372,7 @@ fn link_impl<'a>(
     }
     for &(oi, gi) in &live_globals {
         let chunk = &objects[oi].defined_globals[gi];
-        let patched = patch(oi, chunk, false, &code_offsets)?;
+        let patched = patch(oi, chunk, None, false, &code_offsets)?;
         let mut init = Vec::new();
         let mut last = 0;
         for reference in &objects[oi].global_refs[gi] {
@@ -2553,7 +2550,7 @@ fn link_impl<'a>(
         pending_segments.push((
             name.to_owned(),
             data_addrs[oi][di].expect("missing data address"),
-            patch(oi, d, false, &code_offsets)?,
+            patch(oi, d, Some(di), false, &code_offsets)?,
             d.tls,
             (name.starts_with(".bss") || d.tls)
                 && !opts.emit_relocs
@@ -2640,7 +2637,7 @@ fn link_impl<'a>(
         } else {
             blob(
                 &mut p,
-                &patch(i, &objects[i].code[ci], false, &code_offsets)?,
+                &patch(i, &objects[i].code[ci], None, false, &code_offsets)?,
             );
         }
     }
@@ -2758,7 +2755,7 @@ fn link_impl<'a>(
                 custom_output
                     .entry(custom.name.clone())
                     .or_default()
-                    .extend(patch(oi, &custom.chunk, true, &code_offsets)?);
+                    .extend(patch(oi, &custom.chunk, None, true, &code_offsets)?);
             }
         }
     }
