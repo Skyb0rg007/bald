@@ -79,7 +79,8 @@ pseudo-relocations, including pointer addends and x86-64 relative references.
 Programs with live fixups must link and call the MinGW CRT's
 `_pei386_runtime_relocator`; `--disable-runtime-pseudo-reloc` rejects references
 that need it. ARM64 pointer fields are supported; split instruction relocations
-are diagnosed. Auto-import links reuse unchanged outputs but rebuild after input
+cannot be represented by the MinGW runtime protocol and are diagnosed; use
+`__declspec(dllimport)` or compiler-generated `.refptr` pointers instead. Auto-import links reuse unchanged outputs but rebuild after input
 changes. Multi-object links
 resolve across objects, **COMDAT** sections honor `ANY`, `NODUPLICATES`,
 `SAME_SIZE`, `EXACT_MATCH`, and `LARGEST` selection (inline functions /
@@ -120,7 +121,7 @@ data directory is wired to
 Native MSVC/LLD spellings support Windows response-file quoting and UTF-16
 response files, explicit `/MACHINE`, SDK `/LIBPATH` lookup, `/DEFAULTLIB`,
 `/INCLUDE` and `/ALTERNATENAME`. Thin COFF archives load referenced members
-lazily. On x64, `/DELAYLOAD` builds delayed import descriptors, lazy thunks,
+lazily. On x64 and ARM64, `/DELAYLOAD` builds delayed import descriptors, lazy thunks,
 and unwind records using `__delayLoadHelper2`. `/GUARD:CF` emits live function,
 IAT and longjmp target tables and the load-configuration directory;
 `/GUARD:EHCONT` adds live exception-continuation targets on x64 and ARM64.

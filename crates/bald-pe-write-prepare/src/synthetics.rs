@@ -62,10 +62,6 @@ pub(super) fn plan<'a>(
     let delay_layout = if imports.delay.size == 0 {
         None
     } else {
-        anyhow::ensure!(
-            opts.machine == bald_coff::IMAGE_FILE_MACHINE_AMD64,
-            "delayed imports currently require x64"
-        );
         let data = add_output_section(
             sections,
             b".didat",
@@ -87,7 +83,7 @@ pub(super) fn plan<'a>(
             b".pdata",
             IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
             4,
-            imports.delay.dlls.len() as u64 * 12,
+            imports.delay.dlls.len() as u64 * if imports.delay.arm64 { 8 } else { 12 },
         );
         let (xdata, xdata_off) = reserve(
             sections,

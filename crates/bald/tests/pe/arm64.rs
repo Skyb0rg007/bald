@@ -720,3 +720,101 @@ fn mixed_coff_machines_are_rejected() {
         "unexpected diagnostic: {error}"
     );
 }
+
+#[test]
+fn delayed_imports_preserve_arm64_integer_vector_and_indirect_result_arguments() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let provider = t.cc_arm64(
+        "delay-provider.c",
+        "int sum(void){return 0;} int mixed(void){return 0;} int aggregate(void){return 0;}",
+    );
+    let library = t.path("delay-provider.lib");
+    let output = Command::new(bald_test_support::bald_executable())
+        .args([
+            "--no-fork",
+            "/DLL",
+            "/EXPORT:sum",
+            "/EXPORT:mixed,@7,NONAME",
+            "/EXPORT:aggregate",
+        ])
+        .arg(format!("/OUT:{}", t.path("delay-provider.dll").display()))
+        .arg(format!("/IMPLIB:{}", library.display()))
+        .arg(provider)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let object = t.cc_arm64("delay-entry.c", r#"
+int _fltused=0;
+struct Big { long long a,b,c; };
+__declspec(dllimport) long long sum(long long,long long,long long,long long,long long,long long,long long,long long,long long);
+__declspec(dllimport) double mixed(double,double,double,double,double,double,double,double);
+__declspec(dllimport) struct Big aggregate(long long);
+long long sum_impl(long long a,long long b,long long c,long long d,long long e,long long f,long long g,long long h,long long i){return a+b+c+d+e+f+g+h+i;}
+double mixed_impl(double a,double b,double c,double d,double e,double f,double g,double h){return a+b+c+d+e+f+g+h;}
+struct Big aggregate_impl(long long v){struct Big result={v,v+1,v+2};return result;}
+volatile int calls=0;
+void *__delayLoadHelper2(unsigned *desc, void **slot) {
+    void *target;
+    if (desc[0]!=1) return 0;
+    if (*slot==(void*)sum_impl || *slot==(void*)mixed_impl || *slot==(void*)aggregate_impl) return *slot;
+    switch(calls++) { case 0:target=(void*)sum_impl;break;case 1:target=(void*)mixed_impl;break;default:target=(void*)aggregate_impl;break; }
+    *slot=target;
+    __asm__ volatile (
+        "mov x1,xzr;mov x2,xzr;mov x3,xzr;mov x4,xzr;mov x5,xzr;mov x6,xzr;mov x7,xzr;mov x8,xzr;"
+        "movi v0.16b,#0;movi v1.16b,#0;movi v2.16b,#0;movi v3.16b,#0;movi v4.16b,#0;movi v5.16b,#0;movi v6.16b,#0;movi v7.16b,#0"
+        : : : "x1","x2","x3","x4","x5","x6","x7","x8","v0","v1","v2","v3","v4","v5","v6","v7");
+    return target;
+}
+int entry(void){
+    if(sum(1,2,3,4,5,6,7,8,6)!=42)return 1;
+    if(mixed(1,2,3,4,5,6,7,14)!=42)return 2;
+    struct Big result=aggregate(40);
+    if(result.a!=40||result.b!=41||result.c!=42)return 3;
+    if(sum(1,2,3,4,5,6,7,8,6)!=42||calls!=3)return 4;
+    return 42;
+}
+"#);
+    let image = t.path("arm-delay.exe");
+    let output = Command::new(bald_test_support::bald_executable())
+        .args([
+            "--no-fork",
+            "/ENTRY:entry",
+            "--section-alignment=16384",
+            "/DELAYLOAD:delay-provider.dll",
+            "/OPT:REF,ICF",
+        ])
+        .arg(format!("/OUT:{}", image.display()))
+        .args([&object, &library])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let dump = Command::new("llvm-readobj")
+        .args(["--coff-imports", "--unwind", "--coff-basereloc"])
+        .arg(&image)
+        .output()
+        .unwrap();
+    assert!(dump.status.success(), "{dump:?}");
+    let dump = String::from_utf8_lossy(&dump.stdout);
+    for expected in [
+        "DelayImport {",
+        "delay-provider.dll",
+        "FunctionLength: 120",
+        "str x30, [sp, #72]",
+        "sub sp, #208",
+        "DIR64",
+    ] {
+        assert!(dump.contains(expected), "missing {expected}: {dump}");
+    }
+    assert_eq!(pe_data_directory(&image, 13).1, 64);
+    assert_eq!(pe_data_directory(&image, 1), (0, 0));
+    if cfg!(all(windows, target_arch = "aarch64")) {
+        assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
+    } else if let Some(code) = run_arm64_pe_payload_on_macos(&t, &image)
+        .or_else(|| run_arm64_pe_payload(&t, &image, false))
+    {
+        assert_eq!(code, 42);
+    }
+}

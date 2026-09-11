@@ -1,9 +1,11 @@
-//! PE32+ delayed imports and x64 resolver thunks.
+//! PE32+ delayed imports and architecture-specific resolver thunks.
+mod arm64;
 use super::{Needed, group};
 use anyhow::{Context, Result, ensure};
 use rustc_hash::FxHashMap;
 
 pub struct Plan {
+    pub arm64: bool,
     pub size: u64,
     pub directory_size: u64,
     pub text_size: u64,
@@ -27,7 +29,7 @@ struct Import {
     thunk: u64,
 }
 
-pub fn plan(needed: &[Needed]) -> Result<Plan> {
+pub fn plan(needed: &[Needed], arm64: bool) -> Result<Plan> {
     let groups = group(needed);
     let directory_size = if groups.is_empty() {
         0
@@ -50,7 +52,13 @@ pub fn plan(needed: &[Needed]) -> Result<Plan> {
         size += (imports.len() as u64 + 1) * 8;
         text_size = (text_size + 15) & !15;
         let resolver = text_size;
-        text_size += resolver_code().0.len() as u64;
+        text_size += if arm64 {
+            arm64::resolver()
+        } else {
+            resolver_code()
+        }
+        .0
+        .len() as u64;
         let mut entries = Vec::new();
         for (j, needed) in imports.into_iter().enumerate() {
             slots.insert(needed.symbol.clone(), iat + j as u64 * 8);
@@ -87,6 +95,7 @@ pub fn plan(needed: &[Needed]) -> Result<Plan> {
         "delay import table exceeds PE limits"
     );
     Ok(Plan {
+        arm64,
         size,
         directory_size,
         text_size,
@@ -117,7 +126,16 @@ pub fn write(
     let mut text = vec![0xcc; usize::try_from(plan.text_size)?];
     let mut pdata = Vec::new();
     let mut base_relocations = Vec::new();
-    let (resolver, desc_patch, helper_patch) = resolver_code();
+    let (resolver, desc_patch, helper_patch) = if plan.arm64 {
+        arm64::resolver()
+    } else {
+        resolver_code()
+    };
+    if plan.arm64 {
+        for word in text.chunks_exact_mut(4) {
+            word.copy_from_slice(&0xd4200020u32.to_le_bytes());
+        }
+    }
     for dll in &plan.dlls {
         let fields = [
             1,
@@ -136,20 +154,31 @@ pub fn write(
         data[at..at + dll.name.len()].copy_from_slice(dll.name.as_bytes());
         let start = dll.resolver as usize;
         text[start..start + resolver.len()].copy_from_slice(&resolver);
-        rel32(
-            &mut text,
-            start + desc_patch,
-            text_rva,
-            data_rva + dll.descriptor,
-        )?;
-        rel32(&mut text, start + helper_patch, text_rva, helper_rva)?;
-        for value in [
-            text_rva + dll.resolver,
-            text_rva + dll.resolver + resolver.len() as u64,
-            xdata_rva,
-        ] {
-            pdata.extend_from_slice(&u32::try_from(value)?.to_le_bytes());
+        if plan.arm64 {
+            arm64::address(
+                &mut text,
+                start + desc_patch,
+                text_rva,
+                data_rva + dll.descriptor,
+                0,
+            )?;
+            arm64::address(&mut text, start + helper_patch, text_rva, helper_rva, 17)?;
+        } else {
+            rel32(
+                &mut text,
+                start + desc_patch,
+                text_rva,
+                data_rva + dll.descriptor,
+            )?;
+            rel32(&mut text, start + helper_patch, text_rva, helper_rva)?;
         }
+        pdata.extend_from_slice(&u32::try_from(text_rva + dll.resolver)?.to_le_bytes());
+        if !plan.arm64 {
+            pdata.extend_from_slice(
+                &u32::try_from(text_rva + dll.resolver + resolver.len() as u64)?.to_le_bytes(),
+            );
+        }
+        pdata.extend_from_slice(&u32::try_from(xdata_rva)?.to_le_bytes());
         for (i, import) in dll.imports.iter().enumerate() {
             let slot = dll.iat + i as u64 * 8;
             let ptr = image_base
@@ -169,14 +198,29 @@ pub fn write(
             let int = (dll.int + i as u64 * 8) as usize;
             data[int..int + 8].copy_from_slice(&lookup.to_le_bytes());
             let at = import.thunk as usize;
-            text[at..at + 12].copy_from_slice(&[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0]); // lea rax, IAT; jmp resolver
-            rel32(&mut text, at + 3, text_rva, data_rva + slot)?;
-            rel32(&mut text, at + 8, text_rva, text_rva + dll.resolver)?;
+            if plan.arm64 {
+                arm64::thunk(
+                    &mut text,
+                    at,
+                    text_rva,
+                    data_rva + slot,
+                    text_rva + dll.resolver,
+                )?;
+            } else {
+                text[at..at + 12]
+                    .copy_from_slice(&[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xe9, 0, 0, 0, 0]); // lea rax, IAT; jmp resolver
+                rel32(&mut text, at + 3, text_rva, data_rva + slot)?;
+                rel32(&mut text, at + 8, text_rva, text_rva + dll.resolver)?;
+            }
         }
     }
     // The resolver allocates 136 bytes in its seven-byte prologue. Volatile
     // saves need no unwind entries; ALLOC_LARGE uses two unwind-code slots.
-    let xdata = vec![1, 7, 2, 0, 7, 1, 17, 0];
+    let xdata = if plan.arm64 {
+        arm64::UNWIND.to_vec()
+    } else {
+        vec![1, 7, 2, 0, 7, 1, 17, 0]
+    };
     Ok(Output {
         data,
         text,
