@@ -636,7 +636,10 @@ and rejects empty filenames. SDK 33's libc otherwise accepts non-C locale names
 without their numeric conventions, and opens the preopened directory for an
 empty filename, confusing Lua's module search.
 
-WASI SDK 33 ships no wasm64 WASI sysroot. `--wasi-only --width 64` is rejected
+WASI SDK 33 ships no wasm64 WASI sysroot. A source build also fails its
+wasm32 ABI/layout checks, and Wasmtime rejects a direct 64-bit WASI I/O import;
+this requires libc/host-interface development beyond rebuilding libraries.
+`--wasi-only --width 64` is rejected
 instead of silently running wasm32. Freestanding memory64 code from the same
 compiler is covered by the generated resolution suite:
 
