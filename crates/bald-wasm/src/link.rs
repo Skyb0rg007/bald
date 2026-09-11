@@ -1511,7 +1511,7 @@ fn link_impl<'a>(
         )
     });
     let mut strings = crate::strings::Strings::new(opts, &objects, &data)?;
-    let mut data_addrs = HashMap::new();
+    let mut data_addrs = RaggedTable::filled(objects.iter().map(|object| object.data.len()), None);
     let data_start = opts.global_base.unwrap_or(if opts.stack_first {
         opts.stack_size
     } else {
@@ -1542,11 +1542,11 @@ fn link_impl<'a>(
                     .checked_add(strings.pools[pool].bytes.len() as u64)
                     .context("string pool overflow")?;
             }
-            data_addrs.insert((i, di), strings.address((i, di), 0).unwrap());
+            data_addrs[i][di] = Some(strings.address((i, di), 0).unwrap());
             continue;
         }
         memory_end = align(memory_end, d.align)?;
-        data_addrs.insert((i, di), memory_end);
+        data_addrs[i][di] = Some(memory_end);
         memory_end = memory_end
             .checked_add(d.bytes.len().try_into()?)
             .context("linear memory overflow")?;
@@ -1673,8 +1673,9 @@ fn link_impl<'a>(
                             return (base, base + pool.bytes.len() as u64);
                         }
                         (
-                            data_addrs[&(oi, di)],
-                            data_addrs[&(oi, di)] + objects[oi].data[di].bytes.len() as u64,
+                            data_addrs[oi][di].expect("missing data address"),
+                            data_addrs[oi][di].expect("missing data address")
+                                + objects[oi].data[di].bytes.len() as u64,
                         )
                     });
                 if s.name.starts_with("__start_") {
@@ -1723,7 +1724,8 @@ fn link_impl<'a>(
                     strings
                         .address((r.0, s.index as usize), s.offset)
                         .unwrap_or(
-                            data_addrs[&(r.0, s.index as usize)]
+                            data_addrs[r.0][s.index as usize]
+                                .expect("missing data address")
                                 .checked_add(s.offset)
                                 .context("symbol address overflow")?,
                         ),
@@ -1930,7 +1932,8 @@ fn link_impl<'a>(
         + weak_functions.len() as u32
         + u32::from(emit_ctors)
         + wrappers.len() as u32;
-    let mut code_offsets = HashMap::new();
+    let mut code_offsets =
+        RaggedTable::from_fn(objects.iter().map(|object| object.code.len()), |_, _| None);
     let mut prefix = Vec::new();
     uint(&mut prefix, function_count);
     let mut code_offset = prefix.len() as u32;
@@ -1938,13 +1941,10 @@ fn link_impl<'a>(
         prefix.clear();
         uint(&mut prefix, objects[oi].code[ci].bytes.len().try_into()?);
         code_offset += prefix.len() as u32;
-        code_offsets.insert(
-            (oi, ci),
-            crate::compress::Location {
-                start: code_offset,
-                removed: vec![],
-            },
-        );
+        code_offsets[oi][ci] = Some(crate::compress::Location {
+            start: code_offset,
+            removed: vec![],
+        });
         code_offset = code_offset
             .checked_add(objects[oi].code[ci].bytes.len().try_into()?)
             .context("code section overflow")?;
@@ -1971,7 +1971,7 @@ fn link_impl<'a>(
     let patch = |oi: usize,
                  c: &Chunk,
                  debug: bool,
-                 code_offsets: &HashMap<(usize, usize), crate::compress::Location>|
+                 code_offsets: &RaggedTable<Option<crate::compress::Location>>|
      -> Result<Vec<u8>> {
         let mut bytes = c.bytes.to_vec();
         for r in &c.relocs {
@@ -1991,7 +1991,8 @@ fn link_impl<'a>(
                 let sym = &obj.symbols[target.1];
                 sym.index
                     .checked_sub(obj.imports.len() as u32)
-                    .and_then(|ci| code_offsets.get(&(target.0, ci as usize)))
+                    .and_then(|ci| code_offsets[target.0].get(ci as usize))
+                    .and_then(Option::as_ref)
                     .map(|location| location.address(r.addend))
                     .transpose()?
                     .unwrap_or(0)
@@ -2081,7 +2082,9 @@ fn link_impl<'a>(
                     .iter()
                     .position(|chunk| std::ptr::eq(chunk, c))
                     .context("local-relative memory relocation outside data")?;
-                value = value.wrapping_sub(data_addrs[&(oi, di)] + r.offset as u64);
+                value = value.wrapping_sub(
+                    data_addrs[oi][di].expect("missing data address") + r.offset as u64,
+                );
             }
             if r.kind == 23 {
                 value &= u64::from(u32::MAX);
@@ -2095,7 +2098,8 @@ fn link_impl<'a>(
         let mut offset = Vec::new();
         uint(&mut offset, function_count);
         let mut position = offset.len() as u32;
-        let mut locations = HashMap::new();
+        let mut locations =
+            RaggedTable::from_fn(objects.iter().map(|object| object.code.len()), |_, _| None);
         for &(oi, ci) in &functions {
             let chunk = &objects[oi].code[ci];
             ensure!(
@@ -2110,7 +2114,7 @@ fn link_impl<'a>(
                 .checked_add(offset.len().try_into()?)
                 .context("code section overflow")?;
             location.start = position;
-            locations.insert((oi, ci), location);
+            locations[oi][ci] = Some(location);
             position = position
                 .checked_add(bytes.len().try_into()?)
                 .context("code section overflow")?;
@@ -2548,7 +2552,7 @@ fn link_impl<'a>(
             crate::segments::name(&objects[oi].data_names[di], d.tls, opts.merge_data_segments);
         pending_segments.push((
             name.to_owned(),
-            data_addrs[&(oi, di)],
+            data_addrs[oi][di].expect("missing data address"),
             patch(oi, d, false, &code_offsets)?,
             d.tls,
             (name.starts_with(".bss") || d.tls)
@@ -2607,7 +2611,8 @@ fn link_impl<'a>(
             for rel in &objects[oi].data[di].relocs {
                 if matches!(rel.kind, 2 | 5 | 16 | 19) {
                     tls_stores.push((
-                        data_addrs[&(oi, di)] - tls_base + rel.offset as u64,
+                        data_addrs[oi][di].expect("missing data address") - tls_base
+                            + rel.offset as u64,
                         target_address(resolve(&objects, &defs, (oi, rel.index)), rel.addend),
                     ));
                 }
@@ -2694,7 +2699,7 @@ fn link_impl<'a>(
                         "dynamic data relocation width does not match memory width"
                     );
                     stores.push((
-                        data_addrs[&(oi, di)] + rel.offset as u64,
+                        data_addrs[oi][di].expect("missing data address") + rel.offset as u64,
                         target_address(resolve(&objects, &defs, (oi, rel.index)), rel.addend),
                     ));
                 }
