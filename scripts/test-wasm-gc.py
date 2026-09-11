@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GC/typed-reference tests; Node 22+ (NODE) and Wasmtime 48+ (WASMTIME).
+"""GC/typed-reference tests; Node 26.8+ (NODE) and Wasmtime 48+ (WASMTIME).
 
 These binary fixtures use standard linking metadata and padded type relocations.
 LLVM's object reader does not yet accept GC types, so assertions use executable
@@ -61,6 +61,9 @@ def vec(items):
 
 def ref(index, nullable=True):
     return bytes([0x63 if nullable else 0x64]) + signed(index)
+
+def exact(index, nullable=True):
+    return bytes([0x63 if nullable else 0x64, 0x62]) + leb(index)
 
 
 def func(params=(), results=()):
@@ -183,9 +186,9 @@ class GcTests(unittest.TestCase):
         self.assertNotIn('panicked', p.stderr)
         return p.stderr
 
-    def execute(self, path, expression='e.result()', expected='42', imports='{}'):
+    def execute(self, path, expression='e.result()', expected='42', imports='{}', node_flags=()):
         js = "const e=new WebAssembly.Instance(new WebAssembly.Module(require('fs').readFileSync(process.argv[1]))," + imports + ").exports; console.log(" + expression + ");"
-        p = subprocess.run([NODE, *NODE_FLAGS, '-e', js, str(path)], capture_output=True, text=True)
+        p = subprocess.run([NODE, *NODE_FLAGS, *node_flags, '-e', js, str(path)], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.strip(), expected)
 
@@ -220,6 +223,62 @@ class GcTests(unittest.TestCase):
         obj = self.object('continuation', [func(results=[I32]), b'\x5d\x00'], [('hidden', 0, Body().op(b'\x41\x2a').end()), ('result', 0, body)])
         for out in self.roundtrips([pad, obj]):
             self.execute_continuation(out)
+
+    def test_descriptor_construction(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)])
+        group = b'\x4e\x02\x4d\x01' + STRUCT + b'\x4c\x00' + STRUCT
+        body = Body().op(b'\x41\x2a\x41\x07\xfb\x00').index(6, 1).op(b'\xfb\x20').index(6, 0).op(b'\xfb\x02').index(6, 0).op(b'\x00').end()
+        obj = self.object('descriptor', [group, func(results=[I32])], [('result', 2, body)])
+        for out in self.roundtrips([pad, obj]):
+            self.execute(out, node_flags=['--experimental-wasm-custom-descriptors'])
+
+    def test_exact_reference_globals_and_locals(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)])
+        body = Body(b'\x01\x01\x63\x62').index(6, 0).op(b'\x23').index(7, 'empty', 0).op(b'\x21\x00\x20\x00\xd1\x41\x29\x6a').end()
+        obj = self.object('exact', [STRUCT, func(results=[I32])], [('result', 1, body)], globals=[('empty', exact(0) + b'\x00', b'\xd0\x62\x00\x0b')])
+        for out in self.roundtrips([pad, obj]):
+            self.execute(out, node_flags=['--experimental-wasm-custom-descriptors'])
+
+    def test_descriptor_get_and_identity_cast(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)])
+        group = b'\x4e\x02\x4d\x01' + STRUCT + b'\x4c\x00' + STRUCT
+        body = Body(b'\x01\x01\x63\x62').index(6, 1).op(b'\x41\x07\x41\x2a\xfb\x00').index(6, 1).op(b'\x22\x00\xfb\x20').index(6, 0).op(b'\x20\x00\xfb\x23').index(6, 0).op(b'\xfb\x22').index(6, 0).op(b'\xfb\x02').index(6, 1).op(b'\x00').end()
+        obj = self.object('descriptor-cast', [group, func(results=[I32])], [('result', 2, body)])
+        for out in self.roundtrips([pad, obj]):
+            self.execute(out, node_flags=['--experimental-wasm-custom-descriptors'])
+
+    def test_descriptor_constant_globals_and_elements(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)])
+        group = b'\x4e\x02\x4d\x01' + STRUCT + b'\x4c\x00' + STRUCT
+        read = Body().op(b'\x23').index(7, 'object', 1).op(b'\xfb\x22').index(6, 0).op(b'\xfb\x02').index(6, 1).op(b'\x00').end()
+        obj = self.object('descriptor-globals', [group, func(results=[I32])], [('result', 2, read)], globals=[('descriptor', exact(1, False) + b'\x00', b'\x41\x2a\xfb\x00\x01\x0b'), ('object', exact(0, False) + b'\x00', b'\x41\x07\x23\x00\xfb\x20\x00\x0b')])
+        for out in self.roundtrips([pad, obj]):
+            self.execute(out, node_flags=['--experimental-wasm-custom-descriptors'])
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 2).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 2).op(b'\xfb\x22').index(6, 0).op(b'\xfb\x02').index(6, 1).op(b'\x00').end()
+        expr = b'\x41\x07\x41\x2a\xfb\x00\x01\xfb\x20\x00\x0b'
+        obj = self.object('descriptor-elements', [group, b'\x5e' + exact(0) + b'\x01', func(results=[I32])], [('result', 3, body)], elements=[b'\x05' + exact(0, False) + b'\x01' + expr])
+        for out in self.roundtrips([pad, obj]):
+            self.execute(out, node_flags=['--experimental-wasm-custom-descriptors'])
+
+    def test_descriptor_cross_object_identity(self):
+        group = b'\x4e\x02\x4d\x01' + STRUCT + b'\x4c\x00' + STRUCT
+        make = Body().op(b'\x41\x2a\x41\x07\xfb\x00').index(6, 1).op(b'\xfb\x20').index(6, 0).end()
+        a = self.object('desc-provider', [group, func(results=[exact(0, False)])], [('make', 2, make)])
+        shifted = b'\x4e\x02\x4d\x02' + STRUCT + b'\x4c\x01' + STRUCT
+        read = Body().op(b'\x10').index(0, 'make', 0).op(b'\xfb\x02').index(6, 1).op(b'\x00').end()
+        b = self.object('desc-consumer', [func(), shifted, func(results=[exact(1, False)]), func(results=[I32])], [('result', 4, read)], imports=[('make', 3)])
+        for inputs in ([a, b], [b, a]):
+            for out in self.roundtrips(inputs):
+                self.execute(out, node_flags=['--experimental-wasm-custom-descriptors'])
+        shared = self.link([a], '--shared', output='descriptors.so')
+        self.link([b, shared], '--shared', '--export=result')
+
+    def test_invalid_descriptors_and_exact_globals(self):
+        bad = self.object('bad-descriptor', [b'\x4e\x02\x4d\x01' + STRUCT + STRUCT])
+        self.link([bad], ok=False)
+        a = self.object('ordinary-global', [STRUCT], globals=[('value', ref(0) + b'\x00', b'\xd0\x00\x0b')])
+        b = self.object('exact-global', [STRUCT, func(results=[I32])], [('result', 1, Body().op(b'\x23').index(7, 'value', 0).op(b'\xd1\x41\x29\x6a').end())], global_imports=[('value', exact(0) + b'\x00')])
+        self.link([a, b], '--export=result', ok=False)
 
     def test_continuation_bind(self):
         pad = self.object('padding', [func([I32] * n) for n in range(70)])

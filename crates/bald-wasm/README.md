@@ -453,9 +453,17 @@ groups participate in structural type identity, partial links and shared-library
 interface validation. Runtime tests cover creation, binding, suspension, handler
 dispatch and resumption using Wasmtime's experimental stack-switching support.
 
-Shared-everything types and custom descriptors/exact references remain unsupported.
+Custom descriptor groups and exact heap references are also supported as an
+experimental native-object extension. Descriptor/describes edges participate in
+structural type identity; exactness is preserved in globals, tables, locals and
+signatures. Descriptor construction, lookup, descriptor-equality casts and branch
+casts use the same padded type-relocation contract, including type indices after
+an `exact` prefix. Descriptor constructors are supported in global and element
+constant expressions. The prototype JS API and exact-function import encoding
+are not implemented by this linker extension. Shared-everything types remain
+unsupported.
 
-Run the dedicated binary-object and runtime suite with Node 22+ and Wasmtime 48+:
+Run the dedicated binary-object and runtime suite with Node 26.8+ and Wasmtime 48+:
 
 ```sh
 WASMTIME=/path/to/wasmtime NODE=/path/to/node python3 scripts/test-wasm-gc.py target/debug/bald-wasm

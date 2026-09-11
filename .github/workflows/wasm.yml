@@ -77,7 +77,9 @@ jobs:
           tar -xJf /tmp/bald-wasmtime.tar.xz -C /tmp
           export WASMTIME=/tmp/wasmtime-v48.0.2-x86_64-linux/wasmtime
           source /tmp/bald-emsdk/emsdk_env.sh
-          export NODE="$EMSDK_NODE"
+          curl -fL https://nodejs.org/dist/v26.8.2/node-v26.8.2-linux-x64.tar.xz -o /tmp/bald-gc-node.tar.xz
+          tar -xJf /tmp/bald-gc-node.tar.xz -C /tmp
+          export NODE=/tmp/node-v26.8.2-linux-x64/bin/node
           for width in 0 1; do
             BALD_WASM_TEST_MEMORY64="$width" python3 scripts/test-wasm-gc.py target/ci-test/bald-wasm
             BALD_WASM_TEST_MEMORY64="$width" BALD_WASM_ARGS=--wasm python3 scripts/test-wasm-gc.py target/ci-test/bald
