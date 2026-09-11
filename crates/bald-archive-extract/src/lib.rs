@@ -288,6 +288,18 @@ impl IdState {
         Ok(())
     }
 
+    /// Record a reference and report whether it is newly visited.
+    pub fn reference(&mut self, id: usize) -> Result<bool> {
+        mark(&mut self.bits, id, 2)
+    }
+
+    /// Clear live symbols after generated objects are retired. Archive member
+    /// selections are owned separately by the extraction policy.
+    pub fn clear(&mut self) {
+        self.bits.fill(0);
+        self.unresolved_claims.clear();
+    }
+
     /// Whether every visited archive claim is now satisfied. Unhandled claims
     /// require the caller's full restart so their original order is preserved.
     pub fn can_extend(&self) -> bool {
@@ -394,6 +406,25 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dense_presence_can_restart_and_grow_without_stale_reference_bits() {
+        let mut state = IdState::new(1).unwrap();
+        state.add_definitions([3]).unwrap();
+        assert!(state.reference(3).unwrap());
+        assert!(!state.reference(3).unwrap());
+        assert!(!state.referenced_undefined(3));
+        assert!(state.reference(1000).unwrap());
+        assert!(state.referenced_undefined(1000));
+        state.clear();
+        assert!(!state.is_defined(3));
+        assert!(!state.referenced_undefined(1000));
+        assert!(state.reference(3).unwrap());
+        assert!(state.referenced_undefined(3));
+        state.add_definitions([3]).unwrap();
+        assert!(!state.referenced_undefined(3));
+        assert!(state.reference(usize::MAX).is_err());
+    }
 
     #[test]
     fn member_order_matches_full_scans_with_discarded_claims_and_cycles() {

@@ -10,6 +10,7 @@ mod features;
 mod link;
 mod lto;
 mod metadata;
+mod names;
 mod object;
 mod partial;
 mod reports;

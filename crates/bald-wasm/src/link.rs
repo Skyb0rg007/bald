@@ -426,9 +426,15 @@ fn link_impl<'a>(
             active.push(true);
         }
     }
-    let mut extraction = bald_archive_extract::MemberOrder::<String>::new(
-        lazy.iter().map(|member| member.definitions.iter().cloned()),
-    );
+    let mut names = crate::names::Names::default();
+    let mut extraction =
+        bald_archive_extract::MemberOrder::<usize>::new(lazy.iter().map(|member| {
+            member
+                .definitions
+                .iter()
+                .map(|name| names.intern(name))
+                .collect::<Vec<_>>()
+        }));
     let mut roots = opts.exports.clone();
     if let Some(entry) = &opts.entry {
         roots.push(entry.clone());
@@ -438,7 +444,8 @@ fn link_impl<'a>(
     // duplicate and signature diagnostics) still runs at closure and before LTO.
     let mut processed = 0;
     let mut comdats = HashSet::new();
-    let mut native = bald_archive_extract::SymbolState::<String>::default();
+    let mut native = bald_archive_extract::IdState::new(0)?;
+    let mut referenced = Vec::new();
     let (mut defs, variants, duplicate_warnings) = loop {
         select_comdats(
             &mut objects[processed..],
@@ -454,22 +461,26 @@ fn link_impl<'a>(
             let _ = i;
             for s in &o.symbols {
                 if s.undefined() && !s.weak() {
-                    native.reference(s.name.clone());
+                    let id = names.intern(&s.name);
+                    if native.reference(id)? {
+                        referenced.push(id);
+                    }
                 } else if !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s) {
-                    native.define(s.name.clone());
+                    native.add_definitions([names.intern(&s.name)])?;
                 }
             }
         }
         processed = objects.len();
-        let mut needed = native.references().clone();
-        needed.extend(roots.iter().chain(&opts.undefined).cloned());
-        lto.extend_needed(&mut needed)?;
-        crate::wrap::needed(opts, &objects, &active, &lto, &mut needed);
-        needed.retain(|n| !native.is_defined(n) && !shared_definitions.contains_key(n));
+        let mut needed: HashSet<usize> = referenced.iter().copied().collect();
+        needed.extend(roots.iter().chain(&opts.undefined).map(|n| names.intern(n)));
+        lto.extend_needed(&mut names, &mut needed)?;
+        crate::wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
+        needed
+            .retain(|n| !native.is_defined(*n) && !shared_definitions.contains_key(names.get(*n)));
         loop {
             let dependencies: Vec<_> = needed
                 .iter()
-                .filter_map(|name| stubs.get(name))
+                .filter_map(|name| stubs.get(names.get(*name)))
                 .flatten()
                 .cloned()
                 .collect();
@@ -478,8 +489,9 @@ fn link_impl<'a>(
                 if !roots.contains(&name) {
                     roots.push(name.clone());
                 }
-                if !native.is_defined(&name) {
-                    changed |= needed.insert(name);
+                let id = names.intern(&name);
+                if !native.is_defined(id) {
+                    changed |= needed.insert(id);
                 }
             }
             if !changed {
@@ -492,7 +504,7 @@ fn link_impl<'a>(
                 let symbol = member
                     .definitions
                     .iter()
-                    .find(|n| needed.contains(*n))
+                    .find(|n| needed.contains(&names.intern(n)))
                     .unwrap()
                     .clone();
                 let reference = objects
@@ -533,6 +545,7 @@ fn link_impl<'a>(
             processed = 0;
             comdats.clear();
             native.clear();
+            referenced.clear();
             select_comdats(&mut objects, &active, &mut HashSet::new());
             // Recompute after retiring generated objects: the previous merged
             // symbol table can hide a native definition behind an LTO winner.
