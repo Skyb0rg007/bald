@@ -3208,6 +3208,7 @@ dependencies = [
  "bald-ragged-table",
  "bald-reproduce",
  "bald-response",
+ "bald-timing",
  "cpp_demangle",
  "getrandom",
  "hashbrown 0.15.5",

@@ -2194,6 +2194,26 @@ counter:
                 self.node_flags=MEMORY64_NODE_FLAGS if flags==['--target=wasm64-unknown-unknown'] else []
                 self.assertEqual(self.execute(out,'(()=>{try{e.call();return false}catch(x){return x instanceof WebAssembly.RuntimeError}})()'),True)
 
+    def test_opt_in_phase_timing_preserves_output(self):
+        obj = self.obj('timed', 'int value=42; int result(void){return value;}')
+        plain = self.link([obj], '--export=result').read_bytes()
+        trace = self.dir/'phases.json'
+        timed = self.link([obj], '--export=result', '--time', '--time-trace='+str(trace))
+        self.assertEqual(timed.read_bytes(), plain)
+        self.assertEqual(self.execute(timed, 'e.result()'), 42)
+        events = json.loads(trace.read_text())['traceEvents']
+        names = {event.get('name') for event in events}
+        self.assertIn('wasm-gc', names)
+        self.assertIn('wasm-layout', names)
+        self.assertIn('wasm-emit', names)
+        for event in events:
+            if event.get('name', '').startswith('wasm-'):
+                self.assertIn('child cpu ms', event['args'])
+        # Bare --time-trace uses the final -o path, independent of option order.
+        other = self.dir/'later.wasm'
+        run(BINARY, '--time-trace', '--no-entry', '--export=result', obj, '-o', other)
+        self.assertTrue(other.with_suffix('.time-trace.json').exists())
+
     def test_local_relative_data_relocations_use_containing_chunk(self):
         source = self.dir/'local_relative.s'
         source.write_text(""".section .data.z_target,"",@

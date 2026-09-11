@@ -234,6 +234,7 @@ fn recover_signature_mismatches(
 
 fn make_signature_stub(objects: &mut [Object<'_>], (oi, si): Ref) -> Result<()> {
     let object = &mut objects[oi];
+    object.initializer_symbols.take();
     let symbol = &mut object.symbols[si];
     let ty = if (symbol.index as usize) < object.imports.len() {
         object.imports[symbol.index as usize].ty
@@ -272,7 +273,27 @@ pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) ->
         opts.verbose,
         None,
     );
-    let result = link_impl(opts, diagnostics, &storage, &context);
+    let mut timer = bald_timing::Timer::new(
+        opts.time,
+        false,
+        opts.time_trace.is_some(),
+        std::time::Instant::now(),
+        None,
+        None,
+    );
+    let result = link_impl(opts, diagnostics, &storage, &context, &mut timer);
+    timer.phase("wasm-finish");
+    if let Some(path) = &opts.time_trace {
+        let default_path = opts.output.with_extension("time-trace.json");
+        let path = if path.as_os_str().is_empty() {
+            &default_path
+        } else {
+            path
+        };
+        let transaction = bald_output_io::OutputTransaction::default();
+        bald_timing::write_time_trace(path, 0, timer.samples(), &transaction)?;
+        transaction.commit();
+    }
     if let Some(path) = &opts.reproduce {
         let transaction = bald_output_io::OutputTransaction::default();
         let mut argv: Vec<_> = opts.command_line.iter().map(String::as_str).collect();
@@ -300,6 +321,7 @@ fn link_impl<'a>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     storage: &'a bald_input_storage::LinkStorage,
     context: &bald_input_load::InputContext<'a>,
+    timer: &mut bald_timing::Timer,
 ) -> Result<Vec<u8>> {
     let mut objects = Vec::new();
     let mut active = Vec::new();
@@ -436,6 +458,19 @@ fn link_impl<'a>(
                 .map(|name| names.intern(name))
                 .collect::<Vec<_>>()
         }));
+    // Original input order is immutable across generated-object replacement.
+    // Native/COMDAT winners are not: those must still be rebuilt on retirement.
+    let input_order: HashMap<String, usize> =
+        if lto.dirty || lazy.iter().any(|m| bald_llvm_lto::is_bitcode(m.bytes)) {
+            let mut order = HashMap::new();
+            for (index, name) in input_names.iter().enumerate() {
+                order.entry(name.to_string()).or_insert(index);
+            }
+            order
+        } else {
+            HashMap::new()
+        };
+    timer.phase("wasm-inputs");
     let mut roots = opts.exports.clone();
     if let Some(entry) = &opts.entry {
         roots.push(entry.clone());
@@ -551,10 +586,6 @@ fn link_impl<'a>(
             // Recompute after retiring generated objects: the previous merged
             // symbol table can hide a native definition behind an LTO winner.
             let (native_defs, _) = definitions(&objects, &active, opts, &mut Vec::new(), &lto)?;
-            let mut input_order = HashMap::new();
-            for (order, name) in input_names.iter().enumerate() {
-                input_order.entry(name.to_string()).or_insert(order);
-            }
             let native = native_defs
                 .iter()
                 .filter(|(_, (oi, _))| active[*oi])
@@ -599,6 +630,7 @@ fn link_impl<'a>(
                         }),
                 )
                 .collect();
+            timer.phase("wasm-lto-prepare");
             let generated = lto.compile(
                 opts,
                 crate::lto::Resolution {
@@ -609,6 +641,7 @@ fn link_impl<'a>(
                 &skipped,
                 diagnostics,
             )?;
+            timer.phase("wasm-lto-worker");
             if opts.lto_worker.index_only {
                 return Ok(Vec::new());
             }
@@ -643,6 +676,7 @@ fn link_impl<'a>(
         &effective_opts
     };
     crate::reports::extracted(opts, &extraction_rows)?;
+    timer.phase("wasm-resolution");
     let mut definition_stubs = HashSet::new();
     let mut suppressed_exports = HashSet::new();
     for warning in duplicate_warnings {
@@ -666,7 +700,10 @@ fn link_impl<'a>(
     normalize_import_signatures(&mut objects, &active, &defs)?;
     if opts.relocatable {
         recover_signature_mismatches(&mut objects, &active, &defs, diagnostics)?;
-        return crate::partial::link(opts, &objects, &active, &defs, &roots);
+        timer.phase("wasm-partial-prepare");
+        let result = crate::partial::link(opts, &objects, &active, &defs, &roots);
+        timer.phase("wasm-partial-link");
+        return result;
     }
     let memory64 = opts.memory64.unwrap_or_else(|| {
         objects
@@ -892,8 +929,16 @@ fn link_impl<'a>(
         );
         queue.push(r);
     }
+    timer.phase("wasm-roots");
     // Archive extraction, LTO, and synthetic object creation are complete: the
     // object/item indices remain stable throughout reachability.
+    let resolution_cache = crate::values::ResolutionCache::new(
+        objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| if active[i] { o.symbols.len() } else { 0 }),
+    );
+    let resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(&objects, &defs, r));
     let mut live_code = RaggedSet::new(objects.iter().map(|object| object.code.len()));
     let mut live_data = RaggedSet::new(objects.iter().map(|object| object.data.len()));
     let mut live_globals = BTreeSet::new();
@@ -914,7 +959,7 @@ fn link_impl<'a>(
             if !export && !keep {
                 continue;
             }
-            let r = resolve(&objects, &defs, (i, si));
+            let r = resolve((i, si));
             if export {
                 add_export(
                     &mut exports,
@@ -944,7 +989,7 @@ fn link_impl<'a>(
                 .copied()
                 .flatten()
                 .context("export has no function symbol")?;
-            let r = resolve(&objects, &defs, (i, si));
+            let r = resolve((i, si));
             add_export(&mut exports, crate::wrap::export_name(opts, name), r)?;
             queue.push(r);
         }
@@ -952,7 +997,7 @@ fn link_impl<'a>(
             if o.discarded(&o.symbols[si]) {
                 continue;
             }
-            let r = resolve(&objects, &defs, (i, si));
+            let r = resolve((i, si));
             ensure!(
                 function_type(&objects, r)? == [0x60, 0, 0],
                 "constructor must have type () -> ()"
@@ -1008,7 +1053,7 @@ fn link_impl<'a>(
     }
     let mut live_symbols = RaggedSet::new(objects.iter().map(|object| object.symbols.len()));
     while let Some(r) = queue.pop() {
-        let r = resolve(&objects, &defs, r);
+        let r = resolve(r);
         if !live_symbols.insert(r) {
             continue;
         }
@@ -1093,7 +1138,7 @@ fn link_impl<'a>(
                     || !symbol.weak()
                     || symbol.flags & 4 != 0
                     || object.discarded(symbol)
-                    || resolve(&objects, &defs, r) != r
+                    || resolve(r) != r
                 {
                     continue;
                 }
@@ -1131,12 +1176,13 @@ fn link_impl<'a>(
     } else {
         void_type
     };
+    timer.phase("wasm-gc");
     let mut imports = Vec::<(Import, u32)>::new();
     let mut import_ids = HashMap::new();
     let mut values =
         crate::values::SymbolValues::new(objects.iter().map(|object| object.symbols.len()));
     crate::reports::garbage_collection(opts, &objects, &active, &live_code, &live_data);
-    let mut symbols: Vec<_> = live_symbols.iter().copied().collect();
+    let mut symbols = live_symbols.into_positions();
     symbols.sort_unstable();
     let mut synthetic_globals = Vec::new();
     let mut synthetic_global_ids = HashMap::new();
@@ -1153,7 +1199,7 @@ fn link_impl<'a>(
             ("__table_base", false),
             ("__stack_pointer", true),
         ] {
-            global_import_ids.insert(("env".into(), name.into()), global_imports.len() as u32);
+            global_import_ids.insert(("env", name), global_imports.len() as u32);
             global_imports.push(Import {
                 module: "env".into(),
                 name: name.into(),
@@ -1232,7 +1278,7 @@ fn link_impl<'a>(
             (2, name @ ("__memory_base" | "__table_base" | "__stack_pointer")) if opts.pic() => {
                 // LLVM objects may declare base globals mutable. The PIC ABI
                 // supplies immutable bases; the stack pointer remains mutable.
-                let index = global_import_ids[&("env".into(), name.into())];
+                let index = global_import_ids[&("env", name)];
                 ensure!(
                     o.globals[s.index as usize].ty & 0xff == u32::from(pointer_type)
                         && (name != "__stack_pointer"
@@ -1314,7 +1360,7 @@ fn link_impl<'a>(
                 values.insert(*r, 0);
             }
             (1, _) if opts.import_dynamic => {
-                let key = ("GOT.mem".to_owned(), s.name.clone());
+                let key = ("GOT.mem", s.name.as_str());
                 let index = *global_import_ids.entry(key).or_insert_with(|| {
                     let index = global_imports.len() as u32;
                     global_imports.push(Import {
@@ -1353,16 +1399,16 @@ fn link_impl<'a>(
                     "undefined weak function {} is unsupported",
                     s.name
                 );
-                let import = o.imports[s.index as usize].clone();
+                let import = &o.imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
-                let key = (import.module.clone(), import.name.clone());
+                let key = (import.module.as_str(), import.name.as_str());
                 let index = if let Some(&(index, old_ty)) = import_ids.get(&key) {
                     ensure!(old_ty == ty, "import signature mismatch for {}", s.name);
                     index
                 } else {
                     let index = imports.len() as u32;
                     import_ids.insert(key, (index, ty));
-                    imports.push((import, ty));
+                    imports.push((import.clone(), ty));
                     index
                 };
                 values.insert(*r, u64::from(index));
@@ -1374,7 +1420,7 @@ fn link_impl<'a>(
                     || o.globals[s.index as usize].module != "env" =>
             {
                 let import = &o.globals[s.index as usize];
-                let key = (import.module.clone(), import.name.clone());
+                let key = (import.module.as_str(), import.name.as_str());
                 let index = if let Some(&index) = global_import_ids.get(&key) {
                     ensure!(
                         global_imports[index as usize].ty == import.ty,
@@ -1398,7 +1444,7 @@ fn link_impl<'a>(
             {
                 let import = &o.tag_imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
-                let key = (import.module.clone(), import.name.clone());
+                let key = (import.module.as_str(), import.name.as_str());
                 let index = if let Some(&index) = tag_import_ids.get(&key) {
                     ensure!(
                         tag_imports[index as usize].1 == ty,
@@ -1461,7 +1507,7 @@ fn link_impl<'a>(
                 if !matches!(rel.kind, 2 | 5 | 7 | 13 | 16 | 19) {
                     continue;
                 }
-                let r = resolve(&objects, &defs, (oi, rel.index));
+                let r = resolve((oi, rel.index));
                 let s = &objects[r.0].symbols[r.1];
                 if matches!(s.kind, 0 | 1)
                     && !s.absolute()
@@ -1508,6 +1554,7 @@ fn link_impl<'a>(
     for (r, index) in synthetic_refs {
         values.insert(r, u64::from(global_imports.len() as u32 + index));
     }
+    timer.phase("wasm-imports");
     let mut functions: Vec<_> = live_code.into_positions();
     functions.sort_unstable();
     let mut function_ids =
@@ -1752,16 +1799,15 @@ fn link_impl<'a>(
             values.insert(*r, v);
         }
     }
-    let global_ids: HashMap<_, _> = live_globals
-        .iter()
-        .enumerate()
-        .map(|(index, &r)| {
+    let global_ids = crate::values::IndexedValues::from_entries(
+        objects.iter().map(|o| o.defined_globals.len()),
+        live_globals.iter().enumerate().map(|(index, &r)| {
             (
                 r,
                 global_imports.len() as u32 + synthetic_globals.len() as u32 + index as u32,
             )
-        })
-        .collect();
+        }),
+    );
     for &r in &symbols {
         let s = &objects[r.0].symbols[r.1];
         if s.kind == 2 && !s.undefined() {
@@ -1771,11 +1817,13 @@ fn link_impl<'a>(
             );
         }
     }
-    let tag_ids: HashMap<_, _> = live_tags
-        .iter()
-        .enumerate()
-        .map(|(i, &r)| (r, tag_imports.len() as u32 + i as u32))
-        .collect();
+    let tag_ids = crate::values::IndexedValues::from_entries(
+        objects.iter().map(|o| o.tags.len()),
+        live_tags
+            .iter()
+            .enumerate()
+            .map(|(i, &r)| (r, tag_imports.len() as u32 + i as u32)),
+    );
     for &r in &symbols {
         let s = &objects[r.0].symbols[r.1];
         if s.kind == 4 && !s.undefined() {
@@ -1809,7 +1857,7 @@ fn link_impl<'a>(
             if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24)
                 || (matches!(r.kind, 7 | 13) && objects[i].symbols[r.index].kind == 0)
             {
-                let value = values[&resolve(&objects, &defs, (i, r.index))];
+                let value = values[&resolve((i, r.index))];
                 if !is_stub(value) {
                     table_functions.insert(value);
                 }
@@ -1820,7 +1868,7 @@ fn link_impl<'a>(
         for reference in &objects[oi].global_refs[gi] {
             if reference.kind == 0 {
                 let si = objects[oi].initializer_symbol(reference)?;
-                table_functions.insert(values[&resolve(&objects, &defs, (oi, si))]);
+                table_functions.insert(values[&resolve((oi, si))]);
             }
         }
     }
@@ -1878,7 +1926,7 @@ fn link_impl<'a>(
     for &(oi, chunk) in &chunks {
         for rel in &chunk.relocs {
             if matches!(rel.kind, 7 | 13) {
-                let r = resolve(&objects, &defs, (oi, rel.index));
+                let r = resolve((oi, rel.index));
                 if matches!(objects[r.0].symbols[r.1].kind, 0 | 1) {
                     let index = global_imports.len() as u32
                         + synthetic_globals.len() as u32
@@ -1947,6 +1995,7 @@ fn link_impl<'a>(
         + weak_functions.len() as u32
         + u32::from(emit_ctors)
         + wrappers.len() as u32;
+    timer.phase("wasm-layout");
     let mut code_offsets =
         RaggedTable::from_fn(objects.iter().map(|object| object.code.len()), |_, _| None);
     let mut prefix = Vec::new();
@@ -2002,7 +2051,7 @@ fn link_impl<'a>(
             let target = if r.kind == 6 {
                 None
             } else {
-                Some(resolve(&objects, &defs, (oi, r.index)))
+                Some(resolve((oi, r.index)))
             };
             let mut value = if r.kind == 6 {
                 u64::from(type_maps[oi][r.index])
@@ -2134,6 +2183,7 @@ fn link_impl<'a>(
         }
         code_offsets = locations;
     }
+    timer.phase("wasm-compress");
     let mut output = b"\0asm\x01\0\0\0".to_vec();
     let mut p = vec![];
     if opts.pic() {
@@ -2203,19 +2253,19 @@ fn link_impl<'a>(
             }
             if sym.kind == 0 {
                 let import = &objects[r.0].imports[sym.index as usize];
-                weak.insert((import.module.clone(), import.name.clone()));
+                weak.insert((import.module.as_str(), import.name.as_str()));
             }
             if sym.kind == 1 {
                 // The loader resolves GOT entries by symbol name in env.
-                weak.insert(("env".into(), sym.name.clone()));
+                weak.insert(("env", sym.name.as_str()));
             }
         }
         if !weak.is_empty() {
             info.clear();
             uint(&mut info, weak.len() as u32);
             for (module, field) in weak {
-                name(&mut info, &module);
-                name(&mut info, &field);
+                name(&mut info, module);
+                name(&mut info, field);
                 uint(&mut info, 0x11);
             }
             p.push(4);
@@ -2390,16 +2440,14 @@ fn link_impl<'a>(
         let patched = patch(oi, chunk, None, false, &code_offsets)?;
         let mut init = Vec::new();
         let mut last = 0;
+        let relocated: HashSet<_> = chunk.relocs.iter().map(|rel| rel.offset).collect();
         for reference in &objects[oi].global_refs[gi] {
-            if chunk.relocs.iter().any(|rel| rel.offset == reference.start) {
+            if relocated.contains(&reference.start) {
                 continue;
             }
             init.extend_from_slice(&patched[last..reference.start]);
             let si = objects[oi].initializer_symbol(reference)?;
-            uint(
-                &mut init,
-                values[&resolve(&objects, &defs, (oi, si))].try_into()?,
-            );
+            uint(&mut init, values[&resolve((oi, si))].try_into()?);
             last = reference.end;
         }
         init.extend_from_slice(&patched[last..]);
@@ -2565,7 +2613,7 @@ fn link_impl<'a>(
         pending_segments.push((
             name.to_owned(),
             data_addrs[oi][di].expect("missing data address"),
-            patch(oi, d, Some(di), false, &code_offsets)?,
+            std::borrow::Cow::Owned(patch(oi, d, Some(di), false, &code_offsets)?),
             d.tls,
             (name.starts_with(".bss") || d.tls)
                 && !opts.emit_relocs
@@ -2576,7 +2624,7 @@ fn link_impl<'a>(
         pending_segments.push((
             ".bss".to_owned(),
             address,
-            vec![0; usize::try_from(size)?],
+            std::borrow::Cow::Owned(vec![0; usize::try_from(size)?]),
             false,
             !opts.emit_relocs
                 && (emit_memory_init || (!opts.pic() && opts.import_memory.is_none())),
@@ -2586,7 +2634,7 @@ fn link_impl<'a>(
         pending_segments.push((
             pool.name.clone(),
             pool.base.unwrap(),
-            pool.bytes.clone(),
+            std::borrow::Cow::Borrowed(pool.bytes.as_slice()),
             false,
             false,
         ));
@@ -2625,7 +2673,7 @@ fn link_impl<'a>(
                     tls_stores.push((
                         data_addrs[oi][di].expect("missing data address") - tls_base
                             + rel.offset as u64,
-                        target_address(resolve(&objects, &defs, (oi, rel.index)), rel.addend),
+                        target_address(resolve((oi, rel.index)), rel.addend),
                     ));
                 }
             }
@@ -2712,7 +2760,7 @@ fn link_impl<'a>(
                     );
                     stores.push((
                         data_addrs[oi][di].expect("missing data address") + rel.offset as u64,
-                        target_address(resolve(&objects, &defs, (oi, rel.index)), rel.addend),
+                        target_address(resolve((oi, rel.index)), rel.addend),
                     ));
                 }
             }
@@ -2761,26 +2809,31 @@ fn link_impl<'a>(
         }
         section(&mut output, 11, &p);
     }
-    let mut custom_output = BTreeMap::<String, Vec<u8>>::new();
+    let mut custom_output = BTreeMap::<String, std::borrow::Cow<'_, [u8]>>::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for custom in &object.custom {
             if custom_offsets.contains_key(&(oi, custom.section))
                 && custom_strings.pool((oi, custom.section)).is_none()
             {
-                custom_output
-                    .entry(custom.name.clone())
-                    .or_default()
-                    .extend(patch(oi, &custom.chunk, None, true, &code_offsets)?);
+                let bytes = patch(oi, &custom.chunk, None, true, &code_offsets)?;
+                match custom_output.entry(custom.name.clone()) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(std::borrow::Cow::Owned(bytes));
+                    }
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        entry.get_mut().to_mut().extend(bytes);
+                    }
+                }
             }
         }
     }
     for pool in &custom_strings.pools {
-        custom_output.insert(pool.name.clone(), pool.bytes.clone());
+        custom_output.insert(pool.name.clone(), std::borrow::Cow::Borrowed(&pool.bytes));
     }
     for (section_name, bytes) in custom_output {
         p.clear();
         name(&mut p, &section_name);
-        p.extend(bytes);
+        p.extend_from_slice(&bytes);
         section(&mut output, 0, &p);
     }
     if opts.emit_relocs {
@@ -2788,7 +2841,7 @@ fn link_impl<'a>(
             opts,
             objects: &objects,
             active: &active,
-            defs: &defs,
+            resolve: &resolve,
             symbols: &symbols,
             values: &values,
             functions: &functions,
@@ -2811,6 +2864,7 @@ fn link_impl<'a>(
         }
         .append(&mut output)?;
     }
+    timer.phase("wasm-emit");
     if opts.keep_metadata("name") {
         let mut literal = BTreeSet::new();
         let mut names = BTreeMap::new();
@@ -2938,8 +2992,10 @@ fn link_impl<'a>(
             &literal,
         );
     }
+    timer.phase("wasm-names");
     crate::metadata::append(&mut output, &objects, &active, features, opts);
     if opts.print_map || opts.map.is_some() {
+        let segment_index = crate::segments::AddressIndex::new(&output_segments);
         let rows = symbols
             .iter()
             .map(|&r| {
@@ -2948,10 +3004,7 @@ fn link_impl<'a>(
                 let location = if s.kind == 0 {
                     crate::reports::Location::Function(value as u32)
                 } else if s.kind == 1 {
-                    let segment = output_segments.iter().find(|o| {
-                        value >= o.runtime.address
-                            && value < o.runtime.address + u64::from(o.runtime.size)
-                    });
+                    let segment = segment_index.containing(value).map(|i| &output_segments[i]);
                     let (index, offset) = if opts.pic() && !opts.shared_memory {
                         ((data_end != 0).then_some(0), value)
                     } else {

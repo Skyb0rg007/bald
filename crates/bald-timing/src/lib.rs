@@ -316,9 +316,10 @@ pub fn write_time_trace(
             &mut out,
             &mut first,
             format_args!(
-                "{{\"pid\":{pid},\"tid\":{pid},\"ph\":\"X\",\"ts\":{ts_us},\"dur\":{dur_us},\"name\":\"{}\",\"args\":{{\"cpu ms\":{:.3},\"minor faults\":{},\"arena MB\":{:.1}}}}}",
+                "{{\"pid\":{pid},\"tid\":{pid},\"ph\":\"X\",\"ts\":{ts_us},\"dur\":{dur_us},\"name\":\"{}\",\"args\":{{\"cpu ms\":{:.3},\"child cpu ms\":{:.3},\"minor faults\":{},\"arena MB\":{:.1}}}}}",
                 json_escape(&s.name),
                 s.cpu_ns as f64 / 1e6,
+                s.child_cpu_ns as f64 / 1e6,
                 s.minor_faults,
                 s.arena_bytes as f64 / 1e6,
             ),
