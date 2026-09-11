@@ -728,6 +728,56 @@ pub fn info_guid_offset(bytes: &[u8]) -> Option<usize> {
     msf::Reader::new(bytes).ok()?.info_guid_offset()
 }
 
+/// Parser entry point used by the coverage-guided fuzz workspace.
+#[doc(hidden)]
+pub fn fuzz_decoders(data: &[u8]) {
+    types::fuzz_decoders(data);
+    let _ = type_server::Dependency::parse(data);
+
+    let module = Module {
+        name: "fuzz.obj".to_owned(),
+        symbols: Vec::new(),
+        types: &[],
+        codeview_symbols: vec![data.to_vec()],
+        symbol_names: Vec::new(),
+        inlinee_indices: Vec::new(),
+        c13: Vec::new(),
+        c13_patches: Vec::new(),
+        checksum_names: Vec::new(),
+        sources: Vec::new(),
+    };
+    let _ = symbols::append(
+        &mut Vec::new(),
+        &module,
+        &FxHashMap::default(),
+        &types::Map::default(),
+        &types::Records::default(),
+    );
+
+    fn exercise_msf(bytes: &[u8]) {
+        let Ok(reader) = msf::Reader::new(bytes) else {
+            return;
+        };
+        let _ = reader.info_guid_offset();
+        let _ = reader.unaliased();
+        for stream in 0..16 {
+            let _ = reader.stream(stream);
+            let _ = reader.ranges_from_end(stream, 0, bytes.len().min(32));
+        }
+    }
+    exercise_msf(data);
+
+    static MINIMAL: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let mut mutated = MINIMAL
+        .get_or_init(|| minimal_pdb([0x5a; 16], 0x8664))
+        .clone();
+    for mutation in data.chunks_exact(3) {
+        let offset = usize::from(u16::from_le_bytes([mutation[0], mutation[1]])) % mutated.len();
+        mutated[offset] ^= mutation[2];
+    }
+    exercise_msf(&mutated);
+}
+
 /// Checked, nonaliasing mapping used only for fixed-size PDB patches.
 pub struct PatchReader<'a>(msf::Reader<'a>);
 impl<'a> PatchReader<'a> {

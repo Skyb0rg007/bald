@@ -1,0 +1,1 @@
+{ global: extern "C++" { "operator new*"; typeinfo*; }; local: *; };

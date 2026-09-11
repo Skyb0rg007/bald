@@ -30,8 +30,12 @@ bald-coff-archive = { path = "../crates/bald-coff-archive" }
 bald-macho = { path = "../crates/bald-macho" }
 bald-macho-fat = { path = "../crates/bald-macho-fat" }
 bald-macho-input = { path = "../crates/bald-macho-input" }
+bald-pe-definition = { path = "../crates/bald-pe-definition" }
+bald-pe-pdb = { path = "../crates/bald-pe-pdb" }
+bald-pe-write-plan = { path = "../crates/bald-pe-write-plan" }
 bald-response = { path = "../crates/bald-response", features = ["fuzzing"] }
 bald-script-parse = { path = "../crates/bald-script-parse" }
+bald-version-script = { path = "../crates/bald-version-script" }
 
 # This is a separate cargo-fuzz workspace, so it does not inherit the root
 # workspace's performance patch automatically.
@@ -101,5 +105,29 @@ doc = false
 [[bin]]
 name = "linker_script"
 path = "fuzz_targets/linker_script.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "pe_text_input"
+path = "fuzz_targets/pe_text_input.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "version_script"
+path = "fuzz_targets/version_script.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "pdb_codeview"
+path = "fuzz_targets/pdb_codeview.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "coff_structured"
+path = "fuzz_targets/coff_structured.rs"
 test = false
 doc = false

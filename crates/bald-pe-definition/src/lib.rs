@@ -157,6 +157,9 @@ fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
     if public.is_empty() {
         bail!("{source}:{line}: export name is empty");
     }
+    if public.contains(',') || public.contains('=') {
+        bail!("{source}:{line}: export name contains a reserved delimiter");
+    }
     let mut out = public.to_string();
     let mut at = 1;
     if matches!(tokens.get(at), Some(Token::Equal)) {
@@ -167,10 +170,18 @@ fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
         if target.is_empty() {
             bail!("{source}:{line}: export target is empty");
         }
+        if target.contains(',') {
+            bail!("{source}:{line}: export target contains a reserved delimiter");
+        }
+        if target.contains('.') && (target.starts_with('.') || target.ends_with('.')) {
+            bail!("{source}:{line}: export forwarder has an empty module or symbol");
+        }
         out.push('=');
         out.push_str(target);
         at += 1;
     }
+    let mut ordinal = None;
+    let mut noname = false;
     while at < tokens.len() {
         if matches!(tokens[at], Token::Comma) {
             at += 1;
@@ -189,9 +200,25 @@ fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
                 "{source}:{line}: unsupported export attribute `{option}`"
             )));
         }
+        if let Some(number) = option.strip_prefix('@') {
+            let parsed = number
+                .parse::<u16>()
+                .with_context(|| format!("{source}:{line}: invalid export ordinal `{option}`"))?;
+            if parsed == 0 {
+                bail!("{source}:{line}: export ordinal must be from 1 through 65535");
+            }
+            if ordinal.replace(parsed).is_some() {
+                bail!("{source}:{line}: export specifies multiple ordinals");
+            }
+        } else if option.eq_ignore_ascii_case("NONAME") {
+            noname = true;
+        }
         out.push(',');
         out.push_str(option);
         at += 1;
+    }
+    if noname && ordinal.is_none() {
+        bail!("{source}:{line}: a NONAME export requires an explicit ordinal");
     }
     Ok(out)
 }
@@ -353,5 +380,25 @@ mod tests {
         );
         assert!(parse_module_definition("api.def", b"STACKSIZE 4096,\n").is_err());
         assert!(parse_module_definition("api.def", b"LIBRARY api BASE=oops\n").is_err());
+    }
+
+    #[test]
+    fn rejects_exports_the_shared_export_grammar_would_reject() {
+        for definition in [
+            "EXPORTS\nfoo @f1\n",
+            "EXPORTS\nfoo @0\n",
+            "EXPORTS\nfoo @1 @2\n",
+            "EXPORTS\nfoo NONAME\n",
+            "EXPORTS\nfoo=.target\n",
+            "EXPORTS\nfoo=target.\n",
+            "EXPORTS\n\"foo,bar\"\n",
+            "EXPORTS\n\"foo=bar\"\n",
+            "EXPORTS\nfoo=\"bar,baz\"\n",
+        ] {
+            assert!(
+                parse_module_definition("api.def", definition.as_bytes()).is_err(),
+                "accepted {definition:?}"
+            );
+        }
     }
 }

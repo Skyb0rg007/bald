@@ -12,6 +12,10 @@ are opaque and must not be given descriptive aliases.
 | `parse_archive/` | `parse_archive` | GNU and thin archive envelopes |
 | `shared_object/` | `shared_object` | ELF dynamic-object decoding |
 | `cache_decoders/` | `cache_decoders` | Persistent cache record decoders |
+| `pe_text_input/` | `pe_text_input` | PE module-definition and export-directive parsing |
+| `version_script/` | `version_script` | GNU version scripts, dynamic lists, and symbol classification |
+| `pdb_codeview/` | `pdb_codeview` | PDB/MSF and embedded CodeView record decoders |
+| `coff_structured/` | `coff_structured` | Valid COFF objects plus structure-aware mutations |
 
 The remaining fuzz targets start effectively from generated/default inputs and
 do not yet have committed seed directories. To run or minimize a corpus:

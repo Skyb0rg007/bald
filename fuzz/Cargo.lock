@@ -27,6 +27,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
 
 [[package]]
+name = "bald-aarch64-encoding"
+version = "0.1.0"
+
+[[package]]
 name = "bald-ar"
 version = "0.1.0"
 dependencies = [
@@ -122,6 +126,9 @@ dependencies = [
 [[package]]
 name = "bald-args-pe"
 version = "0.1.0"
+dependencies = [
+ "bald-call-graph-types",
+]
 
 [[package]]
 name = "bald-args-script"
@@ -296,8 +303,12 @@ dependencies = [
  "bald-macho",
  "bald-macho-fat",
  "bald-macho-input",
+ "bald-pe-definition",
+ "bald-pe-pdb",
+ "bald-pe-write-plan",
  "bald-response",
  "bald-script-parse",
+ "bald-version-script",
  "libfuzzer-sys",
 ]
 
@@ -546,6 +557,66 @@ dependencies = [
 [[package]]
 name = "bald-parallel-write"
 version = "0.1.0"
+
+[[package]]
+name = "bald-pe-definition"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+]
+
+[[package]]
+name = "bald-pe-import"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-encoding",
+ "bald-arithmetic",
+ "bald-error",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-pdb"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-cache-codec",
+ "bald-parallel-write",
+ "hashbrown",
+ "memchr",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-write-plan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-call-graph-types",
+ "bald-coff",
+ "bald-coff-archive",
+ "bald-error",
+ "bald-input-types",
+ "bald-name-table",
+ "bald-parallel-write",
+ "bald-pe-import",
+ "bald-pe-write-types",
+ "hashbrown",
+ "rayon",
+ "rustc-hash",
+ "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-write-types"
+version = "0.1.0"
+dependencies = [
+ "bald-id",
+]
 
 [[package]]
 name = "bald-performance-policy"
