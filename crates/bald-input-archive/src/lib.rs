@@ -61,7 +61,12 @@ pub fn parse_archive_with_stats<'link>(
     loop {
         let header = match bald_ar::Header::at(data, pos) {
             Ok(header) => header,
-            Err(bald_ar::HeaderError::Truncated) => break,
+            // EOF (including an omitted final alignment byte) ends the archive.
+            // Remaining bytes belong to a member header, even if incomplete.
+            Err(bald_ar::HeaderError::Truncated) if pos >= data.len() => break,
+            Err(bald_ar::HeaderError::Truncated) => {
+                bail!("{archive_name}: truncated member header at offset {pos}");
+            }
             Err(bald_ar::HeaderError::InvalidTrailer) => {
                 bail!("{archive_name}: malformed member header at offset {pos}");
             }

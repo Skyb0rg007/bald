@@ -1559,6 +1559,31 @@ process.exitCode = wasi.start(instance);'''
             self.assertNotIn('panicked', p.stderr, f'offset {offset}')
             self.assertGreaterEqual(p.returncode, 0, f'crash at offset {offset}')
 
+    def test_malformed_object_diagnostic_names_input(self):
+        bad = self.dir/'offending-input.o'
+        bad.write_bytes(b'\0asm\x01\0\0\0\x01')
+        output = self.dir/'previous.wasm'
+        output.write_bytes(b'previous output')
+        result = run(BINARY, '--no-entry', bad, '-o', output, ok=False)
+        self.assertGreater(result.returncode, 0)
+        self.assertIn(str(bad), result.stderr)
+        self.assertEqual(output.read_bytes(), b'previous output')
+
+    def test_truncated_archive_headers_preserve_output(self):
+        header = b'broken.o/'.ljust(16) + b'0'.ljust(12) + b'0'.ljust(6) + b'0'.ljust(6) + b'644'.ljust(8) + b'0'.ljust(10) + b'`\n'
+        for magic in (b'!<arch>\n', b'!<thin>\n'):
+            archive = self.dir/'broken.a'
+            for size in range(1, 60):
+                archive.write_bytes(magic + header[:size])
+                for linker in (BINARY, LLD):
+                    output = self.dir/'previous.wasm'
+                    output.write_bytes(b'previous output')
+                    result = run(linker, '--no-entry', archive, '-o', output, ok=False)
+                    self.assertGreater(result.returncode, 0, (magic, size, result.stderr))
+                    self.assertNotIn('panicked', result.stderr)
+                    self.assertTrue(result.stderr.strip())
+                    self.assertEqual(output.read_bytes(), b'previous output')
+
     def test_truncated_inputs_never_panic(self):
         a = self.obj('a', 'int result(void) { return 42; }')
         data = a.read_bytes()

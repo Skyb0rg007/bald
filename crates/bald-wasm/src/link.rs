@@ -416,14 +416,16 @@ fn link_impl<'a>(
                         )?);
                     }
                 } else if *whole {
-                    objects.push(crate::reports::parse(
-                        opts,
-                        member.name.to_owned(),
-                        member.data,
-                    )?);
+                    objects.push(
+                        crate::reports::parse(opts, member.name.to_owned(), member.data)
+                            .with_context(|| member.name.to_owned())?,
+                    );
                     active.push(true);
                 } else {
-                    lazy.push(crate::archive::Lazy::new(member.name, member.data)?);
+                    lazy.push(
+                        crate::archive::Lazy::new(member.name, member.data)
+                            .with_context(|| member.name.to_owned())?,
+                    );
                 }
             }
         } else if opts.lazy_inputs.contains(&input_index) && !whole {
@@ -432,16 +434,15 @@ fn link_impl<'a>(
                 let metadata = lto.metadata(bytes, opts)?;
                 lazy.push(crate::archive::Lazy::bitcode(name, bytes, metadata)?);
             } else {
-                lazy.push(crate::archive::Lazy::new(name, bytes)?);
+                lazy.push(crate::archive::Lazy::new(name, bytes).with_context(|| name.to_owned())?);
             }
         } else if bald_llvm_lto::is_bitcode(bytes) {
             lto.add(&path.display().to_string(), bytes, opts)?;
         } else {
-            objects.push(crate::reports::parse(
-                opts,
-                path.display().to_string(),
-                bytes,
-            )?);
+            objects.push(
+                crate::reports::parse(opts, path.display().to_string(), bytes)
+                    .with_context(|| path.display().to_string())?,
+            );
             active.push(true);
         }
     }
@@ -577,11 +578,10 @@ fn link_impl<'a>(
                     opts,
                 )?;
             } else {
-                objects.push(crate::reports::parse(
-                    opts,
-                    member.name.to_owned(),
-                    member.bytes,
-                )?);
+                objects.push(
+                    crate::reports::parse(opts, member.name.to_owned(), member.bytes)
+                        .with_context(|| member.name.to_owned())?,
+                );
                 active.push(true);
                 if !lto.generated.is_empty()
                     && objects

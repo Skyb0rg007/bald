@@ -662,6 +662,35 @@ Commands, generated sources, hashes and a completion-checked report stay in the
 selected directory. See [the compatibility follow-up](../../scripts/results/wasm-2026-09-11/upstream-and-stress.md)
 for results and the new backend's older-Linux/Wine validation.
 
+### Malformed input checks
+
+On Linux, run the bounded native-object/archive corpus with both entry points:
+
+```sh
+python3 scripts/test-wasm-malformed.py \
+  --linker target/release/bald-wasm --linker target/release/bald \
+  --reference /usr/bin/wasm-ld-18 --directory /tmp/wasm-malformed
+```
+
+The corpus covers wasm32/memory64, final/partial output, invalid section lengths,
+symbol indexes, relocation indexes/offsets/values, overlapping relocations,
+archive headers/bodies/names, truncations and seeded mutations. Each failed link
+must preserve an existing output and emit a diagnostic. Each subprocess has a
+10-second wall timeout, 5-second CPU limit and 2 GiB address-space limit. Core
+dumps are disabled. Successful controls must emit a Wasm header.
+
+Mutations can remain valid; their acceptance is not itself a failure. Some
+relocation values are unresolved in partial output, so overflow is checked again
+at the final link. Reference outcomes are recorded separately: LLVM 18 aborts
+on some malformed encodings, and its acceptance policy differs on other inputs.
+The report is marked passed only if bald meets its own checks. This is bounded
+native-object testing, not exhaustive fuzzing or complete instruction validation.
+
+A truncated archive member header now produces an error instead of silently
+ending the archive and overwriting output. Empty archives and the existing
+missing-final-padding tolerance remain accepted. Native object/member parse
+errors additionally name the offending input. See [the robustness record](../../scripts/results/wasm-2026-09-11/malformed-inputs.md).
+
 ### Additional host and runtime acceptance
 
 Use `--binaries-dir /path/to/prebuilt/bin --worker /path/to/prebuilt/worker`

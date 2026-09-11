@@ -185,3 +185,9 @@ objects exchanged with LLD. The exact SDK 33 backend also runs against glibc
 2.35 and under Wine. SDK 33 has no wasm64 WASI sysroot, so its freestanding
 memory64 results do not establish memory64 WASI application support. See
 [the compatibility record](../../scripts/results/wasm-2026-09-11/upstream-and-stress.md).
+
+Malformed native-object/archive checks cover both widths and output modes with
+bounded resources and preservation of prior output on failure. The shared
+archive reader now rejects incomplete member headers, and native-object parse
+diagnostics include the input name. See [the robustness record](../../scripts/results/wasm-2026-09-11/malformed-inputs.md)
+for the corpus, reference differences and regression evidence.
