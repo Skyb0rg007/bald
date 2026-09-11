@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tarfile
 import urllib.request
 
@@ -19,6 +20,9 @@ SOURCES = {
     'json': ('3.12.0', 'https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp', 'aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63'),
 }
 
+
+LUA_TESTS = ('https://www.lua.org/tests/lua-5.5.1-tests.tar.gz',
+             'da07b543872dc0bb2ff12aabd0c248578d78df3eb6b67efdc537a46d455c7f31')
 
 MODES = ['native', 'debug', 'unoptimized', 'full', 'thin']
 
@@ -47,12 +51,17 @@ def main():
     p.add_argument('--wasi-resource-dir', type=Path)
     p.add_argument('--wasi-sdk', type=Path, help='use a newer WASI SDK, including the Lua port configuration')
     p.add_argument('--wasi-lto-backend', type=Path, help='matching LLVM reader/worker backend for WASI SDK LTO')
+    p.add_argument('--lua-tests', action='store_true', help='run the upstream portable Lua suite (requires --wasi-only --wasi-sdk --case lua)')
     p.add_argument('--wasi-only', action='store_true', help='run only the WASI application configurations')
     p.add_argument('--wasmtime', type=Path)
     a = p.parse_args()
+    if a.lua_tests and (not a.wasi_only or not a.wasi_sdk or a.case != ['lua']):
+        p.error('--lua-tests requires --wasi-only --wasi-sdk --case lua')
     if a.wasi_sdk:
         a.wasi_sdk = a.wasi_sdk.resolve()
         a.wasi_sysroot = a.wasi_sdk/'share/wasi-sysroot'
+    if a.wasi_only and a.width and 64 in a.width:
+        p.error('WASI application runtime checks are wasm32 only; SDK 33 has no wasm64 WASI sysroot (use the freestanding resolution stress suite for memory64)')
     if a.wasi_only and not a.wasi_sysroot:
         p.error('--wasi-only requires --wasi-sdk or --wasi-sysroot')
     sdk, d = a.sdk.resolve(), a.directory.resolve()
@@ -88,12 +97,20 @@ def main():
     (d/'acceptance.json').write_text(json.dumps(report, indent=2)+'\n')
     wasi_js = d/'wasi.js'
     wasi_js.write_text("const fs=require('fs');const {WASI}=require('wasi');const w=new WASI({version:'preview1',args:[],env:{},preopens:{'.':process.cwd()},returnOnExit:true});const m=new WebAssembly.Module(fs.readFileSync(process.argv[2]));process.exitCode=w.start(new WebAssembly.Instance(m,{wasi_snapshot_preview1:w.wasiImport}));\n")
+    if a.lua_tests:
+        wasi_js.write_text(wasi_js.read_text().replace("preopens:{'.':process.cwd()}", "preopens:{'.':process.cwd(),'/dev':'/dev'}"))
     if a.wasi_sysroot:
         if (not a.wasi_resource_dir and not a.wasi_sdk) or not a.wasmtime:
             p.error('WASI checks require --wasi-resource-dir and --wasmtime')
         report['wasmtime'] = run([a.wasmtime.resolve(), '--version'], env, d/'wasmtime-version.log')
         wasi_compiler = a.wasi_sdk/'bin/clang' if a.wasi_sdk else Path('/usr/bin/clang-18')
         report['wasi_compiler'] = run([wasi_compiler, '--version'], env, d/'wasi-version.log')
+    if a.lua_tests:
+        tests_archive = source_dir/'lua-tests.tar.gz'
+        if not tests_archive.exists(): urllib.request.urlretrieve(LUA_TESTS[0], tests_archive)
+        if digest(tests_archive) != LUA_TESTS[1]: raise RuntimeError('Lua tests: source checksum mismatch')
+        with tarfile.open(tests_archive) as archive: archive.extractall(source_dir, filter='data')
+        report['lua_tests'] = {'url': LUA_TESTS[0], 'sha256': LUA_TESTS[1], 'controls': {'_port': True, '_soft': True, 'T': False}}
     for app in apps:
         version, url, sha = SOURCES[app]
         download = source_dir/(app+('.hpp' if app == 'json' else '.tar.gz'))
@@ -113,7 +130,7 @@ def main():
         for environment in environments:
             for width in ([32] if environment == 'wasi' else widths):
                 for mode in modes:
-                    case = f'{environment}-{app}-{width}-{mode}'
+                    case = f'{environment}-{app}-{width}-{mode}' + ('-upstream' if a.lua_tests else '')
                     work = d/case; work.mkdir(exist_ok=True)
                     flags = ['-O0' if mode == 'unoptimized' else '-O2', '-I'+str(root)]
                     if app == 'zlib': flags += ['-DZ_HAVE_UNISTD_H']
@@ -133,6 +150,7 @@ def main():
                         if app == 'lua':
                             flags += ['-D_POSIX_C_SOURCE=200809L', '-D_WASI_EMULATED_SIGNAL', '-D_WASI_EMULATED_PROCESS_CLOCKS', '-include', str(fixtures/'lua-wasi-config.h'), '-mllvm', '-wasm-enable-sjlj', '-mllvm', '-wasm-use-legacy-eh=false']
                     selected_fixture = fixtures/'lua-wasi.c' if environment == 'wasi' and app == 'lua' else fixture
+                    if a.lua_tests: selected_fixture = fixtures/'lua-upstream.c'
                     fixture_files = [fixture, selected_fixture, fixtures/'lua-wasi-config.h'] if selected_fixture != fixture else [fixture]
                     fixture_hashes = {x.name: digest(x) for x in fixture_files}
                     inputs = [*sources, selected_fixture]
@@ -185,13 +203,24 @@ def main():
                         run(command, link_env, link_log)
                         if linker and environment == 'wasi' and a.wasi_sdk and mode in ('full', 'thin'):
                             assert 'bald-wasm: using LTO backend' in link_log.read_text(), 'requested LTO backend was not used'
+                        runtime_work = work
+                        if a.lua_tests:
+                            runtime_work = work/(label+'-tests')
+                            if runtime_work.exists(): shutil.rmtree(runtime_work)
+                            shutil.copytree(source_dir/'lua-5.5.1-tests', runtime_work)
                         runtime = [node, output] if environment == 'emscripten' else [node, wasi_js, output]
-                        result = run(runtime, env, work/(label+'-runtime.log'), cwd=work)
-                        if result != app+'=ok': raise RuntimeError((case, label, result))
+                        result = run(runtime, env, work/(label+'-runtime.log'), cwd=runtime_work)
+                        if a.lua_tests:
+                            assert 'final OK !!!' in result and result.endswith('lua-upstream=ok'), result[-2000:]
+                            result = 'lua-upstream=ok'
+                        if result != ('lua-upstream=ok' if a.lua_tests else app+'=ok'): raise RuntimeError((case, label, result))
                         engines = ['Node']
                         if environment == 'wasi':
-                            result = run([a.wasmtime.resolve(), 'run', '-W', 'exceptions=y', '--dir=.', output], env, work/(label+'-wasmtime.log'), cwd=work)
-                            if result != app+'=ok': raise RuntimeError((case, label, result))
+                            result = run([a.wasmtime.resolve(), 'run', '-W', 'exceptions=y', '--dir=.', *(['--dir=/dev'] if a.lua_tests else []), output], env, work/(label+'-wasmtime.log'), cwd=runtime_work)
+                            if a.lua_tests:
+                                assert 'final OK !!!' in result and result.endswith('lua-upstream=ok'), result[-2000:]
+                                result = 'lua-upstream=ok'
+                            if result != ('lua-upstream=ok' if a.lua_tests else app+'=ok'): raise RuntimeError((case, label, result))
                             engines.append('Wasmtime')
                         wasm = output.with_suffix('.wasm')
                         report['runs'].append({'case': case, 'linker': name, 'partial': partial, 'result': result, 'engines': engines, 'compile_flags': flags, 'fixture_sha256': fixture_hashes, 'wasm_sha256': digest(wasm), 'wasm_bytes': wasm.stat().st_size})

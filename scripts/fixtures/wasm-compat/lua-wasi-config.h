@@ -1,6 +1,7 @@
 /* Lua's tmpnam override uses an explicitly preopened working directory. */
 #include <errno.h>
 #include <fcntl.h>
+#include <locale.h>
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -45,3 +46,20 @@ static inline int bald_lua_wasi_system(const char *command) {
 #define lua_tmpnam(buffer, error) ((error) = bald_lua_wasi_tmpnam(buffer))
 #define tmpfile() bald_lua_wasi_tmpfile()
 #define l_system(command) bald_lua_wasi_system(command)
+
+/* WASI libc accepts locale names without providing their numeric conventions.
+   Expose only the C/POSIX locale that this port actually implements. */
+static inline char *bald_lua_wasi_setlocale(int category, const char *locale) {
+    if (locale && locale[0] && strcmp(locale, "C") && strcmp(locale, "POSIX"))
+        return NULL;
+    return setlocale(category, locale ? "C" : NULL);
+}
+#define setlocale(category, locale) bald_lua_wasi_setlocale(category, locale)
+
+/* WASI resolves an empty path to the preopened directory. Lua's module search
+   uses fopen to test candidates, so an empty template must fail as a filename. */
+static inline FILE *bald_lua_wasi_fopen(const char *path, const char *mode) {
+    if (!path[0]) { errno = ENOENT; return NULL; }
+    return fopen(path, mode);
+}
+#define fopen(path, mode) bald_lua_wasi_fopen(path, mode)

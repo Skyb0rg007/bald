@@ -175,3 +175,13 @@ builder and packager provide its exact LLVM revision; the partial-link driver
 forwards backend selection, ThinLTO jobs and codegen options to both stages.
 Full LTO needs an explicit Wasm exception model in both bald and SDK LLD.
 See [the LTO record](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33-lto.md).
+
+Further SDK 33 acceptance covers the upstream Lua 5.5.1 portable/soft suite
+without its internal C test module: twenty-five variants, fifty runtime executions,
+including optimized-debug and unoptimized builds.
+Generated resolution testing adds 432 runtime checks and 144 duplicate-definition
+controls across both widths, native/full/ThinLTO, archive orders and partial
+objects exchanged with LLD. The exact SDK 33 backend also runs against glibc
+2.35 and under Wine. SDK 33 has no wasm64 WASI sysroot, so its freestanding
+memory64 results do not establish memory64 WASI application support. See
+[the compatibility record](../../scripts/results/wasm-2026-09-11/upstream-and-stress.md).

@@ -620,6 +620,45 @@ Without the explicit exception model, full-LTO coroutine handling fails at
 runtime with both linkers. See the [native Lua/WASI record](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33.md)
 and [LTO follow-up](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33-lto.md).
 
+### Upstream Lua tests and generated resolution cases
+
+On Linux, add `--lua-tests` to the WASI-only Lua command above. This downloads
+and checksums the matching upstream Lua 5.5.1 suite and runs its unmodified
+`all.lua` with `_port=true`, `_soft=true` and no internal `T` test module.
+Each linked variant gets a fresh test directory. Both engines must reach the
+upstream completion marker and return successfully. The runner preopens `/dev`
+for the suite's real `/dev/null` and `/dev/full` flush tests; the port supplies
+`PATH=.` inside the guest. Shell, expensive and internal-C tests remain excluded
+by the upstream controls, and skip messages remain in the logs.
+
+The Lua WASI configuration additionally reports unsupported locales as unavailable
+and rejects empty filenames. SDK 33's libc otherwise accepts non-C locale names
+without their numeric conventions, and opens the preopened directory for an
+empty filename, confusing Lua's module search.
+
+WASI SDK 33 ships no wasm64 WASI sysroot. `--wasi-only --width 64` is rejected
+instead of silently running wasm32. Freestanding memory64 code from the same
+compiler is covered by the generated resolution suite:
+
+```sh
+python3 scripts/test-wasm-resolution-stress.py \
+  --clang /path/to/wasi-sdk-33/bin/clang --ar /path/to/wasi-sdk-33/bin/llvm-ar \
+  --reference /path/to/wasi-sdk-33/bin/wasm-ld \
+  --backend /tmp/bald-wasi33/lib/bald/wasm-lto \
+  --linker /tmp/bald-wasi33/bin/bald-wasm --linker /tmp/bald-wasi33/bin/bald \
+  --node /path/to/node --directory /tmp/wasm-resolution --seeds 8
+```
+
+The seeded corpus checks an independently calculated runtime result across
+archive/member orders, dependency graphs, weak/strong selection, wrapping,
+function pointers and shared data. Both widths and native/full/ThinLTO are
+covered, including partial objects passed in both directions between bald and
+LLD. Separate controls require duplicate definitions to fail. Wrapping is
+applied once, before LTO; partial output already contains rewritten calls.
+Commands, generated sources, hashes and a completion-checked report stay in the
+selected directory. See [the compatibility follow-up](../../scripts/results/wasm-2026-09-11/upstream-and-stress.md)
+for results and the new backend's older-Linux/Wine validation.
+
 ### Additional host and runtime acceptance
 
 Use `--binaries-dir /path/to/prebuilt/bin --worker /path/to/prebuilt/worker`
