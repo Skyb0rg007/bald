@@ -662,7 +662,7 @@ class GcTests(unittest.TestCase):
         for out in self.roundtrips([pad, obj], '--shared'):
             value = 'i64' if MEMORY64 else 'i32'
             self.execute(out, imports='{env:{memory:' + memory + ',__memory_base:' + zero + ',__table_base:' + zero + ',__table_base32:0,__stack_pointer:new WebAssembly.Global({value:"' + value + '",mutable:true},' + zero + ')}}')
-        self.assertIn('--emit-relocs with runtime passive data', self.link([obj], '--export=result', '--emit-relocs', ok=False))
+        self.execute(self.link([obj], '--export=result', '--emit-relocs'))
 
     def test_passive_data_bulk_memory(self):
         pointer = bytes([0x42 if MEMORY64 else 0x41, 0])
@@ -693,6 +693,50 @@ class GcTests(unittest.TestCase):
             section(kind, payload) for kind, payload in sections(obj) if kind != 12))
         for flags in ([], ['-r']):
             self.assertIn('require a data count section', self.link([obj], *flags, ok=False))
+
+    def test_retained_runtime_data_metadata(self):
+        source = self.dir / 'addressable.c'
+        source.write_text('int value=21; int *ptr=&value; int result(void){return *ptr*2;}\n')
+        addressable = source.with_suffix('.o')
+        subprocess.run([os.environ.get('CLANG', 'clang'),
+                        '--target=wasm64-unknown-unknown' if MEMORY64 else '--target=wasm32-unknown-unknown',
+                        '-O1', '-fPIC', '-c', str(source), '-o', str(addressable)], check=True, capture_output=True)
+        pad = self.object('padding', [], data=[b'zero'] * 130, modern=False)
+        pointer = bytes([0x42 if MEMORY64 else 0x41, 0])
+        body = Body().op(pointer + b'\x41\x00\x41\x04\xfc\x08').data_index(0).op(b'\x00' + pointer + b'\x28\x02\x00').end()
+        literal = self.object('literal', [func(results=[I32])], [('literal', 0, body)],
+                              data=[b'\x2a\x00\x00\x00'], modern=False)
+        zero = '0n' if MEMORY64 else '0'
+        value = 'i64' if MEMORY64 else 'i32'
+        memory_module = b'\0asm\x01\0\0\0' + section(5, bytes([1, 4 if MEMORY64 else 0, 2])) + section(7, vec([name('memory') + b'\x02\x00']))
+        memory = 'new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(' + str(list(memory_module)) + '))).exports.memory'
+        imports = '{env:{memory:' + memory + ',__memory_base:' + zero + ',__table_base:' + zero + ',__table_base32:0,__stack_pointer:new WebAssembly.Global({value:"' + value + '",mutable:true},' + zero + ')}}'
+        for partial in (False, True):
+            inputs = [pad, literal, addressable]
+            if partial:
+                inputs = [self.link(inputs, '-r', output='retained-data.o')]
+            for pic in (False, True):
+                for compressed in (False, True):
+                    flags = (['--pie'] if pic else []) + (['--compress-relocations', '--strip-all'] if compressed else [])
+                    out = self.link(inputs, '--export=result', '--export=literal', '--emit-relocs', *flags)
+                    self.execute(out, '(e.__wasm_apply_data_relocs?.(),e.result()+e.literal())', expected='84', imports=imports)
+                    # LLVM independently checks metadata counts and relocation
+                    # coordinates, including DATA relocations after passive data.
+                    dump = subprocess.run(['llvm-readobj', '--relocations', '--symbols', str(out)], capture_output=True, text=True)
+                    self.assertEqual(dump.returncode, 0, dump.stderr)
+                    self.assertIn('R_WASM_MEMORY_ADDR', dump.stdout)
+                    yaml = subprocess.run(['obj2yaml', str(out)], capture_output=True, text=True)
+                    self.assertEqual(yaml.returncode, 0, yaml.stderr)
+                    # The addressable symbols must not point into any of the
+                    # 131 application-owned passive segments.
+                    indices = [int(n) for n in re.findall(r'^\s+Segment:\s+(\d+)', yaml.stdout, re.MULTILINE)]
+                    self.assertTrue(indices, yaml.stdout)
+                    self.assertTrue(all(index >= 131 for index in indices), yaml.stdout)
+        for flags in ([], ['--pie']):
+            out = self.link([literal], '--export=literal', '--emit-relocs', '--initial-memory=131072', *flags)
+            self.execute(out, 'e.literal()', imports=imports)
+            dump = subprocess.run(['llvm-readobj', '--relocations', '--symbols', str(out)], capture_output=True, text=True)
+            self.assertEqual(dump.returncode, 0, dump.stderr)
 
     def test_core_passive_elements_without_gc_features(self):
         pad_body = Body().op(b'\xfc\x0d').data_index(0).end()

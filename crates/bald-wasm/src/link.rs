@@ -1670,10 +1670,6 @@ fn link_impl<'a>(
                 .map(move |di| (oi, di))
         })
         .collect();
-    ensure!(
-        passive_data.is_empty() || !opts.emit_relocs,
-        "--emit-relocs with runtime passive data is unsupported; use -r to preserve object metadata"
-    );
     crate::dwarf::order_segments(&mut passive_data, |key| segment_limits.data(key));
     let passive_ids: HashMap<_, _> = passive_data
         .iter()
@@ -3056,6 +3052,7 @@ fn link_impl<'a>(
             values: &values,
             functions: &functions,
             data: &data,
+            passive_data: &passive_data,
             data_addrs: &data_addrs,
             code_offsets: &code_offsets,
             type_maps: &type_maps,
