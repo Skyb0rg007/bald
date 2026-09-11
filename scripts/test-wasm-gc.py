@@ -525,7 +525,7 @@ class GcTests(unittest.TestCase):
 
     def test_segment_growth_preserves_unrelated_dwarf(self):
         source = self.dir / 'debug.c'
-        source.write_text('int result(void) { return 42; }\n')
+        source.write_text('int value = 42; int result(void) { return value; }\n')
         debug = source.with_suffix('.o')
         p = subprocess.run([os.environ.get('CLANG', 'clang'),
                             '--target=wasm64-unknown-unknown' if MEMORY64 else '--target=wasm32-unknown-unknown',
@@ -564,7 +564,18 @@ class GcTests(unittest.TestCase):
             # exactly one byte, including high_pc and end_sequence boundaries.
             self.assertEqual(addresses(out), [pc + 1 for pc in baseline])
 
-    def test_segment_growth_rejects_external_dwarf_reference(self):
+        # Partial linking can put the compact operand and real DWARF in one
+        # input. Give its segment a low index instead of changing code sizes.
+        joint = self.link([growing, debug], '-r', output='joint.o')
+        for partial in (False, True):
+            inputs = [pad, joint]
+            if partial:
+                inputs = [self.link(inputs, '-r', output='joint-again.o')]
+            out = self.link(inputs, '--export=result', '--export=growing')
+            self.execute(out)
+            self.assertEqual(addresses(out), baseline)
+
+    def test_segment_order_protects_external_dwarf_reference(self):
         pad = self.object('padding', [], elements=[b'\x05\x70\x00'] * 130)
         body = Body().op(b'\xfc\x0d').data_index(0).op(b'\x41\x2a').end()
         obj = self.object('growing', [func(results=[I32])], [('result', 0, body)], elements=[b'\x05\x70\x00'])
@@ -576,21 +587,53 @@ class GcTests(unittest.TestCase):
                     name('.debug_test') + payload[len(name('offsets')):]
                     if payload.startswith(name('offsets')) else payload)
             for kind, payload in sections(debug)))
-        for flags in ([], ['-r']):
-            self.assertIn('retained DWARF', self.link([pad, obj, debug], '--export=result', *flags, ok=False))
+        for partial in (False, True):
+            inputs = [pad, obj, debug]
+            if partial:
+                inputs = [self.link(inputs, '-r', output='external.o')]
+            out = self.link(inputs, '--export=result')
+            self.execute(out)
+            code = next(p for kind, p in sections(out) if kind == 10)
+            self.assertIn(bytes(body.data), code)
         self.execute(self.link([pad, obj, debug], '--export=result', '--strip-debug'))
 
-    def test_segment_growth_rejects_stale_dwarf(self):
-        pad = self.object('padding', [], elements=[b'\x05\x70\x00'] * 130)
-        body = Body().op(b'\xfc\x0d').data_index(0).op(b'\x41\x2a').end()
-        obj = self.object('debug', [func(results=[I32])], [('result', 0, body)], elements=[b'\x05\x70\x00'])
+    def test_segment_order_preserves_dwarf_and_data_identity(self):
+        pad = self.object('padding', [], elements=[b'\x05\x70\x00'] * 130, data=[b'\x00' * 4] * 130,
+                          active_data=[b'active'])
+        body = Body().op(b'\xfc\x0d').data_index(0).op(b'\x41\x00\x41\x01\xfb\x09').index(6, 0).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 0).end()
+        obj = self.object('debug', [ARRAY, func(results=[I32])], [('result', 1, body)],
+                          elements=[b'\x05\x70\x00'], data=[b'\x2a\x00\x00\x00'])
         obj.write_bytes(obj.read_bytes() + section(0, name('.debug_test')))
-        for flags in ([], ['-r']):
-            self.assertIn('retained DWARF', self.link([pad, obj], '--export=result', *flags, ok=False))
+        for partial in (False, True):
+            inputs = [pad, obj]
+            if partial:
+                inputs = [self.link(inputs, '-r', output='debug.o')]
+            out = self.link(inputs, '--export=result')
+            self.execute(out)
+            code = next(p for kind, p in sections(out) if kind == 10)
+            self.assertEqual(code, b'\x01' + blob(body.data))
+            self.assertIn(name('.debug_test'), out.read_bytes())
         self.execute(self.link([pad, obj], '--export=result', '--strip-debug'))
         combined = self.link([pad, obj], '-r', '--strip-debug', output='stripped.o')
         self.execute(self.link([combined], '--export=result'))
         self.execute(self.link([obj], '--export=result'))  # No growth: debug is retained.
+
+    def test_segment_order_rejects_infeasible_dwarf_widths(self):
+        for element in (False, True):
+            objects = []
+            for i in range(129):
+                body = Body().op(b'\xfc\x0d' if element else b'\xfc\x09').data_index(0).op(b'\x41\x2a').end()
+                obj = self.object(f'debug{i}', [func(results=[I32])], [(f'f{i}', 0, body)],
+                                  elements=[b'\x05\x70\x00'] if element else [],
+                                  data=[] if element else [b'x'])
+                obj.write_bytes(obj.read_bytes() + section(0, name('.debug_test')))
+                objects.append(obj)
+            for partial in (False, True):
+                flags = ['-r'] if partial else []
+                # 128 distinct one-byte indices fit; 129 cannot fit in any order.
+                self.link(objects[:128], '--export-all', *flags)
+                self.assertIn('retained DWARF', self.link(objects, '--export-all', *flags, ok=False))
+            self.execute(self.link(objects, '--export-all', '--strip-debug'), 'e.f128()')
 
     def test_element_indices_are_valid_and_nonoverlapping(self):
         for operand, message in ((b'\x01', 'invalid runtime element'), (b'\x81\x80\x80\x80\x00', 'invalid runtime element')):

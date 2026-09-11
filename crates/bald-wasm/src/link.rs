@@ -1653,7 +1653,14 @@ fn link_impl<'a>(
     }
     let mut data: Vec<_> = live_data.into_positions();
     data.retain(|&(oi, di)| !objects[oi].runtime_data(di));
-    let passive_data: Vec<_> = objects
+    let retained_dwarf = crate::dwarf::protected_objects(
+        opts,
+        &objects,
+        (0..objects.len()).filter(|&i| active[i]),
+        resolve,
+    );
+    let segment_limits = crate::dwarf::SegmentLimits::new(&objects, &functions, &retained_dwarf)?;
+    let mut passive_data: Vec<_> = objects
         .iter()
         .enumerate()
         .filter(|(oi, _)| active[*oi])
@@ -1667,12 +1674,13 @@ fn link_impl<'a>(
         passive_data.is_empty() || !opts.emit_relocs,
         "--emit-relocs with GC passive data is unsupported; use -r to preserve object metadata"
     );
+    crate::dwarf::order_segments(&mut passive_data, |key| segment_limits.data(key));
     let passive_ids: HashMap<_, _> = passive_data
         .iter()
         .enumerate()
         .map(|(index, &key)| (key, index as u32))
         .collect();
-    let passive_elements: Vec<_> = objects
+    let mut passive_elements: Vec<_> = objects
         .iter()
         .enumerate()
         .filter(|(oi, _)| active[*oi])
@@ -1682,6 +1690,9 @@ fn link_impl<'a>(
         passive_elements.is_empty() || !opts.emit_relocs,
         "--emit-relocs with GC passive elements is unsupported; use -r to preserve object metadata"
     );
+    crate::dwarf::order_segments(&mut passive_elements, |&(oi, ei, _)| {
+        segment_limits.element(&(oi, ei))
+    });
     let element_ids: HashMap<_, _> = passive_elements
         .iter()
         .enumerate()
@@ -2124,12 +2135,6 @@ fn link_impl<'a>(
     let mut prefix = Vec::new();
     uint(&mut prefix, function_count);
     let mut code_offset = prefix.len() as u32;
-    let retained_dwarf = crate::dwarf::protected_objects(
-        opts,
-        &objects,
-        (0..objects.len()).filter(|&i| active[i]),
-        resolve,
-    );
     for &(oi, ci) in &functions {
         let (body, mut location) = crate::segments::rewrite_code(
             &objects[oi],
