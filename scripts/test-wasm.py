@@ -2246,6 +2246,29 @@ delta:
         self.assertNotEqual(failed.returncode,0)
         self.assertIn('compile input with -fPIC',failed.stderr)
 
+    def test_explicit_export_resolves_first_function_alias(self):
+        def leb(n):
+            out = bytearray()
+            while n >= 128:
+                out.append((n & 127) | 128); n >>= 7
+            return bytes(out) + bytes([n])
+        def blob(b): return leb(len(b)) + b
+        def section(k, b): return bytes([k]) + blob(b)
+        # Both aliases name function zero. The first is weak and resolves to a
+        # strong definition elsewhere; the second keeps this object's body.
+        symbols = (bytes([2, 0, 1, 0]) + blob(b'first_alias') +
+                   bytes([0, 0, 0]) + blob(b'result'))
+        obj = self.dir/'export_alias.o'
+        obj.write_bytes(b'\0asm\1\0\0\0' +
+                        section(1, bytes([1, 0x60, 0, 1, 0x7f])) +
+                        section(3, bytes([1, 0])) +
+                        section(7, bytes([1]) + blob(b'explicit_alias') + bytes([0, 0])) +
+                        section(10, bytes([1]) + blob(bytes([0, 0x41, 42, 0x0b]))) +
+                        section(0, blob(b'linking') + bytes([2]) + section(8, symbols)))
+        provider = self.obj('strong_alias', 'int first_alias(void){return 77;}')
+        out = self.link([obj, provider], '--export=result')
+        self.assertEqual(self.execute(out, '[e.result(),e.explicit_alias()]'), [42,77])
+
     def test_function_names_preserve_first_alias_and_debug_override(self):
         def leb(n):
             out = bytearray()

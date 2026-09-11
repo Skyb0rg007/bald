@@ -904,14 +904,18 @@ fn link_impl<'a>(
             if s.kind == 3 || o.discarded(s) {
                 continue;
             }
-            let r = resolve(&objects, &defs, (i, si));
-            if !(opts.pic() && i == synthetic_object && s.name != "__dso_handle")
+            let export = !(opts.pic() && i == synthetic_object && s.name != "__dso_handle")
                 && !s.undefined()
                 && !s.local()
                 && (s.flags & 0x20 != 0
                     || opts.export_all
-                    || (opts.export_dynamic && s.flags & 4 == 0))
-            {
+                    || (opts.export_dynamic && s.flags & 4 == 0));
+            let keep = s.flags & 0x80 != 0 || (!opts.gc && s.kind == 5);
+            if !export && !keep {
+                continue;
+            }
+            let r = resolve(&objects, &defs, (i, si));
+            if export {
                 add_export(
                     &mut exports,
                     crate::wrap::output_name(opts, &s.name).into(),
@@ -919,15 +923,26 @@ fn link_impl<'a>(
                 )?;
                 queue.push(r);
             }
-            if s.flags & 0x80 != 0 || (!opts.gc && s.kind == 5) {
+            if keep {
                 queue.push(r);
             }
         }
+        // Explicit export indices include imported functions. Preserve the
+        // first matching alias, including symbols skipped by the root scan.
+        let mut export_symbols = Vec::new();
+        if !o.exports.is_empty() {
+            export_symbols.resize(o.imports.len() + o.functions.len(), None);
+            for (si, symbol) in o.symbols.iter().enumerate().filter(|(_, s)| s.kind == 0) {
+                if let Some(slot) = export_symbols.get_mut(symbol.index as usize) {
+                    slot.get_or_insert(si);
+                }
+            }
+        }
         for (name, index) in &o.exports {
-            let si = o
-                .symbols
-                .iter()
-                .position(|s| s.kind == 0 && s.index == *index)
+            let si = export_symbols
+                .get(*index as usize)
+                .copied()
+                .flatten()
                 .context("export has no function symbol")?;
             let r = resolve(&objects, &defs, (i, si));
             add_export(&mut exports, crate::wrap::export_name(opts, name), r)?;
