@@ -513,8 +513,17 @@ while linker output validation remains enabled.
 
 Run **WebAssembly acceptance** from GitHub Actions, selecting this branch (or
 use `gh workflow run wasm.yml --ref codex/wasm-linker` once the workflow is
-available). It runs only through `workflow_dispatch`: no push, PR or schedule
-triggers. The regular CI workflow no longer runs the Wasm acceptance job.
+available). It runs by explicit dispatch (or a reusable workflow call): no push, PR or
+schedule triggers. The registered **Deep validation** workflow also offers a
+`wasm_only` input, so a development branch can run Wasm acceptance before the
+new workflow is registered on main:
+
+```sh
+gh workflow run deep-validation.yml --ref codex/wasm-linker -f wasm_only=true
+```
+
+That input skips the ordinary deep-validation jobs; scheduled deep validation
+never selects Wasm acceptance. The regular CI workflow no longer runs the Wasm acceptance job.
 The jobs cover LLVM 18 regression tests, a cached matching LLVM 22 development
 runtime, Emscripten full/ThinLTO through both entry points, SQLite, Linux
 isolation, and native macOS/Windows package relocation. A first SDK build can

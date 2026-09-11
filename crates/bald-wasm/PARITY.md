@@ -95,7 +95,11 @@ the package, and exercises Clang driver selection, full/ThinLTO and both memory
 widths. This packages the selected LLVM runtime components; compatibility with
 other compiler versions remains a separate validation task. Linux x86_64 on
 Ubuntu 24.04 is validated; macOS and Windows packaging paths are implemented
-and await native runs of the manual acceptance workflow.
+and await native runs of the manual acceptance workflow. The first hosted
+attempt was rejected before runner allocation by an account billing/spending
+limit; see [the attempt record](../../scripts/results/wasm-2026-09-11/native-ci-attempt.json).
+An independent build of the pinned LLVM 22 SDK also passes packaging and
+isolation; see [the build record](../../scripts/results/wasm-2026-09-11/native-validation.md).
 The package also passes 52 links in a fresh filesystem without host LLVM,
 including negative controls that remove the packaged runtime and preserve an
 existing output. See the [isolation report](../../scripts/results/wasm-2026-09-11/isolated-lto.md).
