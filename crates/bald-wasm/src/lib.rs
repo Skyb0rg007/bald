@@ -20,6 +20,7 @@ mod shared;
 mod strings;
 mod tables;
 mod types;
+mod values;
 mod variants;
 mod wrap;
 

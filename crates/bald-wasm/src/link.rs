@@ -1118,7 +1118,8 @@ fn link_impl<'a>(
     };
     let mut imports = Vec::<(Import, u32)>::new();
     let mut import_ids = HashMap::new();
-    let mut values = HashMap::<Ref, u64>::new();
+    let mut values =
+        crate::values::SymbolValues::new(objects.iter().map(|object| object.symbols.len()));
     crate::reports::garbage_collection(opts, &objects, &active, &live_code, &live_data);
     let mut symbols: Vec<_> = live_symbols.iter().copied().collect();
     symbols.sort_unstable();
