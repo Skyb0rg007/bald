@@ -20,8 +20,7 @@ are opaque and must not be given descriptive aliases.
 
 `wasm_input` also synthesizes native, recursive-GC and passive data/element GC relocatable seeds inside
 the harness so new campaigns immediately reach linking metadata, type-group
-validation, runtime segment-index checks, and relocation handling. A continuation
-seed also covers experimental stack-switching types and instruction relocations.
+validation, runtime segment-index checks, and relocation handling.
 
 The remaining fuzz targets start effectively from generated/default inputs and
 do not yet have committed seed directories. To run or minimize a corpus:

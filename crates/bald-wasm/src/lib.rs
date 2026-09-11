@@ -721,9 +721,6 @@ fn run_impl(args: &[&str]) -> Result<()> {
     wasmparser::Validator::new_with_features(
         wasmparser::WasmFeatures::default()
             | wasmparser::WasmFeatures::LEGACY_EXCEPTIONS
-            | wasmparser::WasmFeatures::STACK_SWITCHING
-            | wasmparser::WasmFeatures::CUSTOM_DESCRIPTORS
-            | wasmparser::WasmFeatures::SHARED_EVERYTHING_THREADS
             | wasmparser::WasmFeatures::CUSTOM_PAGE_SIZES,
     )
     .validate_all(&bytes)

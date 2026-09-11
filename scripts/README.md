@@ -237,8 +237,7 @@ Additional WebAssembly acceptance tools:
   direct/partial/compressed links, imports, archives, shared interfaces and passive
   data/element-backed arrays (including function retention, segment remapping,
   table initialization, constructed element expressions and dropped-state traps). Requires
-  Node 26.8+ via `NODE` (descriptor tests use its experimental flag) and Wasmtime 48+ via `WASMTIME` for experimental continuation
-  tests; `BALD_WASM_TEST_MEMORY64=1` repeats in memory64 mode.
+  Node 22+ via `NODE`; `BALD_WASM_TEST_MEMORY64=1` repeats in memory64 mode.
 - `test-wasm-toolchains.py --wasmtime PATH`: run C/Rust outputs in Node and Wasmtime.
 - `test-wasm-startup-path.py`: compare Emscripten startup dependency search and explicit `locateFile` routing.
 - `build-wasm-wine-backend.py` and `test-wasm-wine.py`: cross-build and exercise Windows LLVM workers under Wine.
