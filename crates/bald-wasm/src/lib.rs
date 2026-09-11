@@ -5,6 +5,7 @@ mod binary;
 mod build_id;
 mod compress;
 mod dso;
+mod elements;
 mod emit;
 mod features;
 mod link;

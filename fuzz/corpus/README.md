@@ -18,7 +18,7 @@ are opaque and must not be given descriptive aliases.
 | `coff_structured/` | `coff_structured` | Valid COFF objects plus structure-aware mutations |
 | `wasm_input/` | `wasm_input` | Wasm object, archive-member, and shared-module parsers via raw and structure-aware mutations |
 
-`wasm_input` also synthesizes native, recursive-GC and passive-data GC relocatable seeds inside
+`wasm_input` also synthesizes native, recursive-GC and passive data/element GC relocatable seeds inside
 the harness so new campaigns immediately reach linking metadata, type-group
 validation, runtime segment-index checks, and relocation handling.
 

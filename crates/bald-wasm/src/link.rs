@@ -1049,6 +1049,13 @@ fn link_impl<'a>(
             add_export(&mut exports, crate::wrap::export_name(opts, name), r)?;
             queue.push(r);
         }
+        for (_, element) in o.runtime_elements() {
+            for value in &element.values {
+                if let crate::elements::Value::Function(index) = *value {
+                    queue.push((i, index as usize));
+                }
+            }
+        }
         for &(priority, si) in &o.constructors {
             if o.discarded(&o.symbols[si]) {
                 continue;
@@ -1665,6 +1672,21 @@ fn link_impl<'a>(
         .enumerate()
         .map(|(index, &key)| (key, index as u32))
         .collect();
+    let passive_elements: Vec<_> = objects
+        .iter()
+        .enumerate()
+        .filter(|(oi, _)| active[*oi])
+        .flat_map(|(oi, o)| o.runtime_elements().map(move |(ei, e)| (oi, ei, e)))
+        .collect();
+    ensure!(
+        passive_elements.is_empty() || !opts.emit_relocs,
+        "--emit-relocs with GC passive elements is unsupported; use -r to preserve object metadata"
+    );
+    let element_ids: HashMap<_, _> = passive_elements
+        .iter()
+        .enumerate()
+        .map(|(index, &(oi, ei, _))| ((oi, ei), index as u32))
+        .collect();
     data.sort_unstable_by_key(|&(oi, di)| {
         (
             !objects[oi].data[di].tls,
@@ -2272,6 +2294,9 @@ fn link_impl<'a>(
             crate::segments::patch_data_indices(&objects[oi], ci, &mut patched, |di| {
                 passive_ids[&(oi, di)]
             })?;
+            crate::elements::patch_indices(&objects[oi], ci, &mut patched, |ei| {
+                element_ids[&(oi, ei)]
+            })?;
             let (bytes, mut location) = crate::compress::body(&patched, &chunk.relocs)?;
             offset.clear();
             uint(&mut offset, bytes.len().try_into()?);
@@ -2662,12 +2687,23 @@ fn link_impl<'a>(
         .iter()
         .enumerate()
         .any(|(i, o)| active[i] && o.modern_types());
-    if !table_functions.is_empty() || declare_functions {
+    if !table_functions.is_empty() || declare_functions || !passive_elements.is_empty() {
         p.clear();
         uint(
             &mut p,
-            u32::from(!table_functions.is_empty()) + u32::from(declare_functions),
+            passive_elements.len() as u32
+                + u32::from(!table_functions.is_empty())
+                + u32::from(declare_functions),
         );
+        for &(oi, _, element) in &passive_elements {
+            element.write(&mut p, &type_maps[oi], |si| {
+                Ok(values
+                    .get(&resolve((oi, si as usize)))
+                    .context("passive element references a discarded function")?
+                    .to_owned()
+                    .try_into()?)
+            })?;
+        }
         if !table_functions.is_empty() {
             let index = tables.indirect.unwrap();
             uint(&mut p, if index == 0 { 0 } else { 2 });
@@ -2839,6 +2875,9 @@ fn link_impl<'a>(
             let mut bytes = patch(i, &objects[i].code[ci], None, false, &code_offsets)?;
             crate::segments::patch_data_indices(&objects[i], ci, &mut bytes, |di| {
                 passive_ids[&(i, di)]
+            })?;
+            crate::elements::patch_indices(&objects[i], ci, &mut bytes, |ei| {
+                element_ids[&(i, ei)]
             })?;
             blob(&mut p, &bytes);
         }

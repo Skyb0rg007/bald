@@ -99,7 +99,7 @@ class GcTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
 
-    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=()):
+    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=(), elements=()):
         parts = [section(1, vec(types))]
         imp = [name('env') + name(n) + b'\x00' + leb(t) for n, t in imports]
         imp += [name('env') + name(n) + b'\x03' + t for n, t in global_imports]
@@ -132,6 +132,8 @@ class GcTests(unittest.TestCase):
             symbol(n, 5, i)
         code = bytearray(leb(len(functions)))
         relocations = []
+        if elements:
+            parts.append(section(9, vec(elements)))
         if data or active_data:
             parts.append(section(12, leb(len(data) + len(active_data))))
         code_section = len(parts)
@@ -342,10 +344,81 @@ class GcTests(unittest.TestCase):
         for out in self.roundtrips([a, b], '--export=address', '--allow-undefined'):
             self.execute(out, imports="{env:{host:new WebAssembly.Instance(new WebAssembly.Module(require('fs').readFileSync(" + repr(str(provider)) + "))).exports.host}}")
 
-    def test_element_indexed_gc_instructions_fail_explicitly(self):
+    def test_invalid_element_index_is_rejected(self):
         body = Body().op(b'\x41\x00\x41\x00\xfb\x0a').index(6, 0).op(b'\x00\x1a\x41\x2a').end()
         obj = self.object('segment', [ARRAY, func(results=[I32])], [('result', 1, body)])
-        self.assertIn('element segment indices are unsupported', self.link([obj], '--export=result', ok=False))
+        self.assertIn('invalid runtime element segment index', self.link([obj], '--export=result', ok=False))
+
+    def test_array_new_elem_keeps_function_alive(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)], elements=[b'\x05\x70\x00'] * 130)
+        array = b'\x5e' + ref(0) + b'\x01'
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\xd4\x14').index(6, 0).end()
+        element = b'\x05' + ref(0) + b'\x01\xd2\x00\x0b'
+        obj = self.object('element-array', [func(results=[I32]), array], [('hidden', 0, Body().op(b'\x41\x2a').end()), ('result', 0, body)], elements=[element])
+        for inputs in ([pad, obj], [obj, pad]):
+            for out in self.roundtrips(inputs):
+                self.execute(out)
+        combined = self.link([pad, obj], '-r', output='first-elements.o')
+        combined = self.link([combined], '-r', output='second-elements.o')
+        for out in self.roundtrips([combined], '--shared-memory', '--max-memory=131072'):
+            self.execute(out)
+        zero = '0n' if MEMORY64 else '0'
+        value = 'i64' if MEMORY64 else 'i32'
+        memory_module = b'\0asm\x01\0\0\0' + section(5, bytes([1, 4 if MEMORY64 else 0, 2])) + section(7, vec([name('memory') + b'\x02\x00']))
+        memory = 'new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(' + str(list(memory_module)) + '))).exports.memory'
+        for out in self.roundtrips([combined], '--shared'):
+            self.execute(out, imports='{env:{memory:' + memory + ',__memory_base:' + zero + ',__table_base:' + zero + ',__table_base32:0,__stack_pointer:new WebAssembly.Global({value:"' + value + '",mutable:true},' + zero + ')}}')
+        self.assertIn('--emit-relocs with GC passive elements', self.link([obj], '--export=result', '--emit-relocs', ok=False))
+
+    def test_typed_null_elements_remap(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)])
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\xd1\x41\x29\x6a').end()
+        obj = self.object('null-elements', [STRUCT, b'\x5e' + ref(0) + b'\x01', func(results=[I32])], [('result', 2, body)], elements=[b'\x05' + ref(0) + b'\x01\xd0\x00\x0b'])
+        for out in self.roundtrips([pad, obj]):
+            self.execute(out)
+
+    def test_passive_elements_imports_wrapping_and_mismatch(self):
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\xd4\x14').index(6, 0).end()
+        obj = self.object('element-import', [func(results=[I32]), b'\x5e' + ref(0) + b'\x01'], [('result', 0, body)], imports=[('hidden', 0)], elements=[b'\x05' + ref(0) + b'\x01\xd2\x00\x0b'])
+        provider = self.object('provider', [func(results=[I32])], [('hidden', 0, Body().op(b'\x41\x01').end()), ('__wrap_hidden', 0, Body().op(b'\x41\x2a').end())])
+        for out in self.roundtrips([obj, provider], '--wrap=hidden'):
+            self.execute(out)
+        archive = self.dir / 'libelements.a'
+        data = provider.read_bytes()
+        header = f"{'member.o/':<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(data):<10}`\n".encode()
+        archive.write_bytes(b'!<arch>\n' + header + data + (b'\n' if len(data) % 2 else b''))
+        for out in self.roundtrips([obj, archive], '--wrap=hidden'):
+            self.execute(out)
+        mismatch = self.object('mismatch', [func([I32], [I32])], [('hidden', 0, Body().op(b'\x20\x00').end())])
+        self.assertIn('function signature mismatch', self.link([obj, mismatch], '--export=result', '--fatal-warnings', ok=False))
+        out = self.link([obj, mismatch], '--export=result')
+        self.execute(out, "(()=>{try{e.result();return 'missing trap'}catch(x){return x instanceof WebAssembly.RuntimeError?42:'wrong error'}})()")
+
+    def test_passive_elements_table_init(self):
+        body = Body().op(b'\x41\x00\x41\x00\x41\x01\xfc\x0c').data_index(0).index(20, 'custom', 0).op(b'\x41\x00\x11').index(6, 0).index(20, 'custom', 0).end()
+        # The legacy passive function-index form is normalized to expressions.
+        obj = self.object('table-init', [func(results=[I32])], [('hidden', 0, Body().op(b'\x41\x2a').end()), ('result', 0, body)], tables=[('custom', b'\x70\x00\x01')], elements=[b'\x01\x00\x01\x00'])
+        for out in self.roundtrips([obj]):
+            self.execute(out)
+
+    def test_array_init_elem_and_independent_drop(self):
+        body = Body(b'\x01\x01\x63').index(6, 1).op(b'\xfc\x0d').data_index(0).op(b'\x41\x01\xfb\x07').index(6, 1).op(b'\x22\x00\x41\x00\x41\x00\x41\x01\xfb\x13').index(6, 1).data_index(1).op(b'\xfc\x0d').data_index(1).op(b'\x20\x00\x41\x00\xfb\x0b').index(6, 1).op(b'\xd4\x14').index(6, 0).end()
+        element = b'\x05' + ref(0) + b'\x01\xd2\x00\x0b'
+        obj = self.object('init-elements', [func(results=[I32]), b'\x5e' + ref(0) + b'\x01'], [('hidden', 0, Body().op(b'\x41\x2a').end()), ('result', 0, body)], elements=[element] * 2)
+        for out in self.roundtrips([obj]):
+            self.execute(out, "(()=>{const n=e.result();try{e.result();return 'missing trap'}catch(x){return x instanceof WebAssembly.RuntimeError?n:'wrong error'}})()")
+
+    def test_element_indices_are_padded_and_nonoverlapping(self):
+        for operand, message in ((b'\x00', 'padded five-byte'), (b'\x81\x80\x80\x80\x00', 'invalid runtime element')):
+            body = Body().op(b'\xfc\x0d' + operand + b'\x41\x2a').end()
+            obj = self.object('bad-element', [func(results=[I32])], [('result', 0, body)], elements=[b'\x05\x70\x00'])
+            self.assertIn(message, self.link([obj], '--export=result', ok=False))
+        body = Body().op(b'\xfc\x0d').index(6, 0).op(b'\x41\x2a').end()
+        obj = self.object('overlap-element', [func(results=[I32])], [('result', 0, body)], elements=[b'\x05\x70\x00'])
+        self.assertIn('overlaps a relocation', self.link([obj], '--export=result', ok=False))
+        body = Body().op(b'\xfc\x0d').data_index(0).op(b'\x41\x2a').end()
+        obj = self.object('declarative-element', [func(results=[I32])], [('result', 0, body)], elements=[b'\x03\x00\x00'])
+        self.assertIn('require passive element', self.link([obj], '--export=result', ok=False))
 
     def test_array_new_data_preserves_segment_identity(self):
         pad = self.object('padding', [func([I32] * n) for n in range(70)], data=[b'\x00' * 4] * 130)

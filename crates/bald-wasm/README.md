@@ -426,10 +426,19 @@ string-pooling flags or COMDAT membership. Runtime references to active data
 segments are rejected. Use `-r`, not `--emit-relocs`, to retain object metadata
 for objects containing GC passive data.
 
-`array.new_elem` and `array.init_elem` remain rejected because the existing
-object contract rebuilds element segments. Shared-everything types, custom descriptors/exact references and
-continuation types are also outside this support. Input element segments remain
-LLVM-style pointer/declaration metadata, not arbitrary application-owned segments.
+`array.new_elem`, `array.init_elem`, `table.init` and `elem.drop` can reference
+passive element segments with function or typed-null initializers. Segment
+indices use the same padded five-byte contract; `table.init` additionally needs
+a padded `R_WASM_TABLE_NUMBER_LEB` relocation. Passive elements and their function
+targets are conservatively retained, with structural type remapping, symbol
+resolution, wrapping and signature-mismatch handling. Both expression and legacy
+function-index segment forms are supported. Use `-r`, not `--emit-relocs`, to
+retain their object metadata. Active/declarative elements remain LLVM-style
+pointer/declaration metadata and cannot be referenced by runtime segment indices.
+Other element constant expressions remain unsupported.
+
+Shared-everything types, custom descriptors/exact references and continuation
+types are still outside this support.
 
 Run the dedicated binary-object and runtime suite with Node 22 or newer:
 

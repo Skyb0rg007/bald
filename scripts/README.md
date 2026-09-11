@@ -235,7 +235,8 @@ Additional WebAssembly acceptance tools:
 
 - `test-wasm-gc.py [binary]`: recursive GC types and typed-reference native objects,
   direct/partial/compressed links, imports, archives, shared interfaces and passive
-  data-backed arrays (including segment remapping and dropped-state traps). Requires
+  data/element-backed arrays (including function retention, segment remapping,
+  table initialization and dropped-state traps). Requires
   Node 22+ via `NODE`; `BALD_WASM_TEST_MEMORY64=1` repeats in memory64 mode.
 - `test-wasm-toolchains.py --wasmtime PATH`: run C/Rust outputs in Node and Wasmtime.
 - `test-wasm-startup-path.py`: compare Emscripten startup dependency search and explicit `locateFile` routing.
