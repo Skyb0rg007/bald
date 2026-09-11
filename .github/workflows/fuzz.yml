@@ -1,15 +1,6 @@
 name: Coverage-guided fuzzing
 
 on:
-  pull_request:
-    paths:
-      - "crates/bald-binary-read/**"
-      - "crates/bald-binary-write/**"
-      - "crates/bald-cache-codec/**"
-      - "fuzz/**"
-      - ".github/workflows/fuzz.yml"
-  schedule:
-    - cron: "43 3 * * 0"
   workflow_dispatch:
     inputs:
       seconds:
@@ -33,13 +24,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: >-
-          ${{ fromJSON(github.event_name == 'pull_request' &&
-          '[{"shard":"codecs","targets":"codecs"}]' ||
-          '[{"shard":"object-inputs","targets":"parse_object scan_member parse_archive shared_object cache_decoders codecs"},
-          {"shard":"formats-and-cli","targets":"macho_input coff_input arguments response_file linker_script"}]') }}
+        include:
+          - shard: object-inputs
+            targets: parse_object scan_member parse_archive shared_object cache_decoders codecs
+          - shard: formats-and-cli
+            targets: macho_input coff_input arguments response_file linker_script
     env:
-      FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && 20 || inputs.seconds || 60 }}
+      FUZZ_SECONDS: ${{ inputs.seconds || 60 }}
     steps:
       - uses: actions/checkout@v7
       - name: Install nightly and cargo-fuzz

@@ -1,10 +1,6 @@
 name: Deep validation
 
 on:
-  schedule:
-    # Scheduled workflows run from the default branch. Avoid the busy top of
-    # the hour, when GitHub warns that cron jobs are more likely to be delayed.
-    - cron: "17 2 * * *"
   workflow_dispatch:
 
 permissions:

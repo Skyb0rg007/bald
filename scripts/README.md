@@ -205,16 +205,18 @@ of the default setup because it changes local security policy.
 
 ## CI tiers
 
-Pull requests and pushes to `main` run deterministic validation on Linux,
+All GitHub Actions workflows are manual-only. Start them from the Actions tab
+or with `gh workflow run`; pushes, pull requests and schedules do not run jobs.
+
+The `CI` workflow runs deterministic validation on Linux,
 macOS, and Windows. Cross-architecture, musl, i386, and Windows gnullvm jobs install their
 toolchains explicitly and fail if one of their assigned tests skip-passes. The
 coverage-guided targets under `fuzz/` are compiled here, but not run.
 
-The `Deep validation` workflow runs nightly. It gives each subprocess or
+The `Deep validation` workflow gives each subprocess or
 semantic fuzzer a 20-second budget, runs differential sweeps and soaks on
 Linux, and exercises the native Mach-O differential and semantic campaigns on
-macOS. The separate `Coverage-guided fuzzing` workflow runs cargo-fuzz weekly
+macOS. The separate `Coverage-guided fuzzing` workflow runs cargo-fuzz
 in two shards, with 60 seconds per target and crash artifacts retained for 14
-days. A second wall-clock limit also covers corpus startup. Both scheduled
-workflows can be started manually; the cargo-fuzz budget is configurable for
-a manual run.
+days. A second wall-clock limit also covers corpus startup. The cargo-fuzz
+budget is configurable when starting a manual run.
