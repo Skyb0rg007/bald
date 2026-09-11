@@ -385,12 +385,56 @@ newer option behavior is compared with the pinned LLVM 22 linker.
 ## Object contract
 
 Imported and defined custom tables, all eight LLVM element forms, active/passive
-data object forms, and funcref/externref/exnref values are supported. Linking rebuilds
-segments from symbolic LLVM object metadata. GC/typed-reference object models remain
-outside the pinned LLVM 22 reference's supported input contract. Identical-code
+data object forms, and reference values are supported. Linking rebuilds
+segments from symbolic LLVM object metadata. GC and typed-reference native objects
+extend the pinned LLVM 22 reference's supported input contract as described below. Identical-code
 folding is not a wasm-ld option. Relocation compression requires stripped DWARF;
 unsupported input semantics fail explicitly. See [PARITY.md](PARITY.md) for evidence
 and the boundaries of application/toolchain coverage.
+
+### GC and typed-reference objects
+
+The native-object linker accepts function, struct and array types, explicit
+subtypes and recursive groups, including nullable and non-null references.
+Whole recursive groups are interned with their internal references relative to
+the group and their external references resolved to earlier groups. Function,
+global, tag and table compatibility uses structural type identity across objects;
+equal object-local type indices do not imply equal types.
+
+Final and partial links remap type references in signatures, globals and tables.
+Code uses padded `R_WASM_TYPE_INDEX_LEB` relocations for **every** concrete type
+index, including typed locals, block/select types, `ref.null`, casts, `call_ref`,
+and struct/array instructions. A missing relocation fails explicitly. Signed
+heaptype/blocktype operands remain positive after relocation compression, including
+when merging moves an index above 63. `ref.func` uses a function-index relocation;
+declarative element segments keep its targets valid without allocating a table.
+Global constant expressions support `ref.null`, `ref.func`, struct/array
+construction and scalar GC conversions, with type and symbol references remapped.
+
+This support includes archives, wrapping, constructor dispatch, retained
+relocations, shared-library interface checks and wasm32/memory64 output. It does
+not add a GC-capable LLVM bitcode compiler or accept ordinary final modules as
+relocatable inputs. Shared and PIE objects still follow the existing loader ABI.
+
+GC instructions that directly name data or element segments (`array.new_data`,
+`array.new_elem`, `array.init_data`, `array.init_elem`) are rejected: the existing
+object contract rebuilds those segments and does not preserve their runtime
+indices. Shared-everything types, custom descriptors/exact references and
+continuation types are also outside this support. Input element segments remain
+LLVM-style pointer/declaration metadata, not arbitrary application-owned segments.
+
+Run the dedicated binary-object and runtime suite with Node 22 or newer:
+
+```sh
+NODE=/path/to/node python3 scripts/test-wasm-gc.py target/debug/bald-wasm
+BALD_WASM_TEST_MEMORY64=1 NODE=/path/to/node python3 scripts/test-wasm-gc.py target/debug/bald-wasm
+```
+
+These fixtures deliberately shift type indices, share recursive types between
+objects, exercise direct/partial/compressed output, and check malformed-input
+diagnostics and preservation of existing output. LLVM 22 does not accept these
+GC objects; the runtime assertions and independent output validator establish
+this extension's contract rather than a claim of LLVM compatibility.
 
 ## Shared implementation
 

@@ -15,7 +15,7 @@ work; accepting a flag without implementing its behavior does not close a gap.
 | Shared memory and TLS | Once-only initialization, per-thread templates, TLS imports/exports and GOT fixups | Pthread workers, dependency libraries, both address widths |
 | LTO controls | Optimization/codegen levels, partitions, native/IR outputs, caching/pruning, distributed indexes/imports/path mapping | Matching LLVM worker required for C++ API controls; individual backend round trip tested |
 | Reporting and replay | Link maps, trace/symbol trace, extraction/GC reports, limits/colors, reproduce archives, response quoting | Actual output offsets and extracted replay with removed original inputs |
-| Modern GC/typed references | Rejected by the pinned LLVM 22 object reader too | Outside current reference parity; not implemented as an extension |
+| Modern GC/typed references | Native function/struct/array types, recursive groups, subtyping, typed references, type relocation and cross-object identity | Extension beyond pinned LLVM 22; direct/partial/compressed runtime fixtures, both widths. Segment-indexed GC instructions, shared-everything, descriptors and continuations remain unsupported; see README's object contract |
 
 ## Current validation
 
@@ -121,7 +121,8 @@ performance gaps. The manually dispatched `.github/workflows/wasm.yml` automates
 regressions, matching LLVM 22 SDK LTO, SQLite, isolation and native packaging.
 It has no push, pull-request or schedule trigger.
 
-The integration suite contains 151 tests per entry point. Differential tests use
+The integration suite contains 153 tests per entry point, with a separate GC and
+typed-reference extension suite in `scripts/test-wasm-gc.py`. Differential tests use
 LLVM 18 and the pinned LLVM 22 SDK where flags were added later. Both pinned linkers emit
 unreadable retained relocations for compressed memory64 output; that combination
 is checked against bald's reader/runtime result and the reference's runtime result.

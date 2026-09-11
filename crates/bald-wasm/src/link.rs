@@ -123,7 +123,17 @@ fn add_export(exports: &mut BTreeMap<String, Ref>, name: String, target: Ref) ->
     Ok(())
 }
 
-pub(crate) fn function_type<'a>(objects: &'a [Object<'_>], r: Ref) -> Result<&'a [u8]> {
+fn function_signature_is(
+    objects: &[Object<'_>],
+    r: Ref,
+    params: &[wasmparser::ValType],
+) -> Result<bool> {
+    let ty = objects[r.0]
+        .type_info
+        .function(function_type_index(objects, r)?)?;
+    Ok(ty.params() == params && ty.results().is_empty())
+}
+pub(crate) fn function_type_index(objects: &[Object<'_>], r: Ref) -> Result<u32> {
     let o = &objects[r.0];
     let s = &o.symbols[r.1];
     ensure!(s.kind == 0, "{} is not a function", s.name);
@@ -135,7 +145,14 @@ pub(crate) fn function_type<'a>(objects: &'a [Object<'_>], r: Ref) -> Result<&'a
             .get(index - o.imports.len())
             .context("invalid function index")?
     };
-    Ok(o.types[ty as usize])
+    Ok(ty)
+}
+pub(crate) fn same_function_type(objects: &[Object<'_>], a: Ref, b: Ref) -> Result<bool> {
+    Ok(objects[a.0].type_info.equivalent(
+        function_type_index(objects, a)?,
+        &objects[b.0].type_info,
+        function_type_index(objects, b)?,
+    ))
 }
 
 // An unresolved function's direct calls determine its import signature.
@@ -157,10 +174,9 @@ fn normalize_import_signatures(
     }
     let mut changes = Vec::new();
     for refs in groups.values() {
-        let first = function_type(objects, refs[0])?;
         if refs
             .iter()
-            .all(|&r| function_type(objects, r).is_ok_and(|ty| ty == first))
+            .all(|&r| same_function_type(objects, r, refs[0]).unwrap_or(false))
         {
             continue;
         }
@@ -170,9 +186,7 @@ fn normalize_import_signatures(
             .find(|&(oi, si)| objects[oi].is_called_directly(si))
             .unwrap_or(refs[0]);
         for &r in refs {
-            if !objects[r.0].is_called_directly(r.1)
-                && function_type(objects, r)? != function_type(objects, selected)?
-            {
+            if !objects[r.0].is_called_directly(r.1) && !same_function_type(objects, r, selected)? {
                 changes.push((r, selected));
             }
         }
@@ -181,16 +195,22 @@ fn normalize_import_signatures(
     for ((oi, si), selected) in changes {
         let source = &objects[selected.0];
         let import = &source.imports[source.symbols[selected.1].index as usize];
-        let signature = source.types[import.ty as usize];
+        let source_ty = import.ty;
+        let existing = (0..objects[oi].type_info.len()).find(|&i| {
+            objects[oi]
+                .type_info
+                .equivalent(i as u32, &source.type_info, source_ty)
+        });
+        let ty = if let Some(ty) = existing {
+            ty
+        } else {
+            let base = objects[oi].type_info.len();
+            let bytes = source.type_info.shifted_section(base as u32)?;
+            let object = &mut objects[oi];
+            object.type_info.read(&bytes)?;
+            base + source_ty as usize
+        };
         let object = &mut objects[oi];
-        let ty = object
-            .types
-            .iter()
-            .position(|&ty| ty == signature)
-            .unwrap_or_else(|| {
-                object.types.push(signature);
-                object.types.len() - 1
-            });
         object.imports[object.symbols[si].index as usize].ty = ty as u32;
     }
     Ok(())
@@ -207,7 +227,7 @@ fn recover_signature_mismatches(
             let target = resolve(objects, defs, (i, si));
             let other = &objects[target.0].symbols[target.1];
             ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
-            if s.kind == 0 && function_type(objects, (i, si))? != function_type(objects, target)? {
+            if s.kind == 0 && !same_function_type(objects, (i, si), target)? {
                 ensure!(
                     s.undefined() && !other.undefined(),
                     "function signature mismatch for {}",
@@ -855,7 +875,9 @@ fn link_impl<'a>(
                 ensure!(
                     o.table_types[s.index as usize].compatible(
                         &objects[target.0].table_types[other.index as usize],
-                        &s.name
+                        &s.name,
+                        &o.type_info,
+                        &objects[target.0].type_info
                     ),
                     "table type mismatch for {}",
                     s.name
@@ -863,15 +885,18 @@ fn link_impl<'a>(
             }
             if s.kind == 4 {
                 let ty = |object: &Object, index: usize| {
-                    let ty = if index < object.tag_imports.len() {
+                    if index < object.tag_imports.len() {
                         object.tag_imports[index].ty
                     } else {
                         object.tags[index - object.tag_imports.len()]
-                    };
-                    object.types[ty as usize].to_vec()
+                    }
                 };
                 ensure!(
-                    ty(o, s.index as usize) == ty(&objects[target.0], other.index as usize),
+                    o.type_info.equivalent(
+                        ty(o, s.index as usize),
+                        &objects[target.0].type_info,
+                        ty(&objects[target.0], other.index as usize)
+                    ),
                     "tag type mismatch for {}",
                     s.name
                 );
@@ -885,7 +910,12 @@ fn link_impl<'a>(
                     }
                 };
                 ensure!(
-                    ty(o, s.index as usize) == ty(&objects[target.0], other.index as usize),
+                    crate::types::same_value(
+                        ty(o, s.index as usize),
+                        &o.type_info,
+                        ty(&objects[target.0], other.index as usize),
+                        &objects[target.0].type_info
+                    ),
                     "global type mismatch for {}",
                     s.name
                 );
@@ -948,7 +978,7 @@ fn link_impl<'a>(
     let dtors = defs.get("__wasm_call_dtors").copied();
     if let Some(r) = dtors {
         ensure!(
-            function_type(&objects, r)? == [0x60, 0, 0],
+            function_signature_is(&objects, r, &[])?,
             "destructor dispatcher must have type () -> ()"
         );
         queue.push(r);
@@ -1025,7 +1055,7 @@ fn link_impl<'a>(
             }
             let r = resolve((i, si));
             ensure!(
-                function_type(&objects, r)? == [0x60, 0, 0],
+                function_signature_is(&objects, r, &[])?,
                 "constructor must have type () -> ()"
             );
             constructors.push((priority, r));
@@ -1054,7 +1084,9 @@ fn link_impl<'a>(
                 }
                 live_globals.insert((i, gi));
                 for reference in &o.global_refs[gi] {
-                    queue.push((i, o.initializer_symbol(reference)?));
+                    if reference.kind != 6 {
+                        queue.push((i, o.initializer_symbol(reference)?));
+                    }
                 }
                 queue.extend(
                     global
@@ -1139,7 +1171,9 @@ fn link_impl<'a>(
                     continue;
                 }
                 for reference in &o.global_refs[gi] {
-                    queue.push((r.0, o.initializer_symbol(reference)?));
+                    if reference.kind != 6 {
+                        queue.push((r.0, o.initializer_symbol(reference)?));
+                    }
                 }
                 &o.defined_globals[gi]
             }
@@ -1192,9 +1226,7 @@ fn link_impl<'a>(
     let mut types = crate::types::Types::default();
     let mut type_maps = vec![Vec::new(); objects.len()];
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-        for ty in &o.types {
-            type_maps[i].push(types.intern(ty)?);
-        }
+        type_maps[i] = types.intern_input(&o.type_info)?;
     }
     let void_type = types.intern(&[0x60, 0, 0])?;
     let tls_type = if opts.shared_memory {
@@ -1269,7 +1301,11 @@ fn link_impl<'a>(
                 0 => {
                     export.kind == wasmparser::ExternalKind::Func
                         && (!opts.check_shared_signatures
-                            || export.signature == function_type(&objects, *r)?)
+                            || library.types.equivalent(
+                                export.type_index,
+                                &o.type_info,
+                                function_type_index(&objects, *r)?,
+                            ))
                 }
                 1 => {
                     export.kind == wasmparser::ExternalKind::Global
@@ -1277,11 +1313,20 @@ fn link_impl<'a>(
                 }
                 2 => {
                     export.kind == wasmparser::ExternalKind::Global
-                        && export.ty == o.globals[s.index as usize].ty
+                        && crate::types::same_value(
+                            export.ty,
+                            &library.types,
+                            o.globals[s.index as usize].ty,
+                            &o.type_info,
+                        )
                 }
                 4 => {
                     export.kind == wasmparser::ExternalKind::Tag
-                        && export.signature == o.types[o.tag_imports[s.index as usize].ty as usize]
+                        && library.types.equivalent(
+                            export.type_index,
+                            &o.type_info,
+                            o.tag_imports[s.index as usize].ty,
+                        )
                 }
                 _ => false,
             };
@@ -1296,7 +1341,7 @@ fn link_impl<'a>(
             (0, "__wasm_call_ctors") => want_ctors = true,
             (0, "__wasm_apply_data_relocs") if opts.pic() => {
                 ensure!(
-                    function_type(&objects, *r)? == [0x60, 0, 0],
+                    function_signature_is(&objects, *r, &[])?,
                     "invalid __wasm_apply_data_relocs signature"
                 );
             }
@@ -1317,7 +1362,15 @@ fn link_impl<'a>(
             }
             (0, "__wasm_init_tls") if opts.shared_memory => {
                 ensure!(
-                    function_type(&objects, *r)? == [0x60, 1, pointer_type, 0],
+                    function_signature_is(
+                        &objects,
+                        *r,
+                        &[if memory64 {
+                            wasmparser::ValType::I64
+                        } else {
+                            wasmparser::ValType::I32
+                        }]
+                    )?,
                     "invalid __wasm_init_tls signature"
                 );
             }
@@ -1445,10 +1498,11 @@ fn link_impl<'a>(
                     || o.globals[s.index as usize].module != "env" =>
             {
                 let import = &o.globals[s.index as usize];
+                let ty = crate::types::remap_value(import.ty, &type_maps[r.0])?;
                 let key = (import.module.as_str(), import.name.as_str());
                 let index = if let Some(&index) = global_import_ids.get(&key) {
                     ensure!(
-                        global_imports[index as usize].ty == import.ty,
+                        global_imports[index as usize].ty == ty,
                         "global import type mismatch for {}",
                         s.name
                     );
@@ -1456,7 +1510,10 @@ fn link_impl<'a>(
                 } else {
                     let index = global_imports.len() as u32;
                     global_import_ids.insert(key, index);
-                    global_imports.push(import.clone());
+                    global_imports.push(Import {
+                        ty,
+                        ..import.clone()
+                    });
                     index
                 };
                 values.insert(*r, u64::from(index));
@@ -1915,6 +1972,7 @@ fn link_impl<'a>(
     let tables = crate::tables::Tables::layout(
         &objects,
         &symbols,
+        &type_maps,
         (need_table || import_table).then_some((
             import_table,
             crate::tables::TableType {
@@ -1973,11 +2031,9 @@ fn link_impl<'a>(
             if objects[r.0].symbols[r.1].kind != 0 || wrapper_ids.contains_key(&r) {
                 continue;
             }
-            let signature = function_type(&objects, r)?;
-            let ty = types.intern(signature)?;
-            let mut reader = Reader::new(signature);
-            reader.byte()?;
-            let params = reader.u32()?;
+            let input_ty = function_type_index(&objects, r)?;
+            let ty = type_maps[r.0][input_ty as usize];
+            let params = objects[r.0].type_info.function(input_ty)?.params().len() as u32;
             let mut body = vec![0];
             if emit_ctors {
                 body.push(0x10);
@@ -2335,8 +2391,7 @@ fn link_impl<'a>(
             name(&mut p, &import.module);
             name(&mut p, &import.name);
             p.push(3);
-            p.push(import.ty as u8);
-            p.push((import.ty >> 8) as u8);
+            crate::types::write_global(&mut p, import.ty);
         }
         for (import, ty) in &tables.imports {
             name(&mut p, &import.module);
@@ -2471,12 +2526,26 @@ fn link_impl<'a>(
                 continue;
             }
             init.extend_from_slice(&patched[last..reference.start]);
-            let si = objects[oi].initializer_symbol(reference)?;
-            uint(&mut init, values[&resolve((oi, si))].try_into()?);
+            if reference.kind == 6 {
+                crate::binary::sint64(
+                    &mut init,
+                    i64::from(
+                        *type_maps[oi]
+                            .get(reference.index as usize)
+                            .context("invalid initializer type index")?,
+                    ),
+                );
+            } else {
+                let si = objects[oi].initializer_symbol(reference)?;
+                uint(&mut init, values[&resolve((oi, si))].try_into()?);
+            }
             last = reference.end;
         }
         init.extend_from_slice(&patched[last..]);
-        globals.push((objects[oi].global_types[gi], init));
+        globals.push((
+            crate::types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?,
+            init,
+        ));
     }
     let mut got_rows: Vec<_> = got
         .iter()
@@ -2544,8 +2613,7 @@ fn link_impl<'a>(
         p.clear();
         uint(&mut p, globals.len() as u32);
         for (ty, init) in globals {
-            p.push(ty as u8);
-            p.push((ty >> 8) as u8);
+            crate::types::write_global(&mut p, ty);
             p.extend(init);
         }
         section(&mut output, 6, &p);
@@ -2567,27 +2635,44 @@ fn link_impl<'a>(
         uint(&mut p, global_relocs_id);
         section(&mut output, 8, &p);
     }
-    if !table_functions.is_empty() {
+    let declare_functions = objects
+        .iter()
+        .enumerate()
+        .any(|(i, o)| active[i] && o.modern_types());
+    if !table_functions.is_empty() || declare_functions {
         p.clear();
-        uint(&mut p, 1);
-        let index = tables.indirect.unwrap();
-        uint(&mut p, if index == 0 { 0 } else { 2 });
-        if index != 0 {
-            uint(&mut p, index);
+        uint(
+            &mut p,
+            u32::from(!table_functions.is_empty()) + u32::from(declare_functions),
+        );
+        if !table_functions.is_empty() {
+            let index = tables.indirect.unwrap();
+            uint(&mut p, if index == 0 { 0 } else { 2 });
+            if index != 0 {
+                uint(&mut p, index);
+            }
+            if opts.pic() {
+                p.push(0x23);
+                uint(&mut p, if memory64 && !table64 { 3 } else { 1 });
+                p.push(0x0b);
+            } else {
+                pointer(&mut p, opts.table_base, table64);
+            }
+            if index != 0 {
+                p.push(0);
+            }
+            uint(&mut p, table_functions.len() as u32);
+            for f in table_functions {
+                uint(&mut p, f.try_into()?);
+            }
         }
-        if opts.pic() {
-            p.push(0x23);
-            uint(&mut p, if memory64 && !table64 { 3 } else { 1 });
-            p.push(0x0b);
-        } else {
-            pointer(&mut p, opts.table_base, table64);
-        }
-        if index != 0 {
+        if declare_functions {
+            uint(&mut p, 3); // declarative function segment, no runtime table
             p.push(0);
-        }
-        uint(&mut p, table_functions.len() as u32);
-        for f in table_functions {
-            uint(&mut p, f.try_into()?);
+            uint(&mut p, imports.len() as u32 + function_count);
+            for i in 0..imports.len() as u32 + function_count {
+                uint(&mut p, i);
+            }
         }
         section(&mut output, 9, &p);
     }

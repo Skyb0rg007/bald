@@ -71,6 +71,14 @@ jobs:
           python3 scripts/test-wasm-dylink.py --main-linker --sdk /tmp/bald-emsdk --linker target/ci-test/bald
           python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
           python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald
+      - name: GC and typed-reference object acceptance
+        run: |
+          source /tmp/bald-emsdk/emsdk_env.sh
+          export NODE="$EMSDK_NODE"
+          for width in 0 1; do
+            BALD_WASM_TEST_MEMORY64="$width" python3 scripts/test-wasm-gc.py target/ci-test/bald-wasm
+            BALD_WASM_TEST_MEMORY64="$width" BALD_WASM_ARGS=--wasm python3 scripts/test-wasm-gc.py target/ci-test/bald
+          done
       - name: Dynamic WebAssembly TLS and pthreads
         run: |
           for linker in target/ci-test/bald-wasm target/ci-test/bald; do
