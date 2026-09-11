@@ -1,6 +1,6 @@
 use crate::{Options, binary::*, object::*};
 use anyhow::{Context, Result, bail, ensure};
-use bald_ragged_table::RaggedSet;
+use bald_ragged_table::{RaggedSet, RaggedTable};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(crate) type Ref = (usize, usize);
@@ -1495,11 +1495,11 @@ fn link_impl<'a>(
     }
     let mut functions: Vec<_> = live_code.into_positions();
     functions.sort_unstable();
-    let function_ids: HashMap<_, _> = functions
-        .iter()
-        .enumerate()
-        .map(|(i, r)| (*r, imports.len() as u32 + i as u32))
-        .collect();
+    let mut function_ids =
+        RaggedTable::filled(objects.iter().map(|object| object.code.len()), None);
+    for (index, &(oi, ci)) in functions.iter().enumerate() {
+        function_ids[oi][ci] = Some(imports.len() as u32 + index as u32);
+    }
     let mut data: Vec<_> = live_data.into_positions();
     data.sort_unstable_by_key(|&(oi, di)| {
         (
@@ -1716,7 +1716,8 @@ fn link_impl<'a>(
         } else {
             match s.kind {
                 0 => Some(u64::from(
-                    function_ids[&(r.0, s.index as usize - o.imports.len())],
+                    function_ids[r.0][s.index as usize - o.imports.len()]
+                        .expect("missing function index"),
                 )),
                 1 => Some(
                     strings
@@ -2799,16 +2800,22 @@ fn link_impl<'a>(
         for (i, (import, _)) in imports.iter().enumerate() {
             names.insert(i as u32, import.name.clone());
         }
-        for (&(oi, ci), &index) in &function_ids {
-            if let Some(symbol) = objects[oi]
-                .symbols
-                .iter()
-                .find(|s| s.kind == 0 && s.index as usize == ci + objects[oi].imports.len())
-            {
-                names.insert(index, symbol.name.clone());
+        // Visit each symbol once. The first alias supplies the fallback name;
+        // explicit debug names below still override it.
+        for (oi, object) in objects.iter().enumerate() {
+            for symbol in object.symbols.iter().filter(|symbol| symbol.kind == 0) {
+                if let Some(index) = (symbol.index as usize)
+                    .checked_sub(object.imports.len())
+                    .and_then(|ci| function_ids[oi].get(ci))
+                    .copied()
+                    .flatten()
+                {
+                    names.entry(index).or_insert_with(|| symbol.name.clone());
+                }
             }
         }
-        for (&(oi, ci), &index) in &function_ids {
+        for &(oi, ci) in &functions {
+            let index = function_ids[oi][ci].expect("missing function index");
             if let Some(debug) = objects[oi]
                 .debug_names
                 .get(&(1, (ci + objects[oi].imports.len()) as u32))

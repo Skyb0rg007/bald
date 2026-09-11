@@ -2222,6 +2222,38 @@ counter:
         self.assertNotEqual(failed.returncode,0)
         self.assertIn('compile input with -fPIC',failed.stderr)
 
+    def test_function_names_preserve_first_alias_and_debug_override(self):
+        def leb(n):
+            out = bytearray()
+            while n >= 128:
+                out.append((n & 127) | 128); n >>= 7
+            return bytes(out) + bytes([n])
+        def blob(b): return leb(len(b)) + b
+        def section(k, b): return bytes([k]) + blob(b)
+        symbols = (bytes([3, 0, 0, 0]) + blob(b'first_alias') +
+                   bytes([0, 0, 0]) + blob(b'result') + bytes([0, 0, 1]) + blob(b'dead'))
+        base = (b'\0asm\1\0\0\0' + section(1, bytes([1, 0x60, 0, 1, 0x7f])) +
+                section(3, bytes([2, 0, 0])) +
+                section(10, bytes([2]) + blob(bytes([0, 0x41, 42, 0x0b])) +
+                        blob(bytes([0, 0x41, 0, 0x0b]))) +
+                section(0, blob(b'linking') + bytes([2]) + section(8, symbols)))
+        for debug in [False, True]:
+            obj = self.dir/'aliases.o'
+            names = section(1, bytes([2, 0]) + blob(b'debug_result') + bytes([1]) + blob(b'debug_dead'))
+            obj.write_bytes(base + (section(0, blob(b'name') + names) if debug else b''))
+            out = self.link([obj], '--export=result')
+            self.assertEqual(self.execute(out, 'e.result()'), 42)
+            # Read the actual name subsection, not linking symbols or exports.
+            script = """const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));
+              const b=new Uint8Array(WebAssembly.Module.customSections(m,'name')[0]);let p=0;
+              function u(){let n=0,s=0,c;do{c=b[p++];n|=(c&127)<<s;s+=7}while(c&128);return n}
+              let names={};while(p<b.length){let k=u(),n=u(),end=p+n;
+                if(k===1){let count=u();for(let i=0;i<count;i++){let id=u(),len=u();
+                  names[id]=Buffer.from(b.slice(p,p+len)).toString();p+=len}}p=end}
+              console.log(JSON.stringify(names));"""
+            actual = json.loads(run(NODE, '-e', script, out).stdout)
+            self.assertEqual(actual, {'0': 'debug_result' if debug else 'first_alias'})
+
     def test_compressed_function_offset_metadata(self):
         def leb(n):
             out=bytearray()
