@@ -409,11 +409,11 @@ fn link_impl<'a>(
                         lto.add(member.name, member.data, opts)?;
                     } else {
                         let metadata = lto.metadata(member.data, opts)?;
-                        lazy.push(crate::archive::Lazy {
-                            name: member.name,
-                            bytes: member.data,
-                            definitions: crate::lto::Lto::definitions(&metadata)?,
-                        });
+                        lazy.push(crate::archive::Lazy::bitcode(
+                            member.name,
+                            member.data,
+                            metadata,
+                        )?);
                     }
                 } else if *whole {
                     objects.push(crate::reports::parse(
@@ -430,11 +430,7 @@ fn link_impl<'a>(
             let name = storage.retain(path.display().to_string());
             if bald_llvm_lto::is_bitcode(bytes) {
                 let metadata = lto.metadata(bytes, opts)?;
-                lazy.push(crate::archive::Lazy {
-                    name,
-                    bytes,
-                    definitions: crate::lto::Lto::definitions(&metadata)?,
-                });
+                lazy.push(crate::archive::Lazy::bitcode(name, bytes, metadata)?);
             } else {
                 lazy.push(crate::archive::Lazy::new(name, bytes)?);
             }
@@ -453,8 +449,7 @@ fn link_impl<'a>(
     let mut extraction =
         bald_archive_extract::MemberOrder::<usize>::new(lazy.iter().map(|member| {
             member
-                .definitions
-                .iter()
+                .definitions()
                 .map(|name| names.intern(name))
                 .collect::<Vec<_>>()
         }));
@@ -558,11 +553,10 @@ fn link_impl<'a>(
             let member = &mut lazy[index];
             if opts.why_extract.is_some() {
                 let symbol = member
-                    .definitions
-                    .iter()
+                    .definitions()
                     .find(|n| needed.contains(&names.intern(n)))
                     .unwrap()
-                    .clone();
+                    .to_owned();
                 let reference = objects
                     .iter()
                     .enumerate()
@@ -573,7 +567,15 @@ fn link_impl<'a>(
                 extraction_rows.push((reference, member.name.to_owned(), symbol));
             }
             if bald_llvm_lto::is_bitcode(member.bytes) {
-                lto.add(member.name, member.bytes, opts)?;
+                lto.add_metadata(
+                    member.name,
+                    member.bytes,
+                    member
+                        .bitcode_metadata
+                        .take()
+                        .expect("unselected bitcode metadata"),
+                    opts,
+                )?;
             } else {
                 objects.push(crate::reports::parse(
                     opts,
@@ -697,6 +699,8 @@ fn link_impl<'a>(
     };
     crate::reports::extracted(opts, &extraction_rows)?;
     timer.phase("wasm-resolution");
+    // Archive closure is complete; release metadata for unused bitcode members.
+    drop(lazy);
     let mut definition_stubs = HashSet::new();
     let mut suppressed_exports = HashSet::new();
     for warning in duplicate_warnings {
