@@ -798,3 +798,103 @@ fn standalone_manifest_resources_are_readable_for_exes_dlls_and_arm64() {
         }
     }
 }
+
+#[test]
+fn ehcont_tables_match_lld_and_drop_dead_comdat_targets() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        let source = r#"
+.def @feat.00; .scl 3; .type 0; .endef
+.set @feat.00, 0x4800
+.text
+.globl entry
+entry: nop
+continuation: ret
+.section .text$dead,"xr",discard,dead
+.globl dead
+dead: ret
+.section .gehcont$y,"dr"
+.symidx continuation
+.symidx dead
+.symidx entry
+.symidx continuation
+.section .rdata,"dr"
+.p2align 3
+.globl _load_config_used
+_load_config_used:
+.long 280
+.zero 124
+.quad __guard_fids_table
+.quad __guard_fids_count
+.long __guard_flags
+.zero 116
+.quad __guard_eh_cont_table
+.quad __guard_eh_cont_count
+.quad entry
+.quad continuation
+"#;
+        let object = t.cc_flags(target, "ehcont.s", source, &[]);
+        for (mode, flags, count) in [
+            ("/GUARD:EHCONT", 0x400500, 2),
+            ("/GUARD:CF,EHCONT", 0x410500, 2),
+            ("/GUARD:CF,EHCONT,NOEHCONT", 0x10500, 0),
+            ("/GUARD:CF,EHCONT,NO", 0x100, 0),
+        ] {
+            for linker in [bald_executable(), std::path::PathBuf::from("lld-link")] {
+                let image = t.path("ehcont.exe");
+                run(Command::new(linker)
+                    .args([
+                        "/ENTRY:entry",
+                        "/NODEFAULTLIB",
+                        "/SUBSYSTEM:CONSOLE",
+                        "/OPT:REF,NOICF",
+                        mode,
+                    ])
+                    .arg(format!("/OUT:{}", image.display()))
+                    .arg(&object));
+                let (rva, size) = pe_data_directory(&image, 10);
+                assert_eq!(size, 280);
+                let config = read_at_rva(&image, u64::from(rva), 296);
+                let u64_at = |at| u64::from_le_bytes(config[at..at + 8].try_into().unwrap());
+                assert_eq!(
+                    u32::from_le_bytes(config[144..148].try_into().unwrap()),
+                    flags
+                );
+                assert_eq!(u64_at(272), count);
+                if count == 0 {
+                    assert_eq!(u64_at(264), 0);
+                } else {
+                    let values = read_at_rva(&image, u64_at(264) - 0x140000000, 8);
+                    let actual: Vec<_> = values
+                        .chunks_exact(4)
+                        .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as u64)
+                        .collect();
+                    assert_eq!(
+                        actual,
+                        [u64_at(280) - 0x140000000, u64_at(288) - 0x140000000]
+                    );
+                }
+            }
+        }
+        let malformed = t.cc_flags(
+            target,
+            "bad-ehcont.s",
+            &source.replace(".symidx continuation", ".long 0x7fffffff"),
+            &[],
+        );
+        let result = Command::new(bald_executable())
+            .args(["--no-fork", "/ENTRY:entry", "/GUARD:EHCONT"])
+            .arg(format!("/OUT:{}", t.path("invalid.exe").display()))
+            .arg(malformed)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("symbol index is out of range"),
+            "{result:?}"
+        );
+    }
+}

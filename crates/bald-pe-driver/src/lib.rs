@@ -1413,6 +1413,8 @@ fn link_inner<'link>(
             timestamp: pe_args.timestamp,
             cet_compat: pe_args.cet_compat,
             guard_cf: pe_args.guard_cf,
+            guard_longjmp: pe_args.guard_longjmp,
+            guard_ehcont: pe_args.guard_ehcont,
             delay_load: pe_args.delay_load.clone(),
             export_all_symbols: pe_args.export_all_symbols,
             exports: explicit_exports,
