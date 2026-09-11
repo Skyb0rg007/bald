@@ -113,3 +113,7 @@ continue, but are not prerequisites hidden behind a claim of universal parity.
 
 The subsequent CI, packaging, application and performance follow-up is recorded
 in [followup.md](scripts/results/wasm-2026-09-11/followup.md).
+
+The current-host follow-up adds measured LTO metadata reuse, Wine execution, an
+Ubuntu 22.04 userspace package and additional runtime coverage. The sparse-cache
+prototype was evaluated and rejected. See [host-gaps.md](scripts/results/wasm-2026-09-11/host-gaps.md).

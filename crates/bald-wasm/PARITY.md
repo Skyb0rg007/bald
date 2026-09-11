@@ -44,8 +44,10 @@ cases remain covered separately. Further projects and compiler versions can exte
 
 Runtime-path tests cover `$ORIGIN` lookup in a separate Emscripten filesystem
 directory, including failure without the path. The pinned loader uses this
-filesystem search after runtime initialization; startup preloading search
-behavior remains outside that coverage.
+filesystem search after runtime initialization. Startup-path coverage now compares
+both library producers and both main linkers in wasm32/wasm64: the pinned loader
+does not search rpaths before initialization, while explicit `locateFile` routing
+passes all combinations (`test-wasm-startup-path.py`).
 
 Symbolic-binding tests compare native/full-LTO/ThinLTO and partial inputs against
 LLD, including function pointers, weak definitions, compression and memory64.
@@ -93,9 +95,12 @@ reader/worker backend with relative runtime lookup. Package acceptance moves the
 installation, removes LLVM from PATH, verifies loaded LLVM libraries come from
 the package, and exercises Clang driver selection, full/ThinLTO and both memory
 widths. This packages the selected LLVM runtime components; compatibility with
-other compiler versions remains a separate validation task. Linux x86_64 on
-Ubuntu 24.04 is validated; macOS and Windows packaging paths are implemented
-and await native runs of the manual acceptance workflow. The first hosted
+other compiler versions remains a separate validation task. Linux x86_64 packages are validated on
+Ubuntu 24.04 and against an isolated Ubuntu 22.04/glibc 2.35 userspace. The latter
+requires linker binaries, LLVM and its worker built for that older baseline.
+Windows MinGW binaries and a matching Windows LLVM reader/worker pass full/ThinLTO
+and relocation under Wine through both entry points. This does not establish
+native Windows/MSVC or macOS packaging acceptance; those remain pending. The first hosted
 attempt was rejected before runner allocation by an account billing/spending
 limit; see [the attempt record](../../scripts/results/wasm-2026-09-11/native-ci-attempt.json).
 An independent build of the pinned LLVM 22 SDK also passes packaging and
@@ -143,3 +148,9 @@ Additional acceptance includes Rust 1.96.0 direct and partial WASI/core links,
 and SQLite 3.50.4 through Emscripten 4.0.14 in native, debug, full-LTO and
 ThinLTO modes. SQLite exercises a 10,000-row transaction, index, rollback,
 aggregate and JSON query with both bald and the SDK linker.
+
+Current-host follow-up: bitcode archive metadata is reused when a member is
+selected, with definition names borrowed from that metadata. Wasmtime 48.0.2
+also validates C WASI, Rust WASI and Rust core outputs from direct/partial links
+with Rust 1.96.0 and 1.97.1. See [the host follow-up](../../scripts/results/wasm-2026-09-11/host-gaps.md)
+for performance, Wine, older-Linux and fresh SDK extraction evidence.

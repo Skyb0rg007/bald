@@ -24,6 +24,7 @@ def main():
     parser.add_argument('--clang', default='clang')
     parser.add_argument('--node', default='node')
     parser.add_argument('--report', type=Path)
+    parser.add_argument('--runtime-lib-dir', type=Path, help='use only system libraries and loaders from this directory (e.g. an older Linux sysroot)')
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error('requires root for the isolated filesystem; run this test with sudo')
@@ -46,6 +47,15 @@ def main():
     assert set(runtime) == set(metadata['system_dependencies']), 'runtime dependency manifest is stale'
     interpreters = sorted({run('patchelf', '--print-interpreter', path)
                            for path in [package/'bin/bald', package/'bin/bald-wasm', worker]})
+    def runtime_file(name, fallback):
+        if args.runtime_lib_dir is None:
+            return Path(fallback)
+        directory = args.runtime_lib_dir.resolve()
+        path = (directory/name).resolve()
+        assert path.is_relative_to(directory) and path.is_file(), f'missing or external runtime library: {name}'
+        return path
+    runtime = {name: runtime_file(name, path) for name, path in runtime.items()}
+    loaders = {name: runtime_file(Path(name).name, name) for name in interpreters}
     checks = []
     with tempfile.TemporaryDirectory(prefix='bald-no-host-llvm-') as temporary:
         build = Path(temporary)
@@ -61,7 +71,7 @@ def main():
             assert interpreter.startswith('/'), interpreter
             destination = root/interpreter.lstrip('/')
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(interpreter, destination)
+            shutil.copy2(loaders[interpreter], destination)
         for name, minor in [('null', 3), ('zero', 5), ('random', 8), ('urandom', 9)]:
             os.mknod(root/'dev'/name, stat.S_IFCHR | 0o666, os.makedev(1, minor))
         # No compiler, shell, loader cache, host /usr or host /proc is copied.
@@ -160,6 +170,8 @@ def main():
             assert 'LLVM bitcode requires' in result.stderr, result.stderr
             assert protected.read_bytes() == b'previous output'
     report = {'llvm_version': metadata['llvm_version'], 'host': metadata['host'],
+              'runtime_library_directory': str(args.runtime_lib_dir) if args.runtime_lib_dir else None,
+              'runtime_sha256': {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in {**runtime, **loaders}.items()},
               'package_manifest_sha256': hashlib.sha256((package/'package.json').read_bytes()).hexdigest(),
               'isolation': 'fresh root; private mount and PID namespaces; private proc; no host /usr or LLVM',
               'system_dependencies': sorted(runtime), 'elf_interpreters': interpreters,

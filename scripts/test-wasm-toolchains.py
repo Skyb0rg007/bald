@@ -15,6 +15,7 @@ p.add_argument('--linker', required=True, type=Path)
 p.add_argument('--partial', action='store_true', help='insert a relocatable link before the final link')
 p.add_argument('--sysroot', required=True, type=Path)
 p.add_argument('--resource-dir', type=Path)
+p.add_argument('--wasmtime', type=Path, help='also validate every output with this Wasmtime executable')
 a = p.parse_args()
 linker = a.linker.resolve()
 if a.partial:
@@ -55,12 +56,18 @@ int main(void) {
     run(clang, '--target=wasm32-wasi', f'--sysroot={a.sysroot}', *flags,
         f'-fuse-ld={linker}', c, '-o', out)
     assert run(node, wasi, out).strip() == 'answer=42'
+    if a.wasmtime:
+        assert run(a.wasmtime, 'run', out).strip() == 'answer=42'
+        print('PASS: Wasmtime C WASI')
     print('PASS: C WASI libc, malloc/free and printf')
     rs = d/'hello.rs'
     rs.write_text('fn main() { let v:Vec<i32>=(1..=6).collect(); println!("answer={}",v.iter().sum::<i32>()*2); }')
     out = d/'rust.wasm'
     run(rustc, '--target', 'wasm32-wasip1', '-C', 'opt-level=1', '-C', f'linker={linker}', rs, '-o', out)
     assert run(node, wasi, out).strip() == 'answer=42'
+    if a.wasmtime:
+        assert run(a.wasmtime, 'run', out).strip() == 'answer=42'
+        print('PASS: Wasmtime Rust WASI')
     print('PASS: Rust WASI standard library, allocator and stdout')
     rs.write_text('#[no_mangle] pub extern "C" fn answer(n:i32)->i32 { let v:Vec<i32>=(1..=n).collect(); v.iter().sum::<i32>()*2 }')
     out = d/'core.wasm'
@@ -69,4 +76,7 @@ int main(void) {
 const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports;
 console.log(e.answer(6));''', out)
     assert result.strip() == '42'
+    if a.wasmtime:
+        assert run(a.wasmtime, 'run', '--invoke', 'answer', out, '6').strip() == '42'
+        print('PASS: Wasmtime Rust core')
     print('PASS: Rust core WebAssembly library and allocator')

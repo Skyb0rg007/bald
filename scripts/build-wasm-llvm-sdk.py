@@ -8,10 +8,27 @@ from pathlib import Path
 import platform
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
 
 REVISION = '1cc84bcc08f723a6ba9d845c3fed1777547f45f9'
 SOURCE_SHA256 = 'ef47b1de67e897fc838d9610dc803da5d123edb14ffe5dbb691154f2ba9ac40a'
+
+def extract_source(archive, source):
+    """Extract only build dependencies, without publishing an incomplete tree."""
+    source = Path(source)
+    if source.exists():
+        return
+    # The monorepo includes intentionally external Clang test symlinks.
+    # Build only LLVM and its shared CMake/third-party dependencies; keep
+    # tarfile's safe extraction checks for every selected member. Publish
+    # atomically so an interrupted extraction cannot look like a ready tree.
+    with tempfile.TemporaryDirectory(prefix='.llvm-source-', dir=source.parent) as temporary:
+        with tarfile.open(archive) as tar:
+            members = (member for member in tar if len(member.name.split('/')) > 1
+                       and member.name.split('/')[1] in ('llvm', 'cmake', 'third-party'))
+            tar.extractall(temporary, members=members, filter='data')
+        Path(temporary, 'llvm-project-'+REVISION).rename(source)
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -26,7 +43,7 @@ def main():
     windows = os.name == 'nt'
     suffix = '.exe' if windows else ''
     identity = {'revision': REVISION, 'source_sha256': SOURCE_SHA256,
-                'host': platform.system(), 'machine': platform.machine(), 'recipe': 2}
+                'host': platform.system(), 'machine': platform.machine(), 'recipe': 3}
     if platform.system() == "Darwin":
         identity["deployment_target"] = os.environ.get("MACOSX_DEPLOYMENT_TARGET")
     if stamp.exists():
@@ -43,9 +60,9 @@ def main():
         temporary.rename(archive)
     if hashlib.sha256(archive.read_bytes()).hexdigest() != SOURCE_SHA256:
         raise RuntimeError('LLVM source checksum mismatch')
-    source = d/('llvm-project-'+REVISION)
+    source = d/'source'
     if not source.exists():
-        with tarfile.open(archive) as tar: tar.extractall(d, filter='data')
+        extract_source(archive, source)
     build = d/'build'
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(source/'llvm'), '-B', str(build),
                     '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX='+str(install),

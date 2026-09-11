@@ -230,3 +230,13 @@ budget is configurable when starting a manual run.
   runtime validation. Build `bald-wasm` with `--release` first.
 
 See [the backend documentation](../crates/bald-wasm/README.md) for scope.
+
+Additional WebAssembly acceptance tools:
+
+- `test-wasm-toolchains.py --wasmtime PATH`: run C/Rust outputs in Node and Wasmtime.
+- `test-wasm-startup-path.py`: compare Emscripten startup dependency search and explicit `locateFile` routing.
+- `build-wasm-wine-backend.py` and `test-wasm-wine.py`: cross-build and exercise Windows LLVM workers under Wine.
+- `test-wasm-sdk-source.py`: safe, atomic extraction of the pinned LLVM source subset.
+- `test-wasm-package-isolated.py --runtime-lib-dir DIR`: test with an older Linux userspace's libraries and loader.
+- `bench-wasm-captured.py`: reuse isolated-link measurement on identical captured Emscripten inputs.
+- `wasm-lto-archive-corpus.py`: prepare a mostly-unused bitcode archive for memory/performance checks.

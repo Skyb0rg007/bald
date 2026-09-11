@@ -30,10 +30,14 @@ def main():
     parser.add_argument('--llvm-config', default='llvm-config')
     parser.add_argument('--llvm-license', type=Path, help='LLVM distribution license/notices file')
     parser.add_argument('--cxx', help='compiler override for the worker')
+    parser.add_argument('--worker', type=Path, help='package an already-built matching worker')
+    parser.add_argument('--binaries-dir', type=Path, help='package prebuilt bald and bald-wasm binaries from this directory')
     parser.add_argument('--clang', help='matching SDK Clang for preflight fixtures (defaults to llvm-config bindir)')
     parser.add_argument('--profile', choices=['release', 'ci-test'], default='release')
     parser.add_argument('--jobs', type=int, default=2)
     args = parser.parse_args()
+    if args.worker and (args.cxx or not args.worker.is_file()):
+        parser.error('--worker requires an existing executable and cannot be combined with --cxx')
     if sys.platform not in ('linux', 'darwin', 'win32'):
         parser.error('supported package hosts are Linux, macOS and Windows')
     suffix = '.exe' if os.name == 'nt' else ''
@@ -43,7 +47,7 @@ def main():
     if output.exists():
         parser.error('--output must not exist; build a new package before replacing an installation')
     host_tools = {'linux': ['ldd', 'patchelf'], 'darwin': ['otool', 'install_name_tool', 'codesign'], 'win32': []}[sys.platform]
-    for tool in ['cargo', args.llvm_config, *host_tools]:
+    for tool in [*(['cargo'] if not args.binaries_dir else []), args.llvm_config, *host_tools]:
         if not shutil.which(tool):
             parser.error(f'required build tool not found: {tool}')
     version = run(args.llvm_config, '--version')
@@ -66,11 +70,17 @@ def main():
     if license_path is None or not license_path.is_file():
         parser.error('pass --llvm-license with the selected LLVM distribution license/notices')
 
-    subprocess.run(['cargo', 'build', '--locked', '--profile', args.profile,
-                    '-j', str(args.jobs), '-p', 'bald', '-p', 'bald-wasm'], cwd=ROOT, check=True)
-    metadata = json.loads(run('cargo', 'metadata', '--no-deps', '--format-version=1',
-                              '--manifest-path', ROOT/'Cargo.toml'))
-    binaries = Path(metadata['target_directory']) / args.profile
+    if args.binaries_dir:
+        binaries = args.binaries_dir.resolve()
+        for name in ['bald', 'bald-wasm']:
+            if not (binaries/(name+suffix)).is_file():
+                parser.error(f'missing prebuilt executable: {binaries/(name+suffix)}')
+    else:
+        subprocess.run(['cargo', 'build', '--locked', '--profile', args.profile,
+                        '-j', str(args.jobs), '-p', 'bald', '-p', 'bald-wasm'], cwd=ROOT, check=True)
+        metadata = json.loads(run('cargo', 'metadata', '--no-deps', '--format-version=1',
+                                  '--manifest-path', ROOT/'Cargo.toml'))
+        binaries = Path(metadata['target_directory']) / args.profile
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.bald-wasm-package-', dir=output.parent) as temporary:
         stage = Path(temporary)/'install'
@@ -86,11 +96,14 @@ def main():
         else:
             (bindir/'wasm-ld').symlink_to('bald-wasm')
         worker = backend/f'bald-lto-worker-{major}{suffix}'
-        command = [sys.executable, str(ROOT/'scripts/build-lto-worker.py'),
-                   '--llvm-config', args.llvm_config, '--output', str(worker)]
-        if args.cxx:
-            command.extend(['--cxx', args.cxx])
-        subprocess.run(command, check=True)
+        if args.worker:
+            shutil.copy2(args.worker, worker)
+        else:
+            command = [sys.executable, str(ROOT/'scripts/build-lto-worker.py'),
+                       '--llvm-config', args.llvm_config, '--output', str(worker)]
+            if args.cxx:
+                command.extend(['--cxx', args.cxx])
+            subprocess.run(command, check=True)
         shutil.copy2(library, backend/library_name)
         bundle_runtime(library, worker, backend, search, readobj)
         manifest = {'version': 1, 'llvm_major': major, 'llvm_version': version,
@@ -139,10 +152,12 @@ def main():
                     system[name] = str(resolved)
         package = {
             'version': 1, 'llvm_version': version, 'host': run(args.llvm_config, '--host-target'),
-            'build_libc': platform.libc_ver(), 'build_os': platform.platform(),
+            'build_libc': None if args.binaries_dir else platform.libc_ver(),
+            'build_os': None if args.binaries_dir else platform.platform(),
+            'packaging_libc': platform.libc_ver(), 'packaging_os': platform.platform(),
             'compatibility': {'host': sys.platform, 'machine': platform.machine(),
-                              'macos_deployment_target': os.environ.get('MACOSX_DEPLOYMENT_TARGET')},
-            'profile': args.profile, 'worker': identity,
+                              'macos_deployment_target': None if args.binaries_dir else os.environ.get('MACOSX_DEPLOYMENT_TARGET')},
+            'profile': 'prebuilt' if args.binaries_dir else args.profile, 'worker': identity,
             'system_dependencies': sorted(system),
             'sha256': {str(p.relative_to(stage)): hashlib.sha256(p.read_bytes()).hexdigest()
                        for p in sorted(stage.rglob('*')) if p.is_file()},

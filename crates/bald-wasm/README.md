@@ -271,10 +271,13 @@ Cargo, LLVM development files and Python; Linux additionally uses `ldd` and
 uses the SDK's `llvm-readobj`. Application
 developers using the package do not need LLVM development files or a separate
 LLVM installation. The package still requires compatible host system libraries;
-the validated Linux baseline is Ubuntu 24.04 x86_64 (glibc 2.39). Build on an
-older distribution to target an older baseline and validate there. macOS uses
+validated Linux packages include Ubuntu 24.04 x86_64 (glibc 2.39) and an
+Ubuntu 22.04 build tested against glibc 2.35. Build all components against the
+older baseline to target it; packaging newer binaries does not lower their
+libc requirements. macOS uses
 relative dylib references and ad-hoc signing; Windows colocates LLVM DLLs with
-the worker. These native paths await hosted acceptance runs. The manual macOS
+the worker. MinGW Windows executables and a matching Windows LLVM backend pass relocation
+and full/ThinLTO under Wine. Native Windows/MSVC and macOS acceptance remain pending. The manual macOS
 job targets macOS 14 or newer.
 
 For an SDK that ships compiler executables but no LLVM development libraries,
@@ -539,3 +542,45 @@ This build dependency is bundled into the resulting runtime package.
 3.50.4 amalgamation and runs native, debug, full-LTO and ThinLTO application
 checks against bald and the SDK linker. Rust compatibility checks additionally
 cover 1.96.0 using `RUSTUP_TOOLCHAIN=1.96.0` with `test-wasm-toolchains.py`.
+
+### Additional host and runtime acceptance
+
+Use `--binaries-dir /path/to/prebuilt/bin --worker /path/to/prebuilt/worker`
+with `package-wasm-toolchain.py` to package artifacts built in an older Linux
+userspace. The reader SDK must match that worker. Prebuilt inputs still undergo
+backend identity and ordinary full/ThinLTO preflight checks. Their build OS/libc
+are left unknown in the manifest; the packaging host is recorded separately.
+
+`test-wasm-package-isolated.py --runtime-lib-dir /path/to/old/sysroot/usr/lib/x86_64-linux-gnu`
+selects every system library and ELF loader from that directory, refusing missing
+or escaping paths. This tests an older userspace on the current kernel; it does
+not test an older kernel. Without this option the existing host-library isolation
+suite is unchanged.
+
+For Windows execution on Linux, cross-build both entry points using
+`cargo build --release --locked --target x86_64-pc-windows-gnu -p bald -p bald-wasm`.
+With an initialized, isolated Wine prefix and MinGW POSIX compilers:
+
+```sh
+python3 scripts/build-wasm-wine-backend.py --source /path/to/sdk/source \
+  --host-tools /path/to/native/llvm/build/bin --directory /path/to/windows-build \
+  --prefix /path/to/wine-prefix --jobs 2
+python3 scripts/test-wasm-wine.py --linker target/x86_64-pc-windows-gnu/release/bald-wasm.exe \
+  --backend /path/to/windows-build/backend --prefix /path/to/wine-prefix \
+  --clang /path/to/matching/clang --ar /path/to/llvm-ar --node /path/to/node \
+  --report /path/to/wine-results.json
+```
+
+Repeat with `bald.exe` for unified dispatch. `--lto-library /path/to/LTO.dll`
+instead of `--backend` tests the C API path. Wine checks include both memory
+widths, native/full/ThinLTO, archives, partial links, relocation through paths
+with spaces, and preservation of previous output when backend files disappear.
+The cross-build helper statically links its MinGW runtime dependencies. This is
+a test backend, not native MSVC packaging or signed-release validation.
+
+`test-wasm-toolchains.py --wasmtime /path/to/wasmtime` runs each C/Rust output
+with both Node and Wasmtime. The additional tested engine is Wasmtime 48.0.2.
+`test-wasm-startup-path.py --sdk /path/to/emsdk --linker /path/to/bald-wasm
+--report /path/to/startup.json` tests the pinned Emscripten 4.0.14 startup-search
+limitation and explicit `locateFile` routing, with bald/LLD library and host
+combinations in both widths.

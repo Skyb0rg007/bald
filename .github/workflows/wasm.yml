@@ -30,6 +30,7 @@ jobs:
         run: |
           cargo test --profile ci-test --locked -p bald-wasm
           python3 scripts/test-wasm-package-hosts.py
+          python3 scripts/test-wasm-sdk-source.py
       - name: Differential links and runtime tests
         run: |
           python3 scripts/test-wasm.py target/ci-test/bald-wasm
