@@ -2124,16 +2124,32 @@ fn link_impl<'a>(
     let mut prefix = Vec::new();
     uint(&mut prefix, function_count);
     let mut code_offset = prefix.len() as u32;
+    let retained_dwarf = objects.iter().enumerate().any(|(i, o)| {
+        active[i]
+            && o.custom
+                .iter()
+                .any(|c| c.name.starts_with(".debug_") && opts.keep_custom(&c.name))
+    });
     for &(oi, ci) in &functions {
+        let (body, mut location) = crate::segments::rewrite_code(
+            &objects[oi],
+            ci,
+            objects[oi].code[ci].bytes,
+            |di| passive_ids[&(oi, di)],
+            |ei| element_ids[&(oi, ei)],
+            false,
+        )?;
+        ensure!(
+            body.len() == objects[oi].code[ci].bytes.len() || !retained_dwarf,
+            "segment index growth with retained DWARF is unsupported; use --strip-debug"
+        );
         prefix.clear();
-        uint(&mut prefix, objects[oi].code[ci].bytes.len().try_into()?);
+        uint(&mut prefix, body.len().try_into()?);
         code_offset += prefix.len() as u32;
-        code_offsets[oi][ci] = Some(crate::compress::Location {
-            start: code_offset,
-            removed: vec![],
-        });
+        location.start = code_offset;
+        code_offsets[oi][ci] = Some(location);
         code_offset = code_offset
-            .checked_add(objects[oi].code[ci].bytes.len().try_into()?)
+            .checked_add(body.len().try_into()?)
             .context("code section overflow")?;
     }
     let custom_strings = crate::strings::Strings::custom(opts, &objects, &active)?;
@@ -2290,14 +2306,15 @@ fn link_impl<'a>(
                 !chunk.relocs.iter().any(|r| matches!(r.kind, 8 | 22)),
                 "function-offset relocation in compressed code is unsupported"
             );
-            let mut patched = patch(oi, chunk, None, false, &code_offsets)?;
-            crate::segments::patch_data_indices(&objects[oi], ci, &mut patched, |di| {
-                passive_ids[&(oi, di)]
-            })?;
-            crate::elements::patch_indices(&objects[oi], ci, &mut patched, |ei| {
-                element_ids[&(oi, ei)]
-            })?;
-            let (bytes, mut location) = crate::compress::body(&patched, &chunk.relocs)?;
+            let patched = patch(oi, chunk, None, false, &code_offsets)?;
+            let (bytes, mut location) = crate::segments::rewrite_code(
+                &objects[oi],
+                ci,
+                &patched,
+                |di| passive_ids[&(oi, di)],
+                |ei| element_ids[&(oi, ei)],
+                true,
+            )?;
             offset.clear();
             uint(&mut offset, bytes.len().try_into()?);
             position = position
@@ -2308,7 +2325,7 @@ fn link_impl<'a>(
             position = position
                 .checked_add(bytes.len().try_into()?)
                 .context("code section overflow")?;
-            compressed_bodies.push(bytes);
+            compressed_bodies.push(bytes.into_owned());
         }
         code_offsets = locations;
     }
@@ -2872,13 +2889,15 @@ fn link_impl<'a>(
         if opts.compress_relocations {
             blob(&mut p, &compressed_bodies[index]);
         } else {
-            let mut bytes = patch(i, &objects[i].code[ci], None, false, &code_offsets)?;
-            crate::segments::patch_data_indices(&objects[i], ci, &mut bytes, |di| {
-                passive_ids[&(i, di)]
-            })?;
-            crate::elements::patch_indices(&objects[i], ci, &mut bytes, |ei| {
-                element_ids[&(i, ei)]
-            })?;
+            let bytes = patch(i, &objects[i].code[ci], None, false, &code_offsets)?;
+            let (bytes, _) = crate::segments::rewrite_code(
+                &objects[i],
+                ci,
+                &bytes,
+                |di| passive_ids[&(i, di)],
+                |ei| element_ids[&(i, ei)],
+                false,
+            )?;
             blob(&mut p, &bytes);
         }
     }

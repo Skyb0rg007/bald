@@ -418,7 +418,7 @@ relocatable inputs. Shared and PIE objects still follow the existing loader ABI.
 
 `array.new_data`, `array.init_data`, `memory.init` and `data.drop` can reference
 literal passive data segments in GC objects. Their segment-index operands must
-use padded five-byte unsigned LEBs, without overlapping relocations. These
+use ordinary unsigned LEBs of any valid width, without overlapping relocations. These
 segments retain their individual identity and dropped state through final,
 partial and compressed links, independently of active-data merging. They are
 conservatively retained and cannot carry address symbols, relocations, TLS,
@@ -428,7 +428,7 @@ for objects containing GC passive data.
 
 `array.new_elem`, `array.init_elem`, `table.init` and `elem.drop` can reference
 passive element segments with constant-expression initializers. Segment
-indices use the same padded five-byte contract; `table.init` additionally needs
+indices also accept any valid unsigned LEB width; `table.init` additionally needs
 a padded `R_WASM_TABLE_NUMBER_LEB` relocation. Passive elements and their function
 and global targets are conservatively retained, with structural type remapping, symbol
 resolution, wrapping and signature-mismatch handling. Both expression and legacy
@@ -442,8 +442,16 @@ operands are remapped without requiring relocation records inside expressions;
 invalid indices or non-constant instructions are rejected. Full output validation
 checks expression result types and global mutability before publication.
 
-Shared-everything types, custom descriptors/exact references and continuation
-types are still outside this support.
+When remapped segment indices need more bytes, the linker grows the operands
+and updates subsequent relocation positions and function-offset references,
+including through repeated partial links and relocation compression. Existing
+padding is preserved when possible. Growth with retained DWARF is rejected with
+a diagnostic requiring `--strip-debug`, because line-program advances cannot be
+repaired from relocation records alone.
+
+Inputs using shared-everything types, custom descriptors/exact references or
+continuation types are rejected. These proposals are not part of this linker's
+supported object contract.
 
 Run the dedicated binary-object and runtime suite with Node 22 or newer:
 

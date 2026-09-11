@@ -54,6 +54,23 @@ def section(kind, b):
     return bytes([kind]) + blob(b)
 
 
+def sections(path):
+    stream = iter(path.read_bytes()[8:])
+    def uint():
+        value, shift = 0, 0
+        while True:
+            byte = next(stream)
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value
+            shift += 7
+    while True:
+        kind = next(stream, None)
+        if kind is None:
+            return
+        yield kind, bytes(next(stream) for _ in range(uint()))
+
+
 def vec(items):
     return leb(len(items)) + b''.join(items)
 
@@ -90,7 +107,7 @@ class Body:
         return self.op(b'\x0b')
 
     def data_index(self, index):
-        return self.op(bytes([(index >> (7 * i)) & 127 | (128 if i < 4 else 0) for i in range(5)]))
+        return self.op(leb(index))
 
 
 class GcTests(unittest.TestCase):
@@ -99,7 +116,7 @@ class GcTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
 
-    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=(), elements=()):
+    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=(), elements=(), offsets=()):
         parts = [section(1, vec(types))]
         imp = [name('env') + name(n) + b'\x00' + leb(t) for n, t in imports]
         imp += [name('env') + name(n) + b'\x03' + t for n, t in global_imports]
@@ -157,6 +174,13 @@ class GcTests(unittest.TestCase):
         if constructors:
             metadata += section(6, vec([leb(100) + leb(names[n]) for n in constructors]))
         parts.append(section(0, metadata))
+        if offsets:
+            offset_section = len(parts)
+            width = 8 if MEMORY64 else 4
+            parts.append(section(0, name('offsets') + bytes(width * len(offsets))))
+            parts.append(section(0, name('reloc.offsets') + leb(offset_section) + vec([
+                bytes([22 if MEMORY64 else 8]) + leb(i * width) + leb(names[symbol]) + signed(addend)
+                for i, (symbol, addend) in enumerate(offsets)])))
         if relocations:
             parts.append(section(0, name('reloc.CODE') + leb(code_section) + vec(relocations)))
         features = ['gc', 'reference-types', 'typed-function-references', 'atomics', 'bulk-memory'] + (['memory64'] if MEMORY64 else [])
@@ -473,8 +497,42 @@ class GcTests(unittest.TestCase):
         for out in self.roundtrips([obj]):
             self.execute(out, "(()=>{const n=e.result();try{e.result();return 'missing trap'}catch(x){return x instanceof WebAssembly.RuntimeError?n:'wrong error'}})()")
 
-    def test_element_indices_are_padded_and_nonoverlapping(self):
-        for operand, message in ((b'\x00', 'padded five-byte'), (b'\x81\x80\x80\x80\x00', 'invalid runtime element')):
+    def test_segment_growth_preserves_relocations_and_function_offsets(self):
+        pad = self.object('padding', [], data=[b''] * 130, elements=[b'\x05\x70\x00'] * 130)
+        for operand in (b'\x00', b'\x80\x00', b'\x80\x80\x00', b'\x80\x80\x80\x00', b'\x80\x80\x80\x80\x00'):
+            body = Body().op(b'\xfc\x09' + operand + b'\xfc\x0d' + operand + b'\x10').index(0, 'hidden', 0).op(b'\x1a')
+            body.op(b'\x01' * 109)  # Compact input grows across the body-size LEB boundary.
+            marker = len(body.data)
+            body.op(b'\x41\x2a').end()
+            obj = self.object('growth', [func(results=[I32])], [('hidden', 0, Body().op(b'\x41\x07').end()), ('result', 0, body)], data=[b''], elements=[b'\x05\x70\x00'], offsets=[('result', marker)])
+            for partial in (False, True):
+                inputs = [pad, obj]
+                if partial:
+                    combined = self.link(inputs, '-r', output='first.o')
+                    inputs = [self.link([combined], '-r', output='second.o')]
+                for compressed in (False, True):
+                    flags = ['--strip-all', '--compress-relocations'] if compressed else []
+                    out = self.link(inputs, '--export=result', '--keep-section=offsets', *flags)
+                    self.execute(out)
+                    parts = list(sections(out))
+                    code = next(p for kind, p in parts if kind == 10)
+                    offsets = next(p[len(name('offsets')):] for kind, p in parts if kind == 0 and p.startswith(name('offsets')))
+                    self.assertEqual(int.from_bytes(offsets, 'little'), code.index(b'\x41\x2a\x0b'))
+
+    def test_segment_growth_rejects_stale_dwarf(self):
+        pad = self.object('padding', [], elements=[b'\x05\x70\x00'] * 130)
+        body = Body().op(b'\xfc\x0d').data_index(0).op(b'\x41\x2a').end()
+        obj = self.object('debug', [func(results=[I32])], [('result', 0, body)], elements=[b'\x05\x70\x00'])
+        obj.write_bytes(obj.read_bytes() + section(0, name('.debug_test')))
+        for flags in ([], ['-r']):
+            self.assertIn('retained DWARF', self.link([pad, obj], '--export=result', *flags, ok=False))
+        self.execute(self.link([pad, obj], '--export=result', '--strip-debug'))
+        combined = self.link([pad, obj], '-r', '--strip-debug', output='stripped.o')
+        self.execute(self.link([combined], '--export=result'))
+        self.execute(self.link([obj], '--export=result'))  # No growth: debug is retained.
+
+    def test_element_indices_are_valid_and_nonoverlapping(self):
+        for operand, message in ((b'\x01', 'invalid runtime element'), (b'\x81\x80\x80\x80\x00', 'invalid runtime element')):
             body = Body().op(b'\xfc\x0d' + operand + b'\x41\x2a').end()
             obj = self.object('bad-element', [func(results=[I32])], [('result', 0, body)], elements=[b'\x05\x70\x00'])
             self.assertIn(message, self.link([obj], '--export=result', ok=False))
@@ -518,7 +576,7 @@ class GcTests(unittest.TestCase):
             self.execute(out, "(()=>{const n=e.result();try{e.result();return 'missing trap'}catch(x){return x instanceof WebAssembly.RuntimeError?n:'wrong error'}})()")
 
     def test_runtime_data_indices_are_validated(self):
-        for operand, message in ((b'\x00', 'padded five-byte'), (b'\x81\x80\x80\x80\x00', 'invalid runtime data')):
+        for operand, message in ((b'\x01', 'invalid runtime data'), (b'\x81\x80\x80\x80\x00', 'invalid runtime data')):
             body = Body().op(b'\x41\x00\x41\x01\xfb\x09').index(6, 0).op(operand).op(b'\x1a\x41\x2a').end()
             obj = self.object('bad-data', [ARRAY, func(results=[I32])], [('result', 1, body)], data=[b'\x00' * 4])
             self.assertIn(message, self.link([obj], '--export=result', ok=False))

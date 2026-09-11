@@ -77,7 +77,7 @@ fn gc_seed() -> Vec<u8> {
     wasm
 }
 
-/// Passive segment indices are padded but are not symbol relocations.
+/// Passive segment indices use ordinary compact ULEBs, not symbol relocations.
 fn passive_gc_seed() -> Vec<u8> {
     let mut wasm = b"\0asm\x01\0\0\0".to_vec();
     section(&mut wasm, 1, &[2, 0x5e, 0x7f, 1, 0x60, 0, 1, 0x7f]);
@@ -86,7 +86,7 @@ fn passive_gc_seed() -> Vec<u8> {
     let mut body = vec![0, 0x41, 0, 0x41, 1, 0xfb, 9];
     let first = body.len() as u8 + 2;
     body.extend([0x80, 0x80, 0x80, 0x80, 0]);
-    body.extend([0x80, 0x80, 0x80, 0x80, 0]);
+    body.push(0);
     body.extend([0x41, 0, 0xfb, 11]);
     let second = body.len() as u8 + 2;
     body.extend([0x80, 0x80, 0x80, 0x80, 0, 0x0b]);
@@ -117,7 +117,7 @@ fn element_gc_seed() -> Vec<u8> {
     let mut body = vec![0, 0x41, 0, 0x41, 1, 0xfb, 10];
     let first = body.len() as u8 + 7;
     body.extend([0x82, 0x80, 0x80, 0x80, 0]);
-    body.extend([0x80, 0x80, 0x80, 0x80, 0]);
+    body.push(0);
     body.extend([0x41, 0, 0xfb, 11]);
     let second = body.len() as u8 + 7;
     body.extend([0x82, 0x80, 0x80, 0x80, 0, 0xfb, 2]);
