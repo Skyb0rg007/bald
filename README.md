@@ -676,7 +676,7 @@ are checked alongside explicit runtime results.
 binary. The backend supports static C/C++ and Rust links, full/ThinLTO, shared
 memory, per-thread TLS, relocatable output, shared libraries and PIE main executables, with WASI and Emscripten
 acceptance programs.
-Linux toolchain integrators can use `scripts/package-wasm-toolchain.py` to build
+Toolchain integrators can use `scripts/package-wasm-toolchain.py` to build
 an installation with the selected SDK's WebAssembly LTO runtime included; the
 package supports Clang's normal linker-path selection and relocation as a unit.
 See [the WebAssembly backend documentation](crates/bald-wasm/README.md) for

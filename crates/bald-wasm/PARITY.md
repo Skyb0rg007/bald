@@ -88,12 +88,14 @@ full/ThinLTO shared and partial output in both memory widths. Worker discovery
 skips incompatible automatic candidates; explicit overrides remain strict, and
 failed installations preserve the existing worker.
 
-Linux toolchain packaging now installs both linker entry points and a paired LLVM
+Native toolchain packaging now installs both linker entry points and a paired LLVM
 reader/worker backend with relative runtime lookup. Package acceptance moves the
 installation, removes LLVM from PATH, verifies loaded LLVM libraries come from
 the package, and exercises Clang driver selection, full/ThinLTO and both memory
 widths. This packages the selected LLVM runtime components; compatibility with
-other compiler versions and host platforms remains a separate validation task.
+other compiler versions remains a separate validation task. Linux x86_64 on
+Ubuntu 24.04 is validated; macOS and Windows packaging paths are implemented
+and await native runs of the manual acceptance workflow.
 The package also passes 52 links in a fresh filesystem without host LLVM,
 including negative controls that remove the packaged runtime and preserve an
 existing output. See the [isolation report](../../scripts/results/wasm-2026-09-11/isolated-lto.md).
@@ -106,10 +108,11 @@ module-local alias targets being treated as global LTO symbols and enabled
 LLVM code-generation options such as the Wasm exception model in the worker.
 See the [SDK integration report](../../scripts/results/wasm-2026-09-11/emscripten-sdk-lto.md)
 for the pinned source revision, measured instruction counts and remaining
-performance gaps. These SDK LTO checks are manual acceptance runs; the current
-CI backend build remains LLVM 18.
+performance gaps. The manually dispatched `.github/workflows/wasm.yml` automates LLVM 18
+regressions, matching LLVM 22 SDK LTO, SQLite, isolation and native packaging.
+It has no push, pull-request or schedule trigger.
 
-The integration suite contains 146 tests per entry point. Differential tests use
+The integration suite contains 151 tests per entry point. Differential tests use
 LLVM 18 and the pinned LLVM 22 SDK where flags were added later. Both pinned linkers emit
 unreadable retained relocations for compressed memory64 output; that combination
 is checked against bald's reader/runtime result and the reference's runtime result.
@@ -124,3 +127,15 @@ current measurements are in [the closure report](../../scripts/results/wasm-2026
 
 Worker-inclusive full/ThinLTO instruction measurements and the advanced-LTO
 validation record are in [the advanced LTO report](../../scripts/results/wasm-2026-09-10/advanced-lto.md).
+
+Local `NO_STRIP` is an explicit retention policy: bald retains marked local
+functions under GC, including stripped output and partial-to-final links.
+LLD 18 and the pinned LLVM 22 instead drop the local marked function in the
+minimal differential fixture. `test_local_no_strip_retention_policy` locks down
+this deliberate difference; unrelated dead functions are still removed. This
+also explains retained demangler dump methods in the exception workload.
+
+Additional acceptance includes Rust 1.96.0 direct and partial WASI/core links,
+and SQLite 3.50.4 through Emscripten 4.0.14 in native, debug, full-LTO and
+ThinLTO modes. SQLite exercises a 10,000-row transaction, index, rollback,
+aggregate and JSON query with both bald and the SDK linker.

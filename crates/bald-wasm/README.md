@@ -254,7 +254,7 @@ Response quoting reuses the shared `--rsp-quoting=posix|windows` parser.
 
 ## LLVM resolution worker
 
-For a Linux toolchain installation with LTO ready to use, build a package against
+For a native toolchain installation with LTO ready to use, build a package against
 the LLVM development SDK used by that toolchain:
 
 ```sh
@@ -266,11 +266,16 @@ This builds `bin/bald`, `bin/bald-wasm` and a `bin/wasm-ld` alias. The installat
 includes the worker, `libLTO` and its required LLVM shared libraries under
 `lib/bald/wasm-lto`. It includes LLVM notices and a `package.json` with file hashes,
 LLVM version, build libc and non-LLVM system dependency names. The build requires
-Cargo, LLVM development files, Python, `ldd` and `patchelf`; application
+Cargo, LLVM development files and Python; Linux additionally uses `ldd` and
+`patchelf`, macOS uses `otool`, `install_name_tool` and `codesign`, and Windows
+uses the SDK's `llvm-readobj`. Application
 developers using the package do not need LLVM development files or a separate
 LLVM installation. The package still requires compatible host system libraries;
-build it on the oldest Linux distribution you intend to support. Other package
-host platforms have not been implemented or validated by this script.
+the validated Linux baseline is Ubuntu 24.04 x86_64 (glibc 2.39). Build on an
+older distribution to target an older baseline and validate there. macOS uses
+relative dylib references and ad-hoc signing; Windows colocates LLVM DLLs with
+the worker. These native paths await hosted acceptance runs. The manual macOS
+job targets macOS 14 or newer.
 
 For an SDK that ships compiler executables but no LLVM development libraries,
 build LLVM's `LLVM`, `LTO`, and `llvm-config` targets from the compiler's LLVM
@@ -282,7 +287,7 @@ including LLVM's versioned shared-library aliases. Pass that prefix's
 preflight compiler, `--cxx /path/to/host/clang++` for building the worker, and
 `--llvm-license /path/to/llvm/LICENSE.TXT` for the source distribution's notices.
 The standalone worker records the selected SDK's library directory in its runtime
-search path. Packaging replaces that path with `$ORIGIN`.
+search path. Packaging replaces that path with installation-relative lookup.
 `LLVM_DYLIB_COMPONENTS="LTO;WebAssembly"` limits a WebAssembly-only runtime to
 the LTO and target components it needs; the worker builder requests those
 components instead of every library in the development SDK.
@@ -503,3 +508,25 @@ backend concurrency independently of linker workers. `--lto-obj-path=PATH`
 saves generated native objects for inspection and reuse; additional objects
 use numbered suffixes. `--disable-verify` disables LLVM's internal IR verifier,
 while linker output validation remains enabled.
+
+### Manual acceptance workflow
+
+Run **WebAssembly acceptance** from GitHub Actions, selecting this branch (or
+use `gh workflow run wasm.yml --ref codex/wasm-linker` once the workflow is
+available). It runs only through `workflow_dispatch`: no push, PR or schedule
+triggers. The regular CI workflow no longer runs the Wasm acceptance job.
+The jobs cover LLVM 18 regression tests, a cached matching LLVM 22 development
+runtime, Emscripten full/ThinLTO through both entry points, SQLite, Linux
+isolation, and native macOS/Windows package relocation. A first SDK build can
+be substantial; subsequent runs cache the installed SDK by recipe and host.
+
+`scripts/build-wasm-llvm-sdk.py --directory /path/to/sdk --jobs 2` builds the
+checksum-pinned development runtime matching Emscripten 4.0.14 on each host.
+Pass its `install/bin/llvm-config` and `install/LLVM-NOTICES` to the packager.
+This build dependency is bundled into the resulting runtime package.
+
+`scripts/test-wasm-sqlite.py --sdk /path/to/emsdk --linker /path/to/bald-wasm
+--directory /path/to/sqlite-acceptance` downloads a checksum-pinned SQLite
+3.50.4 amalgamation and runs native, debug, full-LTO and ThinLTO application
+checks against bald and the SDK linker. Rust compatibility checks additionally
+cover 1.96.0 using `RUSTUP_TOOLCHAIN=1.96.0` with `test-wasm-toolchains.py`.

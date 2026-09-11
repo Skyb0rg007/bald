@@ -106,7 +106,10 @@ commands are in [backlog-results.md](scripts/results/wasm-2026-09-11/backlog-res
 | 25 | Measured | Seven RSS samples per native case; five per cold/warm LTO case, including actual generated-object retirement. Mostly-dead input cost is about 1.5 MiB (~4%); accepted alongside dense/partial gains, not presented as a memory win. |
 | 26 | Expanded | First-alias oracle, exhaustive segment-boundary oracle, truncated metadata and unordered/cross-group relocation tests; existing differential native/LTO/PIC/memory64 coverage retained. |
 
-This closes this bounded queue. The explicitly identified compatibility follow-up
-is whether local NO_STRIP retention should emulate LLD; it is not silently changed
-by these performance improvements. Broader corpus expansion and fuzzing can always
+This closes this bounded queue. The local NO_STRIP follow-up is resolved as an
+explicit retention policy, with differential regression coverage; see
+[PARITY.md](crates/bald-wasm/PARITY.md). Broader corpus expansion and fuzzing can
 continue, but are not prerequisites hidden behind a claim of universal parity.
+
+The subsequent CI, packaging, application and performance follow-up is recorded
+in [followup.md](scripts/results/wasm-2026-09-11/followup.md).
