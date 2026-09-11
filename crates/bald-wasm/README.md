@@ -522,8 +522,8 @@ new workflow is registered on main:
 gh workflow run deep-validation.yml --ref codex/wasm-linker -f wasm_only=true
 ```
 
-That input skips the ordinary deep-validation jobs; scheduled deep validation
-never selects Wasm acceptance. The regular CI workflow no longer runs the Wasm acceptance job.
+That input skips the ordinary deep-validation jobs. All workflows are
+manual-only; the regular CI workflow no longer runs the Wasm acceptance job.
 The jobs cover LLVM 18 regression tests, a cached matching LLVM 22 development
 runtime, Emscripten full/ThinLTO through both entry points, SQLite, Linux
 isolation, and native macOS/Windows package relocation. A first SDK build can
