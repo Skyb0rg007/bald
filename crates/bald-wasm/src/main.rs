@@ -1,7 +1,11 @@
 fn main() {
-    let result = bald_response::Arguments::load()
-        .map_err(anyhow::Error::from)
-        .and_then(|args| bald_wasm::run(&args.iter().collect::<Vec<_>>()));
+    let result = match bald_llvm_lto::maybe_run_worker() {
+        Ok(true) => return,
+        Ok(false) => bald_response::Arguments::load()
+            .map_err(anyhow::Error::from)
+            .and_then(|args| bald_wasm::run(&args.iter().collect::<Vec<_>>())),
+        Err(error) => Err(error),
+    };
     if let Err(error) = result {
         eprintln!("bald-wasm: {error:#}");
         std::process::exit(1);
