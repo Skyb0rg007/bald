@@ -1983,10 +1983,15 @@ fn link_impl<'a>(
                 bytes[r.offset..r.offset + r.width()].fill(0);
                 continue;
             }
+            let target = if r.kind == 6 {
+                None
+            } else {
+                Some(resolve(&objects, &defs, (oi, r.index)))
+            };
             let mut value = if r.kind == 6 {
                 u64::from(type_maps[oi][r.index])
             } else if matches!(r.kind, 8 | 22) {
-                let target = resolve(&objects, &defs, (oi, r.index));
+                let target = target.expect("function-offset relocation target");
                 let obj = &objects[target.0];
                 let sym = &obj.symbols[target.1];
                 sym.index
@@ -2004,18 +2009,13 @@ fn link_impl<'a>(
                 )
             } else if debug {
                 values
-                    .get(&resolve(&objects, &defs, (oi, r.index)))
+                    .get(&target.expect("symbol relocation target"))
                     .copied()
                     .unwrap_or(0)
             } else {
                 *values
-                    .get(&resolve(&objects, &defs, (oi, r.index)))
+                    .get(&target.expect("symbol relocation target"))
                     .context("missing relocation value")?
-            };
-            let target = if r.kind == 6 {
-                None
-            } else {
-                Some(resolve(&objects, &defs, (oi, r.index)))
             };
             ensure!(
                 debug
