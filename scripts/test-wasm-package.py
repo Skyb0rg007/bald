@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Exercise a Linux WebAssembly package after relocation without LLVM on PATH."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--package', type=Path, required=True)
+    parser.add_argument('--clang', default='clang')
+    parser.add_argument('--node', default='node')
+    args = parser.parse_args()
+    clang = shutil.which(args.clang)
+    node = shutil.which(args.node)
+    assert clang and node, 'requires Clang and Node for fixture construction/validation'
+    metadata = json.loads((args.package/'package.json').read_text())
+    for name, digest in metadata['sha256'].items():
+        assert hashlib.sha256((args.package/name).read_bytes()).hexdigest() == digest, name
+    env = {k: v for k, v in os.environ.items()
+           if k not in ['LD_LIBRARY_PATH', 'LD_PRELOAD', 'BALD_LTO_WORKER']}
+    with tempfile.TemporaryDirectory(prefix='bald-package-test-') as temporary:
+        root = Path(temporary)
+        original = root/'original'
+        shutil.copytree(args.package, original)
+        relocated = root/'relocated toolchain'
+        original.rename(relocated)
+        backend = relocated/'lib/bald/wasm-lto'
+        manifest = backend/'backend.json'
+        definition = json.loads(manifest.read_text())
+        worker = backend/definition['worker']
+        empty = root/'empty-path'
+        empty.mkdir()
+        env['PATH'] = str(empty)
+        node_options = subprocess.check_output([node, '--v8-options'], text=True)
+        for wide in [False, True]:
+            flags = ['--experimental-wasm-memory64'] if wide and '--experimental-wasm-memory64' in node_options else []
+            for mode in ['full', 'thin']:
+                source = root/'source.c'
+                source.write_text('int helper(int x) { return x*2; } int unused(void) { return 99; }')
+                obj = root/'ir.o'
+                subprocess.run([clang, '--target='+('wasm64' if wide else 'wasm32'),
+                                '-O2', '-flto='+mode, '-c', str(source), '-o', str(obj)], check=True)
+                source.write_text('extern int helper(int); int result(void) { return helper(21); }')
+                native = root/'native.o'
+                subprocess.run([clang, '--target='+('wasm64' if wide else 'wasm32'),
+                                '-c', str(source), '-o', str(native)], check=True)
+                for name in ['bald-wasm', 'bald']:
+                    binary = relocated/'bin'/name
+                    command = [str(binary), *(['--wasm'] if name == 'bald' else []),
+                               '--no-entry', '--export=result', str(obj), str(native)]
+                    # Ordinary LTO, advanced LTO, and explicit backend selection
+                    # all use the same packaged reader/compiler pair.
+                    for controls in [[], ['--lto-CGO3', '--lto-partitions=2', '--save-temps'],
+                                     ['--lto-backend='+str(backend)]]:
+                        out = root/'result.wasm'
+                        result = subprocess.run([*command, *controls, '-o', str(out)],
+                                                env={**env, 'LD_DEBUG': 'libs'},
+                                                text=True, capture_output=True)
+                        assert result.returncode == 0, result.stderr
+                        initialized = [line for line in result.stderr.splitlines() if 'calling init:' in line]
+                        llvm = [line for line in initialized if '/libLLVM' in line or '/libLTO' in line]
+                        assert llvm, 'loader trace must show the LTO backend'
+                        assert all(str(relocated) in line for line in llvm), llvm
+                        subprocess.run([node, *flags, '-e',
+                            "const fs=require('fs'); const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports; if(e.result()!==42) process.exit(1);",
+                            str(out)], check=True)
+                # Verify a partial output can be consumed without LTO components.
+                partial = root/'partial.o'
+                subprocess.run([str(relocated/'bin/bald-wasm'), '-r', '--lto-CGO2',
+                                str(obj), str(native), '-o', str(partial)], env=env, check=True)
+                saved = worker.with_suffix('.saved')
+                worker.rename(saved)
+                try:
+                    subprocess.run([str(relocated/'bin/bald-wasm'), '--no-entry', '--export=result',
+                                    str(partial), '-o', str(root/'partial.wasm')], env=env, check=True)
+                finally:
+                    saved.rename(worker)
+
+        # A broken installed backend must fail, not silently use a host SDK.
+        binary = relocated/'bin/bald-wasm'
+        out = root/'protected.wasm'
+        original_manifest = manifest.read_bytes()
+        for changes, expected in [({'version': 99}, 'manifest version'),
+                                  ({'llvm_major': 99}, 'expects LLVM 99'),
+                                  ({'worker': 'missing-worker'}, 'worker not found'),
+                                  ({'library': '../outside.so'}, 'relative path')]:
+            manifest.write_text(json.dumps({**definition, **changes}))
+            out.write_bytes(b'previous output')
+            result = subprocess.run([str(binary), '--no-entry', str(obj), '-o', str(out)],
+                                    env=env, text=True, capture_output=True)
+            assert result.returncode != 0 and expected in result.stderr, result.stderr
+            assert out.read_bytes() == b'previous output'
+        manifest.write_bytes(original_manifest)
+        outside = root/'standalone'
+        shutil.copy2(binary, outside)
+        subprocess.run([str(outside), '--no-entry', '--export=result',
+                        '--lto-backend='+str(backend), str(obj), str(native),
+                        '-o', str(root/'explicit.wasm')], env=env, check=True)
+        manifest.write_text(json.dumps({**definition, 'version': 99}))
+        try:
+            subprocess.run([str(binary), '--no-entry', '--export=result',
+                            '--lto-library='+str(backend/definition['library']),
+                            '--lto-worker='+str(worker), str(obj), str(native),
+                            '-o', str(root/'override.wasm')], env=env, check=True)
+        finally:
+            manifest.write_bytes(original_manifest)
+        # The compiler driver can select bald directly using its normal linker
+        # option. Neither the worker nor libLTO needs to appear in user flags.
+        driver_output = root/'driver.wasm'
+        driver = subprocess.run([clang, '--target=wasm32', '-nostdlib', '-flto=thin',
+                        '-fuse-ld='+str(relocated/'bin/wasm-ld'), '-x', 'c', '-',
+                        '-Werror=unused-command-line-argument',
+                        '-Wl,--no-entry,--export=result,--lto-CGO3,--verbose', '-o', str(driver_output)],
+                       input='int result(void) { return 42; }', text=True, env=env, capture_output=True)
+        assert driver.returncode == 0, driver.stderr
+        assert 'bald-wasm: using LTO backend' in driver.stderr, driver.stderr
+        subprocess.run([node, '-e',
+                        "const e=new WebAssembly.Instance(new WebAssembly.Module(require('fs').readFileSync(process.argv[1]))).exports; if(e.result()!==42) process.exit(1);",
+                        str(driver_output)], check=True)
+        # Explicit low-level selection can override an installed backend. A bad
+        # override must fail rather than fall back to the valid installation.
+        for override in ['--lto-library='+str(root/'missing.so'),
+                         '--lto-worker='+str(root/'missing-worker'),
+                         '--lto-backend='+str(root/'missing-backend')]:
+            result = subprocess.run([str(binary), '--no-entry', override, str(obj), '-o', str(out)],
+                                    env=env, text=True, capture_output=True)
+            assert result.returncode != 0, override
+            assert out.read_bytes() == b'previous output'
+        result = subprocess.run([str(binary), '--no-entry', '--lto-backend='+str(backend),
+                                 '--lto-worker='+str(worker), str(obj), '-o', str(out)],
+                                env=env, text=True, capture_output=True)
+        assert result.returncode != 0 and 'cannot be combined' in result.stderr, result.stderr
+        # Packaging over an installation must fail before building or changing
+        # any installed files.
+        previous = (relocated/'package.json').read_bytes()
+        result = subprocess.run([os.sys.executable,
+                                 str(Path(__file__).with_name('package-wasm-toolchain.py')),
+                                 '--output', str(relocated)], text=True, capture_output=True)
+        assert result.returncode != 0 and 'must not exist' in result.stderr, result.stderr
+        assert (relocated/'package.json').read_bytes() == previous
+        print('Package hashes, relocation, packaged LLVM loading, wasm32/memory64 full/ThinLTO,')
+        print('both entry points, partial output, strict selection and output preservation passed.')
+
+
+if __name__ == '__main__':
+    main()

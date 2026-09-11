@@ -47,7 +47,7 @@ jobs:
       - name: Install WebAssembly test tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y clang lld llvm llvm-dev nodejs wasi-libc libclang-rt-18-dev-wasm32
+          sudo apt-get install --no-install-recommends -y clang lld llvm llvm-dev patchelf nodejs wasi-libc libclang-rt-18-dev-wasm32
       - name: Build wasm32 linker
         run: cargo build --profile ci-test --locked -p bald-wasm -p bald
       - name: Build LLVM resolution worker
@@ -58,6 +58,10 @@ jobs:
         run: |
           python3 scripts/test-wasm.py target/ci-test/bald-wasm
           BALD_WASM_ARGS=--wasm python3 scripts/test-wasm.py target/ci-test/bald
+      - name: Package and relocate WebAssembly LTO toolchain
+        run: |
+          python3 scripts/package-wasm-toolchain.py --profile ci-test --output "$RUNNER_TEMP/bald-wasm-package"
+          RAYON_NUM_THREADS=2 python3 scripts/test-wasm-package.py --package "$RUNNER_TEMP/bald-wasm-package"
       - name: Real C and Rust WebAssembly toolchains
         run: |
           rustup target add wasm32-wasip1 wasm32-unknown-unknown

@@ -88,6 +88,13 @@ full/ThinLTO shared and partial output in both memory widths. Worker discovery
 skips incompatible automatic candidates; explicit overrides remain strict, and
 failed installations preserve the existing worker.
 
+Linux toolchain packaging now installs both linker entry points and a paired LLVM
+reader/worker backend with relative runtime lookup. Package acceptance moves the
+installation, removes LLVM from PATH, verifies loaded LLVM libraries come from
+the package, and exercises Clang driver selection, full/ThinLTO and both memory
+widths. This packages the selected LLVM runtime components; compatibility with
+other compiler versions and host platforms remains a separate validation task.
+
 The integration suite contains 144 tests per entry point. Differential tests use
 LLVM 18 and the pinned LLVM 22 SDK where flags were added later. Both pinned linkers emit
 unreadable retained relocations for compressed memory64 output; that combination

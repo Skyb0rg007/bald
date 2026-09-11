@@ -254,6 +254,57 @@ Response quoting reuses the shared `--rsp-quoting=posix|windows` parser.
 
 ## LLVM resolution worker
 
+For a Linux toolchain installation with LTO ready to use, build a package against
+the LLVM development SDK used by that toolchain:
+
+```sh
+python3 scripts/package-wasm-toolchain.py --llvm-config /path/to/llvm-config \
+  --output /path/to/new-bald-installation
+```
+
+This builds `bin/bald`, `bin/bald-wasm` and a `bin/wasm-ld` alias. The installation
+includes the worker, `libLTO` and its required LLVM shared libraries under
+`lib/bald/wasm-lto`. It includes LLVM notices and a `package.json` with file hashes,
+LLVM version, build libc and non-LLVM system dependency names. The build requires
+Cargo, LLVM development files, Python, `ldd` and `patchelf`; application
+developers using the package do not need LLVM development files or a separate
+LLVM installation. The package still requires compatible host system libraries;
+build it on the oldest Linux distribution you intend to support. Other package
+host platforms have not been implemented or validated by this script.
+
+The output directory must be new. Builds validate ordinary backend discovery with
+full and ThinLTO before publishing the directory, so failures leave existing
+installations untouched. Move the whole installation together; its LLVM lookup
+uses relative paths, and works without LLVM on `PATH` or `LD_LIBRARY_PATH`.
+
+Select it from Clang using the normal linker path option, for example:
+
+```sh
+clang --target=wasm32 -nostdlib -flto=thin \
+  -fuse-ld=/path/to/new-bald-installation/bin/wasm-ld \
+  -Wl,--no-entry,--export=result input.c -o result.wasm
+```
+
+`backend.json` selects the bitcode reader and worker as a pair for both ordinary
+and advanced WebAssembly LTO. A broken installed backend fails rather than
+silently selecting another SDK. Toolchain maintainers can pass
+`--lto-backend=/path/to/backend-directory` to select a pair explicitly. Existing
+`--lto-library`, `--lto-worker` and `BALD_LTO_WORKER` overrides bypass automatic
+package selection; they cannot be combined with explicit `--lto-backend`.
+`--verbose` reports the selected manifest. Compiled-object links do not load the
+backend. ELF, Mach-O and PE keep their existing compiler-supplied LTO interfaces.
+
+The package pins its own LLVM components; that does not guarantee compatibility
+with bitcode from every compiler. Package acceptance is validated with the
+LLVM 18 compiler, full/ThinLTO, wasm32/memory64, both entry points, partial output,
+and Clang driver selection after moving the installation. Run it with:
+
+```sh
+python3 scripts/test-wasm-package.py --package /path/to/new-bald-installation \
+  --clang /path/to/matching/clang
+```
+
+For toolchains that already supply `libLTO`, the worker can still be built alone.
 Advanced LTO controls use a small worker compiled against the compiler's matching
 LLVM development SDK. It invokes LLVM's LTO API, not another linker. Input
 selection, symbol resolution and final linking remain in bald.
@@ -283,7 +334,8 @@ use the same LLVM version as the generated index.
 Wrapping uses per-symbol `LinkerRedefined` resolutions when the worker is available,
 so other IR optimization can run normally. Without the worker, wrapping still
 works through libLTO's code-generation-only path, with reduced interprocedural
-optimization. Ordinary full/ThinLTO continues to use the shared libLTO implementation.
+optimization. Without an installed backend or explicit worker selection, ordinary
+full/ThinLTO continues to use the shared libLTO implementation.
 Mixed native/bitcode definitions follow strength and original input order,
 including duplicate-definition policies. The worker internalizes unused IR while
 preserving native references, exports, wrapping and partial-link symbols.
