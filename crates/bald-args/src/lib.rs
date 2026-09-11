@@ -4,6 +4,7 @@
 //! requested behavior is already an invariant. Output- or diagnostic-changing
 //! options are rejected explicitly instead of being silently consumed.
 
+mod lto;
 mod pe;
 
 use anyhow::{Context, Result, bail};
@@ -74,6 +75,9 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             diagnostics.set_color(arg == "--color-diagnostics");
             continue;
         }
+        if lto::handle(arg, argv, &mut state)? {
+            continue;
+        }
         if pe::handle(arg, &mut state)? {
             let key = arg[1..].split(':').next().unwrap_or("");
             native_subsystem |= key.eq_ignore_ascii_case("subsystem");
@@ -102,6 +106,12 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
                     explicit_icf = true;
                 } else if option.eq_ignore_ascii_case("nolldtailmerge") {
                     // PE string tail merging is disabled.
+                } else if let Some(level) = option.to_ascii_lowercase().strip_prefix("lldlto=") {
+                    lto::handle(
+                        &format!("--lto-O{level}"),
+                        &mut std::iter::empty(),
+                        &mut state,
+                    )?;
                 } else {
                     bail!(
                         "/OPT:{option} is not implemented for PE/COFF; supported values are REF, NOREF, ICF, SAFEICF, NOICF"
@@ -377,6 +387,7 @@ fn build_common_args<'arg>(
         fork,
         threads,
         icf,
+        llvm_options,
         fatal_warnings,
         dependency_file,
         no_warnings,
@@ -406,6 +417,7 @@ fn build_common_args<'arg>(
         discard_locals,
         stats,
         icf,
+        llvm_options,
         fork,
         threads,
         fatal_warnings,

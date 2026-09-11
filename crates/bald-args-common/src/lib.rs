@@ -43,6 +43,7 @@ pub struct CommonArgs<'arg> {
     pub discard_locals: bool,
     pub stats: bool,
     pub icf: IcfArg,
+    pub llvm_options: Vec<String>,
     pub fork: bool,
     pub threads: Option<usize>,
     pub fatal_warnings: bool,

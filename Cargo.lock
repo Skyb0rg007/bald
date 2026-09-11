@@ -44,6 +44,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-storage",
  "bald-layout-options",
+ "bald-llvm-lto",
  "bald-macho-driver",
  "bald-output-io",
  "bald-pe-driver",
@@ -1672,7 +1673,9 @@ name = "bald-llvm-lto"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-sha256",
  "libc",
+ "tempfile",
  "windows-sys",
 ]
 

@@ -1637,7 +1637,7 @@ fn mixed_lto_weak_definitions_follow_native_link_order() {
         for order in [[0, 1, 2], [1, 0, 2], [2, 0, 1]] {
             let exe = t.path("mixed");
             run(Command::new("xcrun")
-                .args(["clang", "-flto=thin"])
+                .args(["clang", "-flto=thin", "-Wl,-mllvm,-O1"])
                 .arg(format!("-B{}", stage.display()))
                 .arg(&main)
                 .args(order.map(|i| &inputs[i]))
@@ -1656,5 +1656,68 @@ fn mixed_lto_weak_definitions_follow_native_link_order() {
                 "strong={strong}, order={order:?}"
             );
         }
+    }
+}
+
+#[test]
+fn lto_backend_options_change_macho_codegen() {
+    if !can_execute_macho() {
+        return;
+    }
+    let t = Md::new();
+    let sdk = Command::new("xcrun")
+        .arg("--show-sdk-path")
+        .output()
+        .unwrap();
+    assert!(sdk.status.success(), "{sdk:?}");
+    let sdk = String::from_utf8(sdk.stdout).unwrap();
+    let source = t.path("code.c");
+    std::fs::write(
+        &source,
+        "int value(int x){return x+1;} int main(void){return value(41);}",
+    )
+    .unwrap();
+    for mode in ["-flto", "-flto=thin"] {
+        let object = t.path("code.o");
+        let out = Command::new("xcrun")
+            .args(["clang", mode, "-O0", "-Xclang", "-disable-O0-optnone", "-c"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let mut sizes = Vec::new();
+        for level in ["-lto-O0", "-lto-O3"] {
+            let (image, out) = t.link(
+                &[&object],
+                &[
+                    "-arch",
+                    "arm64",
+                    "-syslibroot",
+                    sdk.trim(),
+                    "-lSystem",
+                    level,
+                ],
+            );
+            assert!(out.status.success(), "{out:?}");
+            let executed = Command::new(&image).output().unwrap();
+            assert_eq!(
+                executed.status.code(),
+                Some(42),
+                "{mode} {level}: {executed:?}"
+            );
+            let out = llvm_tool("llvm-objdump")
+                .args(["-d"])
+                .arg(&image)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            sizes.push(out.stdout);
+        }
+        assert_ne!(
+            sizes[0], sizes[1],
+            "{mode}: LLVM optimization level was ignored"
+        );
     }
 }

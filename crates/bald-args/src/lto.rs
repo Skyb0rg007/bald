@@ -1,0 +1,49 @@
+use anyhow::{Result, ensure};
+use bald_args_state::ParseState;
+
+pub(super) fn handle<'a>(
+    arg: &str,
+    argv: &mut impl Iterator<Item = &'a str>,
+    state: &mut ParseState<'_>,
+) -> Result<bool> {
+    let backend = if arg == "-mllvm" || arg == "--mllvm" {
+        Some(bald_args_values::required_value(argv, arg)?)
+    } else {
+        arg.strip_prefix("-mllvm=")
+            .or_else(|| arg.strip_prefix("--mllvm="))
+            .or_else(|| {
+                arg.get(..7)
+                    .filter(|prefix| prefix.eq_ignore_ascii_case("/mllvm:"))
+                    .map(|_| &arg[7..])
+            })
+    };
+    if let Some(option) = backend {
+        ensure!(
+            !option.is_empty() && !option.as_bytes().contains(&0),
+            "{arg}: empty or invalid LLVM option"
+        );
+        state.common.llvm_options.push(option.to_owned());
+        return Ok(true);
+    }
+    if let Some(level) = arg
+        .strip_prefix("--lto-O")
+        .or_else(|| arg.strip_prefix("-lto-O"))
+    {
+        let level = if level.is_empty() {
+            bald_args_values::required_value(argv, arg)?
+        } else {
+            level.strip_prefix('=').unwrap_or(level)
+        };
+        ensure!(
+            matches!(level, "0" | "1" | "2" | "3"),
+            "{arg}: LTO optimization level must be 0, 1, 2 or 3"
+        );
+        state
+            .common
+            .llvm_options
+            .retain(|option| !matches!(option.as_str(), "-O0" | "-O1" | "-O2" | "-O3"));
+        state.common.llvm_options.push(format!("-O{level}"));
+        return Ok(true);
+    }
+    Ok(false)
+}

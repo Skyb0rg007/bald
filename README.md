@@ -149,6 +149,14 @@ definitions for native references and subsequent library discovery. On Mach-O,
 numbered objects when LTO produces several. Unchanged links can reuse the output.
 MSVC `/GL` objects are not LLVM bitcode.
 
+Mach-O and PE honor `-mllvm OPTION` backend arguments and `--lto-O0` through
+`--lto-O3` (`-lto-O0` through `-lto-O3` on Mach-O, `/OPT:LLDLTO=N` on PE).
+PE also accepts `/mllvm:OPTION`. Configured ThinLTO links use separate cache
+namespaces for different backend arguments. Full-LTO links with explicit backend
+options run each compiler invocation in a fresh worker process because the legacy
+LLVM C API applies some settings only to the first generator in a process.
+ELF continues to use `--plugin-opt` for compiler-plugin options.
+
 `--subsystem console|windows` selects the subsystem. `--pdb` writes a
 deterministic PDB with per-object modules, merged embedded CodeView types in
 TPI/IPI, remapped function/local/inline symbols, source checksums, and relocated

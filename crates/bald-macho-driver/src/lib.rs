@@ -33,6 +33,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub map_file: Option<&'view std::path::Path>,
     pub trace: bool,
     pub why_load: bool,
+    pub llvm_options: &'view [String],
     pub options: &'view MachoArgs,
 }
 
@@ -88,6 +89,7 @@ fn link_inner(
         map_file,
         trace,
         why_load,
+        llvm_options,
         options: macho_args,
     } = request;
 
@@ -123,6 +125,7 @@ fn link_inner(
             init,
             trace,
             why_load,
+            llvm_options,
             options: macho_args,
         },
         &mut |phase| timer.phase(phase),

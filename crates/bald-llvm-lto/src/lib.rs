@@ -54,10 +54,13 @@ type GetErrorMessage = unsafe extern "C" fn() -> *const c_char;
 
 mod library;
 mod mixed;
+mod worker;
+pub use worker::maybe_run_worker;
 mod thin;
 use library::DynamicLibrary;
 
 struct Lib {
+    path: std::path::PathBuf,
     _handle: DynamicLibrary,
     thin: thin::Api,
     module_create_from_memory: ModuleCreateFromMemory,
@@ -123,6 +126,7 @@ impl Lib {
             ),
             codegen_compile: library::symbol!(&handle, "lto_codegen_compile", CodegenCompile),
             get_error_message: library::symbol!(&handle, "lto_get_error_message", GetErrorMessage),
+            path: path.to_owned(),
             _handle: handle,
         })
     }
@@ -282,16 +286,56 @@ pub enum ModuleSymbolKind {
 /// session also makes archive scanning pay for `dlopen`/`dlsym` only once.
 pub struct Session {
     lib: Lib,
-    thin_threads: std::cell::RefCell<Option<CString>>,
+    compiler_options: std::cell::RefCell<Option<Vec<CString>>>,
 }
 
 impl Session {
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {
-            thin_threads: std::cell::RefCell::new(None),
+            compiler_options: std::cell::RefCell::new(None),
             lib: Lib::open(path)
                 .with_context(|| format!("loading the LTO library {}", path.display()))?,
         })
+    }
+
+    fn compile_full<'session, 'name>(
+        &'session self,
+        data: &[&[u8]],
+        modules: impl IntoIterator<Item = Module<'session>>,
+        preserve: impl IntoIterator<Item = &'name [u8]>,
+        model: u32,
+        options: CompileOptions<'_>,
+    ) -> Result<Vec<u8>> {
+        if !options.backend.is_empty() {
+            // LLVM's legacy C API applies some settings only to the first
+            // full-LTO generator in a process. Isolate configured generators
+            // so archive extraction rounds and mixed links honor them too.
+            drop(modules);
+            return worker::compile(&self.lib.path, data, preserve, model, options);
+        }
+        compile_full(&self.lib, modules, preserve, model)
+    }
+
+    fn configure(&self, options: CompileOptions<'_>) -> Result<()> {
+        let mut values = vec![CString::new(format!(
+            "-threads={}",
+            options.threads.max(1)
+        ))?];
+        for value in options.backend {
+            values.push(CString::new(value.as_bytes())?);
+        }
+        let mut configured = self.compiler_options.borrow_mut();
+        if let Some(previous) = configured.as_ref() {
+            anyhow::ensure!(previous == &values, "LLVM options changed within a session");
+            return Ok(());
+        }
+        let pointers: Vec<_> = values.iter().map(|value| value.as_ptr()).collect();
+        let count = i32::try_from(pointers.len())?;
+        *configured = Some(values);
+        // SAFETY: LLVM parses the options here. Keep their storage for every
+        // subsequent generator, including legacy libraries that borrow argv.
+        unsafe { (self.lib.thin.debug)(pointers.as_ptr(), count) };
+        Ok(())
     }
 
     /// Compile bitcode modules into position-independent native objects.
@@ -326,6 +370,7 @@ impl Session {
         model: u32,
         options: CompileOptions<'_>,
     ) -> Result<Vec<Vec<u8>>> {
+        self.configure(options)?;
         let mut parsed = Vec::with_capacity(modules.len());
         let mut cross_references = Vec::new();
         for data in modules {
@@ -355,11 +400,12 @@ impl Session {
         if parsed.iter().any(Option::is_none) {
             return mixed::compile(self, modules, parsed, preserve, model, options);
         }
-        Ok(vec![compile_full(
-            &self.lib,
+        Ok(vec![self.compile_full(
+            modules,
             parsed.into_iter().flatten(),
             preserve,
             model,
+            options,
         )?])
     }
 
@@ -431,6 +477,7 @@ pub struct ModuleMetadata {
 pub struct CompileOptions<'a> {
     pub threads: usize,
     pub cache_dir: Option<&'a Path>,
+    pub backend: &'a [String],
 }
 
 fn compile_full<'session, 'name>(

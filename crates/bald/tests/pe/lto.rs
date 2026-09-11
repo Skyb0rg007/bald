@@ -255,6 +255,7 @@ fn lto_discovers_codegen_runtime_bitcode_and_default_libraries() {
                 "/machine:x64",
                 "/entry:entry",
                 "--stats",
+                "--lto-O1",
                 "--lto-library",
             ])
             .arg(&library)
@@ -520,5 +521,61 @@ fn mixed_lto_comdat_order_and_duplicate_strong_definitions_are_preserved() {
                 assert_eq!(run.output().unwrap().status.code(), Some(expected));
             }
         }
+    }
+}
+
+#[test]
+fn lto_backend_options_change_codegen_and_separate_thin_cache_entries() {
+    let Some(library) = library() else {
+        return;
+    };
+    for mode in ["-flto", "-flto=thin"] {
+        let t = P::new();
+        let object = t.cc_flags("x86_64-pc-windows-msvc", "code.c",
+            "int value(int x){return x+1;} __declspec(dllexport) int entry(void){return value(41);}",
+            &[mode, "-O0", "-Xclang", "-disable-O0-optnone"]);
+        let cache = t.path("cache");
+        let link = |option: &str| {
+            let mut c = command(&t, &library, "x64");
+            c.arg(&object)
+                .arg(option)
+                .arg("--lto-cache-dir")
+                .arg(&cache)
+                .env("BALD_CACHE", "0");
+            success(c.output().unwrap());
+            pe_section_bytes(&t.path("app.exe"), b".text")
+        };
+        let unoptimized = link("--lto-O0");
+        let optimized = link("--lto-O3");
+        assert_ne!(unoptimized, optimized, "{mode} ignored optimization level");
+        assert_eq!(link("/mllvm:-O0"), unoptimized);
+        assert_eq!(link("--lto-O3"), optimized);
+        if mode == "-flto=thin" {
+            let directories: Vec<_> = std::fs::read_dir(&cache)
+                .unwrap()
+                .map(Result::unwrap)
+                .filter(|entry| entry.file_type().unwrap().is_dir())
+                .collect();
+            assert_eq!(
+                directories.len(),
+                2,
+                "backend settings require independent cache namespaces"
+            );
+            for directory in directories {
+                assert!(!bald_test_support::lto::cache_snapshot(&directory.path()).is_empty());
+            }
+        }
+        std::fs::write(t.path("app.exe"), b"previous image").unwrap();
+        let failed = command(&t, &library, "x64")
+            .arg(&object)
+            .args(["-mllvm", "-bald-nonexistent-backend-option"])
+            .output()
+            .unwrap();
+        assert!(!failed.status.success(), "{failed:?}");
+        assert!(
+            String::from_utf8_lossy(&failed.stderr).contains("bald-nonexistent-backend-option"),
+            "{failed:?}"
+        );
+        assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), b"previous image");
     }
 }

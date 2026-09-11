@@ -52,6 +52,11 @@ fn main() {
 }
 
 fn run() -> std::result::Result<(), CliFailure> {
+    match bald_llvm_lto::maybe_run_worker() {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        Err(error) => return Err(CliFailure::categorized(ErrorKind::Environment, error, 1)),
+    }
     if let Err(error) = bald_gcc_lto_route::maybe_run_gcc_make_wrapper() {
         let exit_code = error.exit_code();
         return Err(CliFailure::categorized(
@@ -750,6 +755,7 @@ fn link<'arg: 'link, 'link>(
                 map_file: args.common.map_file.as_deref(),
                 trace: args.common.trace,
                 why_load: args.macho.why_load,
+                llvm_options: &args.common.llvm_options,
                 options: &args.macho,
             };
             let run = || {
@@ -776,6 +782,7 @@ fn link<'arg: 'link, 'link>(
                 shared: args.common.shared,
                 image_base: args.common.image_base,
                 allow_multiple_definition: args.common.allow_multiple_def,
+                llvm_options: &args.common.llvm_options,
                 options: &args.pe,
                 gc_sections: args.elf.layout.gc_sections,
                 icf: match args.common.icf {
@@ -805,7 +812,14 @@ fn link<'arg: 'link, 'link>(
                 run()
             };
         }
-        InputFormat::Elf => {}
+        InputFormat::Elf => {
+            if !args.common.llvm_options.is_empty() {
+                return Err(bald_error::message(
+                    ErrorKind::UnsupportedFeature,
+                    "use --plugin-opt for ELF LTO backend options",
+                ));
+            }
+        }
     }
     if uses_pe_only_options(args) {
         return Err(pe_only_options_error());

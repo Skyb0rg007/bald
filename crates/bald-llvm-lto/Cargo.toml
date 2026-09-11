@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+tempfile.workspace = true
+bald-sha256 = { path = "../bald-sha256" }
 anyhow = { workspace = true }
 libc = { workspace = true }
 

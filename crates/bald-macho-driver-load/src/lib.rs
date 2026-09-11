@@ -413,6 +413,7 @@ pub struct LoadRequest<'view, 'arg> {
     pub init: Option<&'view str>,
     pub trace: bool,
     pub why_load: bool,
+    pub llvm_options: &'view [String],
     pub options: &'view MachoArgs,
 }
 
@@ -784,6 +785,7 @@ fn run_lto<'link>(
         bald_llvm_lto::CompileOptions {
             threads: rayon::current_num_threads(),
             cache_dir: request.options.lto_cache.as_deref(),
+            backend: request.llvm_options,
         },
     )?;
     let multiple = objects.len() > 1;

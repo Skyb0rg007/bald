@@ -829,6 +829,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub gc_sections: bool,
     pub icf: IcfMode,
     pub incremental: bool,
+    pub llvm_options: &'view [String],
     pub options: &'view PeArgs,
 }
 
@@ -878,6 +879,7 @@ fn link_inner<'link>(
         gc_sections,
         icf,
         incremental,
+        llvm_options,
         options: pe_args,
     } = request;
     let mut search_dirs = lib_dirs.to_vec();
@@ -1044,6 +1046,7 @@ fn link_inner<'link>(
         input_context,
         pe_args.lto_library.clone(),
         pe_args.lto_cache.clone(),
+        llvm_options,
     );
     let mut command_directives = pe_args.directives.clone();
     if !pe_args.delay_load.is_empty() {
