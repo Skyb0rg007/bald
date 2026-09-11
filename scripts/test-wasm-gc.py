@@ -120,7 +120,7 @@ class GcTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
 
-    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=(), elements=(), offsets=()):
+    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=(), elements=(), offsets=(), modern=True):
         parts = [section(1, vec(types))]
         imp = [name('env') + name(n) + b'\x00' + leb(t) for n, t in imports]
         imp += [name('env') + name(n) + b'\x03' + t for n, t in global_imports]
@@ -187,7 +187,7 @@ class GcTests(unittest.TestCase):
                 for i, (symbol, addend) in enumerate(offsets)])))
         if relocations:
             parts.append(section(0, name('reloc.CODE') + leb(code_section) + vec(relocations)))
-        features = ['gc', 'reference-types', 'typed-function-references', 'atomics', 'bulk-memory'] + (['memory64'] if MEMORY64 else [])
+        features = (['gc', 'reference-types', 'typed-function-references'] if modern else []) + ['atomics', 'bulk-memory'] + (['memory64'] if MEMORY64 else [])
         parts.append(section(0, name('target_features') + vec([b'+' + name(f) for f in features])))
         path = self.dir / (label + '.o')
         path.write_bytes(b'\0asm\x01\0\0\0' + b''.join(parts))
@@ -396,7 +396,7 @@ class GcTests(unittest.TestCase):
         memory = 'new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(' + str(list(memory_module)) + '))).exports.memory'
         for out in self.roundtrips([combined], '--shared'):
             self.execute(out, imports='{env:{memory:' + memory + ',__memory_base:' + zero + ',__table_base:' + zero + ',__table_base32:0,__stack_pointer:new WebAssembly.Global({value:"' + value + '",mutable:true},' + zero + ')}}')
-        self.assertIn('--emit-relocs with GC passive elements', self.link([obj], '--export=result', '--emit-relocs', ok=False))
+        self.assertIn('--emit-relocs with runtime passive elements', self.link([obj], '--export=result', '--emit-relocs', ok=False))
 
     def test_typed_null_elements_remap(self):
         pad = self.object('padding', [func([I32] * n) for n in range(70)])
@@ -662,7 +662,7 @@ class GcTests(unittest.TestCase):
         for out in self.roundtrips([pad, obj], '--shared'):
             value = 'i64' if MEMORY64 else 'i32'
             self.execute(out, imports='{env:{memory:' + memory + ',__memory_base:' + zero + ',__table_base:' + zero + ',__table_base32:0,__stack_pointer:new WebAssembly.Global({value:"' + value + '",mutable:true},' + zero + ')}}')
-        self.assertIn('--emit-relocs with GC passive data', self.link([obj], '--export=result', '--emit-relocs', ok=False))
+        self.assertIn('--emit-relocs with runtime passive data', self.link([obj], '--export=result', '--emit-relocs', ok=False))
 
     def test_passive_data_bulk_memory(self):
         pointer = bytes([0x42 if MEMORY64 else 0x41, 0])
@@ -670,6 +670,50 @@ class GcTests(unittest.TestCase):
         obj = self.object('memory-init', [func(results=[I32])], [('result', 0, body)], data=[b'\x2a\x00\x00\x00'])
         for out in self.roundtrips([obj]):
             self.execute(out)
+
+    def test_core_passive_data_without_gc_features(self):
+        pointer = bytes([0x42 if MEMORY64 else 0x41, 0])
+        body = Body().op(pointer + b'\x41\x00\x41\x04\xfc\x08').data_index(0).op(b'\x00\xfc\x09').data_index(0).op(pointer + b'\x28\x02\x00').end()
+        pad = self.object('padding', [], data=[b'\x00' * 4] * 130, modern=False)
+        obj = self.object('core-data', [func(results=[I32])], [('result', 0, body)],
+                          data=[b'\x2a\x00\x00\x00'], modern=False)
+        for features in (True, False):
+            if not features:
+                for path in (pad, obj):
+                    path.write_bytes(b'\0asm\x01\0\0\0' + b''.join(
+                        section(kind, payload) for kind, payload in sections(path)
+                        if not (kind == 0 and payload.startswith(name('target_features')))))
+            for out in self.roundtrips([pad, obj]):
+                self.execute(out, "(()=>{const n=e.result();try{e.result();return 'missing trap'}catch(x){return x instanceof WebAssembly.RuntimeError?n:'wrong error'}})()")
+        bad = self.object('bad-core-data', [func()], [('bad', 0, Body().op(b'\xfc\x09\x01').end())],
+                          data=[b'x'], modern=False)
+        for flags in ([], ['-r']):
+            self.assertIn('invalid runtime data segment index', self.link([bad], *flags, ok=False))
+        obj.write_bytes(b'\0asm\x01\0\0\0' + b''.join(
+            section(kind, payload) for kind, payload in sections(obj) if kind != 12))
+        for flags in ([], ['-r']):
+            self.assertIn('require a data count section', self.link([obj], *flags, ok=False))
+
+    def test_core_passive_elements_without_gc_features(self):
+        pad_body = Body().op(b'\xfc\x0d').data_index(0).end()
+        pad = self.object('padding', [func()], [('padding', 0, pad_body)],
+                          elements=[b'\x01\x00\x00'] * 130, modern=False)
+        body = Body().op(b'\x41\x00\x41\x00\x41\x01\xfc\x0c').data_index(0).index(20, 'dispatch', 0).op(b'\xfc\x0d').data_index(0).op(b'\x41\x00\x11').index(6, 0).index(20, 'dispatch', 0).end()
+        obj = self.object('core-elements', [func(results=[I32])],
+                          [('hidden', 0, Body().op(b'\x41\x2a').end()), ('result', 0, body)],
+                          tables=[('dispatch', b'\x70\x00\x01')], elements=[b'\x01\x00\x01\x00'], modern=False)
+        for features in (True, False):
+            if not features:
+                for path in (pad, obj):
+                    path.write_bytes(b'\0asm\x01\0\0\0' + b''.join(
+                        section(kind, payload) for kind, payload in sections(path)
+                        if not (kind == 0 and payload.startswith(name('target_features')))))
+            for out in self.roundtrips([pad, obj]):
+                self.execute(out, "(()=>{const n=e.result();try{e.result();return 'missing trap'}catch(x){return x instanceof WebAssembly.RuntimeError?n:'wrong error'}})()")
+        bad = self.object('bad-core-element', [func()], [('bad', 0, Body().op(b'\xfc\x0d\x01').end())],
+                          elements=[b'\x01\x00\x00'], modern=False)
+        for flags in ([], ['-r']):
+            self.assertIn('invalid runtime element segment index', self.link([bad], *flags, ok=False))
 
     def test_array_init_data_and_drop(self):
         # Keep an array in a typed local, initialize it from bytes, then drop
