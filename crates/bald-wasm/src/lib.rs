@@ -222,6 +222,88 @@ impl Default for Options {
     }
 }
 
+// GNU-style spellings accepted by lld/wasm/Options.td. Keep this allowlist
+// explicit: Wasm-only options such as --import-memory require two dashes.
+fn option_key(key: &str) -> &str {
+    const GNU: &[&str] = &[
+        "--Bsymbolic",
+        "--Bdynamic",
+        "--Bstatic",
+        "--allow-multiple-definition",
+        "--no-allow-multiple-definition",
+        "--build-id",
+        "--color-diagnostics",
+        "--no-color-diagnostics",
+        "--compress-relocations",
+        "--demangle",
+        "--no-demangle",
+        "--emit-relocs",
+        "--error-unresolved-symbols",
+        "--export-dynamic",
+        "--no-export-dynamic",
+        "--end-lib",
+        "--entry",
+        "--fatal-warnings",
+        "--no-fatal-warnings",
+        "--gc-sections",
+        "--no-gc-sections",
+        "--help",
+        "--mllvm",
+        "--Map",
+        "--noinhibit-exec",
+        "--pie",
+        "--no-pie",
+        "--print-gc-sections",
+        "--no-print-gc-sections",
+        "--print-map",
+        "--relocatable",
+        "--rpath",
+        "--rsp-quoting",
+        "--shared",
+        "--start-lib",
+        "--strip-all",
+        "--strip-debug",
+        "--threads",
+        "--trace",
+        "--trace-symbol",
+        "--undefined",
+        "--unresolved-symbols",
+        "--verbose",
+        "--version",
+        "--warn-unresolved-symbols",
+        "--wrap",
+        "--allow-undefined",
+        "--import-undefined",
+        "--allow-undefined-file",
+        "--export",
+        "--export-if-defined",
+        "--keep-section",
+        "--soname",
+        "--whole-archive",
+        "--no-whole-archive",
+        "--features",
+        "--extra-features",
+        "--call_shared",
+        "--dy",
+        "--dn",
+        "--non_shared",
+        "--static",
+        "--disable-verify",
+        "--save-temps",
+    ];
+    match key {
+        "-E" => "--export-dynamic",
+        "-V" => "--version",
+        "--library" | "-library" => "-l",
+        "--library-path" | "-library-path" => "-L",
+        _ => GNU
+            .iter()
+            .copied()
+            .find(|name| &name[1..] == key)
+            .unwrap_or(key),
+    }
+}
+
 pub fn run(args: &[&str]) -> Result<()> {
     use std::io::IsTerminal;
     let color = args
@@ -229,8 +311,11 @@ pub fn run(args: &[&str]) -> Result<()> {
         .take_while(|arg| **arg != "--")
         .fold(false, |color, arg| match *arg {
             "--color-diagnostics" | "--color-diagnostics=always" => true,
+            "-color-diagnostics" | "-color-diagnostics=always" => true,
             "--no-color-diagnostics" | "--color-diagnostics=never" => false,
+            "-no-color-diagnostics" | "-color-diagnostics=never" => false,
             "--color-diagnostics=auto" => std::io::stderr().is_terminal(),
+            "-color-diagnostics=auto" => std::io::stderr().is_terminal(),
             _ => color,
         });
     run_impl(args).map_err(|error| {
@@ -252,11 +337,23 @@ fn run_impl(args: &[&str]) -> Result<()> {
     let mut allow_all_undefined = false;
     let mut allow_muldefs = false;
     let mut static_libraries = None;
+    let mut explicit_gc = None;
+    let mut explicit_entry = false;
+    let mut explicit_export_dynamic = None;
+    let mut named_memory_import = None;
+    let mut named_memory_export = None;
+    let mut explicit_memory_export = false;
+    let mut unknown_z = Vec::new();
     let mut libraries = Vec::new();
     while let Some(arg) = args.next() {
         let (key, inline) = arg
             .split_once('=')
             .map_or((arg, None), |(k, v)| (k, Some(v)));
+        let key = option_key(key);
+        let (key, inline) = ["-o", "-O", "-e", "-z", "-m", "-L", "-l", "-u", "-y"]
+            .into_iter()
+            .find(|prefix| key.starts_with(prefix) && key.len() > prefix.len())
+            .map_or((key, inline), |prefix| (prefix, Some(&arg[prefix.len()..])));
         let mut value = || {
             inline
                 .or_else(|| args.next())
@@ -293,9 +390,14 @@ fn run_impl(args: &[&str]) -> Result<()> {
             "--no-print-gc-sections" => opts.print_gc = false,
             "--build-id" => opts.build_id = build_id::BuildId::parse(inline.unwrap_or("fast"))?,
             "--wasm" => {}
-            "-O0" | "-O1" | "-O2" | "-O3" => opts.optimize = arg.as_bytes()[2] - b'0',
+            "-O" => {
+                opts.optimize = value()?
+                    .parse::<u32>()
+                    .context("invalid optimization level")?
+                    .min(255) as u8
+            }
             "-flavor" => ensure!(value()? == "wasm", "expected wasm linker flavor"),
-            "-mllvm" => opts.llvm_args.push(value()?.to_owned()),
+            "-mllvm" | "--mllvm" => opts.llvm_args.push(value()?.to_owned()),
             "--page-size" => {
                 opts.page_size = value()?.parse().context("invalid memory page size")?;
                 ensure!(
@@ -308,14 +410,12 @@ fn run_impl(args: &[&str]) -> Result<()> {
             }
             "-r" | "--relocatable" => {
                 opts.relocatable = true;
-                opts.entry = None;
-                opts.gc = false;
             }
             "--shared" | "-shared" => {
                 opts.shared = true;
-                opts.export_dynamic = true;
             }
             "--pie" | "-pie" => opts.pie = true,
+            "--no-pie" => opts.pie = false,
             "--Bsymbolic" | "-Bsymbolic" => opts.symbolic = true,
             "--soname" | "-soname" => opts.soname = Some(value()?.to_owned()),
             "--demangle" => opts.demangle = true,
@@ -441,8 +541,8 @@ fn run_impl(args: &[&str]) -> Result<()> {
             "-mwasm64" => opts.memory64 = Some(true),
             "-o" | "--output" => opts.output = value()?.into(),
             "--undefined" | "-u" => opts.undefined.push(value()?.to_owned()),
-            "--export-dynamic" => opts.export_dynamic = true,
-            "--no-export-dynamic" => opts.export_dynamic = false,
+            "--export-dynamic" => explicit_export_dynamic = Some(true),
+            "--no-export-dynamic" => explicit_export_dynamic = Some(false),
             "--fatal-warnings" => opts.fatal_warnings = true,
             "--no-fatal-warnings" => opts.fatal_warnings = false,
             "--no-shlib-sigcheck" => opts.check_shared_signatures = false,
@@ -465,25 +565,41 @@ fn run_impl(args: &[&str]) -> Result<()> {
             "--export" => opts.exports.push(value()?.to_owned()),
             "--export-if-defined" => opts.export_if_defined.push(value()?.to_owned()),
             "--import-memory" => {
-                let (module, name) = inline
-                    .map(|v| v.split_once(',').unwrap_or(("env", v)))
-                    .unwrap_or(("env", "memory"));
-                opts.import_memory = Some((module.into(), name.into()));
+                opts.import_memory = Some(("env".into(), "memory".into()));
+                if let Some(v) = inline {
+                    let (module, name) = v.split_once(',').unwrap_or((v, ""));
+                    named_memory_import = Some((module.into(), name.into()));
+                }
+            }
+            "--export-memory" => {
+                explicit_memory_export = true;
+                opts.export_memory = Some("memory".into());
+                if let Some(name) = inline {
+                    named_memory_export = Some(name.into());
+                }
+            }
+            "--no-export-memory" => {
+                explicit_memory_export = true;
+                named_memory_export = None;
                 opts.export_memory = None;
             }
-            "--export-memory" => opts.export_memory = Some(inline.unwrap_or("memory").into()),
-            "--no-export-memory" => opts.export_memory = None,
             "--import-table" => opts.import_table = true,
             "--export-table" => opts.export_table = true,
             "--growable-table" => opts.growable_table = true,
-            "--entry" | "-e" => opts.entry = Some(value()?.to_owned()),
+            "--entry" | "-e" => {
+                explicit_entry = true;
+                opts.entry = Some(value()?.to_owned());
+            }
             "--threads" => {
                 let n: usize = value()?.parse().context("invalid thread count")?;
                 ensure!(n != 0, "thread count must be positive");
                 opts.threads = Some(n);
             }
             "--no-threads" => opts.threads = Some(1),
-            "--no-entry" => opts.entry = None,
+            "--no-entry" => {
+                explicit_entry = true;
+                opts.entry = None;
+            }
             "--export-all" => opts.export_all = true,
             "--allow-undefined" => {
                 allow_all_undefined = true;
@@ -519,8 +635,8 @@ fn run_impl(args: &[&str]) -> Result<()> {
                         .map(str::to_owned),
                 );
             }
-            "--gc-sections" => opts.gc = true,
-            "--no-gc-sections" => opts.gc = false,
+            "--gc-sections" => explicit_gc = Some(true),
+            "--no-gc-sections" => explicit_gc = Some(false),
             "--start-lib" => {
                 ensure!(start_lib.is_none(), "nested --start-lib");
                 start_lib = Some(opts.inputs.len());
@@ -548,11 +664,11 @@ fn run_impl(args: &[&str]) -> Result<()> {
                     allow_muldefs = true;
                     continue;
                 }
-                opts.stack_size = v
-                    .strip_prefix("stack-size=")
-                    .context("only -z stack-size=BYTES is supported")?
-                    .parse()
-                    .context("invalid stack size")?;
+                if let Some(size) = v.strip_prefix("stack-size=") {
+                    opts.stack_size = size.parse().context("invalid stack size")?;
+                } else {
+                    unknown_z.push(v.to_owned());
+                }
             }
             "-L" => search.push(value()?.into()),
             "-l" => {
@@ -590,6 +706,20 @@ fn run_impl(args: &[&str]) -> Result<()> {
         }
     }
     ensure!(start_lib.is_none(), "missing --end-lib");
+    opts.gc = explicit_gc.unwrap_or(!opts.relocatable);
+    if !explicit_entry && (opts.relocatable || opts.shared) {
+        opts.entry = None;
+    }
+    opts.export_dynamic = explicit_export_dynamic.unwrap_or(opts.shared);
+    if let Some(import) = named_memory_import {
+        opts.import_memory = Some(import);
+    }
+    if let Some(name) = named_memory_export {
+        opts.export_memory = Some(name);
+    }
+    if !explicit_memory_export && (opts.import_memory.is_some() || opts.shared) {
+        opts.export_memory = None;
+    }
     ensure!(
         !(opts.lto_worker.emit_indexes
             && !opts.lto_worker.index_only
@@ -633,6 +763,10 @@ fn run_impl(args: &[&str]) -> Result<()> {
         );
         if opts.shared {
             ensure!(
+                opts.export_memory.is_none(),
+                "--export-memory is incompatible with --shared"
+            );
+            ensure!(
                 !opts.stack_first
                     && opts.initial_memory.is_none()
                     && (opts.shared_memory || opts.max_memory.is_none())
@@ -643,8 +777,8 @@ fn run_impl(args: &[&str]) -> Result<()> {
                     && !opts.growable_table,
                 "shared output does not support final memory/table layout options"
             );
-            opts.entry = None;
-            opts.import_memory = Some(("env".into(), "memory".into()));
+            opts.import_memory
+                .get_or_insert_with(|| ("env".into(), "memory".into()));
             opts.export_memory = None;
         }
         opts.import_dynamic = true;
@@ -674,20 +808,10 @@ fn run_impl(args: &[&str]) -> Result<()> {
                 && !opts.compress_relocations
                 && !opts.shared_memory
                 && !opts.import_dynamic
-                && opts.initial_memory.is_none()
-                && opts.max_memory.is_none()
-                && opts.global_base.is_none()
-                && !opts.stack_first
-                && !opts.import_table
+                && opts.global_base.is_none_or(|base| base == 0)
                 && !opts.export_table
-                && opts.import_memory.is_none()
                 && opts.entry.is_none()
-                && opts.initial_heap == 0
-                && opts.page_size == 65536
-                && opts.stack_size == 65536
-                && !opts.no_growable_memory
-                && !opts.growable_table
-                && opts.table_base == 1),
+                && !opts.growable_table),
         "relocatable output does not support GC, compression or final memory/table layout options"
     );
     ensure!(!opts.inputs.is_empty(), "no WebAssembly input files");
@@ -696,6 +820,9 @@ fn run_impl(args: &[&str]) -> Result<()> {
     diagnostics.set_error_limit(opts.error_limit);
     if opts.no_warnings {
         diagnostics.silence();
+    }
+    for value in unknown_z {
+        diagnostics.warn(format_args!("unknown -z value: {value}"));
     }
     if opts.reproduce.is_some() {
         opts.command_line = original_args.iter().map(|s| (*s).to_owned()).collect();

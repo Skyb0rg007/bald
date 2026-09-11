@@ -896,11 +896,29 @@ helper:
         obj = self.obj('a', 'int result(void){return 42;}')
         out = self.dir/'preserved.o'
         out.write_bytes(b'previous output')
-        for option in ['--gc-sections', '--shared-memory', '--initial-memory=131072', '--import-table']:
+        for option in ['--gc-sections', '--shared-memory', '--global-base=1024', '--export-table', '--growable-table']:
             result = run(BINARY, '-r', option, obj, '-o', out, ok=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('relocatable output', result.stderr)
             self.assertEqual(out.read_bytes(), b'previous output')
+
+    def test_partial_ignores_final_memory_layout_options(self):
+        lld_help=run(LLD,'--help').stdout
+        for wide in [False,True]:
+            self.node_flags=MEMORY64_NODE_FLAGS if wide else []
+            obj=self.obj('partial_layout','int data=42; int result(void){return data;}',
+                *(['--target=wasm64'] if wide else []))
+            options=['--import-table','--import-memory','--initial-memory=131072',
+                         '--max-memory=262144','--stack-first','--initial-heap=65536',
+                         '--page-size=1','--table-base=5','--no-growable-memory','--global-base=0']
+            for flags in [[flag] for flag in options]+[['--page-size=1','--import-memory']]:
+                with self.subTest(wide=wide,flags=flags):
+                    for linker in [BINARY,LLD]:
+                        if linker != BINARY and any(flag.split('=')[0] not in lld_help for flag in flags):continue
+                        partial=self.partial([obj],*flags,*(['-mwasm64'] if wide else []),linker=linker)
+                        for consumer in [BINARY,LLD]:
+                            out=self.link([partial],'--export=result',*(['-mwasm64'] if wide else []),linker=consumer)
+                            self.assertEqual(self.execute(out,'e.result()'),42)
 
     def test_partial_retained_data_segment(self):
         def section(kind, payload):
@@ -2616,6 +2634,99 @@ delta:
             self.assertNotEqual(p.returncode, 0)
             self.assertIn('memory width mismatch', p.stderr)
             self.assertEqual(output.read_bytes(), b'previous output')
+
+    def test_lld_option_spellings(self):
+        obj=self.obj('spellings','int result(void){return 42;}')
+        cases=[['-O','2'],['-O9'],['-E'],['-no-pie'],['--pie','--no-pie'],
+            ['-gc-sections'],['-strip-debug'],['-threads=1'],['-entry=result'],
+            ['-eresult'],['-zstack-size=65536'],['-export=result'],
+            ['--mllvm=-enable-machine-outliner=never']]
+        for flags in cases:
+            with self.subTest(flags=flags):
+                for linker in [BINARY,LLD]:
+                    out=self.dir/'joined.wasm'
+                    run(linker,'--no-entry','--export=result',*flags,obj,'-o'+str(out))
+                    self.assertEqual(self.execute(out,'e.result()'),42)
+        for linker in [BINARY,LLD]:
+            # -V was added after the LLVM 18 reference used by the base suite.
+            if linker == BINARY or '-V ' in run(linker,'--help').stdout:
+                self.assertEqual(run(linker,'-V').returncode,0)
+        lib=self.obj('library','int answer(void){return 42;}')
+        run(AR,'rcs',self.dir/'libanswer.a',lib)
+        for flags in [['--library-path',self.dir,'--library','answer'],
+                      ['-library-path='+str(self.dir),'-library=answer']]:
+            for linker in [BINARY,LLD]:
+                out=self.link([], '--export=answer',*flags,linker=linker)
+                self.assertEqual(self.execute(out,'e.answer()'),42)
+
+    def test_memory_option_precedence(self):
+        obj=self.obj('memory_options','int result(void){return 42;}')
+        cases=[(['--export-memory','--import-memory'],['env','memory'],'memory'),
+            (['--import-memory=host,heap','--import-memory'],['host','heap'],None),
+            (['--export-memory=heap','--export-memory'],None,'heap'),
+            (['--export-memory=heap','--import-memory=host,heap'],['host','heap'],'heap'),
+            (['--shared','--import-memory=host,heap'],['host','heap'],None)]
+        for flags,expected_import,expected_export in cases:
+            with self.subTest(flags=flags):
+                for linker in [BINARY,LLD]:
+                    out=self.link([obj],*flags,linker=linker)
+                    result=json.loads(run(NODE,'-e','''const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));
+const i=WebAssembly.Module.imports(m).find(x=>x.kind==='memory');
+const e=WebAssembly.Module.exports(m).find(x=>x.kind==='memory');
+console.log(JSON.stringify([i?[i.module,i.name]:null,e?e.name:null]));''',out).stdout)
+                    self.assertEqual(result,[expected_import,expected_export])
+        for flags in [['--shared','--export-memory'],['--export-memory','--shared']]:
+            for linker in [BINARY,LLD]:
+                self.assertNotEqual(run(linker,'--no-entry',obj,*flags,'-o',self.dir/'bad.wasm',ok=False).returncode,0)
+
+    def test_shared_export_and_partial_gc_option_precedence(self):
+        obj=self.obj('defaults','int result(void){return 42;}','-fPIC','-fvisibility=default')
+        for flags in [['--no-export-dynamic','--shared'],['--shared','--no-export-dynamic']]:
+            for linker in [BINARY,LLD]:
+                out=self.link([obj],*flags,linker=linker)
+                exports=run(NODE,'-e','console.log(WebAssembly.Module.exports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))))',out).stdout
+                self.assertNotIn('result',exports)
+        for flags in [['--gc-sections','-r'],['-r','--gc-sections']]:
+            for linker in [BINARY,LLD]:
+                self.assertNotEqual(run(linker,obj,*flags,'-o',self.dir/'bad.o',ok=False).returncode,0)
+
+    def test_response_quoting_spellings(self):
+        obj=self.obj("apostrophe'input",'int result(void){return 42;}')
+        response=self.dir/'input.rsp'
+        response.write_text(str(obj))
+        for flags in [['--rsp-quoting=windows'],['--rsp-quoting','windows'],
+                      ['-rsp-quoting=windows'],['-rsp-quoting','windows']]:
+            with self.subTest(flags=flags):
+                for linker in [BINARY,LLD]:
+                    out=self.link(['@'+str(response)],'--export=result',*flags,linker=linker)
+                    self.assertEqual(self.execute(out,'e.result()'),42)
+
+    def test_explicit_entry_with_shared_and_partial(self):
+        obj=self.obj('entry_options','int result(void){return 42;}','-fPIC')
+        for flags in [['--entry=result','-r'],['-r','--entry=result']]:
+            for linker in [BINARY,LLD]:
+                self.assertNotEqual(run(linker,obj,*flags,'-o',self.dir/'bad.o',ok=False).returncode,0)
+        for flags in [['--entry=result','--shared'],['--shared','--entry=result']]:
+            for linker in [BINARY,LLD]:
+                out=self.link([obj],'--no-export-dynamic',*flags,linker=linker)
+                exports=run(NODE,'-e','console.log(WebAssembly.Module.exports(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))))',out).stdout
+                self.assertIn('result',exports)
+
+    def test_unknown_z_option_warning_policy(self):
+        obj=self.obj('z_options','int result(void){return 42;}')
+        for linker in [BINARY,LLD]:
+            for flags in [[],['--fatal-warnings'],['--fatal-warnings','--no-warnings']]:
+                if linker != BINARY and '--no-warnings' in flags:continue
+                out=self.dir/'z.wasm';out.write_bytes(b'preserved')
+                p=run(linker,'--no-entry','--export=result',obj,'-z','now',*flags,'-o',out,ok=False)
+                if flags == ['--fatal-warnings']:
+                    self.assertNotEqual(p.returncode,0)
+                    self.assertEqual(out.read_bytes(),b'preserved')
+                else:
+                    self.assertEqual(p.returncode,0,p.stderr)
+                    self.assertEqual(self.execute(out,'e.result()'),42)
+                if not flags:self.assertIn('unknown -z value',p.stderr)
+                if '--no-warnings' in flags:self.assertNotIn('unknown -z value',p.stderr)
 
     def test_invalid_options_and_memory(self):
         a = self.obj('a', 'int result(void) { return 42; }')

@@ -95,10 +95,17 @@ impl Arguments {
                     && (text[..5].eq_ignore_ascii_case(b"/out:")
                         || text[..5].eq_ignore_ascii_case(b"-out:"))
             });
-        for &span in &unexpanded {
-            match arguments.text(span) {
-                "--rsp-quoting=windows" => arguments.windows_quoting = true,
-                "--rsp-quoting=posix" => arguments.windows_quoting = false,
+        let mut options = unexpanded.iter();
+        while let Some(&span) = options.next() {
+            let mode = match arguments.text(span) {
+                "--rsp-quoting=windows" | "-rsp-quoting=windows" => Some("windows"),
+                "--rsp-quoting=posix" | "-rsp-quoting=posix" => Some("posix"),
+                "--rsp-quoting" | "-rsp-quoting" => options.next().map(|&s| arguments.text(s)),
+                _ => None,
+            };
+            match mode {
+                Some("windows") => arguments.windows_quoting = true,
+                Some("posix") => arguments.windows_quoting = false,
                 _ => {}
             }
         }
