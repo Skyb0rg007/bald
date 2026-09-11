@@ -1505,7 +1505,7 @@ fn link_impl<'a>(
         (
             !objects[oi].data[di].tls,
             objects[oi].data_names[di].starts_with(".bss"),
-            objects[oi].data_names[di].clone(),
+            objects[oi].data_names[di].as_str(),
             oi,
             di,
         )
