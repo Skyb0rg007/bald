@@ -11,9 +11,9 @@ builder = runpy.run_path(str(Path(__file__).with_name('build-wasm-llvm-sdk.py'))
 
 
 class SourceExtraction(unittest.TestCase):
-    def archive(self, root, unsafe_component):
+    def archive(self, root, unsafe_component, revision=None):
         archive = root/'source.tar'
-        prefix = 'llvm-project-'+builder['REVISION']
+        prefix = 'llvm-project-'+(revision or builder['REVISION'])
         with tarfile.open(archive, 'w') as tar:
             for component in ('llvm', 'cmake', 'third-party', 'clang'):
                 info = tarfile.TarInfo(prefix+'/'+component+'/CMakeLists.txt')
@@ -31,6 +31,14 @@ class SourceExtraction(unittest.TestCase):
             builder['extract_source'](self.archive(root, 'clang'), source)
             for component in ('llvm', 'cmake', 'third-party'):
                 self.assertEqual((source/component/'CMakeLists.txt').read_bytes(), b'test')
+            self.assertFalse((source/'clang').exists())
+
+    def test_wasi_sdk_revision_is_selected(self):
+        revision, _ = builder['TOOLCHAINS']['wasi-sdk-33']
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary); source = root/'source'
+            builder['extract_source'](self.archive(root, 'clang', revision), source, revision)
+            self.assertEqual((source/'llvm/CMakeLists.txt').read_bytes(), b'test')
             self.assertFalse((source/'clang').exists())
 
     def test_unsafe_required_source_is_not_published(self):

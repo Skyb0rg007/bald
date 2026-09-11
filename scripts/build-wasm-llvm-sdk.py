@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the pinned Emscripten LLVM development runtime, reusable across CI runs."""
+"""Build a pinned WebAssembly LLVM development runtime, reusable across CI runs."""
 import argparse
 import hashlib
 import json
@@ -14,7 +14,13 @@ import urllib.request
 REVISION = '1cc84bcc08f723a6ba9d845c3fed1777547f45f9'
 SOURCE_SHA256 = 'ef47b1de67e897fc838d9610dc803da5d123edb14ffe5dbb691154f2ba9ac40a'
 
-def extract_source(archive, source):
+TOOLCHAINS = {
+    'emscripten-4.0.14': (REVISION, SOURCE_SHA256),
+    'wasi-sdk-33': ('4434dabb69916856b824f68a64b029c67175e532',
+                    '8d1c513efc817c7b4bef634156e6666e19462de2044c64e8f2df4fdd375a0600'),
+}
+
+def extract_source(archive, source, revision=REVISION):
     """Extract only build dependencies, without publishing an incomplete tree."""
     source = Path(source)
     if source.exists():
@@ -28,21 +34,23 @@ def extract_source(archive, source):
             members = (member for member in tar if len(member.name.split('/')) > 1
                        and member.name.split('/')[1] in ('llvm', 'cmake', 'third-party'))
             tar.extractall(temporary, members=members, filter='data')
-        Path(temporary, 'llvm-project-'+REVISION).rename(source)
+        Path(temporary, 'llvm-project-'+revision).rename(source)
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--toolchain', choices=TOOLCHAINS, default='emscripten-4.0.14')
     p.add_argument('--directory', type=Path, required=True)
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--cc', default='clang')
     p.add_argument('--cxx', default='clang++')
     a = p.parse_args()
+    revision, source_sha256 = TOOLCHAINS[a.toolchain]
     if a.jobs < 1: p.error('--jobs must be positive')
     d = a.directory.resolve(); d.mkdir(parents=True, exist_ok=True)
     install = d/'install'; stamp = install/'bald-sdk.json'
     windows = os.name == 'nt'
     suffix = '.exe' if windows else ''
-    identity = {'revision': REVISION, 'source_sha256': SOURCE_SHA256,
+    identity = {'revision': revision, 'source_sha256': source_sha256,
                 'host': platform.system(), 'machine': platform.machine(), 'recipe': 3}
     if platform.system() == "Darwin":
         identity["deployment_target"] = os.environ.get("MACOSX_DEPLOYMENT_TARGET")
@@ -54,15 +62,15 @@ def main():
     archive = d/'source.tar.gz'
     if not archive.exists():
         temporary = d/'source.download'
-        urllib.request.urlretrieve(f'https://codeload.github.com/llvm/llvm-project/tar.gz/{REVISION}', temporary)
-        if hashlib.sha256(temporary.read_bytes()).hexdigest() != SOURCE_SHA256:
+        urllib.request.urlretrieve(f'https://codeload.github.com/llvm/llvm-project/tar.gz/{revision}', temporary)
+        if hashlib.sha256(temporary.read_bytes()).hexdigest() != source_sha256:
             raise RuntimeError('LLVM source checksum mismatch')
         temporary.rename(archive)
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != SOURCE_SHA256:
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != source_sha256:
         raise RuntimeError('LLVM source checksum mismatch')
     source = d/'source'
     if not source.exists():
-        extract_source(archive, source)
+        extract_source(archive, source, revision)
     build = d/'build'
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(source/'llvm'), '-B', str(build),
                     '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX='+str(install),

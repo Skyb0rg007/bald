@@ -534,6 +534,7 @@ be substantial; subsequent runs cache the installed SDK by recipe and host.
 
 `scripts/build-wasm-llvm-sdk.py --directory /path/to/sdk --jobs 2` builds the
 checksum-pinned development runtime matching Emscripten 4.0.14 on each host.
+Use `--toolchain wasi-sdk-33` with a separate directory for WASI SDK 33.
 Pass its `install/bin/llvm-config` and `install/LLVM-NOTICES` to the packager.
 This build dependency is bundled into the resulting runtime package.
 
@@ -593,9 +594,31 @@ python3 scripts/test-wasm-applications.py --sdk /path/to/emsdk \
 Here `--sdk` supplies Node; compilation and the reference linker come from
 `--wasi-sdk`. Tests cover both entry points and partial links under Node and
 Wasmtime, including actual temporary-file I/O and the unavailable-shell result.
-Wasmtime exception support is enabled explicitly. LTO with the newer WASI SDK
-is not included yet; the harness rejects those modes until its matching LTO
-backend is configured. See [the Lua/WASI follow-up](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33.md).
+Wasmtime exception support is enabled explicitly. Full and ThinLTO also pass
+with a matching backend. Build and package it using the shared tooling:
+
+```sh
+python3 scripts/build-wasm-llvm-sdk.py --toolchain wasi-sdk-33 \
+  --directory /tmp/llvm-wasi33 --cc clang --cxx clang++ --jobs 2
+python3 scripts/package-wasm-toolchain.py \
+  --llvm-config /tmp/llvm-wasi33/install/bin/llvm-config \
+  --llvm-license /tmp/llvm-wasi33/install/LLVM-NOTICES \
+  --clang /path/to/wasi-sdk-33/bin/clang --output /tmp/bald-wasi33
+python3 scripts/test-wasm-applications.py --sdk /path/to/emsdk \
+  --wasi-sdk /path/to/wasi-sdk-33 --wasi-only --case lua \
+  --mode full --mode thin \
+  --wasi-lto-backend /tmp/bald-wasi33/lib/bald/wasm-lto \
+  --linker /tmp/bald-wasi33/bin/bald-wasm --linker /tmp/bald-wasi33/bin/bald \
+  --wasmtime /path/to/wasmtime --directory /tmp/lua-wasi-lto
+```
+
+For SDK 33 Lua LTO, link-time code generation needs
+`-Wl,-mllvm,-wasm-enable-sjlj,-mllvm,-wasm-use-legacy-eh=false,-mllvm,-exception-model=wasm`.
+The runner supplies these flags to both bald and LLD; the partial-link driver
+forwards them, the backend selection and job limits to both stages.
+Without the explicit exception model, full-LTO coroutine handling fails at
+runtime with both linkers. See the [native Lua/WASI record](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33.md)
+and [LTO follow-up](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33-lto.md).
 
 ### Additional host and runtime acceptance
 

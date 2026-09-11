@@ -168,3 +168,10 @@ links now pass both entry points under Node and Wasmtime; see
 [the follow-up](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33.md).
 See [the application report](../../scripts/results/wasm-2026-09-11/application-compatibility.md)
 for reproducible inputs, the complete matrix and validation bounds.
+
+WASI SDK 33 Lua full/ThinLTO now also passes all ten variants (eight bald and
+two reference links), with twenty Node/Wasmtime executions. The shared SDK
+builder and packager provide its exact LLVM revision; the partial-link driver
+forwards backend selection, ThinLTO jobs and codegen options to both stages.
+Full LTO needs an explicit Wasm exception model in both bald and SDK LLD.
+See [the LTO record](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33-lto.md).

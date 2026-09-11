@@ -46,6 +46,7 @@ def main():
     p.add_argument('--wasi-sysroot', type=Path, help='also test zlib with system LLVM 18 and WASI (this libc cannot build Lua)')
     p.add_argument('--wasi-resource-dir', type=Path)
     p.add_argument('--wasi-sdk', type=Path, help='use a newer WASI SDK, including the Lua port configuration')
+    p.add_argument('--wasi-lto-backend', type=Path, help='matching LLVM reader/worker backend for WASI SDK LTO')
     p.add_argument('--wasi-only', action='store_true', help='run only the WASI application configurations')
     p.add_argument('--wasmtime', type=Path)
     a = p.parse_args()
@@ -73,10 +74,16 @@ def main():
     wasi_apps = {'zlib', 'lua'} if a.wasi_sdk else {'zlib'}
     if a.wasi_only and any(app not in wasi_apps for app in apps):
         p.error('--wasi-only requires --case zlib and/or --case lua (Lua requires --wasi-sdk)')
-    if a.wasi_sdk and any(mode in ('full', 'thin') for mode in modes):
-        p.error('new WASI SDK acceptance currently requires explicit native/debug/unoptimized modes; its LTO backend is not configured')
+    if a.wasi_sdk and any(mode in ('full', 'thin') for mode in modes) and not a.wasi_lto_backend:
+        p.error('WASI SDK full/ThinLTO requires --wasi-lto-backend with a matching LLVM backend')
     cells = (0 if a.wasi_only else len(apps)*len(widths)) + (sum(app in wasi_apps for app in apps) if a.wasi_sysroot else 0)
     report['expected_runs'] = cells*len(modes)*(1+2*len(linkers))
+    if a.wasi_lto_backend:
+        backend = a.wasi_lto_backend.resolve()
+        manifest = backend if backend.is_file() else backend/'backend.json'
+        identity = json.loads(manifest.read_text())
+        report['wasi_lto_backend'] = {'manifest': identity, 'path': str(manifest),
+            'sha256': {key: digest(manifest.parent/identity[key]) for key in ('library', 'worker')}}
     report['node'] = run([node, '--version'], env, d/'node-version.log')
     (d/'acceptance.json').write_text(json.dumps(report, indent=2)+'\n')
     wasi_js = d/'wasi.js'
@@ -164,10 +171,20 @@ def main():
                             reference = a.wasi_sdk/'bin/wasm-ld' if a.wasi_sdk else '/usr/bin/wasm-ld-18'
                             link_flags += ['-fuse-ld='+str(selected or reference), '-Wl,-z,stack-size=1048576']
                             if linker and not a.wasi_sdk: link_flags += ['-Wl,--lto-library=/usr/lib/llvm-18/lib/libLTO.so']
-                            if app == 'lua': link_flags += ['-lsetjmp', '-lwasi-emulated-signal', '-lwasi-emulated-process-clocks']
+                            if app == 'lua':
+                                link_flags += ['-lsetjmp', '-lwasi-emulated-signal', '-lwasi-emulated-process-clocks']
+                                if mode in ('full', 'thin'):
+                                    # SDK 33 LTO also needs the exception model explicitly selected;
+                                    # SJLJ alone produces uncaught coroutine exceptions at runtime.
+                                    link_flags += ['-Wl,-mllvm,-wasm-enable-sjlj,-mllvm,-wasm-use-legacy-eh=false,-mllvm,-exception-model=wasm']
+                            if linker and a.wasi_sdk and mode in ('full', 'thin'):
+                                link_flags += ['-Wl,--lto-backend='+str(a.wasi_lto_backend.resolve()), '-Wl,--verbose']
                         if partial: link_env['BALD_REAL_LINKER'] = str(linker)
                         command = [compiler, *flags, *link_inputs, *link_flags, '-o', output]
-                        run(command, link_env, work/(label+'-link.log'))
+                        link_log = work/(label+'-link.log')
+                        run(command, link_env, link_log)
+                        if linker and environment == 'wasi' and a.wasi_sdk and mode in ('full', 'thin'):
+                            assert 'bald-wasm: using LTO backend' in link_log.read_text(), 'requested LTO backend was not used'
                         runtime = [node, output] if environment == 'emscripten' else [node, wasi_js, output]
                         result = run(runtime, env, work/(label+'-runtime.log'), cwd=work)
                         if result != app+'=ok': raise RuntimeError((case, label, result))

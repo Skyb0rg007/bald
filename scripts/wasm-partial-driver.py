@@ -43,10 +43,10 @@ partial, final = [], []
 value_options = {'-o', '--output', '-L', '-l', '-u', '--undefined', '-m', '-mllvm', '-flavor',
     '-z', '--rpath', '-rpath', '--export', '--export-if-defined', '--entry', '-e', '--initial-memory',
     '--max-memory', '--initial-heap', '--global-base', '--table-base', '--threads',
-    '--lto-library', '--thinlto-cache-dir', '--allow-undefined-file', '--unresolved-symbols'}
-shared_options = {'-m', '-mllvm', '-flavor', '-u', '--undefined', '--export',
+    '--lto-library', '--lto-backend', '--thinlto-jobs', '--thinlto-cache-dir', '--allow-undefined-file', '--unresolved-symbols'}
+shared_options = {'--verbose', '-m', '-mllvm', '-flavor', '-u', '--undefined', '--export',
     '--export-if-defined', '--export-all', '--export-dynamic', '--no-export-dynamic',
-    '--strip-debug', '-S', '--lto-library', '--thinlto-cache-dir', '--threads', '--no-threads'}
+    '--strip-debug', '-S', '--lto-library', '--lto-backend', '--thinlto-jobs', '--thinlto-cache-dir', '--threads', '--no-threads'}
 library_options = {'-L', '-l', '--whole-archive', '--no-whole-archive', '-Bstatic', '--Bstatic', '-Bdynamic', '--Bdynamic',
     '--static', '-static', '--non_shared', '-non_shared', '--dn', '-dn',
     '--call_shared', '-call_shared', '--dy', '-dy'}
