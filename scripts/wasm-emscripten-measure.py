@@ -10,6 +10,7 @@ import shlex
 import statistics
 import subprocess
 import tempfile
+import time
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--bald', required=True)
@@ -29,7 +30,7 @@ if '-o' not in expanded or os.environ.get('BALD_EMCC_USE_REFERENCE') == '1':
     os.execv(tool, [tool, *([] if reference else bald_flags), *args])
 output = Path(expanded[expanded.index('-o')+1])
 report = json.loads(a.report.read_text())
-results = {name: {'instructions': [], 'counter_running_percent': []} for name in ['bald', 'lld']}
+results = {name: {'instructions': [], 'counter_running_percent': [], 'elapsed_seconds': []} for name in ['bald', 'lld']}
 env = {**os.environ, 'LC_ALL': 'C', 'RAYON_NUM_THREADS': '2'}
 # Both linkers receive precisely the SDK's arguments and response files. Each
 # sample removes the output; no persistent ThinLTO cache is configured here.
@@ -57,14 +58,28 @@ with tempfile.TemporaryDirectory(prefix='bald-emcc-perf-') as tmp:
             results[name]['instructions'].append(int(event[0]))
             results[name]['counter_running_percent'].append(float(event[4]))
             results[name]['output_bytes'] = output.stat().st_size
+    # Wall time is measured separately, without perf instrumentation. Include
+    # process startup and any LLVM worker children, but exclude SDK postprocessing.
+    for sample in range(a.samples):
+        order = [('bald', a.bald), ('lld', a.lld)]
+        if sample % 2:
+            order.reverse()
+        for name, tool in order:
+            output.unlink(missing_ok=True)
+            start = time.perf_counter()
+            subprocess.run([tool, *(bald_flags if name == 'bald' else []), *args],
+                           check=True, env=env)
+            results[name]['elapsed_seconds'].append(time.perf_counter() - start)
     # Emscripten must postprocess bald's output regardless of sample order.
     subprocess.run([a.bald, *bald_flags, *args], check=True, env=env)
 for result in results.values():
+    result['median_elapsed_seconds'] = statistics.median(result['elapsed_seconds'])
     result['median_instructions'] = statistics.median(result['instructions'])
 report['bald_sha256'] = hashlib.sha256(Path(a.bald).read_bytes()).hexdigest()
 report['bald_dispatch_flags'] = bald_flags
 report['lld_version'] = subprocess.check_output([a.lld, '--version'], text=True).strip()
 report['runs'].append({'case': os.environ.get('BALD_EMCC_CASE'), 'arguments': expanded,
                        'results': results,
+                       'bald_over_lld_elapsed': results['bald']['median_elapsed_seconds']/results['lld']['median_elapsed_seconds'],
                        'bald_over_lld': results['bald']['median_instructions']/results['lld']['median_instructions']})
 a.report.write_text(json.dumps(report, indent=2)+'\n')

@@ -4,8 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(crate) type Ref = (usize, usize);
 
-fn select_comdats(objects: &mut [Object], active: &[bool]) {
-    let mut selected = HashSet::new();
+fn select_comdats(objects: &mut [Object], active: &[bool], selected: &mut HashSet<String>) {
     for (i, o) in objects.iter_mut().enumerate().filter(|(i, _)| active[*i]) {
         let _ = i;
         for c in o
@@ -442,22 +441,40 @@ fn link_impl<'a>(
     if let Some(entry) = &opts.entry {
         roots.push(entry.clone());
     }
+    // Appending an archive member cannot displace an earlier COMDAT. Track
+    // symbol presence for extraction incrementally; full resolution (including
+    // duplicate and signature diagnostics) still runs at closure and before LTO.
+    let mut processed = 0;
+    let mut comdats = HashSet::new();
+    let mut native_defined = HashSet::new();
+    let mut native_undefined = HashSet::new();
     let (mut defs, variants, duplicate_warnings) = loop {
-        select_comdats(&mut objects, &active);
-        let mut duplicate_warnings = Vec::new();
-        let (defs, variants) = definitions(&objects, &active, opts, &mut duplicate_warnings, &lto)?;
-        let mut needed: HashSet<String> = roots.iter().chain(&opts.undefined).cloned().collect();
-        for (_, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-            needed.extend(
-                o.symbols
-                    .iter()
-                    .filter(|s| s.undefined() && !s.weak())
-                    .map(|s| s.name.clone()),
-            );
+        select_comdats(
+            &mut objects[processed..],
+            &active[processed..],
+            &mut comdats,
+        );
+        for (i, o) in objects
+            .iter()
+            .enumerate()
+            .skip(processed)
+            .filter(|(i, _)| active[*i])
+        {
+            let _ = i;
+            for s in &o.symbols {
+                if s.undefined() && !s.weak() {
+                    native_undefined.insert(s.name.clone());
+                } else if !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s) {
+                    native_defined.insert(s.name.clone());
+                }
+            }
         }
+        processed = objects.len();
+        let mut needed = native_undefined.clone();
+        needed.extend(roots.iter().chain(&opts.undefined).cloned());
         lto.extend_needed(&mut needed)?;
         crate::wrap::needed(opts, &objects, &active, &lto, &mut needed);
-        needed.retain(|n| !defs.contains_key(n) && !shared_definitions.contains_key(n));
+        needed.retain(|n| !native_defined.contains(n) && !shared_definitions.contains_key(n));
         loop {
             let dependencies: Vec<_> = needed
                 .iter()
@@ -470,7 +487,7 @@ fn link_impl<'a>(
                 if !roots.contains(&name) {
                     roots.push(name.clone());
                 }
-                if !defs.contains_key(&name) {
+                if !native_defined.contains(&name) {
                     changed |= needed.insert(name);
                 }
             }
@@ -531,6 +548,13 @@ fn link_impl<'a>(
             for index in lto.generated.drain(..) {
                 active[index] = false;
             }
+            // Retirement can make an earlier discarded native COMDAT eligible.
+            // Rebuild both COMDAT selection and the extraction cache.
+            processed = 0;
+            comdats.clear();
+            native_defined.clear();
+            native_undefined.clear();
+            select_comdats(&mut objects, &active, &mut HashSet::new());
             // Recompute after retiring generated objects: the previous merged
             // symbol table can hide a native definition behind an LTO winner.
             let (native_defs, _) = definitions(&objects, &active, opts, &mut Vec::new(), &lto)?;
@@ -605,6 +629,9 @@ fn link_impl<'a>(
                 active.push(true);
             }
         } else {
+            let mut duplicate_warnings = Vec::new();
+            let (defs, variants) =
+                definitions(&objects, &active, opts, &mut duplicate_warnings, &lto)?;
             break (defs, variants, duplicate_warnings);
         }
     };

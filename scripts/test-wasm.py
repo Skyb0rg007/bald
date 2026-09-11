@@ -1590,6 +1590,12 @@ process.exitCode = wasi.start(instance);'''
             objects.append(obj)
         for gc in ['--gc-sections','--no-gc-sections']:
             self.compare(objects, ['--export=result', gc], 'e.result()', 42)
+            # The second COMDAT arrives during archive extraction, after the
+            # first object's symbol presence has already been cached.
+            archive = self.dir/'comdat.a'
+            run(AR, 'rcs', archive, objects[1])
+            self.compare([objects[0], archive], ['--export=result', gc], 'e.result()', 42)
+
 
     def test_defined_and_imported_globals(self):
         source = self.dir/'globals.s'

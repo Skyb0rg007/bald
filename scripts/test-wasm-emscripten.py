@@ -19,12 +19,15 @@ p.add_argument('--sdk', required=True, type=Path, help='activated emsdk director
 p.add_argument('--linker', required=True, type=Path)
 p.add_argument('--partial', action='store_true', help='insert a relocatable link before the final link')
 p.add_argument('--lto', choices=['full', 'thin'], help='optimize application and SDK libraries with LTO')
-p.add_argument('--instructions', type=Path, help='compare SDK link instructions with LLD and write JSON')
+p.add_argument('--instructions', type=Path, help='compare SDK link instructions and elapsed time with LLD and write JSON')
 p.add_argument('--samples', type=int, default=3)
+p.add_argument('--linker-threads', type=int, help='set the same general thread limit for both linkers')
 p.add_argument('--case', action='append', help='run only named runtime cases (repeatable)')
 a = p.parse_args()
 if a.samples < 1:
     p.error('--samples must be positive')
+if a.linker_threads is not None and a.linker_threads < 1:
+    p.error('--linker-threads must be positive')
 if a.instructions and a.partial:
     p.error('--instructions does not support --partial')
 sdk, linker = a.sdk.resolve(), a.linker.resolve()
@@ -53,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix='bald-wasm-emcc-') as tmp:
             'package_llvm_version': json.loads(package.read_text())['llvm_version'] if package.is_file() else None,
             'kernel': platform.release(),
             'cpu': next((line.split(':', 1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')), 'unknown'),
-            'lto': a.lto, 'metric': 'retired user-mode instructions',
+            'lto': a.lto, 'metric': 'retired user-mode instructions and separately measured elapsed seconds',
             'scope': 'linker and descendants; identical inputs; fresh outputs; warm input cache; excludes compiler and Binaryen',
             'runs': []}, indent=2)+'\n')
     for tool in (sdk/'upstream/bin').iterdir():
@@ -115,6 +118,8 @@ int main(void) {
             subprocess.run([str(sdk/'upstream/emscripten/emar'), 'rcs', str(archive), *objects], env=env, check=True)
             flags = [*flags, str(archive)]
         command = [str(sdk/'upstream/emscripten'/('emcc' if extension == 'c' else 'em++')), str(src), '-sENVIRONMENT=node', *lto_flags, *flags, '-o', str(out)]
+        if a.linker_threads is not None:
+            command.append('-Wl,--threads='+str(a.linker_threads))
         subprocess.run(command, env={**env, 'BALD_EMCC_CASE': name}, check=True)
         memory64 = '-sMEMORY64=1' in flags
         node = os.environ.get('NODE') or (str(next((sdk/'node').glob('*/bin/node'), Path('node'))) if memory64 else 'node')
