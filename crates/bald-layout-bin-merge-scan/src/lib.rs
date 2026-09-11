@@ -245,42 +245,7 @@ const FX_MERGE_SEED2: u64 = 0x1319_8a2e_0370_7344;
 #[cfg(target_pointer_width = "64")]
 const FX_MERGE_ZERO_GUARD: u64 = 0xa409_3822_299f_31d0;
 
-/// A non-empty SHF_STRINGS byte range whose final byte is NUL.
-///
-/// Proving this once lets every fragment scan use the mandatory final NUL as
-/// its sentinel without carrying a panic or a redundant error branch.
-#[derive(Clone, Copy)]
-struct MergeStringData<'a>(&'a [u8]);
-
-impl<'a> MergeStringData<'a> {
-    #[inline(never)]
-    fn new(data: &'a [u8]) -> Option<Self> {
-        (data.last() == Some(&0)).then_some(Self(data))
-    }
-
-    #[inline]
-    fn bytes(self) -> &'a [u8] {
-        self.0
-    }
-
-    #[inline]
-    fn suffix(self, start: usize) -> Self {
-        Self(&self.0[start..])
-    }
-
-    /// Locate the mandatory sentinel without an impossible `Option` result.
-    #[inline]
-    fn first_nul_from(self, start: usize) -> usize {
-        debug_assert!(start < self.0.len());
-        // Keep the sentinel proof in this capability while allowing rustc's
-        // optimized slice search to scan the tail. A byte-at-a-time pointer
-        // walk here costs millions of instructions on merge-heavy links.
-        let relative = self.0[start..].iter().position(|&byte| byte == 0);
-        // SAFETY: construction proved that the final byte is NUL. Since
-        // `start` is in bounds, this suffix necessarily contains a sentinel.
-        start + unsafe { relative.unwrap_unchecked() }
-    }
-}
+use bald_binary_read::NulStrings as MergeStringData;
 
 #[cfg(target_pointer_width = "64")]
 #[inline]

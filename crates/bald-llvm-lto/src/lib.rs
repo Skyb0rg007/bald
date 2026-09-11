@@ -15,6 +15,7 @@
 //! its path, using `-lto_library` for Mach-O or `--lto-library` for PE. Use the
 //! compiler's matching library because LLVM bitcode compatibility is versioned.
 
+pub mod discovery;
 use anyhow::{bail, Context, Result};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::Path;

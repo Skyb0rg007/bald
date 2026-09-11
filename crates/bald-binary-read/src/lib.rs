@@ -8,6 +8,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod nul_strings;
+pub use nul_strings::NulStrings;
+
 mod leb128;
 pub use leb128::{Leb128Error, read_sleb128, read_uleb128};
 
