@@ -94,6 +94,9 @@ installation, removes LLVM from PATH, verifies loaded LLVM libraries come from
 the package, and exercises Clang driver selection, full/ThinLTO and both memory
 widths. This packages the selected LLVM runtime components; compatibility with
 other compiler versions and host platforms remains a separate validation task.
+The package also passes 52 links in a fresh filesystem without host LLVM,
+including negative controls that remove the packaged runtime and preserve an
+existing output. See the [isolation report](../../scripts/results/wasm-2026-09-11/isolated-lto.md).
 
 The integration suite contains 144 tests per entry point. Differential tests use
 LLVM 18 and the pinned LLVM 22 SDK where flags were added later. Both pinned linkers emit

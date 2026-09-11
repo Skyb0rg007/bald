@@ -62,6 +62,9 @@ jobs:
         run: |
           python3 scripts/package-wasm-toolchain.py --profile ci-test --output "$RUNNER_TEMP/bald-wasm-package"
           RAYON_NUM_THREADS=2 python3 scripts/test-wasm-package.py --package "$RUNNER_TEMP/bald-wasm-package"
+      - name: WebAssembly LTO without host LLVM
+        run: |
+          sudo python3 scripts/test-wasm-package-isolated.py --package "$RUNNER_TEMP/bald-wasm-package" --report "$RUNNER_TEMP/isolated-lto.json"
       - name: Real C and Rust WebAssembly toolchains
         run: |
           rustup target add wasm32-wasip1 wasm32-unknown-unknown

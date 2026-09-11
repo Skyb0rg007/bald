@@ -17,21 +17,10 @@ import subprocess
 import sys
 import tempfile
 
+from wasm_package import dependencies, run
+
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def run(*args):
-    return subprocess.check_output(list(map(str, args)), text=True).strip()
-
-
-def dependencies(path):
-    # Inspect only the trusted binaries produced by this build / selected SDK.
-    result = run('ldd', path)
-    if 'not found' in result:
-        raise RuntimeError(f'Unresolved runtime dependency in {path}:\n{result}')
-    return {m[1]: Path(m[2]) for m in
-            re.finditer(r'^\s*(\S+) => (/.+?) \(', result, re.MULTILINE)}
 
 
 def main():

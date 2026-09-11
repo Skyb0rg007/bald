@@ -304,6 +304,22 @@ python3 scripts/test-wasm-package.py --package /path/to/new-bald-installation \
   --clang /path/to/matching/clang
 ```
 
+The Linux isolation test goes further: it constructs a fresh filesystem with only
+the package, its declared system libraries, ELF loaders and fixture objects.
+Separate mount and PID namespaces provide a private `/proc`; the host's LLVM
+installation, compiler executables and loader cache are absent. It checks normal
+and advanced LTO, cache reuse, distributed index output, and native/partial links.
+Removing a packaged LLVM library must fail rather than load LLVM from the host.
+Root privileges are needed to construct this test environment, not to use bald:
+
+```sh
+sudo python3 scripts/test-wasm-package-isolated.py \
+  --package /path/to/new-bald-installation --clang /path/to/matching/clang
+```
+
+This verifies dependency completeness on the test host's system-library versions;
+it does not establish compatibility with older Linux distributions.
+
 For toolchains that already supply `libLTO`, the worker can still be built alone.
 Advanced LTO controls use a small worker compiled against the compiler's matching
 LLVM development SDK. It invokes LLVM's LTO API, not another linker. Input
