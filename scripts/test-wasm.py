@@ -2474,6 +2474,92 @@ delta:
             anchors=next(b for k,b in parsed if k==0 and b.startswith(blob(b'anchors')))
             self.assertEqual(int.from_bytes(anchors[-4:],'little'),p+size,linker)
 
+    def test_retained_function_offset_signed_addends(self):
+        def u(n):
+            out=bytearray()
+            while n>=128:out.append((n&127)|128);n>>=7
+            return bytes(out)+bytes([n])
+        def blob(b):return u(len(b))+b
+        def section(k,b):return bytes([k])+blob(b)
+        def read(b,p,signed=False):
+            n=shift=0
+            while True:
+                v=b[p];p+=1;n|=(v&127)<<shift;shift+=7
+                if v<128:return (n-(1<<shift) if signed and v&64 else n),p
+        def sections(b):
+            p=8
+            while p<len(b):
+                k=b[p];size,p=read(b,p+1);yield k,b[p:p+size];p+=size
+        for wide in [False,True]:
+            self.node_flags=MEMORY64_NODE_FLAGS if wide else []
+            width,kind=(8,22) if wide else (4,8)
+            obj=self.dir/'signed_offsets.o'
+            body=b'\x00\x10\x81\x80\x80\x80\x00\x1a\x41\x2a\x0b'
+            symbols=b'\x02\x00\x00\x00'+blob(b'result')+b'\x00\x00\x01'+blob(b'helper')
+            obj.write_bytes(b'\0asm\1\0\0\0'+section(1,b'\x01\x60\x00\x01\x7f')+
+                section(2,b'\x01'+blob(b'env')+blob(b'__linear_memory')+bytes([2,4 if wide else 0,0]))+
+                section(3,b'\x02\x00\x00')+section(10,b'\x02'+blob(body)+blob(b'\x00\x41\x00\x0b'))+
+                section(0,blob(b'anchors')+bytes(width*2))+
+                section(0,blob(b'linking')+b'\x02'+section(8,symbols))+
+                section(0,blob(b'reloc.CODE')+b'\x03\x01\x00\x04\x01')+
+                section(0,blob(b'reloc.anchors')+bytes([4,2,kind,0,0,0x7f,kind,width,0,7])))
+            for partial in [False,True]:
+                inputs=[self.partial([obj],*(['-mwasm64'] if wide else []))] if partial else [obj]
+                # LLVM's compressed custom-section addends are tested separately:
+                # its uncompressed output is the reference for signed addends.
+                for linker,compressed in [(LLD,False),(BINARY,False),(BINARY,True)]:
+                    with self.subTest(wide=wide,partial=partial,linker=linker,compressed=compressed):
+                        out=self.link(inputs,'--export=result','--emit-relocs','--strip-debug',
+                            *(['--compress-relocations'] if compressed else []),
+                            *(['-mwasm64'] if wide else []),linker=linker)
+                        self.assertEqual(self.execute(out,'e.result()'),42)
+                        parsed=list(sections(out.read_bytes()))
+                        code=next(b for k,b in parsed if k==10)
+                        _,start=read(code,0);_,start=read(code,start)
+                        anchors=next(b[len(blob(b'anchors')):] for k,b in parsed if k==0 and b.startswith(blob(b'anchors')))
+                        self.assertEqual([int.from_bytes(anchors[i:i+width],'little') for i in range(0,len(anchors),width)],
+                            [start-1,start+(3 if compressed else 7)])
+                        relocs=next(b[len(blob(b'reloc.anchors')):] for k,b in parsed if k==0 and b.startswith(blob(b'reloc.anchors')))
+                        _,p=read(relocs,0);count,p=read(relocs,p);self.assertEqual(count,2)
+                        addends=[]
+                        for _ in range(count):
+                            p+=1;_,p=read(relocs,p);_,p=read(relocs,p);addend,p=read(relocs,p,True);addends.append(addend)
+                        self.assertEqual(addends,[-1,3 if compressed else 7])
+
+    def test_retained_section_offset_negative_addend(self):
+        def u(n):
+            out=bytearray()
+            while n>=128:out.append((n&127)|128);n>>=7
+            return bytes(out)+bytes([n])
+        def blob(b):return u(len(b))+b
+        def section(k,b):return bytes([k])+blob(b)
+        for wide in [False,True]:
+            self.node_flags=MEMORY64_NODE_FLAGS if wide else []
+            main=self.obj('section_main','int result(void){return 42;}',*(['--target=wasm64'] if wide else []))
+            prefix=b'\0asm\1\0\0\0'+section(2,b'\x01'+blob(b'env')+blob(b'__linear_memory')+bytes([2,4 if wide else 0,0]))
+            pad=self.dir/'section_pad.o'
+            pad.write_bytes(prefix+section(0,blob(b'target')+b'pad!')+
+                section(0,blob(b'linking')+b'\x02'+section(8,b'\x00')))
+            obj=self.dir/'section_offsets.o'
+            obj.write_bytes(prefix+section(0,blob(b'target')+b'body')+
+                section(0,blob(b'anchor')+bytes(4))+
+                section(0,blob(b'linking')+b'\x02'+section(8,b'\x01\x03\x02\x01'))+
+                section(0,blob(b'reloc.anchor')+b'\x02\x01\x09\x00\x00\x7f'))
+            for partial in [False,True]:
+                for linker in [LLD,BINARY]:
+                    with self.subTest(wide=wide,partial=partial,linker=linker):
+                        inputs=[self.partial([main,pad,obj],*(['-mwasm64'] if wide else []),linker=linker)] if partial else [main,pad,obj]
+                        out=self.link(inputs,'--export=result','--emit-relocs',*(['-mwasm64'] if wide else []),linker=linker)
+                        self.assertEqual(self.execute(out,'e.result()'),42)
+                        script='''const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));
+console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'anchor')[0]).getUint32(0,true),
+ Array.from(new Uint8Array(WebAssembly.Module.customSections(m,'reloc.anchor')[0])).at(-1)]));'''
+                        value,addend=json.loads(run(NODE,*self.node_flags,'-e',script,out).stdout)
+                        self.assertEqual(value,3)
+                        # LLVM may omit custom relocation metadata from final
+                        # output. Bald must retain the correctly rebased addend.
+                        if linker == BINARY:self.assertEqual(addend,3)
+
     def test_pic_static_link(self):
         a = self.obj('a', 'extern int value; extern int twice(int); int (*volatile ptr)(int)=twice; int result(void) { return ptr(value); }', '-fPIC')
         b = self.obj('b', 'int value=21; int twice(int x) { return x*2; }', '-fPIC')
