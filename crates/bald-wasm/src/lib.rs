@@ -339,6 +339,7 @@ fn run_impl(args: &[&str]) -> Result<()> {
     let mut allow_muldefs = false;
     let mut static_libraries = None;
     let mut explicit_gc = None;
+    let mut explicit_merge_data_segments = None;
     let mut explicit_entry = false;
     let mut explicit_export_dynamic = None;
     let mut named_memory_import = None;
@@ -446,8 +447,8 @@ fn run_impl(args: &[&str]) -> Result<()> {
                     .map(str::to_owned)
                     .collect()
             }
-            "--merge-data-segments" => opts.merge_data_segments = true,
-            "--no-merge-data-segments" => opts.merge_data_segments = false,
+            "--merge-data-segments" => explicit_merge_data_segments = Some(true),
+            "--no-merge-data-segments" => explicit_merge_data_segments = Some(false),
             "--shared-memory" => opts.shared_memory = true,
             "--compress-relocations" => opts.compress_relocations = true,
             "--no-growable-memory" => opts.no_growable_memory = true,
@@ -708,6 +709,7 @@ fn run_impl(args: &[&str]) -> Result<()> {
     }
     ensure!(start_lib.is_none(), "missing --end-lib");
     opts.gc = explicit_gc.unwrap_or(!opts.relocatable);
+    opts.merge_data_segments = explicit_merge_data_segments.unwrap_or(!opts.relocatable);
     if !explicit_entry && (opts.relocatable || opts.shared) {
         opts.entry = None;
     }

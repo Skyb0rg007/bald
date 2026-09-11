@@ -2058,6 +2058,28 @@ counter:
             self.assertNotEqual(p.returncode,0)
             self.assertIn('undefined symbol',p.stderr)
 
+    def test_partial_data_merging_defaults(self):
+        obj = self.obj('partial_gc_data', 'int unused[1024]={1}; int live=42; int result(void){return live;}')
+        for linker in [BINARY, LLD]:
+            sizes = {}
+            for label, flags in [
+                ('default', []),
+                ('separate', ['--no-merge-data-segments']),
+                ('merged', ['--merge-data-segments']),
+                ('last_separate', ['--merge-data-segments', '--no-merge-data-segments']),
+                ('last_merged', ['--no-merge-data-segments', '--merge-data-segments']),
+            ]:
+                partial = self.partial([obj], *flags, linker=linker)
+                for consumer in [BINARY, LLD]:
+                    out = self.link([partial], '--export=result', '--strip-all', linker=consumer)
+                    self.assertEqual(self.execute(out, 'e.result()'), 42)
+                    sizes[label, consumer] = out.stat().st_size
+            for consumer in [BINARY, LLD]:
+                self.assertEqual(sizes['default', consumer], sizes['separate', consumer])
+                self.assertEqual(sizes['last_separate', consumer], sizes['separate', consumer])
+                self.assertEqual(sizes['last_merged', consumer], sizes['merged', consumer])
+                self.assertGreater(sizes['merged', consumer] - sizes['default', consumer], 4000)
+
     def test_debug_string_merging(self):
         a = self.obj('strings_debug_a', 'extern int twice(int); int result(void) { return twice(21); }', '-g')
         b = self.obj('strings_debug_b', 'int twice(int n) { return n*2; }', '-g')
