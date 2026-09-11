@@ -36,6 +36,7 @@ bald-pe-write-plan = { path = "../crates/bald-pe-write-plan" }
 bald-response = { path = "../crates/bald-response", features = ["fuzzing"] }
 bald-script-parse = { path = "../crates/bald-script-parse" }
 bald-version-script = { path = "../crates/bald-version-script" }
+bald-wasm = { path = "../crates/bald-wasm", features = ["fuzzing"] }
 
 # This is a separate cargo-fuzz workspace, so it does not inherit the root
 # workspace's performance patch automatically.
@@ -129,5 +130,11 @@ doc = false
 [[bin]]
 name = "coff_structured"
 path = "fuzz_targets/coff_structured.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "wasm_input"
+path = "fuzz_targets/wasm_input.rs"
 test = false
 doc = false

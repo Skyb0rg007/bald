@@ -16,6 +16,10 @@ are opaque and must not be given descriptive aliases.
 | `version_script/` | `version_script` | GNU version scripts, dynamic lists, and symbol classification |
 | `pdb_codeview/` | `pdb_codeview` | PDB/MSF and embedded CodeView record decoders |
 | `coff_structured/` | `coff_structured` | Valid COFF objects plus structure-aware mutations |
+| `wasm_input/` | `wasm_input` | Wasm object, archive-member, and shared-module parsers via raw and structure-aware mutations |
+
+`wasm_input` also synthesizes a valid relocatable seed inside the harness so
+new campaigns immediately reach linking metadata and relocation handling.
 
 The remaining fuzz targets start effectively from generated/default inputs and
 do not yet have committed seed directories. To run or minimize a corpus:

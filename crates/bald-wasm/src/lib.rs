@@ -24,6 +24,22 @@ mod values;
 mod variants;
 mod wrap;
 
+/// Parser entry points used by the separate cargo-fuzz workspace.
+#[cfg(feature = "fuzzing")]
+pub fn fuzz_input(bytes: &[u8]) {
+    if let Ok(object) = object::Object::parse("fuzz.o".into(), bytes) {
+        for (index, symbol) in object.symbols.iter().enumerate() {
+            let _ = object.is_called_directly(index);
+            let _ = object.discarded(symbol);
+        }
+        for reference in object.global_refs.iter().flatten() {
+            let _ = object.initializer_symbol(reference);
+        }
+    }
+    let _ = archive::Lazy::new("fuzz.o", bytes);
+    let _ = dso::Library::parse(std::path::Path::new("fuzz.so"), bytes);
+}
+
 use anyhow::{Context, Result, bail, ensure};
 use std::path::PathBuf;
 

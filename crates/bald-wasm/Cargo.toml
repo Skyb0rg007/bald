@@ -3,6 +3,9 @@ name = "bald-wasm"
 version.workspace = true
 edition.workspace = true
 
+[features]
+fuzzing = []
+
 [dependencies]
 bald-archive-extract = { path = "../bald-archive-extract" }
 anyhow.workspace = true
