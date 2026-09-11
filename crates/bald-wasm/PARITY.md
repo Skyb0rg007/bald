@@ -98,7 +98,18 @@ The package also passes 52 links in a fresh filesystem without host LLVM,
 including negative controls that remove the packaged runtime and preserve an
 existing output. See the [isolation report](../../scripts/results/wasm-2026-09-11/isolated-lto.md).
 
-The integration suite contains 144 tests per entry point. Differential tests use
+Emscripten 4.0.14 is also tested with a runtime built from its exact LLVM 22
+revision. Both entry points pass full/ThinLTO C, C++, native exceptions,
+archive extraction and pthread/TLS workloads, including memory64. The package
+passes the 52-link isolation suite with that compiler. SDK testing fixed
+module-local alias targets being treated as global LTO symbols and enabled
+LLVM code-generation options such as the Wasm exception model in the worker.
+See the [SDK integration report](../../scripts/results/wasm-2026-09-11/emscripten-sdk-lto.md)
+for the pinned source revision, measured instruction counts and remaining
+performance gaps. These SDK LTO checks are manual acceptance runs; the current
+CI backend build remains LLVM 18.
+
+The integration suite contains 146 tests per entry point. Differential tests use
 LLVM 18 and the pinned LLVM 22 SDK where flags were added later. Both pinned linkers emit
 unreadable retained relocations for compressed memory64 output; that combination
 is checked against bald's reader/runtime result and the reference's runtime result.

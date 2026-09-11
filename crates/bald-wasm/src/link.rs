@@ -429,6 +429,15 @@ fn link_impl<'a>(
             active.push(true);
         }
     }
+    // Index lazy definitions once. Selection still chooses the earliest
+    // eligible member in input order, including when several symbols are
+    // unresolved; avoid rescanning every unselected member on each iteration.
+    let mut providers: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, member) in lazy.iter().enumerate() {
+        for name in &member.definitions {
+            providers.entry(name.clone()).or_default().push(index);
+        }
+    }
     let mut roots = opts.exports.clone();
     if let Some(entry) = &opts.entry {
         roots.push(entry.clone());
@@ -469,9 +478,16 @@ fn link_impl<'a>(
                 break;
             }
         }
-        let selected = lazy
+        let selected = needed
             .iter()
-            .position(|m| !m.selected && m.definitions.iter().any(|n| needed.contains(n)));
+            .filter_map(|name| {
+                providers
+                    .get(name)?
+                    .iter()
+                    .copied()
+                    .find(|&index| !lazy[index].selected)
+            })
+            .min();
         if let Some(index) = selected {
             let member = &mut lazy[index];
             if opts.why_extract.is_some() {

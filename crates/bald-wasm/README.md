@@ -272,6 +272,21 @@ LLVM installation. The package still requires compatible host system libraries;
 build it on the oldest Linux distribution you intend to support. Other package
 host platforms have not been implemented or validated by this script.
 
+For an SDK that ships compiler executables but no LLVM development libraries,
+build LLVM's `LLVM`, `LTO`, and `llvm-config` targets from the compiler's LLVM
+source revision. Configure `LLVM_TARGETS_TO_BUILD=WebAssembly`,
+`LLVM_BUILD_LLVM_DYLIB=ON` and `LLVM_LINK_LLVM_DYLIB=ON`. Install the LLVM,
+LTO, llvm-config and llvm-headers components into a development SDK prefix,
+including LLVM's versioned shared-library aliases. Pass that prefix's
+`bin/llvm-config` to the packager, `--clang /path/to/sdk/clang` for its
+preflight compiler, `--cxx /path/to/host/clang++` for building the worker, and
+`--llvm-license /path/to/llvm/LICENSE.TXT` for the source distribution's notices.
+The standalone worker records the selected SDK's library directory in its runtime
+search path. Packaging replaces that path with `$ORIGIN`.
+`LLVM_DYLIB_COMPONENTS="LTO;WebAssembly"` limits a WebAssembly-only runtime to
+the LTO and target components it needs; the worker builder requests those
+components instead of every library in the development SDK.
+
 The output directory must be new. Builds validate ordinary backend discovery with
 full and ThinLTO before publishing the directory, so failures leave existing
 installations untouched. Move the whole installation together; its LLVM lookup
@@ -296,7 +311,8 @@ backend. ELF, Mach-O and PE keep their existing compiler-supplied LTO interfaces
 
 The package pins its own LLVM components; that does not guarantee compatibility
 with bitcode from every compiler. Package acceptance is validated with the
-LLVM 18 compiler, full/ThinLTO, wasm32/memory64, both entry points, partial output,
+LLVM 18 compiler and the pinned Emscripten LLVM 22 revision, full/ThinLTO,
+wasm32/memory64, both entry points, partial output,
 and Clang driver selection after moving the installation. Run it with:
 
 ```sh
@@ -414,6 +430,28 @@ rustup target add wasm32-wasip1 wasm32-unknown-unknown
 python3 scripts/test-wasm-toolchains.py --linker target/release/bald-wasm --sysroot /usr
 python3 scripts/test-wasm-emscripten.py --linker target/release/bald-wasm --sdk /path/to/activated/emsdk
 ```
+
+Use a package built against the SDK's LLVM revision to test compiler-driven LTO:
+
+```sh
+python3 scripts/test-wasm-emscripten.py --sdk /path/to/activated/emsdk \
+  --linker /path/to/installation/bin/bald-wasm --lto full
+python3 scripts/test-wasm-emscripten.py --sdk /path/to/activated/emsdk \
+  --linker /path/to/installation/bin/bald-wasm --lto thin \
+  --instructions /tmp/emscripten-thin.json --samples 3
+```
+
+The harness selects the linker through Emscripten's `EM_LLVM_ROOT`, using a
+temporary tool directory. LTO covers application translation units, archive
+extraction and the SDK's LTO system libraries. With `--instructions`, Linux
+`perf` measures alternating bald/LLD links with identical arguments and inputs,
+including worker descendants but excluding compilation and Binaryen. Both
+linkers' outputs also pass through Emscripten's postprocessing and execute in
+Node. The report records instruction samples, counter availability, package
+identity and runtime checks; it makes no wall-clock performance claim.
+The [SDK integration report](../../scripts/results/wasm-2026-09-11/emscripten-sdk-lto.md)
+records the exact LLVM source build, correctness fixes, isolation checks and
+instruction comparisons.
 
 CI installs WASI libc and Emscripten 4.0.14 and exercises both entry points.
 The backend also accepts Rust's `-flavor wasm` and dispatches from a `wasm-ld`

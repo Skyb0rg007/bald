@@ -29,6 +29,7 @@ def main():
     parser.add_argument('--llvm-config', default='llvm-config')
     parser.add_argument('--llvm-license', type=Path, help='LLVM distribution license/notices file')
     parser.add_argument('--cxx', help='compiler override for the worker')
+    parser.add_argument('--clang', help='matching SDK Clang for preflight fixtures (defaults to llvm-config bindir)')
     parser.add_argument('--profile', choices=['release', 'ci-test'], default='release')
     parser.add_argument('--jobs', type=int, default=2)
     args = parser.parse_args()
@@ -111,7 +112,7 @@ def main():
         identity = subprocess.check_output([str(worker), '--version'], env=env, text=True).strip()
         if not identity.startswith(f'bald-lto-worker protocol 1 LLVM {major}.'):
             raise RuntimeError(f'Invalid packaged worker identity: {identity}')
-        clang = Path(run(args.llvm_config, '--bindir'))/'clang'
+        clang = args.clang or str(Path(run(args.llvm_config, '--bindir'))/'clang')
         # Exercise discovery and both LTO modes before publishing the package.
         # The selected SDK is needed to build the fixture, not to run bald.
         for mode in ['full', 'thin']:

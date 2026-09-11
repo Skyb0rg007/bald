@@ -992,6 +992,19 @@ helper:
         run(AR, 'rcs', archive, d, c, b)
         self.compare([a, archive], ['--export=result'], 'e.result()', 42)
 
+    def test_archive_member_order_with_multiple_unresolved_symbols(self):
+        caller = self.obj('caller', 'extern int a(void),b(void),chosen(void); int result(void){return a()+b()+chosen();}')
+        a = self.obj('first', '__attribute__((weak,noinline)) int chosen(void){return 21;} int a(void){return 21;}')
+        b = self.obj('second', '__attribute__((weak,noinline)) int chosen(void){return 99;} int b(void){return 0;}')
+        for index, (members, expected) in enumerate([([a,b],42), ([b,a],120)]):
+            archive = self.dir/f'order{index}.a'
+            run(AR, 'rcs', archive, *members)
+            # Several members are eligible at once. A symbol index must retain
+            # bald's member encounter order, including weak-definition choice.
+            for roots in [[], ['-ua', '-ub'], ['-ub', '-ua']]:
+                out = self.link([caller, archive], '--export=result', *roots)
+                self.assertEqual(self.execute(out, 'e.result()'), expected)
+
     def test_shared_bsd_and_thin_archives(self):
         a = self.obj('a', 'extern int helper(void); int result(void) { return helper(); }')
         b = self.obj('helper_with_a_long_member_name', 'int helper(void) { return 42; }')
@@ -1643,6 +1656,23 @@ counter:
                 out = self.link([a,archive], *flags)
                 self.assertEqual(self.execute(out, 'e.result()'), 42)
                 self.assertTrue(any((self.dir/'cache').iterdir()))
+
+    def test_advanced_lto_module_local_alias_targets(self):
+        worker=Path(BINARY).with_name('bald-lto-worker')
+        if not worker.is_file():self.skipTest('requires LLVM resolution worker')
+        for mode in ['full', 'thin']:
+            a=self.obj('local_function', 'static int dummy(void){return 20;} int first(void) __attribute__((weak,alias("dummy"),visibility("hidden")));', '-flto='+mode)
+            b=self.obj('local_data', 'static int dummy=22; extern int second __attribute__((weak,alias("dummy"),visibility("hidden")));', '-flto='+mode)
+            caller=self.obj('alias_caller', 'extern int first(void),second; int result(void){return first()+second;}', '-flto='+mode)
+            for archived in [False, True]:
+                inputs=[a,b]
+                if archived:
+                    archive=self.dir/(mode+'.a')
+                    run(AR,'rcs',archive,a,b)
+                    inputs=[archive]
+                for linker,flags in [(BINARY,[]), (BINARY,['--lto-worker='+str(worker)]), (LLD,[])]:
+                    out=self.link([caller,*inputs],'--export=result',*flags,linker=linker)
+                    self.assertEqual(self.execute(out,'e.result()'),42)
 
     def test_advanced_lto_internalization_and_empty_modules(self):
         worker=Path(BINARY).with_name('bald-lto-worker')
