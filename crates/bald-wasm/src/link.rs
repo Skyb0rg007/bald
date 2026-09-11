@@ -2936,7 +2936,12 @@ fn link_impl<'a>(
     if initialize_imported_bss && !opts.shared_memory {
         blob(
             &mut p,
-            &crate::runtime::init_bss(&segments, memory64, opts.pic().then_some(0)),
+            &crate::runtime::init_bss(
+                &segments,
+                memory64,
+                opts.pic().then_some(0),
+                emit_global_relocs.then_some(global_relocs_id),
+            ),
         );
     }
     if opts.pic() {

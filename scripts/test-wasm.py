@@ -152,6 +152,30 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             # No apply_data_relocs call: allocators can be called during loading.
             self.assertEqual(self.execute(out,'[e.read_value(),e.address(),e.memory.buffer.byteLength,e.handle()]',imports),[42,4096,65536,4096])
 
+    def test_pie_imported_bss_initializes_local_got_before_loader_callbacks(self):
+        for wide in [False,True]:
+            self.node_flags=MEMORY64_NODE_FLAGS if wide else []
+            obj=self.obj('got_bss', '''
+                extern char __dso_handle;
+                int value=42; int zeros[16];
+                int read_value(void){return value+zeros[0]+zeros[15];}
+                void *address(void){return &__dso_handle;}
+            ''','-fPIC','-mbulk-memory',*(['--target=wasm64'] if wide else []))
+            imports='''(()=>{
+                const wide=WIDE, ptr=n=>wide?BigInt(n):n;
+                const memory=new WebAssembly.Memory({initial:4,...(wide?{address:'i64'}:{})});
+                new Uint8Array(memory.buffer).fill(0x55);
+                return {env:{memory,__memory_base:ptr(4096),__table_base:ptr(1),__table_base32:1,
+                    __stack_pointer:new WebAssembly.Global({value:wide?'i64':'i32',mutable:true},ptr(65536))}};
+            })()'''.replace('WIDE',str(wide).lower())
+            for partial in [False,True]:
+                inputs=[self.partial([obj])] if partial else [obj]
+                for linker in [BINARY,LLD]:
+                    out=self.link(inputs,'--pie','--import-memory','--export=read_value','--export=address',
+                        *(['-mwasm64'] if wide else []),linker=linker)
+                    # Exercise the loader's callbacks before data relocations or constructors.
+                    self.assertEqual(self.execute(out,'[e.read_value(),Number(e.address())]',imports),[42,4096])
+
     def test_pie_loader_owned_bounds_and_lto(self):
         for lto in [[],['-flto']]:
             obj=self.obj('bounds','''
