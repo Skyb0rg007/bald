@@ -154,3 +154,13 @@ selected, with definition names borrowed from that metadata. Wasmtime 48.0.2
 also validates C WASI, Rust WASI and Rust core outputs from direct/partial links
 with Rust 1.96.0 and 1.97.1. See [the host follow-up](../../scripts/results/wasm-2026-09-11/host-gaps.md)
 for performance, Wine, older-Linux and fresh SDK extraction evidence.
+
+Broader application acceptance now adds checksum-pinned zlib 1.3.2, Lua 5.5.1
+and nlohmann/json 3.12.0. All 175 variants pass (140 bald links and 35 reference
+links), with 200 runtime executions. Coverage includes both entry points,
+direct/partial links, wasm32/memory64, optimized and unoptimized debug builds,
+and full/ThinLTO. Zlib also runs with Clang/LLD/libLTO 18 and WASI under both
+Node and Wasmtime. Lua with the installed 2023 WASI libc is unsupported at
+compilation because `setjmp.h` is absent; it is not counted as passing.
+See [the application report](../../scripts/results/wasm-2026-09-11/application-compatibility.md)
+for reproducible inputs, the complete matrix and validation bounds.

@@ -543,6 +543,38 @@ This build dependency is bundled into the resulting runtime package.
 checks against bald and the SDK linker. Rust compatibility checks additionally
 cover 1.96.0 using `RUSTUP_TOOLCHAIN=1.96.0` with `test-wasm-toolchains.py`.
 
+### Broader application compatibility
+
+`test-wasm-applications.py` downloads checksum-pinned zlib 1.3.2, Lua 5.5.1 and
+nlohmann/json 3.12.0 sources. It builds each application's inputs once per mode
+and compares runtime results through bald and the SDK linker. Both bald entry
+points also link through an intermediate relocatable object. Defaults cover
+native, optimized debug info, unoptimized debug, full LTO and ThinLTO in
+wasm32 and memory64:
+
+```sh
+python3 scripts/test-wasm-applications.py --sdk /path/to/emsdk \
+  --linker /path/to/package/bin/bald-wasm --linker /path/to/package/bin/bald \
+  --directory /tmp/wasm-applications
+```
+
+Use a package with the LLVM backend matching the SDK for full/ThinLTO. The
+harness reuses the existing partial-link driver and does not change workflow
+triggers. `--case zlib|lua|json`, `--mode native|debug|unoptimized|full|thin` and
+`--width 32|64` are repeatable filters. Downloaded sources, build identities,
+command logs, outputs and `acceptance.json` stay in the selected directory.
+An interrupted run leaves a report marked `running`; only a complete requested
+matrix is marked `passed`.
+
+On this Linux host, additionally pass `--wasi-sysroot /path/to/sysroot/usr`,
+`--wasi-resource-dir /path/to/clang/18` and `--wasmtime /path/to/wasmtime` to
+exercise zlib with `/usr/bin/clang-18`, LLD/libLTO 18 and WASI libc.
+These wasm32 outputs execute under both Node and Wasmtime, including filesystem
+preopens for gzip I/O. The installed 2023 WASI libc cannot build Lua because it
+lacks `setjmp.h`; Lua is tested under Emscripten. The JSON C++ workload uses
+Emscripten's libc++ and native Wasm exceptions. These are targeted application workloads, not the complete
+upstream test suites or an assertion of arbitrary SDK compatibility.
+
 ### Additional host and runtime acceptance
 
 Use `--binaries-dir /path/to/prebuilt/bin --worker /path/to/prebuilt/worker`
