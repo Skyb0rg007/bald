@@ -463,13 +463,17 @@ constant expressions. The prototype JS API and exact-function import encoding
 are not implemented by this linker extension.
 
 The shared-everything extension supports shared struct/array types, abstract
-shared references, shared globals, and GC/global atomic instruction relocations.
-Sharedness participates in type identity and global compatibility and survives
-partial links and relocation compression. Shared `ref.null` and `ref.i31_shared`
-constant expressions are preserved. Shared function types and shared tables
-remain unsupported; this is not a thread-creation or wait-queue runtime.
+shared references, shared globals/tables, and GC/global/table atomic instruction
+relocations. Sharedness participates in type identity and global/table
+compatibility and survives partial links and relocation compression.
+Shared `ref.null` and `ref.i31_shared`
+constant expressions are preserved. Application-owned shared tables support both
+32-bit and 64-bit indices, imports, definitions, and cross-object resolution.
+LLVM's reserved `__indirect_function_table` retains its unshared ABI.
+Shared function types remain unsupported; this is not a thread-creation or
+wait-queue runtime.
 Node 26 runtime fixtures exercise shared GC atomics and abstract references with
-`--experimental-wasm-shared`. Shared globals and `ref.i31_shared`, which that
+`--experimental-wasm-shared`. Shared globals/tables and `ref.i31_shared`, which that
 engine does not yet implement, have linker round-trip and output-validation
 coverage rather than runtime assertions.
 

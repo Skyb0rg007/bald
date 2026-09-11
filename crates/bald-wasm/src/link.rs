@@ -2020,6 +2020,7 @@ fn link_impl<'a>(
             crate::tables::TableType {
                 element: 0x70,
                 wide: table64,
+                shared: false,
                 minimum: table_size,
                 maximum: (!import_table && !opts.growable_table).then_some(table_size),
             },

@@ -103,11 +103,12 @@ class GcTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
 
-    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=(), elements=(), tags=(), tag_imports=(), emit_features=True):
+    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=(), elements=(), tags=(), tag_imports=(), emit_features=True, table_imports=()):
         parts = [section(1, vec(types))]
         imp = [name('env') + name(n) + b'\x00' + leb(t) for n, t in imports]
         imp += [name('env') + name(n) + b'\x03' + t for n, t in global_imports]
         imp += [name('env') + name(n) + b'\x04\x00' + leb(t) for n, t in tag_imports]
+        imp += [name('env') + name(n) + b'\x01' + t for n, t in table_imports]
         if data or active_data:
             imp.append(name('env') + name('__linear_memory') + bytes([2, 4 if MEMORY64 else 0, 0]))
         if imp:
@@ -135,8 +136,10 @@ class GcTests(unittest.TestCase):
             symbol(n, 2, i, True)
         for i, (n, _, _) in enumerate(globals):
             symbol(n, 2, len(global_imports) + i)
+        for i, (n, _) in enumerate(table_imports):
+            symbol(n, 5, i, True)
         for i, (n, _) in enumerate(tables):
-            symbol(n, 5, i)
+            symbol(n, 5, len(table_imports) + i)
         for i, (n, _) in enumerate(tag_imports):
             symbol(n, 4, i, True)
         for i, (n, _) in enumerate(tags):
@@ -227,6 +230,42 @@ class GcTests(unittest.TestCase):
             obj = self.object('shared', [composite, func(results=[I32])], [('result', 1, body)])
             for out in self.roundtrips([pad, obj]):
                 self.execute(out, node_flags=['--experimental-wasm-shared'])
+
+    def test_shared_table_atomic_relocations(self):
+        shared = b'\x65\x5f\x01\x7f\x01'
+        # Shift both the table namespace and the type namespace.
+        pad = self.object('padding', [func([I32] * n) for n in range(70)], tables=[('pad', b'\x70\x00\x01')])
+        for wide in (False, True):
+            addr = b'\x42\x00' if wide else b'\x41\x00'
+            table = ref(0) + bytes([7 if wide else 3, 1, 2])
+            body = Body().op(addr + b'\x41\x2a\xfb\x00').index(6, 0).op(b'\xfe\x59\x00').index(20, 'custom', 0)
+            body.op(addr + b'\xfe\x58\x00').index(20, 'custom', 0).op(b'\xfe\x5c\x00').index(6, 0).op(b'\x00').end()
+            obj = self.object('shared_table', [shared, func(results=[I32])], [('result', 1, body)], tables=[('custom', table)])
+            for out in self.roundtrips([pad, obj], '--export=pad'):
+                # Node 26 rejects shared tables; output validation checks the body.
+                self.assertTrue(out.is_file())
+
+    def test_shared_table_cross_object_identity(self):
+        shared = b'\x65\x5f\x01\x7f\x01'
+        provider = self.object('provider', [shared], tables=[('custom', ref(0) + b'\x03\x01\x02')])
+        body = Body().op(b'\x41\x00\xfe\x58\x00').index(20, 'custom', 0).op(b'\xd1\x41\x29\x6a').end()
+        consumer = self.object('consumer', [STRUCT, shared, func(results=[I32])], [('result', 2, body)], table_imports=[('custom', ref(1) + b'\x03\x01\x02')])
+        for inputs in ([provider, consumer], [consumer, provider]):
+            for out in self.roundtrips(inputs):
+                self.assertTrue(out.is_file())
+        for out in self.roundtrips([consumer], '--allow-undefined'):
+            self.assertTrue(out.is_file())
+        mismatch = self.object('mismatch', [shared], tables=[('custom', ref(0) + b'\x01\x01\x02')])
+        self.link([mismatch, consumer], '--export=result', ok=False)
+
+    def test_shared_table_validation(self):
+        obj = self.object('invalid_element', [], tables=[('bad', b'\x70\x03\x01\x02')])
+        self.link([obj], '--export=bad', ok=False)
+        obj = self.object('reserved', [], table_imports=[('__indirect_function_table', b'\x65\x70\x03\x01\x02')])
+        self.assertIn('shared LLVM indirect function tables', self.link([obj], ok=False))
+        body = Body().op(b'\x41\x00\xfe\x58\x00\x00\xd1').end()
+        obj = self.object('unrelocated', [func(results=[I32])], [('result', 0, body)], tables=[('custom', b'\x65\x6e\x03\x01\x02')], emit_features=False)
+        self.assertIn('requires a padded', self.link([obj], '--export=result', ok=False))
 
     def test_shared_global_atomics_across_objects(self):
         provider = self.object('provider', [], globals=[('value', I32 + b'\x03', b'\x41\x29\x0b')])
