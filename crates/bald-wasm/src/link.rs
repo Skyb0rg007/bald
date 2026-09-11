@@ -390,7 +390,6 @@ fn link_impl<'a>(
                             name: member.name,
                             bytes: member.data,
                             definitions: crate::lto::Lto::definitions(&metadata)?,
-                            selected: false,
                         });
                     }
                 } else if *whole {
@@ -412,7 +411,6 @@ fn link_impl<'a>(
                     name,
                     bytes,
                     definitions: crate::lto::Lto::definitions(&metadata)?,
-                    selected: false,
                 });
             } else {
                 lazy.push(crate::archive::Lazy::new(name, bytes)?);
@@ -428,15 +426,9 @@ fn link_impl<'a>(
             active.push(true);
         }
     }
-    // Index lazy definitions once. Selection still chooses the earliest
-    // eligible member in input order, including when several symbols are
-    // unresolved; avoid rescanning every unselected member on each iteration.
-    let mut providers: HashMap<String, Vec<usize>> = HashMap::new();
-    for (index, member) in lazy.iter().enumerate() {
-        for name in &member.definitions {
-            providers.entry(name.clone()).or_default().push(index);
-        }
-    }
+    let mut extraction = bald_archive_extract::MemberOrder::<String>::new(
+        lazy.iter().map(|member| member.definitions.iter().cloned()),
+    );
     let mut roots = opts.exports.clone();
     if let Some(entry) = &opts.entry {
         roots.push(entry.clone());
@@ -446,8 +438,7 @@ fn link_impl<'a>(
     // duplicate and signature diagnostics) still runs at closure and before LTO.
     let mut processed = 0;
     let mut comdats = HashSet::new();
-    let mut native_defined = HashSet::new();
-    let mut native_undefined = HashSet::new();
+    let mut native = bald_archive_extract::SymbolState::<String>::default();
     let (mut defs, variants, duplicate_warnings) = loop {
         select_comdats(
             &mut objects[processed..],
@@ -463,18 +454,18 @@ fn link_impl<'a>(
             let _ = i;
             for s in &o.symbols {
                 if s.undefined() && !s.weak() {
-                    native_undefined.insert(s.name.clone());
+                    native.reference(s.name.clone());
                 } else if !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s) {
-                    native_defined.insert(s.name.clone());
+                    native.define(s.name.clone());
                 }
             }
         }
         processed = objects.len();
-        let mut needed = native_undefined.clone();
+        let mut needed = native.references().clone();
         needed.extend(roots.iter().chain(&opts.undefined).cloned());
         lto.extend_needed(&mut needed)?;
         crate::wrap::needed(opts, &objects, &active, &lto, &mut needed);
-        needed.retain(|n| !native_defined.contains(n) && !shared_definitions.contains_key(n));
+        needed.retain(|n| !native.is_defined(n) && !shared_definitions.contains_key(n));
         loop {
             let dependencies: Vec<_> = needed
                 .iter()
@@ -487,7 +478,7 @@ fn link_impl<'a>(
                 if !roots.contains(&name) {
                     roots.push(name.clone());
                 }
-                if !native_defined.contains(&name) {
+                if !native.is_defined(&name) {
                     changed |= needed.insert(name);
                 }
             }
@@ -495,17 +486,7 @@ fn link_impl<'a>(
                 break;
             }
         }
-        let selected = needed
-            .iter()
-            .filter_map(|name| {
-                providers
-                    .get(name)?
-                    .iter()
-                    .copied()
-                    .find(|&index| !lazy[index].selected)
-            })
-            .min();
-        if let Some(index) = selected {
+        if let Some(index) = extraction.select(&needed) {
             let member = &mut lazy[index];
             if opts.why_extract.is_some() {
                 let symbol = member
@@ -523,7 +504,6 @@ fn link_impl<'a>(
                     .unwrap_or_else(|| "<internal>".into());
                 extraction_rows.push((reference, member.name.to_owned(), symbol));
             }
-            member.selected = true;
             if bald_llvm_lto::is_bitcode(member.bytes) {
                 lto.add(member.name, member.bytes, opts)?;
             } else {
@@ -552,8 +532,7 @@ fn link_impl<'a>(
             // Rebuild both COMDAT selection and the extraction cache.
             processed = 0;
             comdats.clear();
-            native_defined.clear();
-            native_undefined.clear();
+            native.clear();
             select_comdats(&mut objects, &active, &mut HashSet::new());
             // Recompute after retiring generated objects: the previous merged
             // symbol table can hide a native definition behind an LTO winner.
@@ -584,8 +563,9 @@ fn link_impl<'a>(
                 .collect();
             let skipped = lazy
                 .iter()
-                .filter(|m| !m.selected && bald_llvm_lto::is_bitcode(m.bytes))
-                .map(|m| m.name.to_owned())
+                .enumerate()
+                .filter(|(i, m)| !extraction.is_selected(*i) && bald_llvm_lto::is_bitcode(m.bytes))
+                .map(|(_, m)| m.name.to_owned())
                 .collect::<Vec<_>>();
             let visible = roots
                 .iter()

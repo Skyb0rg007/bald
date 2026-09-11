@@ -3191,6 +3191,7 @@ name = "bald-wasm"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-archive-extract",
  "bald-args-diagnostics",
  "bald-arithmetic",
  "bald-binary-read",

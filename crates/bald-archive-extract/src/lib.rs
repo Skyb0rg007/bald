@@ -7,7 +7,8 @@
 
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::hash::Hash;
+use std::collections::{HashMap, HashSet, hash_map::RandomState};
+use std::hash::{BuildHasher, Hash};
 
 /// The externally visible symbol state of one archive member.
 pub struct Symbols<K> {
@@ -24,6 +25,114 @@ impl<K> Default for Symbols<K> {
     }
 }
 
+/// Incremental symbol presence shared by extraction policies. References are
+/// retained even after being defined: callers may transform them (for example,
+/// for symbol wrapping) before testing definition presence.
+pub struct SymbolState<K, S = RandomState> {
+    defined: HashSet<K, S>,
+    referenced: HashSet<K, S>,
+}
+
+impl<K: Eq + Hash, S: BuildHasher + Default> Default for SymbolState<K, S> {
+    fn default() -> Self {
+        Self::from_definitions(HashSet::with_hasher(S::default()))
+    }
+}
+
+impl<K: Eq + Hash, S: BuildHasher + Default> SymbolState<K, S> {
+    pub fn from_definitions(defined: HashSet<K, S>) -> Self {
+        Self {
+            defined,
+            referenced: HashSet::with_hasher(S::default()),
+        }
+    }
+
+    pub fn define(&mut self, name: K) {
+        self.defined.insert(name);
+    }
+
+    pub fn add_definitions(&mut self, names: impl IntoIterator<Item = K>) {
+        self.defined.extend(names);
+    }
+
+    /// Returns true only for the first reference, for reference-order queues.
+    pub fn reference(&mut self, name: K) -> bool {
+        self.referenced.insert(name)
+    }
+
+    pub fn is_defined(&self, name: &K) -> bool {
+        self.defined.contains(name)
+    }
+
+    pub fn references(&self) -> &HashSet<K, S> {
+        &self.referenced
+    }
+
+    /// Rebuild live symbol presence after retiring generated objects. This does
+    /// not reset archive selections: previously extracted members stay loaded.
+    pub fn clear(&mut self) {
+        self.defined.clear();
+        self.referenced.clear();
+    }
+}
+
+/// Selection policy for formats that pull the earliest eligible member across
+/// all unresolved names, rather than walking a reference-order queue.
+/// Member IDs are positions in the supplied input sequence. Multiple providers
+/// are retained because an earlier claim can be discarded by format-specific
+/// rules (such as COMDAT selection) without satisfying the reference.
+pub struct MemberOrder<K, S = RandomState> {
+    providers: HashMap<K, Vec<usize>, S>,
+    selected: Vec<bool>,
+}
+
+impl<K: Eq + Hash, S: BuildHasher + Default> MemberOrder<K, S> {
+    pub fn new<I, D>(members: I) -> Self
+    where
+        I: IntoIterator<Item = D>,
+        D: IntoIterator<Item = K>,
+    {
+        let mut providers: HashMap<K, Vec<usize>, S> = HashMap::with_hasher(S::default());
+        let mut selected = Vec::new();
+        for definitions in members {
+            let index = selected.len();
+            selected.push(false);
+            for name in definitions {
+                providers.entry(name).or_default().push(index);
+            }
+        }
+        Self {
+            providers,
+            selected,
+        }
+    }
+
+    /// Select one member, then let the caller update live symbols before the
+    /// next selection. Roots may be replaced between calls (e.g. after LTO);
+    /// selection order never depends on their iteration order.
+    pub fn select<'a>(&mut self, needed: impl IntoIterator<Item = &'a K>) -> Option<usize>
+    where
+        K: 'a,
+    {
+        let index = needed
+            .into_iter()
+            .filter_map(|name| {
+                self.providers
+                    .get(name)?
+                    .iter()
+                    .copied()
+                    .find(|&index| !self.selected[index])
+            })
+            .min()?;
+        self.selected[index] = true;
+        Some(index)
+    }
+
+    pub fn is_selected(&self, index: usize) -> bool {
+        self.selected[index]
+    }
+}
+
 /// Pull every archive member reachable from `roots`.
 ///
 /// `definer` maps a symbol to the first member that can provide it. `load`
@@ -32,7 +141,7 @@ impl<K> Default for Symbols<K> {
 /// Definitions from eager command-line objects are supplied up front so an
 /// archive never overrides an already-satisfied reference.
 pub fn extract<K, M, I, F>(
-    mut defined: FxHashSet<K>,
+    defined: FxHashSet<K>,
     roots: I,
     definer: &FxHashMap<K, M>,
     mut load: F,
@@ -43,17 +152,17 @@ where
     I: IntoIterator<Item = K>,
     F: FnMut(M, &K) -> Result<Symbols<K>>,
 {
-    let mut wanted = FxHashSet::default();
+    let mut state = SymbolState::from_definitions(defined);
     let mut queue = Vec::new();
     for root in roots {
-        if wanted.insert(root.clone()) {
+        if state.reference(root.clone()) {
             queue.push(root);
         }
     }
 
     let mut pulled = FxHashSet::default();
     while let Some(name) = queue.pop() {
-        if defined.contains(&name) {
+        if state.is_defined(&name) {
             continue;
         }
         let Some(&member) = definer.get(&name) else {
@@ -64,9 +173,9 @@ where
         }
 
         let symbols = load(member, &name)?;
-        defined.extend(symbols.defined);
+        state.add_definitions(symbols.defined);
         for undefined in symbols.undefined {
-            if wanted.insert(undefined.clone()) {
+            if state.reference(undefined.clone()) {
                 queue.push(undefined);
             }
         }
@@ -285,6 +394,90 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn member_order_matches_full_scans_with_discarded_claims_and_cycles() {
+        for seed in 0..64u64 {
+            let mut random = seed + 1;
+            let mut next = || {
+                random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+                ((random >> 32) as usize) % 48
+            };
+            let claims: Vec<_> = (0..32).map(|i| vec![i, next()]).collect();
+            let members: Vec<_> = claims
+                .iter()
+                .enumerate()
+                .map(|(i, names)| Symbols {
+                    defined: if i % 5 == 0 { vec![] } else { names.clone() },
+                    undefined: vec![next(), next(), next()],
+                })
+                .collect();
+            let roots: Vec<_> = (0..12).map(|_| next()).collect();
+            for reverse in [false, true] {
+                let mut roots = roots.clone();
+                if reverse {
+                    roots.reverse();
+                }
+                let mut state = SymbolState::<usize>::default();
+                state.define(0);
+                for root in &roots {
+                    state.reference(*root);
+                }
+                let mut extraction = MemberOrder::<usize>::new(claims.clone());
+                let mut defined = HashSet::from([0]);
+                let mut references = roots.into_iter().collect::<HashSet<_>>();
+                let mut selected = [false; 32];
+                loop {
+                    let expected = claims.iter().enumerate().position(|(i, names)| {
+                        !selected[i]
+                            && names
+                                .iter()
+                                .any(|n| references.contains(n) && !defined.contains(n))
+                    });
+                    let actual = extraction
+                        .select(state.references().iter().filter(|n| !state.is_defined(n)));
+                    assert_eq!(actual, expected, "seed {seed}, reverse {reverse}");
+                    let Some(index) = actual else { break };
+                    selected[index] = true;
+                    defined.extend(&members[index].defined);
+                    references.extend(&members[index].undefined);
+                    for &name in &members[index].defined {
+                        state.define(name);
+                    }
+                    for &name in &members[index].undefined {
+                        state.reference(name);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn member_order_survives_symbol_restarts_and_reconsiders_earlier_members() {
+        let mut extraction =
+            MemberOrder::<&str>::new([vec!["late"], vec!["claim"], vec!["claim"], vec!["start"]]);
+        let mut state = SymbolState::<&str>::default();
+        state.define("late");
+        state.reference("start");
+        assert_eq!(extraction.select(["start"].iter()), Some(3));
+        // A discarded claim must not prevent trying the next provider.
+        assert_eq!(extraction.select(["claim"].iter()), Some(1));
+        assert_eq!(extraction.select(["claim"].iter()), Some(2));
+        state.define("claim");
+        state.reference("claim");
+        assert!(state.references().contains("claim"));
+        // Retiring generated definitions can expose a previously satisfied
+        // root. Keep member selections while rebuilding live symbol presence.
+        state.clear();
+        assert!(!state.is_defined(&"late"));
+        assert!(state.references().is_empty());
+        assert_eq!(
+            extraction.select(["start", "late", "claim"].iter()),
+            Some(0)
+        );
+        assert_eq!(extraction.select(["start", "late", "claim"].iter()), None);
+        assert!((0..4).all(|i| extraction.is_selected(i)));
+    }
 
     #[test]
     fn dense_ids_preserve_generic_extraction_order_and_reasons() {
