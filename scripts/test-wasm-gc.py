@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GC/typed-reference object contract tests; use Node 22+ (NODE override).
+"""GC/typed-reference tests; Node 22+ (NODE) and Wasmtime 48+ (WASMTIME).
 
 These binary fixtures use standard linking metadata and padded type relocations.
 LLVM's object reader does not yet accept GC types, so assertions use executable
@@ -15,6 +15,7 @@ import unittest
 
 BINARY = str(Path(sys.argv.pop(1) if len(sys.argv) > 1 else 'target/debug/bald-wasm').resolve())
 NODE = os.environ.get('NODE', 'node')
+WASMTIME = os.environ.get('WASMTIME', 'wasmtime')
 FLAGS = shlex.split(os.environ.get('BALD_WASM_ARGS', ''))
 MEMORY64 = os.environ.get('BALD_WASM_TEST_MEMORY64') == '1'
 NODE_FLAGS = []
@@ -99,10 +100,11 @@ class GcTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
 
-    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=(), elements=()):
+    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=(), elements=(), tags=(), tag_imports=()):
         parts = [section(1, vec(types))]
         imp = [name('env') + name(n) + b'\x00' + leb(t) for n, t in imports]
         imp += [name('env') + name(n) + b'\x03' + t for n, t in global_imports]
+        imp += [name('env') + name(n) + b'\x04\x00' + leb(t) for n, t in tag_imports]
         if data or active_data:
             imp.append(name('env') + name('__linear_memory') + bytes([2, 4 if MEMORY64 else 0, 0]))
         if imp:
@@ -111,6 +113,8 @@ class GcTests(unittest.TestCase):
             parts.append(section(3, vec([leb(t) for _, t, _ in functions])))
         if tables:
             parts.append(section(4, vec([t for _, t in tables])))
+        if tags:
+            parts.append(section(13, vec([b'\x00' + leb(t) for _, t in tags])))
         if globals:
             parts.append(section(6, vec([t + init for _, t, init in globals])))
         symbols = []
@@ -130,6 +134,10 @@ class GcTests(unittest.TestCase):
             symbol(n, 2, len(global_imports) + i)
         for i, (n, _) in enumerate(tables):
             symbol(n, 5, i)
+        for i, (n, _) in enumerate(tag_imports):
+            symbol(n, 4, i, True)
+        for i, (n, _) in enumerate(tags):
+            symbol(n, 4, len(tag_imports) + i)
         code = bytearray(leb(len(functions)))
         relocations = []
         if elements:
@@ -181,6 +189,11 @@ class GcTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout.strip(), expected)
 
+    def execute_continuation(self, path):
+        p = subprocess.run([WASMTIME, '-W', 'stack-switching=y', '--invoke', 'result', str(path)], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.strip(), '42')
+
     def roundtrips(self, objects, *flags):
         for partial in (False, True):
             inputs = objects
@@ -200,6 +213,62 @@ class GcTests(unittest.TestCase):
         obj = self.object('array', [ARRAY, func(results=[I32])], [('result', 1, body)])
         for out in self.roundtrips([pad, obj]):
             self.execute(out)
+
+    def test_continuation_create_and_resume(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)])
+        body = Body().op(b'\xd2').index(0, 'hidden', 0).op(b'\xe0').index(6, 1).op(b'\xe3').index(6, 1).op(b'\x00').end()
+        obj = self.object('continuation', [func(results=[I32]), b'\x5d\x00'], [('hidden', 0, Body().op(b'\x41\x2a').end()), ('result', 0, body)])
+        for out in self.roundtrips([pad, obj]):
+            self.execute_continuation(out)
+
+    def test_continuation_bind(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)])
+        body = Body().op(b'\x41\x2a\xd2').index(0, 'hidden', 0).op(b'\xe0').index(6, 1).op(b'\xe1').index(6, 1).index(6, 3).op(b'\xe3').index(6, 3).op(b'\x00').end()
+        obj = self.object('bind', [func([I32], [I32]), b'\x5d\x00', func(results=[I32]), b'\x5d\x02'], [('hidden', 0, Body().op(b'\x20\x00').end()), ('result', 2, body)])
+        for out in self.roundtrips([pad, obj]):
+            self.execute_continuation(out)
+
+    def test_continuation_suspend_handler_and_resume(self):
+        pad = self.object('padding', [func()], tags=[('padding', 0)])
+        hidden = Body().op(b'\xe2').index(10, 'pause', 0).end()
+        body = Body().op(b'\x02').index(6, 3).op(b'\xd2').index(0, 'hidden', 0).op(b'\xe0').index(6, 1).op(b'\xe3').index(6, 1).op(b'\x01\x00').index(10, 'pause', 0).op(b'\x00\x41\x01\x0f\x0b\xe3').index(6, 1).op(b'\x00\x41\x2a').end()
+        obj = self.object('suspend', [func(), b'\x5d\x00', func(results=[I32]), func(results=[ref(1, False)])], [('hidden', 0, hidden), ('result', 2, body)], tags=[('pause', 0)])
+        for out in self.roundtrips([pad, obj], '--export=padding'):
+            self.execute_continuation(out)
+
+    def test_continuation_cross_object_identity(self):
+        make = Body().op(b'\xd2').index(0, 'hidden', 0).op(b'\xe0').index(6, 1).end()
+        a = self.object('make-cont', [func(results=[I32]), b'\x5d\x00', func(results=[ref(1, False)])], [('hidden', 0, Body().op(b'\x41\x2a').end()), ('make', 2, make)])
+        body = Body().op(b'\x10').index(0, 'make', 0).op(b'\xe3').index(6, 2).op(b'\x00').end()
+        b = self.object('use-cont', [func(), func(results=[I32]), b'\x5d\x01', func(results=[ref(2, False)])], [('result', 1, body)], imports=[('make', 3)])
+        for inputs in ([a, b], [b, a]):
+            for out in self.roundtrips(inputs):
+                self.execute_continuation(out)
+        provider = self.link([a], '--shared', output='continuations.so')
+        self.link([b, provider], '--shared', '--export=result')
+        partial = self.link([b], '-r', output='continuation-consumer.o')
+        self.link([partial, provider], '--shared', '--export=result')
+
+    def test_continuation_tag_relocation_required(self):
+        body = Body().op(b'\xe2\x00\x41\x2a').end()
+        obj = self.object('missing-tag-relocation', [func(), b'\x5d\x00', func(results=[I32])], [('result', 2, body)], tags=[('pause', 0)])
+        self.assertIn('stack-switching tag index requires', self.link([obj], '--export=result', ok=False))
+        bad = self.object('invalid-continuation-type', [STRUCT, b'\x5d\x00'])
+        self.link([bad], ok=False)
+
+    def test_continuation_control_tag_results(self):
+        hidden = Body().op(b'\xe2').index(10, 'pause', 0).end()
+        body = Body(b'\x01\x01\x63').index(6, 3).op(b'\x02').index(6, 4).op(b'\xd2').index(0, 'hidden', 0).op(b'\xe0').index(6, 1).op(b'\xe3').index(6, 1).op(b'\x01\x00').index(10, 'pause', 0).op(b'\x00\x0f\x0b\x21\x00\x41\x2a\x20\x00\xe3').index(6, 3).op(b'\x00').end()
+        obj = self.object('control-result', [func(results=[I32]), b'\x5d\x00', func([I32], [I32]), b'\x5d\x02', func(results=[ref(3, False)])], [('hidden', 0, hidden), ('result', 0, body)], tags=[('pause', 0)])
+        for out in self.roundtrips([obj]):
+            self.execute_continuation(out)
+
+    def test_continuation_null_globals(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)])
+        body = Body().op(b'\x23').index(7, 'empty', 0).op(b'\xd1\x41\x29\x6a').end()
+        obj = self.object('cont-global', [func(results=[I32]), b'\x5d\x00'], [('result', 0, body)], globals=[('empty', ref(1) + b'\x00', b'\xd0\x01\x0b')])
+        for out in self.roundtrips([pad, obj]):
+            self.execute_continuation(out)
 
     def test_cross_object_recursive_type_identity(self):
         group_a = b'\x4e\x02' + b'\x5f\x01' + ref(1) + b'\x00' + b'\x5f\x01' + ref(0) + b'\x00'

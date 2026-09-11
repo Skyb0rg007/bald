@@ -442,14 +442,24 @@ operands are remapped without requiring relocation records inside expressions;
 invalid indices or non-constant instructions are rejected. Full output validation
 checks expression result types and global mutability before publication.
 
-Shared-everything types, custom descriptors/exact references and continuation
-types are still outside this support.
+Continuation types and references are supported as an experimental native-object
+extension. Type indices in `cont.new`, `cont.bind`, `resume`, `resume_throw`,
+`resume_throw_ref` and `switch` require padded type relocations. Tag operands in
+stack-switching instructions and resume handlers require padded
+`R_WASM_TAG_INDEX_LEB` relocations. Control tags may return values in objects with
+continuation types or an explicit `stack-switching` target feature; exception
+instructions still require exception-compatible tag signatures. Continuation
+groups participate in structural type identity, partial links and shared-library
+interface validation. Runtime tests cover creation, binding, suspension, handler
+dispatch and resumption using Wasmtime's experimental stack-switching support.
 
-Run the dedicated binary-object and runtime suite with Node 22 or newer:
+Shared-everything types and custom descriptors/exact references remain unsupported.
+
+Run the dedicated binary-object and runtime suite with Node 22+ and Wasmtime 48+:
 
 ```sh
-NODE=/path/to/node python3 scripts/test-wasm-gc.py target/debug/bald-wasm
-BALD_WASM_TEST_MEMORY64=1 NODE=/path/to/node python3 scripts/test-wasm-gc.py target/debug/bald-wasm
+WASMTIME=/path/to/wasmtime NODE=/path/to/node python3 scripts/test-wasm-gc.py target/debug/bald-wasm
+BALD_WASM_TEST_MEMORY64=1 WASMTIME=/path/to/wasmtime NODE=/path/to/node python3 scripts/test-wasm-gc.py target/debug/bald-wasm
 ```
 
 These fixtures deliberately shift type indices, share recursive types between

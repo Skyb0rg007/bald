@@ -73,6 +73,9 @@ jobs:
           python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald
       - name: GC and typed-reference object acceptance
         run: |
+          curl -fL https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.2/wasmtime-v48.0.2-x86_64-linux.tar.xz -o /tmp/bald-wasmtime.tar.xz
+          tar -xJf /tmp/bald-wasmtime.tar.xz -C /tmp
+          export WASMTIME=/tmp/wasmtime-v48.0.2-x86_64-linux/wasmtime
           source /tmp/bald-emsdk/emsdk_env.sh
           export NODE="$EMSDK_NODE"
           for width in 0 1; do
