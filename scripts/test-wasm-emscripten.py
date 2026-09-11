@@ -55,6 +55,8 @@ with tempfile.TemporaryDirectory(prefix='bald-wasm-emcc-') as tmp:
             'package_manifest_sha256': hashlib.sha256(package.read_bytes()).hexdigest() if package.is_file() else None,
             'package_llvm_version': json.loads(package.read_text())['llvm_version'] if package.is_file() else None,
             'kernel': platform.release(),
+            'cpu_affinity': sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else None,
+            'samples': a.samples, 'threads': a.linker_threads,
             'cpu': next((line.split(':', 1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')), 'unknown'),
             'lto': a.lto, 'metric': 'retired user-mode instructions and separately measured elapsed seconds',
             'scope': 'linker and descendants; identical inputs; fresh outputs; warm input cache; excludes compiler and Binaryen',

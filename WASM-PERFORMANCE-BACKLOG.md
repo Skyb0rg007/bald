@@ -71,3 +71,42 @@ Suggested execution: add enough phase visibility to guide work, then tackle 3–
 - Use instruction counts, output bytes, runtime behavior, and memory alongside time. Pin measurement CPUs and avoid overlapping builds/tests.
 - For output-preserving optimizations, compare identical-input bytes. For intentional size improvements, use semantic/structural checks and explain why bytes change.
 - Confirm an opportunity before implementing large machinery; reject experiments that only benefit a contrived fixture at material cost to ordinary users.
+
+## Execution results
+
+The queue has been worked through as implementation work and measured experiments.
+“Evaluated” means the stated experiment was completed; it does not imply that
+speculative machinery was shipped. The measurement report and reproduction
+commands are in [backlog-results.md](scripts/results/wasm-2026-09-11/backlog-results.md).
+
+| IDs | Disposition | Result / limit |
+| --- | --- | --- |
+| 1 | Implemented | Shared `bald-timing`, opt-in phase traces and CLI timing. Shared trace JSON now includes child CPU separately. Worker phases are aggregate calls, not an LLVM pass profiler. |
+| 2 | Investigated | Section/name analysis attributes extra retention to local NO_STRIP demangler dump methods; retain policy preserved. [Detailed finding](scripts/results/wasm-2026-09-11/backlog-exceptions.md). |
+| 3 | Implemented | Lazy initializer symbol index preserves first aliases; measured with 4,000 imported/copied globals. |
+| 4 | Implemented | Initializer relocation offsets indexed without assuming sorted relocations. |
+| 5 | Implemented | Lazy direct-call marks; measured with 4,000 address-only signature mismatches. |
+| 6–8 | Implemented | Shared segment address index, one alignment aggregation, and map lookup reuse. Boundary oracle and unmerged map fixture preserve bytes and map text. |
+| 9 | Implemented | Freeze-time resolution memoization instead of another name-interning domain; inactive objects receive empty rows. Sparse memory cost explicitly measured. |
+| 10 | Implemented | Borrow import lookup keys; own strings only in output records. |
+| 11 | Evaluated and selectively implemented | Indexed global/tag/retained-symbol IDs. GOT, wrappers, and other sparse domains stay hashed. No blanket conversion. |
+| 12 | Implemented / bounded | Parser routes relocation section numbers directly. Final custom offsets stay sparse because discarded/stripped sections need no output slot. |
+| 13 | Implemented | Borrow pooled data and custom bytes until serialization; merging takes ownership only when needed. |
+| 14 | Implemented | Consume live-symbol positions instead of copying them while retaining their marking table; skip inactive resolution rows. |
+| 15 | Evaluated and selectively implemented | Transfer patched custom buffers and reuse output buffers through borrowing. An additional full code-size prepass showed no useful measured benefit and was removed. |
+| 16 | Implemented | Partial-link value and ID maps reuse generic ragged indexed storage. |
+| 17 | Implemented | Partial data COMDAT membership indexed once; 8,000 template definitions measured. |
+| 18 | Evaluated and implemented where useful | Partial resolution uses the same memoization storage with its own resolution rules. Existing type interning remains; no duplicate type cache. |
+| 19 | Measured | Separate full/ThinLTO cold/warm cache runs, phase traces, instructions, output hashes and repeated RSS. Full LTO has no persistent object-cache mode. |
+| 20 | Evaluated and selectively implemented | Original input order reused across restarts. Native definitions/COMDAT selection still rebuild on retirement because their winners can change. Extra LTO name caching was measured and removed. Two-round generated-object retirement exercised explicitly. |
+| 21 | Evaluated; prototype not retained | Bounded parsing at 1/2/4/8 workers loses on ordinary and many-small inputs; modest debug-only benefit does not justify production scheduling/diagnostic complexity. |
+| 22 | Evaluated; prototype not retained | Parallel patching loses in every measured workload/thread combination and retains extra per-body buffers. Production stays serial. |
+| 23 | Expanded | Persistent captured Rust std inputs, larger generated C/C++, debug, partial, memory64, shared, many-small, mostly-dead, initializer, signature and COMDAT fixtures. |
+| 24 | Implemented | Shared isolated-link measurement, repeated RSS, counter/size gates, complete case-set checks and repeat-output hash validation. Historic scripts remain reproducible. |
+| 25 | Measured | Seven RSS samples per native case; five per cold/warm LTO case, including actual generated-object retirement. Mostly-dead input cost is about 1.5 MiB (~4%); accepted alongside dense/partial gains, not presented as a memory win. |
+| 26 | Expanded | First-alias oracle, exhaustive segment-boundary oracle, truncated metadata and unordered/cross-group relocation tests; existing differential native/LTO/PIC/memory64 coverage retained. |
+
+This closes this bounded queue. The explicitly identified compatibility follow-up
+is whether local NO_STRIP retention should emulate LLD; it is not silently changed
+by these performance improvements. Broader corpus expansion and fuzzing can always
+continue, but are not prerequisites hidden behind a claim of universal parity.
