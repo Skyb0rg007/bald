@@ -1682,10 +1682,6 @@ fn link_impl<'a>(
         .filter(|(oi, _)| active[*oi])
         .flat_map(|(oi, o)| o.runtime_elements().map(move |(ei, e)| (oi, ei, e)))
         .collect();
-    ensure!(
-        passive_elements.is_empty() || !opts.emit_relocs,
-        "--emit-relocs with runtime passive elements is unsupported; use -r to preserve object metadata"
-    );
     crate::dwarf::order_segments(&mut passive_elements, |&(oi, ei, _)| {
         segment_limits.element(&(oi, ei))
     });

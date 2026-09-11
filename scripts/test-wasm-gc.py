@@ -384,32 +384,32 @@ class GcTests(unittest.TestCase):
         element = b'\x05' + ref(0) + b'\x01\xd2\x00\x0b'
         obj = self.object('element-array', [func(results=[I32]), array], [('hidden', 0, Body().op(b'\x41\x2a').end()), ('result', 0, body)], elements=[element])
         for inputs in ([pad, obj], [obj, pad]):
-            for out in self.roundtrips(inputs):
+            for out in self.roundtrips(inputs, '--emit-relocs'):
                 self.execute(out)
         combined = self.link([pad, obj], '-r', output='first-elements.o')
         combined = self.link([combined], '-r', output='second-elements.o')
-        for out in self.roundtrips([combined], '--shared-memory', '--max-memory=131072'):
+        for out in self.roundtrips([combined], '--shared-memory', '--max-memory=131072', '--emit-relocs'):
             self.execute(out)
         zero = '0n' if MEMORY64 else '0'
         value = 'i64' if MEMORY64 else 'i32'
         memory_module = b'\0asm\x01\0\0\0' + section(5, bytes([1, 4 if MEMORY64 else 0, 2])) + section(7, vec([name('memory') + b'\x02\x00']))
         memory = 'new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(' + str(list(memory_module)) + '))).exports.memory'
-        for out in self.roundtrips([combined], '--shared'):
+        for out in self.roundtrips([combined], '--shared', '--emit-relocs'):
             self.execute(out, imports='{env:{memory:' + memory + ',__memory_base:' + zero + ',__table_base:' + zero + ',__table_base32:0,__stack_pointer:new WebAssembly.Global({value:"' + value + '",mutable:true},' + zero + ')}}')
-        self.assertIn('--emit-relocs with runtime passive elements', self.link([obj], '--export=result', '--emit-relocs', ok=False))
+        self.execute(self.link([obj], '--export=result', '--emit-relocs'))
 
     def test_typed_null_elements_remap(self):
         pad = self.object('padding', [func([I32] * n) for n in range(70)])
         body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\xd1\x41\x29\x6a').end()
         obj = self.object('null-elements', [STRUCT, b'\x5e' + ref(0) + b'\x01', func(results=[I32])], [('result', 2, body)], elements=[b'\x05' + ref(0) + b'\x01\xd0\x00\x0b'])
-        for out in self.roundtrips([pad, obj]):
+        for out in self.roundtrips([pad, obj], '--emit-relocs'):
             self.execute(out)
 
     def test_constructed_struct_elements(self):
         pad = self.object('padding', [func([I32] * n) for n in range(70)])
         body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\xfb\x02').index(6, 0).op(b'\x00').end()
         obj = self.object('struct-elements', [STRUCT, b'\x5e' + ref(0) + b'\x01', func(results=[I32])], [('result', 2, body)], elements=[b'\x05' + ref(0, False) + b'\x01\x41\x2a\xfb\x00\x00\x0b'])
-        for out in self.roundtrips([pad, obj]):
+        for out in self.roundtrips([pad, obj], '--emit-relocs'):
             self.execute(out)
 
     def test_nested_array_elements_and_arithmetic(self):
@@ -443,10 +443,10 @@ class GcTests(unittest.TestCase):
     def test_element_global_references(self):
         body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\xfb\x02').index(6, 0).op(b'\x00').end()
         obj = self.object('global-element', [STRUCT, b'\x5e' + ref(0) + b'\x01', func(results=[I32])], [('result', 2, body)], global_imports=[('seed', I32 + b'\x00')], elements=[b'\x05' + ref(0) + b'\x01\x23\x00\xfb\x00\x00\x0b'])
-        for out in self.roundtrips([obj], '--allow-undefined'):
+        for out in self.roundtrips([obj], '--allow-undefined', '--emit-relocs'):
             self.execute(out, imports='{env:{seed:42}}')
         provider = self.object('global-provider', [], globals=[('seed', I32 + b'\x00', b'\x41\x2a\x0b')])
-        for out in self.roundtrips([obj, provider]):
+        for out in self.roundtrips([obj, provider], '--emit-relocs'):
             self.execute(out)
 
     def test_nested_element_function_references(self):
@@ -742,7 +742,9 @@ class GcTests(unittest.TestCase):
         pad_body = Body().op(b'\xfc\x0d').data_index(0).end()
         pad = self.object('padding', [func()], [('padding', 0, pad_body)],
                           elements=[b'\x01\x00\x00'] * 130, modern=False)
-        body = Body().op(b'\x41\x00\x41\x00\x41\x01\xfc\x0c').data_index(0).index(20, 'dispatch', 0).op(b'\xfc\x0d').data_index(0).op(b'\x41\x00\x11').index(6, 0).index(20, 'dispatch', 0).end()
+        # Leave room after the last operand for LLVM's conservative five-byte
+        # relocation bounds check, even when the operand itself is compressed.
+        body = Body().op(b'\x41\x00\x41\x00\x41\x01\xfc\x0c').data_index(0).index(20, 'dispatch', 0).op(b'\xfc\x0d').data_index(0).op(b'\x41\x00\x11').index(6, 0).index(20, 'dispatch', 0).op(b'\x01' * 4).end()
         obj = self.object('core-elements', [func(results=[I32])],
                           [('hidden', 0, Body().op(b'\x41\x2a').end()), ('result', 0, body)],
                           tables=[('dispatch', b'\x70\x00\x01')], elements=[b'\x01\x00\x01\x00'], modern=False)
@@ -752,8 +754,20 @@ class GcTests(unittest.TestCase):
                     path.write_bytes(b'\0asm\x01\0\0\0' + b''.join(
                         section(kind, payload) for kind, payload in sections(path)
                         if not (kind == 0 and payload.startswith(name('target_features')))))
-            for out in self.roundtrips([pad, obj]):
-                self.execute(out, "(()=>{const n=e.result();try{e.result();return 'missing trap'}catch(x){return x instanceof WebAssembly.RuntimeError?n:'wrong error'}})()")
+            for retained in (False, True):
+                flags = ['--emit-relocs'] if retained else []
+                for out in self.roundtrips([pad, obj], '--export=padding', *flags):
+                    self.execute(out, "(()=>{const n=e.result();try{e.result();return 'missing trap'}catch(x){return x instanceof WebAssembly.RuntimeError?n:'wrong error'}})()")
+                    elements = next(p for kind, p in sections(out) if kind == 9)
+                    # Compact function-list encoding saves the ref.func/end
+                    # bytes, while hidden's index shifts past exported padding.
+                    self.assertEqual(elements, leb(131) + b'\x01\x00\x00' * 130 + b'\x01\x00\x01\x01')
+                    if retained:
+                        dump = subprocess.run(['llvm-readobj', '--relocations', '--symbols', str(out)], capture_output=True, text=True)
+                        self.assertEqual(dump.returncode, 0, dump.stderr)
+                        self.assertIn('Name: hidden', dump.stdout)
+                        self.assertIn('R_WASM_TABLE_NUMBER_LEB', dump.stdout)
+                        self.assertIn('R_WASM_TYPE_INDEX_LEB', dump.stdout)
         bad = self.object('bad-core-element', [func()], [('bad', 0, Body().op(b'\xfc\x0d\x01').end())],
                           elements=[b'\x01\x00\x00'], modern=False)
         for flags in ([], ['-r']):
