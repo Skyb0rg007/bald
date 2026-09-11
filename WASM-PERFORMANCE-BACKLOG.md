@@ -117,3 +117,8 @@ in [followup.md](scripts/results/wasm-2026-09-11/followup.md).
 The current-host follow-up adds measured LTO metadata reuse, Wine execution, an
 Ubuntu 22.04 userspace package and additional runtime coverage. The sparse-cache
 prototype was evaluated and rejected. See [host-gaps.md](scripts/results/wasm-2026-09-11/host-gaps.md).
+
+The next LTO/sparse-memory pass uses LLVM's lazy metadata-only reader and trims
+final-link value rows to live symbol bounds. Paired cold/warm cache and retired
+object checks accompany the change; see
+[lto-sparse.md](scripts/results/wasm-2026-09-11/lto-sparse.md).

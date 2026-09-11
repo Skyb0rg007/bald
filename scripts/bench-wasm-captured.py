@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 from wasm_measure import measure
@@ -17,8 +19,11 @@ def main():
     p.add_argument('--backend', type=Path, required=True)
     p.add_argument('--samples', type=int, default=5)
     p.add_argument('--report', type=Path, required=True)
+    p.add_argument('--thin-cache', choices=['cold', 'warm'], help='measure a separate persistent ThinLTO cache for each binary')
+    p.add_argument('--min-worker-phases', type=int, default=0, help='verify this many LTO rounds before measuring')
     a = p.parse_args()
     if a.samples < 1: p.error('--samples must be positive')
+    if a.min_worker_phases < 0: p.error('--min-worker-phases must be nonnegative')
     invocation = json.loads((a.capture/'invocation.json').read_text())
     args = invocation['arguments']
     inputs = {}
@@ -31,9 +36,45 @@ def main():
         output = Path(temporary)/'out.wasm'
         args[args.index('-o')+1] = str(output)
         commands = {name: [str(binary), *args, '--lto-backend='+str(a.backend.resolve())] for name, binary in binaries.items()}
-        results = measure(commands, output, a.samples, {**os.environ, 'RAYON_NUM_THREADS': '2'}, rss_samples=a.samples)
+        env = {**os.environ, 'RAYON_NUM_THREADS': '2'}
+        caches = {name: Path(temporary)/(name+'-cache') for name in commands}
+        if a.thin_cache:
+            if any(arg.startswith('--thinlto-cache-dir') for arg in args):
+                p.error('capture already specifies a ThinLTO cache')
+            for name, command in commands.items():
+                command.append('--thinlto-cache-dir='+str(caches[name]))
+        phases = {}
+        if a.min_worker_phases:
+            for name, command in commands.items():
+                trace = Path(temporary)/(name+'-phases.json')
+                subprocess.run(command+['--time-trace='+str(trace)], check=True, env=env)
+                phases[name] = json.loads(trace.read_text())
+                count = sum(e.get('name') == 'wasm-lto-worker' for e in phases[name]['traceEvents'])
+                assert count >= a.min_worker_phases, (name, count)
+        def snapshot():
+            return {name: {x.name: {'sha256': hashlib.sha256(x.read_bytes()).hexdigest(),
+                                  'mtime_ns': x.stat().st_mtime_ns}
+                           for x in cache.glob('llvmcache-*')} for name, cache in caches.items()}
+        if a.thin_cache == 'warm':
+            for command in commands.values():
+                subprocess.run(command, check=True, env=env)
+        cache_before = snapshot()
+        def prepare(name, metric, sample):
+            if a.thin_cache == 'cold':
+                shutil.rmtree(caches[name], ignore_errors=True)
+        results = measure(commands, output, a.samples, env, rss_samples=a.samples, prepare=prepare)
+        cache_after = snapshot()
+        if a.thin_cache == 'warm':
+            assert all(cache_before.values()), 'warm run did not populate object caches'
+            assert cache_before == cache_after, 'warm links rewrote cached objects'
+        if a.thin_cache == 'cold':
+            assert all(cache_after.values()), 'cold run did not populate object caches'
+
     assert results['before']['output_sha256'] == results['after']['output_sha256'], 'link output changed'
     report = {'scope': 'identical captured inputs; warm filesystem; fresh outputs; separate counters, time and RSS',
+              'backend': str(a.backend.resolve()),
+              'thin_cache': a.thin_cache, 'cache_before': cache_before, 'cache_after': cache_after,
+              'phase_validation': phases, 'min_worker_phases': a.min_worker_phases,
               'samples': a.samples, 'cpu_affinity': sorted(os.sched_getaffinity(0)),
               'binary_sha256': {name: hashlib.sha256(binary.read_bytes()).hexdigest() for name, binary in binaries.items()},
               'captured_input_sha256': inputs, 'arguments': args, 'results': results}

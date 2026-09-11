@@ -40,6 +40,7 @@ const LTO_CODEGEN_PIC_MODEL_DYNAMIC: u32 = 1;
 type LtoModule = *mut c_void;
 type LtoCodeGen = *mut c_void;
 type ModuleCreateFromMemory = unsafe extern "C" fn(*const c_void, usize) -> LtoModule;
+type ModuleCreateLocal = unsafe extern "C" fn(*const c_void, usize, *const c_char) -> LtoModule;
 type ModuleGetNumSymbols = unsafe extern "C" fn(LtoModule) -> u32;
 type ModuleGetSymbolName = unsafe extern "C" fn(LtoModule, u32) -> *const c_char;
 type ModuleGetSymbolAttribute = unsafe extern "C" fn(LtoModule, u32) -> u32;
@@ -67,6 +68,7 @@ struct Lib {
     _handle: DynamicLibrary,
     thin: thin::Api,
     module_create_from_memory: ModuleCreateFromMemory,
+    module_create_local: ModuleCreateLocal,
     module_get_num_symbols: ModuleGetNumSymbols,
     module_get_symbol_name: ModuleGetSymbolName,
     module_get_symbol_attribute: ModuleGetSymbolAttribute,
@@ -93,6 +95,11 @@ impl Lib {
                 &handle,
                 "lto_module_create_from_memory",
                 ModuleCreateFromMemory
+            ),
+            module_create_local: library::symbol!(
+                &handle,
+                "lto_module_create_in_local_context",
+                ModuleCreateLocal
             ),
             module_get_num_symbols: library::symbol!(
                 &handle,
@@ -169,6 +176,19 @@ impl<'session> Module<'session> {
         // synchronous parse call. libLTO owns the returned module state.
         let raw =
             unsafe { (lib.module_create_from_memory)(data.as_ptr() as *const c_void, data.len()) };
+        if raw.is_null() {
+            bail!("libLTO could not read a bitcode module: {}", lib.err());
+        }
+        Ok(Self { raw, lib })
+    }
+
+    /// Metadata-only modules must release their context with the module. They
+    /// must never be passed to a code generator using the shared context.
+    fn parse_metadata(lib: &'session Lib, data: &[u8]) -> Result<Self> {
+        // SAFETY: the buffer and empty C path remain valid throughout the call.
+        // The returned module owns its LLVM context until module_dispose.
+        let raw =
+            unsafe { (lib.module_create_local)(data.as_ptr().cast(), data.len(), c"".as_ptr()) };
         if raw.is_null() {
             bail!("libLTO could not read a bitcode module: {}", lib.err());
         }
@@ -547,7 +567,7 @@ impl Session {
 
     /// Copy the metadata needed for format-specific symbol resolution.
     pub fn metadata(&self, data: &[u8]) -> Result<ModuleMetadata> {
-        let module = Module::parse(&self.lib, data)?;
+        let module = Module::parse_metadata(&self.lib, data)?;
         let string = |get: ModuleString| {
             // SAFETY: the module and library remain live while the returned
             // library-owned, NUL-terminated string is copied.

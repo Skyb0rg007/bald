@@ -1205,11 +1205,10 @@ fn link_impl<'a>(
     timer.phase("wasm-gc");
     let mut imports = Vec::<(Import, u32)>::new();
     let mut import_ids = HashMap::new();
-    let mut values =
-        crate::values::SymbolValues::new(objects.iter().map(|object| object.symbols.len()));
     crate::reports::garbage_collection(opts, &objects, &active, &live_code, &live_data);
     let mut symbols = live_symbols.into_positions();
     symbols.sort_unstable();
+    let mut values = crate::values::SymbolValues::for_sorted_keys(objects.len(), &symbols);
     let mut synthetic_globals = Vec::new();
     let mut synthetic_global_ids = HashMap::new();
     let mut weak_functions = Vec::new();
