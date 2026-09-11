@@ -2138,7 +2138,11 @@ fn link_impl<'a>(
         )?;
         ensure!(
             body.len() == objects[oi].code[ci].bytes.len() || !retained_dwarf[oi],
-            "segment index growth with retained DWARF is unsupported; use --strip-debug"
+            "{}: function {}: segment index growth ({} -> {} bytes) with retained DWARF is unsupported; use --strip-debug",
+            objects[oi].name,
+            objects[oi].imports.len() + ci,
+            objects[oi].code[ci].bytes.len(),
+            body.len(),
         );
         prefix.clear();
         uint(&mut prefix, body.len().try_into()?);

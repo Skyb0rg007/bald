@@ -635,6 +635,61 @@ class GcTests(unittest.TestCase):
                 self.assertIn('retained DWARF', self.link(objects, '--export-all', *flags, ok=False))
             self.execute(self.link(objects, '--export-all', '--strip-debug'), 'e.f128()')
 
+    def test_unavoidable_growth_with_real_dwarf(self):
+        def debug_object(label, count):
+            source = self.dir / (label + '.c')
+            # Replace equal-sized inline-assembly NOPs after compilation, so
+            # Clang's real line program and function ranges are initially exact.
+            asm = '\\n'.join(['nop'] * (3 * count))
+            source.write_text(f'int {label}(void) {{ __asm__ volatile("{asm}"); return 42; }}\n')
+            compiled = source.with_suffix('.o')
+            subprocess.run([os.environ.get('CLANG', 'clang'),
+                            '--target=wasm64-unknown-unknown' if MEMORY64 else '--target=wasm32-unknown-unknown',
+                            '-O1', '-gdwarf-4', '-c', str(source), '-o', str(compiled)], check=True, capture_output=True)
+            literals = self.object(label + '-data', [], data=[b'x'] * count, modern=False)
+            obj = self.link([compiled, literals], '-r', output=label + '-debug.o')
+            nop_bytes = b'\x01' * (3 * count)
+            drops = b''.join(b'\xfc\x09' + leb(i) for i in range(count))
+            self.assertEqual(len(nop_bytes), len(drops))
+            parts = list(sections(obj))
+            code = next(payload for kind, payload in parts if kind == 10)
+            self.assertEqual(code.count(nop_bytes), 1)
+            obj.write_bytes(b'\0asm\x01\0\0\0' + b''.join(
+                section(kind, payload.replace(nop_bytes, drops, 1) if kind == 10 else payload)
+                for kind, payload in parts))
+            return obj
+
+        padding = debug_object('padding', 128)
+        result = debug_object('result', 1)
+        for obj, label in ((padding, 'padding'), (result, 'result')):
+            out = self.link([obj], '--export=' + label)
+            self.execute(out, 'e.' + label + '()')
+            verify = subprocess.run([DWARFDUMP, '--verify', str(out)], capture_output=True, text=True)
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+            if label == 'result':
+                dump = subprocess.run([DWARFDUMP, '--debug-info', '--debug-line', str(out)],
+                                      check=True, capture_output=True, text=True).stdout
+                low = [int(n, 16) for n in re.findall(r'DW_AT_low_pc\s+\(0x([0-9a-f]+)\)', dump)]
+                high = [int(n, 16) for n in re.findall(r'DW_AT_high_pc\s+\(0x([0-9a-f]+)\)', dump)]
+                lines = [int(n, 16) for n in re.findall(r'^0x([0-9a-f]+)\s+\d+\s+\d+', dump, re.MULTILINE)]
+                self.assertTrue(low and high and lines, dump)
+                self.assertEqual(high[0] - low[0], 7)
+                self.assertEqual(max(lines) - min(lines), 6)
+        for flags in ([], ['-r']):
+            destination = self.dir / 'protected.wasm'
+            destination.write_bytes(b'preserve existing output')
+            message = self.link([padding, result], '--export=padding', '--export=result', *flags,
+                                output=destination.name, ok=False)
+            self.assertIn(str(result), message)
+            self.assertIn('function 0', message)
+            self.assertIn('(7 -> 8 bytes)', message)
+            self.assertIn('retained DWARF', message)
+            self.assertEqual(destination.read_bytes(), b'preserve existing output')
+        out = self.link([padding, result], '--export=padding', '--export=result', '--strip-debug')
+        self.execute(out, 'e.padding()+e.result()', expected='84')
+        code = next(payload for kind, payload in sections(out) if kind == 10)
+        self.assertIn(b'\x00\xfc\x09\x80\x01\x41\x2a\x0b', code)
+
     def test_element_indices_are_valid_and_nonoverlapping(self):
         for operand, message in ((b'\x01', 'invalid runtime element'), (b'\x81\x80\x80\x80\x00', 'invalid runtime element')):
             body = Body().op(b'\xfc\x0d' + operand + b'\x41\x2a').end()
