@@ -18,9 +18,9 @@ are opaque and must not be given descriptive aliases.
 | `coff_structured/` | `coff_structured` | Valid COFF objects plus structure-aware mutations |
 | `wasm_input/` | `wasm_input` | Wasm object, archive-member, and shared-module parsers via raw and structure-aware mutations |
 
-`wasm_input` also synthesizes native and recursive-GC relocatable seeds inside
+`wasm_input` also synthesizes native, recursive-GC and passive-data GC relocatable seeds inside
 the harness so new campaigns immediately reach linking metadata, type-group
-validation, and relocation handling.
+validation, runtime segment-index checks, and relocation handling.
 
 The remaining fuzz targets start effectively from generated/default inputs and
 do not yet have committed seed directories. To run or minimize a corpus:

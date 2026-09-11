@@ -89,6 +89,9 @@ class Body:
     def end(self):
         return self.op(b'\x0b')
 
+    def data_index(self, index):
+        return self.op(bytes([(index >> (7 * i)) & 127 | (128 if i < 4 else 0) for i in range(5)]))
+
 
 class GcTests(unittest.TestCase):
     def setUp(self):
@@ -96,10 +99,12 @@ class GcTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
 
-    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=()):
+    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=()):
         parts = [section(1, vec(types))]
         imp = [name('env') + name(n) + b'\x00' + leb(t) for n, t in imports]
         imp += [name('env') + name(n) + b'\x03' + t for n, t in global_imports]
+        if data or active_data:
+            imp.append(name('env') + name('__linear_memory') + bytes([2, 4 if MEMORY64 else 0, 0]))
         if imp:
             parts.append(section(2, vec(imp)))
         if functions:
@@ -127,6 +132,8 @@ class GcTests(unittest.TestCase):
             symbol(n, 5, i)
         code = bytearray(leb(len(functions)))
         relocations = []
+        if data or active_data:
+            parts.append(section(12, leb(len(data) + len(active_data))))
         code_section = len(parts)
         for _, _, body in functions:
             code.extend(leb(len(body.data)))
@@ -138,13 +145,19 @@ class GcTests(unittest.TestCase):
             code.extend(body.data)
         if functions:
             parts.append(section(10, code))
+        if data or active_data:
+            segments = [b'\x01' + blob(d) for d in data]
+            segments += [bytes([0, 0x42 if MEMORY64 else 0x41, 0, 0x0b]) + blob(d) for d in active_data]
+            parts.append(section(11, vec(segments)))
         metadata = name('linking') + b'\x02' + section(8, vec(symbols))
+        if data or active_data:
+            metadata += section(5, vec([name('.rodata.literal') + b'\x00\x04'] * (len(data) + len(active_data))))
         if constructors:
             metadata += section(6, vec([leb(100) + leb(names[n]) for n in constructors]))
         parts.append(section(0, metadata))
         if relocations:
             parts.append(section(0, name('reloc.CODE') + leb(code_section) + vec(relocations)))
-        features = ['gc', 'reference-types', 'typed-function-references'] + (['memory64'] if MEMORY64 else [])
+        features = ['gc', 'reference-types', 'typed-function-references', 'atomics', 'bulk-memory'] + (['memory64'] if MEMORY64 else [])
         parts.append(section(0, name('target_features') + vec([b'+' + name(f) for f in features])))
         path = self.dir / (label + '.o')
         path.write_bytes(b'\0asm\x01\0\0\0' + b''.join(parts))
@@ -329,10 +342,54 @@ class GcTests(unittest.TestCase):
         for out in self.roundtrips([a, b], '--export=address', '--allow-undefined'):
             self.execute(out, imports="{env:{host:new WebAssembly.Instance(new WebAssembly.Module(require('fs').readFileSync(" + repr(str(provider)) + "))).exports.host}}")
 
-    def test_segment_indexed_gc_instructions_fail_explicitly(self):
-        body = Body().op(b'\x41\x00\x41\x00\xfb\x09').index(6, 0).op(b'\x00\x1a\x41\x2a').end()
+    def test_element_indexed_gc_instructions_fail_explicitly(self):
+        body = Body().op(b'\x41\x00\x41\x00\xfb\x0a').index(6, 0).op(b'\x00\x1a\x41\x2a').end()
         obj = self.object('segment', [ARRAY, func(results=[I32])], [('result', 1, body)])
-        self.assertIn('data/element segment indices are unsupported', self.link([obj], '--export=result', ok=False))
+        self.assertIn('element segment indices are unsupported', self.link([obj], '--export=result', ok=False))
+
+    def test_array_new_data_preserves_segment_identity(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)], data=[b'\x00' * 4] * 130)
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x09').index(6, 0).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 0).end()
+        obj = self.object('data-array', [ARRAY, func(results=[I32])], [('result', 1, body)], data=[b'\x2a\x00\x00\x00'], active_data=[b'\xff' * 4, b'\x00' * 4])
+        for inputs in ([pad, obj], [obj, pad]):
+            for out in self.roundtrips(inputs):
+                self.execute(out)
+        for out in self.roundtrips([pad, obj], '--shared-memory', '--max-memory=131072'):
+            self.execute(out)
+        zero = '0n' if MEMORY64 else '0'
+        memory_module = b'\0asm\x01\0\0\0' + section(5, bytes([1, 4 if MEMORY64 else 0, 2])) + section(7, vec([name('memory') + b'\x02\x00']))
+        memory = 'new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(' + str(list(memory_module)) + '))).exports.memory'
+        for out in self.roundtrips([pad, obj], '--shared'):
+            value = 'i64' if MEMORY64 else 'i32'
+            self.execute(out, imports='{env:{memory:' + memory + ',__memory_base:' + zero + ',__table_base:' + zero + ',__table_base32:0,__stack_pointer:new WebAssembly.Global({value:"' + value + '",mutable:true},' + zero + ')}}')
+        self.assertIn('--emit-relocs with GC passive data', self.link([obj], '--export=result', '--emit-relocs', ok=False))
+
+    def test_passive_data_bulk_memory(self):
+        pointer = bytes([0x42 if MEMORY64 else 0x41, 0])
+        body = Body().op(pointer + b'\x41\x00\x41\x04\xfc\x08').data_index(0).op(b'\x00' + pointer + b'\x28\x02\x00').end()
+        obj = self.object('memory-init', [func(results=[I32])], [('result', 0, body)], data=[b'\x2a\x00\x00\x00'])
+        for out in self.roundtrips([obj]):
+            self.execute(out)
+
+    def test_array_init_data_and_drop(self):
+        # Keep an array in a typed local, initialize it from bytes, then drop
+        # the segment. A second invocation must trap, even after partial linking.
+        body = Body(b'\x01\x01\x63').index(6, 0).op(b'\xfc\x09').data_index(0).op(b'\x41\x01\xfb\x07').index(6, 0).op(b'\x22\x00\x41\x00\x41\x00\x41\x01\xfb\x12').index(6, 0).data_index(1).op(b'\xfc\x09').data_index(1).op(b'\x20\x00\x41\x00\xfb\x0b').index(6, 0).end()
+        obj = self.object('init-data', [ARRAY, func(results=[I32])], [('result', 1, body)], data=[b'\x2a\x00\x00\x00'] * 2)
+        for out in self.roundtrips([obj]):
+            self.execute(out, "(()=>{const n=e.result();try{e.result();return 'missing trap'}catch(x){return x instanceof WebAssembly.RuntimeError?n:'wrong error'}})()")
+
+    def test_runtime_data_indices_are_validated(self):
+        for operand, message in ((b'\x00', 'padded five-byte'), (b'\x81\x80\x80\x80\x00', 'invalid runtime data')):
+            body = Body().op(b'\x41\x00\x41\x01\xfb\x09').index(6, 0).op(operand).op(b'\x1a\x41\x2a').end()
+            obj = self.object('bad-data', [ARRAY, func(results=[I32])], [('result', 1, body)], data=[b'\x00' * 4])
+            self.assertIn(message, self.link([obj], '--export=result', ok=False))
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x09').index(6, 0).data_index(0).op(b'\x1a\x41\x2a').end()
+        obj = self.object('active-data', [ARRAY, func(results=[I32])], [('result', 1, body)], active_data=[b'\x00' * 4])
+        self.assertIn('require passive data', self.link([obj], '--export=result', ok=False))
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x09').index(6, 0).index(6, 0).op(b'\x1a\x41\x2a').end()
+        obj = self.object('overlap-data', [ARRAY, func(results=[I32])], [('result', 1, body)], data=[b'\x00' * 4])
+        self.assertIn('overlaps a relocation', self.link([obj], '--export=result', ok=False))
 
     def test_branch_cast_remaps_both_heap_types(self):
         pad = self.object('padding', [func([I32] * n) for n in range(70)])

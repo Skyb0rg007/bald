@@ -416,10 +416,18 @@ relocations, shared-library interface checks and wasm32/memory64 output. It does
 not add a GC-capable LLVM bitcode compiler or accept ordinary final modules as
 relocatable inputs. Shared and PIE objects still follow the existing loader ABI.
 
-GC instructions that directly name data or element segments (`array.new_data`,
-`array.new_elem`, `array.init_data`, `array.init_elem`) are rejected: the existing
-object contract rebuilds those segments and does not preserve their runtime
-indices. Shared-everything types, custom descriptors/exact references and
+`array.new_data`, `array.init_data`, `memory.init` and `data.drop` can reference
+literal passive data segments in GC objects. Their segment-index operands must
+use padded five-byte unsigned LEBs, without overlapping relocations. These
+segments retain their individual identity and dropped state through final,
+partial and compressed links, independently of active-data merging. They are
+conservatively retained and cannot carry address symbols, relocations, TLS,
+string-pooling flags or COMDAT membership. Runtime references to active data
+segments are rejected. Use `-r`, not `--emit-relocs`, to retain object metadata
+for objects containing GC passive data.
+
+`array.new_elem` and `array.init_elem` remain rejected because the existing
+object contract rebuilds element segments. Shared-everything types, custom descriptors/exact references and
 continuation types are also outside this support. Input element segments remain
 LLVM-style pointer/declaration metadata, not arbitrary application-owned segments.
 

@@ -1645,6 +1645,26 @@ fn link_impl<'a>(
         function_ids[oi][ci] = Some(imports.len() as u32 + index as u32);
     }
     let mut data: Vec<_> = live_data.into_positions();
+    data.retain(|&(oi, di)| !objects[oi].runtime_data(di));
+    let passive_data: Vec<_> = objects
+        .iter()
+        .enumerate()
+        .filter(|(oi, _)| active[*oi])
+        .flat_map(|(oi, o)| {
+            (0..o.data.len())
+                .filter(|&di| o.runtime_data(di))
+                .map(move |di| (oi, di))
+        })
+        .collect();
+    ensure!(
+        passive_data.is_empty() || !opts.emit_relocs,
+        "--emit-relocs with GC passive data is unsupported; use -r to preserve object metadata"
+    );
+    let passive_ids: HashMap<_, _> = passive_data
+        .iter()
+        .enumerate()
+        .map(|(index, &key)| (key, index as u32))
+        .collect();
     data.sort_unstable_by_key(|&(oi, di)| {
         (
             !objects[oi].data[di].tls,
@@ -2248,7 +2268,10 @@ fn link_impl<'a>(
                 !chunk.relocs.iter().any(|r| matches!(r.kind, 8 | 22)),
                 "function-offset relocation in compressed code is unsupported"
             );
-            let patched = patch(oi, chunk, None, false, &code_offsets)?;
+            let mut patched = patch(oi, chunk, None, false, &code_offsets)?;
+            crate::segments::patch_data_indices(&objects[oi], ci, &mut patched, |di| {
+                passive_ids[&(oi, di)]
+            })?;
             let (bytes, mut location) = crate::compress::body(&patched, &chunk.relocs)?;
             offset.clear();
             uint(&mut offset, bytes.len().try_into()?);
@@ -2754,7 +2777,7 @@ fn link_impl<'a>(
     for (name, address, bytes, tls, omit) in pending_segments {
         crate::segments::append(&mut output_segments, &name, address, bytes, tls, omit)?;
     }
-    let mut data_count = 0;
+    let mut data_count = passive_data.len() as u32;
     for segment in &mut output_segments {
         if segment.runtime.index.is_some() {
             segment.runtime.index = Some(data_count);
@@ -2797,9 +2820,14 @@ fn link_impl<'a>(
         got: &tls_got,
         stores: &tls_stores,
     };
-    if opts.shared_memory {
+    let output_data_count = if opts.pic() && !opts.shared_memory {
+        passive_data.len() as u32 + u32::from(data_end != 0)
+    } else {
+        data_count
+    };
+    if opts.shared_memory || !passive_data.is_empty() {
         p.clear();
-        uint(&mut p, data_count);
+        uint(&mut p, output_data_count);
         section(&mut output, 12, &p);
     }
     p.clear();
@@ -2808,10 +2836,11 @@ fn link_impl<'a>(
         if opts.compress_relocations {
             blob(&mut p, &compressed_bodies[index]);
         } else {
-            blob(
-                &mut p,
-                &patch(i, &objects[i].code[ci], None, false, &code_offsets)?,
-            );
+            let mut bytes = patch(i, &objects[i].code[ci], None, false, &code_offsets)?;
+            crate::segments::patch_data_indices(&objects[i], ci, &mut bytes, |di| {
+                passive_ids[&(i, di)]
+            })?;
+            blob(&mut p, &bytes);
         }
     }
     for _ in &weak_functions {
@@ -2887,6 +2916,12 @@ fn link_impl<'a>(
         }
     }
     section(&mut output, 10, &p);
+    p.clear();
+    uint(&mut p, output_data_count);
+    for &(oi, di) in &passive_data {
+        p.push(1);
+        blob(&mut p, objects[oi].data[di].bytes);
+    }
     if opts.pic() && !opts.shared_memory && data_end != 0 {
         let stored_end = output_segments
             .iter()
@@ -2899,14 +2934,9 @@ fn link_impl<'a>(
             let start = segment.runtime.address as usize;
             merged[start..start + segment.bytes.len()].copy_from_slice(&segment.bytes);
         }
-        p.clear();
-        uint(&mut p, 1);
         p.extend([0, 0x23, 0, 0x0b]);
         blob(&mut p, &merged);
-        section(&mut output, 11, &p);
     } else if (!opts.pic() || opts.shared_memory) && data_count != 0 {
-        p.clear();
-        uint(&mut p, data_count);
         for segment in &output_segments {
             if segment.runtime.index.is_none() {
                 continue;
@@ -2917,6 +2947,8 @@ fn link_impl<'a>(
             }
             blob(&mut p, &segment.bytes);
         }
+    }
+    if output_data_count != 0 {
         section(&mut output, 11, &p);
     }
     let mut custom_output = BTreeMap::<String, std::borrow::Cow<'_, [u8]>>::new();
@@ -3082,9 +3114,12 @@ fn link_impl<'a>(
             });
         }
         let mut data_names = BTreeMap::new();
+        for (index, &(oi, di)) in passive_data.iter().enumerate() {
+            data_names.insert(index as u32, objects[oi].data_names[di].as_str().into());
+        }
         if opts.pic() && !opts.shared_memory {
             if data_end != 0 {
-                data_names.insert(0, ".data".into());
+                data_names.insert(passive_data.len() as u32, ".data".into());
             }
         } else {
             for segment in &output_segments {
