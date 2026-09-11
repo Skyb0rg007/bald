@@ -898,3 +898,149 @@ _load_config_used:
         );
     }
 }
+
+#[test]
+fn call_graph_profiles_reorder_live_code_and_keep_grouped_sections() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        let source = r#"
+.section .text,"xr",discard,cold
+.globl cold
+cold: nop
+ret
+.section .text,"xr",discard,hot
+.globl hot
+hot: ret
+.section .text,"xr",discard,entry
+.globl entry
+entry: nop
+nop
+ret
+.section .text,"xr",discard,dead
+.globl dead
+dead: ret
+.section .data$Z,"dw"
+.long 22
+.section .data$A,"dw"
+.long 11
+.cg_profile entry,hot,1000
+.cg_profile entry,hot,2000
+.cg_profile dead,cold,999999
+.section .rdata,"dr"
+.globl addresses
+addresses:
+.quad entry
+.quad hot
+.quad cold
+"#;
+        let object = t.cc_flags(target, "callgraph.s", source, &[]);
+        let profile = t.path("calls.txt");
+        std::fs::write(&profile, "cold hot 100000\n").unwrap();
+        for (mode, expected) in [
+            ("/call-graph-profile-sort", [0, 1, 2]),
+            ("/call-graph-profile-sort:no", [2, 1, 0]),
+        ] {
+            for linker in [bald_executable(), std::path::PathBuf::from("lld-link")] {
+                let image = t.path("callgraph.exe");
+                run(Command::new(&linker)
+                    .args([
+                        "/entry:entry",
+                        "/nodefaultlib",
+                        "/subsystem:console",
+                        "/opt:ref,noicf",
+                        "/include:addresses",
+                        mode,
+                    ])
+                    .arg(format!("/out:{}", image.display()))
+                    .arg(&object));
+                let dump = run(Command::new("llvm-readobj")
+                    .args(["--sections", "--hex-dump=.rdata", "--hex-dump=.data"])
+                    .arg(&image));
+                assert!(!dump.contains("Name: .llvm.call"), "{dump}");
+                let image_bytes = std::fs::read(&image).unwrap();
+                let pe = u32::from_le_bytes(image_bytes[0x3c..0x40].try_into().unwrap()) as usize;
+                let section_start = pe
+                    + 24
+                    + u16::from_le_bytes(image_bytes[pe + 20..pe + 22].try_into().unwrap())
+                        as usize;
+                let sections =
+                    u16::from_le_bytes(image_bytes[pe + 6..pe + 8].try_into().unwrap()) as usize;
+                let contents = |name: &[u8]| {
+                    let at = (0..sections)
+                        .map(|i| section_start + i * 40)
+                        .find(|&at| image_bytes[at..at + name.len()] == *name)
+                        .unwrap();
+                    let raw = u32::from_le_bytes(image_bytes[at + 20..at + 24].try_into().unwrap())
+                        as usize;
+                    &image_bytes[raw..]
+                };
+                let values: Vec<_> = contents(b".rdata")[..24]
+                    .chunks_exact(8)
+                    .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+                    .collect();
+                let mut order = [0, 1, 2];
+                order.sort_by_key(|&i| values[i]);
+                // LLD still counts the very hot edge from the discarded caller.
+                // bald builds its graph from live sections only.
+                let expected = if linker == std::path::Path::new("lld-link")
+                    && mode == "/call-graph-profile-sort"
+                {
+                    [2, 0, 1]
+                } else {
+                    expected
+                };
+                assert_eq!(order, expected, "{linker:?} {mode}: {values:x?}");
+                assert_eq!(&contents(b".data")[..8], &[11, 0, 0, 0, 22, 0, 0, 0]);
+            }
+        }
+        let image = t.path("named-profile.exe");
+        run(Command::new(bald_executable())
+            .args([
+                "--no-fork",
+                "/entry:entry",
+                "/opt:ref,noicf",
+                "/include:addresses",
+            ])
+            .arg(format!("/call-graph-ordering-file:{}", profile.display()))
+            .arg(format!("/out:{}", image.display()))
+            .arg(&object));
+        let dump = run(Command::new("llvm-objdump").arg("-d").arg(&image));
+        // The named cold->hot edge dominates the embedded entry->hot edge.
+        let first = dump
+            .lines()
+            .find(|line| line.contains(':') && line.contains("\tret"))
+            .unwrap();
+        assert!(
+            first.contains(if target.starts_with("aarch64") {
+                "1004:"
+            } else {
+                "1001:"
+            }),
+            "{dump}"
+        );
+        let bad = t.cc_flags(
+            target,
+            "bad-callgraph.s",
+            &source.replace(
+                ".cg_profile entry,hot,1000",
+                ".section \".llvm.call-graph-profile\",\"dr\"\n.long 0xffffffff,0\n.quad 1",
+            ),
+            &[],
+        );
+        let result = Command::new(bald_executable())
+            .args(["--no-fork", "/entry:entry"])
+            .arg(format!("/out:{}", image.display()))
+            .arg(bad)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("call-graph symbol index is out of range"),
+            "{result:?}"
+        );
+    }
+}

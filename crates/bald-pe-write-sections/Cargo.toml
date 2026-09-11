@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-call-graph-sort = { path = "../bald-call-graph-sort" }
+bald-call-graph-types = { path = "../bald-call-graph-types" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-arithmetic = { path = "../bald-arithmetic" }

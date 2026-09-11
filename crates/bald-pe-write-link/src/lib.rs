@@ -117,6 +117,10 @@ fn link_output<'a>(
         incremental: opts.incremental,
         gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
         icf: opts.icf,
+        call_graph: bald_pe_write_prepare::CallGraphOptions {
+            enabled: opts.call_graph_profile_sort,
+            named: &opts.call_graph_order,
+        },
         guard_cf: opts.guard_cf,
         delay_load: &opts.delay_load,
         validation: bald_pe_write_plan::ValidationOptions {
@@ -320,23 +324,33 @@ fn link_output<'a>(
             let section = &prepared.outsecs[def.out.index()];
             (section.file_off + def.rva - section.rva) as usize
         });
-    let incremental =
-        (opts.incremental && opts.incremental_record && !opts.icf.enabled()).then(|| {
-            incremental::record(
-                objects,
-                imports,
-                &prepared,
-                &file,
-                protected,
-                &pdb.patches,
-                opts.incremental_inputs.as_ref(),
-                &symbols,
-                &import_addresses,
-                &section_numbers,
-                opts,
-                &pdb.states,
-            )
-        });
+    let incremental = (opts.incremental
+        && opts.incremental_record
+        && !opts.icf.enabled()
+        && !(opts.call_graph_profile_sort
+            && (!opts.call_graph_order.is_empty()
+                || objects.iter().any(|o| {
+                    o.sections
+                        .iter()
+                        .enumerate()
+                        .any(|(si, _)| o.section_name_at(si) == b".llvm.call-graph-profile")
+                }))))
+    .then(|| {
+        incremental::record(
+            objects,
+            imports,
+            &prepared,
+            &file,
+            protected,
+            &pdb.patches,
+            opts.incremental_inputs.as_ref(),
+            &symbols,
+            &import_addresses,
+            &section_numbers,
+            opts,
+            &pdb.states,
+        )
+    });
     Ok(LinkOutput {
         incremental,
         image: file,

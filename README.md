@@ -126,6 +126,11 @@ and unwind records using `__delayLoadHelper2`. `/GUARD:CF` emits live function,
 IAT and longjmp target tables and the load-configuration directory;
 `/GUARD:EHCONT` adds live exception-continuation targets on x64 and ARM64.
 Guard modes can be combined, or disabled with `NOEHCONT`, `NOLONGJMP` and `NO`;
+PE call-graph profiles use the same C³ clustering as ELF, honoring live sections,
+ICF representatives and explicit `$` section ordering. `/CALL-GRAPH-PROFILE-SORT:NO`
+disables it; `/CALL-GRAPH-ORDERING-FILE:<path>` and `--call-graph-ordering-file`
+add named edge counts. Profile-driven links reuse unchanged outputs but rebuild
+after input edits to recompute placement;
 `/CETCOMPAT` emits extended DLL characteristics. `.res` inputs and embedded
 manifests are merged using MSVC/SDK `cvtres.exe` and `mt.exe` on Windows,
 or `llvm-cvtres` and `llvm-mt` elsewhere. These tools run inside each full link.

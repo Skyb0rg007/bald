@@ -747,6 +747,9 @@ fn finish_parse<'arg>(
         no_section_headers,
         allow_multiple_def,
     );
+    let mut pe = pe;
+    pe.call_graph_profile_sort = optimization.call_graph_profile_sort;
+    pe.call_graph_order = optimization.call_graph_order.clone();
     let elf = build_elf_args(
         ElfBuildStates {
             layout: elf_layout,

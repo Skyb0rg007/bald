@@ -41,32 +41,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 Some(p) => p.to_string(),
                 None => next(arg)?.to_string(),
             };
-            note_aux_file(&mut state.common.aux_files, &path);
-            let text =
-                std::fs::read_to_string(&path).with_context(|| format!("cannot read {path}"))?;
-            state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());
-            for (n, line) in text.lines().enumerate() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
-                }
-                let mut parts = line.split_whitespace();
-                match (parts.next(), parts.next(), parts.next()) {
-                    (Some(from), Some(to), Some(count)) => {
-                        let weight = count.parse::<u64>().map_err(|e| {
-                            anyhow::anyhow!("{path}:{}: bad count {count:?}: {e}", n + 1)
-                        })?;
-                        state.optimization.call_graph_order.push(
-                            bald_call_graph_types::NamedCallGraphEdge::new(
-                                from.to_string(),
-                                to.to_string(),
-                                weight,
-                            ),
-                        );
-                    }
-                    _ => bail!("{path}:{}: expected `<caller> <callee> <count>`", n + 1),
-                }
-            }
+            call_graph_file(&path, state.common, state.optimization)?;
         }
         "--print-symbol-order" => {
             state.diagnostics.print_symbol_order = Some(PathBuf::from(next(arg)?.to_string()))
@@ -144,4 +119,37 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+pub fn call_graph_file(
+    path: &str,
+    common: &mut CommonState,
+    optimization: &mut OptimizationState,
+) -> Result<()> {
+    note_aux_file(&mut common.aux_files, path);
+    let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {path}"))?;
+    common.aux_hash = common.aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(from), Some(to), Some(count)) => {
+                let weight = count
+                    .parse::<u64>()
+                    .map_err(|e| anyhow::anyhow!("{path}:{}: bad count {count:?}: {e}", n + 1))?;
+                optimization
+                    .call_graph_order
+                    .push(bald_call_graph_types::NamedCallGraphEdge::new(
+                        from.to_string(),
+                        to.to_string(),
+                        weight,
+                    ));
+            }
+            _ => bail!("{path}:{}: expected `<caller> <callee> <count>`", n + 1),
+        }
+    }
+    Ok(())
 }

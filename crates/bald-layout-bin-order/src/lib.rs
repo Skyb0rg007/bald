@@ -1,6 +1,6 @@
 //! Profile-guided and explicit input-section ordering.
 
-pub mod cgsort;
+pub use bald_call_graph_sort as cgsort;
 
 use anyhow::Result;
 use bald_binary_read::{FixedRecord, FixedRecordTable};

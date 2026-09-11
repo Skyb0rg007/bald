@@ -8,6 +8,7 @@ mod synthetics;
 use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
+pub use bald_pe_write_sections::CallGraphOptions;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_pe_export as export;
@@ -62,6 +63,7 @@ pub struct PrepareOptions<'a> {
     pub incremental: bool,
     pub gc_entry: Option<&'a str>,
     pub icf: bald_pe_write_plan::IcfMode,
+    pub call_graph: bald_pe_write_sections::CallGraphOptions<'a>,
     pub guard_cf: bool,
     pub delay_load: &'a [String],
     pub validation: ValidationOptions,
@@ -145,6 +147,7 @@ pub fn prepare_timed<'a>(
         },
         opts.guard_cf,
         opts.incremental,
+        opts.call_graph,
         phase,
     )?;
     phase("pe-section-layout");

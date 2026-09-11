@@ -3,3 +3,6 @@ name = "bald-args-pe"
 version.workspace = true
 edition.workspace = true
 
+
+[dependencies]
+bald-call-graph-types = { path = "../bald-call-graph-types" }

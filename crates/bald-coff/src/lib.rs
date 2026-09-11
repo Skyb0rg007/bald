@@ -797,6 +797,7 @@ fn section_is_droppable(section: &SectionHeader, name: &[u8]) -> bool {
             b".gfids$y" | b".giats$y" | b".gljmp$y" | b".gehcont$y"
         )
         || name == b".llvm_addrsig"
+        || name == b".llvm.call-graph-profile"
         || name.starts_with(b".debug")
         || name == b".drectve"
 }

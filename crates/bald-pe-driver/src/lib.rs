@@ -1412,6 +1412,8 @@ fn link_inner<'link>(
                 .collect::<Result<_>>()?,
             timestamp: pe_args.timestamp,
             cet_compat: pe_args.cet_compat,
+            call_graph_profile_sort: pe_args.call_graph_profile_sort,
+            call_graph_order: pe_args.call_graph_order.clone(),
             guard_cf: pe_args.guard_cf,
             guard_longjmp: pe_args.guard_longjmp,
             guard_ehcont: pe_args.guard_ehcont,

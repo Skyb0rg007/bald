@@ -176,6 +176,8 @@ pub struct PeOptions {
     /// Real file inputs eligible for changed-object patches; archive members have no such path.
     pub incremental_inputs: Option<FxHashSet<String>>,
     pub cet_compat: bool,
+    pub call_graph_profile_sort: bool,
+    pub call_graph_order: Vec<bald_call_graph_types::NamedCallGraphEdge>,
     pub guard_cf: bool,
     pub guard_longjmp: bool,
     pub guard_ehcont: bool,
@@ -227,6 +229,8 @@ impl Default for PeOptions {
             incremental_record: false,
             incremental_inputs: None,
             cet_compat: false,
+            call_graph_profile_sort: true,
+            call_graph_order: Vec::new(),
             guard_cf: false,
             guard_longjmp: false,
             guard_ehcont: false,

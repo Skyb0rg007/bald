@@ -1,6 +1,8 @@
 //! Input-section placement and traditional import contribution planning.
 
 mod addrsig;
+mod call_graph;
+pub use call_graph::CallGraphOptions;
 mod gc;
 mod icf;
 mod merge;
@@ -162,7 +164,15 @@ pub fn plan_with_security<'a>(
     icf: IcfOptions<'_>,
     guard_cf: bool,
 ) -> Result<SectionPlan<'a>> {
-    plan_with_security_timed(objects, gc, icf, guard_cf, false, &mut |_| {})
+    plan_with_security_timed(
+        objects,
+        gc,
+        icf,
+        guard_cf,
+        false,
+        CallGraphOptions::default(),
+        &mut |_| {},
+    )
 }
 
 pub fn plan_with_security_timed<'a>(
@@ -171,6 +181,7 @@ pub fn plan_with_security_timed<'a>(
     icf: IcfOptions<'_>,
     guard_cf: bool,
     incremental: bool,
+    call_graph: CallGraphOptions<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<SectionPlan<'a>> {
     // --- 1. Assign every input section to an output section, tracking each
@@ -475,6 +486,15 @@ pub fn plan_with_security_timed<'a>(
         contributions.par_sort_by(compare);
     } else {
         contributions.sort_by(compare);
+    }
+    if call_graph.enabled {
+        call_graph::order(
+            objects,
+            &placements,
+            &folds,
+            &mut contributions,
+            call_graph.named,
+        )?;
     }
     phase("pe-section-sort");
     for (input, out, _) in contributions {

@@ -2,6 +2,7 @@ mod compat;
 mod gold;
 mod joined;
 mod optimization;
+pub use optimization::call_graph_file;
 
 use std::path::PathBuf;
 
