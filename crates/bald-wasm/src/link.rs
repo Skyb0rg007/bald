@@ -2124,12 +2124,12 @@ fn link_impl<'a>(
     let mut prefix = Vec::new();
     uint(&mut prefix, function_count);
     let mut code_offset = prefix.len() as u32;
-    let retained_dwarf = objects.iter().enumerate().any(|(i, o)| {
-        active[i]
-            && o.custom
-                .iter()
-                .any(|c| c.name.starts_with(".debug_") && opts.keep_custom(&c.name))
-    });
+    let retained_dwarf = crate::dwarf::protected_objects(
+        opts,
+        &objects,
+        (0..objects.len()).filter(|&i| active[i]),
+        resolve,
+    );
     for &(oi, ci) in &functions {
         let (body, mut location) = crate::segments::rewrite_code(
             &objects[oi],
@@ -2140,7 +2140,7 @@ fn link_impl<'a>(
             false,
         )?;
         ensure!(
-            body.len() == objects[oi].code[ci].bytes.len() || !retained_dwarf,
+            body.len() == objects[oi].code[ci].bytes.len() || !retained_dwarf[oi],
             "segment index growth with retained DWARF is unsupported; use --strip-debug"
         );
         prefix.clear();

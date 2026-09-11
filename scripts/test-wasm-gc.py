@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """GC/typed-reference object contract tests; use Node 22+ (NODE override).
 
+DWARF regressions also require clang and llvm-dwarfdump (CLANG/LLVM_DWARFDUMP).
+
 These binary fixtures use standard linking metadata and padded type relocations.
 LLVM's object reader does not yet accept GC types, so assertions use executable
 results and the linker's independent wasmparser validation, not LLD parity.
 """
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -15,6 +18,7 @@ import unittest
 
 BINARY = str(Path(sys.argv.pop(1) if len(sys.argv) > 1 else 'target/debug/bald-wasm').resolve())
 NODE = os.environ.get('NODE', 'node')
+DWARFDUMP = os.environ.get('LLVM_DWARFDUMP', 'llvm-dwarfdump')
 FLAGS = shlex.split(os.environ.get('BALD_WASM_ARGS', ''))
 MEMORY64 = os.environ.get('BALD_WASM_TEST_MEMORY64') == '1'
 NODE_FLAGS = []
@@ -518,6 +522,63 @@ class GcTests(unittest.TestCase):
                     code = next(p for kind, p in parts if kind == 10)
                     offsets = next(p[len(name('offsets')):] for kind, p in parts if kind == 0 and p.startswith(name('offsets')))
                     self.assertEqual(int.from_bytes(offsets, 'little'), code.index(b'\x41\x2a\x0b'))
+
+    def test_segment_growth_preserves_unrelated_dwarf(self):
+        source = self.dir / 'debug.c'
+        source.write_text('int result(void) { return 42; }\n')
+        debug = source.with_suffix('.o')
+        p = subprocess.run([os.environ.get('CLANG', 'clang'),
+                            '--target=wasm64-unknown-unknown' if MEMORY64 else '--target=wasm32-unknown-unknown',
+                            '-O1', '-g', '-c', str(source), '-o', str(debug)], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        pad = self.object('padding', [], data=[b'x'] * 130)
+        body = Body().op(b'\xfc\x09').data_index(0).end()
+        growing = self.object('growing', [func()], [('growing', 0, body)], data=[b'x'])
+
+        def addresses(path):
+            # LLVM's object reader cannot read declarative elements. Omit that
+            # unrelated section only in the inspection copy; DWARF and code
+            # payloads (and hence code-section-relative addresses) stay exact.
+            inspection = self.dir / 'inspect.wasm'
+            inspection.write_bytes(b'\0asm\x01\0\0\0' + b''.join(
+                section(kind, payload) for kind, payload in sections(path) if kind != 9))
+            path = inspection
+            verify = subprocess.run([DWARFDUMP, '--verify', str(path)], capture_output=True, text=True)
+            self.assertEqual(verify.returncode, 0, verify.stderr + verify.stdout)
+            dump = subprocess.run([DWARFDUMP, '--debug-info', '--debug-line', str(path)],
+                                  capture_output=True, text=True, check=True).stdout
+            pcs = [int(n, 16) for n in re.findall(r'DW_AT_(?:low|high)_pc\s+\(0x([0-9a-f]+)\)', dump)]
+            lines = [int(n, 16) for n in re.findall(r'^0x([0-9a-f]+)\s+\d+\s+\d+', dump, re.MULTILINE)]
+            self.assertGreaterEqual(len(pcs), 2, dump)
+            self.assertGreaterEqual(len(lines), 2, dump)
+            return pcs + lines
+
+        baseline = addresses(self.link([growing, debug], '--export=result', '--export=growing'))
+        for partial in (False, True):
+            inputs = [pad, growing, debug]
+            if partial:
+                inputs = [self.link(inputs, '-r', output='debug-combined.o')]
+            out = self.link(inputs, '--export=result', '--export=growing')
+            self.execute(out)
+            # Only the preceding operand grows: every DWARF address moves by
+            # exactly one byte, including high_pc and end_sequence boundaries.
+            self.assertEqual(addresses(out), [pc + 1 for pc in baseline])
+
+    def test_segment_growth_rejects_external_dwarf_reference(self):
+        pad = self.object('padding', [], elements=[b'\x05\x70\x00'] * 130)
+        body = Body().op(b'\xfc\x0d').data_index(0).op(b'\x41\x2a').end()
+        obj = self.object('growing', [func(results=[I32])], [('result', 0, body)], elements=[b'\x05\x70\x00'])
+        debug = self.object('external_debug', [func(results=[I32])], imports=[('result', 0)], offsets=[('result', 0)])
+        # Use an external function-offset relocation in a retained debug section.
+        debug.write_bytes(b'\0asm\x01\0\0\0' + b''.join(
+            section(kind, payload.replace(name('reloc.offsets'), name('reloc..debug_test'), 1)
+                    if payload.startswith(name('reloc.offsets')) else
+                    name('.debug_test') + payload[len(name('offsets')):]
+                    if payload.startswith(name('offsets')) else payload)
+            for kind, payload in sections(debug)))
+        for flags in ([], ['-r']):
+            self.assertIn('retained DWARF', self.link([pad, obj, debug], '--export=result', *flags, ok=False))
+        self.execute(self.link([pad, obj, debug], '--export=result', '--strip-debug'))
 
     def test_segment_growth_rejects_stale_dwarf(self):
         pad = self.object('padding', [], elements=[b'\x05\x70\x00'] * 130)
