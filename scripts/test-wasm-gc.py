@@ -103,7 +103,7 @@ class GcTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
 
-    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=(), elements=(), tags=(), tag_imports=()):
+    def object(self, label, types, functions=(), imports=(), globals=(), global_imports=(), tables=(), constructors=(), data=(), active_data=(), elements=(), tags=(), tag_imports=(), emit_features=True):
         parts = [section(1, vec(types))]
         imp = [name('env') + name(n) + b'\x00' + leb(t) for n, t in imports]
         imp += [name('env') + name(n) + b'\x03' + t for n, t in global_imports]
@@ -171,7 +171,8 @@ class GcTests(unittest.TestCase):
         if relocations:
             parts.append(section(0, name('reloc.CODE') + leb(code_section) + vec(relocations)))
         features = ['gc', 'reference-types', 'typed-function-references', 'atomics', 'bulk-memory'] + (['memory64'] if MEMORY64 else [])
-        parts.append(section(0, name('target_features') + vec([b'+' + name(f) for f in features])))
+        if emit_features:
+            parts.append(section(0, name('target_features') + vec([b'+' + name(f) for f in features])))
         path = self.dir / (label + '.o')
         path.write_bytes(b'\0asm\x01\0\0\0' + b''.join(parts))
         return path
@@ -216,6 +217,79 @@ class GcTests(unittest.TestCase):
         obj = self.object('array', [ARRAY, func(results=[I32])], [('result', 1, body)])
         for out in self.roundtrips([pad, obj]):
             self.execute(out)
+
+    def test_shared_gc_atomic_type_indices(self):
+        pad = self.object('padding', [func([I32] * n) for n in range(70)])
+        for composite, tail in [(b'\x65\x5f\x01\x7f\x01', b'\x00'), (b'\x65' + ARRAY, b'')]:
+            array = not tail
+            body = Body().op(b'\x41\x2a' + (b'\x41\x03' if array else b'') + b'\xfb' + (b'\x06' if array else b'\x00')).index(6, 0)
+            body.op((b'\x41\x01' if array else b'') + b'\xfe' + (b'\x67' if array else b'\x5c') + b'\x00').index(6, 0).op(tail).end()
+            obj = self.object('shared', [composite, func(results=[I32])], [('result', 1, body)])
+            for out in self.roundtrips([pad, obj]):
+                self.execute(out, node_flags=['--experimental-wasm-shared'])
+
+    def test_shared_global_atomics_across_objects(self):
+        provider = self.object('provider', [], globals=[('value', I32 + b'\x03', b'\x41\x29\x0b')])
+        pad = self.object('padding', [], globals=[('pad', I32 + b'\x03', b'\x41\x00\x0b')])
+        body = Body().op(b'\x41\x01\xfe\x51\x00').index(7, 'value', 0).op(b'\x1a\xfe\x4f\x00').index(7, 'value', 0).end()
+        obj = self.object('consumer', [func(results=[I32])], [('result', 0, body)], global_imports=[('value', I32 + b'\x03')])
+        for inputs in ([pad, provider, obj], [obj, provider, pad]):
+            for out in self.roundtrips(inputs, '--export=pad'):
+                # Node 26 rejects shared globals; the linker validates every output.
+                self.assertTrue(out.is_file())
+
+    def test_shared_gc_cross_object_identity(self):
+        shared = b'\x65\x5f\x01\x7f\x01'
+        read = Body().op(b'\x20\x00\xfe\x5c\x00').index(6, 0).op(b'\x00').end()
+        provider = self.object('provider', [shared, func([ref(0)], [I32])], [('read', 1, read)])
+        body = Body().op(b'\x41\x2a\xfb\x00').index(6, 1).op(b'\x10').index(0, 'read', 0).end()
+        consumer = self.object('consumer', [shared[1:], shared, func([ref(1)], [I32]), func(results=[I32])], [('result', 3, body)], imports=[('read', 2)])
+        for inputs in ([provider, consumer], [consumer, provider]):
+            for out in self.roundtrips(inputs):
+                self.execute(out, node_flags=['--experimental-wasm-shared'])
+        mismatch = self.object('mismatch', [shared[1:], func([ref(0)], [I32])], [('read', 1, Body().op(b'\x41\x2a').end())])
+        self.link([mismatch, consumer], '--export=result', '--fatal-warnings', ok=False)
+
+    def test_shared_abstract_globals_and_locals(self):
+        ty = b'\x63\x65\x6e'
+        body = Body(b'\x01\x01' + ty).op(b'\x23').index(7, 'empty', 0).op(b'\x21\x00\x20\x00\xd1\x41\x29\x6a').end()
+        obj = self.object('shared', [func(results=[I32])], [('result', 0, body)], globals=[('empty', ty + b'\x00', b'\xd0\x65\x6e\x0b')], emit_features=False)
+        for out in self.roundtrips([obj]):
+            self.execute(out, node_flags=['--experimental-wasm-shared'])
+
+    def test_shared_i31_constant(self):
+        body = Body().op(b'\x23').index(7, 'value', 0).op(b'\xfb\x1d').end()
+        obj = self.object('shared', [func(results=[I32])], [('result', 0, body)], globals=[('value', b'\x64\x65\x6c\x00', b'\x41\x2a\xfe\x72\x0b')])
+        for out in self.roundtrips([obj]):
+            # Node 26 does not implement ref.i31_shared yet.
+            self.assertTrue(out.is_file())
+        body = Body().op(b'\x41\x2a\xfe\x72\xfb\x1d').end()
+        obj = self.object('shared_code', [func(results=[I32])], [('result', 0, body)])
+        for out in self.roundtrips([obj]):
+            self.assertTrue(out.is_file())
+
+    def test_shared_i31_element_constant(self):
+        ty = b'\x63\x65\x6c'
+        body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 0).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 0).op(b'\xfb\x1d').end()
+        obj = self.object('shared_element', [b'\x5e' + ty + b'\x01', func(results=[I32])], [('result', 1, body)], elements=[b'\x05' + ty + b'\x01\x41\x2a\xfe\x72\x0b'])
+        for out in self.roundtrips([obj]):
+            self.assertTrue(out.is_file())
+
+    def test_shared_mismatches_and_missing_atomic_relocations(self):
+        provider = self.object('provider', [], globals=[('value', I32 + b'\x03', b'\x41\x2a\x0b')])
+        body = Body().op(b'\x23').index(7, 'value', 0).end()
+        consumer = self.object('consumer', [func(results=[I32])], [('result', 0, body)], global_imports=[('value', I32 + b'\x01')])
+        self.link([provider, consumer], '--export=result', ok=False)
+        body = Body().op(b'\xfe\x4f\x00\x00').end()
+        obj = self.object('bad_atomic', [func(results=[I32])], [('result', 0, body)], globals=[('value', I32 + b'\x03', b'\x41\x2a\x0b')], emit_features=False)
+        self.assertIn('requires a padded', self.link([obj], '--export=result', ok=False))
+        obj = self.object('shared_function', [b'\x65' + func()])
+        self.assertIn('shared function types are unsupported', self.link([obj], ok=False))
+        obj = self.object('invalid_shared_field', [STRUCT, b'\x65\x5f\x01' + ref(0) + b'\x00'])
+        self.link([obj], ok=False)
+        body = Body().op(b'\xd0').index(6, 0).op(b'\xfe\x5c\x00\x00\x00').end()
+        obj = self.object('missing_atomic_type', [b'\x65\x5f\x01\x7f\x01', func(results=[I32])], [('result', 1, body)])
+        self.assertIn('requires a padded', self.link([obj], '--export=result', ok=False))
 
     def test_continuation_create_and_resume(self):
         pad = self.object('padding', [func([I32] * n) for n in range(70)])

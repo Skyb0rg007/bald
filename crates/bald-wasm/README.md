@@ -460,8 +460,18 @@ signatures. Descriptor construction, lookup, descriptor-equality casts and branc
 casts use the same padded type-relocation contract, including type indices after
 an `exact` prefix. Descriptor constructors are supported in global and element
 constant expressions. The prototype JS API and exact-function import encoding
-are not implemented by this linker extension. Shared-everything types remain
-unsupported.
+are not implemented by this linker extension.
+
+The shared-everything extension supports shared struct/array types, abstract
+shared references, shared globals, and GC/global atomic instruction relocations.
+Sharedness participates in type identity and global compatibility and survives
+partial links and relocation compression. Shared `ref.null` and `ref.i31_shared`
+constant expressions are preserved. Shared function types and shared tables
+remain unsupported; this is not a thread-creation or wait-queue runtime.
+Node 26 runtime fixtures exercise shared GC atomics and abstract references with
+`--experimental-wasm-shared`. Shared globals and `ref.i31_shared`, which that
+engine does not yet implement, have linker round-trip and output-validation
+coverage rather than runtime assertions.
 
 Run the dedicated binary-object and runtime suite with Node 26.8+ and Wasmtime 48+:
 
