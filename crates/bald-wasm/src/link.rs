@@ -482,6 +482,18 @@ fn link_impl<'a>(
     let mut comdats = HashSet::new();
     let mut native = bald_archive_extract::IdState::new(0)?;
     let mut referenced = Vec::new();
+    // For native, unwrapped links, definitions only accumulate until closure.
+    // Preserve the unresolved frontier instead of rebuilding it from every
+    // historical reference after each single-member archive extraction. LTO
+    // retirement and wrapping keep their full recomputation policy.
+    let incremental_needed = input_order.is_empty() && opts.wrap.is_empty();
+    let mut needed = HashSet::new();
+    let mut referenced_cursor = 0;
+    let mut roots_cursor = 0;
+    if incremental_needed {
+        needed.extend(opts.undefined.iter().map(|n| names.intern(n)));
+    }
+
     let (mut defs, variants, duplicate_warnings) = loop {
         select_comdats(
             &mut objects[processed..],
@@ -507,10 +519,18 @@ fn link_impl<'a>(
             }
         }
         processed = objects.len();
-        let mut needed: HashSet<usize> = referenced.iter().copied().collect();
-        needed.extend(roots.iter().chain(&opts.undefined).map(|n| names.intern(n)));
-        lto.extend_needed(&mut names, &mut needed)?;
-        crate::wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
+        if incremental_needed {
+            needed.extend(referenced[referenced_cursor..].iter().copied());
+            referenced_cursor = referenced.len();
+            needed.extend(roots[roots_cursor..].iter().map(|n| names.intern(n)));
+            roots_cursor = roots.len();
+        } else {
+            needed.clear();
+            needed.extend(referenced.iter().copied());
+            needed.extend(roots.iter().chain(&opts.undefined).map(|n| names.intern(n)));
+            lto.extend_needed(&mut names, &mut needed)?;
+            crate::wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
+        }
         needed
             .retain(|n| !native.is_defined(*n) && !shared_definitions.contains_key(names.get(*n)));
         loop {
@@ -955,6 +975,8 @@ fn link_impl<'a>(
                 && (s.flags & 0x20 != 0
                     || opts.export_all
                     || (opts.export_dynamic && s.flags & 4 == 0));
+            // Deliberately honor local NO_STRIP as well as global retention.
+            // See the minimized compatibility test and PARITY.md policy note.
             let keep = s.flags & 0x80 != 0 || (!opts.gc && s.kind == 5);
             if !export && !keep {
                 continue;
@@ -2867,9 +2889,9 @@ fn link_impl<'a>(
     timer.phase("wasm-emit");
     if opts.keep_metadata("name") {
         let mut literal = BTreeSet::new();
-        let mut names = BTreeMap::new();
+        let mut names = BTreeMap::<u32, std::borrow::Cow<'_, str>>::new();
         for (i, (import, _)) in imports.iter().enumerate() {
-            names.insert(i as u32, import.name.clone());
+            names.insert(i as u32, import.name.as_str().into());
         }
         // Visit each symbol once. The first alias supplies the fallback name;
         // explicit debug names below still override it.
@@ -2881,7 +2903,9 @@ fn link_impl<'a>(
                     .copied()
                     .flatten()
                 {
-                    names.entry(index).or_insert_with(|| symbol.name.clone());
+                    names
+                        .entry(index)
+                        .or_insert_with(|| symbol.name.as_str().into());
                 }
             }
         }
@@ -2891,14 +2915,14 @@ fn link_impl<'a>(
                 .debug_names
                 .get(&(1, (ci + objects[oi].imports.len()) as u32))
             {
-                names.insert(index, debug.clone());
+                names.insert(index, debug.as_str().into());
                 literal.insert((1, index));
             }
         }
         for (index, (r, _)) in weak_functions.iter().enumerate() {
             names.insert(
                 weak_start + index as u32,
-                objects[r.0].symbols[r.1].name.clone(),
+                objects[r.0].symbols[r.1].name.as_str().into(),
             );
         }
         if opts.shared_memory {
@@ -2919,22 +2943,22 @@ fn link_impl<'a>(
         for (&r, &index) in &wrapper_ids {
             names.insert(
                 index,
-                format!("{}.command_export", objects[r.0].symbols[r.1].name),
+                format!("{}.command_export", objects[r.0].symbols[r.1].name).into(),
             );
         }
-        let mut global_names: BTreeMap<_, _> = global_imports
+        let mut global_names: BTreeMap<_, std::borrow::Cow<'_, str>> = global_imports
             .iter()
             .enumerate()
-            .map(|(i, g)| (i as u32, g.name.clone()))
+            .map(|(i, g)| (i as u32, g.name.as_str().into()))
             .collect();
         for (name, &index) in &synthetic_global_ids {
-            global_names.insert(global_imports.len() as u32 + index, name.clone());
+            global_names.insert(global_imports.len() as u32 + index, name.as_str().into());
         }
-        let mut table_names: BTreeMap<_, _> = tables
+        let mut table_names: BTreeMap<_, std::borrow::Cow<'_, str>> = tables
             .imports
             .iter()
             .enumerate()
-            .map(|(i, (t, _))| (i as u32, t.name.clone()))
+            .map(|(i, (t, _))| (i as u32, t.name.as_str().into()))
             .collect();
         if let Some(index) = tables.indirect {
             table_names.insert(index, crate::tables::INDIRECT.into());
@@ -2944,18 +2968,18 @@ fn link_impl<'a>(
             if sym.kind == 2 {
                 global_names
                     .entry(values[&r] as u32)
-                    .or_insert_with(|| sym.name.clone());
+                    .or_insert_with(|| sym.name.as_str().into());
             }
             if sym.kind == 2
                 && let Some(debug) = objects[r.0].debug_names.get(&(7, sym.index))
             {
-                global_names.insert(values[&r] as u32, debug.clone());
+                global_names.insert(values[&r] as u32, debug.as_str().into());
                 literal.insert((7, values[&r] as u32));
             }
             if sym.kind == 5 {
                 table_names
                     .entry(values[&r] as u32)
-                    .or_insert_with(|| sym.name.clone());
+                    .or_insert_with(|| sym.name.as_str().into());
             }
         }
         for (&r, &index) in &got {
@@ -2966,6 +2990,7 @@ fn link_impl<'a>(
                     if sym.kind == 0 { "func" } else { "data" },
                     crate::metadata::display_name(&sym.name, opts.demangle)
                 )
+                .into()
             });
         }
         let mut data_names = BTreeMap::new();
@@ -2976,7 +3001,7 @@ fn link_impl<'a>(
         } else {
             for segment in &output_segments {
                 if let Some(index) = segment.runtime.index {
-                    data_names.insert(index, segment.name.clone());
+                    data_names.insert(index, segment.name.as_str().into());
                 }
             }
         }

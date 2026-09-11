@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Build a relocatable Linux bald package with the selected SDK's WebAssembly LTO backend.
+"""Build a relocatable native bald package with the selected SDK's WebAssembly LTO backend.
 
 Only LLVM runtime libraries are bundled. The host's C/C++ runtime and LLVM's
 non-LLVM shared dependencies remain system dependencies, listed in package.json.
-Requires cargo, an LLVM development SDK, ldd and patchelf on the build host.
+Requires cargo, an LLVM development SDK and native inspection tools:
+ldd/patchelf on Linux, Apple command-line tools on macOS, llvm-readobj on Windows.
 """
 import argparse
 import hashlib
@@ -17,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 
-from wasm_package import dependencies, run
+from wasm_package import dependencies, run, bundle_runtime, llvm_dependency, clean_runtime_environment
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,20 +34,26 @@ def main():
     parser.add_argument('--profile', choices=['release', 'ci-test'], default='release')
     parser.add_argument('--jobs', type=int, default=2)
     args = parser.parse_args()
-    if sys.platform != 'linux':
-        parser.error('this packager currently supports Linux hosts')
+    if sys.platform not in ('linux', 'darwin', 'win32'):
+        parser.error('supported package hosts are Linux, macOS and Windows')
+    suffix = '.exe' if os.name == 'nt' else ''
     if args.jobs < 1:
         parser.error('--jobs must be positive')
     output = args.output.absolute()
     if output.exists():
         parser.error('--output must not exist; build a new package before replacing an installation')
-    for tool in ['cargo', args.llvm_config, 'ldd', 'patchelf']:
+    host_tools = {'linux': ['ldd', 'patchelf'], 'darwin': ['otool', 'install_name_tool', 'codesign'], 'win32': []}[sys.platform]
+    for tool in ['cargo', args.llvm_config, *host_tools]:
         if not shutil.which(tool):
             parser.error(f'required build tool not found: {tool}')
     version = run(args.llvm_config, '--version')
     major = int(version.split('.')[0])
     libdir = Path(run(args.llvm_config, '--libdir'))
-    library = libdir / 'libLTO.so'
+    sdk_bin = Path(run(args.llvm_config, '--bindir'))
+    library_name = {'linux': 'libLTO.so', 'darwin': 'libLTO.dylib', 'win32': 'LTO.dll'}[sys.platform]
+    library = (sdk_bin if os.name == 'nt' else libdir)/library_name
+    readobj = str(sdk_bin/('llvm-readobj'+suffix)) if (sdk_bin/('llvm-readobj'+suffix)).is_file() else 'llvm-readobj'+suffix
+    search = [sdk_bin, libdir]
     if not library.is_file():
         parser.error(f'the selected SDK must supply {library}')
     license_path = args.llvm_license
@@ -73,26 +80,21 @@ def main():
         for directory in [bindir, backend, notices]:
             directory.mkdir(parents=True)
         for name in ['bald', 'bald-wasm']:
-            shutil.copy2(binaries/name, bindir/name)
-        (bindir/'wasm-ld').symlink_to('bald-wasm')
-        worker = backend/f'bald-lto-worker-{major}'
+            shutil.copy2(binaries/(name+suffix), bindir/(name+suffix))
+        if os.name == 'nt':
+            shutil.copy2(bindir/'bald-wasm.exe', bindir/'wasm-ld.exe')
+        else:
+            (bindir/'wasm-ld').symlink_to('bald-wasm')
+        worker = backend/f'bald-lto-worker-{major}{suffix}'
         command = [sys.executable, str(ROOT/'scripts/build-lto-worker.py'),
                    '--llvm-config', args.llvm_config, '--output', str(worker)]
         if args.cxx:
             command.extend(['--cxx', args.cxx])
         subprocess.run(command, check=True)
-        shutil.copy2(library, backend/'libLTO.so')
-        runtime = {**dependencies(library), **dependencies(worker)}
-        bundled = {name: path for name, path in runtime.items()
-                   if name.startswith(('libLLVM', 'libLTO'))}
-        for name, path in bundled.items():
-            shutil.copy2(path, backend/name)
-        for path in backend.iterdir():
-            # Relative lookup applies to both the worker and transitive LLVM
-            # DSOs, without changing LD_LIBRARY_PATH for the user's process.
-            subprocess.run(['patchelf', '--set-rpath', '$ORIGIN', str(path)], check=True)
+        shutil.copy2(library, backend/library_name)
+        bundle_runtime(library, worker, backend, search, readobj)
         manifest = {'version': 1, 'llvm_major': major, 'llvm_version': version,
-                    'library': 'libLTO.so', 'worker': worker.name}
+                    'library': library_name, 'worker': worker.name}
         (backend/'backend.json').write_text(json.dumps(manifest, indent=2)+'\n')
         if (ROOT/'LICENSE').is_file():
             shutil.copy2(ROOT/'LICENSE', notices/'LICENSE')
@@ -107,12 +109,11 @@ def main():
             shutil.copy2(license_text, notices/('LLVM-LICENSE-'+license_text.name))
         shutil.copy2(ROOT/'crates/bald-wasm/README.md', notices/'WebAssembly.md')
         # Do not rely on a pre-existing LLVM search path when validating.
-        env = {k: v for k, v in os.environ.items()
-               if k not in ['LD_LIBRARY_PATH', 'LD_PRELOAD', 'BALD_LTO_WORKER']}
+        env = clean_runtime_environment()
         identity = subprocess.check_output([str(worker), '--version'], env=env, text=True).strip()
         if not identity.startswith(f'bald-lto-worker protocol 1 LLVM {major}.'):
             raise RuntimeError(f'Invalid packaged worker identity: {identity}')
-        clang = args.clang or str(Path(run(args.llvm_config, '--bindir'))/'clang')
+        clang = args.clang or str(Path(run(args.llvm_config, '--bindir'))/('clang'+suffix))
         # Exercise discovery and both LTO modes before publishing the package.
         # The selected SDK is needed to build the fixture, not to run bald.
         for mode in ['full', 'thin']:
@@ -121,24 +122,26 @@ def main():
                             '-flto='+mode, '-o', str(obj), '-'],
                            input='int result(void) { return 42; }', text=True, check=True)
             executable = Path(temporary)/f'{mode}.wasm'
-            subprocess.run([str(bindir/'bald-wasm'), '--no-entry', '--export=result',
+            subprocess.run([str(bindir/('bald-wasm'+suffix)), '--no-entry', '--export=result',
                             '--lto-CGO2', str(obj), '-o', str(executable)],
                            env={**env, 'PATH': ''}, check=True)
             if executable.read_bytes()[:8] != b'\0asm\x01\0\0\0':
                 raise RuntimeError('Packaged linker did not emit WebAssembly')
         system = {}
-        for path in [bindir/'bald', bindir/'bald-wasm', *backend.iterdir()]:
+        for path in [bindir/('bald'+suffix), bindir/('bald-wasm'+suffix), *backend.iterdir()]:
             if path.suffix == '.json':
                 continue
-            for name, resolved in dependencies(path).items():
-                if name.startswith(('libLLVM', 'libLTO')):
+            for name, resolved in dependencies(path, [backend], readobj).items():
+                if llvm_dependency(name):
                     if resolved.resolve().parent != backend.resolve():
                         raise RuntimeError(f'{path} uses LLVM outside the package: {resolved}')
                 else:
                     system[name] = str(resolved)
         package = {
             'version': 1, 'llvm_version': version, 'host': run(args.llvm_config, '--host-target'),
-            'build_libc': platform.libc_ver(),
+            'build_libc': platform.libc_ver(), 'build_os': platform.platform(),
+            'compatibility': {'host': sys.platform, 'machine': platform.machine(),
+                              'macos_deployment_target': os.environ.get('MACOSX_DEPLOYMENT_TARGET')},
             'profile': args.profile, 'worker': identity,
             'system_dependencies': sorted(system),
             'sha256': {str(p.relative_to(stage)): hashlib.sha256(p.read_bytes()).hexdigest()

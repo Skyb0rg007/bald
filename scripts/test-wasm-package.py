@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a Linux WebAssembly package after relocation without LLVM on PATH."""
+"""Exercise a native WebAssembly package after relocation without LLVM on PATH."""
 import argparse
 import hashlib
 import json
@@ -8,6 +8,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
+from wasm_package import clean_runtime_environment
 
 
 def main():
@@ -16,14 +18,14 @@ def main():
     parser.add_argument('--clang', default='clang')
     parser.add_argument('--node', default='node')
     args = parser.parse_args()
+    suffix = '.exe' if os.name == 'nt' else ''
     clang = shutil.which(args.clang)
     node = shutil.which(args.node)
     assert clang and node, 'requires Clang and Node for fixture construction/validation'
     metadata = json.loads((args.package/'package.json').read_text())
     for name, digest in metadata['sha256'].items():
         assert hashlib.sha256((args.package/name).read_bytes()).hexdigest() == digest, name
-    env = {k: v for k, v in os.environ.items()
-           if k not in ['LD_LIBRARY_PATH', 'LD_PRELOAD', 'BALD_LTO_WORKER']}
+    env = clean_runtime_environment()
     with tempfile.TemporaryDirectory(prefix='bald-package-test-') as temporary:
         root = Path(temporary)
         original = root/'original'
@@ -51,7 +53,7 @@ def main():
                 subprocess.run([clang, '--target='+('wasm64' if wide else 'wasm32'),
                                 '-c', str(source), '-o', str(native)], check=True)
                 for name in ['bald-wasm', 'bald']:
-                    binary = relocated/'bin'/name
+                    binary = relocated/'bin'/(name+suffix)
                     command = [str(binary), *(['--wasm'] if name == 'bald' else []),
                                '--no-entry', '--export=result', str(obj), str(native)]
                     # Ordinary LTO, advanced LTO, and explicit backend selection
@@ -60,30 +62,49 @@ def main():
                                      ['--lto-backend='+str(backend)]]:
                         out = root/'result.wasm'
                         result = subprocess.run([*command, *controls, '-o', str(out)],
-                                                env={**env, 'LD_DEBUG': 'libs'},
+                                                env={**env, **({'LD_DEBUG':'libs'} if sys.platform=='linux' else {'DYLD_PRINT_LIBRARIES':'1'} if sys.platform=='darwin' else {})},
                                                 text=True, capture_output=True)
                         assert result.returncode == 0, result.stderr
-                        initialized = [line for line in result.stderr.splitlines() if 'calling init:' in line]
-                        llvm = [line for line in initialized if '/libLLVM' in line or '/libLTO' in line]
-                        assert llvm, 'loader trace must show the LTO backend'
-                        assert all(str(relocated) in line for line in llvm), llvm
+                        if sys.platform == 'linux':
+                            initialized = [line for line in result.stderr.splitlines() if 'calling init:' in line]
+                            llvm = [line for line in initialized if '/libLLVM' in line or '/libLTO' in line]
+                            assert llvm, 'loader trace must show the LTO backend'
+                            assert all(str(relocated) in line for line in llvm), llvm
+                        elif sys.platform == 'darwin':
+                            llvm = [line for line in result.stderr.splitlines() if '/libLLVM' in line or '/libLTO' in line]
+                            assert llvm and all(str(relocated) in line for line in llvm), llvm
                         subprocess.run([node, *flags, '-e',
                             "const fs=require('fs'); const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1]))).exports; if(e.result()!==42) process.exit(1);",
                             str(out)], check=True)
                 # Verify a partial output can be consumed without LTO components.
                 partial = root/'partial.o'
-                subprocess.run([str(relocated/'bin/bald-wasm'), '-r', '--lto-CGO2',
+                subprocess.run([str(relocated/'bin'/('bald-wasm'+suffix)), '-r', '--lto-CGO2',
                                 str(obj), str(native), '-o', str(partial)], env=env, check=True)
                 saved = worker.with_suffix('.saved')
                 worker.rename(saved)
                 try:
-                    subprocess.run([str(relocated/'bin/bald-wasm'), '--no-entry', '--export=result',
+                    subprocess.run([str(relocated/'bin'/('bald-wasm'+suffix)), '--no-entry', '--export=result',
                                     str(partial), '-o', str(root/'partial.wasm')], env=env, check=True)
                 finally:
                     saved.rename(worker)
 
+        # This check also covers hosts without a loader trace: removing the
+        # selected runtime must fail despite the original SDK remaining installed.
+        library = backend/definition['library']
+        saved_library = library.with_name(library.name+'.disabled')
+        library.rename(saved_library)
+        try:
+            protected = root/'missing-library.wasm'
+            protected.write_bytes(b'previous output')
+            failed = subprocess.run([str(relocated/'bin'/('bald-wasm'+suffix)), '--no-entry',
+                                     str(obj), '-o', str(protected)], env=env, text=True, capture_output=True)
+            assert failed.returncode != 0, failed.stderr
+            assert protected.read_bytes() == b'previous output'
+        finally:
+            saved_library.rename(library)
+
         # A broken installed backend must fail, not silently use a host SDK.
-        binary = relocated/'bin/bald-wasm'
+        binary = relocated/'bin'/('bald-wasm'+suffix)
         out = root/'protected.wasm'
         original_manifest = manifest.read_bytes()
         for changes, expected in [({'version': 99}, 'manifest version'),
@@ -97,7 +118,7 @@ def main():
             assert result.returncode != 0 and expected in result.stderr, result.stderr
             assert out.read_bytes() == b'previous output'
         manifest.write_bytes(original_manifest)
-        outside = root/'standalone'
+        outside = root/('standalone'+suffix)
         shutil.copy2(binary, outside)
         subprocess.run([str(outside), '--no-entry', '--export=result',
                         '--lto-backend='+str(backend), str(obj), str(native),
@@ -114,7 +135,7 @@ def main():
         # option. Neither the worker nor libLTO needs to appear in user flags.
         driver_output = root/'driver.wasm'
         driver = subprocess.run([clang, '--target=wasm32', '-nostdlib', '-flto=thin',
-                        '-fuse-ld='+str(relocated/'bin/wasm-ld'), '-x', 'c', '-',
+                        '-fuse-ld='+str(relocated/'bin'/('wasm-ld'+suffix)), '-x', 'c', '-',
                         '-Werror=unused-command-line-argument',
                         '-Wl,--no-entry,--export=result,--lto-CGO3,--verbose', '-o', str(driver_output)],
                        input='int result(void) { return 42; }', text=True, env=env, capture_output=True)

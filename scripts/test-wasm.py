@@ -2289,6 +2289,49 @@ delta:
         out = self.link([obj, provider], '--export=result')
         self.assertEqual(self.execute(out, '[e.result(),e.explicit_alias()]'), [42,77])
 
+    def test_local_no_strip_retention_policy(self):
+        def leb(n):
+            out=bytearray()
+            while n>=128:out.append((n&127)|128);n>>=7
+            return bytes(out)+bytes([n])
+        def blob(b):return leb(len(b))+b
+        def section(k,b):return bytes([k])+blob(b)
+        def functions(path):
+            data=path.read_bytes();pos=8
+            def uint():
+                nonlocal pos
+                n=shift=0
+                while True:
+                    c=data[pos];pos+=1;n|=(c&127)<<shift
+                    if c<128:return n
+                    shift+=7
+            while pos<len(data):
+                kind=data[pos];pos+=1;size=uint();end=pos+size
+                if kind==10:return uint()
+                pos=end
+            return 0
+        for flags in (2,0x80,0x82,0xa2):
+            symbols=bytes([3,0,0,0])+blob(b'result')
+            symbols+=bytes([0])+leb(flags)+bytes([1])+blob(b'keep')
+            symbols+=bytes([0,2,2])+blob(b'dead')
+            obj=self.dir/'retain.o'
+            obj.write_bytes(b'\0asm\1\0\0\0'+section(1,bytes([1,0x60,0,1,0x7f]))+
+                section(3,bytes([3,0,0,0]))+section(10,bytes([3])+
+                    blob(bytes([0,0x41,42,0x0b]))+blob(bytes([0,0x41,7,0x0b]))+
+                    blob(bytes([0,0x41,9,0x0b])))+
+                section(0,blob(b'linking')+bytes([2])+section(8,symbols)))
+            for inputs in ([obj],[self.partial([obj])]):
+                for strip in ([],['--strip-all']):
+                    out=self.link(inputs,'--export=result',*strip)
+                    self.assertEqual(self.execute(out,'e.result()'),42)
+                    self.assertEqual(functions(out),2 if flags&0x80 else 1)
+                out=self.link(inputs,'--export=result','--no-gc-sections')
+                self.assertEqual(functions(out),3)
+            # Global NO_STRIP agrees with LLD. Local NO_STRIP deliberately
+            # retains in bald even though pinned LLD 18/22 drop it.
+            out=self.link([obj],'--export=result',linker=LLD)
+            self.assertEqual(functions(out),2 if flags==0x80 else 1)
+
     def test_function_names_preserve_first_alias_and_debug_override(self):
         def leb(n):
             out = bytearray()

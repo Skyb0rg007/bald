@@ -1,0 +1,203 @@
+name: WebAssembly acceptance
+
+# Explicitly opt-in: SDK builds and application checks must not run on each push.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install WebAssembly test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang lld llvm llvm-dev patchelf nodejs wasi-libc libclang-rt-18-dev-wasm32
+      - name: Build wasm32 linker
+        run: cargo build --profile ci-test --locked -p bald-wasm -p bald
+      - name: Build LLVM resolution worker
+        run: python3 scripts/build-lto-worker.py
+      - name: Parser contracts
+        run: |
+          cargo test --profile ci-test --locked -p bald-wasm
+          python3 scripts/test-wasm-package-hosts.py
+      - name: Differential links and runtime tests
+        run: |
+          python3 scripts/test-wasm.py target/ci-test/bald-wasm
+          BALD_WASM_ARGS=--wasm python3 scripts/test-wasm.py target/ci-test/bald
+      - name: Package and relocate WebAssembly LTO toolchain
+        run: |
+          python3 scripts/package-wasm-toolchain.py --profile ci-test --output "$RUNNER_TEMP/bald-wasm-package"
+          RAYON_NUM_THREADS=2 python3 scripts/test-wasm-package.py --package "$RUNNER_TEMP/bald-wasm-package"
+      - name: WebAssembly LTO without host LLVM
+        run: |
+          sudo python3 scripts/test-wasm-package-isolated.py --package "$RUNNER_TEMP/bald-wasm-package" --report "$RUNNER_TEMP/isolated-lto.json"
+      - name: Real C and Rust WebAssembly toolchains
+        run: |
+          rustup target add wasm32-wasip1 wasm32-unknown-unknown
+          python3 scripts/test-wasm-toolchains.py --linker target/ci-test/bald-wasm --sysroot /usr
+          python3 scripts/test-wasm-toolchains.py --linker target/ci-test/bald --sysroot /usr
+          python3 scripts/test-wasm-toolchains.py --partial --linker target/ci-test/bald-wasm --sysroot /usr
+          python3 scripts/test-wasm-toolchains.py --partial --linker target/ci-test/bald --sysroot /usr
+      - name: Previous Rust compiler compatibility
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --target wasm32-wasip1 --target wasm32-unknown-unknown
+          RUSTUP_TOOLCHAIN=1.96.0 python3 scripts/test-wasm-toolchains.py --linker target/ci-test/bald-wasm --sysroot /usr
+          RUSTUP_TOOLCHAIN=1.96.0 python3 scripts/test-wasm-toolchains.py --partial --linker target/ci-test/bald-wasm --sysroot /usr
+      - name: Emscripten C, C++ and exception runtime tests
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git /tmp/bald-emsdk
+          /tmp/bald-emsdk/emsdk install 4.0.14
+          /tmp/bald-emsdk/emsdk activate 4.0.14
+          python3 scripts/test-wasm-emscripten.py --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
+          python3 scripts/test-wasm-emscripten.py --sdk /tmp/bald-emsdk --linker target/ci-test/bald
+          python3 scripts/test-wasm-emscripten.py --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
+          python3 scripts/test-wasm-emscripten.py --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald
+          python3 scripts/test-wasm-dylink.py --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
+          python3 scripts/test-wasm-dylink.py --sdk /tmp/bald-emsdk --linker target/ci-test/bald
+          python3 scripts/test-wasm-dylink.py --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
+          python3 scripts/test-wasm-dylink.py --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald
+          python3 scripts/test-wasm-dylink.py --main-linker --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
+          python3 scripts/test-wasm-dylink.py --main-linker --sdk /tmp/bald-emsdk --linker target/ci-test/bald
+          python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
+          python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald
+      - name: Dynamic WebAssembly TLS and pthreads
+        run: |
+          for linker in target/ci-test/bald-wasm target/ci-test/bald; do
+            for partial in '' '--partial'; do
+              for host in '' '--main-linker'; do
+                for scenario in '' '--symbolic' '--dependency'; do
+                  python3 scripts/test-wasm-dylink-tls.py --sdk /tmp/bald-emsdk --linker "$linker" $partial $host $scenario
+                done
+              done
+            done
+          done
+
+  sdk-lto:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      RAYON_NUM_THREADS: "2"
+      EMCC_CORES: "2"
+      BINARYEN_CORES: "2"
+      EMCC_SKIP_SANITY_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-18 cmake ninja-build patchelf
+      - name: Cache matching LLVM development runtime
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/wasm-llvm/install
+          key: wasm-llvm22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-wasm-llvm-sdk.py') }}
+      - name: Build matching LLVM runtime
+        run: python3 scripts/build-wasm-llvm-sdk.py --directory "$RUNNER_TEMP/wasm-llvm" --cc clang-18 --cxx clang++-18 --jobs 2
+      - name: Install pinned Emscripten SDK
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 4.0.14
+          "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.14
+      - name: Package paired linker and LLVM backend
+        run: |
+          python3 scripts/package-wasm-toolchain.py --profile ci-test --jobs 2 \
+            --llvm-config "$RUNNER_TEMP/wasm-llvm/install/bin/llvm-config" \
+            --llvm-license "$RUNNER_TEMP/wasm-llvm/install/LLVM-NOTICES" \
+            --clang "$RUNNER_TEMP/emsdk/upstream/bin/clang" --cxx clang++-18 \
+            --output "$RUNNER_TEMP/wasm-package"
+      - name: SDK full and ThinLTO through both entry points
+        run: |
+          for linker in bald bald-wasm; do
+            for mode in full thin; do
+              python3 scripts/test-wasm-emscripten.py --sdk "$RUNNER_TEMP/emsdk" \
+                --linker "$RUNNER_TEMP/wasm-package/bin/$linker" --lto "$mode"
+            done
+          done
+      - name: SQLite application acceptance
+        run: |
+          python3 scripts/test-wasm-sqlite.py --sdk "$RUNNER_TEMP/emsdk" \
+            --linker "$RUNNER_TEMP/wasm-package/bin/bald-wasm" --directory "$RUNNER_TEMP/sqlite-acceptance"
+      - name: Relocation and isolation
+        run: |
+          python3 scripts/test-wasm-package.py --package "$RUNNER_TEMP/wasm-package" \
+            --clang "$RUNNER_TEMP/emsdk/upstream/bin/clang"
+          sudo python3 scripts/test-wasm-package-isolated.py --package "$RUNNER_TEMP/wasm-package" \
+            --clang "$RUNNER_TEMP/emsdk/upstream/bin/clang" --report "$RUNNER_TEMP/wasm-isolated.json"
+      - name: Upload acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-sdk-lto-evidence
+          path: |
+            ${{ runner.temp }}/wasm-package/package.json
+            ${{ runner.temp }}/wasm-isolated.json
+            ${{ runner.temp }}/sqlite-acceptance/acceptance.json
+
+  native-packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      RAYON_NUM_THREADS: "2"
+      EMCC_CORES: "2"
+      BINARYEN_CORES: "2"
+      EMCC_SKIP_SANITY_CHECK: "1"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache native LLVM development runtime
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/wasm-llvm/install
+          key: wasm-llvm22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-wasm-llvm-sdk.py') }}
+      - name: Build macOS SDK and package
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          brew install ninja
+          python3 scripts/build-wasm-llvm-sdk.py --directory "$RUNNER_TEMP/wasm-llvm" --jobs 2
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 4.0.14
+          "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.14
+          python3 scripts/package-wasm-toolchain.py --profile ci-test --jobs 2 \
+            --llvm-config "$RUNNER_TEMP/wasm-llvm/install/bin/llvm-config" \
+            --llvm-license "$RUNNER_TEMP/wasm-llvm/install/LLVM-NOTICES" --cxx clang++ \
+            --clang "$RUNNER_TEMP/emsdk/upstream/bin/clang" --output "$RUNNER_TEMP/wasm-package"
+          python3 scripts/test-wasm-package.py --package "$RUNNER_TEMP/wasm-package" \
+            --clang "$RUNNER_TEMP/emsdk/upstream/bin/clang"
+      - name: Build Windows SDK and package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          . .\scripts\windows-env.ps1 -Quiet
+          $llvmTools = 'C:\Program Files\LLVM\bin'
+          python scripts/build-wasm-llvm-sdk.py --directory "$env:RUNNER_TEMP/wasm-llvm" --jobs 2 --cc "$llvmTools/clang.exe" --cxx "$llvmTools/clang++.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$env:RUNNER_TEMP/emsdk"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/emsdk/emsdk.bat" install 4.0.14
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/emsdk/emsdk.bat" activate 4.0.14
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/package-wasm-toolchain.py --profile ci-test --jobs 2 --llvm-config "$env:RUNNER_TEMP/wasm-llvm/install/bin/llvm-config.exe" --llvm-license "$env:RUNNER_TEMP/wasm-llvm/install/LLVM-NOTICES" --cxx "$llvmTools/clang++.exe" --clang "$env:RUNNER_TEMP/emsdk/upstream/bin/clang.exe" --output "$env:RUNNER_TEMP/wasm-package"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/test-wasm-package.py --package "$env:RUNNER_TEMP/wasm-package" --clang "$env:RUNNER_TEMP/emsdk/upstream/bin/clang.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Upload package identity
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-package-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/wasm-package/package.json
