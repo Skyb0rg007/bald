@@ -2,6 +2,11 @@ name: Deep validation
 
 on:
   workflow_dispatch:
+    inputs:
+      wasm_only:
+        description: Run only WebAssembly acceptance on the selected ref
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,7 +16,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  wasm:
+    if: github.event_name == 'workflow_dispatch' && inputs.wasm_only
+    uses: ./.github/workflows/wasm.yml
+
   linux:
+    if: ${{ !inputs.wasm_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -34,6 +44,7 @@ jobs:
         run: scripts/test-all.sh --full
 
   macos:
+    if: ${{ !inputs.wasm_only }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:

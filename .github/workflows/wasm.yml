@@ -3,6 +3,7 @@ name: WebAssembly acceptance
 # Explicitly opt-in: SDK builds and application checks must not run on each push.
 on:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
