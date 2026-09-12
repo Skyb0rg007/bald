@@ -52,9 +52,10 @@ Other global imports follow the function import policy.
 Archive expansion uses bald's existing local worker-pool sizing and archive
 fan-out policy. `--threads=N` / `--no-threads` override `RAYON_NUM_THREADS`.
 Archive workers are created only for archive inputs; Wasm resolution and layout
-remain serial. Output validation can use a separate two-worker pool when both
+remain serial. Output validation uses the caller and one scoped helper for up to
+128 KiB of function bodies, or a two-worker pool for larger workloads, when both
 function ranges contain at least 32 KiB of code. Small or highly uneven outputs,
-one-thread requests, and pool creation failures use serial validation. Structural
+one-thread requests, and worker creation failures use serial validation. Structural
 checks precede function checks, and errors retain original function order. These
 flags control linker workers, not WebAssembly application threads.
 
