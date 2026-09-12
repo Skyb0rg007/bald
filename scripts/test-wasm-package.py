@@ -107,6 +107,24 @@ def main():
         binary = relocated/'bin'/('bald-wasm'+suffix)
         out = root/'protected.wasm'
         original_manifest = manifest.read_bytes()
+        if 'worker_sha256' in definition:
+            command = [str(binary), '--no-entry', str(obj), '-o', str(out)]
+            original_worker = worker.read_bytes()
+            try:
+                worker.write_bytes(original_worker+b'changed')
+                out.write_bytes(b'previous output')
+                result = subprocess.run(command, env=env, text=True, capture_output=True)
+                assert result.returncode != 0 and 'SHA256 mismatch' in result.stderr, result.stderr
+                assert out.read_bytes() == b'previous output'
+            finally:
+                worker.write_bytes(original_worker)
+            # Existing/manual backends without a digest retain the live version
+            # probe and must remain loadable.
+            try:
+                manifest.write_text(json.dumps({k: v for k, v in definition.items() if k != 'worker_sha256'}))
+                subprocess.run(command, env=env, check=True)
+            finally:
+                manifest.write_bytes(original_manifest)
         if 'wasm_metadata' in definition:
             command = [str(binary), '--no-entry', str(obj), '-o', str(out)]
             subprocess.run(command, env=env, check=True)
@@ -123,6 +141,10 @@ def main():
                                   ({'llvm_major': 99}, 'expects LLVM 99'),
                                   ({'worker': 'missing-worker'}, 'worker not found'),
                                   ({'library': '../outside.so'}, 'relative path')]
+        if 'worker_sha256' in definition:
+            malformed += [({'worker_sha256': '0'*64}, 'SHA256 mismatch'),
+                          ({'worker_sha256': 'invalid'}, 'invalid worker SHA256'),
+                          ({'worker_sha256': 42}, 'invalid worker SHA256')]
         if 'wasm_metadata' in definition:
             malformed += [({'wasm_metadata': 'missing-reader'}, 'wasm_metadata not found'),
                           ({'wasm_metadata': '../outside.so'}, 'relative path'),

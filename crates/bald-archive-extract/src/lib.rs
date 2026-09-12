@@ -267,6 +267,7 @@ fn mark(state: &mut Vec<u8>, id: usize, bit: u8) -> Result<bool> {
 }
 
 /// Reachability bits retained for fallback-alias resolution after extraction.
+#[derive(Default)]
 pub struct IdState {
     bits: Vec<u8>,
     unresolved_claims: Vec<usize>,

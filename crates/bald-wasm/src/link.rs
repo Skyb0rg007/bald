@@ -640,6 +640,22 @@ fn link_impl<'a>(
                         runtime_needed.insert(id);
                     }
                 }
+                let providers: HashSet<_> = runtime_needed
+                    .iter()
+                    .filter_map(|id| extraction.first_unselected_provider(id))
+                    .collect();
+                let bytes: usize = providers.iter().map(|&i| lazy[i].bytes.len()).sum();
+                let preselect = crate::lto::preselect_runtime(lto.input_bytes(), bytes);
+                if opts.verbose {
+                    eprintln!(
+                        "bald-wasm: {} runtime bitcode candidates, {bytes} bytes, {} selected IR bytes; preselect={preselect}",
+                        providers.len(),
+                        lto.input_bytes()
+                    );
+                }
+                if !preselect {
+                    runtime_needed.clear();
+                }
                 if !runtime_needed.is_empty() {
                     continue;
                 }

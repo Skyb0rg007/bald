@@ -629,11 +629,21 @@ while linker output validation remains enabled.
 Packages with the optional LLVM metadata reader also use LLVM's runtime-symbol
 list to select bitcode library helpers before LTO. Native helpers remain lazy,
 and an earlier native archive provider is never skipped in favor of bitcode.
+Speculation is bounded: helper inputs up to 64 KiB are cheap enough to select;
+larger sets must fit within half the already selected IR's byte size. Otherwise
+the normal lazy path remains authoritative. This avoids nearly doubling a small
+program's compiler work for helpers it may never use.
 This avoids recompiling the program when code generation introduces a runtime
 call. Native arrivals only invalidate LTO when they can affect a bitcode
 definition's visibility or resolution; satisfying an IR declaration is not
 enough. Necessary later LTO rounds remain supported. Older readers without the
 runtime-list extension retain post-codegen extraction as a fallback.
+
+New packages record the worker executable's SHA-256 after validating its LLVM
+version. Links verify those bytes using the existing SHA implementation instead
+of launching a second LLVM process for `--version`. A missing digest retains the
+legacy probe; a changed worker is an error. This checks package consistency, not
+the authenticity of a package's origin.
 
 ### Manual acceptance workflow
 

@@ -113,7 +113,8 @@ def main():
         shutil.copy2(library, backend/library_name)
         bundle_runtime(library, worker, backend, search, readobj)
         manifest = {'version': 1, 'llvm_major': major, 'llvm_version': version,
-                    'library': library_name, 'worker': worker.name}
+                    'library': library_name, 'worker': worker.name,
+                    'worker_sha256': hashlib.sha256(worker.read_bytes()).hexdigest()}
         if build_metadata:
             manifest['wasm_metadata'] = metadata_name
         (backend/'backend.json').write_text(json.dumps(manifest, indent=2)+'\n')

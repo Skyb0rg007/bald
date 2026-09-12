@@ -1696,6 +1696,7 @@ dependencies = [
  "anyhow",
  "bald-sha256",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
  "windows-sys",
