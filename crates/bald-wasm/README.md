@@ -334,6 +334,8 @@ adapter is an installation error, not a silent fallback. Rebuild the backend
 package to enable the faster reader; replacing only the Rust executable is not
 sufficient. Pinned source-tarball SDK builds preserve the exact LLVM revision so
 matching compiler-produced symbol tables do not need unnecessary upgrades.
+Use the installed `llvm-config`: this LLVM revision creates its shared-library
+compatibility aliases during installation, not in the build tree.
 
 The package pins its own LLVM components; that does not guarantee compatibility
 with bitcode from every compiler. Package acceptance is validated with the
