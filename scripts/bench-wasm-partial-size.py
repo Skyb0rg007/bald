@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Measure the partial-data merge policy on already-built acceptance applications.
+"""Measure partial-data merge policy or direct links on acceptance applications.
 
 Compiler drivers run once, outside measurements, to capture both linker stages.
 Only the production linker is timed. No application inputs/outputs are modified.
 The old policy is reproduced with --merge-data-segments on the same binary
 (or an optional baseline binary when evaluating an implementation change).
+With --direct, compare identical final-link arguments across the two binaries.
 """
 import argparse
 import csv
@@ -43,7 +44,7 @@ def capture():
         stage = 'partial' if '-r' in args else 'final'
         output_index = args.index('-o') + 1
         combined = None
-        if stage == 'final':
+        if stage == 'final' and not os.environ.get('BALD_SIZE_DIRECT'):
             combined = json.loads((directory/'partial.json').read_text())['original_output']
         saved = args.copy()
         inputs = {}
@@ -93,7 +94,7 @@ def measure(stages, linker, directory, env, samples, counters, before=None):
         work.mkdir()
         outputs[name] = {'partial': work/'combined.o', 'final': work/'out.wasm'}
         commands[name] = {}
-        for stage in ('partial', 'final'):
+        for stage in stages:
             replacements = {'{output}': str(outputs[name][stage]),
                             '{combined}': str(outputs[name]['partial'])}
             args = [replacements.get(arg, arg) for arg in stages[stage]['arguments']]
@@ -101,7 +102,7 @@ def measure(stages, linker, directory, env, samples, counters, before=None):
             commands[name][stage] = [str(binary), *args, *(flags if stage == 'partial' else [])]
     results = {name: {stage: {'elapsed_seconds': [], 'instructions': [],
                              'counter_running_percent': []}
-                     for stage in ('partial', 'final', 'combined')} for name in policies}
+                     for stage in (*stages, 'combined')} for name in policies}
     rng = random.Random(0)
     for metric, count in [('warmup', 3), ('instructions', counters), ('elapsed_seconds', samples)]:
         for sample in range(count):
@@ -109,7 +110,7 @@ def measure(stages, linker, directory, env, samples, counters, before=None):
             rng.shuffle(order)
             for name in order:
                 total = 0
-                for stage in ('partial', 'final'):
+                for stage in stages:
                     output = outputs[name][stage]
                     output.unlink(missing_ok=True)
                     command = commands[name][stage]
@@ -135,7 +136,7 @@ def measure(stages, linker, directory, env, samples, counters, before=None):
                     if previous != sha: raise RuntimeError(f'{name}/{stage}: unstable output')
                     results[name][stage]['output_bytes'] = output.stat().st_size
                 if metric != 'warmup': results[name]['combined'][metric].append(total)
-    for stage in ('partial', 'final'):
+    for stage in stages:
         if results['before'][stage]['output_sha256'] != results['control'][stage]['output_sha256']:
             raise RuntimeError('A/A control output mismatch')
     for result in results.values():
@@ -145,12 +146,12 @@ def measure(stages, linker, directory, env, samples, counters, before=None):
     ratios = {name: {stage: {metric: results[name][stage][metric+'_summary']['median'] /
                             results['before'][stage][metric+'_summary']['median']
                             for metric in ('elapsed_seconds', 'instructions')}
-                     for stage in ('partial', 'final', 'combined')}
+                     for stage in (*stages, 'combined')}
               for name in ('control', 'after')}
     # Any implementation optimization must preserve each policy's exact bytes.
     # Run the baseline with the new policy too, outside the measured samples.
     if before is not None:
-        for stage in ('partial', 'final'):
+        for stage in stages:
             command = [str(before), *commands['after'][stage][1:]]
             subprocess.run(command, env=env, check=True, stdout=subprocess.DEVNULL)
             if digest(outputs['after'][stage]) != results['after'][stage]['output_sha256']:
@@ -164,6 +165,7 @@ def main():
     p.add_argument('--applications', type=Path, required=True)
     p.add_argument('--linker', type=Path, required=True)
     p.add_argument('--before', type=Path, help='optional baseline binary; otherwise isolate policy on the same binary')
+    p.add_argument('--direct', action='store_true', help='compare ordinary direct links instead of partial/final pairs')
     p.add_argument('--directory', type=Path, required=True, help='new scratch directory')
     p.add_argument('--report', type=Path, required=True)
     p.add_argument('--samples', type=int, default=31)
@@ -181,7 +183,9 @@ def main():
     directory.mkdir(exist_ok=False)
     env = {**os.environ, 'RAYON_NUM_THREADS': '2', 'EMCC_CORES': '2',
            'BINARYEN_CORES': '2', 'EMCC_SKIP_SANITY_CHECK': '1', 'LC_ALL': 'C'}
-    report = {'status': 'running', 'scope': 'native O2; old explicit merge policy versus new default; '
+    report = {'status': 'running', 'direct': a.direct,
+              'scope': ('native O2; unchanged direct-link arguments; ' if a.direct else
+                        'native O2; old explicit merge policy versus new default; ') +
               'warm filesystem; fresh outputs; randomized A/B/A-control order; '
               'compiler/Binaryen/runtime excluded; combined is sum of consecutive linker stages',
               'linker': str(linker), 'linker_sha256': digest(linker),
@@ -194,7 +198,8 @@ def main():
               'thread_environment': {key: env[key] for key in ('RAYON_NUM_THREADS', 'EMCC_CORES', 'BINARYEN_CORES')},
               'cases': []}
     driver = Path(__file__).resolve().with_name('wasm-partial-driver.py')
-    logs = sorted(a.applications.resolve().glob('*/0-bald-wasm-partial-link.log'))
+    route = 'direct' if a.direct else 'partial'
+    logs = sorted(a.applications.resolve().glob(f'*/0-bald-wasm-{route}-link.log'))
     if a.case:
         logs = [log for log in logs if log.parent.name in a.case]
         if {log.parent.name for log in logs} != set(a.case): p.error('missing requested case')
@@ -208,19 +213,23 @@ def main():
         command[command.index('-o')+1] = str(work/('app.js' if case.startswith('emscripten') else 'app.wasm'))
         link_env = {**env, 'BALD_REAL_LINKER': str(Path(__file__).resolve()),
                     'BALD_SIZE_REAL': str(linker), 'BALD_SIZE_CAPTURE': str(work)}
+        selected_driver = Path(__file__).resolve() if a.direct else driver
+        if a.direct: link_env['BALD_SIZE_DIRECT'] = '1'
         if case.startswith('emscripten'):
             tool_root = Path(command[0]).resolve().parent.parent/'bin'
             tool_dir = work/'tools'
             tool_dir.mkdir()
             for tool in tool_root.iterdir():
-                (tool_dir/tool.name).symlink_to(driver if tool.name == 'wasm-ld' else tool)
+                (tool_dir/tool.name).symlink_to(selected_driver if tool.name == 'wasm-ld' else tool)
             link_env['EM_LLVM_ROOT'] = str(tool_dir)
         else:
-            command = ['-fuse-ld='+str(driver) if arg.startswith('-fuse-ld=') else arg for arg in command]
+            command = ['-fuse-ld='+str(selected_driver) if arg.startswith('-fuse-ld=') else arg for arg in command]
         with (work/'capture.log').open('w') as capture_log:
             subprocess.run(command, check=True, env=link_env, stdout=capture_log, stderr=subprocess.STDOUT)
-        stages = {stage: json.loads((work/(stage+'.json')).read_text()) for stage in ('partial', 'final')}
-        if '{combined}' not in stages['final']['arguments']: raise RuntimeError('missing partial input')
+        stages = {stage: json.loads((work/(stage+'.json')).read_text())
+                  for stage in (('final',) if a.direct else ('partial', 'final'))}
+        if not a.direct and '{combined}' not in stages['final']['arguments']:
+            raise RuntimeError('missing partial input')
         libraries = library_snapshot(stages)
         result = measure(stages, linker, work, env, a.samples, a.counters, before)
         if library_snapshot(stages) != libraries: raise RuntimeError('libraries changed during benchmark')

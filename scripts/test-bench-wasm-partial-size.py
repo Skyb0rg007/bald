@@ -84,6 +84,54 @@ class Tests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'unstable output'):
                     bench.measure(stages, Path('/linker'), Path(tmp), {}, 3, 3)
 
+    def test_direct_measurement_has_no_partial_stage_or_policy_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stages = {'final': {'arguments': ['input.o', '-o', '{output}']}}
+
+            def run(command, **kwargs):
+                if command[0] == 'perf':
+                    Path(command[command.index('-o')+1]).write_text('123,,instructions:u,1,100.00\n')
+                    command = command[command.index('--')+1:]
+                self.assertNotIn('--merge-data-segments', command)
+                Path(command[command.index('-o')+1]).write_bytes(b'output')
+
+            with patch.object(bench.subprocess, 'run', side_effect=run):
+                report = bench.measure(stages, Path('/linker'), Path(tmp), {}, 3, 3, Path('/baseline'))
+            for result in report['results'].values():
+                self.assertEqual(set(result), {'final', 'combined'})
+                self.assertEqual(result['combined']['elapsed_seconds'], result['final']['elapsed_seconds'])
+
+    def test_direct_capture_needs_no_partial_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)/'input.o'
+            source.write_bytes(b'input')
+            environment = {'BALD_SIZE_CAPTURE': tmp, 'BALD_SIZE_REAL': '/linker', 'BALD_SIZE_DIRECT': '1'}
+            with patch.dict(os.environ, environment), patch.object(bench.os, 'execv'):
+                with patch.object(bench.sys, 'argv', ['shim', str(source), '-o', str(Path(tmp)/'out.wasm')]):
+                    bench.capture()
+            saved = json.loads((Path(tmp)/'final.json').read_text())
+            self.assertNotIn('{combined}', saved['arguments'])
+            self.assertEqual(Path(saved['arguments'][0]).read_bytes(), b'input')
+
+    def test_rejects_changed_bytes_under_same_policy(self):
+        for direct in (False, True):
+            with self.subTest(direct=direct), tempfile.TemporaryDirectory() as tmp:
+                stages = {'final': {'arguments': ['input.o', '-o', '{output}']}}
+                if not direct:
+                    stages = {'partial': {'arguments': ['-r', '-o', '{output}']},
+                              'final': {'arguments': ['{combined}', '-o', '{output}']}}
+
+                def run(command, **kwargs):
+                    if command[0] == 'perf':
+                        Path(command[command.index('-o')+1]).write_text('123,,instructions:u,1,100.00\n')
+                        command = command[command.index('--')+1:]
+                    output = Path(command[command.index('-o')+1])
+                    output.write_bytes(command[0].encode())
+
+                with patch.object(bench.subprocess, 'run', side_effect=run):
+                    with self.assertRaisesRegex(RuntimeError, 'changed bytes for the same policy'):
+                        bench.measure(stages, Path('/linker'), Path(tmp), {}, 3, 3, Path('/baseline'))
+
     def test_library_provenance(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
