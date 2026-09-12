@@ -42,6 +42,27 @@ pub fn parse_archive_with_stats<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<ExpandedArchive<'link>> {
+    parse_archive_impl::<false>(context, archive_path, data, thin)
+}
+
+/// Include the member-header offset in each name. LLVM module identifiers and
+/// Wasm input-order lookups must distinguish members with identical basenames.
+/// Other consumers retain their existing display names and allocation sizes.
+pub fn parse_archive_with_unique_names<'link>(
+    context: &bald_input_load::InputContext<'link>,
+    archive_path: &'link str,
+    data: &'link [u8],
+    thin: bool,
+) -> Result<Vec<Member<'link>>> {
+    parse_archive_impl::<true>(context, archive_path, data, thin).map(|archive| archive.members)
+}
+
+fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
+    context: &bald_input_load::InputContext<'link>,
+    archive_path: &'link str,
+    data: &'link [u8],
+    thin: bool,
+) -> Result<ExpandedArchive<'link>> {
     // Member headers form a chain — each member's size gives the next
     // member's offset — so finding the members cannot be parallelised. But
     // that is all the chain is needed for. Pass one walks it reading only
@@ -171,7 +192,12 @@ pub fn parse_archive_with_stats<'link>(
             member_body(data, body_start, size, &archive_name)?
         };
         Ok(Member {
-            name: join_member_name(context.storage(), archive_name, &name),
+            name: join_member_name(
+                context.storage(),
+                archive_name,
+                &name,
+                UNIQUE_NAMES.then_some(pos),
+            ),
             data,
         })
     };
@@ -234,14 +260,21 @@ fn join_member_name<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     archive: &str,
     member: &str,
+    offset: Option<usize>,
 ) -> &'link str {
     let a = archive.len();
     let m = member.len();
-    let out = storage.with_arena(|arena| arena.slice_zeroed::<u8>(a + m + 2));
+    let prefix = offset.map_or(0, |n| n.checked_ilog10().unwrap_or(0) as usize + 5);
+    let out = storage.with_arena(|arena| arena.slice_zeroed::<u8>(a + m + 2 + prefix));
     out[..a].copy_from_slice(archive.as_bytes());
     out[a] = b'(';
-    out[a + 1..a + 1 + m].copy_from_slice(member.as_bytes());
-    out[a + 1 + m] = b')';
+    if let Some(offset) = offset {
+        use std::io::Write;
+        // Exactly sized ASCII prefix, written directly into retained storage.
+        write!(&mut &mut out[a + 1..a + 1 + prefix], "at {offset}:").unwrap();
+    }
+    out[a + 1 + prefix..a + 1 + prefix + m].copy_from_slice(member.as_bytes());
+    out[a + 1 + prefix + m] = b')';
     // SAFETY: both inputs are valid UTF-8 and the only inserted bytes are
     // ASCII punctuation. Arena storage is retained for the life of the link.
     unsafe { std::str::from_utf8_unchecked(out) }
@@ -292,6 +325,21 @@ fn member_name<'a>(field: &'a [u8], long_names: &'a [u8]) -> Result<Cow<'a, str>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn member_identity_preserves_name_and_distinguishes_offsets() {
+        let storage = bald_input_storage::LinkStorage::default();
+        assert_eq!(
+            join_member_name(&storage, "lib.a", "same.o", None),
+            "lib.a(same.o)"
+        );
+        for offset in [0, 9, 10, 999, usize::MAX] {
+            assert_eq!(
+                join_member_name(&storage, "lib.a", "日本.rmeta", Some(offset)),
+                format!("lib.a(at {offset}:日本.rmeta)")
+            );
+        }
+    }
 
     /// GNU `ar` writes a long-name reference as `/<offset>` padded with
     /// spaces — and, for some members of a thin archive built out of other

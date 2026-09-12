@@ -35,6 +35,8 @@ def run(*args, ok=True):
 
 
 MEMORY64_NODE_FLAGS = ['--experimental-wasm-memory64'] if '--experimental-wasm-memory64' in run(NODE, '--v8-options').stdout else []
+MEMORY64_INITIAL = '4n' if run(NODE, *MEMORY64_NODE_FLAGS, '-e',
+    "new WebAssembly.Memory({initial:4n,address:'i64'})", ok=False).returncode == 0 else '4'
 
 
 class WasmTests(unittest.TestCase):
@@ -80,7 +82,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('IMPORTS', imports).replace(
 const host = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[2]))).exports;
 const module = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
 const wide=MEMORY64, ptr=n=>wide?BigInt(n):n, type=wide?'i64':'i32';
-const memory = new WebAssembly.Memory({initial:4,...(wide?{address:'i64'}:{})});
+const memory = new WebAssembly.Memory({initial:wide?MEMORY64_INITIAL:4,...(wide?{address:'i64'}:{})});
 new Uint8Array(memory.buffer).fill(INITIAL_FILL);
 const table = new WebAssembly.Table({initial:128, element:'anyfunc'});
 table.set(1,host.callback);
@@ -107,7 +109,7 @@ function load(base,tableBase) {
  return e;
 }
 const a=load(4096,16),b=load(8192,32);
-console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).replace('OVERRIDES',overrides).replace('MEMORY64',str(memory64).lower()).replace('INITIAL_FILL',str(initial_fill))
+console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).replace('OVERRIDES',overrides).replace('MEMORY64_INITIAL',MEMORY64_INITIAL).replace('MEMORY64',str(memory64).lower()).replace('INITIAL_FILL',str(initial_fill))
         return json.loads(run(NODE, *(MEMORY64_NODE_FLAGS if memory64 else []), '-e', js, path, host).stdout)
 
     def test_pie_entry_and_local_binding(self):
@@ -163,11 +165,11 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             ''','-fPIC','-mbulk-memory',*(['--target=wasm64'] if wide else []))
             imports='''(()=>{
                 const wide=WIDE, ptr=n=>wide?BigInt(n):n;
-                const memory=new WebAssembly.Memory({initial:4,...(wide?{address:'i64'}:{})});
+                const memory=new WebAssembly.Memory({initial:wide?MEMORY64_INITIAL:4,...(wide?{address:'i64'}:{})});
                 new Uint8Array(memory.buffer).fill(0x55);
                 return {env:{memory,__memory_base:ptr(4096),__table_base:ptr(1),__table_base32:1,
                     __stack_pointer:new WebAssembly.Global({value:wide?'i64':'i32',mutable:true},ptr(65536))}};
-            })()'''.replace('WIDE',str(wide).lower())
+            })()'''.replace('WIDE',str(wide).lower()).replace('MEMORY64_INITIAL',MEMORY64_INITIAL)
             for partial in [False,True]:
                 inputs=[self.partial([obj])] if partial else [obj]
                 for linker in [BINARY,LLD]:
@@ -541,8 +543,11 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
 
     def test_multiple_tables_and_partial_indices(self):
         source=self.dir/'tables.s'
+        # LLVM 22's assembler sets the imported-table maximum flag but omits
+        # its value. Keep this indexing fixture valid across compiler versions;
+        # the local table below still exercises bounded growth.
         source.write_text('''
-.tabletype imported, externref, 2, 8
+.tabletype imported, externref
 .globl local_table
 local_table:
 .tabletype local_table, externref, 1, 4
@@ -940,10 +945,10 @@ helper:
             self.node_flags=MEMORY64_NODE_FLAGS if wide else []
             for bulk in [False,True]:
                 obj=self.obj('imported_bss','int zeros[16384]; int data=42; int result(void){return data+zeros[0]+zeros[16383];}',
-                    *(['--target=wasm64'] if wide else []),*(['-mbulk-memory'] if bulk else []))
+                    *(['--target=wasm64'] if wide else []),'-mbulk-memory' if bulk else '-mno-bulk-memory')
                 for linker in [BINARY,LLD]:
                     out=self.link([obj],'--export=result','--import-memory',*(['-mwasm64'] if wide else []),linker=linker)
-                    imports='(()=>{const memory=new WebAssembly.Memory({initial:4'+(",address:'i64'" if wide else '')+'});new Uint8Array(memory.buffer).fill(0x55);return {env:{memory}}})()'
+                    imports='(()=>{const memory=new WebAssembly.Memory({initial:'+(MEMORY64_INITIAL+",address:'i64'" if wide else '4')+'});new Uint8Array(memory.buffer).fill(0x55);return {env:{memory}}})()'
                     self.assertEqual(self.execute(out,'e.result()',imports),42)
                     if bulk:self.assertLess(out.stat().st_size,2000)
                     else:self.assertGreater(out.stat().st_size,65536)
@@ -1777,6 +1782,41 @@ counter:
                             events = json.loads(trace.read_text())['traceEvents']
                             self.assertEqual(sum(e['name'] == 'wasm-lto-worker' for e in events), 1)
 
+    def test_lto_archive_duplicate_member_names(self):
+        for width in (32, 64):
+            self.node_flags = MEMORY64_NODE_FLAGS if width == 64 else []
+            for mode in ('native', 'full', 'thin'):
+                flags = ['--target=wasm'+str(width)] + ([] if mode == 'native' else ['-flto='+mode])
+                caller = self.obj('duplicate_caller',
+                                  'extern int first(void), second(void), pick(void); int result(void) { return first()+second()+pick(); }', *flags)
+                members = []
+                for function, value in [('first',20), ('second',22)]:
+                    folder = self.dir/function; folder.mkdir(exist_ok=True)
+                    source = folder/'same.c'
+                    source.write_text(f'int {function}(void) {{ return {value}; }} '
+                                      f'__attribute__((weak)) int pick(void) {{ return {value}; }}')
+                    obj = folder/'same.o'
+                    run(CLANG, *flags, '-O1', '-c', source, '-o', obj)
+                    members.append(obj)
+                for reverse in (False, True):
+                    archive = self.dir/'duplicates.a'; archive.unlink(missing_ok=True)
+                    run(AR, 'qc', archive, *(members[::-1] if reverse else members))
+                    run(AR, 's', archive)
+                    for linker in (BINARY, LLD):
+                        cache = self.dir/f'cache-{width}-{mode}-{reverse}-{linker == BINARY}'
+                        options = ['--export=result'] + (['-mwasm64'] if width == 64 else [])
+                        if mode == 'thin':
+                            options += ['--thinlto-cache-dir='+str(cache)]
+                        out = self.link([caller,archive], *options, linker=linker)
+                        self.assertEqual(self.execute(out, 'e.result()'), 64 if reverse else 62)
+                        if mode == 'thin':
+                            previous = out.read_bytes()
+                            objects = {p:(p.read_bytes(),p.stat().st_mtime_ns) for p in cache.glob('llvmcache-*')}
+                            self.assertTrue(objects)
+                            out = self.link([caller,archive], *options, linker=linker)
+                            self.assertEqual(out.read_bytes(), previous)
+                            self.assertEqual({p:(p.read_bytes(),p.stat().st_mtime_ns) for p in cache.glob('llvmcache-*')}, objects)
+
     def test_lto_intrinsic_runtime_hints(self):
         for width in (32, 64):
             self.node_flags = MEMORY64_NODE_FLAGS if width == 64 else []
@@ -2044,7 +2084,7 @@ counter:
             sizes=[]
             for bulk in [False,True]:
                 obj=self.obj('pic_zeros','int zero[4096]; int data=21; int result(void){return data*2+zero[7];}',
-                    '-fPIC',*(['-mbulk-memory'] if bulk else []),*(['--target=wasm64'] if wide else []))
+                    '-fPIC','-mbulk-memory' if bulk else '-mno-bulk-memory',*(['--target=wasm64'] if wide else []))
                 for linker in [BINARY,LLD]:
                     out=self.link([obj],'--shared','--export-all',*(['-mwasm64'] if wide else []),linker=linker)
                     size=out.stat().st_size

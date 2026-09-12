@@ -1,7 +1,8 @@
 use crate::{Options, binary::*, object::*};
 use anyhow::{Context, Result, bail, ensure};
 use bald_ragged_table::{RaggedSet, RaggedTable};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use hashbrown::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) type Ref = (usize, usize);
 
@@ -417,7 +418,12 @@ fn link_impl<'a>(
             }
             let archive_name = storage.retain(path.display().to_string());
             let members = archive_pool.as_ref().unwrap().install(|| {
-                bald_input_archive::parse_archive(context, archive_name, bytes, thin)
+                bald_input_archive::parse_archive_with_unique_names(
+                    context,
+                    archive_name,
+                    bytes,
+                    thin,
+                )
             })?;
             for member in members {
                 input_names.push(std::borrow::Cow::Borrowed(member.name));
@@ -476,15 +482,15 @@ fn link_impl<'a>(
         }));
     // Original input order is immutable across generated-object replacement.
     // Native/COMDAT winners are not: those must still be rebuilt on retirement.
-    let input_order: HashMap<String, usize> =
+    let input_order: hashbrown::HashMap<String, usize> =
         if lto.dirty || lazy.iter().any(|m| bald_llvm_lto::is_bitcode(m.bytes)) {
-            let mut order = HashMap::new();
+            let mut order = hashbrown::HashMap::new();
             for (index, name) in input_names.iter().enumerate() {
                 order.entry(name.to_string()).or_insert(index);
             }
             order
         } else {
-            HashMap::new()
+            hashbrown::HashMap::new()
         };
     timer.phase("wasm-inputs");
     let mut roots = opts.exports.clone();
