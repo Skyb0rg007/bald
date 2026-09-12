@@ -826,7 +826,7 @@ fn link_impl<'a>(
                 for prefix in ["__start_", "__stop_"] {
                     let symbol = format!("{prefix}{section}");
                     linker_names.insert(symbol.clone());
-                    section_bounds.insert(symbol, section.clone());
+                    section_bounds.insert(symbol, *section);
                 }
             }
         }
@@ -1694,7 +1694,7 @@ fn link_impl<'a>(
         (
             !objects[oi].data[di].tls,
             objects[oi].data_names[di].starts_with(".bss"),
-            objects[oi].data_names[di].as_str(),
+            objects[oi].data_names[di],
             oi,
             di,
         )
@@ -2796,11 +2796,15 @@ fn link_impl<'a>(
         }
         let d = &objects[oi].data[di];
         let name =
-            crate::segments::name(&objects[oi].data_names[di], d.tls, opts.merge_data_segments);
+            crate::segments::name(objects[oi].data_names[di], d.tls, opts.merge_data_segments);
         pending_segments.push((
             name,
             data_addrs[oi][di].expect("missing data address"),
-            std::borrow::Cow::Owned(patch(oi, d, Some(di), false, &code_offsets)?),
+            if d.relocs.is_empty() {
+                std::borrow::Cow::Borrowed(d.bytes)
+            } else {
+                std::borrow::Cow::Owned(patch(oi, d, Some(di), false, &code_offsets)?)
+            },
             d.tls,
             (name.starts_with(".bss") || d.tls)
                 && !opts.emit_relocs
@@ -3180,7 +3184,7 @@ fn link_impl<'a>(
         }
         let mut data_names = BTreeMap::new();
         for (index, &(oi, di)) in passive_data.iter().enumerate() {
-            data_names.insert(index as u32, objects[oi].data_names[di].as_str().into());
+            data_names.insert(index as u32, objects[oi].data_names[di].into());
         }
         if opts.pic() && !opts.shared_memory {
             if data_end != 0 {

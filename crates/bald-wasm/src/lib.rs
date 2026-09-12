@@ -22,6 +22,7 @@ mod shared;
 mod strings;
 mod tables;
 mod types;
+mod validate;
 mod values;
 mod variants;
 mod wrap;
@@ -848,13 +849,8 @@ fn run_impl(args: &[&str]) -> Result<()> {
         object::Object::parse("<relocatable output>".into(), &bytes)
             .context("validating relocatable output metadata")?;
     }
-    wasmparser::Validator::new_with_features(
-        wasmparser::WasmFeatures::default()
-            | wasmparser::WasmFeatures::LEGACY_EXCEPTIONS
-            | wasmparser::WasmFeatures::CUSTOM_PAGE_SIZES,
-    )
-    .validate_all(&bytes)
-    .context("linked WebAssembly module failed validation")?;
+    validate::validate(&bytes, opts.threads)
+        .context("linked WebAssembly module failed validation")?;
     // Atomic publication also preserves an existing output on any earlier failure.
     let parent = opts
         .output
