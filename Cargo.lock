@@ -3210,6 +3210,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-binary-read",
  "bald-binary-write",
+ "bald-bumpalloc",
  "bald-env",
  "bald-input-archive",
  "bald-input-cache-state",

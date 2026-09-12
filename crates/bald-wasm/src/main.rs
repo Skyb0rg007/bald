@@ -1,3 +1,7 @@
+// Match the allocator already used by `bald --wasm`.
+#[global_allocator]
+static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
+
 fn main() {
     let result = match bald_llvm_lto::maybe_run_worker() {
         Ok(true) => return,
