@@ -53,27 +53,27 @@ fn definitions(
             .filter(|(_, s)| !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s))
         {
             if s.kind == 0
-                && let Some(variant) = variants.get(&s.name)
+                && let Some(variant) = variants.get(s.name.as_ref())
             {
-                if let Some(&(pi, ps)) = defs.get(&s.name) {
+                if let Some(&(pi, ps)) = defs.get(s.name.as_ref()) {
                     ensure!(
                         objects[pi].symbols[ps].kind == 0,
                         "symbol kind mismatch for {}",
                         s.name
                     );
                 }
-                defs.insert(s.name.clone(), variant.selected);
+                defs.insert(s.name.clone().into_owned(), variant.selected);
                 continue;
             }
-            if let Some(&(pi, ps)) = defs.get(&s.name) {
+            if let Some(&(pi, ps)) = defs.get(s.name.as_ref()) {
                 let prev = &objects[pi].symbols[ps];
                 ensure!(prev.kind == s.kind, "symbol kind mismatch for {}", s.name);
-                if lto.winning_bitcode.contains(&s.name) {
+                if lto.winning_bitcode.contains(s.name.as_ref()) {
                     let new_lto = lto.generated.contains(&oi);
                     let old_lto = lto.generated.contains(&pi);
                     if new_lto != old_lto {
                         if new_lto {
-                            defs.insert(s.name.clone(), (oi, si));
+                            defs.insert(s.name.clone().into_owned(), (oi, si));
                         }
                         continue;
                     }
@@ -99,10 +99,10 @@ fn definitions(
                 if rank(s) > rank(prev)
                     || (duplicate && opts.no_inhibit_exec && !opts.allow_multiple_definition)
                 {
-                    defs.insert(s.name.clone(), (oi, si));
+                    defs.insert(s.name.clone().into_owned(), (oi, si));
                 }
             } else {
-                defs.insert(s.name.clone(), (oi, si));
+                defs.insert(s.name.clone().into_owned(), (oi, si));
             }
         }
     }
@@ -114,7 +114,7 @@ pub(crate) fn resolve(objects: &[Object], defs: &HashMap<String, Ref>, r: Ref) -
     if s.local() {
         r
     } else {
-        defs.get(&s.name).copied().unwrap_or(r)
+        defs.get(s.name.as_ref()).copied().unwrap_or(r)
     }
 }
 fn add_export(exports: &mut BTreeMap<String, Ref>, name: String, target: Ref) -> Result<()> {
@@ -168,7 +168,7 @@ fn normalize_import_signatures(
     let mut groups = HashMap::<&str, Vec<Ref>>::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in object.symbols.iter().enumerate() {
-            if s.kind == 0 && s.undefined() && !s.local() && !defs.contains_key(&s.name) {
+            if s.kind == 0 && s.undefined() && !s.local() && !defs.contains_key(s.name.as_ref()) {
                 groups.entry(&s.name).or_default().push((oi, si));
             }
         }
@@ -264,7 +264,7 @@ fn make_signature_stub(objects: &mut [Object<'_>], (oi, si): Ref) -> Result<()> 
     };
     symbol.index = (object.imports.len() + object.code.len()).try_into()?;
     symbol.flags = (symbol.flags & !(0x10 | 0x20 | 3)) | 2 | 4;
-    symbol.name = format!("signature_mismatch:{}", symbol.name);
+    symbol.name = format!("signature_mismatch:{}", symbol.name).into();
     object.functions.push(ty);
     object.code.push(Chunk {
         bytes: TRAP_BODY,
@@ -787,7 +787,7 @@ fn link_impl<'a>(
                             o.symbols
                                 .iter()
                                 .filter(|s| !s.local())
-                                .map(|s| s.name.clone())
+                                .map(|s| s.name.clone().into_owned())
                         }),
                 )
                 .collect();
@@ -988,7 +988,7 @@ fn link_impl<'a>(
         )?);
         active.push(true);
         for (si, symbol) in objects[synthetic_object].symbols.iter().enumerate() {
-            defs.insert(symbol.name.clone(), (synthetic_object, si));
+            defs.insert(symbol.name.clone().into_owned(), (synthetic_object, si));
         }
     }
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
@@ -1267,7 +1267,7 @@ fn link_impl<'a>(
             s.name
         );
         if r.0 == synthetic_object
-            && let Some(section) = section_bounds.get(&s.name)
+            && let Some(section) = section_bounds.get(s.name.as_ref())
         {
             for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
                 for (di, name) in object.data_names.iter().enumerate() {
@@ -1359,7 +1359,7 @@ fn link_impl<'a>(
                     };
                 if live {
                     live_symbols.insert(r);
-                    add_export(&mut exports, symbol.name.clone(), r)?;
+                    add_export(&mut exports, symbol.name.clone().into_owned(), r)?;
                 }
             }
         }
@@ -1415,7 +1415,7 @@ fn link_impl<'a>(
     let warn_unresolved = opts.warn_unresolved && !opts.ignore_undefined && !opts.import_dynamic;
     let mut warned = BTreeSet::new();
     let mut warn = |symbol: &Symbol, object: &Object| {
-        if warn_unresolved && !symbol.weak() && warned.insert(symbol.name.clone()) {
+        if warn_unresolved && !symbol.weak() && warned.insert(symbol.name.clone().into_owned()) {
             diagnostics.warn(format_args!(
                 "undefined symbol: {} (in {})",
                 symbol.name, object.name
@@ -1429,9 +1429,9 @@ fn link_impl<'a>(
         if !s.undefined() {
             continue;
         }
-        if let Some(&index) = shared_definitions.get(&s.name) {
+        if let Some(&index) = shared_definitions.get(s.name.as_ref()) {
             let library = &libraries[index];
-            let export = &library.exports[&s.name];
+            let export = &library.exports[s.name.as_ref()];
             ensure!(
                 export.flags & 0x100 == 0
                     || (opts.shared_memory && s.kind == 1 && s.flags & 0x100 != 0),
@@ -1478,7 +1478,7 @@ fn link_impl<'a>(
                 library.name
             );
         }
-        match (s.kind, s.name.as_str()) {
+        match (s.kind, s.name.as_ref()) {
             (0, "__wasm_call_ctors") => want_ctors = true,
             (0, "__wasm_apply_data_relocs") if opts.pic() => {
                 ensure!(
@@ -1558,7 +1558,7 @@ fn link_impl<'a>(
             (5, _) => {
                 if !(opts.allow_undefined
                     || opts.import_dynamic
-                    || opts.allowed_undefined.contains(&s.name)
+                    || opts.allowed_undefined.contains(s.name.as_ref())
                     || o.tables[s.index as usize].module != "env")
                 {
                     unresolved_errors
@@ -1571,20 +1571,20 @@ fn link_impl<'a>(
                     || (!opts.import_dynamic
                         && (opts.ignore_undefined
                             || warn_unresolved
-                            || opts.allowed_undefined.contains(&s.name))) =>
+                            || opts.allowed_undefined.contains(s.name.as_ref()))) =>
             {
-                if !opts.allowed_undefined.contains(&s.name) {
+                if !opts.allowed_undefined.contains(s.name.as_ref()) {
                     warn(s, o);
                 }
                 values.insert(*r, 0);
             }
             (1, _) if opts.import_dynamic => {
-                let key = ("GOT.mem", s.name.as_str());
+                let key = ("GOT.mem", s.name.as_ref());
                 let index = *global_import_ids.entry(key).or_insert_with(|| {
                     let index = global_imports.len() as u32;
                     global_imports.push(Import {
                         module: "GOT.mem".into(),
-                        name: s.name.clone(),
+                        name: s.name.clone().into_owned(),
                         ty: 0x100 | u32::from(pointer_type),
                     });
                     index
@@ -1596,8 +1596,8 @@ fn link_impl<'a>(
                 if (s.weak() && !opts.pic())
                     || ((opts.ignore_undefined || warn_unresolved)
                         && !opts.allow_undefined
-                        && !opts.allowed_undefined.contains(&s.name)
-                        && !stubs.contains_key(&s.name)
+                        && !opts.allowed_undefined.contains(s.name.as_ref())
+                        && !stubs.contains_key(s.name.as_ref())
                         && s.flags & 0x40 == 0
                         && o.imports[s.index as usize].module == "env") =>
             {
@@ -1608,8 +1608,8 @@ fn link_impl<'a>(
             (0, _)
                 if opts.allow_undefined
                     || opts.import_dynamic
-                    || opts.allowed_undefined.contains(&s.name)
-                    || stubs.contains_key(&s.name)
+                    || opts.allowed_undefined.contains(s.name.as_ref())
+                    || stubs.contains_key(s.name.as_ref())
                     || s.flags & 0x40 != 0
                     || o.imports[s.index as usize].module != "env" =>
             {
@@ -1635,7 +1635,7 @@ fn link_impl<'a>(
             (2, _)
                 if opts.allow_undefined
                     || opts.import_dynamic
-                    || opts.allowed_undefined.contains(&s.name)
+                    || opts.allowed_undefined.contains(s.name.as_ref())
                     || o.globals[s.index as usize].module != "env" =>
             {
                 let import = &o.globals[s.index as usize];
@@ -1662,7 +1662,7 @@ fn link_impl<'a>(
             (4, _)
                 if opts.allow_undefined
                     || opts.import_dynamic
-                    || opts.allowed_undefined.contains(&s.name)
+                    || opts.allowed_undefined.contains(s.name.as_ref())
                     || o.tag_imports[s.index as usize].module != "env" =>
             {
                 let import = &o.tag_imports[s.index as usize];
@@ -1755,7 +1755,7 @@ fn link_impl<'a>(
             let index = global_imports.len() as u32;
             global_imports.push(Import {
                 module: if s.kind == 0 { "GOT.func" } else { "GOT.mem" }.into(),
-                name: s.name.clone(),
+                name: s.name.clone().into_owned(),
                 ty: 0x100 | u32::from(pointer_type),
             });
             dynamic_got.insert(r, index);
@@ -1985,7 +1985,7 @@ fn link_impl<'a>(
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
         let value = if r.0 == synthetic_object {
-            Some(if let Some(section) = section_bounds.get(&s.name) {
+            Some(if let Some(section) = section_bounds.get(s.name.as_ref()) {
                 let bounds = data
                     .iter()
                     .filter(|&&(oi, di)| objects[oi].data_names[di] == *section)
@@ -2007,7 +2007,7 @@ fn link_impl<'a>(
                     bounds.map(|(_, end)| end).max().unwrap_or(data_start)
                 }
             } else {
-                match s.name.as_str() {
+                match s.name.as_ref() {
                     "__heap_base" => heap_base,
                     "__heap_end" => initial.wrapping_mul(opts.page_size) & address_limit,
                     "__data_end" => data_end,
@@ -2023,7 +2023,7 @@ fn link_impl<'a>(
         } else if s.absolute() {
             Some(s.offset)
         } else if s.undefined() {
-            match (s.kind, s.name.as_str()) {
+            match (s.kind, s.name.as_ref()) {
                 (0, "__wasm_call_ctors") => Some(u64::from(ctors_id)),
                 (0, "__wasm_apply_data_relocs") if opts.pic() => Some(u64::from(ctors_id + 1)),
                 (0, "__wasm_init_tls") if opts.shared_memory => Some(u64::from(tls_id)),
@@ -2538,7 +2538,7 @@ fn link_impl<'a>(
             }
             if sym.kind == 1 {
                 // The loader resolves GOT entries by symbol name in env.
-                weak.insert(("env", sym.name.as_str()));
+                weak.insert(("env", sym.name.as_ref()));
             }
         }
         if !weak.is_empty() {
@@ -3229,7 +3229,7 @@ fn link_impl<'a>(
                 {
                     names
                         .entry(index)
-                        .or_insert_with(|| symbol.name.as_str().into());
+                        .or_insert_with(|| symbol.name.as_ref().into());
                 }
             }
         }
@@ -3246,7 +3246,7 @@ fn link_impl<'a>(
         for (index, (r, _)) in weak_functions.iter().enumerate() {
             names.insert(
                 weak_start + index as u32,
-                objects[r.0].symbols[r.1].name.as_str().into(),
+                objects[r.0].symbols[r.1].name.as_ref().into(),
             );
         }
         if opts.shared_memory {
@@ -3292,7 +3292,7 @@ fn link_impl<'a>(
             if sym.kind == 2 {
                 global_names
                     .entry(values[&r] as u32)
-                    .or_insert_with(|| sym.name.as_str().into());
+                    .or_insert_with(|| sym.name.as_ref().into());
             }
             if sym.kind == 2
                 && let Some(debug) = objects[r.0].debug_names.get(&(7, sym.index))
@@ -3303,7 +3303,7 @@ fn link_impl<'a>(
             if sym.kind == 5 {
                 table_names
                     .entry(values[&r] as u32)
-                    .or_insert_with(|| sym.name.as_str().into());
+                    .or_insert_with(|| sym.name.as_ref().into());
             }
         }
         for (&r, &index) in &got {
@@ -3408,7 +3408,7 @@ fn link_impl<'a>(
                 crate::reports::MapSymbol {
                     location,
                     size: s.size,
-                    name: s.name.clone(),
+                    name: s.name.clone().into_owned(),
                     source: objects[r.0].name.clone(),
                 }
             })
