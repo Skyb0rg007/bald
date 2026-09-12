@@ -365,6 +365,26 @@ This verifies dependency completeness on the test host's system-library versions
 it does not establish compatibility with older Linux distributions.
 
 For toolchains that already supply `libLTO`, the worker can still be built alone.
+
+The source SDK builder can also optimize LLVM itself. For example, on Linux with
+Clang/LLD 18 installed:
+
+```sh
+python3 scripts/build-wasm-llvm-sdk.py --directory /path/to/new-hostlto-sdk \
+  --cc clang-18 --cxx clang++-18 --host-lto thin --linker ld.lld-18 --jobs 8
+```
+
+For PGO, build a separate SDK with `--instrument`, package it normally, and run
+representative training links with `LLVM_PROFILE_FILE` pointing into a fresh
+training directory. Merge those profiles with the host compiler's matching
+`llvm-profdata merge`, then build another SDK using `--pgo-profile=FILE` and the
+same LLVM source revision and host compiler. Do not distribute the instrumented
+package. Keep performance-validation applications out of the training set.
+These options change the host compiler backend, not the linked application's LTO
+optimization level. They remain opt-in; measure latency and memory before choosing
+a production build. The SDK stamp records the selected settings and profile hash,
+and rejects reuse under a different configuration.
+
 Advanced LTO controls use a small worker compiled against the compiler's matching
 LLVM development SDK. It invokes LLVM's LTO API, not another linker. Input
 selection, symbol resolution and final linking remain in bald.

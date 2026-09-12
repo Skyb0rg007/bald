@@ -33,12 +33,62 @@ class SourceExtraction(unittest.TestCase):
                 self.assertIn('-DLLVM_FORCE_VC_REVISION='+revision, configure)
                 stamp = json.loads((root/'install/bald-sdk.json').read_text())
                 self.assertEqual(stamp['revision'], revision)
-                self.assertEqual(stamp['recipe'], 4)
-                stamp['recipe'] = 3
+                self.assertEqual(stamp['recipe'], 5)
+                self.assertEqual(stamp['host_lto'], 'off')
+                self.assertIsNone(stamp['profile_sha256'])
+                stamp['recipe'] = 4
                 (root/'install/bald-sdk.json').write_text(json.dumps(stamp))
                 with mock.patch('sys.argv', ['build-sdk', '--directory', str(root), '--toolchain', toolchain]):
                     with self.assertRaisesRegex(RuntimeError, 'SDK identity differs'):
                         builder['main']()
+
+    def test_host_optimization_flags_and_profile_identity(self):
+        for instrumented in [False, True]:
+            with self.subTest(instrumented=instrumented), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root/'source.tar.gz').write_bytes(b'checked source')
+                (root/'source/llvm').mkdir(parents=True)
+                (root/'source/llvm/LICENSE.TXT').write_text('LLVM license')
+                (root/'install').mkdir()
+                profile = root/'training.profdata'
+                profile.write_bytes(b'merged profile')
+                argv = ['build-sdk', '--directory', str(root), '--host-lto', 'thin', '--linker', 'ld.lld-18',
+                        *(['--instrument'] if instrumented else ['--pgo-profile', str(profile)])]
+                revision = builder['REVISION']
+                toolchains = {'emscripten-4.0.14': (revision, hashlib.sha256(b'checked source').hexdigest())}
+                with mock.patch.dict(builder['main'].__globals__, TOOLCHAINS=toolchains), \
+                     mock.patch('sys.argv', argv), mock.patch('subprocess.run') as run:
+                    builder['main']()
+                    configure = run.call_args_list[0].args[0]
+                    self.assertIn('-DLLVM_ENABLE_LTO=Thin', configure)
+                    self.assertIn('-DLLVM_USE_LINKER=ld.lld-18', configure)
+                    self.assertIn('-DLLVM_BUILD_INSTRUMENTED='+('IR' if instrumented else 'OFF'), configure)
+                    self.assertIn('-DLLVM_PROFDATA_FILE='+('' if instrumented else str(profile)), configure)
+                    stamp = json.loads((root/'install/bald-sdk.json').read_text())
+                    self.assertEqual(stamp['instrumented'], instrumented)
+                    self.assertEqual(stamp['profile_sha256'], None if instrumented else hashlib.sha256(profile.read_bytes()).hexdigest())
+                    run.reset_mock()
+                    builder['main']()
+                    self.assertEqual(run.call_count, 1)  # Reuse only the matching installation.
+                    if not instrumented:
+                        profile.write_bytes(b'different profile')
+                        with self.assertRaisesRegex(RuntimeError, 'SDK identity differs'):
+                            builder['main']()
+                    else:
+                        with mock.patch('sys.argv', argv[:-1]):
+                            with self.assertRaisesRegex(RuntimeError, 'SDK identity differs'):
+                                builder['main']()
+
+    def test_invalid_profile_options_fail_before_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            empty = root/'empty.profdata'; empty.touch()
+            for options in [['--pgo-profile', str(root/'missing')], ['--pgo-profile', str(empty)],
+                            ['--instrument', '--pgo-profile', str(empty)]]:
+                with self.subTest(options=options), mock.patch('subprocess.run') as run, \
+                     mock.patch('sys.argv', ['build-sdk', '--directory', str(root), *options]):
+                    with self.assertRaises(SystemExit): builder['main']()
+                    run.assert_not_called()
 
     def archive(self, root, unsafe_component, revision=None):
         archive = root/'source.tar'

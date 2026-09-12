@@ -43,15 +43,29 @@ def main():
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--cc', default='clang')
     p.add_argument('--cxx', default='clang++')
+    p.add_argument('--host-lto', choices=['off', 'thin'], default='off',
+                   help='optimize LLVM itself with ThinLTO; does not change application LTO options')
+    p.add_argument('--linker', help='host linker passed to LLVM_USE_LINKER (for example ld.lld-18)')
+    profile = p.add_mutually_exclusive_group()
+    profile.add_argument('--instrument', action='store_true', help='build LLVM with IR PGO instrumentation for training')
+    profile.add_argument('--pgo-profile', type=Path, help='build LLVM using a merged profile from the same sources/compiler')
     a = p.parse_args()
     revision, source_sha256 = TOOLCHAINS[a.toolchain]
     if a.jobs < 1: p.error('--jobs must be positive')
+    profile_sha256 = None
+    if a.pgo_profile:
+        a.pgo_profile = a.pgo_profile.resolve()
+        if not a.pgo_profile.is_file() or not a.pgo_profile.stat().st_size:
+            p.error('--pgo-profile must name a nonempty merged LLVM profile')
+        profile_sha256 = hashlib.sha256(a.pgo_profile.read_bytes()).hexdigest()
     d = a.directory.resolve(); d.mkdir(parents=True, exist_ok=True)
     install = d/'install'; stamp = install/'bald-sdk.json'
     windows = os.name == 'nt'
     suffix = '.exe' if windows else ''
     identity = {'revision': revision, 'source_sha256': source_sha256,
-                'host': platform.system(), 'machine': platform.machine(), 'recipe': 4}
+                'host': platform.system(), 'machine': platform.machine(), 'recipe': 5,
+                'host_lto': a.host_lto, 'linker': a.linker, 'instrumented': a.instrument,
+                'profile_sha256': profile_sha256, 'cc': a.cc, 'cxx': a.cxx}
     if platform.system() == "Darwin":
         identity["deployment_target"] = os.environ.get("MACOSX_DEPLOYMENT_TARGET")
     if stamp.exists():
@@ -75,6 +89,10 @@ def main():
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(source/'llvm'), '-B', str(build),
                     '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX='+str(install),
                     '-DCMAKE_C_COMPILER='+a.cc, '-DCMAKE_CXX_COMPILER='+a.cxx,
+                    '-DLLVM_ENABLE_LTO='+('Thin' if a.host_lto == 'thin' else 'OFF'),
+                    '-DLLVM_BUILD_INSTRUMENTED='+('IR' if a.instrument else 'OFF'),
+                    '-DLLVM_PROFDATA_FILE='+(str(a.pgo_profile) if a.pgo_profile else ''),
+                    '-DLLVM_USE_LINKER='+(a.linker or ''),
                     # Tarballs lack .git. Keep LLVM's internal bitcode producer
                     # identity equal to the compiler built from this revision;
                     # otherwise it rebuilds every embedded IR symbol table.
@@ -93,6 +111,8 @@ def main():
         subprocess.run(['cmake', '--install', str(build), '--component', component], check=True)
     # Copy the exact source notice into the SDK so cached installations are self-contained.
     (install/'LLVM-NOTICES').write_bytes((source/'llvm/LICENSE.TXT').read_bytes())
+    if a.pgo_profile and hashlib.sha256(a.pgo_profile.read_bytes()).hexdigest() != profile_sha256:
+        raise RuntimeError('PGO profile changed during the build; SDK identity not published')
     stamp.write_text(json.dumps(identity, indent=2)+'\n')
 
 if __name__ == '__main__': main()
