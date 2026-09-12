@@ -365,8 +365,9 @@ fn link_impl<'a>(
     let mut lto = crate::lto::Lto::new();
     let mut libraries = Vec::<crate::dso::Library>::new();
     let mut library_paths = Vec::new();
-    let mut shared_definitions = BTreeMap::new();
-    let mut stubs = BTreeMap::<String, Vec<String>>::new();
+    // Lookup-only maps: input/library order decides winners, not iteration.
+    let mut shared_definitions = HashMap::new();
+    let mut stubs = HashMap::<String, Vec<String>>::new();
     let environment = bald_env::workers();
     ensure!(!environment.invalid(), "invalid RAYON_NUM_THREADS");
     let mut archive_pool = None;
@@ -513,6 +514,14 @@ fn link_impl<'a>(
     if let Some(entry) = &opts.entry {
         roots.push(entry.clone());
     }
+    // Conditional exports select lazy definitions just like -u, but absent
+    // symbols must not become required exports (or activate unrelated stubs).
+    let optional_roots: Vec<_> = opts
+        .export_if_defined
+        .iter()
+        .map(|name| names.intern(name))
+        .filter(|id| extraction.first_unselected_provider(id).is_some())
+        .collect();
     // Appending an archive member cannot displace an earlier COMDAT. Track
     // symbol presence for extraction incrementally; full resolution (including
     // duplicate and signature diagnostics) still runs at closure and before LTO.
@@ -534,6 +543,7 @@ fn link_impl<'a>(
     let mut runtime_hint_cursor = 0;
     if incremental_needed {
         needed.extend(opts.undefined.iter().map(|n| names.intern(n)));
+        needed.extend(optional_roots.iter().copied());
     }
 
     let (mut defs, variants, duplicate_warnings) = loop {
@@ -570,6 +580,7 @@ fn link_impl<'a>(
             needed.clear();
             needed.extend(referenced.iter().copied());
             needed.extend(roots.iter().chain(&opts.undefined).map(|n| names.intern(n)));
+            needed.extend(optional_roots.iter().copied());
         }
         needed.extend(runtime_needed.iter().copied());
         lto.extend_needed(&mut names, &mut needed, !incremental_needed)?;

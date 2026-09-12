@@ -1673,6 +1673,68 @@ process.exitCode = wasi.start(instance);'''
                 self.assertIn('linked WebAssembly module failed validation', result.stderr)
                 self.assertEqual(output.read_bytes(), b'previous output')
 
+    def test_conditional_exports_extract_archive_definitions(self):
+        for wide in [False, True]:
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            target = ['--target=wasm64-unknown-unknown'] if wide else []
+            for mode in ['native', 'full', 'thin']:
+                compile_flags = [*target, *([] if mode == 'native' else ['-flto='+mode])]
+                root = self.obj('conditional_root', 'int result(void){return 1;}', *compile_flags)
+                provider = self.obj('conditional_provider',
+                    'extern int leaf(void); int optional(void){return leaf();}', *compile_flags)
+                weak = self.obj('conditional_weak',
+                    '__attribute__((weak)) int optional_weak(void){return 17;}', *compile_flags)
+                leaf = self.obj('conditional_leaf', 'int leaf(void){return 42;}', *compile_flags)
+                unused = self.obj('conditional_unused',
+                    'extern int missing(void); int poison(void){return missing();}', *compile_flags)
+                archive = self.dir/'conditional.a'; run(AR, 'rcs', archive, unused, weak, leaf, provider)
+                stub = self.dir/'absent.so'; stub.write_text('#STUB\nabsent: poison\n')
+                flags = [*(['-mwasm64'] if wide else []), '--export=result',
+                         '--export-if-defined=optional', '--export-if-defined=optional_weak',
+                         '--export-if-defined=absent']
+                for inputs in [[root, stub, archive], [archive, stub, root]]:
+                    self.compare(inputs, flags,
+                        '[e.result(),e.optional(),e.optional_weak(),e.absent===undefined,e.poison===undefined]',
+                        [1,42,17,True,True])
+                wrapper = self.obj('conditional_wrapper',
+                    'extern int __real_optional(void); int __wrap_optional(void){return __real_optional()+1;}',
+                    *compile_flags)
+                self.compare([root, wrapper, archive], [*flags, '--wrap=optional'],
+                             '[e.__wrap_optional(),e.optional===undefined]', [43,True])
+                # A direct definition satisfies the optional export without
+                # extracting a lazy alternate and its unresolved dependencies.
+                direct = self.obj('conditional_direct', 'int poison(void){return 9;}', *compile_flags)
+                self.compare([root, direct, archive], [*flags, '--export-if-defined=poison'],
+                             'e.poison()', 9)
+                # An optional archive export does not hide real undefined references.
+                for linker in [BINARY, LLD]:
+                    output = self.dir/'previous.wasm'; output.write_bytes(b'previous output')
+                    result = run(linker, '--no-entry', *flags, '--export-if-defined=poison',
+                                 root, archive, '-o', output, ok=False)
+                    self.assertGreater(result.returncode, 0, result.stderr)
+                    self.assertIn('missing', result.stderr)
+                    self.assertEqual(output.read_bytes(), b'previous output')
+
+    def test_stub_dependency_closure_keeps_archive_and_import_order(self):
+        root = self.obj('stub_root', 'extern int host(void); int result(void){return host();}')
+        glue = self.obj('stub_glue', 'extern int host_second(void); int glue(void){return host_second();}')
+        leaf = self.obj('stub_leaf', 'int leaf(void){return 42;}')
+        unused = self.obj('stub_unused', 'extern int missing(void); int unused_bad_name(void){return missing();}')
+        archive = self.dir/'stub_support.a'; run(AR, 'rcs', archive, unused, leaf, glue)
+        stub = self.dir/'imports.so'
+        stub.write_text('#STUB\nhost: glue\nhost_second: leaf,glue\nunused:\n')
+        flags = ['--export-all']
+        imports = '{env:{host:()=>e.glue(),host_second:()=>e.leaf()}}'
+        expression = '[e.result(),e.glue(),e.leaf(),e.unused_bad_name===undefined]'
+        for inputs in [[root, stub, archive], [archive, stub, root]]:
+            for linker in [BINARY, LLD]:
+                output = self.link(inputs, *flags, linker=linker)
+                self.assertEqual(self.execute(output, expression, imports), [42,42,42,True])
+        # Bald's existing map replacement policy is last-definition-wins.
+        stub.write_text('#STUB\nhost: unused_bad_name\nhost: glue\nhost_second: leaf,glue\n')
+        output = self.link([root, stub, archive], *flags)
+        self.assertEqual(self.execute(output, expression, imports), [42,42,42,True])
+
     def test_truncated_archive_headers_preserve_output(self):
         header = b'broken.o/'.ljust(16) + b'0'.ljust(12) + b'0'.ljust(6) + b'0'.ljust(6) + b'644'.ljust(8) + b'0'.ljust(10) + b'`\n'
         for magic in (b'!<arch>\n', b'!<thin>\n'):
