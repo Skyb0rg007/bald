@@ -107,6 +107,21 @@ thread_local! {
 
 pub struct Bump;
 
+/// Reuse large heap allocations for a one-shot linker process. Keep this at
+/// executable entry points: an embedded linker must not change its host's
+/// allocator policy. This is the policy historically used by `bald`.
+#[inline]
+pub fn configure_one_shot_process() {
+    // glibc can mmap large allocations and trim freed heap pages. Retaining
+    // them until process exit avoids repeatedly faulting the same work buffers.
+    // Other platforms retain their allocator's existing policy.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 30);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, i32::MAX);
+    }
+}
+
 #[cfg(unix)]
 #[inline]
 fn reserve_region(size: usize) -> usize {

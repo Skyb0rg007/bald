@@ -474,12 +474,14 @@ fn link_impl<'a>(
     }
     let mut names = crate::names::Names::default();
     let mut extraction =
-        bald_archive_extract::MemberOrder::<usize>::new(lazy.iter().map(|member| {
-            member
-                .definitions()
-                .map(|name| names.intern(name))
-                .collect::<Vec<_>>()
-        }));
+        bald_archive_extract::MemberOrder::<usize, hashbrown::DefaultHashBuilder>::new(
+            lazy.iter().map(|member| {
+                member
+                    .definitions()
+                    .map(|name| names.intern(name))
+                    .collect::<Vec<_>>()
+            }),
+        );
     // Original input order is immutable across generated-object replacement.
     // Native/COMDAT winners are not: those must still be rebuilt on retirement.
     let input_order: hashbrown::HashMap<String, usize> =
@@ -504,11 +506,11 @@ fn link_impl<'a>(
     let mut comdats = HashSet::new();
     let mut native = bald_archive_extract::IdState::new(0)?;
     let mut referenced = Vec::new();
-    // For native, unwrapped links, definitions only accumulate until closure.
+    // Before code generation, unwrapped definitions only accumulate until closure.
     // Preserve the unresolved frontier instead of rebuilding it from every
     // historical reference after each single-member archive extraction. LTO
     // retirement and wrapping keep their full recomputation policy.
-    let incremental_needed = input_order.is_empty() && opts.wrap.is_empty();
+    let mut incremental_needed = opts.wrap.is_empty();
     let mut needed = HashSet::new();
     let mut referenced_cursor = 0;
     let mut roots_cursor = 0;
@@ -554,8 +556,10 @@ fn link_impl<'a>(
             needed.clear();
             needed.extend(referenced.iter().copied());
             needed.extend(roots.iter().chain(&opts.undefined).map(|n| names.intern(n)));
-            needed.extend(runtime_needed.iter().copied());
-            lto.extend_needed(&mut names, &mut needed)?;
+        }
+        needed.extend(runtime_needed.iter().copied());
+        lto.extend_needed(&mut names, &mut needed, !incremental_needed)?;
+        if !incremental_needed {
             crate::wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
         }
         needed
@@ -778,6 +782,10 @@ fn link_impl<'a>(
                 diagnostics,
             )?;
             timer.phase("wasm-lto-worker");
+            // Generated definitions can retire or disappear on later rounds.
+            // Rebuild from authoritative native/IR state after the first LTO;
+            // never retain speculative roots or pre-codegen references here.
+            incremental_needed = false;
             if opts.lto_worker.index_only {
                 return Ok(Vec::new());
             }

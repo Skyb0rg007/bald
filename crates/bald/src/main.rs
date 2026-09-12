@@ -66,20 +66,7 @@ fn run() -> std::result::Result<(), CliFailure> {
         ));
     }
     let timing_start = std::time::Instant::now();
-    // glibc serves every allocation past 128KB with a fresh mmap and
-    // munmaps it on free — each table the link builds is faulted in page by
-    // page and then, on kernels with init_on_free, zeroed again on release,
-    // all inside the process. A linker is one-shot: keep big allocations on
-    // the heap (reused, already-faulted pages) and never trim it back.
-    //
-    // `mallopt` is a glibc knob. Darwin's allocator has no equivalent
-    // interface (its magazine allocator makes the mmap/free decision per
-    // size class internally), so there is nothing to set there.
-    #[cfg(target_os = "linux")]
-    unsafe {
-        libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 30);
-        libc::mallopt(libc::M_TRIM_THRESHOLD, i32::MAX);
-    }
+    bald_bumpalloc::configure_one_shot_process();
     // Collect the expanded command line once: args::parse consumes it, and
     // its hash (with aux-input content folded in after parse) keys the
     // null-link fast path.

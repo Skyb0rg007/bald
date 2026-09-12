@@ -1319,6 +1319,24 @@ helper:
                     self.compare([partial,late],['--export=result','--export=indirect','--export=later'],
                         '[e.result(),e.indirect(),e.later()]',[42,42,2])
 
+    def test_lto_escaped_symbol_names_and_wrapping(self):
+        for width in [32,64]:
+            self.node_flags = MEMORY64_NODE_FLAGS if width == 64 else []
+            for mode in ['full','thin']:
+                flags = ['--target=wasm'+str(width), '-flto='+mode]
+                caller = self.obj('escaped_caller', 'extern int target(int) __asm__("raw.name"); int result(void){return target(5);}', *flags)
+                original = self.obj('escaped_original', 'int target(int) __asm__("raw.name"); int target(int x){return x+30;}', *flags)
+                wrapper = self.obj('escaped_wrapper', 'extern int real(int) __asm__("__real_raw.name"); int wrapped(int) __asm__("__wrap_raw.name"); int wrapped(int x){return real(x)+7;}', *flags)
+                archive = self.dir/'escaped.a'
+                archive.unlink(missing_ok=True)
+                run(AR, 'rcs', archive, original, wrapper)
+                for linker in [BINARY,LLD]:
+                    for wrapped in [False,True]:
+                        out = self.link([caller,archive], '--export=result',
+                                        *(['--wrap=raw.name'] if wrapped else []),
+                                        *(['-mwasm64'] if width == 64 else []), linker=linker)
+                        self.assertEqual(self.execute(out, 'e.result()'), 42 if wrapped else 35)
+
     def test_wrap_exports_and_missing_wrapper(self):
         original=self.obj('wrap_original','int value(int x){return x+1;}')
         wrapper=self.obj('wrap_wrapper','extern int __real_value(int); int __wrap_value(int x){return __real_value(x)*2;}')
