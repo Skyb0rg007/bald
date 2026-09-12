@@ -2598,6 +2598,35 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
         self.compare([a], ['--stack-first', '-z', 'stack-size=32768', '--export-if-defined=result', '--export-if-defined=absent'],
                      '[e.result(), "absent" in e]', [32768,False])
 
+    def test_no_stack_first_and_option_order(self):
+        a = self.obj('layout', '''
+            extern char __stack_low, __stack_high;
+            int value = 42;
+            int data_address(void) { return (int)&value; }
+            int stack_low(void) { return (int)&__stack_low; }
+            int stack_high(void) { return (int)&__stack_high; }
+        ''')
+        flags = ['--export=data_address', '--export=stack_low', '--export=stack_high',
+                 '-z', 'stack-size=32768']
+        expression = '[e.data_address(), e.stack_low(), e.stack_high()]'
+        # The negative spelling is newer than the minimum supported LLVM.
+        # Compare Bald's layouts and bytes to the two existing positive/default
+        # modes without requiring that spelling from the reference linker.
+        for stack_first, variants in [
+            (False, [['--no-stack-first'], ['--stack-first', '--no-stack-first']]),
+            (True, [['--no-stack-first', '--stack-first']]),
+        ]:
+            baseline = self.link([a], *flags, *(['--stack-first'] if stack_first else []))
+            expected_bytes = baseline.read_bytes()
+            expected = self.execute(baseline, expression)
+            self.assertEqual(expected[2] - expected[1], 32768)
+            self.assertEqual(expected[0] >= expected[2], stack_first)
+            for variant in variants:
+                with self.subTest(flags=variant):
+                    out = self.link([a], *flags, *variant)
+                    self.assertEqual(out.read_bytes(), expected_bytes)
+                    self.assertEqual(self.execute(out, expression), expected)
+
     def test_command_destructor_wrapper(self):
         a = self.obj('a', 'volatile int x; void __wasm_call_dtors(void) { x+=21; } int result(int n) { return x+n; }')
         self.compare([a], ['--export=result'], '[e.result(0),e.result(0),e.result(0)]', [0,21,42])
