@@ -107,6 +107,40 @@ def main():
         binary = relocated/'bin'/('bald-wasm'+suffix)
         out = root/'protected.wasm'
         original_manifest = manifest.read_bytes()
+        if definition.get('io_ranges'):
+            # Exercise nonzero offsets, malformed ranges and old per-file
+            # requests directly against the same packaged worker.
+            data = obj.read_bytes()
+            bundle = root/'inputs.bundle'
+            bundle.write_bytes(b'prefix'+data+b'suffix')
+            request_file = root/'worker-request.json'
+            base = {'protocol':1, 'output':str(root/'worker-native'),
+                    'modules':[{'path':str(bundle), 'identifier':'original.bc',
+                                'offset':6, 'size':len(data),
+                                'symbols':{'helper':7, 'unused':5}}]}
+            request_file.write_text(json.dumps(base))
+            subprocess.run([str(worker), str(request_file)], env=env, check=True)
+            generated = {p:p.read_bytes() for p in root.glob('worker-native.*.o')}
+            assert generated
+            request_file.write_text(json.dumps({**base, 'io_ranges':True}))
+            subprocess.run([str(worker), str(request_file)], env=env, check=True)
+            blob = (root/'worker-native.bundle').read_bytes()
+            ranges = json.loads((root/'worker-native.json').read_text())
+            assert [blob[offset:offset+size] for offset,size in ranges] == [
+                generated[p] for p in sorted(generated, key=lambda p:int(p.name.split('.')[-2]))]
+            for changes in [{'offset':-1}, {'size':-1}, {'offset':'bad'},
+                            {'offset':len(data)+13}, {'size':len(data)+13}]:
+                request = {**base, 'modules':[{**base['modules'][0], **changes}]}
+                request_file.write_text(json.dumps(request))
+                result = subprocess.run([str(worker), str(request_file)], env=env,
+                                        text=True, capture_output=True)
+                assert result.returncode != 0 and 'input range' in result.stderr, result.stderr
+                assert all(p.read_bytes() == data for p,data in generated.items())
+            try:
+                manifest.write_text(json.dumps({k:v for k,v in definition.items() if k != 'io_ranges'}))
+                subprocess.run([str(binary), '--no-entry', str(obj), '-o', str(out)], env=env, check=True)
+            finally:
+                manifest.write_bytes(original_manifest)
         if 'worker_sha256' in definition:
             command = [str(binary), '--no-entry', str(obj), '-o', str(out)]
             original_worker = worker.read_bytes()
@@ -145,6 +179,8 @@ def main():
             malformed += [({'worker_sha256': '0'*64}, 'SHA256 mismatch'),
                           ({'worker_sha256': 'invalid'}, 'invalid worker SHA256'),
                           ({'worker_sha256': 42}, 'invalid worker SHA256')]
+        if 'io_ranges' in definition:
+            malformed += [({'io_ranges': 'yes'}, 'invalid worker io_ranges')]
         if 'wasm_metadata' in definition:
             malformed += [({'wasm_metadata': 'missing-reader'}, 'wasm_metadata not found'),
                           ({'wasm_metadata': '../outside.so'}, 'relative path'),
