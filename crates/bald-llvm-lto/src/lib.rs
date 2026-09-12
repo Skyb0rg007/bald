@@ -624,12 +624,27 @@ impl Session {
 
 /// Raw LLVM symbol attributes retain weak, common, visibility and COMDAT
 /// distinctions until the target's resolver interprets them.
-pub struct ModuleMetadata {
+pub struct ModuleMetadata<Name = Vec<u8>> {
     /// The versioned reader guarantees LLVM InputFile's exact symbol order.
     pub worker_symbols_ordered: bool,
     pub triple: Vec<u8>,
     pub linker_options: Vec<u8>,
-    pub symbols: Vec<(Vec<u8>, u32)>,
+    pub symbols: Vec<(Name, u32)>,
+}
+
+impl<Name> ModuleMetadata<Name> {
+    pub fn map_names<T>(self, mut convert: impl FnMut(Name) -> T) -> ModuleMetadata<T> {
+        ModuleMetadata {
+            worker_symbols_ordered: self.worker_symbols_ordered,
+            triple: self.triple,
+            linker_options: self.linker_options,
+            symbols: self
+                .symbols
+                .into_iter()
+                .map(|(name, flags)| (convert(name), flags))
+                .collect(),
+        }
+    }
 }
 
 /// Compiler scheduling and persistent per-module object reuse.
