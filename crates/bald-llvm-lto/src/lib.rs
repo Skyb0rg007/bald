@@ -1,4 +1,4 @@
-//! Shared LLVM C LTO interface for Mach-O and PE/COFF.
+//! Shared LLVM LTO interfaces for Mach-O, PE/COFF and WebAssembly.
 //!
 //! This is a DIFFERENT interface from the one `bald-lto` speaks. That crate
 //! implements the GNU linker-plugin API (`ld-plugin.h`), where the compiler's
@@ -7,9 +7,11 @@
 //! bitcode module to a code generator, say which symbols must survive, and get
 //! back native objects to link normally.
 //!
-//! ThinLTO inputs use LLVM's parallel, cached ThinLTO pipeline. Mixed inputs
+//! ThinLTO inputs use LLVM's parallel, cached ThinLTO pipeline. By default, mixed inputs
 //! compile through separate full/ThinLTO generators with native symbol resolution
 //! across that boundary; incompatible module flags are never merged.
+//! An optional version-matched C++ worker coordinates prevailing definitions
+//! across those pipelines without isolating each module when definitions overlap.
 //!
 //! The library is loaded dynamically on Unix and Windows. The driver supplies
 //! its path, using `-lto_library` for Mach-O or `--lto-library` for PE. Use the
@@ -351,6 +353,73 @@ pub struct Session {
 }
 
 impl Session {
+    /// Select an explicitly requested resolution worker. Legacy links keep
+    /// their existing in-process compiler and do not probe for executables.
+    pub fn native_worker(&self, explicit: Option<&Path>) -> Result<Option<std::path::PathBuf>> {
+        if explicit.is_none() {
+            return Ok(None);
+        }
+        worker::Options {
+            executable: explicit.map(Path::to_owned),
+            ..Default::default()
+        }
+        .executable(&self.lib.path, &self.version()?, true)
+    }
+
+    pub fn compile_native(
+        &self,
+        executable: &Path,
+        modules: &[&[u8]],
+        native_definitions: &[String],
+        options: CompileOptions<'_>,
+        pic: bool,
+    ) -> Result<Vec<Vec<u8>>> {
+        let identifiers: Vec<_> = (0..modules.len())
+            .map(|i| format!("bald-module-{i}"))
+            .collect();
+        let modules: Vec<_> = modules
+            .iter()
+            .zip(&identifiers)
+            .map(|(bytes, identifier)| worker::Module {
+                identifier,
+                bytes,
+                resolutions: worker::Resolutions::Named(Default::default()),
+            })
+            .collect();
+        let mut optimize = 2;
+        let backend: Vec<_> = options
+            .backend
+            .iter()
+            .filter_map(|arg| {
+                if let Some(level) = arg
+                    .strip_prefix("-O")
+                    .filter(|level| matches!(*level, "0" | "1" | "2" | "3"))
+                {
+                    optimize = level.parse().unwrap();
+                    None
+                } else {
+                    Some(arg.clone())
+                }
+            })
+            .collect();
+        worker::compile_native(
+            executable,
+            worker::Request {
+                options: &worker::Options::default(),
+                modules: &modules,
+                skipped: &[],
+                output: Path::new("bald-lto"),
+                optimize,
+                threads: options.threads,
+                pic,
+                cache: options.cache_dir,
+                llvm_args: &backend,
+                io_ranges: true,
+                in_process: None,
+            },
+            native_definitions,
+        )
+    }
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {
             compiler_options: std::cell::RefCell::new(None),
