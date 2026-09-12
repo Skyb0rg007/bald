@@ -590,12 +590,15 @@ fn link_impl<'a>(
         needed
             .retain(|n| !native.is_defined(*n) && !shared_definitions.contains_key(names.get(*n)));
         loop {
-            let dependencies: Vec<_> = needed
-                .iter()
-                .filter_map(|name| stubs.get(names.get(*name)))
-                .flatten()
-                .cloned()
-                .collect();
+            let mut dependencies = Vec::new();
+            for name in &needed {
+                if let Some(pending) = stubs.get_mut(names.get(*name)) {
+                    // Dependencies become permanent roots below, including
+                    // across LTO retirement. Activate each list only once;
+                    // retain its key to keep allowing the corresponding import.
+                    dependencies.append(pending);
+                }
+            }
             let mut changed = false;
             for name in dependencies {
                 if !roots.contains(&name) {
@@ -1084,6 +1087,10 @@ fn link_impl<'a>(
         .iter()
         .filter(|name| !suppressed_exports.contains(*name))
     {
+        if name == "__wasm_call_ctors" && !defs.contains_key(name) {
+            want_ctors = true;
+            continue;
+        }
         if opts.shared_memory && runtime_names.contains(&name.as_str()) && !defs.contains_key(name)
         {
             runtime_exports.insert(name.clone());

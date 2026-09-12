@@ -136,6 +136,18 @@ def main():
                                             text=True, capture_output=True)
                     assert result.returncode != 0 and 'resolution' in result.stderr, result.stderr
                     assert all(p.read_bytes() == data for p,data in generated.items())
+            if definition.get('packed_symbols'):
+                packed = {**base, 'modules':[{**base['modules'][0], 'symbols':'75'}]}
+                request_file.write_text(json.dumps(packed))
+                subprocess.run([str(worker), str(request_file)], env=env, check=True)
+                assert all(p.read_bytes() == data for p,data in generated.items())
+                for values in ['', '7', '750', '7W', '7/', '7a', '7\0', '7雪']:
+                    request = {**base, 'modules':[{**base['modules'][0], 'symbols':values}]}
+                    request_file.write_text(json.dumps(request))
+                    result = subprocess.run([str(worker), str(request_file)], env=env,
+                                            text=True, capture_output=True)
+                    assert result.returncode != 0 and 'resolution' in result.stderr, result.stderr
+                    assert all(p.read_bytes() == data for p,data in generated.items())
             request_file.write_text(json.dumps({**base, 'io_ranges':True}))
             subprocess.run([str(worker), str(request_file)], env=env, check=True)
             blob = (root/'worker-native.bundle').read_bytes()
@@ -151,7 +163,7 @@ def main():
                 assert result.returncode != 0 and 'input range' in result.stderr, result.stderr
                 assert all(p.read_bytes() == data for p,data in generated.items())
             try:
-                for omitted in ['io_ranges', 'ordered_symbols', 'wasm_metadata', 'in_process']:
+                for omitted in ['io_ranges', 'ordered_symbols', 'packed_symbols', 'wasm_metadata', 'in_process']:
                     manifest.write_text(json.dumps({k:v for k,v in definition.items() if k != omitted}))
                     subprocess.run([str(binary), '--no-entry', str(obj), '-o', str(out)], env=env, check=True)
             finally:
@@ -198,6 +210,8 @@ def main():
             malformed += [({'io_ranges': 'yes'}, 'invalid worker io_ranges')]
         if 'ordered_symbols' in definition:
             malformed += [({'ordered_symbols': 'yes'}, 'invalid worker ordered_symbols')]
+        if 'packed_symbols' in definition:
+            malformed += [({'packed_symbols': 'yes'}, 'invalid worker packed_symbols')]
         if 'wasm_metadata' in definition:
             malformed += [({'wasm_metadata': 'missing-reader'}, 'wasm_metadata not found'),
                           ({'wasm_metadata': '../outside.so'}, 'relative path'),

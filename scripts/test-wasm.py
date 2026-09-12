@@ -1715,6 +1715,19 @@ process.exitCode = wasi.start(instance);'''
                     self.assertIn('missing', result.stderr)
                     self.assertEqual(output.read_bytes(), b'previous output')
 
+    def test_conditional_constructor_dispatcher_export(self):
+        for wide in [False, True]:
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            for mode in ['native', 'full', 'thin']:
+                obj = self.obj('conditional_ctor',
+                    'static volatile int value; __attribute__((constructor)) void init(void){value++;}'
+                    ' int result(void){return value;}',
+                    *(['--target=wasm64'] if wide else []),
+                    *([] if mode == 'native' else ['-flto='+mode]))
+                self.compare([obj], [*(['-mwasm64'] if wide else []), '--export=result',
+                             '--export-if-defined=__wasm_call_ctors'],
+                             '[e.result(),(e.__wasm_call_ctors(),e.result())]', [0,1])
+
     def test_stub_dependency_closure_keeps_archive_and_import_order(self):
         root = self.obj('stub_root', 'extern int host(void); int result(void){return host();}')
         glue = self.obj('stub_glue', 'extern int host_second(void); int glue(void){return host_second();}')

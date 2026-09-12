@@ -129,6 +129,7 @@ def main():
         if not args.worker:
             manifest['io_ranges'] = True
             manifest['ordered_symbols'] = True
+            manifest['packed_symbols'] = True
         (backend/'backend.json').write_text(json.dumps(manifest, indent=2)+'\n')
         if (ROOT/'LICENSE').is_file():
             shutil.copy2(ROOT/'LICENSE', notices/'LICENSE')
