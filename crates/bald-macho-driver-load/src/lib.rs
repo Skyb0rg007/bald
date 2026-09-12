@@ -425,6 +425,7 @@ pub enum DylibKind {
 
 pub struct LoadedInputs<'link> {
     pub paths: Vec<std::path::PathBuf>,
+    pub duplicate_archives: Vec<std::path::PathBuf>,
     pub objects: Vec<macho_input::MachoObject<'link>>,
     pub dylib_paths: Vec<(std::path::PathBuf, DylibKind, bool, &'link [u8])>,
     pub target_cputype: i32,
@@ -471,6 +472,23 @@ pub fn load<'link>(
         target_cputype,
         request.options.objc_load,
     )?;
+    let mut duplicate_archives = Vec::new();
+    if request.options.warn_duplicate_libraries {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut warned = rustc_hash::FxHashSet::default();
+        for ((path, _, _), input) in paths.iter().zip(&loaded) {
+            if matches!(
+                input,
+                LoadedInput::Object(_) | LoadedInput::Bitcode(_) | LoadedInput::Dylib(..)
+            ) {
+                continue;
+            }
+            let identity = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+            if !seen.insert(identity.clone()) && warned.insert(identity) {
+                duplicate_archives.push(path.clone());
+            }
+        }
+    }
     let mut state = partition_loaded_inputs(loaded);
     let explicit_dylibs = state.dylibs.len();
 
@@ -501,6 +519,7 @@ pub fn load<'link>(
 
     Ok(LoadedInputs {
         paths: paths.into_iter().map(|(path, _, _)| path).collect(),
+        duplicate_archives,
         objects: state.objects,
         dylib_paths: state.dylibs,
         target_cputype,

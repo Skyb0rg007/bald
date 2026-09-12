@@ -62,6 +62,14 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
             None
         })
     };
+    let ordinary_section_live = |object, section, sec: &bald_macho_input::MachoSection| {
+        // Compact-unwind records have their own function-level filter below.
+        sec.sectname != "__compact_unwind"
+            && !matches!(sec.segname.as_str(), "__LD" | "__LLVM" | "__DWARF")
+            && live.is_none_or(|sections| {
+                sections.get(AtomId::from_indices_unchecked(object, section)) == Some(true)
+            })
+    };
     // --- Discover imports and synthesize __stubs / __got. -------------------
     // For a dynamic executable, an undefined external that a dylib exports is
     // an import. How it is referenced decides its machinery: a call needs a
@@ -91,7 +99,10 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         let mut import_kinds = vec![None; names.len()];
         for (object_index, obj) in objects.iter().enumerate() {
             let object_id = ObjectId::from_usize_unchecked(object_index);
-            for sec in &obj.sections {
+            for (section_index, sec) in obj.sections.iter().enumerate() {
+                if !ordinary_section_live(object_index, section_index, sec) {
+                    continue;
+                }
                 for r in &sec.relocs {
                     if !r.is_extern() {
                         continue;
@@ -203,7 +214,10 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     // each table's first-reference order and definition updates independent.
     for (oi, obj) in objects.iter().enumerate() {
         let object_id = ObjectId::from_usize_unchecked(oi);
-        for sec in &obj.sections {
+        for (section_index, sec) in obj.sections.iter().enumerate() {
+            if !ordinary_section_live(oi, section_index, sec) {
+                continue;
+            }
             for r in &sec.relocs {
                 if !r.is_extern() {
                     continue;
@@ -414,7 +428,11 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     if !has_dyld || pers_idx.contains_key(&name) {
                         continue;
                     }
-                    if import_ord_of(name).is_some() {
+                    if !sym.is_defined_sect()
+                        && !globals.contains_key(&name)
+                        && import_ord_of(name).is_some()
+                    {
+                        import_all.insert(name);
                         pers_idx
                             .insert(name, PersonalityId::from_usize_unchecked(pers_names.len()));
                         pers_names.push(name);

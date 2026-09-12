@@ -12,6 +12,80 @@ fn success(command: &mut Command) -> String {
 }
 
 #[test]
+fn library_warnings_follow_live_references_and_warning_controls() {
+    if !have_arm64_clang() {
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc("main.c", "int used(void); int unused(void); int dead(void) { return unused(); } int main(void) { return used(); }");
+    let stub = |stem: &str| {
+        let path = t.path(&format!("{stem}.tbd"));
+        std::fs::write(&path, format!("--- !tapi-tbd-v3\narchs: [ arm64 ]\nplatform: macosx\ninstall-name: /example/lib{stem}.dylib\nexports:\n  - archs: [ arm64 ]\n    symbols: [ _{stem} ]\n...\n")).unwrap();
+        path
+    };
+    let used = stub("used");
+    let unused = stub("unused");
+    let alias = t.path("alias.tbd");
+    std::fs::copy(&used, &alias).unwrap();
+    let member = t.cc("archive.c", "int archived(void) { return 1; }");
+    let archive = t.path("libarchive.a");
+    success(Command::new("llvm-ar").arg("crs").arg(&archive).arg(member));
+    let link = |flags: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .env("BALD_CACHE", t.path("cache"))
+            .args(["--no-fork", "--stats", "-o"])
+            .arg(t.path("out"))
+            .arg(&object)
+            .arg(&used)
+            .arg(&alias)
+            .arg(&unused)
+            .arg(&archive)
+            .arg(&archive)
+            .args(flags)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), stderr)
+    };
+    let flags = [
+        "-dead_strip",
+        "-warn_unused_dylibs",
+        "-warn_duplicate_libraries",
+    ];
+    // Repeat the same command: a cached output must not hide diagnostics.
+    for _ in 0..2 {
+        let (ok, stderr) = link(&flags);
+        assert!(ok, "{stderr}");
+        assert_eq!(stderr.matches("duplicate library:").count(), 2, "{stderr}");
+        assert!(
+            stderr.contains("unused dylib: /example/libunused.dylib"),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains("unused dylib: /example/libused.dylib"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("null-link"), "{stderr}");
+    }
+    let symbols = success(Command::new("llvm-nm").arg("-u").arg(t.path("out")));
+    assert!(
+        symbols.contains("_used") && !symbols.contains("_unused"),
+        "{symbols}"
+    );
+    let (ok, stderr) = link(&["-warn_unused_dylibs"]);
+    assert!(ok && !stderr.contains("unused dylib:"), "{stderr}");
+    let (ok, stderr) = link(&[&flags[..], &["--fatal-warnings"]].concat());
+    assert!(!ok && stderr.contains("warning:"), "{stderr}");
+    for disable in [
+        vec!["-no_warn_unused_dylibs", "-no_warn_duplicate_libraries"],
+        vec!["--no-warnings", "--fatal-warnings"],
+    ] {
+        let (ok, stderr) = link(&[&flags[..], &disable].concat());
+        assert!(ok && !stderr.contains("warning:"), "{stderr}");
+    }
+}
+
+#[test]
 fn ast_paths_match_reference_debug_map() {
     if !have_arm64_clang() || Command::new("ld64.lld").arg("--version").output().is_err() {
         eprintln!("skipping: Mach-O LLVM tools unavailable");

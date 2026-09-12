@@ -31,6 +31,7 @@ use image::{BuiltImage, ImageLink, ImageOptions, ImageRequest, ImageSynthetics};
 pub struct LinkedImage {
     pub image: Vec<u8>,
     pub map: Option<String>,
+    pub unused_dylibs: Vec<String>,
 }
 
 pub fn link(
@@ -107,6 +108,20 @@ pub fn link(
         import_ordinal: &import_ordinal,
         flat_ok,
     });
+    let unused_dylibs = if opts.warn_unused_dylibs {
+        let used: rustc_hash::FxHashSet<_> = import_all
+            .iter()
+            .filter_map(|name| import_ordinal.get(name).map(|ordinal| ordinal.raw()))
+            .collect();
+        dylibs
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !used.contains(&(*index as i64 + 1)))
+            .map(|(_, dylib)| dylib.install_name.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
         sectcreate: opts.sectcreate,
         has_init: opts.init.is_some(),
@@ -321,5 +336,6 @@ pub fn link(
     Ok(LinkedImage {
         image: emitted.image,
         map: emitted.map,
+        unused_dylibs,
     })
 }

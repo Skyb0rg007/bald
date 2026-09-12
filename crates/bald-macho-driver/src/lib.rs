@@ -96,6 +96,8 @@ fn link_inner(
     // The null-link proof covers the image, not the requested LTO side file.
     if macho_args.object_path_lto.is_none()
         && macho_args.dependency_info.is_none()
+        && !macho_args.warn_unused_dylibs
+        && !macho_args.warn_duplicate_libraries
         && let FastVerdict::Null(plan) = cached_fast_relink(input_context.cache_read(), inputs)
     {
         // chmod changes ctime, not the output identity used by the null-link
@@ -109,6 +111,7 @@ fn link_inner(
 
     let LoadedInputs {
         mut paths,
+        duplicate_archives,
         mut objects,
         dylib_paths,
         target_cputype,
@@ -130,6 +133,10 @@ fn link_inner(
         },
         &mut |phase| timer.phase(phase),
     )?;
+
+    for path in duplicate_archives {
+        diagnostics.warn(format_args!("duplicate library: {}", path.display()));
+    }
 
     for (path, bytes) in &lto_objects {
         // Refuse an input alias before opening the side output for writing.
@@ -178,6 +185,24 @@ fn link_inner(
 
     paths.extend(parsed_dylibs.dependency_paths);
     let dylibs = parsed_dylibs.dylibs;
+    let explicit_install_names: rustc_hash::FxHashSet<_> = if macho_args.warn_unused_dylibs {
+        dylibs
+            .iter()
+            .take(explicit_dylibs)
+            .map(|dylib| dylib.install_name.clone())
+            .collect()
+    } else {
+        Default::default()
+    };
+    if macho_args.warn_duplicate_libraries {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut warned = rustc_hash::FxHashSet::default();
+        for dylib in dylibs.iter().take(explicit_dylibs) {
+            if !seen.insert(&dylib.install_name) && warned.insert(&dylib.install_name) {
+                diagnostics.warn(format_args!("duplicate library: {}", dylib.install_name));
+            }
+        }
+    }
 
     // Read synthetic section contents before the backend starts writing.
     let sectcreate: Vec<(String, String, Vec<u8>)> = macho_args
@@ -192,6 +217,7 @@ fn link_inner(
         .collect::<Result<Vec<_>>>()?;
 
     let options = MachoOpts {
+        warn_unused_dylibs: macho_args.warn_unused_dylibs,
         kind: if macho_args.bundle {
             OutputKind::Bundle
         } else if shared {
@@ -243,6 +269,13 @@ fn link_inner(
         &weak_dylibs,
         &mut |phase| timer.phase(phase),
     )?;
+    for name in &linked.unused_dylibs {
+        if explicit_install_names.contains(name) {
+            diagnostics.warn(format_args!(
+                "unused dylib: {name} supplies no live symbols"
+            ));
+        }
+    }
     if let (Some(path), Some(map)) = (map_file, linked.map) {
         write_artifact(path, map.as_bytes(), output_transaction)
             .with_context(|| format!("cannot write map file {}", path.display()))?;

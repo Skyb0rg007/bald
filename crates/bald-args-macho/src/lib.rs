@@ -7,6 +7,8 @@ pub struct MachoArgs {
     /// The `-arch` slice requested from universal inputs.
     pub arch: Option<String>,
     pub dead_strip: bool,
+    pub warn_unused_dylibs: bool,
+    pub warn_duplicate_libraries: bool,
     pub bundle: bool,
     pub objc_load: bool,
     pub undefined_dynamic: bool,
@@ -46,6 +48,8 @@ impl Default for MachoArgs {
             framework_dirs: Vec::new(),
             arch: None,
             dead_strip: false,
+            warn_unused_dylibs: false,
+            warn_duplicate_libraries: false,
             bundle: false,
             objc_load: false,
             undefined_dynamic: false,

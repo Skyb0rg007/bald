@@ -21,7 +21,11 @@ real linker takes it. The symbol table carries what ld64's does — the
 synthesized `__mh_execute_header`/`__mh_dylib_header`, local functions and
 local data, minus the assembler's `L`/`l` temporaries — so a backtrace
 through a `static` function resolves to its own name instead of the
-nearest preceding global. Mach-O diagnostics also honor `-demangle`, including
+nearest preceding global. `-warn_duplicate_libraries` reports repeated archives
+and dylib install names; `-warn_unused_dylibs` reports explicit dylibs that supply
+no live symbols, accounting for dead stripping. Their `-no_warn_*` counterparts
+disable the warnings, and unchanged links repeat requested diagnostics.
+Mach-O diagnostics also honor `-demangle`, including
 undefined and duplicate C++ symbols in final and `-r` partial links. Verified
 structurally with the LLVM binutils and
 differentially against `ld64.lld`, both for the instruction stream and,

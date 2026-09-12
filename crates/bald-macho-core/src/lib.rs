@@ -152,6 +152,7 @@ impl OutputMode {
 
 pub struct MachoOpts<'a> {
     pub kind: OutputKind,
+    pub warn_unused_dylibs: bool,
     pub entry: &'a str,
     /// Render C++ symbol names readably in diagnostics.
     pub demangle: bool,
