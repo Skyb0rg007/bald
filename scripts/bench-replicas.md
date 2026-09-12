@@ -127,8 +127,13 @@ and affinity. The stable Rust schedule differs from the historical Python
 schedule; this is a new runner, not a bit-for-bit replay of historical launches.
 
 The child prepares its environment/cwd/descriptors before a handshake. Timing
-starts on release immediately before exec, ends at the original process's
-exit, and excludes subsequent descendant draining and output validation.
+starts on release immediately before exec and ends when the launcher observes
+the original process's exit event. Status reaping, descendant draining and
+output validation are outside timing. The interval still includes dispatch
+and notification latency; it is not an exact kernel exit timestamp or CPU time.
+Reports record `timing_boundary: "release-to-exit-observed"`. Earlier reports
+without this field included the first status-reaping call too; do not pool
+samples across these timing boundaries. Runner fingerprints distinguish builds.
 Linux uses pidfd exit events (kernel support required); macOS uses kqueue.
 Timeout/error cleanup targets only the launched process group. Windows is not
 supported by this runner; other platform-specific benchmark tools are unchanged.

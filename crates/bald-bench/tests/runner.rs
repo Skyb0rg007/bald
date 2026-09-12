@@ -90,6 +90,7 @@ fn real_screen_and_fixed_confirmation() {
     assert!(output.status.success(), "{:?}", output);
     let report = f.read();
     assert_eq!(report["status"], "complete");
+    assert_eq!(report["timing_boundary"], "release-to-exit-observed");
     assert_eq!(report["blocks"].as_array().unwrap().len(), 2);
     assert!(report["summary"]["passes"].is_null());
     assert_eq!(report["acceptance_eligible"], false);
