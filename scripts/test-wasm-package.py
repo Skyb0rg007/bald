@@ -122,6 +122,20 @@ def main():
             subprocess.run([str(worker), str(request_file)], env=env, check=True)
             generated = {p:p.read_bytes() for p in root.glob('worker-native.*.o')}
             assert generated
+            if definition.get('ordered_symbols'):
+                # Source definition order is helper, unused. Count and bit checks
+                # reject invalid positional requests before publishing objects.
+                ordered = {**base, 'modules':[{**base['modules'][0], 'symbols':[7,5]}]}
+                request_file.write_text(json.dumps(ordered))
+                subprocess.run([str(worker), str(request_file)], env=env, check=True)
+                assert all(p.read_bytes() == data for p,data in generated.items())
+                for values in [[7], [7,5,0], [7,-1], [7,32], [7,'bad']]:
+                    request = {**base, 'modules':[{**base['modules'][0], 'symbols':values}]}
+                    request_file.write_text(json.dumps(request))
+                    result = subprocess.run([str(worker), str(request_file)], env=env,
+                                            text=True, capture_output=True)
+                    assert result.returncode != 0 and 'resolution' in result.stderr, result.stderr
+                    assert all(p.read_bytes() == data for p,data in generated.items())
             request_file.write_text(json.dumps({**base, 'io_ranges':True}))
             subprocess.run([str(worker), str(request_file)], env=env, check=True)
             blob = (root/'worker-native.bundle').read_bytes()
@@ -137,8 +151,9 @@ def main():
                 assert result.returncode != 0 and 'input range' in result.stderr, result.stderr
                 assert all(p.read_bytes() == data for p,data in generated.items())
             try:
-                manifest.write_text(json.dumps({k:v for k,v in definition.items() if k != 'io_ranges'}))
-                subprocess.run([str(binary), '--no-entry', str(obj), '-o', str(out)], env=env, check=True)
+                for omitted in ['io_ranges', 'ordered_symbols', 'wasm_metadata']:
+                    manifest.write_text(json.dumps({k:v for k,v in definition.items() if k != omitted}))
+                    subprocess.run([str(binary), '--no-entry', str(obj), '-o', str(out)], env=env, check=True)
             finally:
                 manifest.write_bytes(original_manifest)
         if 'worker_sha256' in definition:
@@ -181,6 +196,8 @@ def main():
                           ({'worker_sha256': 42}, 'invalid worker SHA256')]
         if 'io_ranges' in definition:
             malformed += [({'io_ranges': 'yes'}, 'invalid worker io_ranges')]
+        if 'ordered_symbols' in definition:
+            malformed += [({'ordered_symbols': 'yes'}, 'invalid worker ordered_symbols')]
         if 'wasm_metadata' in definition:
             malformed += [({'wasm_metadata': 'missing-reader'}, 'wasm_metadata not found'),
                           ({'wasm_metadata': '../outside.so'}, 'relative path'),

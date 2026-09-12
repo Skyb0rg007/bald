@@ -1777,6 +1777,49 @@ counter:
                             events = json.loads(trace.read_text())['traceEvents']
                             self.assertEqual(sum(e['name'] == 'wasm-lto-worker' for e in events), 1)
 
+    def test_bitcode_archive_metadata_order_and_fallback(self):
+        for width in [32,64]:
+            self.node_flags = MEMORY64_NODE_FLAGS if width == 64 else []
+            for mode in ['full','thin']:
+                flags = ['--target=wasm'+str(width), '-flto='+mode]
+                main = self.obj('parallel_main', 'extern int value17(void); int result(void){return value17()+25;}', *flags)
+                members = [self.obj('parallel_'+str(i), 'int value'+str(i)+'(void){return '+str(i)+';}', *flags)
+                           for i in range(40)]
+                # One selected member requires the serial producer-upgrade route.
+                subprocess.run([CLANG, *flags, '-O1', '-c', str(members[17].with_suffix('.c')),
+                                '-o', str(members[17])], check=True,
+                               env={**os.environ, 'LLVM_OVERRIDE_PRODUCER':'parallel-fallback-test'})
+                archive = self.dir/'parallel.a'
+                archive.unlink(missing_ok=True)
+                run(AR, 'rcs', archive, *members)
+                hashes = []
+                for threads in [1,4]:
+                    out = self.link([main,archive], '--export=result', '--threads='+str(threads),
+                                    *(['-mwasm64'] if width == 64 else []))
+                    self.assertEqual(self.execute(out, 'e.result()'), 42)
+                    hashes.append(out.read_bytes())
+                self.assertEqual(*hashes)
+                out = self.link([main,archive], '--export=result',
+                                *(['-mwasm64'] if width == 64 else []), linker=LLD)
+                self.assertEqual(self.execute(out, 'e.result()'), 42)
+                bad_native = self.dir/'bad-native.o'; bad_native.write_bytes(b'bad native')
+                bad_bitcode = self.dir/'bad-bitcode.o'; bad_bitcode.write_bytes(b'BC\xc0\xdeinvalid')
+                bad_archive = self.dir/'parallel-bad.a'
+                bad_archive.unlink(missing_ok=True)
+                # A later bitcode decoding error must not overtake the earlier
+                # native-member diagnostic from the ordered consumption loop.
+                run(AR, 'rcS', bad_archive, *members[:5], bad_native, *members[5:], bad_bitcode)
+                errors = []
+                for threads in [1,4]:
+                    protected = self.dir/'protected.wasm'; protected.write_bytes(b'preserve')
+                    result = run(BINARY, '--no-entry', main, bad_archive, '--threads='+str(threads),
+                                 '-o', protected, ok=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(protected.read_bytes(), b'preserve')
+                    errors.append(result.stderr)
+                self.assertEqual(*errors)
+                self.assertIn('bad-native.o', errors[0])
+
     def test_advanced_lto_module_local_alias_targets(self):
         worker=Path(BINARY).with_name('bald-lto-worker')
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')

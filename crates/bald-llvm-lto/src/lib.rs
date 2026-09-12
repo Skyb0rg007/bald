@@ -587,6 +587,7 @@ impl Session {
             })
             .collect();
         Ok(ModuleMetadata {
+            worker_symbols_ordered: false,
             triple: string(self.lib.module_target),
             linker_options: string(self.lib.module_linkeropts),
             symbols,
@@ -624,6 +625,8 @@ impl Session {
 /// Raw LLVM symbol attributes retain weak, common, visibility and COMDAT
 /// distinctions until the target's resolver interprets them.
 pub struct ModuleMetadata {
+    /// The versioned reader guarantees LLVM InputFile's exact symbol order.
+    pub worker_symbols_ordered: bool,
     pub triple: Vec<u8>,
     pub linker_options: Vec<u8>,
     pub symbols: Vec<(Vec<u8>, u32)>,
