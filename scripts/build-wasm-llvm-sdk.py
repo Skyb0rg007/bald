@@ -51,7 +51,7 @@ def main():
     windows = os.name == 'nt'
     suffix = '.exe' if windows else ''
     identity = {'revision': revision, 'source_sha256': source_sha256,
-                'host': platform.system(), 'machine': platform.machine(), 'recipe': 3}
+                'host': platform.system(), 'machine': platform.machine(), 'recipe': 4}
     if platform.system() == "Darwin":
         identity["deployment_target"] = os.environ.get("MACOSX_DEPLOYMENT_TARGET")
     if stamp.exists():
@@ -75,6 +75,10 @@ def main():
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(source/'llvm'), '-B', str(build),
                     '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX='+str(install),
                     '-DCMAKE_C_COMPILER='+a.cc, '-DCMAKE_CXX_COMPILER='+a.cxx,
+                    # Tarballs lack .git. Keep LLVM's internal bitcode producer
+                    # identity equal to the compiler built from this revision;
+                    # otherwise it rebuilds every embedded IR symbol table.
+                    '-DLLVM_APPEND_VC_REV=ON', '-DLLVM_FORCE_VC_REVISION='+revision,
                     *(['-DCMAKE_OSX_DEPLOYMENT_TARGET='+os.environ['MACOSX_DEPLOYMENT_TARGET']] if platform.system()=='Darwin' and 'MACOSX_DEPLOYMENT_TARGET' in os.environ else []),
                     '-DLLVM_TARGETS_TO_BUILD=WebAssembly', '-DLLVM_BUILD_LLVM_DYLIB='+('OFF' if windows else 'ON'),
                     '-DLLVM_LINK_LLVM_DYLIB='+('OFF' if windows else 'ON'), '-DLLVM_DYLIB_COMPONENTS=LTO;WebAssembly',
