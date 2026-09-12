@@ -3354,7 +3354,7 @@ fn link_impl<'a>(
                 });
         if let Some(pool) = archive_pool
             .as_ref()
-            .filter(|pool| overlap && pool.current_num_threads() >= 4)
+            .filter(|pool| overlap && pool.current_num_threads() >= 2)
         {
             // Only custom metadata is appended from this point. Validate the
             // immutable core while the same bounded pool renders its names.

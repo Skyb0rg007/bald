@@ -1660,7 +1660,7 @@ process.exitCode = wasi.start(instance);'''
                 self.assertEqual(self.execute(output, 'e['+json.dumps(symbols[0])+']()'), 42)
                 if expected is None: expected = output.read_bytes()
                 self.assertEqual(output.read_bytes(), expected)
-                if threads >= 4:
+                if threads >= 2:
                     self.assertIn('wasm-names-and-validation',
                                   [e.get('name') for e in json.loads(trace.read_text())['traceEvents']])
             position = original.index(b'\x01' * 300 + b'\x41\x2a\x0b')
@@ -1672,6 +1672,58 @@ process.exitCode = wasi.start(instance);'''
                 self.assertGreater(result.returncode, 0)
                 self.assertIn('linked WebAssembly module failed validation', result.stderr)
                 self.assertEqual(output.read_bytes(), b'previous output')
+
+    def test_bitcode_archive_metadata_checked_across_index_formats(self):
+        import struct
+        for wide in [False, True]:
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            target = ['--target=wasm64'] if wide else []
+            flags = ['--export=result', *(['-mwasm64'] if wide else [])]
+            for mode in ['full', 'thin']:
+                root = self.obj('indexed_root', 'extern int helper(void); int result(void){return helper();}', *target)
+                helper = self.obj('indexed_helper', 'int helper(void){return 42;}', *target, '-flto='+mode)
+                unused = self.obj('indexed_unused', 'extern int missing(void); int unused(void){return missing();}', *target, '-flto='+mode)
+                archive = self.dir/'indexed.a'; archive.unlink(missing_ok=True)
+                run(AR, 'rcs', archive, unused, helper)
+                original = archive.read_bytes()
+                size = int(original[56:66]); body = original[68:68+size]
+                count = int.from_bytes(body[:4], 'big'); self.assertGreater(count, 0)
+                delta = 4+4*count
+                body64 = struct.pack('>Q', count) + b''.join(
+                    struct.pack('>Q', int.from_bytes(body[4+4*i:8+4*i], 'big')+delta)
+                    for i in range(count)) + body[4+4*count:]
+                header = bytearray(original[8:68]); header[:16] = b'/SYM64/'.ljust(16)
+                header[48:58] = str(len(body64)).encode().ljust(10)
+                wide_index = original[:8]+header+body64+original[68+size:]
+                for contents in [original, wide_index]:
+                    archive.write_bytes(contents)
+                    self.compare([root, archive], flags, 'e.result()', 42)
+                # Bad index metadata falls back to the established member reader.
+                bad_offset = bytearray(original); bad_offset[72:76] = b'\xff'*4
+                bad_name = bytearray(original); bad_name[72+4*count] = 255
+                for contents in [bad_offset, bad_name]:
+                    archive.write_bytes(contents)
+                    result = run(BINARY, '--no-entry', '--verbose', *flags, root, archive, '-o', self.dir/'fallback.wasm')
+                    self.assertNotIn('using archive symbol index', result.stderr)
+                    self.assertEqual(self.execute(self.dir/'fallback.wasm', 'e.result()'), 42)
+                for options in [['rcS'], ['--format=darwin','rcs'], ['rcsT']]:
+                    archive.unlink()
+                    run(AR, *options, archive, unused, helper)
+                    self.compare([root, archive], flags, 'e.result()', 42)
+                # Metadata in unselected members must still be checked, like
+                # LLD: a valid archive index cannot hide a damaged IR header.
+                damaged = bytearray(original)
+                start = original.index(unused.read_bytes())
+                damaged[start+4:start+32] = b'\xff'*28
+                archive.write_bytes(damaged)
+                for extra in [[], ['--export=unused']]:
+                    for linker in [BINARY, LLD]:
+                        output = self.dir/'previous.wasm'; output.write_bytes(b'previous output')
+                        result = run(linker, '--no-entry', *flags, *extra, root, archive,
+                                     '-o', output, ok=False)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertNotIn('panicked', result.stderr)
+                        self.assertEqual(output.read_bytes(), b'previous output')
 
     def test_conditional_exports_extract_archive_definitions(self):
         for wide in [False, True]:
