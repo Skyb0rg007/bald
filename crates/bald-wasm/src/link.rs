@@ -724,6 +724,13 @@ fn link_impl<'a>(
             timer.phase("wasm-lto-prepare");
             let generated = lto.compile(
                 opts,
+                // Reuse this link's bounded archive-pool policy, including its
+                // environment override. Direct-only links use the common
+                // topology policy; LLVM starts workers only for available tasks.
+                archive_pool.as_ref().map_or_else(
+                    || bald_pool::threads(environment, opts.threads),
+                    |pool| pool.current_num_threads(),
+                ),
                 crate::lto::Resolution {
                     native: &native,
                     input_order: &input_order,
