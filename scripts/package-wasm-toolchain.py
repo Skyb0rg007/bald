@@ -31,6 +31,8 @@ def main():
     parser.add_argument('--llvm-license', type=Path, help='LLVM distribution license/notices file')
     parser.add_argument('--cxx', help='compiler override for the worker')
     parser.add_argument('--worker', type=Path, help='package an already-built matching worker')
+    parser.add_argument('--in-process', action=argparse.BooleanOptionalAction, default=None,
+                        help='run matching LLVM inside the linker (default for shared SDKs); --no-in-process keeps subprocess isolation')
     parser.add_argument('--binaries-dir', type=Path, help='package prebuilt bald and bald-wasm binaries from this directory')
     parser.add_argument('--clang', help='matching SDK Clang for preflight fixtures (defaults to llvm-config bindir)')
     parser.add_argument('--profile', choices=['release', 'ci-test'], default='release')
@@ -55,6 +57,9 @@ def main():
     # Share the selected LLVM runtime. Static SDK archives need not be PIC;
     # do not add another complete LLVM copy just to accelerate metadata reads.
     build_metadata = not args.worker and run(args.llvm_config, '--shared-mode', 'lto', 'all-targets') == 'shared'
+    if args.in_process and not build_metadata:
+        parser.error('--in-process requires a shared SDK and a freshly built worker')
+    args.in_process = build_metadata and args.in_process is not False
     libdir = Path(run(args.llvm_config, '--libdir'))
     sdk_bin = Path(run(args.llvm_config, '--bindir'))
     library_name = {'linux': 'libLTO.so', 'darwin': 'libLTO.dylib', 'win32': 'LTO.dll'}[sys.platform]
@@ -107,6 +112,8 @@ def main():
                        '--llvm-config', args.llvm_config, '--output', str(worker)]
             if build_metadata:
                 command.extend(['--metadata-output', str(backend/metadata_name)])
+            if args.in_process:
+                command.append('--in-process')
             if args.cxx:
                 command.extend(['--cxx', args.cxx])
             subprocess.run(command, check=True)
@@ -117,6 +124,8 @@ def main():
                     'worker_sha256': hashlib.sha256(worker.read_bytes()).hexdigest()}
         if build_metadata:
             manifest['wasm_metadata'] = metadata_name
+        if args.in_process:
+            manifest['in_process'] = True
         if not args.worker:
             manifest['io_ranges'] = True
             manifest['ordered_symbols'] = True

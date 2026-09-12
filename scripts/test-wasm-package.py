@@ -151,7 +151,7 @@ def main():
                 assert result.returncode != 0 and 'input range' in result.stderr, result.stderr
                 assert all(p.read_bytes() == data for p,data in generated.items())
             try:
-                for omitted in ['io_ranges', 'ordered_symbols', 'wasm_metadata']:
+                for omitted in ['io_ranges', 'ordered_symbols', 'wasm_metadata', 'in_process']:
                     manifest.write_text(json.dumps({k:v for k,v in definition.items() if k != omitted}))
                     subprocess.run([str(binary), '--no-entry', str(obj), '-o', str(out)], env=env, check=True)
             finally:
