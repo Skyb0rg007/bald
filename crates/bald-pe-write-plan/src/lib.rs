@@ -5,6 +5,8 @@
 //! relocations, CodeView/PDB debugging information, and MinGW-compatible
 //! import-library side outputs.
 
+mod export_filter;
+pub use export_filter::AutoExportFilter;
 pub mod names;
 
 use bald_pe_import as import;
@@ -212,6 +214,8 @@ pub struct PeOptions {
     /// Image output directory used to locate compiler type-server PDBs.
     pub type_server_dir: Option<std::path::PathBuf>,
     pub export_all_symbols: bool,
+    pub excluded_symbols: Vec<String>,
+    pub excluded_libraries: Vec<String>,
     /// Explicit `/EXPORT:` specifications supplied by the command line.
     pub exports: Vec<String>,
     pub large_address_aware: bool,
@@ -263,6 +267,8 @@ impl Default for PeOptions {
             pdb_path: None,
             type_server_dir: None,
             export_all_symbols: false,
+            excluded_symbols: Vec::new(),
+            excluded_libraries: Vec::new(),
             exports: Vec::new(),
             large_address_aware: true,
             allow_multiple_definition: false,

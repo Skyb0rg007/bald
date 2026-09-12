@@ -1132,3 +1132,87 @@ fn fixed_images_and_optional_security_flags_match_lld() {
         }
     }
 }
+
+#[test]
+fn mingw_export_filters_and_def_sections_share_native_semantics() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let library_object=t.cc_flags("x86_64-pc-windows-msvc","private.c",
+        "int needed(void){return 40;} int keep_explicit(void){return 2;} int internal(void){return 99;}", &["-ffunction-sections"]);
+    let object = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "exports.c",
+        r#"
+#pragma section("protect$A",read,write)
+__declspec(allocate("protect$A")) volatile int guarded=42;
+extern int needed(void);
+int api(void){return needed();}
+int hidden(void){return 11;}
+"#,
+        &["-ffunction-sections", "-fdata-sections"],
+    );
+    let definition = t.path("filtered.def");
+    std::fs::write(&definition,"LIBRARY filtered\nEXPORTS keep_explicit\nSECTIONS protect READ\nSEGMENTS\n.rdata CLASS ignored READ WRITE\n").unwrap();
+    for thin in [false, true] {
+        let library = t.path(if thin { "thin.a" } else { "private.a" });
+        run(Command::new("llvm-ar")
+            .arg(if thin { "rcsT" } else { "rcs" })
+            .arg(&library)
+            .arg(&library_object));
+        for exclude in [library.file_name().unwrap().to_str().unwrap(), "ALL"] {
+            let image = t.path("filtered.dll");
+            let implib = t.path("filtered.lib");
+            run(Command::new(bald_executable())
+                .args([
+                    "--no-fork",
+                    "/DLL",
+                    "/OPT:REF,NOICF",
+                    "--export-all-symbols",
+                    "--exclude-symbols=hidden:guarded",
+                    "/INCLUDE:guarded",
+                ])
+                .arg(format!("--exclude-libs={exclude}"))
+                .arg(format!("/DEF:{}", definition.display()))
+                .arg(format!("/OUT:{}", image.display()))
+                .arg(format!("/IMPLIB:{}", implib.display()))
+                .args([&object, &library]));
+            let dump = run(Command::new("llvm-readobj")
+                .arg("--coff-exports")
+                .arg(&image));
+            let names: Vec<_> = dump
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix("Name: "))
+                .collect();
+            assert_eq!(names, ["api", "keep_explicit"]);
+            let section_dump = run(Command::new("llvm-readobj").arg("--sections").arg(&image));
+            let protected = section_dump
+                .split("Name: protect")
+                .nth(1)
+                .unwrap()
+                .split("Section {")
+                .next()
+                .unwrap();
+            assert!(protected.contains("IMAGE_SCN_MEM_READ"), "{protected}");
+            assert!(!protected.contains("IMAGE_SCN_MEM_WRITE"), "{protected}");
+            // The filtered import library remains usable, including the explicit
+            // export from the otherwise excluded archive.
+            let consumer=t.cc("filtered-consumer.c","__declspec(dllimport) int api(void); __declspec(dllimport) int keep_explicit(void); int entry(void){return api()+keep_explicit();}");
+            t.link_bald("consumer.exe", "entry", &[&consumer, &implib]);
+        }
+    }
+    for text in ["SECTIONS .rdata\n", "SECTIONS .rdata INVALID\n"] {
+        std::fs::write(&definition, text).unwrap();
+        let output = Command::new(bald_executable())
+            .arg(format!("/DEF:{}", definition.display()))
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("section attribute"),
+            "{output:?}"
+        );
+    }
+}

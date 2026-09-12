@@ -518,7 +518,10 @@ fn extract_coff_inputs<'a>(
                         let object = if let Some(object) = cached_objects.get(&loc) {
                             object.clone()
                         } else {
-                            let object = lto.parse(path.display().to_string(), bytes)?;
+                            let object = lto.parse(
+                                format!("{}({})", paths[loc.0].display(), path.display()),
+                                bytes,
+                            )?;
                             cached_objects.insert(loc, object.clone());
                             object
                         };
@@ -1049,6 +1052,9 @@ fn link_inner<'link>(
         llvm_options,
     );
     let mut command_directives = pe_args.directives.clone();
+    if let Some(definition) = &module_definition {
+        command_directives.extend(definition.directives.iter().cloned());
+    }
     if !pe_args.delay_load.is_empty() {
         command_directives.push("/include:__delayLoadHelper2".into());
     }
@@ -1187,7 +1193,14 @@ fn link_inner<'link>(
                 eager_entry_definitions = None;
                 continue;
             }
-            if let Some(generated) = lto.compile(&objects)? {
+            if let Some(generated) = lto.compile(
+                &objects,
+                if pe_args.export_all_symbols {
+                    &pe_args.excluded_libraries
+                } else {
+                    &[]
+                },
+            )? {
                 // A new extraction round can change the number of generated
                 // objects as full or ThinLTO archive members become needed.
                 let empty = directives::object(objects[0].header.machine, &[])?;
@@ -1422,6 +1435,8 @@ fn link_inner<'link>(
             guard_ehcont: pe_args.guard_ehcont,
             delay_load: pe_args.delay_load.clone(),
             export_all_symbols: pe_args.export_all_symbols,
+            excluded_symbols: pe_args.excluded_symbols.clone(),
+            excluded_libraries: pe_args.excluded_libraries.clone(),
             exports: explicit_exports,
             large_address_aware: pe_args.large_address_aware,
             allow_multiple_definition,

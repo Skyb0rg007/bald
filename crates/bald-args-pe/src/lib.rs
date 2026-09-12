@@ -52,6 +52,8 @@ pub struct PeArgs {
     pub out_implib: Option<PathBuf>,
     pub output_def: Option<PathBuf>,
     pub export_all_symbols: bool,
+    pub excluded_symbols: Vec<String>,
+    pub excluded_libraries: Vec<String>,
     /// Explicit PE exports from `/EXPORT:<spec>` or `--export <spec>`.
     pub exports: Vec<String>,
     /// Module-definition inputs named explicitly with `/DEF:<path>`.
@@ -107,6 +109,8 @@ impl Default for PeArgs {
             out_implib: None,
             output_def: None,
             export_all_symbols: false,
+            excluded_symbols: Vec::new(),
+            excluded_libraries: Vec::new(),
             exports: Vec::new(),
             definitions: Vec::new(),
             large_address_aware: true,

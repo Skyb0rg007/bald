@@ -19,7 +19,7 @@ pub(super) fn plan(
 ) -> Result<ExportPlan> {
     let mut requests = merge_requests(collect_exports(objects, opts.requests)?)?;
     if opts.all_symbols {
-        add_all_symbols(&mut requests, objects, placements);
+        add_all_symbols(&mut requests, objects, placements, opts.filter);
     }
     let requests = assign_ordinals(requests)?;
     let entries = requests
@@ -76,6 +76,7 @@ fn add_all_symbols(
     requests: &mut FxHashMap<String, ExportRequest>,
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
+    filter: bald_pe_write_plan::AutoExportFilter<'_>,
 ) {
     for (object_index, object) in objects.iter().enumerate() {
         for symbol in &object.symbols {
@@ -84,6 +85,9 @@ fn add_all_symbols(
             }
             let input = symbol.section_number as usize - 1;
             if input >= placements[object_index].len() || placements[object_index][input].dropped {
+                continue;
+            }
+            if !filter.allows(&object.name, object.symbol_name(symbol)) {
                 continue;
             }
             let name = String::from_utf8_lossy(object.symbol_name(symbol)).into_owned();

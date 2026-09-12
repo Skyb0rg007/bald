@@ -18,6 +18,8 @@ pub struct ModuleDefinition {
     pub image_version: Option<(u16, u16)>,
     /// `/EXPORT:`-compatible specifications.
     pub exports: Vec<String>,
+    /// Section attributes translated to the shared /SECTION grammar.
+    pub directives: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -223,6 +225,44 @@ fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
     Ok(out)
 }
 
+fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
+    let (name, _) = tokens
+        .first()
+        .and_then(Token::word)
+        .context("section name expected")?;
+    anyhow::ensure!(
+        !name.is_empty() && !name.contains(','),
+        "{source}:{line}: invalid section name"
+    );
+    let mut at = 1;
+    if tokens.get(at).is_some_and(|t| is_keyword(t, "CLASS")) {
+        at += 1;
+        anyhow::ensure!(
+            tokens.get(at).and_then(Token::word).is_some(),
+            "{source}:{line}: class name expected"
+        );
+        at += 1;
+    }
+    let mut flags = String::new();
+    for token in &tokens[at..] {
+        let (word, _) = token
+            .word()
+            .with_context(|| format!("{source}:{line}: section attribute expected"))?;
+        flags.push(match word.to_ascii_uppercase().as_str() {
+            "READ" => 'R',
+            "WRITE" => 'W',
+            "EXECUTE" => 'E',
+            "SHARED" => 'S',
+            _ => bail!("{source}:{line}: unsupported section attribute {word}"),
+        });
+    }
+    anyhow::ensure!(
+        !flags.is_empty(),
+        "{source}:{line}: section attributes expected"
+    );
+    Ok(format!("/section:{name},{flags}"))
+}
+
 /// Parse the `.def` constructs whose semantics the PE backend can currently
 /// preserve. Unsupported image-setting directives are diagnosed rather than
 /// silently ignored.
@@ -234,6 +274,7 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
     }
     let mut result = ModuleDefinition::default();
     let mut in_exports = false;
+    let mut in_sections = false;
     for (index, raw_line) in text.lines().enumerate() {
         let line_number = index + 1;
         let line = raw_line.trim();
@@ -244,8 +285,19 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
         if tokens.is_empty() {
             continue;
         }
+        if is_keyword(&tokens[0], "SECTIONS") || is_keyword(&tokens[0], "SEGMENTS") {
+            in_exports = false;
+            in_sections = true;
+            if tokens.len() > 1 {
+                result
+                    .directives
+                    .push(section_spec(source, line_number, &tokens[1..])?);
+            }
+            continue;
+        }
         if is_keyword(&tokens[0], "EXPORTS") {
             in_exports = true;
+            in_sections = false;
             if tokens.len() > 1 {
                 result
                     .exports
@@ -255,6 +307,7 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
         }
         if is_keyword(&tokens[0], "LIBRARY") || is_keyword(&tokens[0], "NAME") {
             in_exports = false;
+            in_sections = false;
             let name = match tokens.get(1).and_then(Token::word) {
                 Some((name, _)) if !name.is_empty() => Some(name.to_string()),
                 Some(_) => bail!("{source}:{line_number}: module name is empty"),
@@ -295,34 +348,34 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
         }
         if is_keyword(&tokens[0], "STACKSIZE") {
             in_exports = false;
+            in_sections = false;
             result.stack = Some(size_pair(source, line_number, "STACKSIZE", &tokens[1..])?);
             continue;
         }
         if is_keyword(&tokens[0], "HEAPSIZE") {
             in_exports = false;
+            in_sections = false;
             result.heap = Some(size_pair(source, line_number, "HEAPSIZE", &tokens[1..])?);
             continue;
         }
         if is_keyword(&tokens[0], "VERSION") {
             in_exports = false;
+            in_sections = false;
             result.image_version = Some(image_version(source, line_number, &tokens[1..])?);
             continue;
         }
-        for directive in [
-            "SECTIONS",
-            "IMPORTS",
-            "DESCRIPTION",
-            "CODE",
-            "DATA",
-            "SEGMENTS",
-            "STUB",
-            "EXETYPE",
-        ] {
+        for directive in ["IMPORTS", "DESCRIPTION", "CODE", "DATA", "STUB", "EXETYPE"] {
             if is_keyword(&tokens[0], directive) {
                 return Err(bald_error::unsupported(format!(
                     "{source}:{line_number}: {directive} is not implemented in .def inputs"
                 )));
             }
+        }
+        if in_sections {
+            result
+                .directives
+                .push(section_spec(source, line_number, &tokens)?);
+            continue;
         }
         if !in_exports {
             let word = tokens[0].word().map(|value| value.0).unwrap_or("=");

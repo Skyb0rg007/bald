@@ -128,6 +128,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
             pe.output_def = Some(PathBuf::from(path));
         }
+        s if s == "--exclude-symbols" || s.starts_with("--exclude-symbols=") => {
+            let value = match s.strip_prefix("--exclude-symbols=") {
+                Some(value) => value,
+                None => next(s)?,
+            };
+            if value.is_empty() {
+                bail!("--exclude-symbols: expected a symbol list");
+            }
+            pe.excluded_symbols.extend(
+                value
+                    .split([',', ':'])
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            );
+        }
         "--export-all-symbols" => pe.export_all_symbols = true,
         "--exclude-all-symbols" => pe.export_all_symbols = false,
         "--export" => {
@@ -170,7 +185,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--enable-reloc-section"
         | "--enable-stdcall-fixup"
         | "--exclude-modules-for-implib"
-        | "--exclude-symbols"
         | "--force-exe-suffix"
         | "--kill-at"
         | "--thumb-entry"

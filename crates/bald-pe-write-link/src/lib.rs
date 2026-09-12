@@ -140,6 +140,10 @@ fn link_output<'a>(
         exports: ExportOptions {
             requests: &opts.exports,
             all_symbols: opts.export_all_symbols,
+            filter: bald_pe_write_plan::AutoExportFilter {
+                symbols: &opts.excluded_symbols,
+                libraries: &opts.excluded_libraries,
+            },
             dll_name: &opts.dll_name,
         },
         synthetics: SyntheticOptions {

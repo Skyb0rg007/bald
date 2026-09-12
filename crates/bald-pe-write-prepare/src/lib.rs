@@ -75,6 +75,7 @@ pub struct PrepareOptions<'a> {
 pub struct ExportOptions<'a> {
     pub requests: &'a [String],
     pub all_symbols: bool,
+    pub filter: bald_pe_write_plan::AutoExportFilter<'a>,
     pub dll_name: &'a str,
 }
 
@@ -138,12 +139,14 @@ pub fn prepare_timed<'a>(
             entry,
             exports: opts.exports.requests,
             export_all: opts.exports.all_symbols,
+            filter: opts.exports.filter,
             imports: source_imports,
         }),
         IcfOptions {
             mode: opts.icf,
             exports: opts.exports.requests,
             export_all: opts.exports.all_symbols,
+            filter: opts.exports.filter,
         },
         opts.guard_cf,
         opts.incremental,

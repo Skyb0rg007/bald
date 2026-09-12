@@ -752,6 +752,7 @@ fn finish_parse<'arg>(
         allow_multiple_def,
     );
     let mut pe = pe;
+    pe.excluded_libraries = elf_dynamic.exclude_libs.clone();
     pe.call_graph_profile_sort = optimization.call_graph_profile_sort;
     pe.call_graph_order = optimization.call_graph_order.clone();
     let elf = build_elf_args(

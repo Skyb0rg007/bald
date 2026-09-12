@@ -110,11 +110,18 @@ registered and sorted so SEH / C++ unwinding works, and **DLLs** build with
 `-shared`: `/EXPORT:` directives from `.drectve` (i.e.
 `__declspec(dllexport)`) are gathered into a synthesized export table
 (`.edata`) with the IMAGE_FILE_DLL flag. `--export-all-symbols` can instead
-export all external definitions, while `--output-def` and `--out-implib`
+export external definitions, with `--exclude-symbols` and `--exclude-libs`
+filtering comma- or colon-separated symbol names and archive names (`ALL`
+excludes every archive). Explicit exports override these filters. Archive
+filtering supports regular and thin native archives; selected LLVM bitcode
+from an excluded archive is rejected because LTO merges its source identity.
+Use symbol exclusions or explicit exports for those links. `--output-def` and `--out-implib`
 write a definition file and a reusable short-import library. Explicit
 `/EXPORT:public=target,@ordinal` aliases retain sparse ordinals; `NONAME`
 exports bind by ordinal, and `DATA` / `PRIVATE` flow through those side
-outputs. Local export targets pull lazy archive members, while
+outputs. Module-definition `SECTIONS` and `SEGMENTS` entries apply
+`READ`, `WRITE`, `EXECUTE` and `SHARED` attributes through the same section
+controls as `/SECTION`. Local export targets pull lazy archive members, while
 `/EXPORT:public=DLL.symbol` writes a loader-resolved forwarded export. The TLS
 data directory is wired to
 `_tls_used` when present (for `__declspec(thread)` data), and

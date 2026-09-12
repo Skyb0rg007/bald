@@ -98,6 +98,45 @@ fn disassemble(path: &Path) -> String {
 }
 
 #[test]
+fn excluded_bitcode_archives_require_symbol_level_export_filters() {
+    let Some(lto) = library() else { return };
+    let t = P::new();
+    let main = t.cc(
+        "main.c",
+        "int helper(void); int entry(void) { return helper(); }",
+    );
+    let helper = cc(
+        &t,
+        "helper",
+        "int helper(void) { return 42; }",
+        "x86_64-pc-windows-msvc",
+        "-flto",
+    );
+    for thin in [false, true] {
+        let lib = archive(&t, if thin { "thin" } else { "regular" }, &[&helper], thin);
+        let mut link = command(&t, &lto, "x64");
+        link.args(["/dll", "--export-all-symbols"])
+            .arg(&main)
+            .arg(&lib);
+        let rejected = link.arg("--exclude-libs=ALL").output().unwrap();
+        assert!(!rejected.status.success(), "{rejected:?}");
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr)
+                .contains("cannot filter selected LLVM bitcode"),
+            "{rejected:?}"
+        );
+        success(
+            command(&t, &lto, "x64")
+                .args(["/dll", "--export-all-symbols", "--exclude-symbols=helper"])
+                .arg(&main)
+                .arg(&lib)
+                .output()
+                .unwrap(),
+        );
+    }
+}
+
+#[test]
 fn full_and_thin_bitcode_link_mixed_archives_and_preserve_exports() {
     let Some(library) = library() else {
         return;
