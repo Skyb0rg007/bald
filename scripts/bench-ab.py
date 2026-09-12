@@ -8,7 +8,7 @@ median for each plus the geometric median of the paired ratio and its paired
 bootstrap interval. Pairing reduces shared host drift, but these intervals
 are conditional on the two saved executable files. They do not account for
 persistent differences between byte-identical file copies. For sub-percent
-acceptance decisions, use bench-replicas.py and its independent-copy blocks.
+acceptance decisions, use bald-bench confirm and its independent-copy blocks.
 Every output is executed and its exit code checked, so a fast-but-broken
 link fails loudly rather than winning the A/B.
 The cache child is disabled: every output path is unique, so it cannot help

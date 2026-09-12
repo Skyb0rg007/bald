@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Build one arm64 Mach-O object with many compact-unwind records.
 
-The resulting workload.json can be added to a bench-replicas.py plan. Link
+The resulting workload.json can be added to a bald-bench plan. Link
 without dead stripping so every function participates in unwind discovery.
 """
 

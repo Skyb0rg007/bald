@@ -1,255 +1,150 @@
-# Performance comparisons across executable copies
+# Executable-copy benchmarks
 
-`bench-ab.py` measures repeated runs of two saved files. Its uncertainty does
-not include differences between copies of those files. We observed identical
-Linux executables differing by approximately 0.6–1.1% between saved copies,
-enough to reverse a sub-percent performance decision. The underlying kernel
-or hardware mechanism has not been established.
-
-Use `bench-replicas.py` when deciding whether a change stays within a small
-cumulative slowdown budget. It creates fresh executable copies for every
-block, randomly assigns implementations to creation slots, warms them, and
-measures balanced cyclic/reverse execution orders. Copies use distinct inodes
-and userspace byte copying; symlinks, hard links, and reflinks are not used for
-the measured files. Copying, warming, and output validation are untimed.
-
-Each replica block contributes **one** median paired log ratio. Confidence
-bounds operate on these block observations; increasing inner repetitions does
-not pretend to increase the number of independent file replicas. The estimand
-is the median block effect, including inner-round measurement noise, rather
-than the mean time across an arbitrary population of programs.
-
-Create a plan before collecting acceptance samples.
-
-## Development cadence
-
-The 128-block example below is a confirmation run, not the default development
-loop. Iterate with correctness tests, targeted hardware counters, and short
-timing screens on the affected workload plus a serial/no-op control. Use those
-screens to reject clear regressions and prioritize candidates, not to certify
-sub-percent neutrality. A small replica pilot can help expose copy sensitivity;
-its bounds may be too wide to make an acceptance decision.
-
-Batch promising changes before running the full confidence-bound gate. Choose
-its sample count from separate pilot data, estimate its wall-clock cost, and
-agree on the checkpoint before launching it. Keep the campaign baseline,
-correctness checks, and acceptance budget fixed. Inconclusive results are not
-permission to repeat or extend a gate until it passes. The sample count in this
-example is not a universal requirement.
-
-## Screen and confirm modes
-
-Use [bench-replica-plan.py](bench-replica-plan.py) to derive a **new plan** from
-an existing replica plan. It does not run benchmarks. It preserves workload
-commands/checkers, all declared inputs, output-validation mode, host controls,
-confidence and budget. The source plan is not modified. Pick a fresh seed and
-new destination/report names for each experiment. Source arm names below are
-examples; select the names in your own plan.
-
-For iteration, explicitly select the affected workload and relevant regression
-controls; do not choose them by which measured fastest:
+Build the single Rust runner once:
 
 ```sh
-uv run --script scripts/bench-replica-plan.py screen campaign-plan.json screen-plan.json \
-  --before prev --after cand --seed iteration-1 \
+cargo build --release --locked -p bald-bench
+```
+
+It reads existing workload JSON directly. There is no plan generator,
+adaptive stopping, workload retirement, or intermediate acceptance decision.
+
+## Screen while iterating
+
+Select the affected workload and relevant controls explicitly:
+
+```sh
+target/release/bald-bench screen campaign-plan.json screen-report.json \
+  --before prev --after cand \
   --workload affected --workload tiny --workload parallel-control
-uv run --script scripts/bench-replicas.py screen-plan.json --estimate
-uv run --script scripts/bench-replicas.py screen-plan.json screen-report.json
 ```
 
-The screen preset uses two arms, eight fresh-copy blocks, three warmups and
-four timed rounds per arm/workload. Three workloads require at most **336 link
-launches**. Its default `max_seconds` is 30; `--blocks` and `--max-seconds` can
-override these explicitly. Screens retain the existing correctness checks, but
-report only descriptive effects: `acceptance_eligible: false`, `passes: null`,
-no confidence bounds. Exit 0 means successful data collection, **not** budget
-acceptance. Use counters/profiles separately when investigating a mechanism;
-do not overlap them with timing or equate fewer instructions with faster links.
-A screen without a worthwhile targeted benefit should not trigger confirmation.
+Screen mode uses two selected binaries, eight fresh-copy blocks, three warmups
+and four balanced timed rounds per workload. Three workloads require 336 link
+launches. Override the count with `--blocks N`; the default soft time cap is
+30 seconds, adjustable with `--seconds S`. Screens report descriptive effects,
+not confidence bounds or acceptance passes. An unpromising screen should not
+trigger a confirmation run. Run hardware counters/profilers separately.
 
-For a promising batch, explicitly set checkpoints and a time budget:
+## Confirm a worthwhile batch
 
 ```sh
-uv run --script scripts/bench-replica-plan.py confirm campaign-plan.json confirm-plan.json \
-  --before old --after cand --seed batch-1 \
-  --checkpoints 16 32 64 --max-seconds 120
-uv run --script scripts/bench-replicas.py confirm-plan.json --estimate
-uv run --script scripts/bench-replicas.py confirm-plan.json confirm-report.json
+target/release/bald-bench confirm campaign-plan.json confirm-report.json --blocks 32
 ```
 
-These counts are illustrative, not calibrated defaults. The builder requires
-explicit confirmation checkpoints and a time budget. A single final checkpoint
-is valid too. Confirmation uses all source workloads unless `--workload` is
-explicitly supplied; accepting a subset says nothing about excluded workloads.
-It uses campaign baseline, candidate and an independent byte-identical baseline
-control. Three arms require six balanced timed rounds: **27 links per workload
-per block**, versus 44 for four arms/eight rounds. The source's comparisons are
-replaced explicitly by candidate/baseline and baseline/control equivalence.
-Add `--previous prev` if previous-commit neutrality is also an acceptance
-requirement; that retains four arms and the additional comparison. The builder
-cannot infer which binary is the true campaign baseline; review the plan.
+The sample count is mandatory and chosen before collecting new acceptance
+data. Confirmation uses **all** arms, comparisons, workloads and timed-round
+counts in the source plan. It does not silently drop previous-commit comparisons
+or change the confidence/budget. At least one candidate comparison and an A/A
+equivalence control are required; equivalence-control binaries must have
+identical bytes. The campaign baseline remains fixed across commits.
 
-Both modes print maximum link-launch counts before running. `--estimate` only
-validates the plan and prints costs; it launches no binaries and creates no
-report. Add `--seconds-per-block 1.5` to an estimate to extrapolate a **separate,
-comparable pilot's** block cost. It is not a measured duration or a guarantee,
-and does not adjust for workload retirement. Progress records elapsed time.
+Choose counts using a separate pilot and the decision's required precision,
+not the number in this example. More samples are not automatically useful.
+Add `--estimate` to either command to print maximum link-launch counts without
+running anything or writing a report. An optional `--seconds S` cap stops
+**between complete blocks**; setup and the last block/final checks may exceed
+the cap. A capped confirmation is incomplete and cannot pass, even if the
+partial observations look favorable. There is no statistical early stopping.
 
-### Confirmation stopping rules
+Exit 0 means a complete screen, or a passing confirmation. Exit 1 means a time
+cap, insufficient evidence, or over-budget confirmation. Exit 2 means invalid
+configuration/measurement. In every screen, `acceptance_eligible` is false and
+`summary.passes` is null. Only a complete, valid confirmation can have
+`summary.passes: true`. Interrupted runs preserve the last completed blocks,
+but cannot pass. Report paths must be new; existing reports are not overwritten.
 
-Plans with `mode: "confirm"` require strictly increasing integer `checkpoints`
-ending at `blocks`, positive finite `max_seconds`, a candidate comparison and
-an A/A equivalence check. A/A binary hashes must match before measurement.
-Fresh-copy independence, balanced orders, input/checker fingerprints and output
-checks remain unchanged. Each checkpoint shares the error budget with **all**
-other planned checkpoints and all original workloads/comparisons. Specifically,
-the existing per-tail probability is divided by the number of planned looks.
-This conservative union-bound construction controls repeated checking without
-introducing a new statistical dependency or assuming independent looks.
-The original IID block assumptions still apply; scheduling cannot eliminate
-unknown host drift or temporal correlation.
+## Workload plan
 
-A workload retires only when **every** declared comparison, including both A/A
-tails, passes at a checkpoint. Its decision and bounds freeze there. Later
-blocks omit it, but neither its error allocation nor unused future allocations
-are redistributed to remaining workloads. Reports retain per-workload decision
-sample counts, the planned look count and per-tail probability. The runner
-stops early if all workloads retire. No statistical claim of a regression is
-made merely because a row did not pass.
-
-The time limit is a **soft limit checked between complete blocks**, including
-elapsed setup time. A block already in progress completes; final fingerprint
-checks also run. It is not a hard wall-clock timeout; keep the existing
-per-process `timeout` bounded for potentially slow or hanging workloads. A cap
-between checkpoints never becomes an extra acceptance look. Reports may have
-`status: "complete"` (the bounded protocol completed) with `stop_reason:
-"time_limit"` and `summary.passes: false`. Inspect the summary and pending rows,
-not status alone. Zero completed blocks cannot pass. Screen time limits also
-preserve collected observations without creating acceptance claims.
-
-More checkpoints make each bound more conservative, so staged stopping is not
-automatically cheaper. Use a few decision points chosen before new data, not a
-check after every block. Do not rerun an inconclusive plan until it passes or
-promote a screen into acceptance. This controls looks within one frozen run,
-not selection across repeated candidates/runs. No existing budget is relaxed.
-
-Plans without `mode` retain the original fixed-count behavior and statistics.
-They cannot acquire a time cap or staged stopping implicitly.
-
-## Acceptance plan
-
-Unknown fields and incorrectly typed acceptance settings are rejected so a
-misspelled confidence, budget, or equivalence flag cannot silently select a
-weaker default. Put free-form build notes under `provenance`.
-
-For example:
+The original fixed-count JSON format is retained (the command-line count
+overrides its optional `blocks` field):
 
 ```json
 {
   "binaries": {
     "base": "/saved/campaign-baseline",
-    "prev": "/saved/parent",
     "cand": "/saved/candidate",
     "sham": "/saved/campaign-baseline"
   },
-  "blocks": 128,
-  "seed": "campaign-confirmation-1",
+  "seed": "confirmation-1",
   "confidence": 0.95,
   "budget_percent": 0.5,
-  "threads": 4,
-  "affinity": [0, 1, 2, 3, 4, 5],
-  "replica_root": "/tmp",
-  "output_root": "/dev/shm",
+  "threads": 2,
+  "affinity": [24, 25],
+  "validation": "reference",
+  "inputs": ["/corpus/start.o"],
   "comparisons": [
     {"before": "base", "after": "cand"},
-    {"before": "prev", "after": "cand"},
-    {"before": "sham", "after": "cand"},
     {"before": "base", "after": "sham", "equivalence": true}
   ],
   "workloads": [
     {
       "name": "example",
-      "cwd": "/corpus/example",
-      "args": ["start.o", "main.o"],
-      "expected": 42,
-      "rounds": 8
+      "cwd": "/corpus",
+      "args": ["start.o"],
+      "expected": 0,
+      "rounds": 6
     }
   ]
 }
 ```
 
-```sh
-uv run --managed-python --python 3.13 scripts/bench-replicas.py plan.json report.json
-```
+Paths are absolute. Arguments exclude the linker executable and output path;
+the runner appends `-o` and a fresh temporary output. Rounds must be a positive
+multiple of twice the arm count. Three arms/six rounds need 27 links per
+workload/block; four arms/eight rounds need 44. Use `threads: "auto"` for
+unrestricted worker selection and omit `affinity` for unrestricted CPUs.
+`replica_root` and `output_root` optionally select existing temporary roots.
+`timeout` bounds launcher setup and execution separately (default 120 seconds
+for each).
+Put free-form notes under `provenance`. Unknown fields and invalid settings
+are errors, including the removed `mode`, `checkpoints`, and `max_seconds`
+plan fields: use an original fixed-count plan and the command-line options,
+rather than silently reinterpreting a staged plan.
 
-The runner uses POSIX `fork`; it does not support native Windows. Paths should
-be absolute. Omit `affinity` for unrestricted CPUs and use
-`"threads": "auto"` for production worker selection. Directory roots must
-exist and allow execution. `expected` is an exit code, or `"version"` to run
-the linked program with `--version` and require exit zero. Every timed output
-is executed; warmup outputs must also be byte-identical across all arms and
-blocks. Alternatively, predeclare `"validation": "bytes"` to execute and hash
-every warmup output, then hash every timed output and require equality with
-that executed reference. This avoids fresh-image execution between timed
-links, which can disturb subsequent measurements on macOS. Timed outputs are
-not executed in this mode; all output validation remains outside the clock.
-The default is `"validation": "execute"`. Inputs that intentionally produce
-different bytes need a different validation harness. Rounds must be a multiple
-of twice the arm count.
+By default linked outputs execute. `expected` is an integer exit code, or
+`"version"` to invoke the output with `--version` and expect zero. A workload
+may instead provide `check_command`, e.g.
+`["/absolute/node", "/absolute/check-wasm.js", "{output}"]`, with an integer
+expected exit code and exactly one literal `{output}` argument.
 
-For fewer repeated program launches, predeclare `"validation": "reference"`.
-This executes the first linked output for each arm/workload pair once across
-the entire run. Every output, including all later warmups and timed outputs,
-must match the executed reference bytes for its workload. Each arm must pass
-its own execution check. Warmup link counts and timing boundaries stay the
-same; this changes the untimed validation workload, so record the mode in the
-plan rather than treating results from different modes as interchangeable.
-Use `timeout` to bound each link and output execution; it defaults to 120
-seconds and can be much shorter for programs that immediately return.
+Every output is hashed and must match the workload's reference. `execute`
+checks every output; `bytes` checks every warmup; `reference` checks the first
+output of **each arm/workload** once and hashes all subsequent outputs.
+Checkers must not modify outputs. Compiling a Wasm module is structural
+validation, not proof of runtime behavior; run runtime integration separately.
+List all input/library/response-file and extra checker dependencies in `inputs`.
+The runner also fingerprints binaries, its own executable, the plan, checker
+executables and checker file arguments before/after measurement.
 
-For non-native outputs, a workload may supply an explicit `check_command`, for
-example `["/usr/bin/node", "/absolute/check-wasm.js", "{output}"]`. The executable
-must be an absolute path and exactly one argument must be the literal
-`{output}` placeholder. The command runs in the workload's `cwd`, outside timing,
-and must return the integer exit code in `expected`; `"version"` is not supported
-with a checker. Without this field, native output execution is unchanged.
+## Measurement contract
 
-This replaces only the output execution/check step. `execute`, `bytes`, and
-`reference` keep their existing check frequency and byte-equality requirements;
-in particular, reference mode checks each arm once and hashes **every** output.
-The checker executable and file arguments are fingerprinted and checked for
-changes after measurement. Include any other checker dependencies in `inputs`.
-State the checker's semantics in `provenance`: compiling a Wasm module validates
-its structure but does not demonstrate application runtime behavior. Use a
-runtime harness when that behavior is part of the acceptance contract. The
-confidence bounds, A/A equivalence checks and slowdown budget are unchanged.
+Each block creates independent executable files using userspace byte copying
+(no hardlinks or reflinks). Copy assignment and workload order are shuffled;
+cyclic/reverse timed orders balance positions and pair order. Reports record
+the effective plan, hashes, copy identities, orders, raw times, host controls
+and affinity. The stable Rust schedule differs from the historical Python
+schedule; this is a new runner, not a bit-for-bit replay of historical launches.
 
-The harness records the plan, binary hashes, copy identities, randomized slot
-assignments, workload and execution orders, raw times, output hashes, affinity,
-host controls, harness source hashes, and controlled benchmark environment.
-An optional `inputs` list records input file hashes and verifies them again
-after timing; include response files and their resolved inputs. Harness source
-changes during a run also invalidate it. `BALD_CACHE=0` and fresh output paths
-prevent cache hits. The shared `bench_exec` boundary stops at the linker
-parent's exit and drains descendants before the next sample. Reports are
-checkpointed atomically after each block and never reused for a new run.
+The child prepares its environment/cwd/descriptors before a handshake. Timing
+starts on release immediately before exec, ends at the original process's
+exit, and excludes subsequent descendant draining and output validation.
+Linux uses pidfd exit events (kernel support required); macOS uses kqueue.
+Timeout/error cleanup targets only the launched process group. Windows is not
+supported by this runner; other platform-specific benchmark tools are unchanged.
 
-Acceptance uses one-sided binomial order-statistic upper bounds, with
-Bonferroni correction across every workload and comparison in the plan. An
-equivalence check reserves both tails and must fit entirely inside the
-symmetric budget. This catches an A/A control that appears spuriously faster
-as well as one that appears slower. Too few blocks yield an unbounded upper
-limit and cannot pass. Nominal family coverage assumes independent,
-identically distributed block observations. Randomized copies and balanced
-execution reduce specific confounds; they cannot exclude all host bias or
-temporal correlation.
+Confirmation computes one median paired log ratio per block. Confidence
+bounds use binomial order statistics, corrected across all declared
+workloads/comparison tails; A/A equivalence reserves both tails. No repeated
+looks or sample extensions are allowed. The coverage assumption is IID block
+observations: balanced copies cannot eliminate every source of host drift.
+Too few samples or a failed A/A control means no acceptance. Do not repeat an
+inconclusive run until it passes or promote screening data into acceptance.
 
-Keep the campaign baseline fixed across commits, use matching compiler and
-PGO configurations, and record build provenance with the plan. Choose sample
-counts using separate pilots; do not keep extending a failing acceptance run
-until it passes. In fixed/confirm mode, exit 0 means every declared bound passed; 1 means inconclusive
-or over budget; 2 means invalid measurement. A failed A/A control invalidates
-a sub-percent acceptance decision even if candidate comparisons look good.
-Do not accept a partial report, loosen the budget after looking, or select a
-favorable baseline copy. No passing result establishes exactly zero slowdown
-or generalizes automatically to other workloads or platforms.
+## Maintenance
+
+`cargo test --locked -p bald-bench` covers statistics, balanced scheduling,
+copy independence and real subprocess failure/timeout/output-check behavior.
+The old Python replica runner, plan generator and staged protocol are removed
+(their history remains in Git). Shared Python helpers used by other benchmark
+tools are retained; this is not a repository-wide scripting-language rewrite.

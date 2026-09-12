@@ -194,7 +194,7 @@ and a regression test for live, dead, and unresolved function records.
 
 Execution-based validation introduced substantial variation in the short
 links. Separate precision pilots tested timing bursts and then the maintained
-`bench-replicas.py` `"validation": "bytes"` mode: execute and hash every warmup
+`bald-bench` `"validation": "bytes"` mode: execute and hash every warmup
 output, and require every timed output to match that executed reference.
 This produced more precise measurements without changing the linker timing
 boundary or omitting output checks.

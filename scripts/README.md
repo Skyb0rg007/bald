@@ -22,7 +22,7 @@ are the catalog.
 | Accept a new PGO profile | `scripts/pgo-select.sh` | On x86-64 Linux, train candidates and accept one only through the maintained performance comparison. Other hosts use `pgo-train.sh` plus a host-native comparison. |
 | Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | Compare the current PGO build against a saved control on the maintained workload set. |
 | Measure Wasm final links | `uv run --script scripts/bench-wasm-final.py --help` | Replay captured final links with paired instruction/time measurements, A/A controls, memory samples, and exact output checks. |
-| Check sub-percent wall-time changes | `uv run --script scripts/bench-replicas.py PLAN REPORT` | Compare independent executable copies against a fixed budget, including A/A controls; see [the plan format](bench-replicas.md). |
+| Screen or confirm wall-time changes | `target/release/bald-bench screen\|confirm PLAN REPORT ...` | One Rust runner; targeted screens and fixed-count confirmation. Build with `cargo build --release -p bald-bench`; see [usage](bench-replicas.md). |
 | Generate the Mach-O unwind workload | `uv run --script scripts/generate-macho-unwind-corpus.py OUTPUT` | Build a 12,000-function object and workload row for compact-unwind scaling comparisons. |
 | Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers, including native-engine Reld when present. |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
@@ -32,7 +32,7 @@ are the catalog.
 
 - `bench-*` measures a linker or transforms benchmark results. Shared Python
   process/argument helpers are `bench_env.py`, `bench_exec.py`,
-  `bench_manifest.py`, `bench_replicas.py`, `bench_rwargs.py`, and `bench_stats.py`.
+  `bench_manifest.py`, `bench_rwargs.py`, and `bench_stats.py`.
 - `pgo-*` and `build-*pgo*` train, key, select, and consume optimization
   profiles. Their `test-pgo-*` files test that tooling itself.
 - `route-*`, `run-route-*`, `gen-route-*`, and `validate-*route*` capture,
