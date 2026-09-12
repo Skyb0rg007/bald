@@ -21,6 +21,24 @@ than the mean time across an arbitrary population of programs.
 
 Create a plan before collecting acceptance samples.
 
+## Development cadence
+
+The 128-block example below is a confirmation run, not the default development
+loop. Iterate with correctness tests, targeted hardware counters, and short
+timing screens on the affected workload plus a serial/no-op control. Use those
+screens to reject clear regressions and prioritize candidates, not to certify
+sub-percent neutrality. A small replica pilot can help expose copy sensitivity;
+its bounds may be too wide to make an acceptance decision.
+
+Batch promising changes before running the full confidence-bound gate. Choose
+its sample count from separate pilot data, estimate its wall-clock cost, and
+agree on the checkpoint before launching it. Keep the campaign baseline,
+correctness checks, and acceptance budget fixed. Inconclusive results are not
+permission to repeat or extend a gate until it passes. The sample count in this
+example is not a universal requirement.
+
+## Acceptance plan
+
 Unknown fields and incorrectly typed acceptance settings are rejected so a
 misspelled confidence, budget, or equivalence flag cannot silently select a
 weaker default. Put free-form build notes under `provenance`.
