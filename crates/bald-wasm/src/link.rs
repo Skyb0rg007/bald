@@ -2798,7 +2798,7 @@ fn link_impl<'a>(
         let name =
             crate::segments::name(&objects[oi].data_names[di], d.tls, opts.merge_data_segments);
         pending_segments.push((
-            name.to_owned(),
+            name,
             data_addrs[oi][di].expect("missing data address"),
             std::borrow::Cow::Owned(patch(oi, d, Some(di), false, &code_offsets)?),
             d.tls,
@@ -2809,7 +2809,7 @@ fn link_impl<'a>(
     }
     for &(address, size) in commons.values() {
         pending_segments.push((
-            ".bss".to_owned(),
+            ".bss",
             address,
             std::borrow::Cow::Owned(vec![0; usize::try_from(size)?]),
             false,
@@ -2819,7 +2819,7 @@ fn link_impl<'a>(
     }
     for pool in &strings.pools {
         pending_segments.push((
-            pool.name.clone(),
+            pool.name.as_str(),
             pool.base.unwrap(),
             std::borrow::Cow::Borrowed(pool.bytes.as_slice()),
             false,
@@ -2829,7 +2829,7 @@ fn link_impl<'a>(
     pending_segments.sort_by_key(|s| s.1);
     let mut output_segments = Vec::new();
     for (name, address, bytes, tls, omit) in pending_segments {
-        crate::segments::append(&mut output_segments, &name, address, bytes, tls, omit)?;
+        crate::segments::append(&mut output_segments, name, address, bytes, tls, omit)?;
     }
     let mut data_count = passive_data.len() as u32;
     for segment in &mut output_segments {
