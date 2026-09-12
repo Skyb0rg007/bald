@@ -832,7 +832,10 @@ fn run_impl(args: &[&str]) -> Result<()> {
     if opts.reproduce.is_some() {
         opts.command_line = original_args.iter().map(|s| (*s).to_owned()).collect();
     }
-    let mut bytes = link::link(&opts, &diagnostics)?;
+    let link::Linked {
+        mut bytes,
+        validation,
+    } = link::link(&opts, &diagnostics)?;
     if opts.lto_worker.index_only {
         return Ok(());
     }
@@ -850,8 +853,14 @@ fn run_impl(args: &[&str]) -> Result<()> {
         object::Object::parse("<relocatable output>".into(), &bytes)
             .context("validating relocatable output metadata")?;
     }
-    validate::validate(&bytes, opts.threads)
-        .context("linked WebAssembly module failed validation")?;
+    let validated = if let Some(validation) = validation {
+        // Body checks ran before custom metadata was appended. Preserve the
+        // final structural checks and their precedence over body diagnostics.
+        validate::structure(&bytes).and(validation)
+    } else {
+        validate::validate(&bytes, opts.threads)
+    };
+    validated.context("linked WebAssembly module failed validation")?;
     // Atomic publication also preserves an existing output on any earlier failure.
     let parent = opts
         .output

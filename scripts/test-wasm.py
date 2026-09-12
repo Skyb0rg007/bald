@@ -1634,6 +1634,45 @@ process.exitCode = wasi.start(instance);'''
         self.assertIn(str(bad), result.stderr)
         self.assertEqual(output.read_bytes(), b'previous output')
 
+    def test_name_validation_pipeline_checks_bodies_and_preserves_output(self):
+        # Large live C++ name work and code exercise the overlapped route.
+        # A valid opcode with invalid stack use must still fail final validation.
+        identifiers = ['pipeline_' + 'x' * 180 + str(i) for i in range(512)]
+        symbols = ['_Z' + str(len(name)) + name + 'v' for name in identifiers]
+        assembly = '.text\n' + ''.join(
+            f'.globl {name}\n.type {name},@function\n{name}:\n'
+            f'.functype {name} () -> (i32)\n.rept 300\nnop\n.endr\n'
+            'i32.const 42\nend_function\n' for name in symbols)
+        source = self.dir/'pipeline.s'; source.write_text(assembly)
+        for wide in [False, True]:
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            obj = self.dir/'pipeline.o'; archive = self.dir/'pipeline.a'
+            run(CLANG, '--target=' + ('wasm64' if wide else 'wasm32') + '-unknown-unknown',
+                '-c', source, '-o', obj)
+            original = obj.read_bytes()
+            run(AR, 'rcs', archive, obj)
+            flags = ['--no-entry', '--export-all', '--build-id=sha1',
+                     *(['-mwasm64'] if wide else []), '--whole-archive', archive]
+            output = self.dir/'pipeline.wasm'; trace = self.dir/'pipeline-trace.json'
+            expected = None
+            for threads in [1, 2, 4, 8]:
+                run(BINARY, *flags, '--threads='+str(threads), '--time-trace='+str(trace), '-o', output)
+                self.assertEqual(self.execute(output, 'e['+json.dumps(symbols[0])+']()'), 42)
+                if expected is None: expected = output.read_bytes()
+                self.assertEqual(output.read_bytes(), expected)
+                if threads >= 4:
+                    self.assertIn('wasm-names-and-validation',
+                                  [e.get('name') for e in json.loads(trace.read_text())['traceEvents']])
+            position = original.index(b'\x01' * 300 + b'\x41\x2a\x0b')
+            damaged = bytearray(original); damaged[position] = 0x1a  # drop from an empty stack
+            obj.write_bytes(damaged); run(AR, 'rcs', archive, obj)
+            for threads in [1, 2, 4, 8]:
+                output.write_bytes(b'previous output')
+                result = run(BINARY, *flags, '--threads='+str(threads), '-o', output, ok=False)
+                self.assertGreater(result.returncode, 0)
+                self.assertIn('linked WebAssembly module failed validation', result.stderr)
+                self.assertEqual(output.read_bytes(), b'previous output')
+
     def test_truncated_archive_headers_preserve_output(self):
         header = b'broken.o/'.ljust(16) + b'0'.ljust(12) + b'0'.ljust(6) + b'0'.ljust(6) + b'644'.ljust(8) + b'0'.ljust(10) + b'`\n'
         for magic in (b'!<arch>\n', b'!<thin>\n'):

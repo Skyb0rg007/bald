@@ -285,7 +285,21 @@ fn align(n: u64, power: u32) -> Result<u64> {
     Ok(aligned)
 }
 
-pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) -> Result<Vec<u8>> {
+pub struct Linked {
+    pub bytes: Vec<u8>,
+    pub validation: Option<Result<()>>,
+}
+
+impl Linked {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            validation: None,
+        }
+    }
+}
+
+pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) -> Result<Linked> {
     let storage = bald_input_storage::LinkStorage::new();
     let context = bald_input_load::InputContext::new(
         &storage,
@@ -343,7 +357,7 @@ fn link_impl<'a>(
     storage: &'a bald_input_storage::LinkStorage,
     context: &bald_input_load::InputContext<'a>,
     timer: &mut bald_timing::Timer,
-) -> Result<Vec<u8>> {
+) -> Result<Linked> {
     let mut objects = Vec::new();
     let mut active = Vec::new();
     let mut lazy = Vec::new();
@@ -787,7 +801,7 @@ fn link_impl<'a>(
             // never retain speculative roots or pre-codegen references here.
             incremental_needed = false;
             if opts.lto_worker.index_only {
-                return Ok(Vec::new());
+                return Ok(Linked::new(Vec::new()));
             }
             for (index, bytes) in generated.into_iter().enumerate() {
                 let bytes = storage.retain(bytes);
@@ -849,7 +863,7 @@ fn link_impl<'a>(
         timer.phase("wasm-partial-prepare");
         let result = crate::partial::link(opts, &objects, &active, &defs, &roots);
         timer.phase("wasm-partial-link");
-        return result;
+        return result.map(Linked::new);
     }
     let memory64 = opts.memory64.unwrap_or_else(|| {
         objects
@@ -3178,6 +3192,7 @@ fn link_impl<'a>(
         .append(&mut output)?;
     }
     timer.phase("wasm-emit");
+    let mut validation = None;
     if opts.keep_metadata("name") {
         let mut literal = BTreeSet::new();
         let mut names = BTreeMap::<u32, std::borrow::Cow<'_, str>>::new();
@@ -3299,20 +3314,51 @@ fn link_impl<'a>(
                 }
             }
         }
-        crate::metadata::names(
-            &mut output,
-            opts,
-            &[
-                (1, names),
-                (5, table_names),
-                (7, global_names),
-                (9, data_names),
-            ],
-            &literal,
-            archive_pool.as_ref(),
-        );
+        let maps = [
+            (1, names),
+            (5, table_names),
+            (7, global_names),
+            (9, data_names),
+        ];
+        let mut mangled_bytes = 0usize;
+        let overlap = opts.demangle
+            && output.len() >= 128 * 1024
+            && maps
+                .iter()
+                .filter(|(kind, _)| matches!(kind, 1 | 7))
+                .any(|(kind, names)| {
+                    names.iter().any(|(index, symbol)| {
+                        if symbol.starts_with("_Z") && !literal.contains(&(*kind, *index)) {
+                            mangled_bytes = mangled_bytes.saturating_add(symbol.len());
+                        }
+                        mangled_bytes >= 64 * 1024
+                    })
+                });
+        if let Some(pool) = archive_pool
+            .as_ref()
+            .filter(|pool| overlap && pool.current_num_threads() >= 4)
+        {
+            // Only custom metadata is appended from this point. Validate the
+            // immutable core while the same bounded pool renders its names.
+            let (checked, tail) = pool.join(
+                || crate::validate::with_pool(&output, pool),
+                || {
+                    let mut tail = Vec::new();
+                    crate::metadata::names(&mut tail, opts, &maps, &literal, Some(pool));
+                    tail
+                },
+            );
+            validation = Some(checked);
+            output.extend(tail);
+        } else {
+            crate::metadata::names(&mut output, opts, &maps, &literal, archive_pool.as_ref());
+        }
     }
-    timer.phase("wasm-names");
+    timer.phase(if validation.is_some() {
+        "wasm-names-and-validation"
+    } else {
+        "wasm-names"
+    });
     crate::metadata::append(&mut output, &objects, &active, features, opts);
     if opts.print_map || opts.map.is_some() {
         let segment_index = crate::segments::AddressIndex::new(&output_segments);
@@ -3351,5 +3397,8 @@ fn link_impl<'a>(
             .collect();
         crate::reports::map(opts, &output, imports.len() as u32, rows)?;
     }
-    Ok(output)
+    Ok(Linked {
+        bytes: output,
+        validation,
+    })
 }
