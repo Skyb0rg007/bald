@@ -1777,6 +1777,40 @@ counter:
                             events = json.loads(trace.read_text())['traceEvents']
                             self.assertEqual(sum(e['name'] == 'wasm-lto-worker' for e in events), 1)
 
+    def test_lto_intrinsic_runtime_hints(self):
+        for width in (32, 64):
+            self.node_flags = MEMORY64_NODE_FLAGS if width == 64 else []
+            for mode in ('full', 'thin'):
+                target = '--target=wasm'+str(width)
+                caller = self.obj('sine_caller', 'double result(double x) { return __builtin_sin(x); }',
+                                  target, '-ffast-math', '-flto='+mode)
+                helper = '__attribute__((optnone,noinline)) double sin(double x) { return x+41; }'
+                bitcode = self.obj('sine_bitcode', helper, target, '-flto='+mode)
+                native = self.obj('sine_native', helper, target)
+                unused = self.obj('cosine_unused', 'double cos(double x) { return x+99; }',
+                                  target, '-flto='+mode)
+                archive = self.dir/'trig.a'
+                for providers in ([bitcode], [native, bitcode], [bitcode, native]):
+                    archive.unlink(missing_ok=True)
+                    run(AR, 'rcs', archive, *providers, unused)
+                    for linker in (BINARY, LLD):
+                        why = self.dir/'trig-extract.tsv'
+                        trace = self.dir/'trig-phases.json'
+                        out = self.link([caller, archive], '--export=result',
+                                        '--why-extract='+str(why),
+                                        *(['--time-trace='+str(trace)] if linker == BINARY else []),
+                                        *(['-mwasm64'] if width == 64 else []), linker=linker)
+                        self.assertEqual(self.execute(out, 'e.result(1)'), 42)
+                        rows = why.read_text()
+                        self.assertIn(providers[0].name, rows)
+                        if len(providers) > 1:
+                            self.assertNotIn(providers[1].name, rows)
+                        if linker == BINARY and os.environ.get('BALD_TEST_LTO_INTRINSIC_HINTS') == '1':
+                            self.assertNotIn(unused.name, rows)
+                        if linker == BINARY and os.environ.get('BALD_TEST_LTO_INTRINSIC_HINTS') == '1':
+                            events = json.loads(trace.read_text())['traceEvents']
+                            self.assertEqual(sum(e['name'] == 'wasm-lto-worker' for e in events), 1)
+
     def test_bitcode_archive_metadata_order_and_fallback(self):
         for width in [32,64]:
             self.node_flags = MEMORY64_NODE_FLAGS if width == 64 else []

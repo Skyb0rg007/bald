@@ -629,7 +629,7 @@ fn link_impl<'a>(
                 // single libcall can make us optimize the entire program twice.
                 // Native providers stay lazy; never jump over an earlier native
                 // archive member to select a later bitcode definition.
-                for name in lto.runtime_libcalls()? {
+                for name in lto.runtime_libcalls(false)? {
                     let id = names.intern(&name);
                     if !native.is_defined(id)
                         && !shared_definitions.contains_key(&name)
@@ -655,6 +655,16 @@ fn link_impl<'a>(
                 }
                 if !preselect {
                     runtime_needed.clear();
+                } else {
+                    // Keep the existing eligibility budget: filtering must not
+                    // turn a previously cheap late-extraction link into an
+                    // eager runtime closure. Refine only admitted speculation.
+                    let hints: HashSet<_> = lto
+                        .runtime_libcalls(true)?
+                        .iter()
+                        .map(|name| names.intern(name))
+                        .collect();
+                    runtime_needed.retain(|id| hints.contains(id));
                 }
                 if !runtime_needed.is_empty() {
                     continue;
