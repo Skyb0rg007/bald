@@ -1050,6 +1050,7 @@ fn link_inner<'link>(
         pe_args.lto_library.clone(),
         pe_args.lto_cache.clone(),
         llvm_options,
+        pe_args.lto_worker.clone(),
     );
     let mut command_directives = pe_args.directives.clone();
     if let Some(definition) = &module_definition {

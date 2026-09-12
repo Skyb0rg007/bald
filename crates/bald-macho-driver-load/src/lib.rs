@@ -797,16 +797,42 @@ fn run_lto<'link>(
         return Ok(());
     }
 
-    let preserve = lto_preserve_set(state, request, &lto)?;
-    let objects = lto.compile(
-        &state.bitcode,
-        preserve.iter(),
-        bald_llvm_lto::CompileOptions {
-            threads: rayon::current_num_threads(),
-            cache_dir: request.options.lto_cache.as_deref(),
-            backend: request.llvm_options,
-        },
-    )?;
+    let options = bald_llvm_lto::CompileOptions {
+        threads: rayon::current_num_threads(),
+        cache_dir: request.options.lto_cache.as_deref(),
+        backend: request.llvm_options,
+    };
+    let objects = if let Some(worker) = lto.native_worker(request.options.lto_worker.as_deref())? {
+        mmap_input(input_context, &worker)?;
+        let mut native = std::collections::BTreeSet::new();
+        for object in &state.objects {
+            for symbol in &object.symbols {
+                if !symbol.is_stab()
+                    && symbol.is_ext()
+                    && (!symbol.is_undef() || symbol.is_common())
+                {
+                    native.insert(std::str::from_utf8(object.sym_name(symbol))?.to_owned());
+                }
+            }
+        }
+        // Archive extraction follows code generation. Possible later native
+        // definitions must remain interposable even before their member is live.
+        for member in &state.archive_members {
+            for name in member.symbols().defined {
+                native.insert(std::str::from_utf8(name.bytes)?.to_owned());
+            }
+        }
+        lto.compile_native(
+            &worker,
+            &state.bitcode,
+            &native.into_iter().collect::<Vec<_>>(),
+            options,
+            true,
+        )?
+    } else {
+        let preserve = lto_preserve_set(state, request, &lto)?;
+        lto.compile(&state.bitcode, preserve.iter(), options)?
+    };
     let multiple = objects.len() > 1;
     for (i, object) in objects.into_iter().enumerate() {
         let generated = input_context.storage().retain(object).as_slice();

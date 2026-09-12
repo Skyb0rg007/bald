@@ -820,7 +820,7 @@ fn link<'arg: 'link, 'link>(
             };
         }
         InputFormat::Elf => {
-            if !args.common.llvm_options.is_empty() {
+            if !args.common.llvm_options.is_empty() || args.macho.lto_worker.is_some() {
                 return Err(bald_error::message(
                     ErrorKind::UnsupportedFeature,
                     "use --plugin-opt for ELF LTO backend options",

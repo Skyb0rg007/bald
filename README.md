@@ -163,13 +163,28 @@ Persistent object caching is enabled with `--lto-cache-dir PATH` on PE or
 recompile; unaffected objects are reused. Mixed full-LTO/ThinLTO inputs use
 separate compiler pipelines, so their LLVM module flags need not match. Public
 definitions survive across the compiler boundary, including references introduced
-by code generation. When both modes define the same symbol, inputs compile
+by code generation. With the default libLTO interface, when both modes define the same symbol, inputs compile
 separately in link order so native strong/weak resolution selects the winner;
 this limits optimization across those inputs. PE retains externally visible
 definitions for native references and subsequent library discovery. On Mach-O,
 `-object_path_lto PATH` retains the native debug object, or a directory of
 numbered objects when LTO produces several. Unchanged links can reuse the output.
 MSVC `/GL` objects are not LLVM bitcode.
+
+Mach-O and PE can instead use the shared LLVM C++ resolution worker with
+`--lto-worker PATH`. Build it using
+`python3 scripts/build-lto-worker.py --llvm-config /path/to/llvm-config` and
+select the matching compiler's libLTO. The worker coordinates prevailing
+definitions across full and ThinLTO, restoring optimization within each pipeline
+when shared definitions would otherwise force separate compilation of every
+input. Native collisions, weak definitions and common symbols remain
+interposable until native resolution; public definitions remain available for
+exports and later archive extraction. The native worker currently accepts `ANY`
+COMDAT groups and diagnoses other selection modes. It is opt-in and adds a
+compiler subprocess; default links retain the existing libLTO behavior.
+ThinLTO cache entries include the worker implementation and backend arguments,
+and replacing the worker invalidates unchanged-link reuse. Wasm uses the same
+worker with its existing format-specific symbol resolutions.
 
 Mach-O and PE honor `-mllvm OPTION` backend arguments and `--lto-O0` through
 `--lto-O3` (`-lto-O0` through `-lto-O3` on Mach-O, `/OPT:LLDLTO=N` on PE).
