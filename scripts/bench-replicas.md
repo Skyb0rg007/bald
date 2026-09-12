@@ -37,6 +37,105 @@ correctness checks, and acceptance budget fixed. Inconclusive results are not
 permission to repeat or extend a gate until it passes. The sample count in this
 example is not a universal requirement.
 
+## Screen and confirm modes
+
+Use [bench-replica-plan.py](bench-replica-plan.py) to derive a **new plan** from
+an existing replica plan. It does not run benchmarks. It preserves workload
+commands/checkers, all declared inputs, output-validation mode, host controls,
+confidence and budget. The source plan is not modified. Pick a fresh seed and
+new destination/report names for each experiment. Source arm names below are
+examples; select the names in your own plan.
+
+For iteration, explicitly select the affected workload and relevant regression
+controls; do not choose them by which measured fastest:
+
+```sh
+uv run --script scripts/bench-replica-plan.py screen campaign-plan.json screen-plan.json \
+  --before prev --after cand --seed iteration-1 \
+  --workload affected --workload tiny --workload parallel-control
+uv run --script scripts/bench-replicas.py screen-plan.json --estimate
+uv run --script scripts/bench-replicas.py screen-plan.json screen-report.json
+```
+
+The screen preset uses two arms, eight fresh-copy blocks, three warmups and
+four timed rounds per arm/workload. Three workloads require at most **336 link
+launches**. Its default `max_seconds` is 30; `--blocks` and `--max-seconds` can
+override these explicitly. Screens retain the existing correctness checks, but
+report only descriptive effects: `acceptance_eligible: false`, `passes: null`,
+no confidence bounds. Exit 0 means successful data collection, **not** budget
+acceptance. Use counters/profiles separately when investigating a mechanism;
+do not overlap them with timing or equate fewer instructions with faster links.
+A screen without a worthwhile targeted benefit should not trigger confirmation.
+
+For a promising batch, explicitly set checkpoints and a time budget:
+
+```sh
+uv run --script scripts/bench-replica-plan.py confirm campaign-plan.json confirm-plan.json \
+  --before old --after cand --seed batch-1 \
+  --checkpoints 16 32 64 --max-seconds 120
+uv run --script scripts/bench-replicas.py confirm-plan.json --estimate
+uv run --script scripts/bench-replicas.py confirm-plan.json confirm-report.json
+```
+
+These counts are illustrative, not calibrated defaults. The builder requires
+explicit confirmation checkpoints and a time budget. A single final checkpoint
+is valid too. Confirmation uses all source workloads unless `--workload` is
+explicitly supplied; accepting a subset says nothing about excluded workloads.
+It uses campaign baseline, candidate and an independent byte-identical baseline
+control. Three arms require six balanced timed rounds: **27 links per workload
+per block**, versus 44 for four arms/eight rounds. The source's comparisons are
+replaced explicitly by candidate/baseline and baseline/control equivalence.
+Add `--previous prev` if previous-commit neutrality is also an acceptance
+requirement; that retains four arms and the additional comparison. The builder
+cannot infer which binary is the true campaign baseline; review the plan.
+
+Both modes print maximum link-launch counts before running. `--estimate` only
+validates the plan and prints costs; it launches no binaries and creates no
+report. Add `--seconds-per-block 1.5` to an estimate to extrapolate a **separate,
+comparable pilot's** block cost. It is not a measured duration or a guarantee,
+and does not adjust for workload retirement. Progress records elapsed time.
+
+### Confirmation stopping rules
+
+Plans with `mode: "confirm"` require strictly increasing integer `checkpoints`
+ending at `blocks`, positive finite `max_seconds`, a candidate comparison and
+an A/A equivalence check. A/A binary hashes must match before measurement.
+Fresh-copy independence, balanced orders, input/checker fingerprints and output
+checks remain unchanged. Each checkpoint shares the error budget with **all**
+other planned checkpoints and all original workloads/comparisons. Specifically,
+the existing per-tail probability is divided by the number of planned looks.
+This conservative union-bound construction controls repeated checking without
+introducing a new statistical dependency or assuming independent looks.
+The original IID block assumptions still apply; scheduling cannot eliminate
+unknown host drift or temporal correlation.
+
+A workload retires only when **every** declared comparison, including both A/A
+tails, passes at a checkpoint. Its decision and bounds freeze there. Later
+blocks omit it, but neither its error allocation nor unused future allocations
+are redistributed to remaining workloads. Reports retain per-workload decision
+sample counts, the planned look count and per-tail probability. The runner
+stops early if all workloads retire. No statistical claim of a regression is
+made merely because a row did not pass.
+
+The time limit is a **soft limit checked between complete blocks**, including
+elapsed setup time. A block already in progress completes; final fingerprint
+checks also run. It is not a hard wall-clock timeout; keep the existing
+per-process `timeout` bounded for potentially slow or hanging workloads. A cap
+between checkpoints never becomes an extra acceptance look. Reports may have
+`status: "complete"` (the bounded protocol completed) with `stop_reason:
+"time_limit"` and `summary.passes: false`. Inspect the summary and pending rows,
+not status alone. Zero completed blocks cannot pass. Screen time limits also
+preserve collected observations without creating acceptance claims.
+
+More checkpoints make each bound more conservative, so staged stopping is not
+automatically cheaper. Use a few decision points chosen before new data, not a
+check after every block. Do not rerun an inconclusive plan until it passes or
+promote a screen into acceptance. This controls looks within one frozen run,
+not selection across repeated candidates/runs. No existing budget is relaxed.
+
+Plans without `mode` retain the original fixed-count behavior and statistics.
+They cannot acquire a time cap or staged stopping implicitly.
+
 ## Acceptance plan
 
 Unknown fields and incorrectly typed acceptance settings are rejected so a
@@ -148,7 +247,7 @@ temporal correlation.
 Keep the campaign baseline fixed across commits, use matching compiler and
 PGO configurations, and record build provenance with the plan. Choose sample
 counts using separate pilots; do not keep extending a failing acceptance run
-until it passes. Exit 0 means every declared bound passed; 1 means inconclusive
+until it passes. In fixed/confirm mode, exit 0 means every declared bound passed; 1 means inconclusive
 or over budget; 2 means invalid measurement. A failed A/A control invalidates
 a sub-percent acceptance decision even if candidate comparisons look good.
 Do not accept a partial report, loosen the budget after looking, or select a
