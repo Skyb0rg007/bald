@@ -107,10 +107,27 @@ def main():
         binary = relocated/'bin'/('bald-wasm'+suffix)
         out = root/'protected.wasm'
         original_manifest = manifest.read_bytes()
-        for changes, expected in [({'version': 99}, 'manifest version'),
+        if 'wasm_metadata' in definition:
+            command = [str(binary), '--no-entry', str(obj), '-o', str(out)]
+            subprocess.run(command, env=env, check=True)
+            expected = out.read_bytes()
+            try:
+                # A genuinely old manifest keeps the legacy reader, whereas a
+                # broken declared reader must fail in the checks below.
+                manifest.write_text(json.dumps({k: v for k, v in definition.items() if k != 'wasm_metadata'}))
+                subprocess.run(command, env=env, check=True)
+                assert out.read_bytes() == expected
+            finally:
+                manifest.write_bytes(original_manifest)
+        malformed = [({'version': 99}, 'manifest version'),
                                   ({'llvm_major': 99}, 'expects LLVM 99'),
                                   ({'worker': 'missing-worker'}, 'worker not found'),
-                                  ({'library': '../outside.so'}, 'relative path')]:
+                                  ({'library': '../outside.so'}, 'relative path')]
+        if 'wasm_metadata' in definition:
+            malformed += [({'wasm_metadata': 'missing-reader'}, 'wasm_metadata not found'),
+                          ({'wasm_metadata': '../outside.so'}, 'relative path'),
+                          ({'wasm_metadata': definition['library']}, 'bald_wasm_metadata_version_v1')]
+        for changes, expected in malformed:
             manifest.write_text(json.dumps({**definition, **changes}))
             out.write_bytes(b'previous output')
             result = subprocess.run([str(binary), '--no-entry', str(obj), '-o', str(out)],

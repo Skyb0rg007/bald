@@ -268,7 +268,8 @@ python3 scripts/package-wasm-toolchain.py --llvm-config /path/to/llvm-config \
 ```
 
 This builds `bin/bald`, `bin/bald-wasm` and a `bin/wasm-ld` alias. The installation
-includes the worker, `libLTO` and its required LLVM shared libraries under
+includes the worker, `libLTO`, its required LLVM shared libraries, and (for shared
+LLVM SDKs) a small Wasm metadata adapter under
 `lib/bald/wasm-lto`. It includes LLVM notices and a `package.json` with file hashes,
 LLVM version, build libc and non-LLVM system dependency names. The build requires
 Cargo, LLVM development files and Python; Linux additionally uses `ldd` and
@@ -321,6 +322,18 @@ silently selecting another SDK. Toolchain maintainers can pass
 package selection; they cannot be combined with explicit `--lto-backend`.
 `--verbose` reports the selected manifest. Compiled-object links do not load the
 backend. ELF, Mach-O and PE keep their existing compiler-supplied LTO interfaces.
+
+Newly built shared-LLVM packages include the optional `wasm_metadata` library in the manifest.
+It reads resolution fields through LLVM's existing IR symbol-table API, also used
+by the LTO worker. LLVM still handles bitcode parsing. Missing or mismatched
+producer tables use the legacy reader, avoiding duplicate upgrade work. This avoids
+rebuilding legacy module state just to enumerate symbols. The adapter must match
+the selected libLTO version. Older manifests, static LLVM SDKs, and packages built
+with a prebuilt `--worker` retain the legacy reader. A declared but missing or incompatible
+adapter is an installation error, not a silent fallback. Rebuild the backend
+package to enable the faster reader; replacing only the Rust executable is not
+sufficient. Pinned source-tarball SDK builds preserve the exact LLVM revision so
+matching compiler-produced symbol tables do not need unnecessary upgrades.
 
 The package pins its own LLVM components; that does not guarantee compatibility
 with bitcode from every compiler. Package acceptance is validated with the

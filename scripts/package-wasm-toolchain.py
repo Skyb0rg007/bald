@@ -52,6 +52,9 @@ def main():
             parser.error(f'required build tool not found: {tool}')
     version = run(args.llvm_config, '--version')
     major = int(version.split('.')[0])
+    # Share the selected LLVM runtime. Static SDK archives need not be PIC;
+    # do not add another complete LLVM copy just to accelerate metadata reads.
+    build_metadata = not args.worker and run(args.llvm_config, '--shared-mode', 'lto', 'all-targets') == 'shared'
     libdir = Path(run(args.llvm_config, '--libdir'))
     sdk_bin = Path(run(args.llvm_config, '--bindir'))
     library_name = {'linux': 'libLTO.so', 'darwin': 'libLTO.dylib', 'win32': 'LTO.dll'}[sys.platform]
@@ -96,11 +99,14 @@ def main():
         else:
             (bindir/'wasm-ld').symlink_to('bald-wasm')
         worker = backend/f'bald-lto-worker-{major}{suffix}'
+        metadata_name = {'linux': 'libbald-wasm-metadata.so', 'darwin': 'libbald-wasm-metadata.dylib', 'win32': 'bald-wasm-metadata.dll'}[sys.platform]
         if args.worker:
             shutil.copy2(args.worker, worker)
         else:
             command = [sys.executable, str(ROOT/'scripts/build-lto-worker.py'),
                        '--llvm-config', args.llvm_config, '--output', str(worker)]
+            if build_metadata:
+                command.extend(['--metadata-output', str(backend/metadata_name)])
             if args.cxx:
                 command.extend(['--cxx', args.cxx])
             subprocess.run(command, check=True)
@@ -108,6 +114,8 @@ def main():
         bundle_runtime(library, worker, backend, search, readobj)
         manifest = {'version': 1, 'llvm_major': major, 'llvm_version': version,
                     'library': library_name, 'worker': worker.name}
+        if build_metadata:
+            manifest['wasm_metadata'] = metadata_name
         (backend/'backend.json').write_text(json.dumps(manifest, indent=2)+'\n')
         if (ROOT/'LICENSE').is_file():
             shutil.copy2(ROOT/'LICENSE', notices/'LICENSE')

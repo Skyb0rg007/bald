@@ -40,7 +40,8 @@ def main():
     backend = package/'lib/bald/wasm-lto'
     worker = backend/manifest['worker']
     runtime = {}
-    for path in [package/'bin/bald', package/'bin/bald-wasm', worker, backend/manifest['library']]:
+    for path in [package/'bin/bald', package/'bin/bald-wasm', worker, backend/manifest['library'],
+                 *([backend/manifest['wasm_metadata']] if 'wasm_metadata' in manifest else [])]:
         runtime.update(dependencies(path))
     runtime = {name: path for name, path in runtime.items()
                if not name.startswith(('libLLVM', 'libLTO'))}

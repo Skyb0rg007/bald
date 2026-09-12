@@ -60,6 +60,7 @@ mod library;
 mod mixed;
 pub use full_worker::maybe_run_worker;
 mod thin;
+pub mod wasm_metadata;
 pub mod worker;
 use library::DynamicLibrary;
 
