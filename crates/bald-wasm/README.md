@@ -371,7 +371,7 @@ Clang/LLD 18 installed:
 
 ```sh
 python3 scripts/build-wasm-llvm-sdk.py --directory /path/to/new-hostlto-sdk \
-  --cc clang-18 --cxx clang++-18 --host-lto thin --linker ld.lld-18 --jobs 8
+  --cc clang-18 --cxx clang++-18 --host-lto thin --linker /usr/bin/ld.lld-18 --jobs 8
 ```
 
 For PGO, build a separate SDK with `--instrument`, package it normally, and run

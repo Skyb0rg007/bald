@@ -45,7 +45,7 @@ def main():
     p.add_argument('--cxx', default='clang++')
     p.add_argument('--host-lto', choices=['off', 'thin'], default='off',
                    help='optimize LLVM itself with ThinLTO; does not change application LTO options')
-    p.add_argument('--linker', help='host linker passed to LLVM_USE_LINKER (for example ld.lld-18)')
+    p.add_argument('--linker', help='host linker identifier or absolute path passed to LLVM_USE_LINKER (for example /usr/bin/ld.lld-18)')
     profile = p.add_mutually_exclusive_group()
     profile.add_argument('--instrument', action='store_true', help='build LLVM with IR PGO instrumentation for training')
     profile.add_argument('--pgo-profile', type=Path, help='build LLVM using a merged profile from the same sources/compiler')
