@@ -506,6 +506,8 @@ fn link_impl<'a>(
     let mut needed = HashSet::new();
     let mut referenced_cursor = 0;
     let mut roots_cursor = 0;
+    let mut runtime_needed = HashSet::new();
+    let mut runtime_preselected = false;
     if incremental_needed {
         needed.extend(opts.undefined.iter().map(|n| names.intern(n)));
     }
@@ -544,6 +546,7 @@ fn link_impl<'a>(
             needed.clear();
             needed.extend(referenced.iter().copied());
             needed.extend(roots.iter().chain(&opts.undefined).map(|n| names.intern(n)));
+            needed.extend(runtime_needed.iter().copied());
             lto.extend_needed(&mut names, &mut needed)?;
             crate::wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
         }
@@ -609,12 +612,42 @@ fn link_impl<'a>(
                         .unwrap()
                         .symbols
                         .iter()
-                        .any(|s| !s.local() && lto.has_symbol(&s.name))
+                        // A new native reference/definition can change the
+                        // visibility or winner of an IR definition. Merely
+                        // satisfying an IR declaration does not invalidate
+                        // the generated code.
+                        .any(|s| !s.local() && lto.has_definition(&s.name))
                 {
                     lto.dirty = true;
                 }
             }
         } else if lto.dirty {
+            if !runtime_preselected {
+                runtime_preselected = true;
+                // Codegen can introduce runtime calls absent from IR's symbol
+                // table. Select their bitcode providers before compiling, or a
+                // single libcall can make us optimize the entire program twice.
+                // Native providers stay lazy; never jump over an earlier native
+                // archive member to select a later bitcode definition.
+                for name in lto.runtime_libcalls()? {
+                    let id = names.intern(&name);
+                    if !native.is_defined(id)
+                        && !shared_definitions.contains_key(&name)
+                        && extraction
+                            .first_unselected_provider(&id)
+                            .is_some_and(|i| bald_llvm_lto::is_bitcode(lazy[i].bytes))
+                    {
+                        runtime_needed.insert(id);
+                    }
+                }
+                if !runtime_needed.is_empty() {
+                    continue;
+                }
+            }
+            // These were extraction hints, not user roots. Once closure is
+            // reached, let LLVM discard unused helpers and do not use stale
+            // hints to pull alternate providers after generated-object changes.
+            runtime_needed.clear();
             for index in lto.generated.drain(..) {
                 active[index] = false;
             }

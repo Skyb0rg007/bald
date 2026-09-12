@@ -116,16 +116,21 @@ impl<K: Eq + Hash, S: BuildHasher + Default> MemberOrder<K, S> {
     {
         let index = needed
             .into_iter()
-            .filter_map(|name| {
-                self.providers
-                    .get(name)?
-                    .iter()
-                    .copied()
-                    .find(|&index| !self.selected[index])
-            })
+            .filter_map(|name| self.first_unselected_provider(name))
             .min()?;
         self.selected[index] = true;
         Some(index)
+    }
+
+    /// Inspect the ordered winner without selecting it. Format-specific callers
+    /// can price or classify a possible extraction without skipping an earlier
+    /// provider of a different kind.
+    pub fn first_unselected_provider(&self, name: &K) -> Option<usize> {
+        self.providers
+            .get(name)?
+            .iter()
+            .copied()
+            .find(|&index| !self.selected[index])
     }
 
     pub fn is_selected(&self, index: usize) -> bool {
@@ -424,6 +429,20 @@ mod tests {
         state.add_definitions([3]).unwrap();
         assert!(!state.referenced_undefined(3));
         assert!(state.reference(usize::MAX).is_err());
+    }
+
+    #[test]
+    fn inspecting_a_provider_does_not_select_or_skip_it() {
+        let mut order = MemberOrder::<usize>::new([vec![1, 2], vec![1], vec![3]]);
+        assert_eq!(order.first_unselected_provider(&1), Some(0));
+        assert_eq!(order.first_unselected_provider(&2), Some(0));
+        assert!(!order.is_selected(0));
+        assert_eq!(order.first_unselected_provider(&9), None);
+        assert_eq!(order.select([&2]), Some(0));
+        assert_eq!(order.first_unselected_provider(&1), Some(1));
+        assert_eq!(order.first_unselected_provider(&2), None);
+        assert_eq!(order.select([&1, &3]), Some(1));
+        assert_eq!(order.select([&3]), Some(2));
     }
 
     #[test]

@@ -626,6 +626,15 @@ saves generated native objects for inspection and reuse; additional objects
 use numbered suffixes. `--disable-verify` disables LLVM's internal IR verifier,
 while linker output validation remains enabled.
 
+Packages with the optional LLVM metadata reader also use LLVM's runtime-symbol
+list to select bitcode library helpers before LTO. Native helpers remain lazy,
+and an earlier native archive provider is never skipped in favor of bitcode.
+This avoids recompiling the program when code generation introduces a runtime
+call. Native arrivals only invalidate LTO when they can affect a bitcode
+definition's visibility or resolution; satisfying an IR declaration is not
+enough. Necessary later LTO rounds remain supported. Older readers without the
+runtime-list extension retain post-codegen extraction as a fallback.
+
 ### Manual acceptance workflow
 
 Run **WebAssembly acceptance** from GitHub Actions, selecting this branch (or

@@ -1730,6 +1730,53 @@ counter:
                 self.assertEqual(self.execute(out, 'e.result()'), 42)
                 self.assertTrue(any((self.dir/'cache').iterdir()))
 
+    def test_lto_generated_libcall_archive_order(self):
+        # llvm.memcpy is not an undefined symbol until code generation. Runtime
+        # preselection must not skip an earlier native archive provider, nor
+        # pull an alternate bitcode provider after the first LTO round.
+        for width in (32, 64):
+            self.node_flags = MEMORY64_NODE_FLAGS if width == 64 else []
+            for mode in ('full', 'thin'):
+                target = '--target=wasm'+str(width)
+                caller = self.obj('copy_caller', '''
+                    unsigned char source[64] = {42}, destination[64];
+                    int result(unsigned n) {
+                        __builtin_memcpy(destination, source, n);
+                        return destination[0];
+                    }
+                ''', target, '-mcpu=mvp', '-flto='+mode)
+                helper_source = '''
+                    __attribute__((optnone,noinline))
+                    void *memcpy(void *d, const void *s, __SIZE_TYPE__ n) {
+                        for (__SIZE_TYPE__ i=0; i<n; ++i)
+                            ((unsigned char *)d)[i] = ((const unsigned char *)s)[i];
+                        return d;
+                    }
+                '''
+                bitcode = self.obj('copy_bitcode', helper_source, target, '-mcpu=mvp', '-flto='+mode)
+                native = self.obj('copy_native', helper_source, target, '-mcpu=mvp')
+                archive = self.dir/'copy.a'
+                for providers in ([bitcode], [native, bitcode], [bitcode, native]):
+                    archive.unlink(missing_ok=True)
+                    run(AR, 'rcs', archive, *providers)
+                    for linker in (BINARY, LLD):
+                        why = self.dir/'copy-extract.tsv'
+                        trace = self.dir/'copy-phases.json'
+                        out = self.link([caller, archive], '--export=result',
+                                        '--why-extract='+str(why),
+                                        *(['--time-trace='+str(trace)] if linker == BINARY else []),
+                                        *(['-mwasm64'] if width == 64 else []), linker=linker)
+                        self.assertEqual(self.execute(out, 'e.result(1)'), 42)
+                        rows = why.read_text()
+                        self.assertIn(providers[0].name, rows)
+                        if len(providers) > 1:
+                            self.assertNotIn(providers[1].name, rows)
+                        if linker == BINARY and os.environ.get('BALD_TEST_LTO_PRESELECT') == '1':
+                            # Opt-in for packages with the optional reader extension;
+                            # older backends must retain the correct fallback.
+                            events = json.loads(trace.read_text())['traceEvents']
+                            self.assertEqual(sum(e['name'] == 'wasm-lto-worker' for e in events), 1)
+
     def test_advanced_lto_module_local_alias_targets(self):
         worker=Path(BINARY).with_name('bald-lto-worker')
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')
