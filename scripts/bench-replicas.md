@@ -90,6 +90,23 @@ plan rather than treating results from different modes as interchangeable.
 Use `timeout` to bound each link and output execution; it defaults to 120
 seconds and can be much shorter for programs that immediately return.
 
+For non-native outputs, a workload may supply an explicit `check_command`, for
+example `["/usr/bin/node", "/absolute/check-wasm.js", "{output}"]`. The executable
+must be an absolute path and exactly one argument must be the literal
+`{output}` placeholder. The command runs in the workload's `cwd`, outside timing,
+and must return the integer exit code in `expected`; `"version"` is not supported
+with a checker. Without this field, native output execution is unchanged.
+
+This replaces only the output execution/check step. `execute`, `bytes`, and
+`reference` keep their existing check frequency and byte-equality requirements;
+in particular, reference mode checks each arm once and hashes **every** output.
+The checker executable and file arguments are fingerprinted and checked for
+changes after measurement. Include any other checker dependencies in `inputs`.
+State the checker's semantics in `provenance`: compiling a Wasm module validates
+its structure but does not demonstrate application runtime behavior. Use a
+runtime harness when that behavior is part of the acceptance contract. The
+confidence bounds, A/A equivalence checks and slowdown budget are unchanged.
+
 The harness records the plan, binary hashes, copy identities, randomized slot
 assignments, workload and execution orders, raw times, output hashes, affinity,
 host controls, harness source hashes, and controlled benchmark environment.
