@@ -307,6 +307,17 @@ fn option_key(key: &str) -> &str {
 }
 
 pub fn run(args: &[&str]) -> Result<()> {
+    run_with_lifetime(args, false)
+}
+
+/// Link once in a command-line process that will exit after this call.
+/// Completed LLVM graphs may be reclaimed by process exit. Reusable hosts
+/// should call `run`, which retains normal per-call cleanup.
+pub fn run_one_shot(args: &[&str]) -> Result<()> {
+    run_with_lifetime(args, true)
+}
+
+fn run_with_lifetime(args: &[&str], process_lifetime: bool) -> Result<()> {
     use std::io::IsTerminal;
     let color = args
         .iter()
@@ -320,7 +331,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             "-color-diagnostics=auto" => std::io::stderr().is_terminal(),
             _ => color,
         });
-    run_impl(args).map_err(|error| {
+    run_impl(args, process_lifetime).map_err(|error| {
         if color {
             anyhow::anyhow!("\x1b[1;31merror:\x1b[0m {error:#}")
         } else {
@@ -329,8 +340,9 @@ pub fn run(args: &[&str]) -> Result<()> {
     })
 }
 
-fn run_impl(args: &[&str]) -> Result<()> {
+fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
     let mut opts = Options::default();
+    opts.lto_worker.process_lifetime = process_lifetime;
     let original_args = args;
     let mut args = args.iter().copied();
     let mut search = Vec::<PathBuf>::new();

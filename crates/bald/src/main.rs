@@ -90,7 +90,7 @@ fn run() -> std::result::Result<(), CliFailure> {
             (pair == ["-m", "wasm32"] || pair == ["-m", "wasm64"]) || pair == ["-flavor", "wasm"]
         })
     {
-        return bald_wasm::run(&argv)
+        return bald_wasm::run_one_shot(&argv)
             .map_err(|error| CliFailure::categorized(ErrorKind::InvalidInvocation, error, 1));
     }
     for arg in &argv {

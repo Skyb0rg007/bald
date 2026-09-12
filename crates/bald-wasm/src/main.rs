@@ -9,7 +9,7 @@ fn main() {
             bald_bumpalloc::configure_one_shot_process();
             bald_response::Arguments::load()
                 .map_err(anyhow::Error::from)
-                .and_then(|args| bald_wasm::run(&args.iter().collect::<Vec<_>>()))
+                .and_then(|args| bald_wasm::run_one_shot(&args.iter().collect::<Vec<_>>()))
         }
         Err(error) => Err(error),
     };
