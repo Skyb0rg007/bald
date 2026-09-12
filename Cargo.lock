@@ -3227,6 +3227,7 @@ dependencies = [
  "cpp_demangle",
  "getrandom",
  "hashbrown 0.15.5",
+ "rayon",
  "sha1",
  "tempfile",
  "twox-hash",

@@ -58,6 +58,9 @@ function ranges contain at least 32 KiB of code. Small or highly uneven outputs,
 one-thread requests, and worker creation failures use serial validation. Structural
 checks precede function checks, and errors retain original function order. These
 flags control linker workers, not WebAssembly application threads.
+Large C++ function/global name maps reuse the existing archive pool for
+demangling, with deterministic index-order serialization. Small maps and literal
+debug names keep their serial path; no extra pool is created for names.
 
 ## Relocatable output
 
@@ -332,10 +335,20 @@ the selected libLTO version. Older manifests, static LLVM SDKs, and packages bui
 with a prebuilt `--worker` retain the legacy reader. A declared but missing or incompatible
 adapter is an installation error, not a silent fallback. Rebuild the backend
 package to enable the faster reader; replacing only the Rust executable is not
-sufficient. Pinned source-tarball SDK builds preserve the exact LLVM revision so
-matching compiler-produced symbol tables do not need unnecessary upgrades.
+sufficient. Pinned source-tarball SDK builds preserve the exact LLVM revision and
+WASI SDK version suffix so matching compiler-produced symbol tables do not need
+unnecessary upgrades. Rebuild older WASI backend SDKs to restore that identity.
 Use the installed `llvm-config`: this LLVM revision creates its shared-library
 compatibility aliases during installation, not in the build tree.
+
+Fresh shared-LLVM packages also run the same LTO worker implementation in-process
+by default. LLVM borrows selected input buffers for the duration of compilation
+and returns native objects directly, avoiding temporary input/output files and
+worker startup. Cache policy and optimization settings are unchanged. LLVM fatal
+errors now terminate the linker process rather than a separate worker; the final
+output is still published atomically. Pass `--no-in-process` to the packager to
+retain subprocess isolation. Older backends, prebuilt workers, static SDKs and
+explicit legacy worker overrides retain the subprocess route.
 
 The package pins its own LLVM components; that does not guarantee compatibility
 with bitcode from every compiler. Package acceptance is validated with the
@@ -633,6 +646,10 @@ Speculation is bounded: helper inputs up to 64 KiB are cheap enough to select;
 larger sets must fit within half the already selected IR's byte size. Otherwise
 the normal lazy path remains authoritative. This avoids nearly doubling a small
 program's compiler work for helpers it may never use.
+Within that original budget, intrinsic hints select relevant helpers and inspect
+newly selected IR once for further hints. The candidate providers and byte budget
+remain fixed; hint filtering cannot admit a larger speculative closure. Unrelated
+helpers stay lazy, including those outside an intrinsic hint chain.
 This avoids recompiling the program when code generation introduces a runtime
 call. Native arrivals only invalidate LTO when they can affect a bitcode
 definition's visibility or resolution; satisfying an IR declaration is not

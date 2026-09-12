@@ -1817,6 +1817,30 @@ counter:
                             self.assertEqual(out.read_bytes(), previous)
                             self.assertEqual({p:(p.read_bytes(),p.stat().st_mtime_ns) for p in cache.glob('llvmcache-*')}, objects)
 
+    def test_lto_intrinsic_runtime_hint_closure(self):
+        for width in (32, 64):
+            self.node_flags = MEMORY64_NODE_FLAGS if width == 64 else []
+            for mode in ('full', 'thin'):
+                flags = ['--target=wasm'+str(width), '-ffast-math', '-flto='+mode]
+                caller = self.obj('hint_chain', 'double result(double x) { return __builtin_cos(x); }', *flags)
+                members = []
+                for function, body in [('cos','__builtin_sin(x)'), ('sin','__builtin_exp(x)'),
+                                       ('exp','x+41'), ('tan','x+99')]:
+                    attributes = 'noinline' if function in ('cos','sin') else 'optnone,noinline'
+                    members.append(self.obj('hint_'+function,
+                        f'__attribute__(({attributes})) double {function}(double x) {{ return {body}; }}', *flags))
+                archive = self.dir/'hint_chain.a'; archive.unlink(missing_ok=True)
+                run(AR,'rcs',archive,*members)
+                for linker in (BINARY,LLD):
+                    trace = self.dir/'hint-chain.json'; why = self.dir/'hint-chain.tsv'
+                    out = self.link([caller,archive], '--export=result',
+                        *(['-mwasm64'] if width == 64 else []),
+                        *(['--time-trace='+str(trace),'--why-extract='+str(why)] if linker == BINARY else []), linker=linker)
+                    self.assertEqual(self.execute(out,'e.result(1)'),42)
+                    if linker == BINARY and os.environ.get('BALD_TEST_LTO_INTRINSIC_CLOSURE') == '1':
+                        self.assertNotIn('hint_tan.o', why.read_text())
+                        self.assertEqual(sum(e['name']=='wasm-lto-worker' for e in json.loads(trace.read_text())['traceEvents']),1)
+
     def test_lto_intrinsic_runtime_hints(self):
         for width in (32, 64):
             self.node_flags = MEMORY64_NODE_FLAGS if width == 64 else []

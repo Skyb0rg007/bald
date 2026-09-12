@@ -51,6 +51,10 @@ def main():
     profile.add_argument('--pgo-profile', type=Path, help='build LLVM using a merged profile from the same sources/compiler')
     a = p.parse_args()
     revision, source_sha256 = TOOLCHAINS[a.toolchain]
+    # WASI's suffix is part of LLVM's serialized symbol-table producer identity,
+    # not just branding. Omitting it forces LLVM to rebuild otherwise current
+    # IR symbol tables on every link. Leave Emscripten's source default (git).
+    version_suffix = '-wasi-sdk' if a.toolchain == 'wasi-sdk-33' else None
     if a.jobs < 1: p.error('--jobs must be positive')
     profile_sha256 = None
     if a.pgo_profile:
@@ -63,7 +67,8 @@ def main():
     windows = os.name == 'nt'
     suffix = '.exe' if windows else ''
     identity = {'revision': revision, 'source_sha256': source_sha256,
-                'host': platform.system(), 'machine': platform.machine(), 'recipe': 5,
+                'host': platform.system(), 'machine': platform.machine(), 'recipe': 6,
+                'version_suffix': version_suffix,
                 'host_lto': a.host_lto, 'linker': a.linker, 'instrumented': a.instrument,
                 'profile_sha256': profile_sha256, 'cc': a.cc, 'cxx': a.cxx}
     if platform.system() == "Darwin":
@@ -97,6 +102,7 @@ def main():
                     # identity equal to the compiler built from this revision;
                     # otherwise it rebuilds every embedded IR symbol table.
                     '-DLLVM_APPEND_VC_REV=ON', '-DLLVM_FORCE_VC_REVISION='+revision,
+                    *(['-DLLVM_VERSION_SUFFIX='+version_suffix] if version_suffix is not None else []),
                     *(['-DCMAKE_OSX_DEPLOYMENT_TARGET='+os.environ['MACOSX_DEPLOYMENT_TARGET']] if platform.system()=='Darwin' and 'MACOSX_DEPLOYMENT_TARGET' in os.environ else []),
                     '-DLLVM_TARGETS_TO_BUILD=WebAssembly', '-DLLVM_BUILD_LLVM_DYLIB='+('OFF' if windows else 'ON'),
                     '-DLLVM_LINK_LLVM_DYLIB='+('OFF' if windows else 'ON'), '-DLLVM_DYLIB_COMPONENTS=LTO;WebAssembly',

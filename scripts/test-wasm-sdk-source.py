@@ -33,7 +33,13 @@ class SourceExtraction(unittest.TestCase):
                 self.assertIn('-DLLVM_FORCE_VC_REVISION='+revision, configure)
                 stamp = json.loads((root/'install/bald-sdk.json').read_text())
                 self.assertEqual(stamp['revision'], revision)
-                self.assertEqual(stamp['recipe'], 5)
+                self.assertEqual(stamp['recipe'], 6)
+                if toolchain == 'wasi-sdk-33':
+                    self.assertIn('-DLLVM_VERSION_SUFFIX=-wasi-sdk', configure)
+                    self.assertEqual(stamp['version_suffix'], '-wasi-sdk')
+                else:
+                    self.assertFalse(any(a.startswith('-DLLVM_VERSION_SUFFIX=') for a in configure))
+                    self.assertIsNone(stamp['version_suffix'])
                 self.assertEqual(stamp['host_lto'], 'off')
                 self.assertIsNone(stamp['profile_sha256'])
                 stamp['recipe'] = 4

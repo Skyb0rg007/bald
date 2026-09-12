@@ -514,6 +514,8 @@ fn link_impl<'a>(
     let mut roots_cursor = 0;
     let mut runtime_needed = HashSet::new();
     let mut runtime_preselected = false;
+    let mut runtime_candidates = Vec::new();
+    let mut runtime_hint_cursor = 0;
     if incremental_needed {
         needed.extend(opts.undefined.iter().map(|n| names.intern(n)));
     }
@@ -635,7 +637,7 @@ fn link_impl<'a>(
                 // single libcall can make us optimize the entire program twice.
                 // Native providers stay lazy; never jump over an earlier native
                 // archive member to select a later bitcode definition.
-                for name in lto.runtime_libcalls(false)? {
+                for name in lto.runtime_libcalls(None)? {
                     let id = names.intern(&name);
                     if !native.is_defined(id)
                         && !shared_definitions.contains_key(&name)
@@ -659,23 +661,43 @@ fn link_impl<'a>(
                         lto.input_bytes()
                     );
                 }
-                if !preselect {
-                    runtime_needed.clear();
-                } else {
-                    // Keep the existing eligibility budget: filtering must not
-                    // turn a previously cheap late-extraction link into an
-                    // eager runtime closure. Refine only admitted speculation.
-                    let hints: HashSet<_> = lto
-                        .runtime_libcalls(true)?
-                        .iter()
-                        .map(|name| names.intern(name))
-                        .collect();
-                    runtime_needed.retain(|id| hints.contains(id));
+                if preselect {
+                    // Freeze the original budget and providers. New hints may
+                    // activate these members, never alternate native providers
+                    // or a larger speculative closure admitted after filtering.
+                    runtime_candidates.extend(runtime_needed.iter().filter_map(|&id| {
+                        extraction
+                            .first_unselected_provider(&id)
+                            .map(|member| (id, member))
+                    }));
                 }
+            }
+            runtime_needed.clear();
+            if !runtime_candidates.is_empty() && runtime_hint_cursor < lto.input_count() {
+                // A newly selected helper can itself lower to another helper
+                // (e.g. atan2 IR contains llvm.atan). Reuse the input frontier:
+                // inspect each module's intrinsic hints only once before LTO.
+                let hints: HashSet<_> = lto
+                    .runtime_libcalls(Some(runtime_hint_cursor))?
+                    .iter()
+                    .map(|name| names.intern(name))
+                    .collect();
+                runtime_hint_cursor = lto.input_count();
+                runtime_candidates.retain(|&(id, member)| {
+                    !extraction.is_selected(member)
+                        && !native.is_defined(id)
+                        && !lto.has_extraction_definition(id)
+                });
+                runtime_needed.extend(
+                    runtime_candidates
+                        .iter()
+                        .filter_map(|&(id, _)| hints.contains(&id).then_some(id)),
+                );
                 if !runtime_needed.is_empty() {
                     continue;
                 }
             }
+            runtime_candidates.clear();
             // These were extraction hints, not user roots. Once closure is
             // reached, let LLVM discard unused helpers and do not use stale
             // hints to pull alternate providers after generated-object changes.
@@ -3279,6 +3301,7 @@ fn link_impl<'a>(
                 (9, data_names),
             ],
             &literal,
+            archive_pool.as_ref(),
         );
     }
     timer.phase("wasm-names");

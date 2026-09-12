@@ -7,6 +7,7 @@ edition.workspace = true
 fuzzing = []
 
 [dependencies]
+rayon.workspace = true
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-archive-extract = { path = "../bald-archive-extract" }
 anyhow.workspace = true
