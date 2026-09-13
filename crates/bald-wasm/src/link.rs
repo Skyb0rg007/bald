@@ -16,6 +16,9 @@ fn select_comdats<'a>(
 ) {
     for (i, o) in objects.iter_mut().enumerate().filter(|(i, _)| active[*i]) {
         let _ = i;
+        if o.comdats.is_empty() {
+            continue;
+        }
         for c in o
             .code
             .iter_mut()

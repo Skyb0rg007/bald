@@ -4,6 +4,7 @@ mod archive;
 mod binary;
 mod build_id;
 mod compress;
+mod debug_names;
 mod definitions;
 mod dso;
 mod dwarf;
