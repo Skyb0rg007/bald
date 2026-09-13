@@ -353,19 +353,48 @@ pub struct Session {
 }
 
 impl Session {
-    /// Select an explicitly requested resolution worker. Legacy links keep
-    /// their existing in-process compiler and do not probe for executables.
-    pub fn native_worker(&self, explicit: Option<&Path>) -> Result<Option<std::path::PathBuf>> {
+    /// Mixed full/Thin links benefit from coordinated prevailing definitions.
+    /// Record every discovery probe so installing a worker defeats null reuse.
+    pub fn native_worker(
+        &self,
+        explicit: Option<&Path>,
+        modules: &[&[u8]],
+        probe: impl FnMut(&Path) -> Result<()>,
+    ) -> Result<Option<std::path::PathBuf>> {
         if explicit.is_none() {
-            return Ok(None);
+            if modules.len() < 2 {
+                return Ok(None);
+            }
+            let mut definitions = std::collections::HashMap::new();
+            let mut shared = false;
+            for data in modules {
+                let module = Module::parse_metadata(&self.lib, data)?;
+                // SAFETY: the module belongs to this live library.
+                let full = !unsafe { (self.lib.thin.is_thin)(module.raw) };
+                shared |= mixed::record_definitions(&module, full, &mut definitions);
+                if shared {
+                    break;
+                }
+            }
+            if !shared {
+                return Ok(None);
+            }
         }
         worker::Options {
             executable: explicit.map(Path::to_owned),
             ..Default::default()
         }
-        .executable(&self.lib.path, &self.version()?, true)
+        .discover(
+            &self.lib.path,
+            &self.version()?,
+            explicit.is_some(),
+            true,
+            probe,
+        )
     }
 
+    /// Return `None` only when the worker requests legacy compilation for an
+    /// unsupported native IR feature. Compiler errors remain errors.
     pub fn compile_native(
         &self,
         executable: &Path,
@@ -373,7 +402,7 @@ impl Session {
         native_definitions: &[String],
         options: CompileOptions<'_>,
         pic: bool,
-    ) -> Result<Vec<Vec<u8>>> {
+    ) -> Result<Option<Vec<Vec<u8>>>> {
         let identifiers: Vec<_> = (0..modules.len())
             .map(|i| format!("bald-module-{i}"))
             .collect();
@@ -402,7 +431,7 @@ impl Session {
                 }
             })
             .collect();
-        worker::compile_native(
+        match worker::compile_native(
             executable,
             worker::Request {
                 options: &worker::Options::default(),
@@ -418,7 +447,11 @@ impl Session {
                 in_process: None,
             },
             native_definitions,
-        )
+        ) {
+            Ok(objects) => Ok(Some(objects)),
+            Err(error) if error.is::<worker::UnsupportedNativeResolution>() => Ok(None),
+            Err(error) => Err(error),
+        }
     }
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {

@@ -171,19 +171,21 @@ definitions for native references and subsequent library discovery. On Mach-O,
 numbered objects when LTO produces several. Unchanged links can reuse the output.
 MSVC `/GL` objects are not LLVM bitcode.
 
-Mach-O and PE can instead use the shared LLVM C++ resolution worker with
-`--lto-worker PATH`. Build it using
+Mach-O and PE automatically use a matching LLVM C++ resolution worker for
+mixed full/ThinLTO links with shared definitions. Build it using
 `python3 scripts/build-lto-worker.py --llvm-config /path/to/llvm-config` and
-select the matching compiler's libLTO. The worker coordinates prevailing
+select the matching compiler's libLTO. Bald searches beside libLTO, in its
+adjacent `bin` directory, beside bald, and on `PATH`; `--lto-worker PATH` remains
+available for an explicit toolchain override. The worker coordinates prevailing
 definitions across full and ThinLTO, restoring optimization within each pipeline
 when shared definitions would otherwise force separate compilation of every
 input. Native collisions, weak definitions and common symbols remain
 interposable until native resolution; public definitions remain available for
-exports and later archive extraction. The native worker currently accepts `ANY`
-COMDAT groups and diagnoses other selection modes. It is opt-in and adds a
-compiler subprocess; default links retain the existing libLTO behavior.
+exports and later archive extraction. Links without a compatible worker, and
+IR using COMDAT selection modes other than `ANY`, use the existing libLTO
+compiler automatically.
 ThinLTO cache entries include the worker implementation and backend arguments,
-and replacing the worker invalidates unchanged-link reuse. Wasm uses the same
+and installing, removing or replacing a worker invalidates unchanged-link reuse. Wasm uses the same
 worker with its existing format-specific symbol resolutions.
 
 Mach-O and PE honor `-mllvm OPTION` backend arguments and `--lto-O0` through

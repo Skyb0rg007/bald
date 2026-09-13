@@ -445,40 +445,51 @@ fn run() -> std::result::Result<(), CliFailure> {
         }),
     );
     let link_storage = link_storage.value();
-    let (args_hash, rename_args_hash) = if input_format == InputFormat::Coff {
-        let (mut strict, mut rename) = (args_hash, rename_args_hash);
-        let hash_byte =
-            |h: &mut u64, b: u8| *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
-        // PE resolution also depends on the working directory, LIB and
-        // libLTO's PATH search. Keep the cache namespace format-specific.
-        for value in [
-            Some(std::ffi::OsString::from("PE-relink-v1")),
-            std::env::current_dir().ok().map(|p| p.into_os_string()),
-            (!parsed.pe.ignore_env)
-                .then(|| std::env::var_os("LIB"))
-                .flatten(),
-            parsed
-                .pe
-                .lto_library
-                .is_none()
-                .then(|| std::env::var_os("PATH"))
-                .flatten(),
-        ] {
-            if let Some(value) = value {
-                for &b in value.as_encoded_bytes() {
-                    hash_byte(&mut strict, b);
-                    hash_byte(&mut rename, b);
+    let (args_hash, rename_args_hash) =
+        if matches!(input_format, InputFormat::Coff | InputFormat::Macho) {
+            let (mut strict, mut rename) = (args_hash, rename_args_hash);
+            let hash_byte =
+                |h: &mut u64, b: u8| *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+            // Native worker discovery depends on the search environment even
+            // with an explicit libLTO. File probes cover installation/replacement.
+            for value in [
+                Some(std::ffi::OsString::from(
+                    if input_format == InputFormat::Coff {
+                        "PE-relink-v1"
+                    } else {
+                        "MachO-relink-v1"
+                    },
+                )),
+                std::env::var_os("PATH"),
+                std::env::var_os("BALD_LTO_WORKER"),
+                std::env::current_exe().ok().map(|p| p.into_os_string()),
+                std::env::current_dir().ok().map(|p| p.into_os_string()),
+                (input_format == InputFormat::Coff && !parsed.pe.ignore_env)
+                    .then(|| std::env::var_os("LIB"))
+                    .flatten(),
+            ] {
+                if let Some(value) = value {
+                    for &b in value.as_encoded_bytes() {
+                        hash_byte(&mut strict, b);
+                        hash_byte(&mut rename, b);
+                    }
                 }
+                hash_byte(&mut strict, 0);
+                hash_byte(&mut rename, 0);
             }
-            hash_byte(&mut strict, 0);
-            hash_byte(&mut rename, 0);
-        }
-        // PE PDB module names include input paths, so positional renames
-        // require a fresh link even when their object bytes are unchanged.
-        (strict, strict)
-    } else {
-        (args_hash, rename_args_hash)
-    };
+            // PE PDB module names include input paths, so positional renames
+            // require a fresh link even when their object bytes are unchanged.
+            (
+                strict,
+                if input_format == InputFormat::Coff {
+                    strict
+                } else {
+                    rename
+                },
+            )
+        } else {
+            (args_hash, rename_args_hash)
+        };
     let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
         let cache_mode = bald_env::cache();
         bald_input_cache_state::open_for_output(

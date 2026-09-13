@@ -99,6 +99,20 @@ impl<'a> InputContext<'a> {
     }
 }
 
+/// Record both present candidates and failed probes during tool discovery.
+/// Rejected tools are dependencies too: replacing one may make it compatible.
+pub fn record_file_probe(context: &InputContext<'_>, path: &Path) -> Result<()> {
+    // A full link may change only its compiler, leaving parsed-object records
+    // unchanged. Refresh the ledger rather than retaining the old tool proof.
+    cache::mark_cache_stale(context.cache_recorder());
+    if path.is_file() {
+        mmap_input(context, path)?;
+    } else {
+        cache::note_miss(context.cache_recorder(), path);
+    }
+    Ok(())
+}
+
 /// `mmap_input` plus the file's mtime in nanoseconds, for the warm-relink
 /// cache key. The fstat is on the already-open fd (no path walk) and is
 /// skipped on cache-disabled tiny-object-shaped links. Large-file-shaped

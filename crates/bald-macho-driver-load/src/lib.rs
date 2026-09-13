@@ -802,8 +802,12 @@ fn run_lto<'link>(
         cache_dir: request.options.lto_cache.as_deref(),
         backend: request.llvm_options,
     };
-    let objects = if let Some(worker) = lto.native_worker(request.options.lto_worker.as_deref())? {
-        mmap_input(input_context, &worker)?;
+    let worker = lto.native_worker(
+        request.options.lto_worker.as_deref(),
+        &state.bitcode,
+        |path| bald_input_load::record_file_probe(input_context, path),
+    )?;
+    let generated = if let Some(worker) = worker {
         let mut native = std::collections::BTreeSet::new();
         for object in &state.objects {
             for symbol in &object.symbols {
@@ -830,8 +834,14 @@ fn run_lto<'link>(
             true,
         )?
     } else {
-        let preserve = lto_preserve_set(state, request, &lto)?;
-        lto.compile(&state.bitcode, preserve.iter(), options)?
+        None
+    };
+    let objects = match generated {
+        Some(objects) => objects,
+        None => {
+            let preserve = lto_preserve_set(state, request, &lto)?;
+            lto.compile(&state.bitcode, preserve.iter(), options)?
+        }
     };
     let multiple = objects.len() > 1;
     for (i, object) in objects.into_iter().enumerate() {

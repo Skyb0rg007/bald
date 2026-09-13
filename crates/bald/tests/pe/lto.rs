@@ -548,7 +548,9 @@ fn mixed_lto_comdat_order_and_duplicate_strong_definitions_are_preserved() {
             if !weak {
                 assert!(!output.status.success(), "{output:?}");
                 assert!(
-                    String::from_utf8_lossy(&output.stderr).contains("duplicate symbol `choose`"),
+                    String::from_utf8_lossy(&output.stderr).contains("duplicate symbol `choose`")
+                        || String::from_utf8_lossy(&output.stderr)
+                            .contains("duplicate LLVM symbol: choose"),
                     "{output:?}"
                 );
                 continue;
