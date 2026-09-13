@@ -591,6 +591,69 @@ impl<'a> EagerInputs<'a> {
     }
 }
 
+#[derive(Default)]
+struct LazyInputs<'a>(Vec<(&'a str, &'a [u8])>);
+
+impl<'a> LazyInputs<'a> {
+    fn parse(
+        &mut self,
+        lazy: &mut Vec<crate::archive::Lazy<'a>>,
+        pool: Option<&rayon::ThreadPool>,
+    ) -> Result<()> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        let parse =
+            |(name, bytes)| crate::archive::Lazy::new(name, bytes).with_context(|| name.to_owned());
+        let parsed = if let Some(pool) = pool.filter(|pool| {
+            pool.current_num_threads() > 1
+                && self.0.len() > 1
+                && self.0.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() >= PARSE_MIN_BYTES
+        }) {
+            use rayon::prelude::*;
+            // Archive members vary widely in size. Count-based chunks can
+            // strand several large Rust objects on one worker while others
+            // finish tiny runtime members. Keep ordered, byte-balanced groups.
+            let jobs = pool
+                .current_num_threads()
+                .saturating_mul(4)
+                .min(self.0.len());
+            let bytes: usize = self.0.iter().map(|(_, bytes)| bytes.len()).sum();
+            let target = bytes.div_ceil(jobs);
+            let mut groups = Vec::with_capacity(jobs);
+            let mut start = 0;
+            let mut size = 0;
+            for (index, (_, bytes)) in self.0.iter().enumerate() {
+                size += bytes.len();
+                if size >= target && groups.len() + 1 < jobs {
+                    groups.push(&self.0[start..index + 1]);
+                    start = index + 1;
+                    size = 0;
+                }
+            }
+            if start < self.0.len() {
+                groups.push(&self.0[start..]);
+            }
+            let parts: Vec<_> = pool.install(|| {
+                groups
+                    .into_par_iter()
+                    .map(|group| group.iter().copied().map(parse).collect::<Result<Vec<_>>>())
+                    .collect()
+            });
+            let mut parsed = Vec::with_capacity(self.0.len());
+            for part in parts {
+                parsed.extend(part?);
+            }
+            self.0.clear();
+            parsed
+        } else {
+            self.0.drain(..).map(parse).collect::<Result<Vec<_>>>()?
+        };
+        lazy.extend(parsed);
+        Ok(())
+    }
+}
+
 impl Linked {
     fn new(bytes: Vec<u8>) -> Self {
         Self {
@@ -663,6 +726,7 @@ fn link_impl<'a>(
     let mut objects = Vec::new();
     let mut eager = EagerInputs::default();
     let mut lazy = Vec::new();
+    let mut pending_lazy = LazyInputs::default();
     let mut extraction_rows = Vec::new();
     let mut lto = crate::lto::Lto::new();
     let mut libraries = Vec::<crate::dso::Library>::new();
@@ -677,10 +741,12 @@ fn link_impl<'a>(
     for (input_index, (path, whole)) in opts.inputs.iter().enumerate() {
         input_names.push(path.to_string_lossy());
         let bytes = bald_input_load::mmap_input(context, path).or_else(|error| {
+            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
             objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             Err(error)
         })?;
         if bytes.starts_with(b"#STUB") {
+            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
             objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             for line in std::str::from_utf8(bytes)?
                 .lines()
@@ -701,6 +767,7 @@ fn link_impl<'a>(
         }
         let library = crate::dso::Library::parse(path, bytes);
         if !matches!(&library, Ok(None)) {
+            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
             objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
         }
         if let Some(library) = library? {
@@ -728,12 +795,18 @@ fn link_impl<'a>(
         }
         let thin = bytes.starts_with(bald_input_archive::THIN_MAGIC);
         if thin || bytes.starts_with(bald_input_archive::ARCHIVE_MAGIC) {
+            if *whole {
+                pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
+            }
             objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             // The shared parser owns GNU/BSD names, thin-member loading and
             // archive fan-out policy. Keep its work in bald's bounded local
             // pool rather than implicitly starting Rayon's global executor.
             if archive_pool.is_none() {
-                archive_pool = Some(ArchivePool::new(opts, environment, bytes.len())?);
+                archive_pool = Some(ArchivePool::new(opts, environment, bytes.len()).or_else(|error| {
+                    pending_lazy.parse(&mut lazy, None)?;
+                    Err(error)
+                })?);
             }
             let archive_name = storage.retain(path.display().to_string());
             let mut members = archive_pool.as_ref().unwrap().install(|| {
@@ -743,39 +816,22 @@ fn link_impl<'a>(
                     bytes,
                     thin,
                 )
+            }).or_else(|error| {
+                pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
+                Err(error)
             })?;
             input_names.extend(members.iter().map(|m| std::borrow::Cow::Borrowed(m.name)));
             members.retain(|m| !m.name.ends_with(".rmeta)") && !m.name.ends_with(".rmeta"));
-            if !whole
-                && members.len() > 1
-                && archive_pool.as_ref().unwrap().current_num_threads() > 1
-                && members.iter().map(|m| m.data.len()).sum::<usize>() >= PARSE_MIN_BYTES
-                && members.iter().all(|m| !bald_llvm_lto::is_bitcode(m.data))
-            {
-                use rayon::prelude::*;
-                // Metadata scans are independent; extraction is not. Reuse
-                // the existing pool and ordered fallible collection, keeping
-                // both provider precedence and the first malformed member.
-                let min_members = members.len().div_ceil(
-                    archive_pool
-                        .as_ref()
-                        .unwrap()
-                        .current_num_threads()
-                        .saturating_mul(4),
+            if !whole && members.iter().all(|m| !bald_llvm_lto::is_bitcode(m.data)) {
+                // Consecutive native archives share one metadata scan. Rust
+                // archives often have just one object, so per-archive joins
+                // leave the remaining workers idle. Selection stays ordered.
+                pending_lazy.0.extend(
+                    members.into_iter().map(|member| (member.name, member.data)),
                 );
-                lazy.extend(archive_pool.as_ref().unwrap().install(|| {
-                    bald_input_storage::par_collect_ok(
-                        members
-                            .into_par_iter()
-                            .with_min_len(min_members)
-                            .map(|member| {
-                                crate::archive::Lazy::new(member.name, member.data)
-                                    .with_context(|| member.name.to_owned())
-                            }),
-                    )
-                })?);
                 continue;
             }
+            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
             for member in members {
                 if bald_llvm_lto::is_bitcode(member.data) {
                     objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
@@ -805,21 +861,25 @@ fn link_impl<'a>(
             objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             let name = storage.retain(path.display().to_string());
             if bald_llvm_lto::is_bitcode(bytes) {
+                pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
                 let metadata = lto.metadata(bytes, opts)?;
                 lazy.push(crate::archive::Lazy::bitcode(name, bytes, metadata)?);
             } else {
-                lazy.push(crate::archive::Lazy::new(name, bytes).with_context(|| name.to_owned())?);
+                pending_lazy.0.push((name, bytes));
             }
         } else if bald_llvm_lto::is_bitcode(bytes) {
+            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
             objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             lto.add(&path.display().to_string(), bytes, opts)?;
         } else {
+            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
             eager.0.push((path.display().to_string(), bytes));
             if opts.trace || opts.verbose {
                 objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             }
         }
     }
+    pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
     objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
     // One large object has no input-level parsing parallelism, but its code
     // still benefits from the shared emission and validation worker budget.
@@ -860,7 +920,7 @@ fn link_impl<'a>(
         })
         .collect();
     let mut extraction =
-        bald_archive_extract::IdMemberOrder::new(names.symbol_count(), member_definitions)?;
+        bald_archive_extract::IdMemberOrder::new(names.symbol_count(), &member_definitions)?;
     // Original input order is immutable across generated-object replacement.
     // Native/COMDAT winners are not: those must still be rebuilt on retirement.
     let input_order: hashbrown::HashMap<String, usize> =
@@ -892,6 +952,7 @@ fn link_impl<'a>(
     let mut processed = 0;
     let mut comdats = HashSet::new();
     let mut native = bald_archive_extract::IdState::new(0)?;
+    let mut preinterned_object = None;
     let mut referenced = Vec::new();
     // Before code generation, unwrapped definitions only accumulate until closure.
     // Preserve the unresolved frontier instead of rebuilding it from every
@@ -957,19 +1018,25 @@ fn link_impl<'a>(
             .skip(processed)
             .filter(|(i, _)| active[*i])
         {
-            let _ = i;
+            let preinterned = preinterned_object == Some(i);
             for s in &o.symbols {
                 if s.undefined() && !s.weak() {
                     let id = names.intern(&s.name);
                     if native.reference(id)? {
                         referenced.push(id);
                     }
-                } else if !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s) {
+                } else if !preinterned
+                    && !s.undefined()
+                    && !s.local()
+                    && s.kind != 3
+                    && !o.discarded(s)
+                {
                     native.add_definitions([names.intern(&s.name)])?;
                 }
             }
         }
         processed = objects.len();
+        preinterned_object = None;
         if incremental_needed {
             needed.extend(referenced[referenced_cursor..].iter().copied());
             referenced_cursor = referenced.len();
@@ -1067,6 +1134,13 @@ fn link_impl<'a>(
                     .unwrap_or_else(|| Object::parse(member.name.to_owned(), member.bytes))
                     .with_context(|| member.name.to_owned())?;
                 crate::reports::parsed(opts, &object);
+                if object.comdats.is_empty() && opts.wrap.is_empty() {
+                    // The provider scan already interned these exact native
+                    // definitions. Full parsing has now validated the member;
+                    // no COMDAT can discard or change its definition set.
+                    native.add_definitions(member_definitions[index].iter().copied())?;
+                    preinterned_object = Some(objects.len());
+                }
                 objects.push(object);
                 active.push(true);
                 if !lto.generated.is_empty()
@@ -1270,6 +1344,7 @@ fn link_impl<'a>(
             break (defs, variants, duplicate_warnings);
         }
     };
+    drop(member_definitions);
     drop(parsed_members);
     let mut effective_opts;
     let opts = if opts.wrap.is_empty() {

@@ -54,6 +54,56 @@ class WasmTests(unittest.TestCase):
             '-fdata-sections', '-c', c, '-o', o, *flags)
         return o
 
+    def test_archive_provider_ids_preserve_order_and_errors(self):
+        root = self.obj('metadata-root', ''.join(f'int part_{i}(void);' for i in range(8)) +
+                        'int choose(void); int result(void){return ' +
+                        '+'.join(f'part_{i}()' for i in range(8)) + '+choose()-94;}')
+        members = [self.obj(f'metadata-member-{i}',
+                   '__attribute__((used)) static unsigned char pad[65536]={1}; '
+                   f'int part_{i}(void){{return {i+1};}} '
+                   f'__attribute__((weak)) int choose(void){{return {100+i};}}') for i in range(8)]
+        originals = [obj.read_bytes() for obj in members]
+        output = self.dir/'metadata-output.wasm'
+        missing = self.dir/'missing.o'
+        bad_archive = self.dir/'broken.a'; bad_archive.write_bytes(b'!<arch>\ninvalid')
+        bad_stub = self.dir/'broken.stub'; bad_stub.write_text('#STUB\ninvalid line\n')
+        bad_object = self.dir/'broken.o'; bad_object.write_bytes(b'\0asm\x02\0\0\0')
+        for thin in [False, True]:
+            archives = [self.dir/f'metadata-{int(thin)}-{i}.a' for i in range(8)]
+            for obj, original, archive in zip(members, originals, archives):
+                obj.write_bytes(original)
+                run(AR, 'rcST' if thin else 'rcS', archive, obj)
+            flags = ['--no-entry', '--export=result', root, *archives]
+            expected = None
+            for threads in [1, 2, 8]:
+                run(BINARY, *flags, '--threads='+str(threads), '-o', output)
+                self.assertEqual(self.execute(output, 'e.result()'), 42)
+                if expected is None: expected = output.read_bytes()
+                self.assertEqual(output.read_bytes(), expected)
+            run(BINARY, '--no-entry', '--export=result', root, *reversed(archives), '--threads=8', '-o', output)
+            self.assertEqual(self.execute(output, 'e.result()'), 49)
+            for index, version in [(0, 3), (7, 4)]:
+                damaged_path = members[index] if thin else archives[index]
+                damaged = damaged_path.read_bytes()
+                self.assertIn(b'\x07linking\x02', damaged)
+                damaged_path.write_bytes(damaged.replace(b'\x07linking\x02', b'\x07linking'+bytes([version]), 1))
+            first_error = None
+            for threads in [1, 2, 8]:
+                output.write_bytes(b'previous output')
+                result = run(BINARY, *flags, '--threads='+str(threads), '-o', output, ok=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(archives[0].name, result.stderr)
+                if first_error is None: first_error = result.stderr
+                self.assertEqual(result.stderr, first_error)
+                self.assertEqual(output.read_bytes(), b'previous output')
+            for tail in [[missing], [bad_archive], [bad_stub], [bad_object], ['--whole-archive', archives[7]]]:
+                for threads in [1, 8]:
+                    result = run(BINARY, '--no-entry', '--export=result', root, archives[0], *tail,
+                                 '--threads='+str(threads), '-o', output, ok=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(archives[0].name, result.stderr)
+                    self.assertEqual(output.read_bytes(), b'previous output')
+
     def test_eager_parse_batch_order_and_errors(self):
         a = self.obj('batch_a', '__attribute__((used)) static const char pad[131072]={1}; int a(void){return 21;}')
         b = self.obj('batch_b', '__attribute__((used)) static const char pad[131072]={2}; extern int a(void); int result(void){return a()+21;}')
