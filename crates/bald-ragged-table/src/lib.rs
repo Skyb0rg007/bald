@@ -136,6 +136,29 @@ impl RaggedSet {
     pub fn into_positions(self) -> Vec<(usize, usize)> {
         self.positions
     }
+
+    /// Return row/column order without comparison-sorting dense membership.
+    /// Sparse results still sort their short position list: scanning every
+    /// possible slot would make mostly-dead inputs pay for discarded items.
+    pub fn into_sorted_positions(mut self) -> Vec<(usize, usize)> {
+        let count = self.positions.len();
+        let sort_work = count.saturating_mul(count.checked_ilog2().unwrap_or(0) as usize);
+        if sort_work <= self.marks.entries.len() {
+            self.positions.sort_unstable();
+        } else {
+            // Reuse the insertion list's allocation; the mark count is exact.
+            self.positions.clear();
+            for (row, marks) in self.marks.iter().enumerate() {
+                self.positions.extend(
+                    marks
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(column, &marked)| marked.then_some((row, column))),
+                );
+            }
+        }
+        self.positions
+    }
 }
 
 impl<T: Clone> RaggedTable<T> {
@@ -216,6 +239,40 @@ mod tests {
         assert!(!dense.contains(&(4, 0)));
         assert_eq!(dense.iter().copied().collect::<Vec<_>>(), order);
         assert_eq!(dense.into_positions(), order);
+    }
+
+    #[test]
+    fn sorted_positions_match_ordered_set_for_dense_and_sparse_membership() {
+        use std::collections::BTreeSet;
+        let positions = [
+            (1, 0),
+            (1, 1),
+            (1, 2),
+            (3, 0),
+            (3, 1),
+            (3, 2),
+            (3, 3),
+            (3, 4),
+        ];
+        for mask in 0..256 {
+            // Padding the rows forces the same memberships onto the sparse
+            // route, while the compact layout exercises both paths.
+            for lengths in [[0, 3, 0, 5], [0, 1024, 0, 1024]] {
+                let mut set = super::RaggedSet::new(lengths);
+                let mut expected = BTreeSet::new();
+                for (bit, &position) in positions.iter().enumerate().rev() {
+                    if mask & (1 << bit) != 0 {
+                        assert!(set.insert(position));
+                        assert!(!set.insert(position));
+                        expected.insert(position);
+                    }
+                }
+                assert_eq!(
+                    set.into_sorted_positions(),
+                    expected.into_iter().collect::<Vec<_>>()
+                );
+            }
+        }
     }
 
     #[test]

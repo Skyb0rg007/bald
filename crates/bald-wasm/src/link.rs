@@ -1530,8 +1530,7 @@ fn link_impl<'a>(
     let mut imports = Vec::<(Import, u32)>::new();
     let mut import_ids = HashMap::new();
     crate::reports::garbage_collection(opts, &objects, &active, &live_code, &live_data);
-    let mut symbols = live_symbols.into_positions();
-    symbols.sort_unstable();
+    let symbols = live_symbols.into_sorted_positions();
     let mut values = crate::values::SymbolValues::for_sorted_keys(objects.len(), &symbols);
     let mut synthetic_globals = Vec::new();
     let mut synthetic_global_ids = HashMap::new();
@@ -1929,8 +1928,7 @@ fn link_impl<'a>(
         values.insert(r, u64::from(global_imports.len() as u32 + index));
     }
     timer.phase("wasm-imports");
-    let mut functions: Vec<_> = live_code.into_positions();
-    functions.sort_unstable();
+    let functions = live_code.into_sorted_positions();
     let mut function_ids =
         RaggedTable::filled(objects.iter().map(|object| object.code.len()), None);
     for (index, &(oi, ci)) in functions.iter().enumerate() {
