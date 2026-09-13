@@ -2981,6 +2981,7 @@ fn link_impl<'a>(
         };
         export_rows.push((name, kind, index));
     }
+    let output_global_count = global_imports.len() + globals.len();
     if !globals.is_empty() {
         p.clear();
         uint(&mut p, globals.len() as u32);
@@ -3425,9 +3426,9 @@ fn link_impl<'a>(
     let mut validation = None;
     if opts.keep_metadata("name") {
         let mut literal = BTreeSet::new();
-        let mut names = BTreeMap::<u32, std::borrow::Cow<'_, str>>::new();
+        let mut names = vec![None; imports.len() + function_count as usize];
         for (i, (import, _)) in imports.iter().enumerate() {
-            names.insert(i as u32, import.name.into());
+            names[i] = Some(std::borrow::Cow::Borrowed(import.name));
         }
         // Visit each symbol once. The first alias supplies the fallback name;
         // explicit debug names below still override it.
@@ -3439,7 +3440,7 @@ fn link_impl<'a>(
                     .copied()
                     .flatten()
                 {
-                    names.entry(index).or_insert_with(|| symbol.name.into());
+                    names[index as usize].get_or_insert_with(|| symbol.name.into());
                 }
             }
         }
@@ -3449,76 +3450,64 @@ fn link_impl<'a>(
                 .debug_names
                 .get(&(1, (ci + objects[oi].imports.len()) as u32))
             {
-                names.insert(index, debug.as_str().into());
+                names[index as usize] = Some(debug.as_str().into());
                 literal.insert((1, index));
             }
         }
         for (index, (r, _)) in weak_functions.iter().enumerate() {
-            names.insert(
-                weak_start + index as u32,
-                objects[r.0].symbols[r.1].name.into(),
-            );
+            names[weak_start as usize + index] = Some(objects[r.0].symbols[r.1].name.into());
         }
         if opts.shared_memory {
-            names.insert(tls_id, "__wasm_init_tls".into());
+            names[tls_id as usize] = Some("__wasm_init_tls".into());
         }
         if emit_memory_init {
-            names.insert(init_memory_id, "__wasm_init_memory".into());
+            names[init_memory_id as usize] = Some("__wasm_init_memory".into());
         }
         if opts.pic() {
-            names.insert(data_relocs_id, "__wasm_apply_data_relocs".into());
+            names[data_relocs_id as usize] = Some("__wasm_apply_data_relocs".into());
         }
         if emit_global_relocs {
-            names.insert(global_relocs_id, "__wasm_apply_global_relocs".into());
+            names[global_relocs_id as usize] = Some("__wasm_apply_global_relocs".into());
         }
         if emit_ctors {
-            names.insert(ctors_id, "__wasm_call_ctors".into());
+            names[ctors_id as usize] = Some("__wasm_call_ctors".into());
         }
         for (&r, &index) in &wrapper_ids {
-            names.insert(
-                index,
-                format!("{}.command_export", objects[r.0].symbols[r.1].name).into(),
-            );
+            names[index as usize] =
+                Some(format!("{}.command_export", objects[r.0].symbols[r.1].name).into());
         }
-        let mut global_names: BTreeMap<_, std::borrow::Cow<'_, str>> = global_imports
-            .iter()
-            .enumerate()
-            .map(|(i, g)| (i as u32, g.name.into()))
-            .collect();
+        let mut global_names = vec![None; output_global_count];
+        for (i, g) in global_imports.iter().enumerate() {
+            global_names[i] = Some(g.name.into());
+        }
         for (name, &index) in &synthetic_global_ids {
-            global_names.insert(global_imports.len() as u32 + index, name.as_str().into());
+            global_names[global_imports.len() + index as usize] = Some(name.as_str().into());
         }
-        let mut table_names: BTreeMap<_, std::borrow::Cow<'_, str>> = tables
-            .imports
-            .iter()
-            .enumerate()
-            .map(|(i, (t, _))| (i as u32, t.name.into()))
-            .collect();
+        let mut table_names = vec![None; tables.imports.len() + tables.definitions.len()];
+        for (i, (t, _)) in tables.imports.iter().enumerate() {
+            table_names[i] = Some(t.name.into());
+        }
         if let Some(index) = tables.indirect {
-            table_names.insert(index, crate::tables::INDIRECT.into());
+            table_names[index as usize] = Some(crate::tables::INDIRECT.into());
         }
         for &r in &symbols {
             let sym = &objects[r.0].symbols[r.1];
             if sym.kind == 2 {
-                global_names
-                    .entry(values[&r] as u32)
-                    .or_insert_with(|| sym.name.into());
+                global_names[values[&r] as usize].get_or_insert_with(|| sym.name.into());
             }
             if sym.kind == 2
                 && let Some(debug) = objects[r.0].debug_names.get(&(7, sym.index))
             {
-                global_names.insert(values[&r] as u32, debug.as_str().into());
+                global_names[values[&r] as usize] = Some(debug.as_str().into());
                 literal.insert((7, values[&r] as u32));
             }
             if sym.kind == 5 {
-                table_names
-                    .entry(values[&r] as u32)
-                    .or_insert_with(|| sym.name.into());
+                table_names[values[&r] as usize].get_or_insert_with(|| sym.name.into());
             }
         }
         for (&r, &index) in &got {
             let sym = &objects[r.0].symbols[r.1];
-            global_names.entry(index).or_insert_with(|| {
+            global_names[index as usize].get_or_insert_with(|| {
                 format!(
                     "GOT.{}.internal.{}",
                     if sym.kind == 0 { "func" } else { "data" },
@@ -3527,18 +3516,18 @@ fn link_impl<'a>(
                 .into()
             });
         }
-        let mut data_names = BTreeMap::new();
+        let mut data_names = vec![None; output_data_count as usize];
         for (index, &(oi, di)) in passive_data.iter().enumerate() {
-            data_names.insert(index as u32, objects[oi].data_names[di].into());
+            data_names[index] = Some(objects[oi].data_names[di].into());
         }
         if opts.pic() && !opts.shared_memory {
             if data_end != 0 {
-                data_names.insert(passive_data.len() as u32, ".data".into());
+                data_names[passive_data.len()] = Some(".data".into());
             }
         } else {
             for segment in &output_segments {
                 if let Some(index) = segment.runtime.index {
-                    data_names.insert(index, segment.name.as_str().into());
+                    data_names[index as usize] = Some(segment.name.as_str().into());
                 }
             }
         }
@@ -3555,8 +3544,9 @@ fn link_impl<'a>(
                 .iter()
                 .filter(|(kind, _)| matches!(kind, 1 | 7))
                 .any(|(kind, names)| {
-                    names.iter().any(|(index, symbol)| {
-                        if symbol.starts_with("_Z") && !literal.contains(&(*kind, *index)) {
+                    names.iter().enumerate().any(|(index, symbol)| {
+                        let Some(symbol) = symbol else { return false };
+                        if symbol.starts_with("_Z") && !literal.contains(&(*kind, index as u32)) {
                             mangled_bytes = mangled_bytes.saturating_add(symbol.len());
                         }
                         mangled_bytes >= 64 * 1024
