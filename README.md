@@ -718,6 +718,8 @@ The [first gap-closing round](scripts/results/wasm-2026-09-13/wild-gap-optimizat
 records native parsing/data-emission improvements and controlled follow-up measurements.
 The [relocation/code-writing follow-up](scripts/results/wasm-2026-09-13/wild-relocations.md)
 records further gains and the remaining Wild losses; it is not a leadership claim.
+The [parser and worker-scheduling follow-up](scripts/results/wasm-2026-09-13/wild-routing.md)
+adds larger archive cases, profiles both linkers, and records a 62-row optimized comparison.
 
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.
