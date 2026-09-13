@@ -2062,15 +2062,18 @@ fn link_impl<'a>(
         .enumerate()
         .map(|(index, &(oi, ei, _))| ((oi, ei), index as u32))
         .collect();
-    data.sort_unstable_by_key(|&(oi, di)| {
+    let data_class = |&(oi, di): &Ref| {
         (
             !objects[oi].data[di].tls,
             objects[oi].data_names[di].starts_with(".bss"),
-            objects[oi].data_names[di],
-            oi,
-            di,
         )
-    });
+    };
+    // Group the four storage classes first. Name comparisons no longer fetch
+    // a separate chunk's TLS flag for every comparison in a large data sort.
+    data.sort_unstable_by_key(data_class);
+    for group in data.chunk_by_mut(|a, b| data_class(a) == data_class(b)) {
+        group.sort_unstable_by_key(|&(oi, di)| (objects[oi].data_names[di], oi, di));
+    }
     let mut strings = crate::strings::Strings::new(opts, &objects, &data)?;
     let mut data_addrs = RaggedTable::filled(objects.iter().map(|object| object.data.len()), None);
     let data_start = opts.global_base.unwrap_or(if opts.stack_first {
