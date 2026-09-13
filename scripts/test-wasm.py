@@ -1856,6 +1856,37 @@ process.exitCode = wasi.start(instance);'''
                 self.assertIn('linked WebAssembly module failed validation', result.stderr)
                 self.assertEqual(output.read_bytes(), b'previous output')
 
+    def test_large_data_staging_preserves_bytes_and_failed_output(self):
+        source = ('volatile unsigned char payload[4*1024*1024+17]={42}; '
+                  'int result(void){__asm__("' + 'nop\\n' * 16 + '"); '
+                  'return payload[0]+payload[4*1024*1024+16];}')
+        for wide in [False, True]:
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            obj = self.obj('staged-data', source, *(['--target=wasm64'] if wide else []))
+            original = obj.read_bytes()
+            flags = ['--no-entry', '--export=result', *(['-mwasm64'] if wide else []), obj]
+            output = self.dir/'staged-data.wasm'
+            for strip in [[], ['--strip-all']]:
+                # Map output requires the contiguous buffer path, and must
+                # produce exactly the same module as direct temporary writes.
+                run(BINARY, *flags, *strip, '--Map='+str(self.dir/'staged.map'), '-o', output)
+                expected = output.read_bytes()
+                for threads in [1, 2, 8]:
+                    run(BINARY, *flags, *strip, '--threads='+str(threads), '-o', output)
+                    self.assertEqual(output.read_bytes(), expected)
+                    self.assertEqual(self.execute(output, 'e.result()'), 42)
+            position = original.index(b'\x01' * 16)
+            damaged = bytearray(original); damaged[position] = 0x1a
+            obj.write_bytes(damaged)
+            entries = set(self.dir.iterdir())
+            for threads in [1, 8]:
+                output.write_bytes(b'previous output')
+                result = run(BINARY, *flags, '--threads='+str(threads), '-o', output, ok=False)
+                self.assertGreater(result.returncode, 0)
+                self.assertIn('linked WebAssembly module failed validation', result.stderr)
+                self.assertEqual(output.read_bytes(), b'previous output')
+                self.assertEqual(set(self.dir.iterdir()), entries)
+
     def test_code_validation_overlaps_plain_name_collection(self):
         # Plain names do not qualify for the C++ rendering overlap. Large code
         # still validates while its name maps are collected on the shared pool.

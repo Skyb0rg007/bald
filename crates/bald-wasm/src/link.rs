@@ -490,6 +490,7 @@ fn align(n: u64, power: u32) -> Result<u64> {
 pub struct Linked {
     pub bytes: Vec<u8>,
     pub validation: Option<(usize, Result<()>)>,
+    pub staged: Option<crate::output::Staged>,
 }
 
 enum ArchivePool {
@@ -595,6 +596,7 @@ impl Linked {
         Self {
             bytes,
             validation: None,
+            staged: None,
         }
     }
 }
@@ -3643,22 +3645,34 @@ fn link_impl<'a>(
         }
     }
     section(&mut output, 10, &p);
+    let mut staged = None;
     if !opts.pic() || opts.shared_memory {
-        crate::segments::emit_data(
-            &mut output,
-            passive_data
-                .iter()
-                .map(|&(oi, di)| (None, objects[oi].data[di].bytes))
-                .chain(output_segments.iter().filter_map(|segment| {
-                    segment.runtime.index.map(|_| {
-                        (
-                            (!opts.shared_memory).then_some(segment.runtime.address),
-                            segment.bytes.as_ref(),
-                        )
-                    })
-                })),
-            memory64,
-        )?;
+        let segments = passive_data
+            .iter()
+            .map(|&(oi, di)| (None, objects[oi].data[di].bytes))
+            .chain(output_segments.iter().filter_map(|segment| {
+                segment.runtime.index.map(|_| {
+                    (
+                        (!opts.shared_memory).then_some(segment.runtime.address),
+                        segment.bytes.as_ref(),
+                    )
+                })
+            }));
+        // Large literal-data links otherwise allocate/copy the payload twice.
+        // Keep code-heavy links on their existing validation/name pipeline;
+        // consumers needing a contiguous mutable module keep that path too.
+        let stream = code_offset < 256 * 1024
+            && !opts.emit_relocs
+            && !opts.print_map
+            && opts.map.is_none()
+            && opts.build_id.is_none()
+            && segments.clone().map(|(_, bytes)| bytes.len()).sum::<usize>() >= 4 * 1024 * 1024;
+        if stream {
+            staged = Some(crate::output::Staged::new(&opts.output, &output, segments, memory64)?);
+            output.clear();
+        } else {
+            crate::segments::emit_data(&mut output, segments, memory64)?;
+        }
     } else if output_data_count != 0 {
         p.clear();
         uint(&mut p, output_data_count);
@@ -3863,7 +3877,7 @@ fn link_impl<'a>(
         };
         if let Some(pool) = archive_pool
             .as_deref()
-            .filter(|pool| code_offset >= 256 * 1024 && pool.current_num_threads() > 2)
+            .filter(|pool| staged.is_none() && code_offset >= 256 * 1024 && pool.current_num_threads() > 2)
         {
             // Types and code are immutable now. Include name collection, not
             // just rendering, in the work overlapped with body validation.
@@ -3881,7 +3895,7 @@ fn link_impl<'a>(
         } else {
             let (maps, literal) = collect_names();
             let mut mangled_bytes = 0usize;
-            let overlap = opts.demangle
+            let overlap = staged.is_none() && opts.demangle
                 && output.len() >= 128 * 1024
                 && maps
                     .iter()
@@ -3974,6 +3988,7 @@ fn link_impl<'a>(
     Ok(Linked {
         bytes: output,
         validation,
+        staged,
     })
 }
 

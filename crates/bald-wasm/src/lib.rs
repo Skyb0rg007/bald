@@ -17,6 +17,7 @@ mod metadata;
 mod names;
 mod data_order;
 mod object;
+mod output;
 mod partial;
 mod reports;
 mod runtime;
@@ -851,6 +852,7 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
     let link::Linked {
         mut bytes,
         validation,
+        staged,
     } = link::link(&opts, &diagnostics)?;
     if opts.lto_worker.index_only {
         return Ok(());
@@ -863,6 +865,10 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
         "link failed because --fatal-warnings is enabled ({} warnings)",
         diagnostics.warnings()
     );
+    if let Some(staged) = staged {
+        debug_assert!(opts.build_id.is_none() && validation.is_none() && !opts.relocatable);
+        return staged.finish(&bytes, opts.threads, &opts.output);
+    }
     // Validation catches malformed instruction streams as well as linker mistakes.
     // Keep this enabled until the backend's object validation is comprehensive.
     if opts.relocatable {
