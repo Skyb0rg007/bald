@@ -13,6 +13,7 @@ import urllib.request
 
 REVISION = '1cc84bcc08f723a6ba9d845c3fed1777547f45f9'
 SOURCE_SHA256 = 'ef47b1de67e897fc838d9610dc803da5d123edb14ffe5dbb691154f2ba9ac40a'
+GUID_REUSE_PATCH = Path(__file__).with_name('llvm-thinlto-guid-reuse.patch')
 
 TOOLCHAINS = {
     'emscripten-4.0.14': (REVISION, SOURCE_SHA256),
@@ -20,10 +21,15 @@ TOOLCHAINS = {
                     '8d1c513efc817c7b4bef634156e6666e19462de2044c64e8f2df4fdd375a0600'),
 }
 
-def extract_source(archive, source, revision=REVISION):
+def extract_source(archive, source, revision=REVISION, patch=None):
     """Extract only build dependencies, without publishing an incomplete tree."""
     source = Path(source)
+    patch_key = hashlib.sha256(patch.read_bytes()).hexdigest() if patch else None
     if source.exists():
+        marker = source/'.bald-source-patch'
+        previous = marker.read_text().strip() if marker.exists() else None
+        if previous != patch_key:
+            raise RuntimeError('LLVM source patch differs; use a new directory')
         return
     # The monorepo includes intentionally external Clang test symlinks.
     # Build only LLVM and its shared CMake/third-party dependencies; keep
@@ -34,7 +40,12 @@ def extract_source(archive, source, revision=REVISION):
             members = (member for member in tar if len(member.name.split('/')) > 1
                        and member.name.split('/')[1] in ('llvm', 'cmake', 'third-party'))
             tar.extractall(temporary, members=members, filter='data')
-        Path(temporary, 'llvm-project-'+revision).rename(source)
+        extracted = Path(temporary, 'llvm-project-'+revision)
+        if patch:
+            subprocess.run(['git', 'apply', '--check', str(patch.resolve())], cwd=extracted, check=True)
+            subprocess.run(['git', 'apply', str(patch.resolve())], cwd=extracted, check=True)
+            (extracted/'.bald-source-patch').write_text(patch_key+'\n')
+        extracted.rename(source)
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -43,6 +54,8 @@ def main():
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--cc', default='clang')
     p.add_argument('--cxx', default='clang++')
+    p.add_argument('--thinlto-guid-reuse', action='store_true',
+                   help='reuse ThinLTO symbol GUIDs within the link (Emscripten SDK only); train PGO with the same option')
     p.add_argument('--host-lto', choices=['off', 'thin'], default='off',
                    help='optimize LLVM itself with ThinLTO; does not change application LTO options')
     p.add_argument('--linker', help='host linker identifier or absolute path passed to LLVM_USE_LINKER (for example /usr/bin/ld.lld-18)')
@@ -50,6 +63,9 @@ def main():
     profile.add_argument('--instrument', action='store_true', help='build LLVM with IR PGO instrumentation for training')
     profile.add_argument('--pgo-profile', type=Path, help='build LLVM using a merged profile from the same sources/compiler')
     a = p.parse_args()
+    if a.thinlto_guid_reuse and a.toolchain != 'emscripten-4.0.14':
+        p.error('--thinlto-guid-reuse currently supports emscripten-4.0.14 only')
+    patch = GUID_REUSE_PATCH if a.thinlto_guid_reuse else None
     revision, source_sha256 = TOOLCHAINS[a.toolchain]
     # WASI's suffix is part of LLVM's serialized symbol-table producer identity,
     # not just branding. Omitting it forces LLVM to rebuild otherwise current
@@ -71,6 +87,8 @@ def main():
                 'version_suffix': version_suffix,
                 'host_lto': a.host_lto, 'linker': a.linker, 'instrumented': a.instrument,
                 'profile_sha256': profile_sha256, 'cc': a.cc, 'cxx': a.cxx}
+    if patch:
+        identity['source_patch_sha256'] = hashlib.sha256(patch.read_bytes()).hexdigest()
     if platform.system() == "Darwin":
         identity["deployment_target"] = os.environ.get("MACOSX_DEPLOYMENT_TARGET")
     if stamp.exists():
@@ -88,8 +106,7 @@ def main():
     if hashlib.sha256(archive.read_bytes()).hexdigest() != source_sha256:
         raise RuntimeError('LLVM source checksum mismatch')
     source = d/'source'
-    if not source.exists():
-        extract_source(archive, source, revision)
+    extract_source(archive, source, revision, patch)
     build = d/'build'
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(source/'llvm'), '-B', str(build),
                     '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX='+str(install),
@@ -119,6 +136,8 @@ def main():
     (install/'LLVM-NOTICES').write_bytes((source/'llvm/LICENSE.TXT').read_bytes())
     if a.pgo_profile and hashlib.sha256(a.pgo_profile.read_bytes()).hexdigest() != profile_sha256:
         raise RuntimeError('PGO profile changed during the build; SDK identity not published')
+    if patch and hashlib.sha256(patch.read_bytes()).hexdigest() != identity['source_patch_sha256']:
+        raise RuntimeError('LLVM source patch changed during the build; SDK identity not published')
     stamp.write_text(json.dumps(identity, indent=2)+'\n')
 
 if __name__ == '__main__': main()

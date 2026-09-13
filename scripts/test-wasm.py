@@ -1919,6 +1919,41 @@ counter:
                 self.assertEqual(self.execute(out, 'e.result()'), 42)
                 self.assertTrue(any((self.dir/'cache').iterdir()))
 
+    def test_lto_symbol_ir_name_spellings_and_guid_reuse(self):
+        # Explicit asm labels use LLVM's mangling escape; ordinary declarations
+        # and definitions can reach the same linker name with different IR names.
+        # Exercise prevailing-name changes, exported summaries and --wrap, with
+        # each linker's own cold/warm cache output required to stay identical.
+        for width in [32,64]:
+            self.node_flags = MEMORY64_NODE_FLAGS if width == 64 else []
+            for mode in ['full','thin']:
+                flags = ['--target=wasm'+str(width), '-flto='+mode]
+                caller = self.obj('spelling_caller', '''
+                    extern int named(void) __asm__("helper");
+                    extern int value __asm__("data");
+                    int result(void){return named()+value;}
+                ''', *flags)
+                provider = self.obj('spelling_provider', 'int helper(void){return 40;} int data=2;', *flags)
+                wrapper = self.obj('spelling_wrapper', '''
+                    extern int __real_helper(void);
+                    int __wrap_helper(void){return __real_helper()+1;}
+                ''', '--target=wasm'+str(width))
+                for reverse in [False,True]:
+                    inputs = [caller,provider] if not reverse else [provider,caller]
+                    for wrapped in [False,True]:
+                        for linker in [BINARY,LLD]:
+                            with self.subTest(width=width,mode=mode,reverse=reverse,wrapped=wrapped,linker=linker):
+                                cache = self.dir/('spelling-cache-'+Path(linker).name+str(width)+mode+str(reverse)+str(wrapped))
+                                link_flags = ['--export=result', '--export-if-defined=helper', '-mwasm'+str(width),
+                                              *(['--wrap=helper'] if wrapped else []),
+                                              *(['--thinlto-cache-dir='+str(cache)] if mode=='thin' else [])]
+                                out = self.link([*inputs, *([wrapper] if wrapped else [])], *link_flags, linker=linker)
+                                first = out.read_bytes()
+                                self.assertEqual(self.execute(out,'e.result()'),43 if wrapped else 42)
+                                if mode == 'thin':
+                                    out = self.link([*inputs, *([wrapper] if wrapped else [])], *link_flags, linker=linker)
+                                    self.assertEqual(out.read_bytes(),first)
+
     def test_lto_generated_libcall_archive_order(self):
         # llvm.memcpy is not an undefined symbol until code generation. Runtime
         # preselection must not skip an earlier native archive provider, nor

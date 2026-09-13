@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -14,6 +15,54 @@ builder = runpy.run_path(str(Path(__file__).with_name('build-wasm-llvm-sdk.py'))
 
 
 class SourceExtraction(unittest.TestCase):
+    def test_guid_reuse_patch_is_atomic_and_cannot_be_reused_as_pristine(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary); source = root/'source'
+            patch = root/'reuse.patch'
+            patch.write_text('--- /dev/null\n+++ b/llvm/added.txt\n@@ -0,0 +1 @@\n+added\n')
+            archive = self.archive(root, 'clang')
+            builder['extract_source'](archive, source, patch=patch)
+            self.assertEqual((source/'llvm/added.txt').read_text(), 'added\n')
+            self.assertEqual((source/'.bald-source-patch').read_text().strip(),
+                             hashlib.sha256(patch.read_bytes()).hexdigest())
+            builder['extract_source'](archive, source, patch=patch)
+            with self.assertRaisesRegex(RuntimeError, 'source patch differs'):
+                builder['extract_source'](archive, source)
+            patch.write_text('not a patch\n')
+            with self.assertRaisesRegex(RuntimeError, 'source patch differs'):
+                builder['extract_source'](archive, source, patch=patch)
+            unpublished = root/'failed-source'
+            with self.assertRaises(subprocess.CalledProcessError):
+                builder['extract_source'](archive, unpublished, patch=patch)
+            self.assertFalse(unpublished.exists())
+            self.assertEqual(list(root.glob('.llvm-source-*')), [])
+
+    def test_guid_reuse_sdk_identity_rejects_a_changed_patch_or_option(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root/'source.tar.gz').write_bytes(b'checked source')
+            (root/'source/llvm').mkdir(parents=True)
+            (root/'source/llvm/LICENSE.TXT').write_text('LLVM license')
+            (root/'install').mkdir()
+            patch = root/'reuse.patch'; patch.write_text('patch identity')
+            key = hashlib.sha256(patch.read_bytes()).hexdigest()
+            (root/'source/.bald-source-patch').write_text(key+'\n')
+            argv = ['build-sdk', '--directory', str(root), '--thinlto-guid-reuse']
+            toolchains = {'emscripten-4.0.14': (builder['REVISION'], hashlib.sha256(b'checked source').hexdigest())}
+            with mock.patch.dict(builder['main'].__globals__, TOOLCHAINS=toolchains, GUID_REUSE_PATCH=patch), \
+                 mock.patch('sys.argv', argv), mock.patch('subprocess.run') as run:
+                builder['main']()
+                stamp = json.loads((root/'install/bald-sdk.json').read_text())
+                self.assertEqual(stamp['source_patch_sha256'], key)
+                run.reset_mock(); builder['main']()
+                self.assertEqual(run.call_count, 1)
+                with mock.patch('sys.argv', argv[:-1]):
+                    with self.assertRaisesRegex(RuntimeError, 'SDK identity differs'):
+                        builder['main']()
+                patch.write_text('changed patch')
+                with self.assertRaisesRegex(RuntimeError, 'SDK identity differs'):
+                    builder['main']()
+
     def test_tarball_build_preserves_selected_producer_revision(self):
         for toolchain, (revision, _) in builder['TOOLCHAINS'].items():
             with self.subTest(toolchain=toolchain), tempfile.TemporaryDirectory() as temporary:
@@ -90,7 +139,8 @@ class SourceExtraction(unittest.TestCase):
             root = Path(temporary)
             empty = root/'empty.profdata'; empty.touch()
             for options in [['--pgo-profile', str(root/'missing')], ['--pgo-profile', str(empty)],
-                            ['--instrument', '--pgo-profile', str(empty)]]:
+                            ['--instrument', '--pgo-profile', str(empty)],
+                            ['--thinlto-guid-reuse', '--toolchain', 'wasi-sdk-33']]:
                 with self.subTest(options=options), mock.patch('subprocess.run') as run, \
                      mock.patch('sys.argv', ['build-sdk', '--directory', str(root), *options]):
                     with self.assertRaises(SystemExit): builder['main']()

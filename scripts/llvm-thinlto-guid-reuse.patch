@@ -1,0 +1,103 @@
+--- a/llvm/include/llvm/LTO/LTO.h
++++ b/llvm/include/llvm/LTO/LTO.h
+@@ -477,6 +477,14 @@
+   struct GlobalResolution {
+     /// The unmangled name of the global.
+     std::string IRName;
++    std::optional<GlobalValue::GUID> CachedGUID;
++
++    GlobalValue::GUID getGUID() {
++      if (!CachedGUID)
++        CachedGUID = GlobalValue::getGUIDAssumingExternalLinkage(
++            GlobalValue::dropLLVMManglingEscape(IRName));
++      return *CachedGUID;
++    }
+ 
+     /// Keep track if the symbol is visible outside of a module with a summary
+     /// (i.e. in either a regular object or a regular LTO module without a
+--- a/llvm/lib/LTO/LTO.cpp
++++ b/llvm/lib/LTO/LTO.cpp
+@@ -650,6 +650,7 @@
+              "Multiple prevailing defs are not allowed");
+       GlobalRes.Prevailing = true;
+       GlobalRes.IRName = std::string(Sym.getIRName());
++      GlobalRes.CachedGUID.reset();
+     } else if (!GlobalRes.Prevailing && GlobalRes.IRName.empty()) {
+       // Sometimes it can be two copies of symbol in a module and prevailing
+       // symbol can have no IR name. That might happen if symbol is defined in
+@@ -658,6 +659,7 @@
+       // Otherwise, if we haven't seen a prevailing symbol, set the name so that
+       // we can later use it to check if there is any prevailing copy in IR.
+       GlobalRes.IRName = std::string(Sym.getIRName());
++      GlobalRes.CachedGUID.reset();
+     }
+ 
+     // In rare occasion, the symbol used to initialize GlobalRes has a different
+@@ -1064,17 +1066,24 @@
+ LTO::addThinLTO(BitcodeModule BM, ArrayRef<InputFile::Symbol> Syms,
+                 ArrayRef<SymbolResolution> Res) {
+   ArrayRef<SymbolResolution> ResTmp = Res;
++  SmallVector<GlobalValue::GUID, 0> SymbolGUIDs;
++  SymbolGUIDs.reserve(Syms.size());
+   for (const InputFile::Symbol &Sym : Syms) {
+     assert(!ResTmp.empty());
+     const SymbolResolution &R = ResTmp.consume_front();
+ 
+-    if (!Sym.getIRName().empty()) {
+-      auto GUID = GlobalValue::getGUIDAssumingExternalLinkage(
+-          GlobalValue::getGlobalIdentifier(Sym.getIRName(),
+-                                           GlobalValue::ExternalLinkage, ""));
++    GlobalValue::GUID GUID = 0;
++    if ((R.Prevailing || R.FinalDefinitionInLinkageUnit) &&
++        !Sym.getIRName().empty()) {
++      auto &GlobalRes = GlobalResolutions->find(Sym.getName())->second;
++      GUID = GlobalRes.IRName == Sym.getIRName()
++                 ? GlobalRes.getGUID()
++                 : GlobalValue::getGUIDAssumingExternalLinkage(
++                       GlobalValue::dropLLVMManglingEscape(Sym.getIRName()));
+       if (R.Prevailing)
+         ThinLTO.PrevailingModuleForGUID[GUID] = BM.getModuleIdentifier();
+     }
++    SymbolGUIDs.push_back(GUID);
+   }
+ 
+   if (Error Err =
+@@ -1086,14 +1095,14 @@
+     return Err;
+   LLVM_DEBUG(dbgs() << "Module " << BM.getModuleIdentifier() << "\n");
+ 
++  size_t SymbolIndex = 0;
+   for (const InputFile::Symbol &Sym : Syms) {
+     assert(!Res.empty());
+     const SymbolResolution &R = Res.consume_front();
++    auto GUID = SymbolGUIDs[SymbolIndex++];
+ 
+-    if (!Sym.getIRName().empty()) {
+-      auto GUID = GlobalValue::getGUIDAssumingExternalLinkage(
+-          GlobalValue::getGlobalIdentifier(Sym.getIRName(),
+-                                           GlobalValue::ExternalLinkage, ""));
++    if ((R.Prevailing || R.FinalDefinitionInLinkageUnit) &&
++        !Sym.getIRName().empty()) {
+       if (R.Prevailing) {
+         assert(ThinLTO.PrevailingModuleForGUID[GUID] ==
+                BM.getModuleIdentifier());
+@@ -1202,8 +1211,7 @@
+     if (Res.second.IRName.empty())
+       continue;
+ 
+-    GlobalValue::GUID GUID = GlobalValue::getGUIDAssumingExternalLinkage(
+-        GlobalValue::dropLLVMManglingEscape(Res.second.IRName));
++    GlobalValue::GUID GUID = Res.second.getGUID();
+ 
+     if (Res.second.VisibleOutsideSummary && Res.second.Prevailing)
+       GUIDPreservedSymbols.insert(GUID);
+@@ -2019,8 +2027,7 @@
+     if (Res.second.Partition != GlobalResolution::External ||
+         !Res.second.isPrevailingIRSymbol())
+       continue;
+-    auto GUID = GlobalValue::getGUIDAssumingExternalLinkage(
+-        GlobalValue::dropLLVMManglingEscape(Res.second.IRName));
++    auto GUID = Res.second.getGUID();
+     // Mark exported unless index-based analysis determined it to be dead.
+     if (ThinLTO.CombinedIndex.isGUIDLive(GUID))
+       ExportedGUIDs.insert(GUID);
