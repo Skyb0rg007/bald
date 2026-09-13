@@ -337,6 +337,55 @@ impl std::ops::Deref for ArchivePool {
     }
 }
 
+/// Consecutive eager native inputs can be parsed independently. Drain at input
+/// kind boundaries so archives, stubs, LTO and diagnostics retain their order.
+#[derive(Default)]
+struct EagerInputs<'a>(Vec<(String, &'a [u8])>);
+
+impl<'a> EagerInputs<'a> {
+    fn parse(
+        &mut self,
+        opts: &Options,
+        environment: bald_env::WorkerConfig,
+        pool: &mut Option<ArchivePool>,
+    ) -> Result<Vec<Object<'a>>> {
+        use rayon::prelude::*;
+        let bytes: usize = self.0.iter().map(|(_, bytes)| bytes.len()).sum();
+        // Do not start workers for one object or a small startup-bound link.
+        let parallel = self.0.len() > 1
+            && bytes >= 256 * 1024
+            && bald_pool::threads(environment, opts.threads) > 1;
+        if parallel && pool.is_none() {
+            *pool = Some(ArchivePool::new(opts, environment, bytes)?);
+        }
+        if parallel && pool.as_ref().unwrap().current_num_threads() > 1 {
+            // Collect Results, not Result<Vec<_>>: parallel short-circuiting
+            // would make the reported first malformed input nondeterministic.
+            let parsed: Vec<_> = pool.as_ref().unwrap().install(|| {
+                std::mem::take(&mut self.0)
+                    .into_par_iter()
+                    .map(|(name, bytes)| Object::parse(name.clone(), bytes).with_context(|| name))
+                    .collect()
+            });
+            parsed
+                .into_iter()
+                .map(|object| {
+                    let object = object?;
+                    crate::reports::parsed(opts, &object);
+                    Ok(object)
+                })
+                .collect()
+        } else {
+            self.0
+                .drain(..)
+                .map(|(name, bytes)| {
+                    crate::reports::parse(opts, name.clone(), bytes).with_context(|| name)
+                })
+                .collect()
+        }
+    }
+}
+
 impl Linked {
     fn new(bytes: Vec<u8>) -> Self {
         Self {
@@ -406,7 +455,7 @@ fn link_impl<'a>(
     timer: &mut bald_timing::Timer,
 ) -> Result<Linked> {
     let mut objects = Vec::new();
-    let mut active = Vec::new();
+    let mut eager = EagerInputs::default();
     let mut lazy = Vec::new();
     let mut extraction_rows = Vec::new();
     let mut lto = crate::lto::Lto::new();
@@ -421,8 +470,12 @@ fn link_impl<'a>(
     let mut input_names = Vec::new();
     for (input_index, (path, whole)) in opts.inputs.iter().enumerate() {
         input_names.push(path.to_string_lossy());
-        let bytes = bald_input_load::mmap_input(context, path)?;
+        let bytes = bald_input_load::mmap_input(context, path).or_else(|error| {
+            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+            Err(error)
+        })?;
         if bytes.starts_with(b"#STUB") {
+            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             for line in std::str::from_utf8(bytes)?
                 .lines()
                 .skip(1)
@@ -440,7 +493,11 @@ fn link_impl<'a>(
             }
             continue;
         }
-        if let Some(library) = crate::dso::Library::parse(path, bytes)? {
+        let library = crate::dso::Library::parse(path, bytes);
+        if !matches!(&library, Ok(None)) {
+            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+        }
+        if let Some(library) = library? {
             ensure!(
                 opts.pic(),
                 "shared-library inputs currently require --shared or --pie"
@@ -465,6 +522,7 @@ fn link_impl<'a>(
         }
         let thin = bytes.starts_with(bald_input_archive::THIN_MAGIC);
         if thin || bytes.starts_with(bald_input_archive::ARCHIVE_MAGIC) {
+            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             // The shared parser owns GNU/BSD names, thin-member loading and
             // archive fan-out policy. Keep its work in bald's bounded local
             // pool rather than implicitly starting Rayon's global executor.
@@ -486,6 +544,7 @@ fn link_impl<'a>(
                     continue;
                 }
                 if bald_llvm_lto::is_bitcode(member.data) {
+                    objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
                     if *whole {
                         lto.add(member.name, member.data, opts)?;
                     } else {
@@ -497,11 +556,10 @@ fn link_impl<'a>(
                         )?);
                     }
                 } else if *whole {
-                    objects.push(
-                        crate::reports::parse(opts, member.name.to_owned(), member.data)
-                            .with_context(|| member.name.to_owned())?,
-                    );
-                    active.push(true);
+                    eager.0.push((member.name.to_owned(), member.data));
+                    if opts.trace || opts.verbose {
+                        objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+                    }
                 } else {
                     lazy.push(
                         crate::archive::Lazy::new(member.name, member.data)
@@ -510,6 +568,7 @@ fn link_impl<'a>(
                 }
             }
         } else if opts.lazy_inputs.contains(&input_index) && !whole {
+            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             let name = storage.retain(path.display().to_string());
             if bald_llvm_lto::is_bitcode(bytes) {
                 let metadata = lto.metadata(bytes, opts)?;
@@ -518,15 +577,17 @@ fn link_impl<'a>(
                 lazy.push(crate::archive::Lazy::new(name, bytes).with_context(|| name.to_owned())?);
             }
         } else if bald_llvm_lto::is_bitcode(bytes) {
+            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             lto.add(&path.display().to_string(), bytes, opts)?;
         } else {
-            objects.push(
-                crate::reports::parse(opts, path.display().to_string(), bytes)
-                    .with_context(|| path.display().to_string())?,
-            );
-            active.push(true);
+            eager.0.push((path.display().to_string(), bytes));
+            if opts.trace || opts.verbose {
+                objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+            }
         }
     }
+    objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+    let mut active = vec![true; objects.len()];
     let mut names = crate::names::Names::default();
     let mut extraction =
         bald_archive_extract::MemberOrder::<usize, hashbrown::DefaultHashBuilder>::new(
@@ -592,6 +653,16 @@ fn link_impl<'a>(
             &active[processed..],
             &mut comdats,
         );
+        // Eager-only native links have no extraction fixpoint to compute.
+        // Resolve their definitions directly instead of interning every symbol
+        // into a second table used solely to discover additional inputs. Stub
+        // dependencies and LTO still need the normal closure below.
+        if lazy.is_empty() && !lto.dirty && stubs.is_empty() {
+            let mut duplicate_warnings = Vec::new();
+            let (defs, variants) =
+                definitions(&objects, &active, opts, &mut duplicate_warnings, &lto)?;
+            break (defs, variants, duplicate_warnings);
+        }
         for (i, o) in objects
             .iter()
             .enumerate()
@@ -3158,39 +3229,44 @@ fn link_impl<'a>(
         }
     }
     section(&mut output, 10, &p);
-    p.clear();
-    uint(&mut p, output_data_count);
-    for &(oi, di) in &passive_data {
-        p.push(1);
-        blob(&mut p, objects[oi].data[di].bytes);
-    }
-    if opts.pic() && !opts.shared_memory && data_end != 0 {
-        let stored_end = output_segments
-            .iter()
-            .filter(|s| s.runtime.index.is_some())
-            .map(|s| s.runtime.address + s.bytes.len() as u64)
-            .max()
-            .unwrap_or(0);
-        let mut merged = vec![0; usize::try_from(stored_end)?];
-        for segment in output_segments.iter().filter(|s| s.runtime.index.is_some()) {
-            let start = segment.runtime.address as usize;
-            merged[start..start + segment.bytes.len()].copy_from_slice(&segment.bytes);
+    if !opts.pic() || opts.shared_memory {
+        crate::segments::emit_data(
+            &mut output,
+            passive_data
+                .iter()
+                .map(|&(oi, di)| (None, objects[oi].data[di].bytes))
+                .chain(output_segments.iter().filter_map(|segment| {
+                    segment.runtime.index.map(|_| {
+                        (
+                            (!opts.shared_memory).then_some(segment.runtime.address),
+                            segment.bytes.as_ref(),
+                        )
+                    })
+                })),
+            memory64,
+        )?;
+    } else if output_data_count != 0 {
+        p.clear();
+        uint(&mut p, output_data_count);
+        for &(oi, di) in &passive_data {
+            p.push(1);
+            blob(&mut p, objects[oi].data[di].bytes);
         }
-        p.extend([0, 0x23, 0, 0x0b]);
-        blob(&mut p, &merged);
-    } else if (!opts.pic() || opts.shared_memory) && data_count != 0 {
-        for segment in &output_segments {
-            if segment.runtime.index.is_none() {
-                continue;
+        if data_end != 0 {
+            let stored_end = output_segments
+                .iter()
+                .filter(|s| s.runtime.index.is_some())
+                .map(|s| s.runtime.address + s.bytes.len() as u64)
+                .max()
+                .unwrap_or(0);
+            let mut merged = vec![0; usize::try_from(stored_end)?];
+            for segment in output_segments.iter().filter(|s| s.runtime.index.is_some()) {
+                let start = segment.runtime.address as usize;
+                merged[start..start + segment.bytes.len()].copy_from_slice(&segment.bytes);
             }
-            uint(&mut p, u32::from(opts.shared_memory));
-            if !opts.shared_memory {
-                pointer(&mut p, segment.runtime.address, memory64);
-            }
-            blob(&mut p, &segment.bytes);
+            p.extend([0, 0x23, 0, 0x0b]);
+            blob(&mut p, &merged);
         }
-    }
-    if output_data_count != 0 {
         section(&mut output, 11, &p);
     }
     let mut custom_output = BTreeMap::<String, std::borrow::Cow<'_, [u8]>>::new();
@@ -3464,6 +3540,38 @@ fn link_impl<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eager_batch_keeps_first_error_and_small_work_serial() {
+        let small = vec![0; 16];
+        let large = vec![0; 256 * 1024];
+        for threads in [1, 2, 8] {
+            let opts = Options {
+                threads: Some(threads),
+                ..Options::default()
+            };
+            let environment = bald_env::WorkerConfig::default();
+            for (bytes, count) in [(&small, 2), (&large, 1), (&large, 2)] {
+                let mut pool = None;
+                let mut batch = EagerInputs(
+                    (0..count)
+                        .map(|i| (format!("bad-{i}.o"), bytes.as_slice()))
+                        .collect(),
+                );
+                let error = batch.parse(&opts, environment, &mut pool).err().unwrap();
+                assert!(format!("{error:#}").contains("bad-0.o"));
+                assert!(!format!("{error:#}").contains("bad-1.o"));
+                assert_eq!(
+                    pool.is_some(),
+                    threads > 1 && count > 1 && bytes.len() >= 256 * 1024
+                );
+                if let Some(pool) = &pool {
+                    assert_eq!(pool.current_num_threads(), threads);
+                }
+                assert!(batch.0.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn archive_pool_lifetime_and_worker_budget() {

@@ -54,6 +54,39 @@ class WasmTests(unittest.TestCase):
             '-fdata-sections', '-c', c, '-o', o, *flags)
         return o
 
+    def test_eager_parse_batch_order_and_errors(self):
+        a = self.obj('batch_a', '__attribute__((used)) static const char pad[131072]={1}; int a(void){return 21;}')
+        b = self.obj('batch_b', '__attribute__((used)) static const char pad[131072]={2}; extern int a(void); int result(void){return a()+21;}')
+        expected = None
+        for threads in [1, 2, 8]:
+            out = self.link([a,b], '--export=result', f'--threads={threads}')
+            self.assertEqual(self.execute(out, 'e.result()'), 42)
+            if expected is None: expected = out.read_bytes()
+            self.assertEqual(out.read_bytes(), expected)
+            trace = run(BINARY, '--no-entry', '--export=result', '--trace-symbol=a',
+                        f'--threads={threads}', a, b, '-o', out)
+            self.assertEqual(trace.stdout.splitlines(), [f'{a}: definition of a', f'{b}: reference to a'])
+        # Fail late enough in parsing for the first input to race a later bad
+        # input. A following open/kind error must not displace its diagnostic.
+        bad = self.dir/'batch_bad.o'
+        bad.write_bytes(a.read_bytes()+b'\x00\x80')
+        later = self.dir/'later_bad.o'
+        later.write_bytes(b.read_bytes()+b'\x00\x80')
+        stub = self.dir/'bad.stub'
+        stub.write_text('#STUB\ninvalid line\n')
+        archive = self.dir/'bad.a'
+        archive.write_bytes(b'!<arch>\nbad header')
+        for tail in [[later], [later,self.dir/'missing.o'], [stub], [archive]]:
+            for threads in [1, 2, 8]:
+                out = self.dir/'preserved.wasm'
+                out.write_bytes(b'preserved')
+                error = run(BINARY, '--no-entry', f'--threads={threads}', bad, *tail,
+                            '-o', out, ok=False)
+                self.assertNotEqual(error.returncode, 0)
+                self.assertIn(str(bad), error.stderr)
+                self.assertNotIn(str(tail[0]), error.stderr)
+                self.assertEqual(out.read_bytes(), b'preserved')
+
     def link(self, objects, *flags, linker=BINARY):
         out = self.dir / ('bald.wasm' if linker == BINARY else 'lld.wasm')
         run(linker, '--no-entry', *flags, *objects, '-o', out)
