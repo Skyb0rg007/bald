@@ -664,23 +664,25 @@ fn link_impl<'a>(
     objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
     let mut active = vec![true; objects.len()];
     let mut names = crate::names::Names::default();
+    let member_definitions: Vec<_> = lazy
+        .iter()
+        .map(|member| {
+            if member.bitcode_metadata.is_none() {
+                member
+                    .definitions
+                    .iter()
+                    .map(|&name| names.intern_input(name))
+                    .collect::<Vec<_>>()
+            } else {
+                member
+                    .definitions()
+                    .map(|name| names.intern(name))
+                    .collect::<Vec<_>>()
+            }
+        })
+        .collect();
     let mut extraction =
-        bald_archive_extract::MemberOrder::<usize, hashbrown::DefaultHashBuilder>::new(
-            lazy.iter().map(|member| {
-                if member.bitcode_metadata.is_none() {
-                    member
-                        .definitions
-                        .iter()
-                        .map(|&name| names.intern_input(name))
-                        .collect::<Vec<_>>()
-                } else {
-                    member
-                        .definitions()
-                        .map(|name| names.intern(name))
-                        .collect::<Vec<_>>()
-                }
-            }),
-        );
+        bald_archive_extract::IdMemberOrder::new(names.symbol_count(), member_definitions)?;
     // Original input order is immutable across generated-object replacement.
     // Native/COMDAT winners are not: those must still be rebuilt on retirement.
     let input_order: hashbrown::HashMap<String, usize> =

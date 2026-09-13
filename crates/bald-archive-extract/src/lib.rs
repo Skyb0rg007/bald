@@ -84,8 +84,7 @@ impl<K: Eq + Hash, S: BuildHasher + Default> SymbolState<K, S> {
 /// rules (such as COMDAT selection) without satisfying the reference.
 pub struct MemberOrder<K, S = RandomState> {
     by_name: HashMap<K, usize, S>,
-    providers: RaggedTable<usize>,
-    selected: Vec<bool>,
+    order: IdMemberOrder,
 }
 
 impl<K: Eq + Hash, S: BuildHasher + Default> MemberOrder<K, S> {
@@ -111,18 +110,9 @@ impl<K: Eq + Hash, S: BuildHasher + Default> MemberOrder<K, S> {
                 claims.push((row, index));
             }
         }
-        // Transpose member claims into one provider allocation. Preserve the
-        // original member order, including duplicate and discarded claims.
-        let mut providers = RaggedTable::filled(counts.iter().copied(), 0);
-        counts.fill(0);
-        for (row, member) in claims {
-            providers[row][counts[row]] = member;
-            counts[row] += 1;
-        }
         Self {
             by_name,
-            providers,
-            selected,
+            order: IdMemberOrder::from_claims(counts, claims, selected),
         }
     }
 
@@ -133,19 +123,94 @@ impl<K: Eq + Hash, S: BuildHasher + Default> MemberOrder<K, S> {
     where
         K: 'a,
     {
-        let index = needed
-            .into_iter()
-            .filter_map(|name| self.first_unselected_provider(name))
-            .min()?;
-        self.selected[index] = true;
-        Some(index)
+        self.order
+            .select(needed.into_iter().filter_map(|name| self.by_name.get(name)))
     }
 
     /// Inspect the ordered winner without selecting it. Format-specific callers
     /// can price or classify a possible extraction without skipping an earlier
     /// provider of a different kind.
     pub fn first_unselected_provider(&self, name: &K) -> Option<usize> {
-        self.providers[*self.by_name.get(name)?]
+        self.order
+            .first_unselected_provider(self.by_name.get(name)?)
+    }
+
+    pub fn is_selected(&self, index: usize) -> bool {
+        self.order.is_selected(index)
+    }
+}
+
+/// The same member-order policy for callers that already intern symbol names.
+/// Provider rows are indexed directly by ID. Later symbols outside the initial
+/// domain have no providers; selection still survives live-symbol restarts.
+pub struct IdMemberOrder {
+    providers: RaggedTable<usize>,
+    selected: Vec<bool>,
+}
+
+impl IdMemberOrder {
+    pub fn new<D>(symbol_count: usize, members: impl AsRef<[D]>) -> Result<Self>
+    where
+        D: AsRef<[usize]>,
+    {
+        let members = members.as_ref();
+        let mut counts = Vec::<usize>::new();
+        counts.try_reserve_exact(symbol_count)?;
+        counts.resize(symbol_count, 0);
+        for definitions in members {
+            for &id in definitions.as_ref() {
+                *counts
+                    .get_mut(id)
+                    .context("archive symbol ID outside initial domain")? += 1;
+            }
+        }
+        // Revisit the caller's compact member lists, avoiding another full
+        // (symbol, member) claim array just to transpose already-interned IDs.
+        let mut providers = RaggedTable::filled(counts.iter().copied(), 0);
+        counts.fill(0);
+        for (member, definitions) in members.iter().enumerate() {
+            for &id in definitions.as_ref() {
+                providers[id][counts[id]] = member;
+                counts[id] += 1;
+            }
+        }
+        Ok(Self {
+            providers,
+            selected: vec![false; members.len()],
+        })
+    }
+
+    fn from_claims(
+        mut counts: Vec<usize>,
+        claims: Vec<(usize, usize)>,
+        selected: Vec<bool>,
+    ) -> Self {
+        // Transpose member claims into one provider allocation. Preserve the
+        // original member order, including duplicate and discarded claims.
+        let mut providers = RaggedTable::filled(counts.iter().copied(), 0);
+        counts.fill(0);
+        for (row, member) in claims {
+            providers[row][counts[row]] = member;
+            counts[row] += 1;
+        }
+        Self {
+            providers,
+            selected,
+        }
+    }
+
+    pub fn select<'a>(&mut self, needed: impl IntoIterator<Item = &'a usize>) -> Option<usize> {
+        let index = needed
+            .into_iter()
+            .filter_map(|id| self.first_unselected_provider(id))
+            .min()?;
+        self.selected[index] = true;
+        Some(index)
+    }
+
+    pub fn first_unselected_provider(&self, id: &usize) -> Option<usize> {
+        self.providers
+            .get(*id)?
             .iter()
             .copied()
             .find(|&index| !self.selected[index])
@@ -468,7 +533,7 @@ mod tests {
     fn flat_provider_rows_keep_empty_members_and_duplicate_claims() {
         let mut order = MemberOrder::<usize>::new([vec![7, 7, 8], vec![], vec![7], vec![9, 8]]);
         assert_eq!(
-            order.providers.iter().collect::<Vec<_>>(),
+            order.order.providers.iter().collect::<Vec<_>>(),
             [&[0, 0, 2][..], &[0, 3][..], &[3][..],]
         );
         assert_eq!(order.select([&8]), Some(0));
@@ -511,6 +576,7 @@ mod tests {
                     state.reference(*root);
                 }
                 let mut extraction = MemberOrder::<usize>::new(claims.clone());
+                let mut dense = IdMemberOrder::new(48, claims.clone()).unwrap();
                 let mut defined = HashSet::from([0]);
                 let mut references = roots.into_iter().collect::<HashSet<_>>();
                 let mut selected = [false; 32];
@@ -523,6 +589,11 @@ mod tests {
                     });
                     let actual = extraction
                         .select(state.references().iter().filter(|n| !state.is_defined(n)));
+                    assert_eq!(
+                        dense.select(state.references().iter().filter(|n| !state.is_defined(n))),
+                        expected,
+                        "dense, seed {seed}, reverse {reverse}"
+                    );
                     assert_eq!(actual, expected, "seed {seed}, reverse {reverse}");
                     let Some(index) = actual else { break };
                     selected[index] = true;
@@ -537,6 +608,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn dense_provider_domains_and_replaced_roots() {
+        let mut order =
+            IdMemberOrder::new(4, [vec![0], vec![1, 1], vec![1], vec![2], vec![]]).unwrap();
+        assert_eq!(order.first_unselected_provider(&2), Some(3));
+        assert!(!order.is_selected(3));
+        assert_eq!(order.select([&2]), Some(3));
+        assert_eq!(order.select([&1]), Some(1));
+        // A discarded definition may leave the same root unresolved.
+        assert_eq!(order.first_unselected_provider(&1), Some(2));
+        assert_eq!(order.select([&1]), Some(2));
+        // Replacing roots can reconsider an earlier member, not past selections.
+        assert_eq!(order.select([&0, &2]), Some(0));
+        assert_eq!(order.select([&0, &1, &2, &3, &usize::MAX]), None);
+        assert!(!order.is_selected(4));
+        assert!(IdMemberOrder::new(0, [vec![0]]).is_err());
+        assert!(IdMemberOrder::new(4, [vec![4]]).is_err());
+        assert!(IdMemberOrder::new(usize::MAX, [vec![]]).is_err());
+        let mut empty = IdMemberOrder::new(0, [vec![], vec![]]).unwrap();
+        assert_eq!(empty.select([&0]), None);
     }
 
     #[test]
