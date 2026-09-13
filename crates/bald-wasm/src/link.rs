@@ -737,6 +737,15 @@ fn link_impl<'a>(
             && opts.wrap.is_empty()
             && lto.input_count() == 0
             && lazy.iter().all(|m| !bald_llvm_lto::is_bitcode(m.bytes))
+            // If even a batch of the largest member cannot meet the byte
+            // threshold, do not repeatedly collect and sort a tiny frontier.
+            && lazy
+                .iter()
+                .map(|m| m.bytes.len())
+                .max()
+                .unwrap_or(0)
+                .saturating_mul(pool.current_num_threads().saturating_mul(2))
+                >= PARSE_MIN_BYTES
     });
     let mut parsed_members = HashMap::new();
 
