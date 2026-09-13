@@ -15,6 +15,7 @@ from wasm_measure import measure
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--directory', type=Path, required=True)
 p.add_argument('--prepare', action='store_true')
+p.add_argument('--scale', type=int, default=1, help='Multiply generated C object counts during preparation')
 p.add_argument('--before', type=Path)
 p.add_argument('--after', type=Path)
 p.add_argument('--report', type=Path)
@@ -23,6 +24,8 @@ p.add_argument('--samples', type=int, default=7)
 p.add_argument('--rss-samples', type=int, default=7)
 p.add_argument('--threads', type=int, default=2)
 a = p.parse_args()
+if a.scale < 1:
+    p.error('--scale must be positive')
 d = a.directory.resolve()
 d.mkdir(parents=True, exist_ok=True)
 manifest = d/'manifest.json'
@@ -30,6 +33,12 @@ env = {**os.environ, 'RAYON_NUM_THREADS': str(a.threads), 'LC_ALL': 'C'}
 
 def run(args):
     subprocess.run([str(x) for x in args], check=True, env=env)
+
+def save_cases(cases):
+    for case in cases:
+        case['input_sha256'] = {arg: hashlib.sha256(Path(arg).read_bytes()).hexdigest()
+                                for arg in case['arguments'] if Path(arg).is_file()}
+    manifest.write_text(json.dumps(cases, indent=2)+'\n')
 
 if a.prepare:
     cases = []
@@ -40,6 +49,9 @@ if a.prepare:
         ('partial', 8, 2000, 1999, []),
         ('shared', 8, 2000, 1999, ['-fPIC']),
     ]:
+        if a.case and case not in a.case:
+            continue
+        units *= a.scale
         folder = d/case
         folder.mkdir(exist_ok=True)
         objects = []
@@ -66,6 +78,9 @@ if a.prepare:
                       'expected': units*depth*(depth+1)//2})
     # A std-using Rust library exercises the actual Rust compiler/runtime archive
     # graph (formatting, collections, sorting and allocation), not generated C.
+    if a.case and 'rust' not in a.case:
+        save_cases(cases)
+        sys.exit(0)
     folder = d/'rust'
     folder.mkdir(exist_ok=True)
     source = folder/'workload.rs'
@@ -96,10 +111,7 @@ os.execv('/usr/bin/wasm-ld-18',['wasm-ld-18',*args])
     args = json.loads((folder/'arguments.json').read_text())
     i = args.index('-o'); del args[i:i+2]
     cases.append({'case': 'rust', 'arguments': args, 'expected': 8128})
-    for case in cases:
-        case['input_sha256'] = {arg: hashlib.sha256(Path(arg).read_bytes()).hexdigest()
-                                for arg in case['arguments'] if Path(arg).is_file()}
-    manifest.write_text(json.dumps(cases, indent=2)+'\n')
+    save_cases(cases)
     sys.exit(0)
 if not all((a.before, a.after, a.report)):
     p.error('measurement requires --before, --after and --report')

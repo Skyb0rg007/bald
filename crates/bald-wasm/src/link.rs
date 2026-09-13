@@ -3546,6 +3546,17 @@ fn link_impl<'a>(
         "wasm-names"
     });
     crate::metadata::append(&mut output, &objects, &active, features, opts);
+    if validation.is_none()
+        && u64::from(code_offset) >= crate::validate::WIDE_MIN_BYTES
+        && let Some(pool) = archive_pool
+            .as_deref()
+            .filter(|pool| pool.current_num_threads() > 2)
+    {
+        // Keep the immutable output on its existing pool for large-code
+        // validation. Return any error through the normal publication path.
+        validation = Some((output.len(), crate::validate::with_pool(&output, pool)));
+        timer.phase("wasm-core-validation");
+    }
     if opts.print_map || opts.map.is_some() {
         let segment_index = crate::segments::AddressIndex::new(&output_segments);
         let rows = symbols
