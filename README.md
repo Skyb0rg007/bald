@@ -723,6 +723,9 @@ adds larger archive cases, profiles both linkers, and records a 62-row optimized
 The [flat-storage and archive-parsing comparison](scripts/results/wasm-2026-09-13/wild-frontier-comparison.md)
 records further reductions in link time and memory, small-link tradeoffs, and the
 remaining gap on code-heavy workloads.
+The [large-workload follow-up](scripts/results/wasm-2026-09-13/wild-large-workloads.md)
+measures borrowed validation resources, direct archive-provider indexing, and
+cheaper data ordering against the same pinned Wild build.
 
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.
