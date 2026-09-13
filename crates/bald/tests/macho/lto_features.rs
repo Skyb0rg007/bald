@@ -1723,6 +1723,109 @@ fn lto_backend_options_change_macho_codegen() {
 }
 
 #[test]
+fn lto_archives_supply_executable_entry_points_only_when_needed() {
+    if !can_execute_macho() {
+        eprintln!("skipping: requires a macOS arm64 host");
+        return;
+    }
+    let Some(sdk) = sdk_path() else { return };
+    for mode in ["full", "thin"] {
+        for entry in ["main", "start", "_start"] {
+            let t = Md::new();
+            let compile = |name: &str, source: &str| {
+                let src = t.path(&format!("{name}.c"));
+                let obj = t.path(&format!("{name}.o"));
+                std::fs::write(&src, source).unwrap();
+                let out = Command::new("xcrun")
+                    .args(["clang", "-O1", "-c"])
+                    .arg(format!("-flto={mode}"))
+                    .arg(&src)
+                    .arg("-o")
+                    .arg(&obj)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{out:?}");
+                obj
+            };
+            let symbol = entry.trim_start_matches('_');
+            let root = compile(
+                "entry",
+                &format!("int helper(void); int {symbol}(void){{return helper();}}"),
+            );
+            let helper = compile("helper", "int helper(void){return 42;}");
+            let dead = compile(
+                "dead",
+                "int missing(void); int unused(void){return missing();}",
+            );
+            let competing = compile(
+                "competing",
+                &format!("int missing(void); int {symbol}(void){{return missing();}}"),
+            );
+            let archive = t.path("entry.a");
+            let ar = Command::new("xcrun")
+                .args(["ar", "rcs"])
+                .arg(&archive)
+                // The dependency precedes the entry, requiring another pass.
+                .args([&dead, &helper, &root, &competing])
+                .output()
+                .unwrap();
+            assert!(ar.status.success(), "{ar:?}");
+            let mut flags = vec![
+                "--no-fork",
+                "-arch",
+                "arm64",
+                "-syslibroot",
+                &sdk,
+                "-lSystem",
+            ];
+            if entry != "main" {
+                flags.extend(["-e", entry]);
+            }
+            let (exe, out) = t.link_to("entry", &[&archive], &flags);
+            assert!(out.status.success(), "{mode}/{entry}: {out:?}");
+            assert_eq!(Command::new(&exe).status().unwrap().code(), Some(42));
+            assert!(!nm(&exe).lines().any(|line| line.ends_with(" _unused")));
+
+            // A definition supplied directly must also keep archive entries lazy.
+            let direct_source = format!("int {symbol}(void){{return 17;}}");
+            let direct_native = t.cc("direct_native.c", &direct_source);
+            let direct_bitcode = compile("direct_bitcode", &direct_source);
+            for (name, direct) in [
+                ("direct_native", &direct_native),
+                ("direct_bitcode", &direct_bitcode),
+            ] {
+                let (exe, out) = t.link_to(name, &[direct, &archive], &flags);
+                assert!(out.status.success(), "{mode}/{entry}/{direct:?}: {out:?}");
+                assert_eq!(Command::new(&exe).status().unwrap().code(), Some(17));
+                assert!(!nm(&exe).lines().any(|line| line.ends_with(" _helper")));
+            }
+
+            // Non-executable outputs must not extract the entry or its helper.
+            let native = t.cc("native.c", "int library_export(void){return 7;}");
+            for kind in ["-dylib", "-bundle", "-r"] {
+                let (output, out) = t.link_to(
+                    &format!("library{kind}"),
+                    &[&native, &archive],
+                    &["--no-fork", "-arch", "arm64", "-e", entry, kind],
+                );
+                assert!(out.status.success(), "{mode}/{entry}/{kind}: {out:?}");
+                let symbols = nm(&output);
+                for unwanted in [
+                    format!(" _{symbol}"),
+                    " _helper".to_owned(),
+                    " _unused".to_owned(),
+                ] {
+                    assert!(
+                        !symbols.lines().any(|line| line.ends_with(&unwanted)),
+                        "{mode}/{entry}/{kind}: unexpectedly extracted {unwanted}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn lto_archive_metadata_keeps_dylib_exports_and_lazy_members() {
     if !can_execute_macho() {
         eprintln!("skipping: requires a macOS arm64 host");

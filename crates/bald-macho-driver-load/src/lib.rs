@@ -494,8 +494,6 @@ pub fn load<'link>(
 
     add_autolinked_dylibs(input_context, &mut state, &request)?;
     phase("parse");
-    run_lto(input_context, &mut state, &request, phase)?;
-
     let entry_root = (!(request.shared || request.options.bundle || request.relocatable))
         .then(|| format!("_{}", request.entry));
     let roots = archive_link_roots(
@@ -504,6 +502,7 @@ pub fn load<'link>(
         request.init,
         &request.options.aliases,
     );
+    run_lto(input_context, &mut state, &request, &roots, phase)?;
     extract_archive_members(
         &mut state.objects,
         state.archive_members,
@@ -780,6 +779,7 @@ fn run_lto<'link>(
     input_context: &InputContext<'link>,
     state: &mut LoadedState<'link>,
     request: &LoadRequest<'_, '_>,
+    roots: &[&[u8]],
     phase: &mut dyn FnMut(&str),
 ) -> Result<()> {
     if state.bitcode.is_empty() && state.bitcode_members.is_empty() {
@@ -798,7 +798,7 @@ fn run_lto<'link>(
     mmap_input(input_context, &library)?;
     let lto = bald_llvm_lto::Session::open(&library)?;
 
-    select_bitcode_archive_members(state, request, &lto)?;
+    select_bitcode_archive_members(state, roots, &lto)?;
     if state.bitcode.is_empty() {
         return Ok(());
     }
@@ -869,36 +869,42 @@ fn run_lto<'link>(
 
 fn select_bitcode_archive_members(
     state: &mut LoadedState<'_>,
-    request: &LoadRequest<'_, '_>,
+    roots: &[&[u8]],
     lto: &bald_llvm_lto::Session,
 ) -> Result<()> {
     if state.bitcode_members.is_empty() {
         return Ok(());
     }
     let mut names = NameTable::default();
-    let mut wanted = rustc_hash::FxHashSet::default();
+    let mut live = archive_extract::SymbolState::from_definitions(rustc_hash::FxHashSet::default());
     for object in &state.objects {
         for symbol in &object.symbols {
-            if !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common() {
-                wanted.insert(intern_lto_name(&mut names, object.sym_name(symbol))?);
+            if symbol.is_stab() || !symbol.is_ext() {
+                continue;
+            }
+            let name = intern_lto_name(&mut names, object.sym_name(symbol))?;
+            if !symbol.is_undef() || symbol.is_common() {
+                live.define(name);
+            } else {
+                live.reference(name);
             }
         }
     }
-    if let Some(init) = request.init {
-        wanted.insert(intern_lto_name(&mut names, init.as_bytes())?);
-    }
-    for (real, _) in &request.options.aliases {
-        wanted.insert(intern_lto_name(&mut names, real.as_bytes())?);
+    for root in roots {
+        live.reference(intern_lto_name(&mut names, root)?);
     }
     for module in &state.bitcode {
         let mut capacity_exceeded = false;
         module.visit_symbols(lto, |kind, name| {
-            if kind == bald_llvm_lto::ModuleSymbolKind::Undefined {
-                if let Some(name) = names.try_intern(name) {
-                    wanted.insert(name);
-                } else {
-                    capacity_exceeded = true;
+            if let Some(name) = names.try_intern(name) {
+                match kind {
+                    bald_llvm_lto::ModuleSymbolKind::Defined => live.define(name),
+                    bald_llvm_lto::ModuleSymbolKind::Undefined => {
+                        live.reference(name);
+                    }
                 }
+            } else {
+                capacity_exceeded = true;
             }
         })?;
         if capacity_exceeded {
@@ -915,12 +921,20 @@ fn select_bitcode_archive_members(
     loop {
         let mut progress = false;
         for (index, symbols) in symbols.iter().enumerate() {
-            if selected[index] || !symbols.defined.iter().any(|name| wanted.contains(name)) {
+            if selected[index]
+                || !symbols
+                    .defined
+                    .iter()
+                    .any(|name| live.references().contains(name) && !live.is_defined(name))
+            {
                 continue;
             }
             selected[index] = true;
             progress = true;
-            wanted.extend(symbols.undefined.iter().copied());
+            live.add_definitions(symbols.defined.iter().copied());
+            for &name in &symbols.undefined {
+                live.reference(name);
+            }
         }
         if !progress {
             break;
@@ -998,16 +1012,16 @@ fn lto_preserve_set(
             }
         }
     }
-    preserve.push(intern_lto_name(
-        &mut names,
-        format!("_{}", request.entry).as_bytes(),
-    )?);
-    preserve.push(intern_lto_name(&mut names, b"_main")?);
-    if let Some(init) = request.init {
-        preserve.push(intern_lto_name(&mut names, init.as_bytes())?);
-    }
-    for (real, _) in &request.options.aliases {
-        preserve.push(intern_lto_name(&mut names, real.as_bytes())?);
+    // Keep entry definitions in selected modules even for non-executable
+    // outputs, without making them archive extraction roots for those links.
+    let prefixed_entry = format!("_{}", request.entry);
+    for root in archive_link_roots(
+        Some(&prefixed_entry),
+        request.entry,
+        request.init,
+        &request.options.aliases,
+    ) {
+        preserve.push(intern_lto_name(&mut names, root)?);
     }
     if request.shared {
         for module in &state.bitcode {
