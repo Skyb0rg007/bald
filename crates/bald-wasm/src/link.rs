@@ -5,9 +5,9 @@ use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) type Ref = (usize, usize);
-// Input names already borrow retained object bytes. Keep that ownership in
-// the selection table too; synthesized or renamed symbols remain owned.
-pub(crate) type Definitions<'a> = HashMap<std::borrow::Cow<'a, str>, Ref>;
+// Input bytes and generated spellings are retained for the entire link.
+// The selection table and symbol records share those immutable names.
+pub(crate) type Definitions<'a> = HashMap<&'a str, Ref>;
 
 fn select_comdats(objects: &mut [Object], active: &[bool], selected: &mut HashSet<String>) {
     for (i, o) in objects.iter_mut().enumerate().filter(|(i, _)| active[*i]) {
@@ -55,10 +55,8 @@ fn definitions<'a>(
             .enumerate()
             .filter(|(_, s)| !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s))
         {
-            let variant = (s.kind == 0)
-                .then(|| variants.get(s.name.as_ref()))
-                .flatten();
-            let mut entry = match defs.entry(s.name.clone()) {
+            let variant = (s.kind == 0).then(|| variants.get(s.name)).flatten();
+            let mut entry = match defs.entry(s.name) {
                 hashbrown::hash_map::Entry::Occupied(entry) => entry,
                 hashbrown::hash_map::Entry::Vacant(entry) => {
                     entry.insert(variant.map_or((oi, si), |v| v.selected));
@@ -72,7 +70,7 @@ fn definitions<'a>(
                 entry.insert(variant.selected);
                 continue;
             }
-            if lto.winning_bitcode.contains(s.name.as_ref()) {
+            if lto.winning_bitcode.contains(s.name) {
                 let new_lto = lto.generated.contains(&oi);
                 let old_lto = lto.generated.contains(&pi);
                 if new_lto != old_lto {
@@ -115,7 +113,7 @@ pub(crate) fn resolve(objects: &[Object], defs: &Definitions<'_>, r: Ref) -> Ref
     if s.local() {
         r
     } else {
-        defs.get(s.name.as_ref()).copied().unwrap_or(r)
+        defs.get(s.name).copied().unwrap_or(r)
     }
 }
 fn add_export(exports: &mut BTreeMap<String, Ref>, name: String, target: Ref) -> Result<()> {
@@ -169,7 +167,7 @@ fn normalize_import_signatures(
     let mut groups = HashMap::<&str, Vec<Ref>>::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in object.symbols.iter().enumerate() {
-            if s.kind == 0 && s.undefined() && !s.local() && !defs.contains_key(s.name.as_ref()) {
+            if s.kind == 0 && s.undefined() && !s.local() && !defs.contains_key(s.name) {
                 groups.entry(&s.name).or_default().push((oi, si));
             }
         }
@@ -217,11 +215,12 @@ fn normalize_import_signatures(
     }
     Ok(())
 }
-fn recover_signature_mismatches(
-    objects: &mut [Object<'_>],
+fn recover_signature_mismatches<'a>(
+    objects: &mut [Object<'a>],
     active: &[bool],
     defs: &Definitions<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
+    storage: &'a bald_input_storage::LinkStorage,
 ) -> Result<HashSet<Ref>> {
     let mut mismatched_declarations = Vec::new();
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
@@ -254,12 +253,16 @@ fn recover_signature_mismatches(
     // handling then treat the stub like any other defined function.
     let signature_stubs: HashSet<_> = mismatched_declarations.iter().copied().collect();
     for r in mismatched_declarations {
-        make_signature_stub(objects, r)?;
+        make_signature_stub(objects, r, storage)?;
     }
     Ok(signature_stubs)
 }
 
-fn make_signature_stub(objects: &mut [Object<'_>], (oi, si): Ref) -> Result<()> {
+fn make_signature_stub<'a>(
+    objects: &mut [Object<'a>],
+    (oi, si): Ref,
+    storage: &'a bald_input_storage::LinkStorage,
+) -> Result<()> {
     let object = &mut objects[oi];
     object.initializer_symbols.take();
     let symbol = &mut object.symbols[si];
@@ -270,7 +273,7 @@ fn make_signature_stub(objects: &mut [Object<'_>], (oi, si): Ref) -> Result<()> 
     };
     symbol.index = (object.imports.len() + object.code.len()).try_into()?;
     symbol.flags = (symbol.flags & !(0x10 | 0x20 | 3)) | 2 | 4;
-    symbol.name = format!("signature_mismatch:{}", symbol.name).into();
+    symbol.name = storage.retain(format!("signature_mismatch:{}", symbol.name));
     object.functions.push(ty);
     object.code.push(Chunk {
         bytes: TRAP_BODY,
@@ -908,7 +911,7 @@ fn link_impl<'a>(
                 .map(|(name, &(oi, si))| {
                     let symbol = &objects[oi].symbols[si];
                     (
-                        name.clone().into_owned(),
+                        (*name).to_owned(),
                         crate::lto::NativeDefinition {
                             rank: if symbol.weak() {
                                 0
@@ -942,7 +945,7 @@ fn link_impl<'a>(
                             o.symbols
                                 .iter()
                                 .filter(|s| !s.local())
-                                .map(|s| s.name.clone().into_owned())
+                                .map(|s| s.name.to_owned())
                         }),
                 )
                 .collect();
@@ -1018,7 +1021,7 @@ fn link_impl<'a>(
         for refs in resolution.stubs {
             diagnostics.warn(format_args!("function signature mismatch for {name}; calls through the incompatible variant will trap"));
             for r in refs {
-                make_signature_stub(&mut objects, r)?;
+                make_signature_stub(&mut objects, r, storage)?;
                 definition_stubs.insert(r);
             }
         }
@@ -1028,7 +1031,7 @@ fn link_impl<'a>(
     crate::wrap::apply(opts, &mut objects, &mut active, &mut defs, storage)?;
     normalize_import_signatures(&mut objects, &active, &defs)?;
     if opts.relocatable {
-        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics)?;
+        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics, storage)?;
         timer.phase("wasm-partial-prepare");
         let result = crate::partial::link(opts, &objects, &active, &defs, &roots);
         timer.phase("wasm-partial-link");
@@ -1143,7 +1146,7 @@ fn link_impl<'a>(
         )?);
         active.push(true);
         for (si, symbol) in objects[synthetic_object].symbols.iter().enumerate() {
-            defs.insert(symbol.name.clone(), (synthetic_object, si));
+            defs.insert(symbol.name, (synthetic_object, si));
         }
     }
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
@@ -1208,7 +1211,7 @@ fn link_impl<'a>(
         }
     }
     let mut signature_stubs =
-        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics)?;
+        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics, storage)?;
     signature_stubs.extend(definition_stubs);
     let runtime_names = ["__wasm_init_tls", "__tls_base", "__tls_size", "__tls_align"];
     let mut runtime_exports = BTreeSet::new();
@@ -1426,7 +1429,7 @@ fn link_impl<'a>(
             s.name
         );
         if r.0 == synthetic_object
-            && let Some(section) = section_bounds.get(s.name.as_ref())
+            && let Some(section) = section_bounds.get(s.name)
         {
             for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
                 for (di, name) in object.data_names.iter().enumerate() {
@@ -1518,7 +1521,7 @@ fn link_impl<'a>(
                     };
                 if live {
                     live_symbols.insert(r);
-                    add_export(&mut exports, symbol.name.clone().into_owned(), r)?;
+                    add_export(&mut exports, symbol.name.to_owned(), r)?;
                 }
             }
         }
@@ -1573,7 +1576,7 @@ fn link_impl<'a>(
     let warn_unresolved = opts.warn_unresolved && !opts.ignore_undefined && !opts.import_dynamic;
     let mut warned = BTreeSet::new();
     let mut warn = |symbol: &Symbol, object: &Object| {
-        if warn_unresolved && !symbol.weak() && warned.insert(symbol.name.clone().into_owned()) {
+        if warn_unresolved && !symbol.weak() && warned.insert(symbol.name.to_owned()) {
             diagnostics.warn(format_args!(
                 "undefined symbol: {} (in {})",
                 symbol.name, object.name
@@ -1587,9 +1590,9 @@ fn link_impl<'a>(
         if !s.undefined() {
             continue;
         }
-        if let Some(&index) = shared_definitions.get(s.name.as_ref()) {
+        if let Some(&index) = shared_definitions.get(s.name) {
             let library = &libraries[index];
-            let export = &library.exports[s.name.as_ref()];
+            let export = &library.exports[s.name];
             ensure!(
                 export.flags & 0x100 == 0
                     || (opts.shared_memory && s.kind == 1 && s.flags & 0x100 != 0),
@@ -1636,7 +1639,7 @@ fn link_impl<'a>(
                 library.name
             );
         }
-        match (s.kind, s.name.as_ref()) {
+        match (s.kind, s.name) {
             (0, "__wasm_call_ctors") => want_ctors = true,
             (0, "__wasm_apply_data_relocs") if opts.pic() => {
                 ensure!(
@@ -1716,7 +1719,7 @@ fn link_impl<'a>(
             (5, _) => {
                 if !(opts.allow_undefined
                     || opts.import_dynamic
-                    || opts.allowed_undefined.contains(s.name.as_ref())
+                    || opts.allowed_undefined.contains(s.name)
                     || o.tables[s.index as usize].module != "env")
                 {
                     unresolved_errors
@@ -1729,20 +1732,20 @@ fn link_impl<'a>(
                     || (!opts.import_dynamic
                         && (opts.ignore_undefined
                             || warn_unresolved
-                            || opts.allowed_undefined.contains(s.name.as_ref()))) =>
+                            || opts.allowed_undefined.contains(s.name))) =>
             {
-                if !opts.allowed_undefined.contains(s.name.as_ref()) {
+                if !opts.allowed_undefined.contains(s.name) {
                     warn(s, o);
                 }
                 values.insert(*r, 0);
             }
             (1, _) if opts.import_dynamic => {
-                let key = ("GOT.mem", s.name.as_ref());
+                let key = ("GOT.mem", s.name);
                 let index = *global_import_ids.entry(key).or_insert_with(|| {
                     let index = global_imports.len() as u32;
                     global_imports.push(Import {
                         module: "GOT.mem".into(),
-                        name: s.name.clone().into_owned(),
+                        name: s.name,
                         ty: 0x100 | u32::from(pointer_type),
                     });
                     index
@@ -1754,8 +1757,8 @@ fn link_impl<'a>(
                 if (s.weak() && !opts.pic())
                     || ((opts.ignore_undefined || warn_unresolved)
                         && !opts.allow_undefined
-                        && !opts.allowed_undefined.contains(s.name.as_ref())
-                        && !stubs.contains_key(s.name.as_ref())
+                        && !opts.allowed_undefined.contains(s.name)
+                        && !stubs.contains_key(s.name)
                         && s.flags & 0x40 == 0
                         && o.imports[s.index as usize].module == "env") =>
             {
@@ -1766,8 +1769,8 @@ fn link_impl<'a>(
             (0, _)
                 if opts.allow_undefined
                     || opts.import_dynamic
-                    || opts.allowed_undefined.contains(s.name.as_ref())
-                    || stubs.contains_key(s.name.as_ref())
+                    || opts.allowed_undefined.contains(s.name)
+                    || stubs.contains_key(s.name)
                     || s.flags & 0x40 != 0
                     || o.imports[s.index as usize].module != "env" =>
             {
@@ -1778,7 +1781,7 @@ fn link_impl<'a>(
                 );
                 let import = &o.imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
-                let key = (import.module.as_str(), import.name.as_str());
+                let key = (import.module, import.name);
                 let index = if let Some(&(index, old_ty)) = import_ids.get(&key) {
                     ensure!(old_ty == ty, "import signature mismatch for {}", s.name);
                     index
@@ -1793,12 +1796,12 @@ fn link_impl<'a>(
             (2, _)
                 if opts.allow_undefined
                     || opts.import_dynamic
-                    || opts.allowed_undefined.contains(s.name.as_ref())
+                    || opts.allowed_undefined.contains(s.name)
                     || o.globals[s.index as usize].module != "env" =>
             {
                 let import = &o.globals[s.index as usize];
                 let ty = crate::types::remap_value(import.ty, &type_maps[r.0])?;
-                let key = (import.module.as_str(), import.name.as_str());
+                let key = (import.module, import.name);
                 let index = if let Some(&index) = global_import_ids.get(&key) {
                     ensure!(
                         global_imports[index as usize].ty == ty,
@@ -1820,12 +1823,12 @@ fn link_impl<'a>(
             (4, _)
                 if opts.allow_undefined
                     || opts.import_dynamic
-                    || opts.allowed_undefined.contains(s.name.as_ref())
+                    || opts.allowed_undefined.contains(s.name)
                     || o.tag_imports[s.index as usize].module != "env" =>
             {
                 let import = &o.tag_imports[s.index as usize];
                 let ty = type_maps[r.0][import.ty as usize];
-                let key = (import.module.as_str(), import.name.as_str());
+                let key = (import.module, import.name);
                 let index = if let Some(&index) = tag_import_ids.get(&key) {
                     ensure!(
                         tag_imports[index as usize].1 == ty,
@@ -1913,7 +1916,7 @@ fn link_impl<'a>(
             let index = global_imports.len() as u32;
             global_imports.push(Import {
                 module: if s.kind == 0 { "GOT.func" } else { "GOT.mem" }.into(),
-                name: s.name.clone().into_owned(),
+                name: s.name,
                 ty: 0x100 | u32::from(pointer_type),
             });
             dynamic_got.insert(r, index);
@@ -2142,7 +2145,7 @@ fn link_impl<'a>(
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
         let value = if r.0 == synthetic_object {
-            Some(if let Some(section) = section_bounds.get(s.name.as_ref()) {
+            Some(if let Some(section) = section_bounds.get(s.name) {
                 let bounds = data
                     .iter()
                     .filter(|&&(oi, di)| objects[oi].data_names[di] == *section)
@@ -2164,7 +2167,7 @@ fn link_impl<'a>(
                     bounds.map(|(_, end)| end).max().unwrap_or(data_start)
                 }
             } else {
-                match s.name.as_ref() {
+                match s.name {
                     "__heap_base" => heap_base,
                     "__heap_end" => initial.wrapping_mul(opts.page_size) & address_limit,
                     "__data_end" => data_end,
@@ -2180,7 +2183,7 @@ fn link_impl<'a>(
         } else if s.absolute() {
             Some(s.offset)
         } else if s.undefined() {
-            match (s.kind, s.name.as_ref()) {
+            match (s.kind, s.name) {
                 (0, "__wasm_call_ctors") => Some(u64::from(ctors_id)),
                 (0, "__wasm_apply_data_relocs") if opts.pic() => Some(u64::from(ctors_id + 1)),
                 (0, "__wasm_init_tls") if opts.shared_memory => Some(u64::from(tls_id)),
@@ -2703,11 +2706,11 @@ fn link_impl<'a>(
             }
             if sym.kind == 0 {
                 let import = &objects[r.0].imports[sym.index as usize];
-                weak.insert((import.module.as_str(), import.name.as_str()));
+                weak.insert((import.module, import.name));
             }
             if sym.kind == 1 {
                 // The loader resolves GOT entries by symbol name in env.
-                weak.insert(("env", sym.name.as_ref()));
+                weak.insert(("env", sym.name));
             }
         }
         if !weak.is_empty() {
@@ -3424,7 +3427,7 @@ fn link_impl<'a>(
         let mut literal = BTreeSet::new();
         let mut names = BTreeMap::<u32, std::borrow::Cow<'_, str>>::new();
         for (i, (import, _)) in imports.iter().enumerate() {
-            names.insert(i as u32, import.name.as_str().into());
+            names.insert(i as u32, import.name.into());
         }
         // Visit each symbol once. The first alias supplies the fallback name;
         // explicit debug names below still override it.
@@ -3436,9 +3439,7 @@ fn link_impl<'a>(
                     .copied()
                     .flatten()
                 {
-                    names
-                        .entry(index)
-                        .or_insert_with(|| symbol.name.as_ref().into());
+                    names.entry(index).or_insert_with(|| symbol.name.into());
                 }
             }
         }
@@ -3455,7 +3456,7 @@ fn link_impl<'a>(
         for (index, (r, _)) in weak_functions.iter().enumerate() {
             names.insert(
                 weak_start + index as u32,
-                objects[r.0].symbols[r.1].name.as_ref().into(),
+                objects[r.0].symbols[r.1].name.into(),
             );
         }
         if opts.shared_memory {
@@ -3482,7 +3483,7 @@ fn link_impl<'a>(
         let mut global_names: BTreeMap<_, std::borrow::Cow<'_, str>> = global_imports
             .iter()
             .enumerate()
-            .map(|(i, g)| (i as u32, g.name.as_str().into()))
+            .map(|(i, g)| (i as u32, g.name.into()))
             .collect();
         for (name, &index) in &synthetic_global_ids {
             global_names.insert(global_imports.len() as u32 + index, name.as_str().into());
@@ -3491,7 +3492,7 @@ fn link_impl<'a>(
             .imports
             .iter()
             .enumerate()
-            .map(|(i, (t, _))| (i as u32, t.name.as_str().into()))
+            .map(|(i, (t, _))| (i as u32, t.name.into()))
             .collect();
         if let Some(index) = tables.indirect {
             table_names.insert(index, crate::tables::INDIRECT.into());
@@ -3501,7 +3502,7 @@ fn link_impl<'a>(
             if sym.kind == 2 {
                 global_names
                     .entry(values[&r] as u32)
-                    .or_insert_with(|| sym.name.as_ref().into());
+                    .or_insert_with(|| sym.name.into());
             }
             if sym.kind == 2
                 && let Some(debug) = objects[r.0].debug_names.get(&(7, sym.index))
@@ -3512,7 +3513,7 @@ fn link_impl<'a>(
             if sym.kind == 5 {
                 table_names
                     .entry(values[&r] as u32)
-                    .or_insert_with(|| sym.name.as_ref().into());
+                    .or_insert_with(|| sym.name.into());
             }
         }
         for (&r, &index) in &got {
@@ -3628,7 +3629,7 @@ fn link_impl<'a>(
                 crate::reports::MapSymbol {
                     location,
                     size: s.size,
-                    name: s.name.clone().into_owned(),
+                    name: s.name.to_owned(),
                     source: objects[r.0].name.clone(),
                 }
             })
@@ -3646,8 +3647,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn definitions_keep_input_names_borrowed_and_owned_names_independent() {
-        use std::borrow::Cow;
+    fn definitions_keep_input_and_generated_names_after_object_changes() {
+        let storage = bald_input_storage::LinkStorage::new();
         let mut bytes = b"\0asm\x01\0\0\0".to_vec();
         let mut symbols = vec![2];
         for label in ["borrowed", "renamed"] {
@@ -3662,7 +3663,8 @@ mod tests {
         blob(&mut linking, &symbols);
         section(&mut bytes, 0, &linking);
         let mut objects = vec![Object::parse("names.o".into(), &bytes).unwrap()];
-        objects[0].symbols[1].name = Cow::Owned("owned".to_owned());
+        objects[0].symbols[1].name = storage.retain("owned".to_owned());
+        let generated_name = objects[0].symbols[1].name.as_ptr();
         let input_name = objects[0].symbols[0].name.as_ptr();
         let (defs, _) = definitions(
             &objects,
@@ -3673,13 +3675,12 @@ mod tests {
         )
         .unwrap();
         let key = defs.get_key_value("borrowed").unwrap().0;
-        assert!(matches!(key, Cow::Borrowed(_)));
         assert_eq!(key.as_ptr(), input_name);
-        assert!(matches!(
-            defs.get_key_value("owned").unwrap().0,
-            Cow::Owned(_)
-        ));
-        objects[0].symbols[1].name.to_mut().push_str(".changed");
+        assert_eq!(
+            defs.get_key_value("owned").unwrap().0.as_ptr(),
+            generated_name
+        );
+        objects[0].symbols[1].name = storage.retain("owned.changed".to_owned());
         drop(objects);
         assert_eq!(defs["borrowed"], (0, 0));
         assert_eq!(defs["owned"], (0, 1));
