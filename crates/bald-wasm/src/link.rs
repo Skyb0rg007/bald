@@ -50,7 +50,27 @@ fn definitions<'a>(
     Definitions<'a>,
     BTreeMap<String, crate::variants::Resolution>,
 )> {
+    // Ordinary definitions can be selected while proving that their function
+    // signatures agree. Avoid building another full name table just to find
+    // that there are no variants. Exceptional inputs retain the variant pass
+    // first, including its precedence over ordinary duplicate diagnostics.
+    if let Some(defs) = select_definitions(objects, active, opts, warnings, lto, None)? {
+        return Ok((defs, BTreeMap::new()));
+    }
     let variants = crate::variants::analyze(objects, active, opts, warnings)?;
+    let defs = select_definitions(objects, active, opts, warnings, lto, Some(&variants))?
+        .expect("variant-aware definition selection is complete");
+    Ok((defs, variants))
+}
+
+fn select_definitions<'a>(
+    objects: &[Object<'a>],
+    active: &[bool],
+    opts: &Options,
+    warnings: &mut Vec<String>,
+    lto: &crate::lto::Lto,
+    variants: Option<&BTreeMap<String, crate::variants::Resolution>>,
+) -> Result<Option<Definitions<'a>>> {
     let mut defs = Definitions::new();
     for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in o
@@ -59,7 +79,9 @@ fn definitions<'a>(
             .enumerate()
             .filter(|(_, s)| !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s))
         {
-            let variant = (s.kind == 0).then(|| variants.get(s.name)).flatten();
+            let variant = variants
+                .filter(|_| s.kind == 0)
+                .and_then(|variants| variants.get(s.name));
             let mut entry = match defs.entry(s.name) {
                 hashbrown::hash_map::Entry::Occupied(entry) => entry,
                 hashbrown::hash_map::Entry::Vacant(entry) => {
@@ -69,6 +91,13 @@ fn definitions<'a>(
             };
             let (pi, ps) = *entry.get();
             let prev = &objects[pi].symbols[ps];
+            if variants.is_none()
+                && (prev.kind != s.kind
+                    || (s.kind == 0
+                        && !same_function_type(objects, (pi, ps), (oi, si)).unwrap_or(false)))
+            {
+                return Ok(None);
+            }
             ensure!(prev.kind == s.kind, "symbol kind mismatch for {}", s.name);
             if let Some(variant) = variant {
                 entry.insert(variant.selected);
@@ -86,6 +115,9 @@ fn definitions<'a>(
             }
             let duplicate = !prev.weak() && !s.weak() && !prev.common() && !s.common();
             if duplicate && !opts.allow_multiple_definition {
+                if variants.is_none() {
+                    return Ok(None);
+                }
                 let message = format!(
                     "duplicate symbol {} in {} and {}",
                     s.name, objects[pi].name, o.name
@@ -109,7 +141,7 @@ fn definitions<'a>(
             }
         }
     }
-    Ok((defs, variants))
+    Ok(Some(defs))
 }
 
 pub(crate) fn resolve(objects: &[Object], defs: &Definitions<'_>, r: Ref) -> Ref {

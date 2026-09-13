@@ -1449,6 +1449,35 @@ helper:
             out=self.link([original],'--wrap=absent','--export=value',linker=linker)
             self.assertEqual(self.execute(out,'e.value(41)'),42)
 
+    def test_variant_diagnostics_precede_ordinary_duplicates(self):
+        # A later signature-variant group has a duplicate of its own. Variant
+        # analysis must still run before reporting the earlier ordinary pair.
+        for wide in [False, True]:
+            target = ['--target=wasm64'] if wide else []
+            flags = ['-mwasm64'] if wide else []
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            a = self.obj('precedence_a', 'int early(void){return 1;} int late(int x){return x;}', '-O0', *target)
+            b = self.obj('precedence_b', 'int early(void){return 2;} int late(void){return 3;}', '-O0', *target)
+            c = self.obj('precedence_c', 'int late(void){return 4;}', '-O0', *target)
+            for partial in [False, True]:
+                out = self.dir/('precedence.o' if partial else 'precedence.wasm')
+                mode = ['-r'] if partial else ['--no-entry', '--export=early']
+                out.write_bytes(b'preserved')
+                failed = run(BINARY, *flags, *mode, a, b, c, '-o', out, ok=False)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn('duplicate symbol late', failed.stderr)
+                self.assertNotIn('duplicate symbol early', failed.stderr)
+                self.assertEqual(out.read_bytes(), b'preserved')
+                for policy, expected in [('--noinhibit-exec', 2), ('--allow-multiple-definition', 1)]:
+                    linked = run(BINARY, *flags, *mode, policy, a, b, c, '-o', out)
+                    if policy == '--noinhibit-exec':
+                        self.assertLess(linked.stderr.index('duplicate symbol late'),
+                                        linked.stderr.index('duplicate symbol early'))
+                    else:
+                        self.assertNotIn('duplicate symbol', linked.stderr)
+                    runtime = self.link([out], *flags, '--export=early') if partial else out
+                    self.assertEqual(self.execute(runtime, 'e.early()'), expected)
+
     def test_competing_signature_definitions(self):
         for weak in [False,True]:
             a=self.obj('variant_a',('__attribute__((weak)) ' if weak else '')+'int value(int x){return x+1;} int good(void){return value(41);}', '-O0')
