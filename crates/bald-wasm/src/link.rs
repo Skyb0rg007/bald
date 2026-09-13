@@ -2073,8 +2073,15 @@ fn link_impl<'a>(
     // Group the four storage classes first. Name comparisons no longer fetch
     // a separate chunk's TLS flag for every comparison in a large data sort.
     data.sort_unstable_by_key(data_class);
-    for group in data.chunk_by_mut(|a, b| data_class(a) == data_class(b)) {
+    let mut remaining = data.as_mut_slice();
+    while let Some(first) = remaining.first() {
+        let class = data_class(first);
+        // Classes are already ordered. Find at most four boundaries instead
+        // of rereading each chunk's flags while walking a homogeneous group.
+        let end = remaining.partition_point(|key| data_class(key) == class);
+        let (group, rest) = remaining.split_at_mut(end);
         group.sort_unstable_by_key(|&(oi, di)| (objects[oi].data_names[di], oi, di));
+        remaining = rest;
     }
     let mut strings = crate::strings::Strings::new(opts, &objects, &data)?;
     let mut data_addrs = RaggedTable::filled(objects.iter().map(|object| object.data.len()), None);
