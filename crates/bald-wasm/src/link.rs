@@ -316,7 +316,7 @@ fn make_signature_stub<'a>(
         start: 0,
         align: 0,
         retain: false,
-        relocs: vec![],
+        relocs: 0..0,
         discarded: false,
         tls: false,
     });
@@ -1404,7 +1404,7 @@ fn link_impl<'a>(
             if !opts.gc && !c.discarded {
                 live_code.insert((i, ci));
                 queue.extend(
-                    c.relocs
+                    o.relocs(c)
                         .iter()
                         .filter(|r| r.kind != 6)
                         .map(|r| (i, r.index())),
@@ -1428,8 +1428,7 @@ fn link_impl<'a>(
                     }
                 }
                 queue.extend(
-                    global
-                        .relocs
+                    o.relocs(global)
                         .iter()
                         .filter(|r| r.kind != 6)
                         .map(|r| (i, r.index())),
@@ -1440,7 +1439,7 @@ fn link_impl<'a>(
             if (!opts.gc || d.retain) && !d.discarded {
                 live_data.insert((i, di));
                 queue.extend(
-                    d.relocs
+                    o.relocs(d)
                         .iter()
                         .filter(|r| r.kind != 6)
                         .map(|r| (i, r.index())),
@@ -1472,8 +1471,8 @@ fn link_impl<'a>(
                     let chunk = &object.data[di];
                     if name == section && !chunk.discarded && live_data.insert((oi, di)) {
                         queue.extend(
-                            chunk
-                                .relocs
+                            object
+                                .relocs(chunk)
                                 .iter()
                                 .filter(|rel| rel.kind != 6)
                                 .map(|rel| (oi, rel.index())),
@@ -1520,8 +1519,7 @@ fn link_impl<'a>(
             _ => bail!("unsupported live symbol {}", s.name),
         };
         queue.extend(
-            chunk
-                .relocs
+            o.relocs(chunk)
                 .iter()
                 .filter(|r| r.kind != 6)
                 .map(|rel| (r.0, rel.index())),
@@ -1895,8 +1893,8 @@ fn link_impl<'a>(
     if opts.pic() {
         for &(oi, ci) in live_code.iter() {
             ensure!(
-                !objects[oi].code[ci]
-                    .relocs
+                !objects[oi]
+                    .relocs(&objects[oi].code[ci])
                     .iter()
                     .any(|r| matches!(r.kind, 1..=5 | 14..=16 | 18 | 19)),
                 "PIC output requires position-independent code; compile with -fPIC"
@@ -1923,7 +1921,7 @@ fn link_impl<'a>(
                 !chunk.tls || opts.shared_memory,
                 "PIC TLS requires --shared-memory"
             );
-            for rel in &chunk.relocs {
+            for rel in objects[oi].relocs(chunk) {
                 if !matches!(rel.kind, 2 | 5 | 7 | 13 | 16 | 19) {
                     continue;
                 }
@@ -2310,7 +2308,7 @@ fn link_impl<'a>(
     };
     let mut table_functions = BTreeSet::new();
     for &(i, chunk) in &chunks {
-        for r in &chunk.relocs {
+        for r in objects[i].relocs(chunk) {
             if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24)
                 || (matches!(r.kind, 7 | 13) && objects[i].symbols[r.index()].kind == 0)
             {
@@ -2382,7 +2380,7 @@ fn link_impl<'a>(
     let mut got = dynamic_got.clone();
     let mut local_got_count = 0;
     for &(oi, chunk) in &chunks {
-        for rel in &chunk.relocs {
+        for rel in objects[oi].relocs(chunk) {
             if matches!(rel.kind, 7 | 13) {
                 let r = resolve((oi, rel.index()));
                 if matches!(objects[r.0].symbols[r.1].kind, 0 | 1) {
@@ -2511,7 +2509,7 @@ fn link_impl<'a>(
                           code_offsets: &RaggedTable<Option<crate::compress::Location>>,
                           bytes: &mut [u8]|
      -> Result<()> {
-        for r in &c.relocs {
+        for r in objects[oi].relocs(c) {
             if opts.pic() && !debug && matches!(r.kind, 2 | 5 | 16 | 19) {
                 ensure!(
                     data_index.is_some(),
@@ -2646,7 +2644,10 @@ fn link_impl<'a>(
         for &(oi, ci) in &functions {
             let chunk = &objects[oi].code[ci];
             ensure!(
-                !chunk.relocs.iter().any(|r| matches!(r.kind, 8 | 22)),
+                !objects[oi]
+                    .relocs(chunk)
+                    .iter()
+                    .any(|r| matches!(r.kind, 8 | 22)),
                 "function-offset relocation in compressed code is unsupported"
             );
             let patched = patch(oi, chunk, None, false, &code_offsets)?;
@@ -2928,7 +2929,11 @@ fn link_impl<'a>(
         let patched = patch(oi, chunk, None, false, &code_offsets)?;
         let mut init = Vec::new();
         let mut last = 0;
-        let relocated: HashSet<_> = chunk.relocs.iter().map(|rel| rel.offset).collect();
+        let relocated: HashSet<_> = objects[oi]
+            .relocs(chunk)
+            .iter()
+            .map(|rel| rel.offset)
+            .collect();
         for reference in &objects[oi].global_refs[gi] {
             if relocated.contains(&reference.start) {
                 continue;
@@ -3202,7 +3207,7 @@ fn link_impl<'a>(
             if !objects[oi].data[di].tls {
                 continue;
             }
-            for rel in &objects[oi].data[di].relocs {
+            for rel in objects[oi].relocs(&objects[oi].data[di]) {
                 if matches!(rel.kind, 2 | 5 | 16 | 19) {
                     tls_stores.push((
                         data_addrs[oi][di].expect("missing data address") - tls_base
@@ -3337,7 +3342,7 @@ fn link_impl<'a>(
             .collect();
         let mut stores = vec![];
         for &(oi, di) in &data {
-            for rel in &objects[oi].data[di].relocs {
+            for rel in objects[oi].relocs(&objects[oi].data[di]) {
                 if matches!(rel.kind, 2 | 5 | 16 | 19) {
                     ensure!(
                         rel.width() == if memory64 { 8 } else { 4 },
