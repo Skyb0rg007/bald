@@ -1721,3 +1721,92 @@ fn lto_backend_options_change_macho_codegen() {
         );
     }
 }
+
+#[test]
+fn lto_archive_metadata_keeps_dylib_exports_and_lazy_members() {
+    if !can_execute_macho() {
+        eprintln!("skipping: requires a macOS arm64 host");
+        return;
+    }
+    let Some(sdk) = sdk_path() else { return };
+    for (root_mode, member_mode) in [
+        ("full", "full"),
+        ("thin", "thin"),
+        ("full", "thin"),
+        ("thin", "full"),
+    ] {
+        let t = Md::new();
+        let compile = |name: &str, source: &str, mode: &str| {
+            let src = t.path(&format!("{name}.c"));
+            let obj = t.path(&format!("{name}.o"));
+            std::fs::write(&src, source).unwrap();
+            let out = Command::new("xcrun")
+                .args(["clang", "-O1", "-c"])
+                .arg(format!("-flto={mode}"))
+                .arg(&src)
+                .arg("-o")
+                .arg(&obj)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            obj
+        };
+        let root = compile(
+            "root",
+            "int helper(void); int result(void){return helper();} int library_only(void){return 23;}",
+            root_mode,
+        );
+        let helper = compile(
+            "helper",
+            "int tail(void); int helper(void){return tail();} int archive_only(void){return 19;}",
+            member_mode,
+        );
+        let tail = compile("tail", "int tail(void){return 42;}", member_mode);
+        let dead = compile(
+            "dead",
+            "int missing(void); int unused(void){return missing();}",
+            member_mode,
+        );
+        let archive = t.path("members.a");
+        let ar = Command::new("xcrun")
+            .args(["ar", "rcs"])
+            .arg(&archive)
+            .args([&dead, &tail, &helper])
+            .output()
+            .unwrap();
+        assert!(ar.status.success(), "{ar:?}");
+        let dylib = t.path("libmetadata.dylib");
+        let mut link = Command::new(env!("CARGO_BIN_EXE_bald"));
+        link.args([
+            "--no-fork",
+            "--stats",
+            "-arch",
+            "arm64",
+            "-dylib",
+            "-install_name",
+        ])
+        .arg(&dylib)
+        .args(["-syslibroot", &sdk, "-lSystem", "-o"])
+        .arg(&dylib)
+        .args([&root, &archive])
+        .env("BALD_CACHE", t.path("cache"));
+        let out = link.output().unwrap();
+        assert!(out.status.success(), "{root_mode}/{member_mode}: {out:?}");
+        let warm = link.output().unwrap();
+        assert!(
+            warm.status.success() && String::from_utf8_lossy(&warm.stderr).contains("null-link"),
+            "{warm:?}"
+        );
+        assert!(!nm(&dylib).lines().any(|line| line.ends_with(" _unused")));
+        // These two exports had no references during the library link. One
+        // belongs to a lazily extracted member, whose metadata moved with it.
+        let main = t.cc("consumer.c", "int result(void),library_only(void),archive_only(void); int main(void){return result()+library_only()+archive_only();}");
+        let (exe, out) = t.link_to(
+            "consumer",
+            &[&main, &dylib],
+            &["--no-fork", "-syslibroot", &sdk, "-lSystem"],
+        );
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(Command::new(exe).status().unwrap().code(), Some(84));
+    }
+}

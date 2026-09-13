@@ -454,9 +454,9 @@ struct LoadedState<'link> {
     objects: Vec<macho_input::MachoObject<'link>>,
     dylibs: Vec<(std::path::PathBuf, DylibKind, bool, &'link [u8])>,
     archive_members: Vec<ArchiveMember<'link>>,
-    bitcode: Vec<&'link [u8]>,
+    bitcode: Vec<bald_llvm_lto::NativeInput<'link>>,
     lto_objects: Vec<(std::path::PathBuf, &'link [u8])>,
-    bitcode_members: Vec<(String, &'link [u8])>,
+    bitcode_members: Vec<(String, bald_llvm_lto::NativeInput<'link>)>,
 }
 
 pub fn load<'link>(
@@ -686,17 +686,23 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
             LoadedInput::Dylib(path, kind, weak, data) => {
                 state.dylibs.push((path, kind, weak, data));
             }
-            LoadedInput::Bitcode(data) => state.bitcode.push(data),
+            LoadedInput::Bitcode(data) => state.bitcode.push(bald_llvm_lto::NativeInput::new(data)),
             LoadedInput::ArchiveBitcode(members, bitcode, whole) => {
                 state
                     .archive_members
                     .extend(members.into_iter().map(ArchiveMember::Parsed));
                 if whole {
-                    state
-                        .bitcode
-                        .extend(bitcode.into_iter().map(|(_, data)| data));
+                    state.bitcode.extend(
+                        bitcode
+                            .into_iter()
+                            .map(|(_, data)| bald_llvm_lto::NativeInput::new(data)),
+                    );
                 } else {
-                    state.bitcode_members.extend(bitcode);
+                    state.bitcode_members.extend(
+                        bitcode
+                            .into_iter()
+                            .map(|(name, data)| (name, bald_llvm_lto::NativeInput::new(data))),
+                    );
                 }
             }
             LoadedInput::Archive(members) => state.archive_members.extend(members),
@@ -802,7 +808,8 @@ fn run_lto<'link>(
         cache_dir: request.options.lto_cache.as_deref(),
         backend: request.llvm_options,
     };
-    let mut compilation = lto.native_link(&state.bitcode, options);
+    let bitcode: Vec<_> = state.bitcode.iter().collect();
+    let mut compilation = lto.native_link(&bitcode, options);
     let worker = compilation.worker(request.options.lto_worker.as_deref(), |path| {
         bald_input_load::record_file_probe(input_context, path)
     })?;
@@ -885,7 +892,7 @@ fn select_bitcode_archive_members(
     }
     for module in &state.bitcode {
         let mut capacity_exceeded = false;
-        lto.visit_module_symbols(module, |kind, name| {
+        module.visit_symbols(lto, |kind, name| {
             if kind == bald_llvm_lto::ModuleSymbolKind::Undefined {
                 if let Some(name) = names.try_intern(name) {
                     wanted.insert(name);
@@ -919,9 +926,12 @@ fn select_bitcode_archive_members(
             break;
         }
     }
-    for (index, selected) in selected.into_iter().enumerate() {
+    for ((_, input), selected) in std::mem::take(&mut state.bitcode_members)
+        .into_iter()
+        .zip(selected)
+    {
         if selected {
-            state.bitcode.push(state.bitcode_members[index].1);
+            state.bitcode.push(input);
         }
     }
     Ok(())
@@ -947,11 +957,11 @@ struct LtoModuleSymbols {
 fn intern_lto_module_symbols(
     names: &mut NameTable,
     lto: &bald_llvm_lto::Session,
-    module: &[u8],
+    module: &bald_llvm_lto::NativeInput<'_>,
 ) -> Result<LtoModuleSymbols> {
     let mut symbols = LtoModuleSymbols::default();
     let mut capacity_exceeded = false;
-    lto.visit_module_symbols(module, |kind, name| {
+    module.visit_symbols(lto, |kind, name| {
         let Some(name) = names.try_intern(name) else {
             capacity_exceeded = true;
             return;
@@ -1002,7 +1012,7 @@ fn lto_preserve_set(
     if request.shared {
         for module in &state.bitcode {
             let mut capacity_exceeded = false;
-            lto.visit_module_symbols(module, |kind, name| {
+            module.visit_symbols(lto, |kind, name| {
                 if kind == bald_llvm_lto::ModuleSymbolKind::Defined {
                     if let Some(name) = names.try_intern(name) {
                         preserve.push(name);

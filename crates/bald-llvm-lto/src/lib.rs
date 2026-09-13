@@ -62,7 +62,7 @@ mod library;
 mod mixed;
 mod native;
 pub use full_worker::maybe_run_worker;
-pub use native::NativeLink;
+pub use native::{NativeInput, NativeLink};
 mod thin;
 pub mod wasm_metadata;
 pub mod worker;
@@ -198,6 +198,33 @@ impl<'session> Module<'session> {
             bail!("libLTO could not read a bitcode module: {}", lib.err());
         }
         Ok(Self { raw, lib })
+    }
+
+    fn metadata(&self) -> ModuleMetadata {
+        let module = self;
+        let string = |get: ModuleString| {
+            // SAFETY: the module and library remain live while the returned
+            // library-owned, NUL-terminated string is copied.
+            let p = unsafe { get(module.raw) };
+            if p.is_null() {
+                Vec::new()
+            } else {
+                unsafe { CStr::from_ptr(p) }.to_bytes().to_vec()
+            }
+        };
+        let symbols = (0..module.num_symbols())
+            .filter_map(|i| {
+                module
+                    .symbol_name(i)
+                    .map(|name| (name.to_vec(), module.symbol_attribute(i)))
+            })
+            .collect();
+        ModuleMetadata {
+            worker_symbols_ordered: false,
+            triple: string(module.lib.module_target),
+            linker_options: string(module.lib.module_linkeropts),
+            symbols,
+        }
     }
 
     #[inline]
@@ -359,10 +386,10 @@ impl Session {
     /// share module analysis. Parsing remains lazy until a path needs it.
     pub fn native_link<'session, 'input>(
         &'session self,
-        modules: &'input [&'input [u8]],
+        inputs: &'input [&'input NativeInput<'input>],
         options: CompileOptions<'input>,
     ) -> NativeLink<'session, 'input> {
-        NativeLink::new(self, modules, options)
+        NativeLink::new(self, inputs, options)
     }
 
     /// Return `None` only when the worker requests legacy compilation for an
@@ -653,57 +680,7 @@ impl Session {
 
     /// Copy the metadata needed for format-specific symbol resolution.
     pub fn metadata(&self, data: &[u8]) -> Result<ModuleMetadata> {
-        let module = Module::parse_metadata(&self.lib, data)?;
-        let string = |get: ModuleString| {
-            // SAFETY: the module and library remain live while the returned
-            // library-owned, NUL-terminated string is copied.
-            let p = unsafe { get(module.raw) };
-            if p.is_null() {
-                Vec::new()
-            } else {
-                unsafe { CStr::from_ptr(p) }.to_bytes().to_vec()
-            }
-        };
-        let symbols = (0..module.num_symbols())
-            .filter_map(|i| {
-                module
-                    .symbol_name(i)
-                    .map(|name| (name.to_vec(), module.symbol_attribute(i)))
-            })
-            .collect();
-        Ok(ModuleMetadata {
-            worker_symbols_ordered: false,
-            triple: string(self.lib.module_target),
-            linker_options: string(self.lib.module_linkeropts),
-            symbols,
-        })
-    }
-
-    /// Visit each symbol while libLTO's module handle still owns its name.
-    ///
-    /// The callback must copy or intern names it wants to retain. Keeping this
-    /// boundary borrowed avoids allocating a temporary `Vec<u8>` for every
-    /// symbol merely to transfer it into the link's name table.
-    pub fn visit_module_symbols(
-        &self,
-        data: &[u8],
-        mut visit: impl FnMut(ModuleSymbolKind, &[u8]),
-    ) -> Result<()> {
-        let module = Module::parse(&self.lib, data)?;
-        for index in 0..module.num_symbols() {
-            let attribute = module.symbol_attribute(index);
-            let Some(name) = module.symbol_name(index) else {
-                continue;
-            };
-            let kind = match attribute & LTO_SYMBOL_DEFINITION_MASK {
-                LTO_SYMBOL_DEFINITION_UNDEFINED | LTO_SYMBOL_DEFINITION_WEAKUNDEF => {
-                    ModuleSymbolKind::Undefined
-                }
-                _ => ModuleSymbolKind::Defined,
-            };
-            visit(kind, name);
-        }
-        Ok(())
+        Ok(Module::parse_metadata(&self.lib, data)?.metadata())
     }
 }
 

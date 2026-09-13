@@ -1,6 +1,63 @@
 //! Reuse native LTO symbol analysis through compiler selection and fallback.
 use super::*;
 
+/// One native bitcode input for a link. Metadata is loaded on first use and
+/// follows the input from archive discovery through native code generation.
+pub struct NativeInput<'input> {
+    bytes: &'input [u8],
+    metadata: std::cell::OnceCell<InputMetadata>,
+}
+
+struct InputMetadata {
+    thin: bool,
+    module: ModuleMetadata,
+}
+
+impl<'input> NativeInput<'input> {
+    pub fn new(bytes: &'input [u8]) -> Self {
+        Self {
+            bytes,
+            metadata: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn analysis(&self, session: &Session) -> Result<&InputMetadata> {
+        if self.metadata.get().is_none() {
+            let module = Module::parse_metadata(&session.lib, self.bytes)?;
+            // SAFETY: the module belongs to this live library.
+            let thin = unsafe { (session.lib.thin.is_thin)(module.raw) };
+            let metadata = InputMetadata {
+                thin,
+                module: module.metadata(),
+            };
+            // Metadata access is single-threaded, just like the owning session.
+            let _ = self.metadata.set(metadata);
+        }
+        Ok(self.metadata.get().unwrap())
+    }
+
+    pub fn metadata(&self, session: &Session) -> Result<&ModuleMetadata> {
+        Ok(&self.analysis(session)?.module)
+    }
+
+    pub fn visit_symbols(
+        &self,
+        session: &Session,
+        mut visit: impl FnMut(ModuleSymbolKind, &[u8]),
+    ) -> Result<()> {
+        for (name, attributes) in &self.metadata(session)?.symbols {
+            let kind = match attributes & LTO_SYMBOL_DEFINITION_MASK {
+                LTO_SYMBOL_DEFINITION_UNDEFINED | LTO_SYMBOL_DEFINITION_WEAKUNDEF => {
+                    ModuleSymbolKind::Undefined
+                }
+                _ => ModuleSymbolKind::Defined,
+            };
+            visit(kind, name);
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct ParsedModules<'session> {
     pub parsed: Vec<ParsedModule<'session>>,
     pub cross_references: Vec<Vec<u8>>,
@@ -23,18 +80,31 @@ impl<'session> ParsedModules<'session> {
         }
     }
 
-    pub fn push(&mut self, session: &'session Session, data: &[u8]) -> Result<()> {
-        let metadata_only = self.definitions.is_some();
-        let module = if metadata_only {
-            Module::parse_metadata(&session.lib, data)?
+    fn push_metadata(&mut self, metadata: &InputMetadata) {
+        for (name, attributes) in &metadata.module.symbols {
+            if let Some(definitions) = &mut self.definitions {
+                definitions.record_symbol(name, *attributes, !metadata.thin);
+            }
+            if metadata.thin
+                && matches!(
+                    attributes & LTO_SYMBOL_DEFINITION_MASK,
+                    LTO_SYMBOL_DEFINITION_UNDEFINED | LTO_SYMBOL_DEFINITION_WEAKUNDEF
+                )
+            {
+                self.cross_references.push(name.clone());
+            }
+        }
+        self.parsed.push(if metadata.thin {
+            ParsedModule::Thin
         } else {
-            Module::parse(&session.lib, data)?
-        };
+            ParsedModule::Full(None)
+        });
+    }
+
+    pub fn push(&mut self, session: &'session Session, data: &[u8]) -> Result<()> {
+        let module = Module::parse(&session.lib, data)?;
         // SAFETY: the module belongs to this live library.
         let thin = unsafe { (session.lib.thin.is_thin)(module.raw) };
-        if let Some(definitions) = &mut self.definitions {
-            definitions.record(&module, !thin);
-        }
         if thin {
             for index in 0..module.num_symbols() {
                 if matches!(
@@ -50,8 +120,7 @@ impl<'session> ParsedModules<'session> {
             // its LLVM context does not accumulate across input modules.
             self.parsed.push(ParsedModule::Thin);
         } else {
-            self.parsed
-                .push(ParsedModule::Full((!metadata_only).then_some(module)));
+            self.parsed.push(ParsedModule::Full(Some(module)));
         }
         Ok(())
     }
@@ -61,7 +130,8 @@ impl<'session> ParsedModules<'session> {
 /// worker discovery and is consumed by legacy compilation.
 pub struct NativeLink<'session, 'input> {
     session: &'session Session,
-    modules: &'input [&'input [u8]],
+    inputs: &'input [&'input NativeInput<'input>],
+    modules: Vec<&'input [u8]>,
     options: CompileOptions<'input>,
     prepared: ParsedModules<'session>,
 }
@@ -69,14 +139,15 @@ pub struct NativeLink<'session, 'input> {
 impl<'session, 'input> NativeLink<'session, 'input> {
     pub(super) fn new(
         session: &'session Session,
-        modules: &'input [&'input [u8]],
+        inputs: &'input [&'input NativeInput<'input>],
         options: CompileOptions<'input>,
     ) -> Self {
         Self {
             session,
-            modules,
+            inputs,
+            modules: inputs.iter().map(|input| input.bytes).collect(),
             options,
-            prepared: ParsedModules::new(modules.len(), modules.len() > 1),
+            prepared: ParsedModules::new(inputs.len(), inputs.len() > 1),
         }
     }
 
@@ -91,10 +162,10 @@ impl<'session, 'input> NativeLink<'session, 'input> {
                 return Ok(None);
             }
             while !self.prepared.definitions.as_ref().unwrap().shared {
-                let Some(data) = self.modules.get(self.prepared.parsed.len()) else {
+                let Some(input) = self.inputs.get(self.prepared.parsed.len()) else {
                     return Ok(None);
                 };
-                self.prepared.push(self.session, data)?;
+                self.prepared.push_metadata(input.analysis(self.session)?);
             }
         }
         worker::Options {
@@ -120,7 +191,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
     ) -> Result<Option<Vec<Vec<u8>>>> {
         self.session.compile_native(
             executable,
-            self.modules,
+            &self.modules,
             native_definitions,
             self.options,
             pic,
@@ -134,11 +205,17 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         pic: bool,
     ) -> Result<Vec<Vec<u8>>> {
         self.session.configure(self.options)?;
-        for data in &self.modules[self.prepared.parsed.len()..] {
-            self.prepared.push(self.session, data)?;
+        for input in &self.inputs[self.prepared.parsed.len()..] {
+            if self.inputs.len() == 1 && input.metadata.get().is_none() {
+                // A direct single input needs no resolution analysis. Keep
+                // its existing one-parse path unless a loader needed metadata.
+                self.prepared.push(self.session, input.bytes)?;
+            } else {
+                self.prepared.push_metadata(input.analysis(self.session)?);
+            }
         }
         self.session.compile_parsed(
-            self.modules,
+            &self.modules,
             preserve,
             if pic {
                 LTO_CODEGEN_PIC_MODEL_DYNAMIC
