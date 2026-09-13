@@ -87,6 +87,52 @@ class WasmTests(unittest.TestCase):
                 self.assertNotIn(str(tail[0]), error.stderr)
                 self.assertEqual(out.read_bytes(), b'preserved')
 
+    def test_parallel_lazy_archive_scan_order_and_errors(self):
+        padding = '__attribute__((used)) static const char pad[131072]={1}; '
+        a = self.obj('scan_a', padding+'int a(void){return 20;}')
+        b = self.obj('scan_b', padding+'int b(void){return 22;}')
+        other = self.obj('scan_other', 'int a(void){return 999;}')
+        main = self.obj('scan_main', 'extern int a(void),b(void); int result(void){return a()+b();}')
+        rmeta = self.dir/'ignored.rmeta'
+        rmeta.write_bytes(b'not a WebAssembly object')
+        for thin in [False, True]:
+            archive = self.dir/('scan-thin.a' if thin else 'scan.a')
+            run(AR, 'rcsT' if thin else 'rcs', archive, a, other, b, rmeta)
+            expected = None
+            for threads in [1, 2, 8]:
+                out = self.link([main,archive], '--export=result', f'--threads={threads}')
+                self.assertEqual(self.execute(out, 'e.result()'), 42)
+                if expected is None: expected = out.read_bytes()
+                self.assertEqual(out.read_bytes(), expected)
+            # Both members are malformed, but the second fails immediately.
+            # Keep the first archive member's diagnostic and the old output.
+            bad = self.dir/'scan_bad.o'
+            bad_bytes = a.read_bytes()+b'\x00\x01\x00'
+            bad.write_bytes(bad_bytes)
+            later = self.dir/'scan_later.o'
+            later_bytes = b.read_bytes()
+            later.write_bytes(later_bytes)
+            malformed = self.dir/('malformed-thin.a' if thin else 'malformed.a')
+            run(AR, 'rcST' if thin else 'rcS', malformed, bad, later)
+            # Mutate after archiving: llvm-ar itself parses Wasm members.
+            bad_mutated = bad_bytes[:-3]+b'\x00\x80\x80'
+            later_mutated = b'bad!'+later_bytes[4:]
+            if thin:
+                bad.write_bytes(bad_mutated)
+                later.write_bytes(later_mutated)
+            else:
+                malformed.write_bytes(malformed.read_bytes().replace(bad_bytes, bad_mutated)
+                                      .replace(later_bytes, later_mutated))
+            for threads in [1, 2, 8]:
+                out = self.dir/'scan-preserved.wasm'
+                out.write_bytes(b'preserved')
+                error = run(BINARY, '--no-entry', f'--threads={threads}', malformed,
+                            '-o', out, ok=False)
+                self.assertNotEqual(error.returncode, 0)
+                self.assertIn(bad.name, error.stderr)
+                self.assertNotIn(later.name, error.stderr)
+                self.assertEqual(out.read_bytes(), b'preserved')
+
     def test_parallel_code_patching_matches_serial(self):
         # Two large live bodies exercise both the existing input pool and the
         # direct CODE writer. Calls/data addresses need actual relocations.

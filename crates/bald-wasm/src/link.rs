@@ -338,6 +338,8 @@ impl std::ops::Deref for ArchivePool {
     }
 }
 
+const PARSE_MIN_BYTES: usize = 256 * 1024;
+
 /// Consecutive eager native inputs can be parsed independently. Drain at input
 /// kind boundaries so archives, stubs, LTO and diagnostics retain their order.
 #[derive(Default)]
@@ -354,7 +356,7 @@ impl<'a> EagerInputs<'a> {
         let bytes: usize = self.0.iter().map(|(_, bytes)| bytes.len()).sum();
         // Do not start workers for one object or a small startup-bound link.
         let parallel = self.0.len() > 1
-            && bytes >= 256 * 1024
+            && bytes >= PARSE_MIN_BYTES
             && bald_pool::threads(environment, opts.threads) > 1;
         if parallel && pool.is_none() {
             *pool = Some(ArchivePool::new(opts, environment, bytes)?);
@@ -531,7 +533,7 @@ fn link_impl<'a>(
                 archive_pool = Some(ArchivePool::new(opts, environment, bytes.len())?);
             }
             let archive_name = storage.retain(path.display().to_string());
-            let members = archive_pool.as_ref().unwrap().install(|| {
+            let mut members = archive_pool.as_ref().unwrap().install(|| {
                 bald_input_archive::parse_archive_with_unique_names(
                     context,
                     archive_name,
@@ -539,11 +541,39 @@ fn link_impl<'a>(
                     thin,
                 )
             })?;
+            input_names.extend(members.iter().map(|m| std::borrow::Cow::Borrowed(m.name)));
+            members.retain(|m| !m.name.ends_with(".rmeta)") && !m.name.ends_with(".rmeta"));
+            if !whole
+                && members.len() > 1
+                && archive_pool.as_ref().unwrap().current_num_threads() > 1
+                && members.iter().map(|m| m.data.len()).sum::<usize>() >= PARSE_MIN_BYTES
+                && members.iter().all(|m| !bald_llvm_lto::is_bitcode(m.data))
+            {
+                use rayon::prelude::*;
+                // Metadata scans are independent; extraction is not. Reuse
+                // the existing pool and ordered fallible collection, keeping
+                // both provider precedence and the first malformed member.
+                let min_members = members.len().div_ceil(
+                    archive_pool
+                        .as_ref()
+                        .unwrap()
+                        .current_num_threads()
+                        .saturating_mul(4),
+                );
+                lazy.extend(archive_pool.as_ref().unwrap().install(|| {
+                    bald_input_storage::par_collect_ok(
+                        members
+                            .into_par_iter()
+                            .with_min_len(min_members)
+                            .map(|member| {
+                                crate::archive::Lazy::new(member.name, member.data)
+                                    .with_context(|| member.name.to_owned())
+                            }),
+                    )
+                })?);
+                continue;
+            }
             for member in members {
-                input_names.push(std::borrow::Cow::Borrowed(member.name));
-                if member.name.ends_with(".rmeta)") || member.name.ends_with(".rmeta") {
-                    continue;
-                }
                 if bald_llvm_lto::is_bitcode(member.data) {
                     objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
                     if *whole {
