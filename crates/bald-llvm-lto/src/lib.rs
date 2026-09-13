@@ -60,7 +60,9 @@ type GetErrorMessage = unsafe extern "C" fn() -> *const c_char;
 mod full_worker;
 mod library;
 mod mixed;
+mod native;
 pub use full_worker::maybe_run_worker;
+pub use native::NativeLink;
 mod thin;
 pub mod wasm_metadata;
 pub mod worker;
@@ -353,49 +355,19 @@ pub struct Session {
 }
 
 impl Session {
-    /// Mixed full/Thin links benefit from coordinated prevailing definitions.
-    /// Record every discovery probe so installing a worker defeats null reuse.
-    pub fn native_worker(
-        &self,
-        explicit: Option<&Path>,
-        modules: &[&[u8]],
-        probe: impl FnMut(&Path) -> Result<()>,
-    ) -> Result<Option<std::path::PathBuf>> {
-        if explicit.is_none() {
-            if modules.len() < 2 {
-                return Ok(None);
-            }
-            let mut definitions = std::collections::HashMap::new();
-            let mut shared = false;
-            for data in modules {
-                let module = Module::parse_metadata(&self.lib, data)?;
-                // SAFETY: the module belongs to this live library.
-                let full = !unsafe { (self.lib.thin.is_thin)(module.raw) };
-                shared |= mixed::record_definitions(&module, full, &mut definitions);
-                if shared {
-                    break;
-                }
-            }
-            if !shared {
-                return Ok(None);
-            }
-        }
-        worker::Options {
-            executable: explicit.map(Path::to_owned),
-            ..Default::default()
-        }
-        .discover(
-            &self.lib.path,
-            &self.version()?,
-            explicit.is_some(),
-            true,
-            probe,
-        )
+    /// Prepare a native link whose worker selection and legacy compilation
+    /// share module analysis. Parsing remains lazy until a path needs it.
+    pub fn native_link<'session, 'input>(
+        &'session self,
+        modules: &'input [&'input [u8]],
+        options: CompileOptions<'input>,
+    ) -> NativeLink<'session, 'input> {
+        NativeLink::new(self, modules, options)
     }
 
     /// Return `None` only when the worker requests legacy compilation for an
     /// unsupported native IR feature. Compiler errors remain errors.
-    pub fn compile_native(
+    fn compile_native(
         &self,
         executable: &Path,
         modules: &[&[u8]],
@@ -608,30 +580,40 @@ impl Session {
         codegen_only: bool,
     ) -> Result<Vec<Vec<u8>>> {
         self.configure(options)?;
-        let mut parsed = Vec::with_capacity(modules.len());
-        let mut cross_references = Vec::new();
+        let mut prepared = native::ParsedModules::new(modules.len(), false);
         for data in modules {
-            let module = Module::parse(&self.lib, data)?;
-            // SAFETY: the module belongs to this live library.
-            if unsafe { (self.lib.thin.is_thin)(module.raw) } {
-                for index in 0..module.num_symbols() {
-                    if matches!(
-                        module.symbol_attribute(index) & LTO_SYMBOL_DEFINITION_MASK,
-                        LTO_SYMBOL_DEFINITION_UNDEFINED | LTO_SYMBOL_DEFINITION_WEAKUNDEF
-                    ) {
-                        if let Some(name) = module.symbol_name(index) {
-                            cross_references.push(name.to_vec());
-                        }
-                    }
-                }
-                // ThinLTO borrows the original bitcode, not this parsed IR.
-                // Keep only names so peak memory scales with backend workers.
-                parsed.push(None);
-            } else {
-                parsed.push(Some(module));
-            }
+            prepared.push(self, data)?;
         }
+        self.compile_parsed(modules, preserve, model, options, codegen_only, prepared)
+    }
+
+    fn compile_parsed<'name>(
+        &self,
+        modules: &[&[u8]],
+        preserve: impl IntoIterator<Item = &'name [u8]>,
+        model: u32,
+        options: CompileOptions<'_>,
+        codegen_only: bool,
+        prepared: native::ParsedModules<'_>,
+    ) -> Result<Vec<Vec<u8>>> {
+        let native::ParsedModules {
+            parsed,
+            cross_references,
+            definitions,
+        } = prepared;
+        let parsed: Vec<_> = parsed
+            .into_iter()
+            .zip(modules)
+            .map(|(module, data)| {
+                Ok(match module {
+                    native::ParsedModule::Thin => None,
+                    native::ParsedModule::Full(Some(module)) => Some(module),
+                    native::ParsedModule::Full(None) => Some(Module::parse(&self.lib, data)?),
+                })
+            })
+            .collect::<Result<_>>()?;
         if !parsed.is_empty() && parsed.iter().all(Option::is_none) {
+            drop(definitions);
             return thin::compile(
                 self,
                 modules,
@@ -657,8 +639,9 @@ impl Session {
             return Ok(vec![codegen.compile(true)?]);
         }
         if parsed.iter().any(Option::is_none) {
-            return mixed::compile(self, modules, parsed, preserve, model, options);
+            return mixed::compile(self, modules, parsed, preserve, model, options, definitions);
         }
+        drop(definitions);
         Ok(vec![self.compile_full(
             modules,
             parsed.into_iter().flatten(),

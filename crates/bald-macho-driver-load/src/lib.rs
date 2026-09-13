@@ -802,11 +802,10 @@ fn run_lto<'link>(
         cache_dir: request.options.lto_cache.as_deref(),
         backend: request.llvm_options,
     };
-    let worker = lto.native_worker(
-        request.options.lto_worker.as_deref(),
-        &state.bitcode,
-        |path| bald_input_load::record_file_probe(input_context, path),
-    )?;
+    let mut compilation = lto.native_link(&state.bitcode, options);
+    let worker = compilation.worker(request.options.lto_worker.as_deref(), |path| {
+        bald_input_load::record_file_probe(input_context, path)
+    })?;
     let generated = if let Some(worker) = worker {
         let mut native = std::collections::BTreeSet::new();
         for object in &state.objects {
@@ -826,13 +825,7 @@ fn run_lto<'link>(
                 native.insert(std::str::from_utf8(name.bytes)?.to_owned());
             }
         }
-        lto.compile_native(
-            &worker,
-            &state.bitcode,
-            &native.into_iter().collect::<Vec<_>>(),
-            options,
-            true,
-        )?
+        compilation.compile_worker(&worker, &native.into_iter().collect::<Vec<_>>(), true)?
     } else {
         None
     };
@@ -840,7 +833,7 @@ fn run_lto<'link>(
         Some(objects) => objects,
         None => {
             let preserve = lto_preserve_set(state, request, &lto)?;
-            lto.compile(&state.bitcode, preserve.iter(), options)?
+            compilation.compile(preserve.iter(), true)?
         }
     };
     let multiple = objects.len() > 1;
