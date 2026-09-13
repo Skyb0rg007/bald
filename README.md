@@ -716,6 +716,8 @@ finds WebAssembly workloads where Wild is faster; the earlier matrix's clean
 sweep does not extend to that broader coverage.
 The [first gap-closing round](scripts/results/wasm-2026-09-13/wild-gap-optimizations.md)
 records native parsing/data-emission improvements and controlled follow-up measurements.
+The [relocation/code-writing follow-up](scripts/results/wasm-2026-09-13/wild-relocations.md)
+records further gains and the remaining Wild losses; it is not a leadership claim.
 
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.

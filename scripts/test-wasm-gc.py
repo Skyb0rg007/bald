@@ -240,6 +240,28 @@ class GcTests(unittest.TestCase):
             for out in self.roundtrips(objects):
                 self.execute(out)
 
+    def test_unordered_type_relocations_keep_lookup_and_missing_checks(self):
+        body = Body()
+        for _ in range(64):
+            body.op(b'\x41\x2a\xfb\x00').index(6, 0).op(b'\xfb\x02').index(6, 0).op(b'\x00\x1a')
+        body.op(b'\x41\x2a').end()
+        types = [STRUCT, func(results=[I32])]
+        ordered = self.object('ordered-types', types, [('result', 1, body)])
+        body.relocs.reverse()
+        unordered = self.object('unordered-types', types, [('result', 1, body)])
+        expected = self.link([ordered], '--export=result').read_bytes()
+        self.assertEqual(self.link([unordered], '--export=result').read_bytes(), expected)
+        for obj in [ordered, unordered]:
+            for out in self.roundtrips([obj], '--emit-relocs'):
+                self.execute(out)
+        body.relocs.pop()
+        missing = self.object('missing-unordered-type', types, [('result', 1, body)])
+        for flags in ([], ['-r']):
+            out = self.dir/'out.wasm'
+            out.write_bytes(b'previous output')
+            self.assertIn('requires a padded R_WASM_TYPE_INDEX_LEB', self.link([missing], *flags, ok=False))
+            self.assertEqual(out.read_bytes(), b'previous output')
+
     def test_typed_local_call_ref_and_declaration(self):
         pad = self.object('padding', [func([I32] * n) for n in range(70)])
         callee = Body().op(b'\x41\x2a').end()
