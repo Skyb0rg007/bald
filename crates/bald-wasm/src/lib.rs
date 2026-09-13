@@ -865,10 +865,10 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
         object::Object::parse("<relocatable output>".into(), &bytes)
             .context("validating relocatable output metadata")?;
     }
-    let validated = if let Some(validation) = validation {
-        // Body checks ran before custom metadata was appended. Preserve the
-        // final structural checks and their precedence over body diagnostics.
-        validate::structure(&bytes).and(validation)
+    let validated = if let Some((core_end, validation)) = validation {
+        // The core remains immutable: metadata and build IDs only append custom
+        // sections. Complete validation without rescanning the checked prefix.
+        validate::after_core(&bytes, core_end, validation)
     } else {
         validate::validate(&bytes, opts.threads)
     };

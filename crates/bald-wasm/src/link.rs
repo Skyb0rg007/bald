@@ -287,7 +287,7 @@ fn align(n: u64, power: u32) -> Result<u64> {
 
 pub struct Linked {
     pub bytes: Vec<u8>,
-    pub validation: Option<Result<()>>,
+    pub validation: Option<(usize, Result<()>)>,
 }
 
 impl Linked {
@@ -3366,7 +3366,7 @@ fn link_impl<'a>(
                     tail
                 },
             );
-            validation = Some(checked);
+            validation = Some((output.len(), checked));
             output.extend(tail);
         } else {
             crate::metadata::names(&mut output, opts, &maps, &literal, archive_pool.as_ref());
