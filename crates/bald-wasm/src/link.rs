@@ -9,7 +9,11 @@ pub(crate) type Ref = (usize, usize);
 // The selection table and symbol records share those immutable names.
 pub(crate) type Definitions<'a> = HashMap<&'a str, Ref>;
 
-fn select_comdats(objects: &mut [Object], active: &[bool], selected: &mut HashSet<String>) {
+fn select_comdats<'a>(
+    objects: &mut [Object<'a>],
+    active: &[bool],
+    selected: &mut HashSet<&'a str>,
+) {
     for (i, o) in objects.iter_mut().enumerate().filter(|(i, _)| active[*i]) {
         let _ = i;
         for c in o
@@ -22,7 +26,7 @@ fn select_comdats(objects: &mut [Object], active: &[bool], selected: &mut HashSe
         }
         o.discarded_tags.fill(false);
         for group in &o.comdats {
-            let discard = !selected.insert(group.name.clone());
+            let discard = !selected.insert(group.name);
             for &(kind, index) in &group.entries {
                 match kind {
                     0 => o.data[index as usize].discarded = discard,
@@ -3450,7 +3454,7 @@ fn link_impl<'a>(
                 .debug_names
                 .get(&(1, (ci + objects[oi].imports.len()) as u32))
             {
-                names[index as usize] = Some(debug.as_str().into());
+                names[index as usize] = Some((*debug).into());
                 literal.insert((1, index));
             }
         }
@@ -3498,7 +3502,7 @@ fn link_impl<'a>(
             if sym.kind == 2
                 && let Some(debug) = objects[r.0].debug_names.get(&(7, sym.index))
             {
-                global_names[values[&r] as usize] = Some(debug.as_str().into());
+                global_names[values[&r] as usize] = Some((*debug).into());
                 literal.insert((7, values[&r] as u32));
             }
             if sym.kind == 5 {
