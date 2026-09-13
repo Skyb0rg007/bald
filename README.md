@@ -707,6 +707,8 @@ an installation with the selected SDK's WebAssembly LTO runtime included; the
 package supports Clang's normal linker-path selection and relocation as a unit.
 See [the WebAssembly backend documentation](crates/bald-wasm/README.md) for
 commands, tests, and remaining parity gaps.
+The [optimized WebAssembly performance matrix](scripts/results/wasm-2026-09-11/competitive-guid-matrix.md)
+records the measured toolchains, competitors, correctness checks and single-host limits.
 
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.
