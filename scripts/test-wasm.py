@@ -133,6 +133,61 @@ class WasmTests(unittest.TestCase):
                 self.assertNotIn(later.name, error.stderr)
                 self.assertEqual(out.read_bytes(), b'preserved')
 
+    def test_archive_parse_frontier_preserves_new_dependency_order(self):
+        padding = '__attribute__((used)) static const char pad[131072]={1}; '
+        main = self.obj('frontier_main', 'extern int a(void),b(void); int result(void){return a()+b();}')
+        a = self.obj('frontier_a', padding+'extern int c(void); int a(void){return c();}')
+        b = self.obj('frontier_b', padding+'extern int missing_b(void); int b(void){return missing_b();}')
+        c = self.obj('frontier_c', 'extern int missing_c(void); int c(void){return missing_c();}')
+        helpers = self.obj('frontier_helpers', 'int missing_b(void){return 20;} int missing_c(void){return 22;}')
+        originals = {p: p.read_bytes() for p in [b,c]}
+        corrupted = {}
+        for p, data in originals.items():
+            # Preserve section framing and the lazy symbol scan, but make full
+            # object parsing reject the relocation's target section index.
+            self.assertEqual(data.count(b'reloc.CODE'), 1)
+            offset = data.index(b'reloc.CODE')+len(b'reloc.CODE')
+            self.assertLess(data[offset], 127)
+            corrupted[p] = data[:offset]+b'\x7f'+data[offset+1:]
+        for thin in [False, True]:
+            for p, data in originals.items(): p.write_bytes(data)
+            archive = self.dir/('frontier-thin.a' if thin else 'frontier.a')
+            run(AR, 'rcsT' if thin else 'rcs', archive, c, a, b)
+            expected = None
+            for threads in [1, 2, 8]:
+                out = self.dir/'frontier.wasm'
+                trace = run(BINARY, '--no-entry', '--export=result', '--trace',
+                            f'--threads={threads}', main, helpers, archive, '-o', out)
+                self.assertEqual(self.execute(out, 'e.result()'), 42)
+                lines = trace.stdout.splitlines()
+                self.assertEqual(lines[:2], [str(main), str(helpers)])
+                self.assertEqual(len(lines), 5)
+                for line, member in zip(lines[2:], [a,c,b]):
+                    self.assertIn(member.name, line)
+                if expected is None: expected = out.read_bytes()
+                self.assertEqual(out.read_bytes(), expected)
+            if thin:
+                for p, data in corrupted.items(): p.write_bytes(data)
+            else:
+                data = archive.read_bytes()
+                for p, original in originals.items():
+                    self.assertEqual(data.count(original), 1)
+                    data = data.replace(original, corrupted[p])
+                archive.write_bytes(data)
+            for threads in [1, 2, 8]:
+                out.write_bytes(b'preserved')
+                error = run(BINARY, '--no-entry', '--export=result', '--trace',
+                            f'--threads={threads}', main, helpers, archive, '-o', out, ok=False)
+                self.assertNotEqual(error.returncode, 0)
+                self.assertIn(c.name, error.stderr)
+                self.assertIn('invalid relocation section index', error.stderr)
+                self.assertNotIn(b.name, error.stderr)
+                lines = error.stdout.splitlines()
+                self.assertEqual(lines[:2], [str(main), str(helpers)])
+                self.assertEqual(len(lines), 3)
+                self.assertIn(a.name, lines[2])
+                self.assertEqual(out.read_bytes(), b'preserved')
+
     def test_parallel_code_patching_matches_serial(self):
         # Two large live bodies exercise both the existing input pool and the
         # direct CODE writer. Calls/data addresses need actual relocations.

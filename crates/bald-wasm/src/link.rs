@@ -729,6 +729,16 @@ fn link_impl<'a>(
         needed.extend(opts.undefined.iter().map(|n| names.intern(n)));
         needed.extend(optional_roots.iter().copied());
     }
+    // Native, unwrapped extraction only accumulates references/definitions.
+    // Parse a bounded batch from its current frontier on the existing pool,
+    // but keep selection, diagnostics and reports in their serial order.
+    let parse_pool = archive_pool.as_ref().filter(|pool| {
+        pool.current_num_threads() > 1
+            && opts.wrap.is_empty()
+            && lto.input_count() == 0
+            && lazy.iter().all(|m| !bald_llvm_lto::is_bitcode(m.bytes))
+    });
+    let mut parsed_members = HashMap::new();
 
     let (mut defs, variants, duplicate_warnings) = loop {
         select_comdats(
@@ -807,6 +817,26 @@ fn link_impl<'a>(
                 break;
             }
         }
+        if let Some(pool) = parse_pool.filter(|_| parsed_members.is_empty()) {
+            use rayon::prelude::*;
+            let mut frontier: Vec<_> = needed
+                .iter()
+                .filter_map(|id| extraction.first_unselected_provider(id))
+                .collect();
+            frontier.sort_unstable();
+            frontier.dedup();
+            frontier.truncate(pool.current_num_threads().saturating_mul(2));
+            let bytes: usize = frontier.iter().map(|&i| lazy[i].bytes.len()).sum();
+            if frontier.len() > 1 && bytes >= PARSE_MIN_BYTES {
+                let parsed: Vec<_> = pool.install(|| {
+                    frontier
+                        .into_par_iter()
+                        .map(|i| (i, Object::parse(lazy[i].name.to_owned(), lazy[i].bytes)))
+                        .collect()
+                });
+                parsed_members.extend(parsed);
+            }
+        }
         if let Some(index) = extraction.select(&needed) {
             let member = &mut lazy[index];
             if opts.why_extract.is_some() {
@@ -835,10 +865,14 @@ fn link_impl<'a>(
                     opts,
                 )?;
             } else {
-                objects.push(
-                    crate::reports::parse(opts, member.name.to_owned(), member.bytes)
-                        .with_context(|| member.name.to_owned())?,
-                );
+                // A selected member can introduce an earlier dependency than
+                // another cached member. Consume errors only when selected.
+                let object = parsed_members
+                    .remove(&index)
+                    .unwrap_or_else(|| Object::parse(member.name.to_owned(), member.bytes))
+                    .with_context(|| member.name.to_owned())?;
+                crate::reports::parsed(opts, &object);
+                objects.push(object);
                 active.push(true);
                 if !lto.generated.is_empty()
                     && objects
@@ -1028,6 +1062,7 @@ fn link_impl<'a>(
             break (defs, variants, duplicate_warnings);
         }
     };
+    drop(parsed_members);
     let mut effective_opts;
     let opts = if opts.wrap.is_empty() {
         opts
