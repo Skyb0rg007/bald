@@ -5,6 +5,9 @@ use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) type Ref = (usize, usize);
+// Input names already borrow retained object bytes. Keep that ownership in
+// the selection table too; synthesized or renamed symbols remain owned.
+pub(crate) type Definitions<'a> = HashMap<std::borrow::Cow<'a, str>, Ref>;
 
 fn select_comdats(objects: &mut [Object], active: &[bool], selected: &mut HashSet<String>) {
     for (i, o) in objects.iter_mut().enumerate().filter(|(i, _)| active[*i]) {
@@ -33,18 +36,18 @@ fn select_comdats(objects: &mut [Object], active: &[bool], selected: &mut HashSe
     }
 }
 
-fn definitions(
-    objects: &[Object],
+fn definitions<'a>(
+    objects: &[Object<'a>],
     active: &[bool],
     opts: &Options,
     warnings: &mut Vec<String>,
     lto: &crate::lto::Lto,
 ) -> Result<(
-    HashMap<String, Ref>,
+    Definitions<'a>,
     BTreeMap<String, crate::variants::Resolution>,
 )> {
     let variants = crate::variants::analyze(objects, active, opts, warnings)?;
-    let mut defs: HashMap<String, Ref> = HashMap::new();
+    let mut defs = Definitions::new();
     for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in o
             .symbols
@@ -52,64 +55,62 @@ fn definitions(
             .enumerate()
             .filter(|(_, s)| !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s))
         {
-            if s.kind == 0
-                && let Some(variant) = variants.get(s.name.as_ref())
-            {
-                if let Some(&(pi, ps)) = defs.get(s.name.as_ref()) {
-                    ensure!(
-                        objects[pi].symbols[ps].kind == 0,
-                        "symbol kind mismatch for {}",
-                        s.name
-                    );
+            let variant = (s.kind == 0)
+                .then(|| variants.get(s.name.as_ref()))
+                .flatten();
+            let mut entry = match defs.entry(s.name.clone()) {
+                hashbrown::hash_map::Entry::Occupied(entry) => entry,
+                hashbrown::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(variant.map_or((oi, si), |v| v.selected));
+                    continue;
                 }
-                defs.insert(s.name.clone().into_owned(), variant.selected);
+            };
+            let (pi, ps) = *entry.get();
+            let prev = &objects[pi].symbols[ps];
+            ensure!(prev.kind == s.kind, "symbol kind mismatch for {}", s.name);
+            if let Some(variant) = variant {
+                entry.insert(variant.selected);
                 continue;
             }
-            if let Some(&(pi, ps)) = defs.get(s.name.as_ref()) {
-                let prev = &objects[pi].symbols[ps];
-                ensure!(prev.kind == s.kind, "symbol kind mismatch for {}", s.name);
-                if lto.winning_bitcode.contains(s.name.as_ref()) {
-                    let new_lto = lto.generated.contains(&oi);
-                    let old_lto = lto.generated.contains(&pi);
-                    if new_lto != old_lto {
-                        if new_lto {
-                            defs.insert(s.name.clone().into_owned(), (oi, si));
-                        }
-                        continue;
+            if lto.winning_bitcode.contains(s.name.as_ref()) {
+                let new_lto = lto.generated.contains(&oi);
+                let old_lto = lto.generated.contains(&pi);
+                if new_lto != old_lto {
+                    if new_lto {
+                        entry.insert((oi, si));
                     }
+                    continue;
                 }
-                let duplicate = !prev.weak() && !s.weak() && !prev.common() && !s.common();
-                if duplicate && !opts.allow_multiple_definition {
-                    let message = format!(
-                        "duplicate symbol {} in {} and {}",
-                        s.name, objects[pi].name, o.name
-                    );
-                    ensure!(opts.no_inhibit_exec, "{message}");
-                    warnings.push(message);
+            }
+            let duplicate = !prev.weak() && !s.weak() && !prev.common() && !s.common();
+            if duplicate && !opts.allow_multiple_definition {
+                let message = format!(
+                    "duplicate symbol {} in {} and {}",
+                    s.name, objects[pi].name, o.name
+                );
+                ensure!(opts.no_inhibit_exec, "{message}");
+                warnings.push(message);
+            }
+            let rank = |s: &Symbol| {
+                if s.weak() {
+                    0
+                } else if s.common() {
+                    1
+                } else {
+                    2
                 }
-                let rank = |s: &Symbol| {
-                    if s.weak() {
-                        0
-                    } else if s.common() {
-                        1
-                    } else {
-                        2
-                    }
-                };
-                if rank(s) > rank(prev)
-                    || (duplicate && opts.no_inhibit_exec && !opts.allow_multiple_definition)
-                {
-                    defs.insert(s.name.clone().into_owned(), (oi, si));
-                }
-            } else {
-                defs.insert(s.name.clone().into_owned(), (oi, si));
+            };
+            if rank(s) > rank(prev)
+                || (duplicate && opts.no_inhibit_exec && !opts.allow_multiple_definition)
+            {
+                entry.insert((oi, si));
             }
         }
     }
     Ok((defs, variants))
 }
 
-pub(crate) fn resolve(objects: &[Object], defs: &HashMap<String, Ref>, r: Ref) -> Ref {
+pub(crate) fn resolve(objects: &[Object], defs: &Definitions<'_>, r: Ref) -> Ref {
     let s = &objects[r.0].symbols[r.1];
     if s.local() {
         r
@@ -163,7 +164,7 @@ pub(crate) fn same_function_type(objects: &[Object<'_>], a: Ref, b: Ref) -> Resu
 fn normalize_import_signatures(
     objects: &mut [Object<'_>],
     active: &[bool],
-    defs: &HashMap<String, Ref>,
+    defs: &Definitions<'_>,
 ) -> Result<()> {
     let mut groups = HashMap::<&str, Vec<Ref>>::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
@@ -219,7 +220,7 @@ fn normalize_import_signatures(
 fn recover_signature_mismatches(
     objects: &mut [Object<'_>],
     active: &[bool],
-    defs: &HashMap<String, Ref>,
+    defs: &Definitions<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<HashSet<Ref>> {
     let mut mismatched_declarations = Vec::new();
@@ -864,7 +865,7 @@ fn link_impl<'a>(
                 .map(|(name, &(oi, si))| {
                     let symbol = &objects[oi].symbols[si];
                     (
-                        name.clone(),
+                        name.clone().into_owned(),
                         crate::lto::NativeDefinition {
                             rank: if symbol.weak() {
                                 0
@@ -1072,7 +1073,7 @@ fn link_impl<'a>(
             }
         }
     }
-    linker_names.retain(|name| !defs.contains_key(name));
+    linker_names.retain(|name| !defs.contains_key(name.as_str()));
     let synthetic_object = objects.len();
     if !linker_names.is_empty() {
         let mut symbols = Vec::new();
@@ -1099,7 +1100,7 @@ fn link_impl<'a>(
         )?);
         active.push(true);
         for (si, symbol) in objects[synthetic_object].symbols.iter().enumerate() {
-            defs.insert(symbol.name.clone().into_owned(), (synthetic_object, si));
+            defs.insert(symbol.name.clone(), (synthetic_object, si));
         }
     }
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
@@ -1171,22 +1172,24 @@ fn link_impl<'a>(
     let mut exports: BTreeMap<String, Ref> = BTreeMap::new();
     let mut want_ctors = opts.pic();
     for name in roots {
-        if opts.pic() && name == "__wasm_apply_data_relocs" && !defs.contains_key(&name) {
+        if opts.pic() && name == "__wasm_apply_data_relocs" && !defs.contains_key(name.as_str()) {
             continue;
         }
-        if opts.shared_memory && runtime_names.contains(&name.as_str()) && !defs.contains_key(&name)
+        if opts.shared_memory
+            && runtime_names.contains(&name.as_str())
+            && !defs.contains_key(name.as_str())
         {
             runtime_exports.insert(name);
             continue;
         }
-        if name == "__wasm_call_ctors" && !defs.contains_key(&name) {
+        if name == "__wasm_call_ctors" && !defs.contains_key(name.as_str()) {
             want_ctors = true;
             continue;
         }
         exports.insert(
             crate::wrap::export_name(opts, &name),
             *defs
-                .get(&name)
+                .get(name.as_str())
                 .with_context(|| format!("exported symbol not defined: {name}"))?,
         );
     }
@@ -1198,16 +1201,18 @@ fn link_impl<'a>(
         .iter()
         .filter(|name| !suppressed_exports.contains(*name))
     {
-        if name == "__wasm_call_ctors" && !defs.contains_key(name) {
+        if name == "__wasm_call_ctors" && !defs.contains_key(name.as_str()) {
             want_ctors = true;
             continue;
         }
-        if opts.shared_memory && runtime_names.contains(&name.as_str()) && !defs.contains_key(name)
+        if opts.shared_memory
+            && runtime_names.contains(&name.as_str())
+            && !defs.contains_key(name.as_str())
         {
             runtime_exports.insert(name.clone());
             continue;
         }
-        if let Some(&r) = defs.get(name) {
+        if let Some(&r) = defs.get(name.as_str()) {
             add_export(&mut exports, crate::wrap::export_name(opts, name), r)?;
         }
     }
@@ -1217,7 +1222,7 @@ fn link_impl<'a>(
         .chain(
             opts.undefined
                 .iter()
-                .filter_map(|name| defs.get(name).copied()),
+                .filter_map(|name| defs.get(name.as_str()).copied()),
         )
         .collect();
     let dtors = defs.get("__wasm_call_dtors").copied();
@@ -3587,6 +3592,46 @@ fn link_impl<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn definitions_keep_input_names_borrowed_and_owned_names_independent() {
+        use std::borrow::Cow;
+        let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+        let mut symbols = vec![2];
+        for label in ["borrowed", "renamed"] {
+            symbols.push(1);
+            uint(&mut symbols, 0x200); // absolute data symbol, no segment
+            name(&mut symbols, label);
+            symbols.extend_from_slice(&[0, 0, 0]);
+        }
+        let mut linking = vec![];
+        name(&mut linking, "linking");
+        linking.extend_from_slice(&[2, 8]);
+        blob(&mut linking, &symbols);
+        section(&mut bytes, 0, &linking);
+        let mut objects = vec![Object::parse("names.o".into(), &bytes).unwrap()];
+        objects[0].symbols[1].name = Cow::Owned("owned".to_owned());
+        let input_name = objects[0].symbols[0].name.as_ptr();
+        let (defs, _) = definitions(
+            &objects,
+            &[true],
+            &Options::default(),
+            &mut vec![],
+            &crate::lto::Lto::new(),
+        )
+        .unwrap();
+        let key = defs.get_key_value("borrowed").unwrap().0;
+        assert!(matches!(key, Cow::Borrowed(_)));
+        assert_eq!(key.as_ptr(), input_name);
+        assert!(matches!(
+            defs.get_key_value("owned").unwrap().0,
+            Cow::Owned(_)
+        ));
+        objects[0].symbols[1].name.to_mut().push_str(".changed");
+        drop(objects);
+        assert_eq!(defs["borrowed"], (0, 0));
+        assert_eq!(defs["owned"], (0, 1));
+    }
 
     #[test]
     fn eager_batch_keeps_first_error_and_small_work_serial() {
