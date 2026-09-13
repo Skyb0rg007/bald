@@ -720,6 +720,9 @@ The [relocation/code-writing follow-up](scripts/results/wasm-2026-09-13/wild-rel
 records further gains and the remaining Wild losses; it is not a leadership claim.
 The [parser and worker-scheduling follow-up](scripts/results/wasm-2026-09-13/wild-routing.md)
 adds larger archive cases, profiles both linkers, and records a 62-row optimized comparison.
+The [flat-storage and archive-parsing comparison](scripts/results/wasm-2026-09-13/wild-frontier-comparison.md)
+records further reductions in link time and memory, small-link tradeoffs, and the
+remaining gap on code-heavy workloads.
 
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.
