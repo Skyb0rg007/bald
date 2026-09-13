@@ -726,6 +726,9 @@ remaining gap on code-heavy workloads.
 The [large-workload follow-up](scripts/results/wasm-2026-09-13/wild-large-workloads.md)
 measures borrowed validation resources, direct archive-provider indexing, and
 cheaper data ordering against the same pinned Wild build.
+The [parallel-symbol and metadata follow-up](scripts/results/wasm-2026-09-13/wild-symbol-pipeline.md)
+records a confirmed eight-worker win on the large single-object workload,
+remaining eager/archive losses, and the current Reld WebAssembly capability check.
 
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.
