@@ -58,6 +58,10 @@ function ranges contain at least 32 KiB of code. Small or highly uneven outputs,
 one-thread requests, and worker creation failures use serial validation. Structural
 checks precede function checks, and errors retain original function order. These
 flags control linker workers, not WebAssembly application threads.
+For an explicit worker budget, the one-shot CLI includes its calling thread in
+the archive/name/validation pool rather than handing every region to another
+thread. That pool lives until process exit. Reusable `run` calls keep scoped
+pools and normal per-call cleanup; automatic worker sizing/placement is unchanged.
 Large C++ function/global name maps reuse the existing archive pool for
 demangling, with deterministic index-order serialization. Small maps and literal
 debug names keep their serial path; no extra pool is created for names.

@@ -311,7 +311,8 @@ pub fn run(args: &[&str]) -> Result<()> {
 }
 
 /// Link once in a command-line process that will exit after this call.
-/// Completed LLVM graphs may be reclaimed by process exit. Reusable hosts
+/// Completed LLVM graphs and caller-participating worker pools may be reclaimed
+/// by process exit. Reusable hosts
 /// should call `run`, which retains normal per-call cleanup.
 pub fn run_one_shot(args: &[&str]) -> Result<()> {
     run_with_lifetime(args, true)

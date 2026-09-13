@@ -27,6 +27,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-pool = { path = "../bald-pool" }
+bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-env = { path = "../bald-env" }
 bald-response = { path = "../bald-response" }
 bald-reproduce = { path = "../bald-reproduce" }

@@ -3220,6 +3220,7 @@ dependencies = [
  "bald-name-table",
  "bald-output-io",
  "bald-pool",
+ "bald-process-lifetime",
  "bald-ragged-table",
  "bald-reproduce",
  "bald-response",

@@ -290,6 +290,53 @@ pub struct Linked {
     pub validation: Option<(usize, Result<()>)>,
 }
 
+enum ArchivePool {
+    Scoped(rayon::ThreadPool),
+    Process(bald_process_lifetime::ProcessLifetime<rayon::ThreadPool>),
+}
+
+impl ArchivePool {
+    fn new(opts: &Options, environment: bald_env::WorkerConfig, bytes: usize) -> Result<Self> {
+        let explicit = opts.threads.or_else(|| environment.threads());
+        // A one-shot CLI can spend one of its explicit worker slots on the
+        // caller, avoiding install handoffs. Rayon keeps this thread's registry
+        // installed until thread exit, so retain its pool too. Reusable hosts
+        // and automatic sizing keep their scoped pools and placement policy.
+        if opts.lto_worker.process_lifetime
+            && explicit.is_some()
+            && rayon::current_thread_index().is_none()
+        {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(bald_pool::threads(environment, opts.threads))
+                .use_current_thread()
+                .build()?;
+            Ok(Self::Process(bald_process_lifetime::ProcessLifetime::new(
+                pool,
+            )))
+        } else {
+            Ok(Self::Scoped(bald_pool::build_sized(
+                environment,
+                opts.threads,
+                opts.inputs.len(),
+                Some(bytes as u64),
+                false,
+                false,
+            )?))
+        }
+    }
+}
+
+impl std::ops::Deref for ArchivePool {
+    type Target = rayon::ThreadPool;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Scoped(pool) => pool,
+            Self::Process(pool) => pool.value(),
+        }
+    }
+}
+
 impl Linked {
     fn new(bytes: Vec<u8>) -> Self {
         Self {
@@ -422,14 +469,7 @@ fn link_impl<'a>(
             // archive fan-out policy. Keep its work in bald's bounded local
             // pool rather than implicitly starting Rayon's global executor.
             if archive_pool.is_none() {
-                archive_pool = Some(bald_pool::build_sized(
-                    environment,
-                    opts.threads,
-                    opts.inputs.len(),
-                    Some(bytes.len() as u64),
-                    false,
-                    false,
-                )?);
+                archive_pool = Some(ArchivePool::new(opts, environment, bytes.len())?);
             }
             let archive_name = storage.retain(path.display().to_string());
             let members = archive_pool.as_ref().unwrap().install(|| {
@@ -3353,7 +3393,7 @@ fn link_impl<'a>(
                     })
                 });
         if let Some(pool) = archive_pool
-            .as_ref()
+            .as_deref()
             .filter(|pool| overlap && pool.current_num_threads() >= 2)
         {
             // Only custom metadata is appended from this point. Validate the
@@ -3369,7 +3409,7 @@ fn link_impl<'a>(
             validation = Some((output.len(), checked));
             output.extend(tail);
         } else {
-            crate::metadata::names(&mut output, opts, &maps, &literal, archive_pool.as_ref());
+            crate::metadata::names(&mut output, opts, &maps, &literal, archive_pool.as_deref());
         }
     }
     timer.phase(if validation.is_some() {
@@ -3419,4 +3459,49 @@ fn link_impl<'a>(
         bytes: output,
         validation,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_pool_lifetime_and_worker_budget() {
+        // Caller registration is thread-local and deliberately lasts until
+        // thread exit. Isolate each one-shot invocation from the test runner.
+        for threads in [1, 2, 4, 8] {
+            std::thread::spawn(move || {
+                let mut opts = Options {
+                    threads: Some(threads),
+                    ..Options::default()
+                };
+                let environment = bald_env::WorkerConfig::default();
+                for _ in 0..3 {
+                    let pool = ArchivePool::new(&opts, environment, 1024).unwrap();
+                    assert!(matches!(pool, ArchivePool::Scoped(_)));
+                    assert_eq!(pool.current_num_threads(), threads);
+                    assert_eq!(rayon::current_thread_index(), None);
+                    assert_ne!(
+                        pool.install(|| std::thread::current().id()),
+                        std::thread::current().id()
+                    );
+                }
+                assert_eq!(rayon::current_thread_index(), None);
+                opts.lto_worker.process_lifetime = true;
+                let caller = std::thread::current().id();
+                let pool = ArchivePool::new(&opts, environment, 1024).unwrap();
+                assert!(matches!(pool, ArchivePool::Process(_)));
+                assert_eq!(pool.current_num_threads(), threads);
+                assert_eq!(rayon::current_thread_index(), Some(0));
+                assert_eq!(pool.install(|| std::thread::current().id()), caller);
+                // Nested callers must not try to register the same thread a
+                // second time, nor adopt the containing executor's lifetime.
+                let nested = ArchivePool::new(&opts, environment, 1024).unwrap();
+                assert!(matches!(nested, ArchivePool::Scoped(_)));
+                assert_eq!(nested.current_num_threads(), threads);
+            })
+            .join()
+            .unwrap();
+        }
+    }
 }
