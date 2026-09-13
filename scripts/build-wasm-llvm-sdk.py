@@ -42,8 +42,14 @@ def extract_source(archive, source, revision=REVISION, patch=None):
             tar.extractall(temporary, members=members, filter='data')
         extracted = Path(temporary, 'llvm-project-'+revision)
         if patch:
-            subprocess.run(['git', 'apply', '--check', str(patch.resolve())], cwd=extracted, check=True)
-            subprocess.run(['git', 'apply', str(patch.resolve())], cwd=extracted, check=True)
+            # Do not let an enclosing checkout reinterpret the patch's paths
+            # relative to that repository (or silently ignore this subtree).
+            git_env = dict(os.environ)
+            for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'):
+                git_env.pop(key, None)
+            git_env['GIT_CEILING_DIRECTORIES'] = str(extracted.parent.resolve())
+            subprocess.run(['git', 'apply', '--check', str(patch.resolve())], cwd=extracted, env=git_env, check=True)
+            subprocess.run(['git', 'apply', str(patch.resolve())], cwd=extracted, env=git_env, check=True)
             (extracted/'.bald-source-patch').write_text(patch_key+'\n')
         extracted.rename(source)
 

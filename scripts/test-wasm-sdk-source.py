@@ -3,6 +3,7 @@
 import io
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -15,6 +16,17 @@ builder = runpy.run_path(str(Path(__file__).with_name('build-wasm-llvm-sdk.py'))
 
 
 class SourceExtraction(unittest.TestCase):
+    def test_patch_ignores_enclosing_checkout_and_git_environment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary); source = root/'source'
+            subprocess.run(['git', 'init', '--quiet', str(root)], check=True)
+            patch = root/'reuse.patch'
+            patch.write_text('--- /dev/null\n+++ b/llvm/added.txt\n@@ -0,0 +1 @@\n+added\n')
+            with mock.patch.dict(os.environ, GIT_DIR=str(root/'.git'), GIT_WORK_TREE=str(root)):
+                builder['extract_source'](self.archive(root, 'clang'), source, patch=patch)
+            self.assertEqual((source/'llvm/added.txt').read_text(), 'added\n')
+            self.assertFalse((root/'llvm').exists())
+
     def test_guid_reuse_patch_is_atomic_and_cannot_be_reused_as_pristine(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); source = root/'source'
