@@ -257,11 +257,13 @@ fn recover_signature_mismatches<'a>(
     defs: &Definitions<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     storage: &'a bald_input_storage::LinkStorage,
+    cache: Option<&crate::values::ResolutionCache>,
 ) -> Result<HashSet<Ref>> {
     let mut mismatched_declarations = Vec::new();
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in o.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
-            let target = resolve(objects, defs, (i, si));
+            let compute = || resolve(objects, defs, (i, si));
+            let target = cache.map_or_else(compute, |cache| cache.resolve((i, si), compute));
             // A definition resolved to itself cannot have a different
             // signature. Input parsing already checked its type/index.
             if target == (i, si) {
@@ -290,6 +292,9 @@ fn recover_signature_mismatches<'a>(
     let signature_stubs: HashSet<_> = mismatched_declarations.iter().copied().collect();
     for r in mismatched_declarations {
         make_signature_stub(objects, r, storage)?;
+        if let Some(cache) = cache {
+            cache.set(r, r);
+        }
     }
     Ok(signature_stubs)
 }
@@ -662,6 +667,19 @@ fn link_impl<'a>(
         }
     }
     objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+    // One large object has no input-level parsing parallelism, but its code
+    // still benefits from the shared emission and validation worker budget.
+    // Price actual code bytes so a large data-only input stays on its cheap path.
+    if archive_pool.is_none() && bald_pool::threads(environment, opts.threads) > 2 {
+        let code_bytes: usize = objects
+            .iter()
+            .flat_map(|object| &object.code)
+            .map(|code| code.bytes.len())
+            .sum();
+        if code_bytes as u64 >= crate::validate::WIDE_MIN_BYTES {
+            archive_pool = Some(ArchivePool::new(opts, environment, code_bytes)?);
+        }
+    }
     let mut active = vec![true; objects.len()];
     let mut names = crate::names::Names::default();
     let member_definitions: Vec<_> = lazy
@@ -1113,7 +1131,7 @@ fn link_impl<'a>(
     crate::wrap::apply(opts, &mut objects, &mut active, &mut defs, storage)?;
     normalize_import_signatures(&mut objects, &active, &defs)?;
     if opts.relocatable {
-        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics, storage)?;
+        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics, storage, None)?;
         timer.phase("wasm-partial-prepare");
         let result = crate::partial::link(opts, &objects, &active, &defs, &roots);
         timer.phase("wasm-partial-link");
@@ -1231,6 +1249,27 @@ fn link_impl<'a>(
             defs.insert(symbol.name, (synthetic_object, si));
         }
     }
+    let mut resolution_cache = crate::values::ResolutionCache::new(
+        objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| if active[i] { o.symbols.len() } else { 0 }),
+    );
+    // Selection already proves that each winning definition resolves to
+    // itself. Reuse that proof instead of hashing its spelling again. Wrapped
+    // aliases may retain a key that differs from the target's current name.
+    for (&name, &r) in &defs {
+        let symbol = &objects[r.0].symbols[r.1];
+        if opts.wrap.is_empty() || symbol.local() || symbol.name == name {
+            resolution_cache.set(r, r);
+        }
+    }
+    if let Some(pool) = archive_pool.as_deref().filter(|pool| {
+        pool.current_num_threads() > 1
+            && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 32 * 1024
+    }) {
+        resolution_cache.prefill(pool, |r| resolve(&objects, &defs, r));
+    }
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in o
             .symbols
@@ -1238,7 +1277,7 @@ fn link_impl<'a>(
             .enumerate()
             .filter(|(_, s)| !s.local() && matches!(s.kind, 2 | 4 | 5))
         {
-            let target = resolve(&objects, &defs, (i, si));
+            let target = resolution_cache.resolve((i, si), || resolve(&objects, &defs, (i, si)));
             let other = &objects[target.0].symbols[target.1];
             ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
             if s.kind == 5 {
@@ -1292,8 +1331,14 @@ fn link_impl<'a>(
             }
         }
     }
-    let mut signature_stubs =
-        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics, storage)?;
+    let mut signature_stubs = recover_signature_mismatches(
+        &mut objects,
+        &active,
+        &defs,
+        diagnostics,
+        storage,
+        Some(&resolution_cache),
+    )?;
     signature_stubs.extend(definition_stubs);
     let runtime_names = ["__wasm_init_tls", "__tls_base", "__tls_size", "__tls_align"];
     let mut runtime_exports = BTreeSet::new();
@@ -1364,12 +1409,6 @@ fn link_impl<'a>(
     timer.phase("wasm-roots");
     // Archive extraction, LTO, and synthetic object creation are complete: the
     // object/item indices remain stable throughout reachability.
-    let resolution_cache = crate::values::ResolutionCache::new(
-        objects
-            .iter()
-            .enumerate()
-            .map(|(i, o)| if active[i] { o.symbols.len() } else { 0 }),
-    );
     let resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(&objects, &defs, r));
     let mut live_code = RaggedSet::new(objects.iter().map(|object| object.code.len()));
     let mut live_data = RaggedSet::new(objects.iter().map(|object| object.data.len()));
@@ -2080,7 +2119,18 @@ fn link_impl<'a>(
         // of rereading each chunk's flags while walking a homogeneous group.
         let end = remaining.partition_point(|key| data_class(key) == class);
         let (group, rest) = remaining.split_at_mut(end);
-        group.sort_unstable_by_key(|&(oi, di)| (objects[oi].data_names[di], oi, di));
+        let key = |&(oi, di): &Ref| (objects[oi].data_names[di], oi, di);
+        if let Some(pool) = archive_pool
+            .as_deref()
+            .filter(|pool| pool.current_num_threads() > 1 && group.len() >= 32 * 1024)
+        {
+            use rayon::prelude::*;
+            // The object/item tie-breakers make the total order identical to
+            // serial sorting, independently of the worker schedule.
+            pool.install(|| group.par_sort_unstable_by_key(key));
+        } else {
+            group.sort_unstable_by_key(key);
+        }
         remaining = rest;
     }
     let mut strings = crate::strings::Strings::new(opts, &objects, &data)?;
