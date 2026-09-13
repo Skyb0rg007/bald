@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Replay an explicit multi-linker Wasm manifest, checking outputs before timing.
+
+No flag guessing: each case supplies exact per-linker arguments and runtime
+checks. Unsupported commands and invalid outputs are recorded, never timed as
+wins. Reuses wasm_measure's alternating whole-process measurements. Compile or
+capture inputs separately; see results/wasm-2026-09-13/wild-coverage.md.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+
+from wasm_measure import measure
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def verify_files(files):
+    for path, expected in files.items():
+        if digest(path) != expected:
+            raise RuntimeError(f'input or tool changed: {path}')
+
+
+def expand(command, output, threads):
+    return [arg.replace('{output}', str(output)).replace('{threads}', str(threads))
+            for arg in command if threads or arg != '--threads={threads}']
+
+
+def checked_run(command, env, **kwargs):
+    try:
+        result = subprocess.run(command, env=env, capture_output=True, text=True,
+                                timeout=120, **kwargs)
+        return {'returncode': result.returncode, 'stdout': result.stdout,
+                'stderr': result.stderr}
+    except subprocess.TimeoutExpired:
+        return {'returncode': None, 'stdout': '', 'stderr': 'timeout after 120 seconds'}
+
+
+def preflight(command, checks, output, threads, env, readobj, max_data_segments=None):
+    output.unlink(missing_ok=True)
+    result = {'link': checked_run(command, env), 'checks': []}
+    if result['link']['returncode'] != 0:
+        return {**result, 'status': 'link-failed'}
+    sections = checked_run([str(readobj), '--sections', str(output)], env)
+    result['sections'] = {**sections, 'stdout': '\n'.join(re.findall(
+        r'^    (?:Type|Size|Offset|Name):.*$', sections['stdout'], re.MULTILINE))}
+    if sections['returncode'] != 0 or '.debug_' in sections['stdout']:
+        return {**result, 'status': 'output-policy-failed'}
+    segment_bytes = [int(n) for n in re.findall(
+        r'Segment \{\s*Size: (\d+)', sections['stdout'])]
+    result['data_segments'] = len(segment_bytes)
+    result['data_bytes'] = sum(segment_bytes)
+    if max_data_segments is not None and len(segment_bytes) > max_data_segments:
+        return {**result, 'status': 'output-policy-failed'}
+    for check in checks:
+        actual = checked_run(expand(check['command'], output, threads), env,
+                             input=check.get('stdin'))
+        actual['passed'] = (actual['returncode'] == check.get('returncode', 0)
+                            and ('stdout' not in check or actual['stdout'] == check['stdout'])
+                            and all(s in actual['stdout'] for s in check.get('contains', [])))
+        if len(actual['stdout']) > 2048:
+            actual['stdout_sha256'] = hashlib.sha256(actual['stdout'].encode()).hexdigest()
+            actual['stdout_prefix'] = actual.pop('stdout')[:1024]
+        result['checks'].append(actual)
+        if not actual['passed']:
+            return {**result, 'status': 'runtime-failed'}
+    return {**result, 'status': 'passed', 'output_sha256': digest(output),
+            'output_bytes': output.stat().st_size}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--manifest', type=Path, required=True)
+    p.add_argument('--directory', type=Path, required=True)
+    p.add_argument('--readobj', type=Path, required=True)
+    p.add_argument('--threads', type=int, nargs='+', default=[1, 2, 8, 0],
+                   help='0 removes the explicit thread flag and Rayon environment')
+    p.add_argument('--samples', type=int, default=8)
+    p.add_argument('--rss-samples', type=int, default=2)
+    p.add_argument('--preflight-only', action='store_true')
+    p.add_argument('--case', action='append')
+    p.add_argument('--arm', action='append')
+    a = p.parse_args()
+    if a.samples < 1 or a.rss_samples < 0 or any(t < 0 for t in a.threads):
+        p.error('invalid sample or thread count')
+    manifest = json.loads(a.manifest.read_text())
+    cases = [c for c in manifest['cases'] if not a.case or c['name'] in a.case]
+    if not cases or (a.case and set(a.case) != {c['name'] for c in cases}):
+        p.error('empty or unknown case selection')
+    arms = {k: v for k, v in manifest['arms'].items() if not a.arm or k in a.arm}
+    if not arms or (a.arm and set(a.arm) != set(arms)):
+        p.error('empty or unknown arm selection')
+    if any(not c.get('checks') for c in cases):
+        p.error('every case requires runtime checks')
+    directory = a.directory.resolve()
+    directory.mkdir()  # Never overwrite a prior campaign.
+    fingerprints = {**manifest['input_sha256'], str(a.manifest.resolve()): digest(a.manifest),
+                    str(Path(__file__).resolve()): digest(__file__),
+                    str(a.readobj.resolve()): digest(a.readobj),
+                    str(Path(__file__).with_name('wasm_measure.py').resolve()):
+                    digest(Path(__file__).with_name('wasm_measure.py'))}
+    for arm in arms.values():
+        for path in arm.get('fingerprint_files', []) + [arm['command'][0]]:
+            fingerprints[path] = digest(path)
+    verify_files(fingerprints)
+    report = {'scope': manifest['scope'], 'manifest': str(a.manifest.resolve()),
+              'samples_per_metric': a.samples, 'rss_samples': a.rss_samples,
+              'warmups': 2, 'affinity': sorted(os.sched_getaffinity(0)),
+              'host': list(platform.uname()), 'fingerprints': fingerprints, 'cases': []}
+    def save():
+        pending = directory/'results.pending.json'
+        pending.write_text(json.dumps(report, indent=2)+'\n')
+        pending.replace(directory/'results.json')
+    save()
+    for case in cases:
+        for threads in a.threads:
+            output = directory/'out.wasm'
+            env = os.environ.copy()
+            for key in ('RAYON_NUM_THREADS', 'BALD_THREADS', 'BALD_LTO_WORKER',
+                        'BALD_LTO_BACKEND', 'BALD_REAL_LINKER', 'LD_PRELOAD'):
+                env.pop(key, None)
+            env.update(manifest.get('environment', {}))
+            if threads:
+                env['RAYON_NUM_THREADS'] = str(threads)
+            commands = {name: expand([*arm['command'], *case['arguments'][name],
+                                      '-o', '{output}'], output, threads)
+                        for name, arm in arms.items() if name in case['arguments']}
+            environments = {name: {**env, **arms[name].get('environment', {})}
+                            for name in commands}
+            row = {'name': case['name'], 'threads': threads, 'commands': commands,
+                   'environment': {k: env.get(k) for k in
+                                   ('RAYON_NUM_THREADS', 'BALD_THREADS', 'LC_ALL')},
+                   'arm_environment': {k: arms[k].get('environment', {}) for k in commands},
+                   'preflight': {}, 'results': {}}
+            report['cases'].append(row)
+            for name, command in commands.items():
+                row['preflight'][name] = preflight(command, case['checks'], output,
+                                                   threads, environments[name], a.readobj,
+                                                   case.get('max_data_segments'))
+            valid = {k: v for k, v in commands.items()
+                     if row['preflight'][k]['status'] == 'passed'}
+            save()
+            if not a.preflight_only and len(valid) > 1:
+                for name, command in valid.items():
+                    for _ in range(2):
+                        subprocess.run(command, env=environments[name], check=True,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                # measure accepts one mutable environment. Its per-arm callback
+                # selects the explicitly recorded environment before each run.
+                measured_env = {}
+                def prepare(name, metric, sample):
+                    measured_env.clear()
+                    measured_env.update(environments[name])
+                row['results'] = measure(valid, output, a.samples, measured_env,
+                                         rss_samples=a.rss_samples, prepare=prepare)
+                for name, result in row['results'].items():
+                    if result['output_sha256'] != row['preflight'][name]['output_sha256']:
+                        raise RuntimeError(f'{name}: measured output differs from validated output')
+                    if any(not math.isfinite(n) or n < 99 for n in result['counter_running_percent']):
+                        raise RuntimeError('incomplete instruction counters')
+            save()
+            print(case['name'], threads, {k: (round(row['results'][k]['median_elapsed_seconds']*1000, 3)
+                  if k in row['results'] else v['status']) for k, v in row['preflight'].items()}, flush=True)
+    verify_files(fingerprints)
+    report['status'] = 'completed'
+    save()
+
+
+if __name__ == '__main__':
+    main()
