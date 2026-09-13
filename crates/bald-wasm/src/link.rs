@@ -227,6 +227,11 @@ fn recover_signature_mismatches(
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in o.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
             let target = resolve(objects, defs, (i, si));
+            // A definition resolved to itself cannot have a different
+            // signature. Input parsing already checked its type/index.
+            if target == (i, si) {
+                continue;
+            }
             let other = &objects[target.0].symbols[target.1];
             ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
             if s.kind == 0 && !same_function_type(objects, (i, si), target)? {
