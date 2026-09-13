@@ -13,6 +13,27 @@ spec.loader.exec_module(bench)
 
 
 class LinkerBench(unittest.TestCase):
+    def test_warmups_remove_previous_output_and_use_selected_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)/'out.wasm'
+            output.write_bytes(b'previous arm')
+            env = {'ARM': 'selected'}
+            def run(command, **kwargs):
+                self.assertEqual(command, ['selected-linker'])
+                self.assertEqual(kwargs['env'], env)
+                self.assertTrue(kwargs['check'])
+                self.assertFalse(output.exists())
+                output.write_bytes(b'warmup')
+            with patch.object(bench.subprocess, 'run', side_effect=run) as mocked:
+                bench.warmup(['selected-linker'], output, env, 0)
+                mocked.assert_not_called()
+                self.assertEqual(output.read_bytes(), b'previous arm')
+                bench.warmup(['selected-linker'], output, env, 2)
+                self.assertEqual(mocked.call_count, 2)
+            with patch.object(bench.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, ['bad'])):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    bench.warmup(['bad'], output, env, 1)
+
     def test_explicit_and_default_threads(self):
         args = ['tool', '--threads={threads}', '-o', '{output}']
         self.assertEqual(bench.expand(args, '/out', 8), ['tool', '--threads=8', '-o', '/out'])

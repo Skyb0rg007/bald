@@ -44,6 +44,13 @@ def checked_run(command, env, **kwargs):
         return {'returncode': None, 'stdout': '', 'stderr': 'timeout after 120 seconds'}
 
 
+def warmup(command, output, env, count):
+    for _ in range(count):
+        output.unlink(missing_ok=True)
+        subprocess.run(command, env=env, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def preflight(command, checks, output, threads, env, readobj, max_data_segments=None):
     output.unlink(missing_ok=True)
     result = {'link': checked_run(command, env), 'checks': []}
@@ -85,11 +92,13 @@ def main():
                    help='0 removes the explicit thread flag and Rayon environment')
     p.add_argument('--samples', type=int, default=8)
     p.add_argument('--rss-samples', type=int, default=2)
+    p.add_argument('--sample-warmups', type=int, default=0,
+                   help='untimed fresh-output links of the same arm before each elapsed sample')
     p.add_argument('--preflight-only', action='store_true')
     p.add_argument('--case', action='append')
     p.add_argument('--arm', action='append')
     a = p.parse_args()
-    if a.samples < 1 or a.rss_samples < 0 or any(t < 0 for t in a.threads):
+    if a.samples < 1 or a.rss_samples < 0 or a.sample_warmups < 0 or any(t < 0 for t in a.threads):
         p.error('invalid sample or thread count')
     manifest = json.loads(a.manifest.read_text())
     cases = [c for c in manifest['cases'] if not a.case or c['name'] in a.case]
@@ -114,6 +123,7 @@ def main():
     report = {'scope': manifest['scope'], 'manifest': str(a.manifest.resolve()),
               'samples_per_metric': a.samples, 'rss_samples': a.rss_samples,
               'warmups': 2, 'affinity': sorted(os.sched_getaffinity(0)),
+              'elapsed_sample_warmups': a.sample_warmups,
               'host': list(platform.uname()), 'fingerprints': fingerprints, 'cases': []}
     def save():
         pending = directory/'results.pending.json'
@@ -150,15 +160,18 @@ def main():
             save()
             if not a.preflight_only and len(valid) > 1:
                 for name, command in valid.items():
-                    for _ in range(2):
-                        subprocess.run(command, env=environments[name], check=True,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    warmup(command, output, environments[name], 2)
                 # measure accepts one mutable environment. Its per-arm callback
                 # selects the explicitly recorded environment before each run.
                 measured_env = {}
                 def prepare(name, metric, sample):
                     measured_env.clear()
                     measured_env.update(environments[name])
+                    if metric == 'elapsed_seconds':
+                        # Reset cross-linker CPU placement/frequency carryover
+                        # outside the timer. measure removes this output before
+                        # timing the next fresh-output process.
+                        warmup(valid[name], output, measured_env, a.sample_warmups)
                 row['results'] = measure(valid, output, a.samples, measured_env,
                                          rss_samples=a.rss_samples, prepare=prepare)
                 for name, result in row['results'].items():
