@@ -834,6 +834,12 @@ fn link_impl<'a>(
     }
     let mut active = vec![true; objects.len()];
     let mut names = crate::names::Names::default();
+    // Native provider metadata already supplies a checked upper bound. Avoid
+    // growing and copying both interner arrays repeatedly on large archives.
+    let provider_names: usize = lazy.iter().map(|member| member.definitions.len()).sum();
+    if provider_names >= 32 * 1024 {
+        names.reserve(provider_names);
+    }
     let member_definitions: Vec<_> = lazy
         .iter()
         .map(|member| {
@@ -2290,18 +2296,11 @@ fn link_impl<'a>(
         // of rereading each chunk's flags while walking a homogeneous group.
         let end = remaining.partition_point(|key| data_class(key) == class);
         let (group, rest) = remaining.split_at_mut(end);
-        let key = |&(oi, di): &Ref| (objects[oi].data_names[di], oi, di);
-        if let Some(pool) = archive_pool
-            .as_deref()
-            .filter(|pool| pool.current_num_threads() > 1 && group.len() >= 32 * 1024)
-        {
-            use rayon::prelude::*;
-            // The object/item tie-breakers make the total order identical to
-            // serial sorting, independently of the worker schedule.
-            pool.install(|| group.par_sort_unstable_by_key(key));
-        } else {
-            group.sort_unstable_by_key(key);
-        }
+        crate::data_order::by_name(
+            group,
+            |(oi, di)| objects[oi].data_names[di],
+            archive_pool.as_deref(),
+        );
         remaining = rest;
     }
     let mut strings = crate::strings::Strings::new(opts, &objects, &data)?;
@@ -3743,146 +3742,135 @@ fn link_impl<'a>(
     timer.phase("wasm-emit");
     let mut validation = None;
     if opts.keep_metadata("name") {
-        let mut literal = HashSet::new();
-        let mut names = vec![None; imports.len() + function_count as usize];
-        for (i, (import, _)) in imports.iter().enumerate() {
-            names[i] = Some(std::borrow::Cow::Borrowed(import.name));
-        }
-        // Visit each symbol once. The first alias supplies the fallback name;
-        // explicit debug names below still override it.
-        for (oi, object) in objects.iter().enumerate() {
-            for symbol in object.symbols.iter().filter(|symbol| symbol.kind == 0) {
-                if let Some(index) = (symbol.index as usize)
-                    .checked_sub(object.imports.len())
-                    .and_then(|ci| function_ids[oi].get(ci))
-                    .copied()
-                    .flatten()
+        let collect_names = || {
+            let mut literal = HashSet::new();
+            let mut names = vec![None; imports.len() + function_count as usize];
+            for (i, (import, _)) in imports.iter().enumerate() {
+                names[i] = Some(std::borrow::Cow::Borrowed(import.name));
+            }
+            // Visit each symbol once. The first alias supplies the fallback name;
+            // explicit debug names below still override it.
+            for (oi, object) in objects.iter().enumerate() {
+                for symbol in object.symbols.iter().filter(|symbol| symbol.kind == 0) {
+                    if let Some(index) = (symbol.index as usize)
+                        .checked_sub(object.imports.len())
+                        .and_then(|ci| function_ids[oi].get(ci))
+                        .copied()
+                        .flatten()
+                    {
+                        names[index as usize].get_or_insert_with(|| symbol.name.into());
+                    }
+                }
+            }
+            for &(oi, ci) in &functions {
+                let index = function_ids[oi][ci].expect("missing function index");
+                if let Some(debug) = objects[oi]
+                    .debug_names
+                    .get(&(1, (ci + objects[oi].imports.len()) as u32))
                 {
-                    names[index as usize].get_or_insert_with(|| symbol.name.into());
+                    names[index as usize] = Some((*debug).into());
+                    if opts.demangle {
+                        literal.insert((1, index));
+                    }
                 }
             }
-        }
-        for &(oi, ci) in &functions {
-            let index = function_ids[oi][ci].expect("missing function index");
-            if let Some(debug) = objects[oi]
-                .debug_names
-                .get(&(1, (ci + objects[oi].imports.len()) as u32))
-            {
-                names[index as usize] = Some((*debug).into());
-                if opts.demangle {
-                    literal.insert((1, index));
+            for (index, (r, _)) in weak_functions.iter().enumerate() {
+                names[weak_start as usize + index] = Some(objects[r.0].symbols[r.1].name.into());
+            }
+            if opts.shared_memory {
+                names[tls_id as usize] = Some("__wasm_init_tls".into());
+            }
+            if emit_memory_init {
+                names[init_memory_id as usize] = Some("__wasm_init_memory".into());
+            }
+            if opts.pic() {
+                names[data_relocs_id as usize] = Some("__wasm_apply_data_relocs".into());
+            }
+            if emit_global_relocs {
+                names[global_relocs_id as usize] = Some("__wasm_apply_global_relocs".into());
+            }
+            if emit_ctors {
+                names[ctors_id as usize] = Some("__wasm_call_ctors".into());
+            }
+            for (&r, &index) in &wrapper_ids {
+                names[index as usize] =
+                    Some(format!("{}.command_export", objects[r.0].symbols[r.1].name).into());
+            }
+            let mut global_names = vec![None; output_global_count];
+            for (i, g) in global_imports.iter().enumerate() {
+                global_names[i] = Some(g.name.into());
+            }
+            for (name, &index) in &synthetic_global_ids {
+                global_names[global_imports.len() + index as usize] = Some(name.as_str().into());
+            }
+            let mut table_names = vec![None; tables.imports.len() + tables.definitions.len()];
+            for (i, (t, _)) in tables.imports.iter().enumerate() {
+                table_names[i] = Some(t.name.into());
+            }
+            if let Some(index) = tables.indirect {
+                table_names[index as usize] = Some(crate::tables::INDIRECT.into());
+            }
+            for &r in &symbols {
+                let sym = &objects[r.0].symbols[r.1];
+                if sym.kind == 2 {
+                    global_names[values[&r] as usize].get_or_insert_with(|| sym.name.into());
+                }
+                if sym.kind == 2
+                    && let Some(debug) = objects[r.0].debug_names.get(&(7, sym.index))
+                {
+                    global_names[values[&r] as usize] = Some((*debug).into());
+                    if opts.demangle {
+                        literal.insert((7, values[&r] as u32));
+                    }
+                }
+                if sym.kind == 5 {
+                    table_names[values[&r] as usize].get_or_insert_with(|| sym.name.into());
                 }
             }
-        }
-        for (index, (r, _)) in weak_functions.iter().enumerate() {
-            names[weak_start as usize + index] = Some(objects[r.0].symbols[r.1].name.into());
-        }
-        if opts.shared_memory {
-            names[tls_id as usize] = Some("__wasm_init_tls".into());
-        }
-        if emit_memory_init {
-            names[init_memory_id as usize] = Some("__wasm_init_memory".into());
-        }
-        if opts.pic() {
-            names[data_relocs_id as usize] = Some("__wasm_apply_data_relocs".into());
-        }
-        if emit_global_relocs {
-            names[global_relocs_id as usize] = Some("__wasm_apply_global_relocs".into());
-        }
-        if emit_ctors {
-            names[ctors_id as usize] = Some("__wasm_call_ctors".into());
-        }
-        for (&r, &index) in &wrapper_ids {
-            names[index as usize] =
-                Some(format!("{}.command_export", objects[r.0].symbols[r.1].name).into());
-        }
-        let mut global_names = vec![None; output_global_count];
-        for (i, g) in global_imports.iter().enumerate() {
-            global_names[i] = Some(g.name.into());
-        }
-        for (name, &index) in &synthetic_global_ids {
-            global_names[global_imports.len() + index as usize] = Some(name.as_str().into());
-        }
-        let mut table_names = vec![None; tables.imports.len() + tables.definitions.len()];
-        for (i, (t, _)) in tables.imports.iter().enumerate() {
-            table_names[i] = Some(t.name.into());
-        }
-        if let Some(index) = tables.indirect {
-            table_names[index as usize] = Some(crate::tables::INDIRECT.into());
-        }
-        for &r in &symbols {
-            let sym = &objects[r.0].symbols[r.1];
-            if sym.kind == 2 {
-                global_names[values[&r] as usize].get_or_insert_with(|| sym.name.into());
-            }
-            if sym.kind == 2
-                && let Some(debug) = objects[r.0].debug_names.get(&(7, sym.index))
-            {
-                global_names[values[&r] as usize] = Some((*debug).into());
-                if opts.demangle {
-                    literal.insert((7, values[&r] as u32));
-                }
-            }
-            if sym.kind == 5 {
-                table_names[values[&r] as usize].get_or_insert_with(|| sym.name.into());
-            }
-        }
-        for (&r, &index) in &got {
-            let sym = &objects[r.0].symbols[r.1];
-            global_names[index as usize].get_or_insert_with(|| {
-                format!(
-                    "GOT.{}.internal.{}",
-                    if sym.kind == 0 { "func" } else { "data" },
-                    crate::metadata::display_name(&sym.name, opts.demangle)
-                )
-                .into()
-            });
-        }
-        let mut data_names = vec![None; output_data_count as usize];
-        for (index, &(oi, di)) in passive_data.iter().enumerate() {
-            data_names[index] = Some(objects[oi].data_names[di].into());
-        }
-        if opts.pic() && !opts.shared_memory {
-            if data_end != 0 {
-                data_names[passive_data.len()] = Some(".data".into());
-            }
-        } else {
-            for segment in &output_segments {
-                if let Some(index) = segment.runtime.index {
-                    data_names[index as usize] = Some(segment.name.as_str().into());
-                }
-            }
-        }
-        let maps = [
-            (1, names),
-            (5, table_names),
-            (7, global_names),
-            (9, data_names),
-        ];
-        let mut mangled_bytes = 0usize;
-        let overlap = opts.demangle
-            && output.len() >= 128 * 1024
-            && maps
-                .iter()
-                .filter(|(kind, _)| matches!(kind, 1 | 7))
-                .any(|(kind, names)| {
-                    names.iter().enumerate().any(|(index, symbol)| {
-                        let Some(symbol) = symbol else { return false };
-                        if symbol.starts_with("_Z") && !literal.contains(&(*kind, index as u32)) {
-                            mangled_bytes = mangled_bytes.saturating_add(symbol.len());
-                        }
-                        mangled_bytes >= 64 * 1024
-                    })
+            for (&r, &index) in &got {
+                let sym = &objects[r.0].symbols[r.1];
+                global_names[index as usize].get_or_insert_with(|| {
+                    format!(
+                        "GOT.{}.internal.{}",
+                        if sym.kind == 0 { "func" } else { "data" },
+                        crate::metadata::display_name(&sym.name, opts.demangle)
+                    )
+                    .into()
                 });
+            }
+            let mut data_names = vec![None; output_data_count as usize];
+            for (index, &(oi, di)) in passive_data.iter().enumerate() {
+                data_names[index] = Some(objects[oi].data_names[di].into());
+            }
+            if opts.pic() && !opts.shared_memory {
+                if data_end != 0 {
+                    data_names[passive_data.len()] = Some(".data".into());
+                }
+            } else {
+                for segment in &output_segments {
+                    if let Some(index) = segment.runtime.index {
+                        data_names[index as usize] = Some(segment.name.as_str().into());
+                    }
+                }
+            }
+            let maps = [
+                (1, names),
+                (5, table_names),
+                (7, global_names),
+                (9, data_names),
+            ];
+            (maps, literal)
+        };
         if let Some(pool) = archive_pool
             .as_deref()
-            .filter(|pool| overlap && pool.current_num_threads() >= 2)
+            .filter(|pool| code_offset >= 256 * 1024 && pool.current_num_threads() > 2)
         {
-            // Only custom metadata is appended from this point. Validate the
-            // immutable core while the same bounded pool renders its names.
+            // Types and code are immutable now. Include name collection, not
+            // just rendering, in the work overlapped with body validation.
             let (checked, tail) = pool.join(
                 || crate::validate::with_pool(&output, pool),
                 || {
+                    let (maps, literal) = collect_names();
                     let mut tail = Vec::new();
                     crate::metadata::names(&mut tail, opts, &maps, &literal, Some(pool));
                     tail
@@ -3891,7 +3879,42 @@ fn link_impl<'a>(
             validation = Some((output.len(), checked));
             output.extend(tail);
         } else {
-            crate::metadata::names(&mut output, opts, &maps, &literal, archive_pool.as_deref());
+            let (maps, literal) = collect_names();
+            let mut mangled_bytes = 0usize;
+            let overlap = opts.demangle
+                && output.len() >= 128 * 1024
+                && maps
+                    .iter()
+                    .filter(|(kind, _)| matches!(kind, 1 | 7))
+                    .any(|(kind, names)| {
+                        names.iter().enumerate().any(|(index, symbol)| {
+                            let Some(symbol) = symbol else { return false };
+                            if symbol.starts_with("_Z") && !literal.contains(&(*kind, index as u32))
+                            {
+                                mangled_bytes = mangled_bytes.saturating_add(symbol.len());
+                            }
+                            mangled_bytes >= 64 * 1024
+                        })
+                    });
+            if let Some(pool) = archive_pool
+                .as_deref()
+                .filter(|pool| overlap && pool.current_num_threads() >= 2)
+            {
+                // Only custom metadata is appended from this point. Validate the
+                // immutable core while the same bounded pool renders its names.
+                let (checked, tail) = pool.join(
+                    || crate::validate::with_pool(&output, pool),
+                    || {
+                        let mut tail = Vec::new();
+                        crate::metadata::names(&mut tail, opts, &maps, &literal, Some(pool));
+                        tail
+                    },
+                );
+                validation = Some((output.len(), checked));
+                output.extend(tail);
+            } else {
+                crate::metadata::names(&mut output, opts, &maps, &literal, archive_pool.as_deref());
+            }
         }
     }
     timer.phase(if validation.is_some() {

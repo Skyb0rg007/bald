@@ -1856,6 +1856,44 @@ process.exitCode = wasi.start(instance);'''
                 self.assertIn('linked WebAssembly module failed validation', result.stderr)
                 self.assertEqual(output.read_bytes(), b'previous output')
 
+    def test_code_validation_overlaps_plain_name_collection(self):
+        # Plain names do not qualify for the C++ rendering overlap. Large code
+        # still validates while its name maps are collected on the shared pool.
+        names = ['plain_pipeline_' + str(i) for i in range(64)]
+        assembly = '.text\n' + ''.join(
+            f'.globl {name}\n.type {name},@function\n{name}:\n'
+            f'.functype {name} () -> (i32)\n.rept 5000\nnop\n.endr\n'
+            'i32.const 42\nend_function\n' for name in names)
+        source = self.dir/'plain-pipeline.s'; source.write_text(assembly)
+        for wide in [False, True]:
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            obj = self.dir/'plain-pipeline.o'; archive = self.dir/'plain-pipeline.a'
+            run(CLANG, '--target=' + ('wasm64' if wide else 'wasm32') + '-unknown-unknown',
+                '-c', source, '-o', obj)
+            original = obj.read_bytes()
+            run(AR, 'rcs', archive, obj)
+            flags = ['--no-entry', '--export-all', '--no-demangle', '--build-id=sha1',
+                     *(['-mwasm64'] if wide else []), '--whole-archive', archive]
+            output = self.dir/'plain-pipeline.wasm'; trace = self.dir/'plain-pipeline-trace.json'
+            expected = None
+            for threads in [1, 2, 4, 8]:
+                run(BINARY, *flags, '--threads='+str(threads), '--time-trace='+str(trace), '-o', output)
+                self.assertEqual(self.execute(output, 'e.plain_pipeline_0()'), 42)
+                if expected is None: expected = output.read_bytes()
+                self.assertEqual(output.read_bytes(), expected)
+                if threads > 2:
+                    self.assertIn('wasm-names-and-validation',
+                                  [e.get('name') for e in json.loads(trace.read_text())['traceEvents']])
+            position = original.index(b'\x01' * 5000 + b'\x41\x2a\x0b')
+            damaged = bytearray(original); damaged[position] = 0x1a
+            obj.write_bytes(damaged); run(AR, 'rcs', archive, obj)
+            for threads in [1, 2, 4, 8]:
+                output.write_bytes(b'previous output')
+                result = run(BINARY, *flags, '--threads='+str(threads), '-o', output, ok=False)
+                self.assertGreater(result.returncode, 0)
+                self.assertIn('linked WebAssembly module failed validation', result.stderr)
+                self.assertEqual(output.read_bytes(), b'previous output')
+
     def test_bitcode_archive_metadata_checked_across_index_formats(self):
         import struct
         for wide in [False, True]:

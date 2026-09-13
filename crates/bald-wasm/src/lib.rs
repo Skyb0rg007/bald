@@ -15,6 +15,7 @@ mod link;
 mod lto;
 mod metadata;
 mod names;
+mod data_order;
 mod object;
 mod partial;
 mod reports;
