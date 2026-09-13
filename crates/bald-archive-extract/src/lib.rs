@@ -6,6 +6,7 @@
 //! unresolved references, and continue to a fixpoint.
 
 use anyhow::{Context, Result};
+use bald_ragged_table::RaggedTable;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet, hash_map::RandomState};
 use std::hash::{BuildHasher, Hash};
@@ -82,7 +83,8 @@ impl<K: Eq + Hash, S: BuildHasher + Default> SymbolState<K, S> {
 /// are retained because an earlier claim can be discarded by format-specific
 /// rules (such as COMDAT selection) without satisfying the reference.
 pub struct MemberOrder<K, S = RandomState> {
-    providers: HashMap<K, Vec<usize>, S>,
+    by_name: HashMap<K, usize, S>,
+    providers: RaggedTable<usize>,
     selected: Vec<bool>,
 }
 
@@ -92,16 +94,33 @@ impl<K: Eq + Hash, S: BuildHasher + Default> MemberOrder<K, S> {
         I: IntoIterator<Item = D>,
         D: IntoIterator<Item = K>,
     {
-        let mut providers: HashMap<K, Vec<usize>, S> = HashMap::with_hasher(S::default());
+        let mut by_name = HashMap::with_hasher(S::default());
+        let mut counts = Vec::<usize>::new();
+        let mut claims = Vec::new();
         let mut selected = Vec::new();
         for definitions in members {
             let index = selected.len();
             selected.push(false);
             for name in definitions {
-                providers.entry(name).or_default().push(index);
+                let row = *by_name.entry(name).or_insert_with(|| {
+                    let row = counts.len();
+                    counts.push(0);
+                    row
+                });
+                counts[row] += 1;
+                claims.push((row, index));
             }
         }
+        // Transpose member claims into one provider allocation. Preserve the
+        // original member order, including duplicate and discarded claims.
+        let mut providers = RaggedTable::filled(counts.iter().copied(), 0);
+        counts.fill(0);
+        for (row, member) in claims {
+            providers[row][counts[row]] = member;
+            counts[row] += 1;
+        }
         Self {
+            by_name,
             providers,
             selected,
         }
@@ -126,8 +145,7 @@ impl<K: Eq + Hash, S: BuildHasher + Default> MemberOrder<K, S> {
     /// can price or classify a possible extraction without skipping an earlier
     /// provider of a different kind.
     pub fn first_unselected_provider(&self, name: &K) -> Option<usize> {
-        self.providers
-            .get(name)?
+        self.providers[*self.by_name.get(name)?]
             .iter()
             .copied()
             .find(|&index| !self.selected[index])
@@ -444,6 +462,24 @@ mod tests {
         assert_eq!(order.first_unselected_provider(&2), None);
         assert_eq!(order.select([&1, &3]), Some(1));
         assert_eq!(order.select([&3]), Some(2));
+    }
+
+    #[test]
+    fn flat_provider_rows_keep_empty_members_and_duplicate_claims() {
+        let mut order = MemberOrder::<usize>::new([vec![7, 7, 8], vec![], vec![7], vec![9, 8]]);
+        assert_eq!(
+            order.providers.iter().collect::<Vec<_>>(),
+            [&[0, 0, 2][..], &[0, 3][..], &[3][..],]
+        );
+        assert_eq!(order.select([&8]), Some(0));
+        assert_eq!(order.first_unselected_provider(&7), Some(2));
+        assert_eq!(order.first_unselected_provider(&8), Some(3));
+        assert_eq!(order.select([&7, &8]), Some(2));
+        assert_eq!(order.select([&8]), Some(3));
+        assert_eq!(order.first_unselected_provider(&9), None);
+        assert!(!order.is_selected(1));
+        let empty = MemberOrder::<usize>::new([vec![], vec![]]);
+        assert_eq!(empty.first_unselected_provider(&0), None);
     }
 
     #[test]

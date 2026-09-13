@@ -83,6 +83,7 @@ name = "bald-archive-extract"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ragged-table",
  "rustc-hash",
 ]
 
