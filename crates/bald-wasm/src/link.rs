@@ -628,10 +628,18 @@ fn link_impl<'a>(
     let mut extraction =
         bald_archive_extract::MemberOrder::<usize, hashbrown::DefaultHashBuilder>::new(
             lazy.iter().map(|member| {
-                member
-                    .definitions()
-                    .map(|name| names.intern(name))
-                    .collect::<Vec<_>>()
+                if member.bitcode_metadata.is_none() {
+                    member
+                        .definitions
+                        .iter()
+                        .map(|&name| names.intern_input(name))
+                        .collect::<Vec<_>>()
+                } else {
+                    member
+                        .definitions()
+                        .map(|name| names.intern(name))
+                        .collect::<Vec<_>>()
+                }
             }),
         );
     // Original input order is immutable across generated-object replacement.
