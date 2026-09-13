@@ -709,6 +709,9 @@ See [the WebAssembly backend documentation](crates/bald-wasm/README.md) for
 commands, tests, and remaining parity gaps.
 The [optimized WebAssembly performance matrix](scripts/results/wasm-2026-09-11/competitive-guid-matrix.md)
 records the measured toolchains, competitors, correctness checks and single-host limits.
+The subsequent [expanded Wild comparison](scripts/results/wasm-2026-09-13/wild-coverage.md)
+finds WebAssembly workloads where Wild is faster; the earlier matrix's clean
+sweep does not extend to that broader coverage.
 
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.
