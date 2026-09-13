@@ -61,6 +61,12 @@ flags control linker workers, not WebAssembly application threads.
 Large C++ function/global name maps reuse the existing archive pool for
 demangling, with deterministic index-order serialization. Small maps and literal
 debug names keep their serial path; no extra pool is created for names.
+When substantial code and C++ name work coincide, a pool of at least two workers
+overlaps core validation with name rendering. The checked core remains immutable
+while custom metadata and build IDs are appended. The final check parses that
+appended metadata; unexpected standard sections receive full validation, and
+core failures retain the original structural-diagnostic precedence. Function
+bodies, custom-section framing and UTF-8 names are still checked before publication.
 
 ## Relocatable output
 
