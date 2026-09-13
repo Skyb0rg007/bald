@@ -87,6 +87,26 @@ class WasmTests(unittest.TestCase):
                 self.assertNotIn(str(tail[0]), error.stderr)
                 self.assertEqual(out.read_bytes(), b'preserved')
 
+    def test_parallel_code_patching_matches_serial(self):
+        # Two large live bodies exercise both the existing input pool and the
+        # direct CODE writer. Calls/data addresses need actual relocations.
+        padding = '__asm__ volatile(".rept 131072\\n nop\\n .endr");'
+        for wide in [False, True]:
+            target = ['--target=wasm64'] if wide else []
+            a = self.obj('code_a', 'int value=21; int a(void){'+padding+'return value;}', *target)
+            b = self.obj('code_b', 'extern int a(void),value; int result(void){'+padding+'return a()+value;}', *target)
+            flags = ['--export=result', *(['-mwasm64'] if wide else [])]
+            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
+            for mode in [[], ['--emit-relocs'], ['--compress-relocations', '--strip-debug']]:
+                reference = self.link([a,b], *flags, *mode, linker=LLD)
+                self.assertEqual(self.execute(reference, 'e.result()'), 42)
+                expected = None
+                for threads in [1, 2, 8]:
+                    out = self.link([a,b], *flags, *mode, f'--threads={threads}')
+                    self.assertEqual(self.execute(out, 'e.result()'), 42)
+                    if expected is None: expected = out.read_bytes()
+                    self.assertEqual(out.read_bytes(), expected)
+
     def link(self, objects, *flags, linker=BINARY):
         out = self.dir / ('bald.wasm' if linker == BINARY else 'lld.wasm')
         run(linker, '--no-entry', *flags, *objects, '-o', out)

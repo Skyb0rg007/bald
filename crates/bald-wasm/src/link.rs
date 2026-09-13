@@ -1320,7 +1320,7 @@ fn link_impl<'a>(
                     c.relocs
                         .iter()
                         .filter(|r| r.kind != 6)
-                        .map(|r| (i, r.index)),
+                        .map(|r| (i, r.index())),
                 );
             }
         }
@@ -1345,7 +1345,7 @@ fn link_impl<'a>(
                         .relocs
                         .iter()
                         .filter(|r| r.kind != 6)
-                        .map(|r| (i, r.index)),
+                        .map(|r| (i, r.index())),
                 );
             }
         }
@@ -1356,7 +1356,7 @@ fn link_impl<'a>(
                     d.relocs
                         .iter()
                         .filter(|r| r.kind != 6)
-                        .map(|r| (i, r.index)),
+                        .map(|r| (i, r.index())),
                 );
             }
         }
@@ -1389,7 +1389,7 @@ fn link_impl<'a>(
                                 .relocs
                                 .iter()
                                 .filter(|rel| rel.kind != 6)
-                                .map(|rel| (oi, rel.index)),
+                                .map(|rel| (oi, rel.index())),
                         );
                     }
                 }
@@ -1437,7 +1437,7 @@ fn link_impl<'a>(
                 .relocs
                 .iter()
                 .filter(|r| r.kind != 6)
-                .map(|rel| (r.0, rel.index)),
+                .map(|rel| (r.0, rel.index())),
         );
     }
     if opts.shared {
@@ -1841,7 +1841,7 @@ fn link_impl<'a>(
                 if !matches!(rel.kind, 2 | 5 | 7 | 13 | 16 | 19) {
                     continue;
                 }
-                let r = resolve((oi, rel.index));
+                let r = resolve((oi, rel.index()));
                 let s = &objects[r.0].symbols[r.1];
                 if matches!(s.kind, 0 | 1)
                     && !s.absolute()
@@ -2227,9 +2227,9 @@ fn link_impl<'a>(
     for &(i, chunk) in &chunks {
         for r in &chunk.relocs {
             if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24)
-                || (matches!(r.kind, 7 | 13) && objects[i].symbols[r.index].kind == 0)
+                || (matches!(r.kind, 7 | 13) && objects[i].symbols[r.index()].kind == 0)
             {
-                let value = values[&resolve((i, r.index))];
+                let value = values[&resolve((i, r.index()))];
                 if !is_stub(value) {
                     table_functions.insert(value);
                 }
@@ -2299,7 +2299,7 @@ fn link_impl<'a>(
     for &(oi, chunk) in &chunks {
         for rel in &chunk.relocs {
             if matches!(rel.kind, 7 | 13) {
-                let r = resolve((oi, rel.index));
+                let r = resolve((oi, rel.index()));
                 if matches!(objects[r.0].symbols[r.1].kind, 0 | 1) {
                     let index = global_imports.len() as u32
                         + synthetic_globals.len() as u32
@@ -2417,13 +2417,15 @@ fn link_impl<'a>(
                 .context("custom section overflow")?;
         }
     }
-    let patch = |oi: usize,
-                 c: &Chunk,
-                 data_index: Option<usize>,
-                 debug: bool,
-                 code_offsets: &RaggedTable<Option<crate::compress::Location>>|
-     -> Result<Vec<u8>> {
-        let mut bytes = c.bytes.to_vec();
+    let resolution_cache = resolution_cache.freeze();
+    let resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(&objects, &defs, r));
+    let patch_in_place = |oi: usize,
+                          c: &Chunk,
+                          data_index: Option<usize>,
+                          debug: bool,
+                          code_offsets: &RaggedTable<Option<crate::compress::Location>>,
+                          bytes: &mut [u8]|
+     -> Result<()> {
         for r in &c.relocs {
             if opts.pic() && !debug && matches!(r.kind, 2 | 5 | 16 | 19) {
                 ensure!(
@@ -2436,10 +2438,10 @@ fn link_impl<'a>(
             let target = if r.kind == 6 {
                 None
             } else {
-                Some(resolve((oi, r.index)))
+                Some(resolve((oi, r.index())))
             };
             let mut value = if r.kind == 6 {
-                u64::from(type_maps[oi][r.index])
+                u64::from(type_maps[oi][r.index()])
             } else if matches!(r.kind, 8 | 22) {
                 let target = target.expect("function-offset relocation target");
                 let obj = &objects[target.0];
@@ -2454,7 +2456,7 @@ fn link_impl<'a>(
             } else if r.kind == 9 {
                 u64::from(
                     *custom_offsets
-                        .get(&(oi, objects[oi].symbols[r.index].index as usize))
+                        .get(&(oi, objects[oi].symbols[r.index()].index as usize))
                         .context("relocation to missing custom section")?,
                 )
             } else if debug {
@@ -2497,7 +2499,7 @@ fn link_impl<'a>(
                 let merged = if r.kind == 9 {
                     u64::try_from(r.addend).ok().and_then(|offset| {
                         custom_strings
-                            .address((oi, objects[oi].symbols[r.index].index as usize), offset)
+                            .address((oi, objects[oi].symbols[r.index()].index as usize), offset)
                     })
                 } else {
                     target.and_then(|target| {
@@ -2537,6 +2539,16 @@ fn link_impl<'a>(
             }
             r.write_value(&mut bytes[r.offset..r.offset + r.width()], value)?;
         }
+        Ok(())
+    };
+    let patch = |oi: usize,
+                 c: &Chunk,
+                 data_index: Option<usize>,
+                 debug: bool,
+                 code_offsets: &RaggedTable<Option<crate::compress::Location>>|
+     -> Result<Vec<u8>> {
+        let mut bytes = c.bytes.to_vec();
+        patch_in_place(oi, c, data_index, debug, code_offsets, &mut bytes)?;
         Ok(bytes)
     };
     let mut compressed_bodies = Vec::new();
@@ -3109,7 +3121,7 @@ fn link_impl<'a>(
                     tls_stores.push((
                         data_addrs[oi][di].expect("missing data address") - tls_base
                             + rel.offset as u64,
-                        target_address(resolve((oi, rel.index)), rel.addend),
+                        target_address(resolve((oi, rel.index())), rel.addend),
                     ));
                 }
             }
@@ -3135,21 +3147,56 @@ fn link_impl<'a>(
     }
     p.clear();
     uint(&mut p, function_count);
-    for (index, &(i, ci)) in functions.iter().enumerate() {
-        if opts.compress_relocations {
-            blob(&mut p, &compressed_bodies[index]);
-        } else {
-            let bytes = patch(i, &objects[i].code[ci], None, false, &code_offsets)?;
-            let (bytes, _) = crate::segments::rewrite_code(
-                &objects[i],
-                ci,
-                &bytes,
-                |di| passive_ids[&(i, di)],
-                |ei| element_ids[&(i, ei)],
-                false,
-            )?;
-            blob(&mut p, &bytes);
+    if opts.compress_relocations {
+        for bytes in &compressed_bodies {
+            blob(&mut p, bytes);
         }
+    } else {
+        crate::emit::code_bodies(
+            &mut p,
+            &functions,
+            code_offset as usize,
+            |(oi, ci)| {
+                let location = code_offsets[oi][ci]
+                    .as_ref()
+                    .context("missing code layout")?;
+                Ok(location.start as usize
+                    ..usize::try_from(location.address(objects[oi].code[ci].bytes.len() as i64)?)?)
+            },
+            |(oi, ci), output| {
+                let object = &objects[oi];
+                let chunk = &object.code[ci];
+                if object.code_data_refs.get(ci).is_none_or(Vec::is_empty)
+                    && object.code_element_refs.get(ci).is_none_or(Vec::is_empty)
+                {
+                    ensure!(
+                        output.len() == chunk.bytes.len(),
+                        "code size changed after layout"
+                    );
+                    output.copy_from_slice(chunk.bytes);
+                    patch_in_place(oi, chunk, None, false, &code_offsets, output)
+                } else {
+                    // Index growth needs the established rewrite/coordinate
+                    // logic; ordinary LLVM bodies are patched directly above.
+                    let bytes = patch(oi, chunk, None, false, &code_offsets)?;
+                    let (bytes, _) = crate::segments::rewrite_code(
+                        object,
+                        ci,
+                        &bytes,
+                        |di| passive_ids[&(oi, di)],
+                        |ei| element_ids[&(oi, ei)],
+                        false,
+                    )?;
+                    ensure!(
+                        output.len() == bytes.len(),
+                        "rewritten code size changed after layout"
+                    );
+                    output.copy_from_slice(&bytes);
+                    Ok(())
+                }
+            },
+            archive_pool.as_deref(),
+        )?;
     }
     for _ in &weak_functions {
         blob(&mut p, TRAP_BODY);
@@ -3212,7 +3259,7 @@ fn link_impl<'a>(
                     );
                     stores.push((
                         data_addrs[oi][di].expect("missing data address") + rel.offset as u64,
-                        target_address(resolve((oi, rel.index)), rel.addend),
+                        target_address(resolve((oi, rel.index())), rel.addend),
                     ));
                 }
             }

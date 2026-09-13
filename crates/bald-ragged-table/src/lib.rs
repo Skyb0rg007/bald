@@ -13,6 +13,14 @@ pub struct RaggedTable<T> {
 }
 
 impl<T> RaggedTable<T> {
+    /// Transform entries without rebuilding the row layout.
+    pub fn map<U>(self, transform: impl FnMut(T) -> U) -> RaggedTable<U> {
+        RaggedTable {
+            starts: self.starts,
+            entries: self.entries.into_iter().map(transform).collect(),
+        }
+    }
+
     pub fn from_fn(
         lengths: impl IntoIterator<Item = usize>,
         mut create: impl FnMut(usize, usize) -> T,
@@ -155,6 +163,16 @@ impl<T> IndexMut<usize> for RaggedTable<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mapping_preserves_empty_rows_and_coordinates() {
+        let table = RaggedTable::from_fn([2, 0, 1], |row, column| row * 10 + column);
+        let mapped = table.map(|entry| entry.to_string());
+        assert_eq!(mapped.row_count(), 3);
+        assert_eq!(&mapped[0], &["0", "1"]);
+        assert!(mapped[1].is_empty());
+        assert_eq!(&mapped[2], &["20"]);
+    }
 
     #[test]
     fn dense_reachability_matches_hash_set() {
