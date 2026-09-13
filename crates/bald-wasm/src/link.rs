@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
-pub(crate) type Definitions<'a> = HashMap<&'a str, Ref>;
+pub(crate) use crate::definitions::Definitions;
 
 fn select_comdats<'a>(
     objects: &mut [Object<'a>],
@@ -46,10 +46,19 @@ fn definitions<'a>(
     opts: &Options,
     warnings: &mut Vec<String>,
     lto: &crate::lto::Lto,
+    pool: Option<&rayon::ThreadPool>,
 ) -> Result<(
     Definitions<'a>,
     BTreeMap<String, crate::variants::Resolution>,
 )> {
+    if let Some(pool) = pool.filter(|pool| {
+        pool.current_num_threads() > 1
+            && !opts.relocatable
+            && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 32 * 1024
+    }) && let Some(defs) = parallel_definitions(objects, active, opts, lto, pool)
+    {
+        return Ok((defs, BTreeMap::new()));
+    }
     // Ordinary definitions can be selected while proving that their function
     // signatures agree. Avoid building another full name table just to find
     // that there are no variants. Exceptional inputs retain the variant pass
@@ -63,6 +72,123 @@ fn definitions<'a>(
     Ok((defs, variants))
 }
 
+// Ordinary selection has no diagnostic side effects. Exceptional conflicts
+// retry the existing ordered variant/diagnostic pass after all workers finish.
+fn ordinary_winner(
+    objects: &[Object<'_>],
+    opts: &Options,
+    bitcode: (&HashSet<String>, &[usize]),
+    old: Ref,
+    new: Ref,
+) -> Option<Ref> {
+    let prev = &objects[old.0].symbols[old.1];
+    let symbol = &objects[new.0].symbols[new.1];
+    if prev.kind != symbol.kind
+        || (symbol.kind == 0 && !same_function_type(objects, old, new).unwrap_or(false))
+    {
+        return None;
+    }
+    if bitcode.0.contains(symbol.name) {
+        let new_lto = bitcode.1.contains(&new.0);
+        let old_lto = bitcode.1.contains(&old.0);
+        if new_lto != old_lto {
+            return Some(if new_lto { new } else { old });
+        }
+    }
+    if !prev.weak()
+        && !symbol.weak()
+        && !prev.common()
+        && !symbol.common()
+        && !opts.allow_multiple_definition
+    {
+        return None;
+    }
+    let rank = |s: &Symbol| {
+        if s.weak() {
+            0
+        } else if s.common() {
+            1
+        } else {
+            2
+        }
+    };
+    Some(if rank(symbol) > rank(prev) { new } else { old })
+}
+
+fn parallel_definitions<'a>(
+    objects: &[Object<'a>],
+    active: &[bool],
+    opts: &Options,
+    lto: &crate::lto::Lto,
+    pool: &rayon::ThreadPool,
+) -> Option<Definitions<'a>> {
+    use rayon::prelude::*;
+    use std::hash::BuildHasher;
+    let hasher = hashbrown::DefaultHashBuilder::default();
+    let bitcode = (&lto.winning_bitcode, lto.generated.as_slice());
+    let count = pool.current_num_threads().next_power_of_two().min(32) * 2;
+    let jobs: Vec<_> = objects
+        .iter()
+        .enumerate()
+        .filter(|(oi, _)| active[*oi])
+        .flat_map(|(oi, object)| {
+            object
+                .symbols
+                .chunks(8192)
+                .enumerate()
+                .map(move |(chunk, symbols)| (oi, chunk * 8192, symbols))
+        })
+        .collect();
+    pool.install(|| {
+        // Each job preserves input order inside each bucket. Even a single
+        // large object supplies independent work, without shared-map locking.
+        let pending: Vec<Vec<Vec<(u64, Ref)>>> = jobs
+            .into_par_iter()
+            .map(|(oi, start, symbols)| {
+                let mut buckets = vec![Vec::new(); count];
+                for (offset, symbol) in symbols.iter().enumerate() {
+                    if symbol.undefined()
+                        || symbol.local()
+                        || symbol.kind == 3
+                        || objects[oi].discarded(symbol)
+                    {
+                        continue;
+                    }
+                    let hash = hasher.hash_one(symbol.name);
+                    buckets[crate::definitions::bucket(hash, count)]
+                        .push((hash, (oi, start + offset)));
+                }
+                buckets
+            })
+            .collect();
+        let tables: Vec<_> = (0..count)
+            .into_par_iter()
+            .map(|bucket| {
+                let capacity = pending.iter().map(|job| job[bucket].len()).sum();
+                let mut table = HashMap::with_capacity_and_hasher(capacity, hasher.clone());
+                for job in &pending {
+                    for &(hash, r) in &job[bucket] {
+                        let name = objects[r.0].symbols[r.1].name;
+                        match table.raw_entry_mut().from_key_hashed_nocheck(hash, name) {
+                            hashbrown::hash_map::RawEntryMut::Occupied(mut entry) => {
+                                let winner =
+                                    ordinary_winner(objects, opts, bitcode, *entry.get(), r)?;
+                                entry.insert(winner);
+                            }
+                            hashbrown::hash_map::RawEntryMut::Vacant(entry) => {
+                                entry.insert_hashed_nocheck(hash, name, r);
+                            }
+                        }
+                    }
+                }
+                Some(table)
+            })
+            .collect();
+        let tables = tables.into_iter().collect::<Option<Vec<_>>>()?;
+        Some(Definitions::Sharded { hasher, tables })
+    })
+}
+
 fn select_definitions<'a>(
     objects: &[Object<'a>],
     active: &[bool],
@@ -72,6 +198,23 @@ fn select_definitions<'a>(
     variants: Option<&BTreeMap<String, crate::variants::Resolution>>,
 ) -> Result<Option<Definitions<'a>>> {
     let mut defs = Definitions::new();
+    // Large tables otherwise repeatedly rehash long names while growing.
+    // Count eligible definitions, not all symbols (Rust has many locals and
+    // declarations). Small inputs retain the single-pass allocation policy.
+    if objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 16 * 1024 {
+        let count = objects
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| active[*i])
+            .map(|(_, o)| {
+                o.symbols
+                    .iter()
+                    .filter(|s| !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s))
+                    .count()
+            })
+            .sum();
+        defs.reserve(count);
+    }
     for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in o
             .symbols
@@ -91,12 +234,18 @@ fn select_definitions<'a>(
             };
             let (pi, ps) = *entry.get();
             let prev = &objects[pi].symbols[ps];
-            if variants.is_none()
-                && (prev.kind != s.kind
-                    || (s.kind == 0
-                        && !same_function_type(objects, (pi, ps), (oi, si)).unwrap_or(false)))
-            {
-                return Ok(None);
+            if variants.is_none() {
+                let Some(winner) = ordinary_winner(
+                    objects,
+                    opts,
+                    (&lto.winning_bitcode, &lto.generated),
+                    (pi, ps),
+                    (oi, si),
+                ) else {
+                    return Ok(None);
+                };
+                entry.insert(winner);
+                continue;
             }
             ensure!(prev.kind == s.kind, "symbol kind mismatch for {}", s.name);
             if let Some(variant) = variant {
@@ -670,7 +819,7 @@ fn link_impl<'a>(
     // One large object has no input-level parsing parallelism, but its code
     // still benefits from the shared emission and validation worker budget.
     // Price actual code bytes so a large data-only input stays on its cheap path.
-    if archive_pool.is_none() && bald_pool::threads(environment, opts.threads) > 2 {
+    if archive_pool.is_none() && bald_pool::threads(environment, opts.threads) > 1 {
         let code_bytes: usize = objects
             .iter()
             .flat_map(|object| &object.code)
@@ -781,8 +930,14 @@ fn link_impl<'a>(
         // dependencies and LTO still need the normal closure below.
         if lazy.is_empty() && !lto.dirty && stubs.is_empty() {
             let mut duplicate_warnings = Vec::new();
-            let (defs, variants) =
-                definitions(&objects, &active, opts, &mut duplicate_warnings, &lto)?;
+            let (defs, variants) = definitions(
+                &objects,
+                &active,
+                opts,
+                &mut duplicate_warnings,
+                &lto,
+                archive_pool.as_deref(),
+            )?;
             break (defs, variants, duplicate_warnings);
         }
         for (i, o) in objects
@@ -1003,7 +1158,14 @@ fn link_impl<'a>(
             select_comdats(&mut objects, &active, &mut HashSet::new());
             // Recompute after retiring generated objects: the previous merged
             // symbol table can hide a native definition behind an LTO winner.
-            let (native_defs, _) = definitions(&objects, &active, opts, &mut Vec::new(), &lto)?;
+            let (native_defs, _) = definitions(
+                &objects,
+                &active,
+                opts,
+                &mut Vec::new(),
+                &lto,
+                archive_pool.as_deref(),
+            )?;
             let native = native_defs
                 .iter()
                 .filter(|(_, (oi, _))| active[*oi])
@@ -1086,8 +1248,14 @@ fn link_impl<'a>(
             }
         } else {
             let mut duplicate_warnings = Vec::new();
-            let (defs, variants) =
-                definitions(&objects, &active, opts, &mut duplicate_warnings, &lto)?;
+            let (defs, variants) = definitions(
+                &objects,
+                &active,
+                opts,
+                &mut duplicate_warnings,
+                &lto,
+                archive_pool.as_deref(),
+            )?;
             break (defs, variants, duplicate_warnings);
         }
     };
@@ -1258,7 +1426,7 @@ fn link_impl<'a>(
     // Selection already proves that each winning definition resolves to
     // itself. Reuse that proof instead of hashing its spelling again. Wrapped
     // aliases may retain a key that differs from the target's current name.
-    for (&name, &r) in &defs {
+    for (&name, &r) in defs.iter() {
         let symbol = &objects[r.0].symbols[r.1];
         if opts.wrap.is_empty() || symbol.local() || symbol.name == name {
             resolution_cache.set(r, r);
@@ -3572,7 +3740,7 @@ fn link_impl<'a>(
     timer.phase("wasm-emit");
     let mut validation = None;
     if opts.keep_metadata("name") {
-        let mut literal = BTreeSet::new();
+        let mut literal = HashSet::new();
         let mut names = vec![None; imports.len() + function_count as usize];
         for (i, (import, _)) in imports.iter().enumerate() {
             names[i] = Some(std::borrow::Cow::Borrowed(import.name));
@@ -3598,7 +3766,9 @@ fn link_impl<'a>(
                 .get(&(1, (ci + objects[oi].imports.len()) as u32))
             {
                 names[index as usize] = Some((*debug).into());
-                literal.insert((1, index));
+                if opts.demangle {
+                    literal.insert((1, index));
+                }
             }
         }
         for (index, (r, _)) in weak_functions.iter().enumerate() {
@@ -3646,7 +3816,9 @@ fn link_impl<'a>(
                 && let Some(debug) = objects[r.0].debug_names.get(&(7, sym.index))
             {
                 global_names[values[&r] as usize] = Some((*debug).into());
-                literal.insert((7, values[&r] as u32));
+                if opts.demangle {
+                    literal.insert((7, values[&r] as u32));
+                }
             }
             if sym.kind == 5 {
                 table_names[values[&r] as usize].get_or_insert_with(|| sym.name.into());
@@ -3784,6 +3956,92 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parallel_definition_buckets_preserve_winners_and_conflict_fallback() {
+        for mode in 0..7 {
+            let inputs: Vec<_> = (0..8)
+                .map(|oi| {
+                    let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+                    let ty = if mode == 5 && oi % 2 == 1 {
+                        &[1, 0x60, 1, 0x7f, 0][..]
+                    } else {
+                        &[1, 0x60, 0, 0][..]
+                    };
+                    section(&mut bytes, 1, ty);
+                    section(&mut bytes, 3, &[1, 0]);
+                    section(&mut bytes, 10, &[1, 2, 0, 0x0b]);
+                    let mut symbols = Vec::new();
+                    uint(&mut symbols, 257);
+                    for si in 0..257 {
+                        let weak = mode == 1 || (mode == 2 && oi != 1) || mode == 5;
+                        symbols.extend([0, u8::from(weak), 0]);
+                        name(
+                            &mut symbols,
+                            &if mode == 0 {
+                                format!("symbol-{oi}-{si}")
+                            } else {
+                                format!("symbol-{si}")
+                            },
+                        );
+                    }
+                    let mut linking = Vec::new();
+                    name(&mut linking, "linking");
+                    linking.push(2);
+                    section(&mut linking, 8, &symbols);
+                    section(&mut bytes, 0, &linking);
+                    bytes
+                })
+                .collect();
+            let objects: Vec<_> = inputs
+                .iter()
+                .enumerate()
+                .map(|(oi, bytes)| Object::parse(format!("{oi}.o"), bytes).unwrap())
+                .collect();
+            let active = [true; 8];
+            let mut opts = Options::default();
+            opts.allow_multiple_definition = mode == 3;
+            let mut lto = crate::lto::Lto::new();
+            if mode == 6 {
+                lto.generated.push(1);
+                lto.winning_bitcode
+                    .extend((0..257).map(|si| format!("symbol-{si}")));
+            }
+            let serial =
+                select_definitions(&objects, &active, &opts, &mut vec![], &lto, None).unwrap();
+            let expected = serial.as_ref().map(|defs| {
+                defs.iter()
+                    .map(|(&k, &v)| (k, v))
+                    .collect::<BTreeMap<_, _>>()
+            });
+            for threads in [1, 2, 8] {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap();
+                let parallel = parallel_definitions(&objects, &active, &opts, &lto, &pool);
+                assert_eq!(
+                    parallel.as_ref().map(|defs| defs
+                        .iter()
+                        .map(|(&k, &v)| (k, v))
+                        .collect::<BTreeMap<_, _>>()),
+                    expected,
+                    "mode {mode}, threads {threads}"
+                );
+                if let Some(defs) = parallel {
+                    let mut copied = defs.clone();
+                    assert_eq!(copied.insert("new-alias", (7, 0)), None);
+                    assert_eq!(copied.insert("new-alias", (6, 0)), Some((7, 0)));
+                    *copied.entry("new-alias").or_insert((5, 0)) = (4, 0);
+                    assert_eq!(copied["new-alias"], (4, 0));
+                    assert!(!defs.contains_key("new-alias"));
+                    for (&key, &value) in defs.iter() {
+                        assert_eq!(defs.get(key), Some(&value));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn definitions_keep_input_and_generated_names_after_object_changes() {
         let storage = bald_input_storage::LinkStorage::new();
         let mut bytes = b"\0asm\x01\0\0\0".to_vec();
@@ -3809,6 +4067,7 @@ mod tests {
             &Options::default(),
             &mut vec![],
             &crate::lto::Lto::new(),
+            None,
         )
         .unwrap();
         let key = defs.get_key_value("borrowed").unwrap().0;
