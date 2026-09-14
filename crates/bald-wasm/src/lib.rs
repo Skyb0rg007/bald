@@ -20,6 +20,7 @@ mod object;
 mod output;
 mod partial;
 mod reports;
+mod reachable;
 mod runtime;
 mod segments;
 mod shared;

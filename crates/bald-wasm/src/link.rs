@@ -1,6 +1,7 @@
 use crate::{Options, binary::*, object::*};
 use anyhow::{Context, Result, bail, ensure};
-use bald_ragged_table::{RaggedSet, RaggedTable};
+use bald_ragged_table::RaggedTable;
+use crate::reachable::Reachable;
 use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1752,8 +1753,13 @@ fn link_impl<'a>(
     // Archive extraction, LTO, and synthetic object creation are complete: the
     // object/item indices remain stable throughout reachability.
     let resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(&objects, &defs, r));
-    let mut live_code = RaggedSet::new(objects.iter().map(|object| object.code.len()));
-    let mut live_data = RaggedSet::new(objects.iter().map(|object| object.data.len()));
+    // Static output orders functions, symbols and data independently of GC
+    // discovery. Keep the ordered representation for PIC diagnostics/GOTs and
+    // small links, whose sparse lists are cheaper than scanning all slots.
+    let dense_reachability = !opts.pic()
+        && objects.iter().map(|object| object.symbols.len()).sum::<usize>() >= 32 * 1024;
+    let mut live_code = Reachable::new(objects.iter().map(|object| object.code.len()), dense_reachability);
+    let mut live_data = Reachable::new(objects.iter().map(|object| object.data.len()), dense_reachability);
     let mut live_globals = BTreeSet::new();
     let mut live_tags = BTreeSet::new();
     let mut constructors = Vec::new();
@@ -1874,7 +1880,7 @@ fn link_impl<'a>(
             }
         }
     }
-    let mut live_symbols = RaggedSet::new(objects.iter().map(|object| object.symbols.len()));
+    let mut live_symbols = Reachable::new(objects.iter().map(|object| object.symbols.len()), dense_reachability);
     while let Some(r) = queue.pop() {
         let r = resolve(r);
         if !live_symbols.insert(r) {
@@ -2318,7 +2324,7 @@ fn link_impl<'a>(
             .join("\n")
     );
     if opts.pic() {
-        for &(oi, ci) in live_code.iter() {
+        for (oi, ci) in live_code.iter() {
             ensure!(
                 !objects[oi]
                     .relocs(&objects[oi].code[ci])
@@ -2337,11 +2343,11 @@ fn link_impl<'a>(
         let mut imported_addresses = BTreeSet::new();
         for (oi, chunk) in live_code
             .iter()
-            .map(|&(oi, ci)| (oi, &objects[oi].code[ci]))
+            .map(|(oi, ci)| (oi, &objects[oi].code[ci]))
             .chain(
                 live_data
                     .iter()
-                    .map(|&(oi, di)| (oi, &objects[oi].data[di])),
+                    .map(|(oi, di)| (oi, &objects[oi].data[di])),
             )
         {
             ensure!(
