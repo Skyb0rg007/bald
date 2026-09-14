@@ -1145,9 +1145,14 @@ fn link_impl<'a>(
         if !incremental_needed {
             crate::wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
         }
-        needed
-            .retain(|n| !native.is_defined(*n) && !shared_definitions.contains_key(names.get(*n)));
-        loop {
+        if shared_definitions.is_empty() {
+            needed.retain(|n| !native.is_defined(*n));
+        } else {
+            needed.retain(|n| !native.is_defined(*n) && !shared_definitions.contains_key(names.get(*n)));
+        }
+        // Empty stub tables cannot activate dependencies. Do not rescan the
+        // unresolved frontier merely to repeat unsuccessful spelling lookups.
+        while !stubs.is_empty() {
             let mut dependencies = Vec::new();
             for name in &needed {
                 if let Some(pending) = stubs.get_mut(names.get(*name)) {
@@ -2522,7 +2527,9 @@ fn link_impl<'a>(
     let mut tls_end = tls_base;
     for &(i, di) in &data {
         let d = &objects[i].data[di];
-        if let Some(pool) = strings.pool((i, di)) {
+        // Native string pools only admit segments carrying the string flag.
+        // Other data needs no sparse-index lookup here or during relocation.
+        if objects[i].data_strings[di] && let Some(pool) = strings.pool((i, di)) {
             if strings.pools[pool].base.is_none() {
                 strings.pools[pool].base = Some(memory_end);
                 memory_end = memory_end
@@ -2708,8 +2715,9 @@ fn link_impl<'a>(
                         .expect("missing function index"),
                 )),
                 1 => Some(
-                    strings
-                        .address((r.0, s.index as usize), s.offset)
+                    o.data_strings[s.index as usize]
+                        .then(|| strings.address((r.0, s.index as usize), s.offset))
+                        .flatten()
                         .unwrap_or(
                             data_addrs[r.0][s.index as usize]
                                 .expect("missing data address")
@@ -3055,6 +3063,7 @@ fn link_impl<'a>(
                             || symbol.undefined()
                             || symbol.common()
                             || symbol.absolute()
+                            || !objects[target.0].data_strings[symbol.index as usize]
                         {
                             return None;
                         }
@@ -3606,7 +3615,7 @@ fn link_impl<'a>(
         strings.pools.is_empty() && commons.is_empty(),
     );
     for &(oi, di) in &data {
-        if strings.pool((oi, di)).is_some() {
+        if objects[oi].data_strings[di] && strings.pool((oi, di)).is_some() {
             continue;
         }
         let d = &objects[oi].data[di];
