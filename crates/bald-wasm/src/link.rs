@@ -118,6 +118,35 @@ fn ordinary_winner(
     Some(if rank(symbol) > rank(prev) { new } else { old })
 }
 
+// Archive closure supplies the same definitions in input order as the final
+// selection pass. Reuse its name IDs, but defer all exceptional diagnostics to
+// the full pass so signature conflicts retain their established precedence.
+fn record_definition<'a>(
+    slots: &mut Vec<Option<(&'a str, Ref)>>,
+    id: usize,
+    objects: &[Object<'a>],
+    opts: &Options,
+    lto: &crate::lto::Lto,
+    new: Ref,
+) -> Option<()> {
+    if slots.len() <= id {
+        slots.resize(id + 1, None);
+    }
+    match &mut slots[id] {
+        Some((_, old)) => {
+            *old = ordinary_winner(
+                objects,
+                opts,
+                (&lto.winning_bitcode, &lto.generated),
+                *old,
+                new,
+            )?;
+        }
+        slot @ None => *slot = Some((objects[new.0].symbols[new.1].name, new)),
+    }
+    Some(())
+}
+
 fn parallel_definitions<'a>(
     objects: &[Object<'a>],
     active: &[bool],
@@ -977,6 +1006,12 @@ fn link_impl<'a>(
     let mut comdats = HashSet::new();
     let mut native = bald_archive_extract::IdState::new(0)?;
     let mut preinterned_object = None;
+    let mut preinterned_member = None;
+    let mut retained_definitions = (!opts.relocatable
+        && opts.wrap.is_empty()
+        && lto.input_count() == 0
+        && lazy.iter().all(|member| member.bitcode_metadata.is_none()))
+        .then(|| Vec::with_capacity(names.symbol_count()));
     let mut referenced = Vec::new();
     // Before code generation, unwrapped definitions only accumulate until closure.
     // Preserve the unresolved frontier instead of rebuilding it from every
@@ -1043,24 +1078,45 @@ fn link_impl<'a>(
             .filter(|(i, _)| active[*i])
         {
             let preinterned = preinterned_object == Some(i);
-            for s in &o.symbols {
+            let mut provider_ids = preinterned_member
+                .filter(|_| preinterned)
+                .map(|index: usize| member_definitions[index].iter().copied());
+            for (si, s) in o.symbols.iter().enumerate() {
                 if s.undefined() && !s.weak() {
                     let id = names.intern(&s.name);
                     if native.reference(id)? {
                         referenced.push(id);
                     }
-                } else if !preinterned
-                    && !s.undefined()
+                } else if !s.undefined()
                     && !s.local()
                     && s.kind != 3
                     && !o.discarded(s)
                 {
-                    native.add_definitions([names.intern(&s.name)])?;
+                    let id = if preinterned {
+                        if retained_definitions.is_none() {
+                            continue;
+                        }
+                        provider_ids
+                            .as_mut()
+                            .unwrap()
+                            .next()
+                            .expect("validated provider definition")
+                    } else {
+                        let id = names.intern_input(s.name);
+                        native.add_definitions([id])?;
+                        id
+                    };
+                    if let Some(slots) = &mut retained_definitions
+                        && record_definition(slots, id, &objects, opts, &lto, (i, si)).is_none()
+                    {
+                        retained_definitions = None;
+                    }
                 }
             }
         }
         processed = objects.len();
         preinterned_object = None;
+        preinterned_member = None;
         if incremental_needed {
             needed.extend(referenced[referenced_cursor..].iter().copied());
             referenced_cursor = referenced.len();
@@ -1164,6 +1220,7 @@ fn link_impl<'a>(
                     // no COMDAT can discard or change its definition set.
                     native.add_definitions(member_definitions[index].iter().copied())?;
                     preinterned_object = Some(objects.len());
+                    preinterned_member = Some(index);
                 }
                 objects.push(object);
                 active.push(true);
@@ -1357,6 +1414,13 @@ fn link_impl<'a>(
             }
         } else {
             let mut duplicate_warnings = Vec::new();
+            if let Some(slots) = retained_definitions {
+                break (
+                    Definitions::Interned { names, slots },
+                    BTreeMap::new(),
+                    duplicate_warnings,
+                );
+            }
             let (defs, variants) = definitions(
                 &objects,
                 &active,
@@ -4151,6 +4215,34 @@ mod tests {
                     .map(|(&k, &v)| (k, v))
                     .collect::<BTreeMap<_, _>>()
             });
+            let mut names = crate::names::Names::default();
+            // Provider IDs need not follow selected definition order.
+            for object in objects.iter().rev() {
+                for symbol in &object.symbols {
+                    names.intern_input(symbol.name);
+                }
+            }
+            let mut slots = Vec::new();
+            let complete = objects.iter().enumerate().all(|(oi, object)| {
+                object.symbols.iter().enumerate().all(|(si, symbol)| {
+                    record_definition(
+                        &mut slots,
+                        names.find(symbol.name).unwrap(),
+                        &objects,
+                        &opts,
+                        &lto,
+                        (oi, si),
+                    ).is_some()
+                })
+            });
+            assert_eq!(complete, expected.is_some(), "retained fallback, mode {mode}");
+            if complete {
+                let defs = Definitions::Interned { names, slots };
+                assert_eq!(
+                    defs.iter().map(|(&k, &v)| (k, v)).collect::<BTreeMap<_, _>>(),
+                    expected.clone().unwrap(),
+                );
+            }
             for threads in [1, 2, 8] {
                 let pool = rayon::ThreadPoolBuilder::new()
                     .num_threads(threads)
