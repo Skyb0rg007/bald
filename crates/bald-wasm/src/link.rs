@@ -608,7 +608,7 @@ impl<'a> EagerInputs<'a> {
             let parsed: Vec<_> = pool.as_ref().unwrap().install(|| {
                 std::mem::take(&mut self.0)
                     .into_par_iter()
-                    .map(|(name, bytes)| Object::parse(name.clone(), bytes).with_context(|| name))
+                    .map(|(name, bytes)| Object::parse_for_link(opts, name.clone(), bytes).with_context(|| name))
                     .collect()
             });
             parsed
@@ -1173,7 +1173,7 @@ fn link_impl<'a>(
                 let parsed: Vec<_> = pool.install(|| {
                     frontier
                         .into_par_iter()
-                        .map(|i| (i, Object::parse(lazy[i].name.to_owned(), lazy[i].bytes)))
+                        .map(|i| (i, Object::parse_for_link(opts, lazy[i].name.to_owned(), lazy[i].bytes)))
                         .collect()
                 });
                 parsed_members.extend(parsed);
@@ -1211,7 +1211,7 @@ fn link_impl<'a>(
                 // another cached member. Consume errors only when selected.
                 let object = parsed_members
                     .remove(&index)
-                    .unwrap_or_else(|| Object::parse(member.name.to_owned(), member.bytes))
+                    .unwrap_or_else(|| Object::parse_for_link(opts, member.name.to_owned(), member.bytes))
                     .with_context(|| member.name.to_owned())?;
                 crate::reports::parsed(opts, &object);
                 if object.comdats.is_empty() && opts.wrap.is_empty() {
