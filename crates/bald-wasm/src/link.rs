@@ -59,7 +59,7 @@ fn definitions<'a>(
     if let Some(pool) = pool.filter(|pool| {
         pool.current_num_threads() > 1
             && !opts.relocatable
-            && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 32 * 1024
+            && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 16 * 1024
     }) && let Some(defs) = parallel_definitions(objects, active, opts, lto, pool)
     {
         return Ok((defs, BTreeMap::new()));
@@ -529,43 +529,29 @@ enum ArchivePool {
     Process(bald_process_lifetime::ProcessLifetime<rayon::ThreadPool>),
 }
 
+// WebAssembly's metadata and per-function phases repay eight workers before
+// the native linker's eight-MiB transition. Keep placement from the shared
+// builder and limit this refinement to automatic medium-size batches with
+// at most 128 inputs, whose original budget is at most eight workers.
 impl ArchivePool {
     fn new(opts: &Options, environment: bald_env::WorkerConfig, bytes: usize) -> Result<Self> {
-        let explicit = opts.threads.or_else(|| environment.threads());
-        // A one-shot CLI can spend one of its worker slots on the
-        // caller, avoiding install handoffs. Rayon keeps this thread's registry
-        // installed until thread exit, so retain its pool too. Reusable hosts
-        // keep their scoped pools. Automatic sizing retains the normal worker
-        // budget and placement policy before registering the caller.
-        if opts.lto_worker.process_lifetime
-            && rayon::current_thread_index().is_none()
-        {
-            let builder = if explicit.is_some() {
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(bald_pool::threads(environment, opts.threads))
-            } else {
-                bald_pool::sized_builder(
-                    environment,
-                    opts.threads,
-                    opts.inputs.len(),
-                    Some(bytes as u64),
-                    false,
-                    false,
-                )
-            };
-            let pool = builder.use_current_thread().build()?;
-            Ok(Self::Process(bald_process_lifetime::ProcessLifetime::new(
-                pool,
-            )))
+        let builder = bald_pool::sized_builder(
+            environment, opts.threads, opts.inputs.len(), Some(bytes as u64), false, false,
+        );
+        let automatic = bald_pool::allows_automatic_route(environment, opts.threads);
+        let builder = if automatic && opts.inputs.len() <= 128
+            && (4 * 1024 * 1024..8 * 1024 * 1024).contains(&bytes) {
+            // The shared builder has already applied affinity. Query capacity
+            // inside that mask, and never override explicit CLI/environment widths.
+            builder.num_threads(bald_pool::threads(environment, None).clamp(1, 8))
         } else {
-            Ok(Self::Scoped(bald_pool::build_sized(
-                environment,
-                opts.threads,
-                opts.inputs.len(),
-                Some(bytes as u64),
-                false,
-                false,
-            )?))
+            builder
+        };
+        if opts.lto_worker.process_lifetime && rayon::current_thread_index().is_none() {
+            let pool = builder.use_current_thread().build()?;
+            Ok(Self::Process(bald_process_lifetime::ProcessLifetime::new(pool)))
+        } else {
+            Ok(Self::Scoped(builder.build()?))
         }
     }
 }
@@ -1615,7 +1601,7 @@ fn link_impl<'a>(
     }
     if let Some(pool) = archive_pool.as_deref().filter(|pool| {
         pool.current_num_threads() > 1
-            && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 32 * 1024
+            && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 16 * 1024
     }) {
         resolution_cache.prefill(pool, |r| resolve(&objects, &defs, r));
     }
@@ -1763,7 +1749,7 @@ fn link_impl<'a>(
     // discovery. Keep the ordered representation for PIC diagnostics/GOTs and
     // small links, whose sparse lists are cheaper than scanning all slots.
     let dense_reachability = !opts.pic()
-        && objects.iter().map(|object| object.symbols.len()).sum::<usize>() >= 32 * 1024;
+        && objects.iter().map(|object| object.symbols.len()).sum::<usize>() >= 16 * 1024;
     let mut live_code = Reachable::new(objects.iter().map(|object| object.code.len()), dense_reachability);
     let mut live_data = Reachable::new(objects.iter().map(|object| object.data.len()), dense_reachability);
     let mut live_globals = BTreeSet::new();
@@ -3606,7 +3592,11 @@ fn link_impl<'a>(
             },
         }
     };
-    let mut pending_segments = Vec::new();
+    // Ordinary data acquired addresses monotonically in layout order. Pooled
+    // strings and common symbols are appended separately and still need sorting.
+    let mut pending_segments = crate::segments::Pending::new(
+        strings.pools.is_empty() && commons.is_empty(),
+    );
     for &(oi, di) in &data {
         if strings.pool((oi, di)).is_some() {
             continue;
@@ -3647,11 +3637,7 @@ fn link_impl<'a>(
             false,
         ));
     }
-    pending_segments.sort_by_key(|s| s.1);
-    let mut output_segments = Vec::new();
-    for (name, address, bytes, tls, omit) in pending_segments {
-        crate::segments::append(&mut output_segments, name, address, bytes, tls, omit)?;
-    }
+    let mut output_segments = pending_segments.finish()?;
     let mut data_count = passive_data.len() as u32;
     for segment in &mut output_segments {
         if segment.runtime.index.is_some() {
@@ -3705,23 +3691,120 @@ fn link_impl<'a>(
         uint(&mut p, output_data_count);
         section(&mut output, 12, &p);
     }
+    // Size the small synthesized suffix before reserving the native body
+    // span. Defer any suffix error until native emission has completed so its
+    // original first-error precedence is retained.
+    let code_tail = (|| -> Result<Vec<u8>> {
+        let mut tail = Vec::new();
+        for _ in &weak_functions {
+            blob(&mut tail, TRAP_BODY);
+        }
+        if opts.shared_memory {
+            blob(&mut tail, &crate::runtime::init_tls(&segments, &tls, memory64));
+        }
+        if emit_ctors {
+            let mut body = vec![0];
+            constructors.sort_by_key(|(priority, _)| *priority);
+            for (_, r) in constructors {
+                body.push(0x10);
+                uint(&mut body, values[&r].try_into()?);
+            }
+            body.push(0x0b);
+            blob(&mut tail, &body);
+        }
+        for (_, body) in wrappers {
+            blob(&mut tail, &body);
+        }
+        if opts.shared_memory {
+            blob(
+                &mut tail,
+                &crate::runtime::init_memory(
+                    &segments,
+                    init_flag,
+                    &tls,
+                    memory64,
+                    opts.pic().then_some(0),
+                    emit_global_relocs.then_some(global_relocs_id),
+                ),
+            );
+        }
+        if initialize_imported_bss && !opts.shared_memory {
+            blob(
+                &mut tail,
+                &crate::runtime::init_bss(
+                    &segments,
+                    memory64,
+                    opts.pic().then_some(0),
+                    emit_global_relocs.then_some(global_relocs_id),
+                ),
+            );
+        }
+        if opts.pic() {
+            let initializers: Vec<_> = got
+                .iter()
+                .filter(|(r, _)| {
+                    !dynamic_got.contains_key(r) && objects[r.0].symbols[r.1].flags & 0x100 == 0
+                })
+                .map(|(&r, &index)| (index, target_address(r, 0)))
+                .collect();
+            let mut stores = vec![];
+            for &(oi, di) in &data {
+                for rel in objects[oi].relocs(&objects[oi].data[di]) {
+                    if matches!(rel.kind, 2 | 5 | 16 | 19) {
+                        ensure!(
+                            rel.width() == if memory64 { 8 } else { 4 },
+                            "dynamic data relocation width does not match memory width"
+                        );
+                        stores.push((
+                            data_addrs[oi][di].expect("missing data address") + rel.offset as u64,
+                            target_address(resolve((oi, rel.index())), rel.addend),
+                        ));
+                    }
+                }
+            }
+            blob(
+                &mut tail,
+                &crate::shared::apply_relocations(&[], &stores, memory64),
+            );
+            if emit_global_relocs {
+                blob(
+                    &mut tail,
+                    &crate::shared::apply_relocations(&initializers, &[], memory64),
+                );
+            }
+        }
+        Ok(tail)
+    })();
+    let direct_size = (!opts.compress_relocations && code_offset >= 128 * 1024)
+        .then(|| code_tail.as_ref().ok())
+        .flatten()
+        .and_then(|tail| (code_offset as usize).checked_add(tail.len()))
+        .and_then(|size| u32::try_from(size).ok());
     p.clear();
-    uint(&mut p, function_count);
+    let (code_out, code_base) = if let Some(size) = direct_size {
+        output.push(10);
+        uint(&mut output, size);
+        let base = output.len();
+        (&mut output, base)
+    } else {
+        (&mut p, 0)
+    };
+    uint(code_out, function_count);
     if opts.compress_relocations {
         for bytes in &compressed_bodies {
-            blob(&mut p, bytes);
+            blob(code_out, bytes);
         }
     } else {
         crate::emit::code_bodies(
-            &mut p,
+            code_out,
             &functions,
-            code_offset as usize,
+            code_base + code_offset as usize,
             |(oi, ci)| {
                 let location = code_offsets[oi][ci]
                     .as_ref()
                     .context("missing code layout")?;
-                Ok(location.start as usize
-                    ..usize::try_from(location.address(objects[oi].code[ci].bytes.len() as i64)?)?)
+                Ok(code_base + location.start as usize
+                    ..code_base + usize::try_from(location.address(objects[oi].code[ci].bytes.len() as i64)?)?)
             },
             |(oi, ci), output| {
                 let object = &objects[oi];
@@ -3758,84 +3841,10 @@ fn link_impl<'a>(
             archive_pool.as_deref(),
         )?;
     }
-    for _ in &weak_functions {
-        blob(&mut p, TRAP_BODY);
+    code_out.extend(code_tail?);
+    if direct_size.is_none() {
+        section(&mut output, 10, &p);
     }
-    if opts.shared_memory {
-        blob(&mut p, &crate::runtime::init_tls(&segments, &tls, memory64));
-    }
-    if emit_ctors {
-        let mut body = vec![0];
-        constructors.sort_by_key(|(priority, _)| *priority);
-        for (_, r) in constructors {
-            body.push(0x10);
-            uint(&mut body, values[&r].try_into()?);
-        }
-        body.push(0x0b);
-        blob(&mut p, &body);
-    }
-    for (_, body) in wrappers {
-        blob(&mut p, &body);
-    }
-    if opts.shared_memory {
-        blob(
-            &mut p,
-            &crate::runtime::init_memory(
-                &segments,
-                init_flag,
-                &tls,
-                memory64,
-                opts.pic().then_some(0),
-                emit_global_relocs.then_some(global_relocs_id),
-            ),
-        );
-    }
-    if initialize_imported_bss && !opts.shared_memory {
-        blob(
-            &mut p,
-            &crate::runtime::init_bss(
-                &segments,
-                memory64,
-                opts.pic().then_some(0),
-                emit_global_relocs.then_some(global_relocs_id),
-            ),
-        );
-    }
-    if opts.pic() {
-        let initializers: Vec<_> = got
-            .iter()
-            .filter(|(r, _)| {
-                !dynamic_got.contains_key(r) && objects[r.0].symbols[r.1].flags & 0x100 == 0
-            })
-            .map(|(&r, &index)| (index, target_address(r, 0)))
-            .collect();
-        let mut stores = vec![];
-        for &(oi, di) in &data {
-            for rel in objects[oi].relocs(&objects[oi].data[di]) {
-                if matches!(rel.kind, 2 | 5 | 16 | 19) {
-                    ensure!(
-                        rel.width() == if memory64 { 8 } else { 4 },
-                        "dynamic data relocation width does not match memory width"
-                    );
-                    stores.push((
-                        data_addrs[oi][di].expect("missing data address") + rel.offset as u64,
-                        target_address(resolve((oi, rel.index())), rel.addend),
-                    ));
-                }
-            }
-        }
-        blob(
-            &mut p,
-            &crate::shared::apply_relocations(&[], &stores, memory64),
-        );
-        if emit_global_relocs {
-            blob(
-                &mut p,
-                &crate::shared::apply_relocations(&initializers, &[], memory64),
-            );
-        }
-    }
-    section(&mut output, 10, &p);
     let mut staged = None;
     if !opts.pic() || opts.shared_memory {
         let segments = passive_data
@@ -4377,10 +4386,27 @@ mod tests {
     }
 
     #[test]
+    fn wasm_refinement_preserves_wider_input_pool_budgets() {
+        let environment = bald_env::WorkerConfig::default();
+        for inputs in [129, 256, 512] {
+            let opts = Options {
+                inputs: vec![(std::path::PathBuf::new(), false); inputs],
+                ..Options::default()
+            };
+            let bytes = 6 * 1024 * 1024;
+            let expected = bald_pool::build_sized(
+                environment, None, inputs, Some(bytes as u64), false, false,
+            ).unwrap().current_num_threads();
+            let actual = ArchivePool::new(&opts, environment, bytes).unwrap();
+            assert_eq!(actual.current_num_threads(), expected);
+        }
+    }
+
+    #[test]
     fn archive_pool_lifetime_and_worker_budget() {
         // Caller registration is thread-local and deliberately lasts until
         // thread exit. Isolate each one-shot invocation from the test runner.
-        for threads in [1, 2, 4, 8] {
+        for (threads, bytes) in [1, 2, 4, 8].into_iter().flat_map(|threads| [1024, 6 * 1024 * 1024].map(|bytes| (threads, bytes))) {
             std::thread::spawn(move || {
                 let mut opts = Options {
                     threads: Some(threads),
@@ -4388,7 +4414,7 @@ mod tests {
                 };
                 let environment = bald_env::WorkerConfig::default();
                 for _ in 0..3 {
-                    let pool = ArchivePool::new(&opts, environment, 1024).unwrap();
+                    let pool = ArchivePool::new(&opts, environment, bytes).unwrap();
                     assert!(matches!(pool, ArchivePool::Scoped(_)));
                     assert_eq!(pool.current_num_threads(), threads);
                     assert_eq!(rayon::current_thread_index(), None);
@@ -4400,26 +4426,29 @@ mod tests {
                 assert_eq!(rayon::current_thread_index(), None);
                 opts.lto_worker.process_lifetime = true;
                 let caller = std::thread::current().id();
-                let pool = ArchivePool::new(&opts, environment, 1024).unwrap();
+                let pool = ArchivePool::new(&opts, environment, bytes).unwrap();
                 assert!(matches!(pool, ArchivePool::Process(_)));
                 assert_eq!(pool.current_num_threads(), threads);
                 assert_eq!(rayon::current_thread_index(), Some(0));
                 assert_eq!(pool.install(|| std::thread::current().id()), caller);
                 // Nested callers must not try to register the same thread a
                 // second time, nor adopt the containing executor's lifetime.
-                let nested = ArchivePool::new(&opts, environment, 1024).unwrap();
+                let nested = ArchivePool::new(&opts, environment, bytes).unwrap();
                 assert!(matches!(nested, ArchivePool::Scoped(_)));
                 assert_eq!(nested.current_num_threads(), threads);
             })
             .join()
             .unwrap();
         }
-        for bytes in [1024, 64 * 1024 * 1024] {
+        for bytes in [1024, 4 * 1024 * 1024 - 1, 4 * 1024 * 1024, 8 * 1024 * 1024 - 1, 8 * 1024 * 1024, 64 * 1024 * 1024] {
             std::thread::spawn(move || {
                 let mut opts = Options::default();
                 let environment = bald_env::WorkerConfig::default();
                 let expected = ArchivePool::new(&opts, environment, bytes).unwrap();
                 let workers = expected.current_num_threads();
+                if (4 * 1024 * 1024..8 * 1024 * 1024).contains(&bytes) {
+                    assert_eq!(workers, bald_pool::threads(environment, None).clamp(1, 8));
+                }
                 drop(expected);
                 opts.lto_worker.process_lifetime = true;
                 let caller = std::thread::current().id();
