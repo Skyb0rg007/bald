@@ -136,6 +136,29 @@ impl Sleep {
         }
     }
 
+    #[inline]
+    pub(super) fn no_work_found_short(
+        &self,
+        idle_state: &mut IdleState,
+        latch: &CoreLatch,
+        has_injected_jobs: impl FnOnce() -> bool,
+    ) {
+        if idle_state.rounds < 4 {
+            thread::yield_now();
+            idle_state.rounds += 1;
+        } else if idle_state.rounds == 4 {
+            idle_state.jobs_counter = self.announce_sleepy();
+            idle_state.rounds += 1;
+            thread::yield_now();
+        } else if idle_state.rounds < 4 + 1 {
+            idle_state.rounds += 1;
+            thread::yield_now();
+        } else {
+            debug_assert_eq!(idle_state.rounds, 4 + 1);
+            self.sleep(idle_state, latch, has_injected_jobs);
+        }
+    }
+
     #[cold]
     fn announce_sleepy(&self) -> JobsEventCounter {
         self.counters

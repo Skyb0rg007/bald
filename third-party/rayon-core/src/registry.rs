@@ -128,6 +128,7 @@ where
 pub(super) struct Registry {
     thread_infos: Vec<ThreadInfo>,
     sleep: Sleep,
+    short_idle_search: bool,
     injected_jobs: Injector<JobRef>,
     broadcasts: Mutex<Vec<Worker<JobRef>>>,
     panic_handler: Option<Box<PanicHandler>>,
@@ -271,6 +272,7 @@ impl Registry {
         let registry = Arc::new(Registry {
             thread_infos: stealers.into_iter().map(ThreadInfo::new).collect(),
             sleep: Sleep::new(n_threads),
+            short_idle_search: builder.short_idle_search && n_threads <= 32,
             injected_jobs: Injector::new(),
             broadcasts: Mutex::new(broadcasts),
             terminate_count: AtomicUsize::new(1),
@@ -772,7 +774,9 @@ impl WorkerThread {
     pub(super) unsafe fn wait_until<L: AsCoreLatch + ?Sized>(&self, latch: &L) {
         let latch = latch.as_core_latch();
         if !latch.probe() {
-            if self.registry.num_threads() > 32 {
+            if self.registry.short_idle_search {
+                self.wait_until_cold_short(latch);
+            } else if self.registry.num_threads() > 32 {
                 self.wait_until_cold_wide(latch);
             } else {
                 self.wait_until_cold(latch);
@@ -823,7 +827,7 @@ impl WorkerThread {
     #[cold]
     unsafe fn wait_until_cold_wide(&self, latch: &CoreLatch) {
         // Deliberately duplicate the upstream loop instead of branching in
-        // its hottest empty-search path. Pools through 32 workers still call
+        // its hottest empty-search path. Default pools through 32 workers still call
         // the byte-for-byte upstream implementation above; only this wide
         // specialization uses Sleep::no_work_found_wide.
         let abort_guard = unwind::AbortIfPanic;
@@ -844,6 +848,40 @@ impl WorkerThread {
                     self.registry
                         .sleep
                         .no_work_found_wide(&mut idle_state, latch, || self.has_injected_job())
+                }
+            }
+
+            self.registry.sleep.work_found();
+            break;
+        }
+
+        mem::forget(abort_guard);
+    }
+
+    #[cold]
+    unsafe fn wait_until_cold_short(&self, latch: &CoreLatch) {
+        // Deliberately duplicate the upstream loop instead of branching in
+        // its hottest empty-search path. Default pools through 32 workers still call
+        // the byte-for-byte upstream implementation above; only this opt-in short
+        // specialization uses Sleep::no_work_found_short.
+        let abort_guard = unwind::AbortIfPanic;
+
+        'outer: while !latch.probe() {
+            if let Some(job) = self.take_local_job() {
+                self.execute(job);
+                continue;
+            }
+
+            let mut idle_state = self.registry.sleep.start_looking(self.index);
+            while !latch.probe() {
+                if let Some(job) = self.find_work() {
+                    self.registry.sleep.work_found();
+                    self.execute(job);
+                    continue 'outer;
+                } else {
+                    self.registry
+                        .sleep
+                        .no_work_found_short(&mut idle_state, latch, || self.has_injected_job())
                 }
             }
 

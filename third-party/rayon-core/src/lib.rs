@@ -199,6 +199,9 @@ pub struct ThreadPoolBuilder<S = DefaultSpawn> {
     /// "depth-first" fashion. If true, they will do a "breadth-first"
     /// fashion. Depth-first is the default.
     breadth_first: bool,
+
+    /// Use the opt-in short idle-search path.
+    short_idle_search: bool,
 }
 
 /// Contains the rayon thread pool configuration. Use [`ThreadPoolBuilder`] instead.
@@ -235,6 +238,7 @@ impl Default for ThreadPoolBuilder {
             exit_handler: None,
             spawn_handler: DefaultSpawn,
             breadth_first: false,
+            short_idle_search: false,
         }
     }
 }
@@ -445,6 +449,7 @@ impl<S> ThreadPoolBuilder<S> {
             start_handler: self.start_handler,
             exit_handler: self.exit_handler,
             breadth_first: self.breadth_first,
+            short_idle_search: self.short_idle_search,
         }
     }
 
@@ -617,6 +622,15 @@ impl<S> ThreadPoolBuilder<S> {
     #[deprecated(note = "use `scope_fifo` and `spawn_fifo` for similar effect")]
     pub fn breadth_first(mut self) -> Self {
         self.breadth_first = true;
+        self
+    }
+
+    /// Search briefly before parking idle workers in pools through 32 threads.
+    /// Wider pools and the default retain their original policies. Intended for
+    /// pools whose serial
+    /// intervals are substantially longer than their empty-search window.
+    pub fn short_idle_search(mut self, enabled: bool) -> Self {
+        self.short_idle_search = enabled;
         self
     }
 
@@ -800,6 +814,7 @@ impl<S> fmt::Debug for ThreadPoolBuilder<S> {
             ref exit_handler,
             spawn_handler: _,
             ref breadth_first,
+            ref short_idle_search,
         } = *self;
 
         // Just print `Some(<closure>)` or `None` to the debug
@@ -824,6 +839,7 @@ impl<S> fmt::Debug for ThreadPoolBuilder<S> {
             .field("start_handler", &start_handler)
             .field("exit_handler", &exit_handler)
             .field("breadth_first", &breadth_first)
+            .field("short_idle_search", &short_idle_search)
             .finish()
     }
 }

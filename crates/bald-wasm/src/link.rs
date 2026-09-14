@@ -566,6 +566,7 @@ impl ArchivePool {
         } else {
             builder
         };
+        let builder = builder.short_idle_search(true);
         if opts.lto_worker.process_lifetime && rayon::current_thread_index().is_none() {
             let pool = builder.use_current_thread().build()?;
             Ok(Self::Process(bald_process_lifetime::ProcessLifetime::new(pool)))
@@ -948,7 +949,12 @@ fn link_impl<'a>(
     let provider_names: usize = lazy.iter().map(|member| member.definitions.len()).sum();
     let parallel_names = archive_pool.as_deref().filter(|pool| {
         pool.current_num_threads() > 1
-            && provider_names >= 32 * 1024
+            && provider_names >= 4 * 1024
+            // Medium tables repay parallel hashing only when spellings carry
+            // enough bytes. Many short archive names keep the serial path.
+            && (provider_names >= 32 * 1024
+                || lazy.iter().flat_map(|member| &member.definitions)
+                    .map(|name| name.len()).sum::<usize>() >= PARSE_MIN_BYTES)
             && lazy.iter().all(|member| member.bitcode_metadata.is_none())
     });
     let mut member_lengths = Vec::with_capacity(lazy.len());
@@ -2929,30 +2935,49 @@ fn link_impl<'a>(
     timer.phase("wasm-layout");
     let mut code_offsets = crate::compress::Locations::new(objects.iter().map(|object| object.code.len()));
     let mut code_offset = crate::binary::uint_len(function_count) as u32;
-    for &(oi, ci) in &functions {
-        let (body, mut location) = crate::segments::rewrite_code(
-            &objects[oi],
-            ci,
-            objects[oi].code[ci].bytes,
-            |di| passive_ids[&(oi, di)],
-            |ei| element_ids[&(oi, ei)],
-            false,
-        )?;
-        ensure!(
-            body.len() == objects[oi].code[ci].bytes.len() || !retained_dwarf[oi],
-            "{}: function {}: segment index growth ({} -> {} bytes) with retained DWARF is unsupported; use --strip-debug",
-            objects[oi].name,
-            objects[oi].imports.len() + ci,
-            objects[oi].code[ci].bytes.len(),
-            body.len(),
-        );
-        let body_len: u32 = body.len().try_into()?;
-        code_offset += crate::binary::uint_len(body_len) as u32;
-        location.start = code_offset;
-        code_offsets.insert((oi, ci), location);
-        code_offset = code_offset
-            .checked_add(body_len)
-            .context("code section overflow")?;
+    for group in functions.chunk_by(|a, b| a.0 == b.0) {
+        let oi = group[0].0;
+        let object = &objects[oi];
+        // Ordinary relocation-only bodies keep their input length. Establish
+        // that once per object, then fill the compact starts without creating
+        // per-function rewrite results or rechecking the layout representation.
+        if object.code_data_refs.iter().all(Vec::is_empty)
+            && object.code_element_refs.iter().all(Vec::is_empty)
+            && let Some(starts) = code_offsets.unchanged_row(oi)
+        {
+            for &(_, ci) in group {
+                let body_len: u32 = object.code[ci].bytes.len().try_into()?;
+                code_offset += crate::binary::uint_len(body_len) as u32;
+                starts[ci] = code_offset;
+                code_offset = code_offset.checked_add(body_len).context("code section overflow")?;
+            }
+            continue;
+        }
+        for &(oi, ci) in group {
+            let (body, mut location) = crate::segments::rewrite_code(
+                &objects[oi],
+                ci,
+                objects[oi].code[ci].bytes,
+                |di| passive_ids[&(oi, di)],
+                |ei| element_ids[&(oi, ei)],
+                false,
+            )?;
+            ensure!(
+                body.len() == objects[oi].code[ci].bytes.len() || !retained_dwarf[oi],
+                "{}: function {}: segment index growth ({} -> {} bytes) with retained DWARF is unsupported; use --strip-debug",
+                objects[oi].name,
+                objects[oi].imports.len() + ci,
+                objects[oi].code[ci].bytes.len(),
+                body.len(),
+            );
+            let body_len: u32 = body.len().try_into()?;
+            code_offset += crate::binary::uint_len(body_len) as u32;
+            location.start = code_offset;
+            code_offsets.insert((oi, ci), location);
+            code_offset = code_offset
+                .checked_add(body_len)
+                .context("code section overflow")?;
+        }
     }
     let custom_strings = crate::strings::Strings::custom(opts, &objects, &active)?;
     let mut custom_offsets = HashMap::new();
@@ -4002,29 +4027,39 @@ fn link_impl<'a>(
             for (i, (import, _)) in imports.iter().enumerate() {
                 names[i] = Some(std::borrow::Cow::Borrowed(import.name));
             }
-            // Visit each symbol once. The first alias supplies the fallback name;
-            // explicit debug names below still override it.
-            for (oi, object) in objects.iter().enumerate() {
-                for symbol in object.symbols.iter().filter(|symbol| symbol.kind == 0) {
-                    if let Some(index) = (symbol.index as usize)
-                        .checked_sub(object.imports.len())
-                        .and_then(|ci| function_ids[oi].get(ci))
-                        .copied()
-                        .flatten()
-                    {
-                        names[index as usize].get_or_insert_with(|| symbol.name.into());
+            if let Some(pool) = archive_pool.as_deref().filter(|pool| {
+                functions.len() >= 4096 && pool.current_num_threads() > 1
+                    && functions.first().zip(functions.last()).is_some_and(|(a, b)| a.0 != b.0)
+            }) {
+                literal.extend(crate::function_names::collect(
+                    &mut names, imports.len(), &objects, &function_ids,
+                    &functions, opts.demangle, pool,
+                ).into_iter().map(|index| (1, index)));
+            } else {
+                // Visit each symbol once. The first alias supplies the fallback name;
+                // explicit debug names below still override it.
+                for (oi, object) in objects.iter().enumerate() {
+                    for symbol in object.symbols.iter().filter(|symbol| symbol.kind == 0) {
+                        if let Some(index) = (symbol.index as usize)
+                            .checked_sub(object.imports.len())
+                            .and_then(|ci| function_ids[oi].get(ci))
+                            .copied()
+                            .flatten()
+                        {
+                            names[index as usize].get_or_insert_with(|| symbol.name.into());
+                        }
                     }
                 }
-            }
-            for &(oi, ci) in &functions {
-                let index = function_ids[oi][ci].expect("missing function index");
-                if let Some(debug) = objects[oi]
-                    .debug_names
-                    .get(&(1, (ci + objects[oi].imports.len()) as u32))
-                {
-                    names[index as usize] = Some((*debug).into());
-                    if opts.demangle {
-                        literal.insert((1, index));
+                for &(oi, ci) in &functions {
+                    let index = function_ids[oi][ci].expect("missing function index");
+                    if let Some(debug) = objects[oi]
+                        .debug_names
+                        .get(&(1, (ci + objects[oi].imports.len()) as u32))
+                    {
+                        names[index as usize] = Some((*debug).into());
+                        if opts.demangle {
+                            literal.insert((1, index));
+                        }
                     }
                 }
             }

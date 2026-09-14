@@ -11,6 +11,7 @@ mod dwarf;
 mod elements;
 mod emit;
 mod features;
+mod function_names;
 mod link;
 mod lto;
 mod metadata;
