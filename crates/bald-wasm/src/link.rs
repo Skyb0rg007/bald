@@ -173,24 +173,42 @@ fn parallel_definitions<'a>(
                 .map(move |(chunk, symbols)| (oi, chunk * 8192, symbols))
         })
         .collect();
+    // Amortize hash buckets across adjacent small objects. One bucket set
+    // per object otherwise creates thousands of tiny allocations. Keep each
+    // group's input order, so canonical keys and duplicate winners are stable.
+    let mut groups = Vec::new();
+    let mut begin = 0;
+    let mut size = 0;
+    for (index, (_, _, symbols)) in jobs.iter().enumerate() {
+        size += symbols.len();
+        if size >= 4096 {
+            groups.push(&jobs[begin..=index]);
+            begin = index + 1;
+            size = 0;
+        }
+    }
+    if begin != jobs.len() { groups.push(&jobs[begin..]); }
     pool.install(|| {
-        // Each job preserves input order inside each bucket. Even a single
-        // large object supplies independent work, without shared-map locking.
-        let pending: Vec<Vec<Vec<(u64, Ref)>>> = jobs
+        let pending: Vec<Vec<Vec<(u64, Ref)>>> = groups
             .into_par_iter()
-            .map(|(oi, start, symbols)| {
-                let mut buckets = vec![Vec::new(); count];
-                for (offset, symbol) in symbols.iter().enumerate() {
-                    if symbol.undefined()
-                        || symbol.local()
-                        || symbol.kind == 3
-                        || objects[oi].discarded(symbol)
-                    {
-                        continue;
+            .map(|group| {
+                let size: usize = group.iter().map(|(_, _, symbols)| symbols.len()).sum();
+                let mut buckets: Vec<_> = (0..count)
+                    .map(|_| Vec::with_capacity(size.div_ceil(count) + 16))
+                    .collect();
+                for &(oi, start, symbols) in group {
+                    for (offset, symbol) in symbols.iter().enumerate() {
+                        if symbol.undefined()
+                            || symbol.local()
+                            || symbol.kind == 3
+                            || objects[oi].discarded(symbol)
+                        {
+                            continue;
+                        }
+                        let hash = hasher.hash_one(symbol.name);
+                        buckets[crate::definitions::bucket(hash, count)]
+                            .push((hash, (oi, start + offset)));
                     }
-                    let hash = hasher.hash_one(symbol.name);
-                    buckets[crate::definitions::bucket(hash, count)]
-                        .push((hash, (oi, start + offset)));
                 }
                 buckets
             })
@@ -2905,8 +2923,7 @@ fn link_impl<'a>(
         + u32::from(emit_ctors)
         + wrappers.len() as u32;
     timer.phase("wasm-layout");
-    let mut code_offsets =
-        RaggedTable::from_fn(objects.iter().map(|object| object.code.len()), |_, _| None);
+    let mut code_offsets = crate::compress::Locations::new(objects.iter().map(|object| object.code.len()));
     let mut prefix = Vec::new();
     uint(&mut prefix, function_count);
     let mut code_offset = prefix.len() as u32;
@@ -2931,7 +2948,7 @@ fn link_impl<'a>(
         uint(&mut prefix, body.len().try_into()?);
         code_offset += prefix.len() as u32;
         location.start = code_offset;
-        code_offsets[oi][ci] = Some(location);
+        code_offsets.insert((oi, ci), location);
         code_offset = code_offset
             .checked_add(body.len().try_into()?)
             .context("code section overflow")?;
@@ -2961,7 +2978,7 @@ fn link_impl<'a>(
                           c: &Chunk,
                           data_index: Option<usize>,
                           debug: bool,
-                          code_offsets: &RaggedTable<Option<crate::compress::Location>>,
+                          code_offsets: &crate::compress::Locations,
                           bytes: &mut [u8]|
      -> Result<()> {
         for r in objects[oi].relocs(c) {
@@ -2986,8 +3003,7 @@ fn link_impl<'a>(
                 let sym = &obj.symbols[target.1];
                 sym.index
                     .checked_sub(obj.imports.len() as u32)
-                    .and_then(|ci| code_offsets[target.0].get(ci as usize))
-                    .and_then(Option::as_ref)
+                    .and_then(|ci| code_offsets.get((target.0, ci as usize)))
                     .map(|location| location.address(r.addend))
                     .transpose()?
                     .unwrap_or(0)
@@ -3083,7 +3099,7 @@ fn link_impl<'a>(
                  c: &Chunk,
                  data_index: Option<usize>,
                  debug: bool,
-                 code_offsets: &RaggedTable<Option<crate::compress::Location>>|
+                 code_offsets: &crate::compress::Locations|
      -> Result<Vec<u8>> {
         let mut bytes = c.bytes.to_vec();
         patch_in_place(oi, c, data_index, debug, code_offsets, &mut bytes)?;
@@ -3094,8 +3110,7 @@ fn link_impl<'a>(
         let mut offset = Vec::new();
         uint(&mut offset, function_count);
         let mut position = offset.len() as u32;
-        let mut locations =
-            RaggedTable::from_fn(objects.iter().map(|object| object.code.len()), |_, _| None);
+        let mut locations = crate::compress::Locations::new(objects.iter().map(|object| object.code.len()));
         for &(oi, ci) in &functions {
             let chunk = &objects[oi].code[ci];
             ensure!(
@@ -3120,7 +3135,7 @@ fn link_impl<'a>(
                 .checked_add(offset.len().try_into()?)
                 .context("code section overflow")?;
             location.start = position;
-            locations[oi][ci] = Some(location);
+            locations.insert((oi, ci), location);
             position = position
                 .checked_add(bytes.len().try_into()?)
                 .context("code section overflow")?;
@@ -3800,8 +3815,7 @@ fn link_impl<'a>(
             &functions,
             code_base + code_offset as usize,
             |(oi, ci)| {
-                let location = code_offsets[oi][ci]
-                    .as_ref()
+                let location = code_offsets.get((oi, ci))
                     .context("missing code layout")?;
                 Ok(code_base + location.start as usize
                     ..code_base + usize::try_from(location.address(objects[oi].code[ci].bytes.len() as i64)?)?)
@@ -4200,7 +4214,7 @@ mod tests {
 
     #[test]
     fn parallel_definition_buckets_preserve_winners_and_conflict_fallback() {
-        for mode in 0..7 {
+        for (mode, symbols_per_object) in (0..7).flat_map(|mode| [17, 257, 2057, 8193].map(|size| (mode, size))) {
             let inputs: Vec<_> = (0..8)
                 .map(|oi| {
                     let mut bytes = b"\0asm\x01\0\0\0".to_vec();
@@ -4213,8 +4227,8 @@ mod tests {
                     section(&mut bytes, 3, &[1, 0]);
                     section(&mut bytes, 10, &[1, 2, 0, 0x0b]);
                     let mut symbols = Vec::new();
-                    uint(&mut symbols, 257);
-                    for si in 0..257 {
+                    uint(&mut symbols, symbols_per_object);
+                    for si in 0..symbols_per_object {
                         let weak = mode == 1 || (mode == 2 && oi != 1) || mode == 5;
                         symbols.extend([0, u8::from(weak), 0]);
                         name(
@@ -4246,7 +4260,7 @@ mod tests {
             if mode == 6 {
                 lto.generated.push(1);
                 lto.winning_bitcode
-                    .extend((0..257).map(|si| format!("symbol-{si}")));
+                    .extend((0..symbols_per_object).map(|si| format!("symbol-{si}")));
             }
             let serial =
                 select_definitions(&objects, &active, &opts, &mut vec![], &lto, None).unwrap();
