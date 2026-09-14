@@ -945,35 +945,39 @@ fn link_impl<'a>(
             && provider_names >= 32 * 1024
             && lazy.iter().all(|member| member.bitcode_metadata.is_none())
     });
-    let member_definitions: Vec<_> = if let Some(pool) = parallel_names {
+    let mut member_lengths = Vec::with_capacity(lazy.len());
+    let member_ids = if let Some(pool) = parallel_names {
         let inputs = lazy.iter().flat_map(|member| member.definitions.iter().copied());
         let (built, ids) = crate::names::Names::parallel_inputs(inputs, provider_names, pool);
         names = built;
-        let mut ids = ids.into_iter();
-        lazy.iter()
-            .map(|member| ids.by_ref().take(member.definitions.len()).collect::<Vec<_>>())
-            .collect()
+        member_lengths.extend(lazy.iter().map(|member| member.definitions.len()));
+        ids
     } else {
         if provider_names >= 32 * 1024 {
             names.reserve(provider_names);
         }
-        lazy.iter()
-            .map(|member| {
-                if member.bitcode_metadata.is_none() {
-                    member
-                        .definitions
-                        .iter()
-                        .map(|&name| names.intern_input(name))
-                        .collect::<Vec<_>>()
-                } else {
-                    member
-                        .definitions()
-                        .map(|name| names.intern(name))
-                        .collect::<Vec<_>>()
-                }
-            })
-            .collect()
+        let mut ids = Vec::with_capacity(provider_names);
+        for member in &lazy {
+            let start = ids.len();
+            if member.bitcode_metadata.is_none() {
+                ids.extend(member.definitions.iter().map(|&name| names.intern_input(name)));
+            } else {
+                ids.extend(member.definitions().map(|name| names.intern(name)));
+            }
+            member_lengths.push(ids.len() - start);
+        }
+        ids
     };
+    // The interner already returned IDs in member/input order. Keep that
+    // allocation and lend each member its slice instead of copying every ID
+    // into a separate allocation before constructing the extraction index.
+    let mut remaining = member_ids.as_slice();
+    let member_definitions: Vec<_> = member_lengths.into_iter().map(|len| {
+        let (member, rest) = remaining.split_at(len);
+        remaining = rest;
+        member
+    }).collect();
+    debug_assert!(remaining.is_empty());
     let mut extraction =
         bald_archive_extract::IdMemberOrder::new(names.symbol_count(), &member_definitions)?;
     // Original input order is immutable across generated-object replacement.
@@ -1435,6 +1439,7 @@ fn link_impl<'a>(
         }
     };
     drop(member_definitions);
+    drop(member_ids);
     drop(parsed_members);
     let mut effective_opts;
     let opts = if opts.wrap.is_empty() {
