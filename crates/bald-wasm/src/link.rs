@@ -459,16 +459,19 @@ fn recover_signature_mismatches<'a>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     storage: &'a bald_input_storage::LinkStorage,
     cache: Option<&crate::values::ResolutionCache>,
+    aliases: Option<&[Ref]>,
 ) -> Result<HashSet<Ref>> {
     let mut mismatched_declarations = Vec::new();
-    for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-        for (si, s) in o.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
+    // Parallel prefill already identified every nonidentity resolution.
+    // Use separate iteration paths so small/serial links keep their direct
+    // object/symbol scan without a chained optional iterator on each symbol.
+    let mut inspect = |i: usize, si: usize, o: &Object<'_>, s: &Symbol<'_>| -> Result<()> {
             let compute = || resolve(objects, defs, (i, si));
             let target = cache.map_or_else(compute, |cache| cache.resolve((i, si), compute));
             // A definition resolved to itself cannot have a different
             // signature. Input parsing already checked its type/index.
             if target == (i, si) {
-                continue;
+                return Ok(());
             }
             let other = &objects[target.0].symbols[target.1];
             ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
@@ -479,11 +482,27 @@ fn recover_signature_mismatches<'a>(
                     s.name
                 );
                 if !o.is_called_directly(si) {
-                    continue;
+                    return Ok(());
                 }
                 diagnostics.warn(format_args!("function signature mismatch for {} (declared in {}, defined in {}); calls through this declaration will trap",
                     s.name, o.name, objects[target.0].name));
                 mismatched_declarations.push((i, si));
+            }
+            Ok(())
+    };
+    match aliases {
+        Some(aliases) => {
+            for &(i, si) in aliases {
+                let object = &objects[i];
+                let symbol = &object.symbols[si];
+                if !symbol.local() { inspect(i, si, object, symbol)?; }
+            }
+        }
+        None => {
+            for (i, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+                for (si, symbol) in object.symbols.iter().enumerate().filter(|(_, symbol)| !symbol.local()) {
+                    inspect(i, si, object, symbol)?;
+                }
             }
         }
     }
@@ -1608,7 +1627,7 @@ fn link_impl<'a>(
     crate::wrap::apply(opts, &mut objects, &mut active, &mut defs, storage)?;
     normalize_import_signatures(&mut objects, &active, &defs)?;
     if opts.relocatable {
-        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics, storage, None)?;
+        recover_signature_mismatches(&mut objects, &active, &defs, diagnostics, storage, None, None)?;
         timer.phase("wasm-partial-prepare");
         let result = crate::partial::link(opts, &objects, &active, &defs, &roots);
         timer.phase("wasm-partial-link");
@@ -1741,12 +1760,10 @@ fn link_impl<'a>(
             resolution_cache.set(r, r);
         }
     }
-    if let Some(pool) = archive_pool.as_deref().filter(|pool| {
+    let resolved_aliases = archive_pool.as_deref().filter(|pool| {
         pool.current_num_threads() > 1
             && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 16 * 1024
-    }) {
-        resolution_cache.prefill(pool, |r| resolve(&objects, &defs, r));
-    }
+    }).map(|pool| resolution_cache.prefill(pool, |r| resolve(&objects, &defs, r)));
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in o
             .symbols
@@ -1815,7 +1832,9 @@ fn link_impl<'a>(
         diagnostics,
         storage,
         Some(&resolution_cache),
+        resolved_aliases.as_deref(),
     )?;
+    drop(resolved_aliases);
     signature_stubs.extend(definition_stubs);
     let runtime_names = ["__wasm_init_tls", "__tls_base", "__tls_size", "__tls_align"];
     let mut runtime_exports = BTreeSet::new();
