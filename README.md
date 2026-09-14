@@ -729,6 +729,9 @@ cheaper data ordering against the same pinned Wild build.
 The [parallel-symbol and metadata follow-up](scripts/results/wasm-2026-09-13/wild-symbol-pipeline.md)
 records a confirmed eight-worker win on the large single-object workload,
 remaining eager/archive losses, and the current Reld WebAssembly capability check.
+The [expanded matrix follow-up](scripts/results/wasm-2026-09-14/wild-all-workloads.md)
+records large-data and archive gains, 33/54 lower medians against Wild in the
+primary screen, direct confirmations, and the remaining 21 losses.
 
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.
