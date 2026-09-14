@@ -11,13 +11,14 @@
 //! recycled chunks stay hot. This design keeps both properties:
 //!
 //! - Allocation classes: 16-byte steps up to 2 KiB, then powers of two
-//!   up to 2 MiB on Windows, 2 MiB on Linux with huge pages enabled,
+//!   up to 2 MiB on Windows, 8 MiB on Linux with huge pages enabled,
 //!   and 128 KiB otherwise. Small classes use
 //!   per-thread intrusive LIFO free lists. On Windows, classes from
 //!   32 KiB upward share mutex-protected lists so worker-built buffers
 //!   freed by a collector can be reused by other workers.
 //! - On an empty list, blocks are carved from a thread-local 2 MiB chunk
-//!   (bump pointer), assigned by a shared `fetch_add`. Unix uses one
+//!   (bump pointer), assigned by a shared `fetch_add`. Larger opted-in Linux
+//!   buffers claim their own run of consecutive chunks. Unix uses one
 //!   `MAP_NORESERVE` region. Windows with lock-memory privilege reserves
 //!   each magazine separately using large pages; a bitmap distinguishes owned
 //!   magazines from unrelated mappings in its address window. Without that
@@ -30,7 +31,7 @@
 //!   otherwise allocates-copies-frees like any allocator.
 //! - Allocations at or above 2 MiB use independent VirtualAlloc reservations
 //!   on Windows; Linux with huge pages enabled uses the system allocator from
-//!   2 MiB, and other configurations from 128 KiB. Over-page alignments use
+//!   8 MiB, and other configurations from 128 KiB. Over-page alignments use
 //!   the system allocator on every platform.
 //!
 //! `dealloc`/`realloc` route by owned address ranges and allocation layout. If the region reservation
@@ -64,7 +65,7 @@ const SYS_BIG: usize = 128 << 10;
 // Wasm's opt-in huge-page policy can keep medium object tables in the same
 // advised magazines as smaller buffers. Other users keep SYS_BIG routing.
 #[cfg(target_os = "linux")]
-const MAGAZINE_LIMIT: usize = 2 << 20;
+const MAGAZINE_LIMIT: usize = 8 << 20;
 #[cfg(not(target_os = "linux"))]
 const MAGAZINE_LIMIT: usize = SYS_BIG;
 const PAGE: usize = 4096;
@@ -151,7 +152,7 @@ pub fn configure_one_shot_process() {
 /// Prefer transparent huge pages for this allocator's magazine reservation.
 /// This is an optional process-entry policy: failure leaves ordinary pages,
 /// and allocation ownership, recycling, alignment and release remain tracked by
-/// the same address-range checks. On Linux, medium buffers below 2 MiB may
+/// the same address-range checks. On Linux, buffers below 8 MiB may
 /// use the advised magazine region too; reusable hosts retain default routing.
 pub fn prefer_huge_pages() {
     #[cfg(target_os = "linux")]
@@ -479,8 +480,11 @@ fn carve_block(n: usize, align: usize) -> usize {
 #[cold]
 fn carve_block_slow(n: usize, align: usize) -> usize {
     let extra = if align > 16 { align } else { 0 };
-    let c = TOP.fetch_add(CHUNK, Ordering::Relaxed);
-    if c.wrapping_add(CHUNK) > END.load(Ordering::Relaxed) {
+    // Buckets above CHUNK are powers of two and claim an exclusive run of
+    // chunks. Small allocations retain the ordinary per-thread carve size.
+    let reserved = n.max(CHUNK);
+    let c = TOP.fetch_add(reserved, Ordering::Relaxed);
+    if c.wrapping_add(reserved) > END.load(Ordering::Relaxed) {
         return 0;
     }
     #[cfg(windows)]
@@ -495,7 +499,7 @@ fn carve_block_slow(n: usize, align: usize) -> usize {
         c
     };
     CUR.set(start + n);
-    LIM.set(c + CHUNK);
+    LIM.set(c + reserved);
     start
 }
 
@@ -1110,6 +1114,78 @@ mod tests {
         );
         unsafe {
             Bump.dealloc(ptr, Layout::from_size_align(size, 16).unwrap());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn multi_chunk_allocations_keep_live_ranges_disjoint_across_workers() {
+        prefer_huge_pages();
+        let workers: Vec<_> = (0..4)
+            .map(|worker| {
+                std::thread::spawn(move || {
+                    [CHUNK + 17, CHUNK * 2 + 33, MAGAZINE_LIMIT - 1]
+                        .into_iter()
+                        .map(|size| {
+                            let layout = Layout::from_size_align(size, 16).unwrap();
+                            let ptr = unsafe { Bump.alloc(layout) };
+                            assert!(!ptr.is_null());
+                            let byte = worker as u8 + 1;
+                            unsafe {
+                                std::ptr::write_bytes(ptr, byte, size);
+                            }
+                            (ptr as usize, size, byte)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let blocks: Vec<_> = workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect();
+        for (index, &(address, size, byte)) in blocks.iter().enumerate() {
+            assert_eq!(address % 16, 0);
+            let ptr = address as *mut u8;
+            assert!(
+                unsafe { std::slice::from_raw_parts(ptr, size) }
+                    .iter()
+                    .all(|&value| value == byte)
+            );
+            let extent = if in_region(ptr) {
+                bucket_size(class_of(size))
+            } else {
+                size
+            };
+            for &(other, other_size, _) in &blocks[..index] {
+                let other_extent = if in_region(other as *mut u8) {
+                    bucket_size(class_of(other_size))
+                } else {
+                    other_size
+                };
+                assert!(address + extent <= other || other + other_extent <= address);
+            }
+        }
+        for &(address, size, _) in &blocks {
+            unsafe {
+                Bump.dealloc(
+                    address as *mut u8,
+                    Layout::from_size_align(size, 16).unwrap(),
+                );
+            }
+        }
+        for &(_, size, _) in &blocks {
+            let layout = Layout::from_size_align(size, 16).unwrap();
+            let ptr = unsafe { Bump.alloc_zeroed(layout) };
+            assert!(!ptr.is_null());
+            assert!(
+                unsafe { std::slice::from_raw_parts(ptr, size) }
+                    .iter()
+                    .all(|&byte| byte == 0)
+            );
+            unsafe {
+                Bump.dealloc(ptr, layout);
+            }
         }
     }
 
