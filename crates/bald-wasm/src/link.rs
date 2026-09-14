@@ -613,12 +613,30 @@ impl<'a> EagerInputs<'a> {
         if parallel && pool.as_ref().unwrap().current_num_threads() > 1 {
             // Collect Results, not Result<Vec<_>>: parallel short-circuiting
             // would make the reported first malformed input nondeterministic.
-            let parsed: Vec<_> = pool.as_ref().unwrap().install(|| {
-                std::mem::take(&mut self.0)
-                    .into_par_iter()
-                    .map(|(name, bytes)| Object::parse_for_link(opts, name.clone(), bytes).with_context(|| name))
-                    .collect()
-            });
+            let pool = pool.as_ref().unwrap();
+            let parsed: Vec<_> = if self.0.len() <= pool.current_num_threads().saturating_mul(4) {
+                // Bounded batches can give every object its own task. Start
+                // larger inputs first, while writing results to input-order
+                // slots so diagnostics and publication keep their old order.
+                let mut slots = Vec::with_capacity(self.0.len());
+                slots.resize_with(self.0.len(), || None);
+                let mut jobs: Vec<_> = std::mem::take(&mut self.0)
+                    .into_iter().zip(slots.iter_mut()).collect();
+                jobs.sort_unstable_by_key(|((_, bytes), _)| std::cmp::Reverse(bytes.len()));
+                pool.install(|| {
+                    jobs.into_par_iter().with_max_len(1).for_each(|((name, bytes), slot)| {
+                        *slot = Some(Object::parse_for_link(opts, name.clone(), bytes).with_context(|| name));
+                    });
+                });
+                slots.into_iter().map(|slot| slot.expect("completed parse task")).collect()
+            } else {
+                pool.install(|| {
+                    std::mem::take(&mut self.0)
+                        .into_par_iter()
+                        .map(|(name, bytes)| Object::parse_for_link(opts, name.clone(), bytes).with_context(|| name))
+                        .collect()
+                })
+            };
             parsed
                 .into_iter()
                 .map(|object| {
@@ -990,8 +1008,15 @@ fn link_impl<'a>(
         member
     }).collect();
     debug_assert!(remaining.is_empty());
-    let mut extraction =
-        bald_archive_extract::IdMemberOrder::new(names.symbol_count(), &member_definitions)?;
+    // Native interning proves global uniqueness when every provider received
+    // a distinct ID. Reuse that fact instead of recounting every definition.
+    let mut extraction = if provider_names == names.symbol_count()
+        && lazy.iter().all(|member| member.bitcode_metadata.is_none())
+    {
+        bald_archive_extract::IdMemberOrder::new_unique(names.symbol_count(), &member_definitions)?
+    } else {
+        bald_archive_extract::IdMemberOrder::new(names.symbol_count(), &member_definitions)?
+    };
     // Original input order is immutable across generated-object replacement.
     // Native/COMDAT winners are not: those must still be rebuilt on retirement.
     let input_order: hashbrown::HashMap<String, usize> =
@@ -1216,9 +1241,13 @@ fn link_impl<'a>(
             frontier.sort_unstable();
             let bytes: usize = frontier.iter().map(|&i| lazy[i].bytes.len()).sum();
             if frontier.len() > 1 && bytes >= PARSE_MIN_BYTES {
+                // The selected member set is unchanged. Scheduling its largest
+                // parses first avoids leaving a long final task on one worker.
+                frontier.sort_unstable_by_key(|&index| std::cmp::Reverse(lazy[index].bytes.len()));
                 let parsed: Vec<_> = pool.install(|| {
                     frontier
                         .into_par_iter()
+                        .with_max_len(1)
                         .map(|i| (i, Object::parse_for_link(opts, lazy[i].name.to_owned(), lazy[i].bytes)))
                         .collect()
                 });
@@ -4486,6 +4515,17 @@ mod tests {
                 }
                 assert!(batch.0.is_empty());
             }
+            // Scheduling the later large object first must not change which
+            // malformed input is reported first.
+            let mut pool = None;
+            let mut batch = EagerInputs(vec![
+                ("first-small.o".into(), small.as_slice()),
+                ("later-large.o".into(), large.as_slice()),
+            ]);
+            let error = batch.parse(&opts, environment, &mut pool).err().unwrap();
+            assert!(format!("{error:#}").contains("first-small.o"));
+            assert!(!format!("{error:#}").contains("later-large.o"));
+            assert!(batch.0.is_empty());
         }
     }
 
