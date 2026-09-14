@@ -595,13 +595,16 @@ const PARSE_MIN_BYTES: usize = 256 * 1024;
 struct EagerInputs<'a>(Vec<(String, &'a [u8])>);
 
 impl<'a> EagerInputs<'a> {
+    fn substantial(&self) -> bool {
+        self.0.len() > 1 && self.0.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() >= PARSE_MIN_BYTES
+    }
+
     fn parse(
         &mut self,
         opts: &Options,
         environment: bald_env::WorkerConfig,
         pool: &mut Option<ArchivePool>,
     ) -> Result<Vec<Object<'a>>> {
-        use rayon::prelude::*;
         let bytes: usize = self.0.iter().map(|(_, bytes)| bytes.len()).sum();
         // Do not start workers for one object or a small startup-bound link.
         let parallel = self.0.len() > 1
@@ -610,10 +613,18 @@ impl<'a> EagerInputs<'a> {
         if parallel && pool.is_none() {
             *pool = Some(ArchivePool::new(opts, environment, bytes)?);
         }
-        if parallel && pool.as_ref().unwrap().current_num_threads() > 1 {
+        self.parse_in_pool(opts, pool.as_deref().filter(|_| parallel))
+    }
+
+    fn parse_in_pool(
+        &mut self,
+        opts: &Options,
+        pool: Option<&rayon::ThreadPool>,
+    ) -> Result<Vec<Object<'a>>> {
+        use rayon::prelude::*;
+        if let Some(pool) = pool.filter(|pool| pool.current_num_threads() > 1) {
             // Collect Results, not Result<Vec<_>>: parallel short-circuiting
             // would make the reported first malformed input nondeterministic.
-            let pool = pool.as_ref().unwrap();
             let parsed: Vec<_> = if self.0.len() <= pool.current_num_threads().saturating_mul(4) {
                 // Bounded batches can give every object its own task. Start
                 // larger inputs first, while writing results to input-order
@@ -719,6 +730,34 @@ impl<'a> LazyInputs<'a> {
     }
 }
 
+// While collecting native archives, queued eager inputs always precede the
+// queued lazy metadata. Parse those independent batches on the same bounded
+// pool, then consume errors and reports in their original input order.
+fn parse_native_inputs<'a>(
+    eager: &mut EagerInputs<'a>,
+    pending_lazy: &mut LazyInputs<'a>,
+    objects: &mut Vec<Object<'a>>,
+    lazy: &mut Vec<crate::archive::Lazy<'a>>,
+    opts: &Options,
+    environment: bald_env::WorkerConfig,
+    pool: &mut Option<ArchivePool>,
+) -> Result<()> {
+    if let Some(workers) = pool.as_deref().filter(|workers| {
+        workers.current_num_threads() > 1 && eager.substantial() && !pending_lazy.0.is_empty()
+    }) {
+        let (eager_result, lazy_result) = workers.install(|| rayon::join(
+            || eager.parse_in_pool(opts, Some(workers)),
+            || pending_lazy.parse(lazy, Some(workers)),
+        ));
+        objects.extend(eager_result?);
+        lazy_result?;
+    } else {
+        objects.extend(eager.parse(opts, environment, pool)?);
+        pending_lazy.parse(lazy, pool.as_deref())?;
+    }
+    Ok(())
+}
+
 impl Linked {
     fn new(bytes: Vec<u8>) -> Self {
         Self {
@@ -807,13 +846,11 @@ fn link_impl<'a>(
     for (input_index, (path, whole)) in opts.inputs.iter().enumerate() {
         input_names.push(path.to_string_lossy());
         let bytes = bald_input_load::mmap_input(context, path).or_else(|error| {
-            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
-            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+            parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
             Err(error)
         })?;
         if bytes.starts_with(b"#STUB") {
-            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
-            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+            parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
             for line in std::str::from_utf8(bytes)?
                 .lines()
                 .skip(1)
@@ -833,8 +870,7 @@ fn link_impl<'a>(
         }
         let library = crate::dso::Library::parse(path, bytes);
         if !matches!(&library, Ok(None)) {
-            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
-            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+            parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
         }
         if let Some(library) = library? {
             ensure!(
@@ -861,16 +897,23 @@ fn link_impl<'a>(
         }
         let thin = bytes.starts_with(bald_input_archive::THIN_MAGIC);
         if thin || bytes.starts_with(bald_input_archive::ARCHIVE_MAGIC) {
-            if *whole {
-                pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
+            // Tiny eager batches cannot repay another parallel join. Finish
+            // them before constructing the archive pool, as in the serial path.
+            if *whole || (!eager.0.is_empty() && !eager.substantial()) {
+                parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
             }
-            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             // The shared parser owns GNU/BSD names, thin-member loading and
             // archive fan-out policy. Keep its work in bald's bounded local
             // pool rather than implicitly starting Rayon's global executor.
             if archive_pool.is_none() {
-                archive_pool = Some(ArchivePool::new(opts, environment, bytes.len()).or_else(|error| {
-                    pending_lazy.parse(&mut lazy, None)?;
+                let eager_bytes: usize = eager.0.iter().map(|(_, bytes)| bytes.len()).sum();
+                let pool_bytes = if eager.0.len() > 1 && eager_bytes >= PARSE_MIN_BYTES {
+                    eager_bytes
+                } else {
+                    bytes.len()
+                };
+                archive_pool = Some(ArchivePool::new(opts, environment, pool_bytes).or_else(|error| {
+                    parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
                     Err(error)
                 })?);
             }
@@ -883,7 +926,7 @@ fn link_impl<'a>(
                     thin,
                 )
             }).or_else(|error| {
-                pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
+                parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
                 Err(error)
             })?;
             input_names.extend(members.iter().map(|m| std::borrow::Cow::Borrowed(m.name)));
@@ -897,7 +940,7 @@ fn link_impl<'a>(
                 );
                 continue;
             }
-            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
+            parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
             for member in members {
                 if bald_llvm_lto::is_bitcode(member.data) {
                     objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
@@ -924,29 +967,31 @@ fn link_impl<'a>(
                 }
             }
         } else if opts.lazy_inputs.contains(&input_index) && !whole {
-            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+            if !eager.0.is_empty() && !eager.substantial() {
+                parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
+            }
             let name = storage.retain(path.display().to_string());
             if bald_llvm_lto::is_bitcode(bytes) {
-                pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
+                parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
                 let metadata = lto.metadata(bytes, opts)?;
                 lazy.push(crate::archive::Lazy::bitcode(name, bytes, metadata)?);
             } else {
                 pending_lazy.0.push((name, bytes));
             }
         } else if bald_llvm_lto::is_bitcode(bytes) {
-            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
-            objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+            parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
             lto.add(&path.display().to_string(), bytes, opts)?;
         } else {
-            pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
+            if !pending_lazy.0.is_empty() {
+                parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
+            }
             eager.0.push((path.display().to_string(), bytes));
             if opts.trace || opts.verbose {
                 objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
             }
         }
     }
-    pending_lazy.parse(&mut lazy, archive_pool.as_deref())?;
-    objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+    parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
     // One large object has no input-level parsing parallelism, but its code
     // still benefits from the shared emission and validation worker budget.
     // Price actual code bytes so a large data-only input stays on its cheap path.

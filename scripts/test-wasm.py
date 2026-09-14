@@ -126,7 +126,35 @@ class WasmTests(unittest.TestCase):
         stub.write_text('#STUB\ninvalid line\n')
         archive = self.dir/'bad.a'
         archive.write_bytes(b'!<arch>\nbad header')
-        for tail in [[later], [later,self.dir/'missing.o'], [stub], [archive]]:
+        native_archive = self.dir/'batch_native.a'
+        run(AR, 'rcS', native_archive, a)
+        # Exercise both transitions: eager -> archive metadata and archive
+        # metadata -> eager. Scheduling must preserve bytes and trace order.
+        empty = self.obj('batch_empty', '__attribute__((used)) static const char pad[131072]={3};')
+        for inputs in [[b, native_archive], [native_archive, b],
+                       [empty, b, native_archive], [native_archive, empty, b]]:
+            expected = None
+            for threads in [1, 2, 8]:
+                out = self.link(inputs, '--export=result', f'--threads={threads}')
+                self.assertEqual(self.execute(out, 'e.result()'), 42)
+                if expected is None: expected = out.read_bytes()
+                self.assertEqual(out.read_bytes(), expected)
+                trace = run(BINARY, '--no-entry', '--export=result', '--trace-symbol=a',
+                            f'--threads={threads}', *inputs, '-o', out)
+                lines = trace.stdout.splitlines()
+                self.assertEqual(lines[0], f'{b}: reference to a')
+                self.assertEqual(len(lines), 2)
+                self.assertIn('definition of a', lines[1])
+        malformed_metadata = self.dir/'batch_metadata_bad.a'
+        archive_bytes = native_archive.read_bytes()
+        self.assertIn(b'\x07linking\x02', archive_bytes)
+        malformed_metadata.write_bytes(archive_bytes.replace(b'\x07linking\x02', b'\x07linking\x03', 1))
+        # An earlier eager failure wins even when later archive metadata fails
+        # concurrently, or a following input causes the batches to drain.
+        for tail in [[later], [later,self.dir/'missing.o'], [stub], [archive],
+                     [malformed_metadata], [malformed_metadata, self.dir/'missing.o'],
+                     [native_archive, later], [native_archive, stub], [native_archive, archive],
+                     [b, malformed_metadata], [b, malformed_metadata, self.dir/'missing.o']]:
             for threads in [1, 2, 8]:
                 out = self.dir/'preserved.wasm'
                 out.write_bytes(b'preserved')
