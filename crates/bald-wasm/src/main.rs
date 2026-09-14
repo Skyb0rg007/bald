@@ -7,6 +7,7 @@ fn main() {
         Ok(true) => return,
         Ok(false) => {
             bald_bumpalloc::configure_one_shot_process();
+            bald_bumpalloc::prefer_huge_pages();
             bald_response::Arguments::load()
                 .map_err(anyhow::Error::from)
                 .and_then(|args| bald_wasm::run_one_shot(&args.iter().collect::<Vec<_>>()))

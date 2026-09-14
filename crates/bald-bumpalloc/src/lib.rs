@@ -107,6 +107,9 @@ thread_local! {
 
 pub struct Bump;
 
+#[cfg(target_os = "linux")]
+static PREFER_HUGE_PAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Reuse large heap allocations for a one-shot linker process. Keep this at
 /// executable entry points: an embedded linker must not change its host's
 /// allocator policy. This is the policy historically used by `bald`.
@@ -119,6 +122,25 @@ pub fn configure_one_shot_process() {
     unsafe {
         libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 30);
         libc::mallopt(libc::M_TRIM_THRESHOLD, i32::MAX);
+    }
+}
+
+/// Prefer transparent huge pages for this allocator's magazine reservation.
+/// This is an optional process-entry policy: failure leaves ordinary pages,
+/// and allocation ownership, recycling, alignment and release stay identical.
+pub fn prefer_huge_pages() {
+    #[cfg(target_os = "linux")]
+    PREFER_HUGE_PAGES.store(true, Ordering::Relaxed);
+    #[cfg(target_os = "linux")]
+    if ready() {
+        let base = BASE.load(Ordering::Relaxed);
+        let bytes = END.load(Ordering::Relaxed) - base;
+        // SAFETY: ready acquired the publication of this allocator's complete
+        // page-aligned reservation. It is retained for the process lifetime.
+        // MADV_HUGEPAGE changes backing-page policy without touching contents.
+        unsafe {
+            libc::madvise(base as *mut libc::c_void, bytes, libc::MADV_HUGEPAGE);
+        }
     }
 }
 
@@ -570,11 +592,34 @@ unsafe fn outside_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
             .cast()
         };
     }
-    unsafe {
+    let ptr = unsafe {
         if zeroed {
             System.alloc_zeroed(layout)
         } else {
             System.alloc(layout)
+        }
+    };
+    #[cfg(target_os = "linux")]
+    if !ptr.is_null() && layout.size() >= CHUNK && PREFER_HUGE_PAGES.load(Ordering::Relaxed) {
+        advise_heap_pages(ptr, layout.size());
+    }
+    ptr
+}
+
+#[cfg(target_os = "linux")]
+#[inline(never)]
+fn advise_heap_pages(ptr: *mut u8, size: usize) {
+    let address = ptr as usize;
+    let Some(end) = address.checked_add(size) else {
+        return;
+    };
+    let start = (address + PAGE - 1) & !(PAGE - 1);
+    let end = end & !(PAGE - 1);
+    if end > start {
+        // SAFETY: only complete pages inside this live allocation are advised.
+        // System retains ownership; the advice never discards or writes data.
+        unsafe {
+            libc::madvise(start as *mut libc::c_void, end - start, libc::MADV_HUGEPAGE);
         }
     }
 }
@@ -610,7 +655,12 @@ unsafe fn outside_realloc(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut
             return next;
         }
     }
-    unsafe { System.realloc(ptr, layout, new_size) }
+    let ptr = unsafe { System.realloc(ptr, layout, new_size) };
+    #[cfg(target_os = "linux")]
+    if !ptr.is_null() && new_size >= CHUNK && PREFER_HUGE_PAGES.load(Ordering::Relaxed) {
+        advise_heap_pages(ptr, new_size);
+    }
+    ptr
 }
 
 unsafe impl GlobalAlloc for Bump {
@@ -720,7 +770,7 @@ mod tests {
             }
             // Magazine -> virtual pages -> a larger reservation -> a system
             // allocation after shrinking -> virtual pages, on Windows.
-            for size in [SYS_BIG, SYS_BIG * 4 + 7, 8192, SYS_BIG + 1] {
+            for size in [SYS_BIG, SYS_BIG * 4 + 7, CHUNK * 4 + 7, 8192, SYS_BIG + 1] {
                 let next = unsafe { Bump.realloc(ptr, layout, size) };
                 assert!(!next.is_null());
                 assert_eq!(next as usize % align, 0);
@@ -936,6 +986,41 @@ mod tests {
         // Exercise ordinary-page magazine reservation and collision handling
         // inside the already initialized sparse large-page address window.
         sparse_arena_does_not_claim_or_overwrite_foreign_mappings();
+    }
+
+    #[test]
+    fn huge_page_advice_preserves_live_allocations() {
+        let layout = Layout::from_size_align(1024, 64).unwrap();
+        let ptr = unsafe { Bump.alloc(layout) };
+        assert!(!ptr.is_null());
+        unsafe {
+            std::ptr::write_bytes(ptr, 0x5a, layout.size());
+        }
+        prefer_huge_pages();
+        assert!(
+            unsafe { std::slice::from_raw_parts(ptr, layout.size()) }
+                .iter()
+                .all(|&b| b == 0x5a)
+        );
+        zeroing_alignment_and_resize_across_allocation_routes();
+        // Exercise fresh worker magazines and a cross-thread free after advice.
+        let address = std::thread::spawn(move || {
+            let p = unsafe { Bump.alloc_zeroed(layout) };
+            assert!(!p.is_null());
+            assert_eq!(p as usize % layout.align(), 0);
+            assert!(
+                unsafe { std::slice::from_raw_parts(p, layout.size()) }
+                    .iter()
+                    .all(|&b| b == 0)
+            );
+            p as usize
+        })
+        .join()
+        .unwrap();
+        unsafe {
+            Bump.dealloc(address as *mut u8, layout);
+            Bump.dealloc(ptr, layout);
+        }
     }
 
     #[test]
