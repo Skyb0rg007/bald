@@ -20,3 +20,11 @@ paths use the same latch, sleep-announcement and wakeup protocol.
 Keep separately dispatched loops when updating Rayon: a pool-width branch
 inside `Sleep::no_work_found` measured about 1% slower at normal widths even
 after retraining PGO. The new policy also chooses its loop outside that path.
+
+Partial wakeups after a jobs-counter change must return to the selected policy's
+sleep-announcement threshold (4, 32 or 256), not always the upstream threshold.
+Otherwise the short path skips renewal of its dummy jobs counter and can keep
+searching until another job or latch completion, while the wide path repeats
+224 unnecessary ready rounds. The sleep helper carries the caller's threshold;
+deterministic tests cover publication between the sleepy announcement and sleep
+registration for each policy, alongside the threaded wakeup tests.

@@ -109,7 +109,7 @@ impl Sleep {
             thread::yield_now();
         } else {
             debug_assert_eq!(idle_state.rounds, ROUNDS_UNTIL_SLEEPING);
-            self.sleep(idle_state, latch, has_injected_jobs);
+            self.sleep(idle_state, latch, ROUNDS_UNTIL_SLEEPY, has_injected_jobs);
         }
     }
 
@@ -132,7 +132,12 @@ impl Sleep {
             thread::yield_now();
         } else {
             debug_assert_eq!(idle_state.rounds, WIDE_ROUNDS_UNTIL_SLEEPY + 1);
-            self.sleep(idle_state, latch, has_injected_jobs);
+            self.sleep(
+                idle_state,
+                latch,
+                WIDE_ROUNDS_UNTIL_SLEEPY,
+                has_injected_jobs,
+            );
         }
     }
 
@@ -155,7 +160,7 @@ impl Sleep {
             thread::yield_now();
         } else {
             debug_assert_eq!(idle_state.rounds, 4 + 1);
-            self.sleep(idle_state, latch, has_injected_jobs);
+            self.sleep(idle_state, latch, 4, has_injected_jobs);
         }
     }
 
@@ -171,6 +176,7 @@ impl Sleep {
         &self,
         idle_state: &mut IdleState,
         latch: &CoreLatch,
+        sleepy_rounds: u32,
         has_injected_jobs: impl FnOnce() -> bool,
     ) {
         let worker_index = idle_state.worker_index;
@@ -200,7 +206,7 @@ impl Sleep {
                 // we didn't see it. We should return to just before the SLEEPY
                 // state so we can do another search and (if we fail to find
                 // work) go back to sleep.
-                idle_state.wake_partly();
+                idle_state.wake_partly(sleepy_rounds);
                 latch.wake_up();
                 return;
             }
@@ -369,8 +375,65 @@ impl IdleState {
         self.jobs_counter = JobsEventCounter::DUMMY;
     }
 
-    fn wake_partly(&mut self) {
-        self.rounds = ROUNDS_UNTIL_SLEEPY;
+    fn wake_partly(&mut self, sleepy_rounds: u32) {
+        // Re-enter this policy's announcement step. Resetting the four-round
+        // path to 32 skips it and repeatedly compares a dummy jobs counter.
+        self.rounds = sleepy_rounds;
         self.jobs_counter = JobsEventCounter::DUMMY;
+    }
+}
+
+#[cfg(test)]
+mod rearm_tests {
+    use super::*;
+    use crate::latch::{AsCoreLatch, OnceLatch};
+
+    fn partial_wake_refreshes_counter(rounds: u32) {
+        let sleep = Sleep::new(1);
+        let owner = OnceLatch::new();
+        let latch = owner.as_core_latch();
+        let mut idle = sleep.start_looking(0);
+        let step = |idle: &mut IdleState| match rounds {
+            4 => sleep.no_work_found_short(idle, latch, || false),
+            ROUNDS_UNTIL_SLEEPY => sleep.no_work_found(idle, latch, || false),
+            WIDE_ROUNDS_UNTIL_SLEEPY => sleep.no_work_found_wide(idle, latch, || false),
+            _ => unreachable!(),
+        };
+        for _ in 0..=rounds {
+            step(&mut idle);
+        }
+        assert_eq!(idle.rounds, rounds + 1);
+        assert!(idle.jobs_counter.is_sleepy());
+        let old_counter = idle.jobs_counter;
+        // Model a job publication after announcing sleepiness, before the
+        // worker registers as asleep. It must search and announce again.
+        sleep.new_internal_jobs(1, false);
+        assert_ne!(
+            old_counter,
+            sleep.counters.load(Ordering::SeqCst).jobs_counter()
+        );
+        step(&mut idle);
+        assert_eq!(idle.rounds, rounds);
+        step(&mut idle);
+        assert_eq!(idle.rounds, rounds + 1);
+        assert!(idle.jobs_counter.is_sleepy());
+        assert_eq!(
+            idle.jobs_counter,
+            sleep.counters.load(Ordering::SeqCst).jobs_counter()
+        );
+        sleep.work_found();
+    }
+
+    #[test]
+    fn short_partial_wake_rearms_sleep_announcement() {
+        partial_wake_refreshes_counter(4);
+    }
+    #[test]
+    fn normal_partial_wake_rearms_sleep_announcement() {
+        partial_wake_refreshes_counter(ROUNDS_UNTIL_SLEEPY);
+    }
+    #[test]
+    fn wide_partial_wake_rearms_sleep_announcement() {
+        partial_wake_refreshes_counter(WIDE_ROUNDS_UNTIL_SLEEPY);
     }
 }
