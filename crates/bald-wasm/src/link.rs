@@ -471,7 +471,7 @@ fn make_signature_stub<'a>(
     object.code.push(Chunk {
         bytes: TRAP_BODY,
         start: 0,
-        align: 0,
+        alignment_and_flags: 0,
         retain: false,
         relocs: 0..0,
         discarded: false,
@@ -2396,7 +2396,7 @@ fn link_impl<'a>(
         .filter_map(|&(oi, di)| {
             objects[oi].data[di]
                 .tls
-                .then_some(u32::from(objects[oi].data[di].align))
+                .then_some(objects[oi].data[di].alignment())
         })
         .max()
         .unwrap_or(0);
@@ -2415,7 +2415,7 @@ fn link_impl<'a>(
             data_addrs[i][di] = Some(strings.address((i, di), 0).unwrap());
             continue;
         }
-        memory_end = align(memory_end, u32::from(d.align))?;
+        memory_end = align(memory_end, d.alignment())?;
         data_addrs[i][di] = Some(memory_end);
         memory_end = memory_end
             .checked_add(d.bytes.len().try_into()?)
@@ -2616,13 +2616,15 @@ fn link_impl<'a>(
             )
         }),
     );
-    for &r in &symbols {
-        let s = &objects[r.0].symbols[r.1];
-        if s.kind == 2 && !s.undefined() {
-            values.insert(
-                r,
-                u64::from(global_ids[&(r.0, s.index as usize - objects[r.0].globals.len())]),
-            );
+    if !live_globals.is_empty() {
+        for &r in &symbols {
+            let s = &objects[r.0].symbols[r.1];
+            if s.kind == 2 && !s.undefined() {
+                values.insert(
+                    r,
+                    u64::from(global_ids[&(r.0, s.index as usize - objects[r.0].globals.len())]),
+                );
+            }
         }
     }
     let tag_ids = crate::values::IndexedValues::from_entries(
@@ -2632,16 +2634,18 @@ fn link_impl<'a>(
             .enumerate()
             .map(|(i, &r)| (r, tag_imports.len() as u32 + i as u32)),
     );
-    for &r in &symbols {
-        let s = &objects[r.0].symbols[r.1];
-        if s.kind == 4 && !s.undefined() {
-            values.insert(
-                r,
-                u64::from(tag_ids[&(r.0, s.index as usize - objects[r.0].tag_imports.len())]),
-            );
+    if !live_tags.is_empty() {
+        for &r in &symbols {
+            let s = &objects[r.0].symbols[r.1];
+            if s.kind == 4 && !s.undefined() {
+                values.insert(
+                    r,
+                    u64::from(tag_ids[&(r.0, s.index as usize - objects[r.0].tag_imports.len())]),
+                );
+            }
         }
     }
-    let chunks: Vec<_> = functions
+    let chunks = functions
         .iter()
         .map(|&(oi, ci)| (oi, &objects[oi].code[ci]))
         .chain(data.iter().map(|&(oi, di)| (oi, &objects[oi].data[di])))
@@ -2649,8 +2653,7 @@ fn link_impl<'a>(
             live_globals
                 .iter()
                 .map(|&(oi, gi)| (oi, &objects[oi].defined_globals[gi])),
-        )
-        .collect();
+        );
     let signature_stub_ids: HashSet<_> = signature_stubs
         .iter()
         .filter_map(|r| values.get(r).copied())
@@ -2659,15 +2662,32 @@ fn link_impl<'a>(
         (u64::from(weak_start)..u64::from(tls_id)).contains(&value)
             || signature_stub_ids.contains(&value)
     };
-    let mut table_functions = BTreeSet::new();
-    for &(i, chunk) in &chunks {
+    let mut table_functions = Vec::new();
+    let mut got = dynamic_got.clone();
+    let mut local_got_count = 0;
+    // Both tables depend on the same live relocations. Preserve their input
+    // order in one walk, without materializing a temporary list of chunks.
+    for (i, chunk) in chunks.filter(|(_, chunk)| chunk.needs_table_or_got()) {
         for r in objects[i].relocs(chunk) {
             if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24)
                 || (matches!(r.kind, 7 | 13) && objects[i].symbols[r.index()].kind == 0)
             {
                 let value = values[&resolve((i, r.index()))];
                 if !is_stub(value) {
-                    table_functions.insert(value);
+                    table_functions.push(value);
+                }
+            }
+            if matches!(r.kind, 7 | 13) {
+                let r = resolve((i, r.index()));
+                if matches!(objects[r.0].symbols[r.1].kind, 0 | 1) {
+                    let index = global_imports.len() as u32
+                        + synthetic_globals.len() as u32
+                        + live_globals.len() as u32
+                        + local_got_count;
+                    if let std::collections::btree_map::Entry::Vacant(entry) = got.entry(r) {
+                        entry.insert(index);
+                        local_got_count += 1;
+                    }
                 }
             }
         }
@@ -2676,10 +2696,12 @@ fn link_impl<'a>(
         for reference in &objects[oi].global_refs[gi] {
             if reference.kind == 0 {
                 let si = objects[oi].initializer_symbol(reference)?;
-                table_functions.insert(values[&resolve((oi, si))]);
+                table_functions.push(values[&resolve((oi, si))]);
             }
         }
     }
+    table_functions.sort_unstable();
+    table_functions.dedup();
     let table_size = opts
         .table_base
         .checked_add(table_functions.len().try_into()?)
@@ -2725,30 +2747,7 @@ fn link_impl<'a>(
     for (&r, &index) in &tables.values {
         values.insert(r, u64::from(index));
     }
-    let table_ids: HashMap<_, _> = table_functions
-        .iter()
-        .enumerate()
-        .map(|(i, f)| (*f, i as u64 + opts.table_base))
-        .collect();
-    let mut got = dynamic_got.clone();
-    let mut local_got_count = 0;
-    for &(oi, chunk) in &chunks {
-        for rel in objects[oi].relocs(chunk) {
-            if matches!(rel.kind, 7 | 13) {
-                let r = resolve((oi, rel.index()));
-                if matches!(objects[r.0].symbols[r.1].kind, 0 | 1) {
-                    let index = global_imports.len() as u32
-                        + synthetic_globals.len() as u32
-                        + live_globals.len() as u32
-                        + local_got_count;
-                    if let std::collections::btree_map::Entry::Vacant(entry) = got.entry(r) {
-                        entry.insert(index);
-                        local_got_count += 1;
-                    }
-                }
-            }
-        }
-    }
+    let table_ids = crate::values::TableIndices::new(&table_functions, opts.table_base);
     let emit_ctors = want_ctors || !constructors.is_empty();
     let mut wrappers = Vec::new();
     let mut wrapper_ids = HashMap::new();
@@ -3032,7 +3031,7 @@ fn link_impl<'a>(
     if opts.pic() {
         let alignment = data
             .iter()
-            .map(|&(oi, di)| u32::from(objects[oi].data[di].align))
+            .map(|&(oi, di)| objects[oi].data[di].alignment())
             .chain(
                 objects
                     .iter()
