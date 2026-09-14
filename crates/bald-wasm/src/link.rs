@@ -501,18 +501,28 @@ enum ArchivePool {
 impl ArchivePool {
     fn new(opts: &Options, environment: bald_env::WorkerConfig, bytes: usize) -> Result<Self> {
         let explicit = opts.threads.or_else(|| environment.threads());
-        // A one-shot CLI can spend one of its explicit worker slots on the
+        // A one-shot CLI can spend one of its worker slots on the
         // caller, avoiding install handoffs. Rayon keeps this thread's registry
         // installed until thread exit, so retain its pool too. Reusable hosts
-        // and automatic sizing keep their scoped pools and placement policy.
+        // keep their scoped pools. Automatic sizing retains the normal worker
+        // budget and placement policy before registering the caller.
         if opts.lto_worker.process_lifetime
-            && explicit.is_some()
             && rayon::current_thread_index().is_none()
         {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(bald_pool::threads(environment, opts.threads))
-                .use_current_thread()
-                .build()?;
+            let builder = if explicit.is_some() {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(bald_pool::threads(environment, opts.threads))
+            } else {
+                bald_pool::sized_builder(
+                    environment,
+                    opts.threads,
+                    opts.inputs.len(),
+                    Some(bytes as u64),
+                    false,
+                    false,
+                )
+            };
+            let pool = builder.use_current_thread().build()?;
             Ok(Self::Process(bald_process_lifetime::ProcessLifetime::new(
                 pool,
             )))
@@ -4263,6 +4273,23 @@ mod tests {
                 let nested = ArchivePool::new(&opts, environment, 1024).unwrap();
                 assert!(matches!(nested, ArchivePool::Scoped(_)));
                 assert_eq!(nested.current_num_threads(), threads);
+            })
+            .join()
+            .unwrap();
+        }
+        for bytes in [1024, 64 * 1024 * 1024] {
+            std::thread::spawn(move || {
+                let mut opts = Options::default();
+                let environment = bald_env::WorkerConfig::default();
+                let expected = ArchivePool::new(&opts, environment, bytes).unwrap();
+                let workers = expected.current_num_threads();
+                drop(expected);
+                opts.lto_worker.process_lifetime = true;
+                let caller = std::thread::current().id();
+                let pool = ArchivePool::new(&opts, environment, bytes).unwrap();
+                assert!(matches!(pool, ArchivePool::Process(_)));
+                assert_eq!(pool.current_num_threads(), workers);
+                assert_eq!(pool.install(|| std::thread::current().id()), caller);
             })
             .join()
             .unwrap();

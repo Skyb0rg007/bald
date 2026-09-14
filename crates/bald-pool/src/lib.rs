@@ -273,6 +273,27 @@ pub fn build_sized(
     two_direct_files: bool,
     small_dynamic_link: bool,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    sized_builder(
+        environment,
+        requested,
+        inputs,
+        bytes,
+        two_direct_files,
+        small_dynamic_link,
+    )
+    .build()
+}
+
+/// Apply the same placement and worker budget before configuring pool lifetime
+/// or caller participation. Worker threads inherit the selected affinity.
+pub fn sized_builder(
+    environment: bald_env::WorkerConfig,
+    requested: Option<usize>,
+    inputs: usize,
+    bytes: Option<u64>,
+    two_direct_files: bool,
+    small_dynamic_link: bool,
+) -> rayon::ThreadPoolBuilder {
     let explicit = requested.is_some() || environment.configured();
     // Before the pool exists, so the workers inherit the verified mask. An
     // explicit worker count suppresses both placement and topology discovery.
@@ -305,7 +326,7 @@ pub fn build_sized(
             full,
         );
     }
-    build_n(n)
+    rayon::ThreadPoolBuilder::new().num_threads(n)
 }
 
 pub fn build(
