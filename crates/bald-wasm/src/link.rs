@@ -4052,7 +4052,7 @@ fn link_impl<'a>(
             && !opts.print_map
             && opts.map.is_none()
             && opts.build_id.is_none()
-            && segments.clone().map(|(_, bytes)| bytes.len()).sum::<usize>() >= 4 * 1024 * 1024;
+            && segments.clone().map(|(_, bytes)| bytes.len()).sum::<usize>() >= 1024 * 1024;
         if stream {
             staged = Some(crate::output::Staged::new(&opts.output, &output, segments, memory64)?);
             output.clear();

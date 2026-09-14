@@ -1935,9 +1935,17 @@ process.exitCode = wasi.start(instance);'''
                 self.assertEqual(output.read_bytes(), b'previous output')
 
     def test_large_data_staging_preserves_bytes_and_failed_output(self):
-        source = ('volatile unsigned char payload[4*1024*1024+17]={42}; '
+        self.check_data_staging_size(4 * 1024 * 1024 + 17)
+
+    def test_medium_data_staging_boundaries_preserve_bytes_and_failed_output(self):
+        for size in [1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 17]:
+            with self.subTest(size=size):
+                self.check_data_staging_size(size)
+
+    def check_data_staging_size(self, size):
+        source = ('volatile unsigned char payload[' + str(size) + ']={42}; '
                   'int result(void){__asm__("' + 'nop\\n' * 16 + '"); '
-                  'return payload[0]+payload[4*1024*1024+16];}')
+                  'return payload[0]+payload[' + str(size - 1) + '];}')
         for wide in [False, True]:
             self.node_flags = MEMORY64_NODE_FLAGS if wide else []
             obj = self.obj('staged-data', source, *(['--target=wasm64'] if wide else []))
