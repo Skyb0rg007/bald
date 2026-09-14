@@ -2396,7 +2396,7 @@ fn link_impl<'a>(
         .filter_map(|&(oi, di)| {
             objects[oi].data[di]
                 .tls
-                .then_some(objects[oi].data[di].align)
+                .then_some(u32::from(objects[oi].data[di].align))
         })
         .max()
         .unwrap_or(0);
@@ -2415,7 +2415,7 @@ fn link_impl<'a>(
             data_addrs[i][di] = Some(strings.address((i, di), 0).unwrap());
             continue;
         }
-        memory_end = align(memory_end, d.align)?;
+        memory_end = align(memory_end, u32::from(d.align))?;
         data_addrs[i][di] = Some(memory_end);
         memory_end = memory_end
             .checked_add(d.bytes.len().try_into()?)
@@ -3032,7 +3032,7 @@ fn link_impl<'a>(
     if opts.pic() {
         let alignment = data
             .iter()
-            .map(|&(oi, di)| objects[oi].data[di].align)
+            .map(|&(oi, di)| u32::from(objects[oi].data[di].align))
             .chain(
                 objects
                     .iter()
