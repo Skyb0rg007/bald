@@ -732,6 +732,9 @@ remaining eager/archive losses, and the current Reld WebAssembly capability chec
 The [expanded matrix follow-up](scripts/results/wasm-2026-09-14/wild-all-workloads.md)
 records large-data and archive gains, 33/54 lower medians against Wild in the
 primary screen, direct confirmations, and the remaining 21 losses.
+The [validation and layout follow-up](scripts/results/wasm-2026-09-14/wild-layout-and-validation.md)
+confirms 12–17% gains on three large eight-worker workloads and records 36/54
+lower medians against Wild, the remaining 18 losses, and a zlib timing regression.
 
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.
