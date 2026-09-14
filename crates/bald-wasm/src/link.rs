@@ -957,7 +957,7 @@ fn link_impl<'a>(
         member_lengths.extend(lazy.iter().map(|member| member.definitions.len()));
         ids
     } else {
-        if provider_names >= 32 * 1024 {
+        if provider_names >= 4 * 1024 {
             names.reserve(provider_names);
         }
         let mut ids = Vec::with_capacity(provider_names);
@@ -2484,23 +2484,9 @@ fn link_impl<'a>(
             objects[oi].data_names[di].starts_with(".bss"),
         )
     };
-    // Group the four storage classes first. Name comparisons no longer fetch
-    // a separate chunk's TLS flag for every comparison in a large data sort.
-    data.sort_unstable_by_key(data_class);
-    let mut remaining = data.as_mut_slice();
-    while let Some(first) = remaining.first() {
-        let class = data_class(first);
-        // Classes are already ordered. Find at most four boundaries instead
-        // of rereading each chunk's flags while walking a homogeneous group.
-        let end = remaining.partition_point(|key| data_class(key) == class);
-        let (group, rest) = remaining.split_at_mut(end);
-        crate::data_order::by_name(
-            group,
-            |(oi, di)| objects[oi].data_names[di],
-            archive_pool.as_deref(),
-        );
-        remaining = rest;
-    }
+    crate::data_order::by_class_and_name(
+        &mut data, data_class, |(oi, di)| objects[oi].data_names[di], archive_pool.as_deref(),
+    );
     let mut strings = crate::strings::Strings::new(opts, &objects, &data)?;
     let mut data_addrs = RaggedTable::filled(objects.iter().map(|object| object.data.len()), None);
     let data_start = opts.global_base.unwrap_or(if opts.stack_first {
@@ -2924,9 +2910,7 @@ fn link_impl<'a>(
         + wrappers.len() as u32;
     timer.phase("wasm-layout");
     let mut code_offsets = crate::compress::Locations::new(objects.iter().map(|object| object.code.len()));
-    let mut prefix = Vec::new();
-    uint(&mut prefix, function_count);
-    let mut code_offset = prefix.len() as u32;
+    let mut code_offset = crate::binary::uint_len(function_count) as u32;
     for &(oi, ci) in &functions {
         let (body, mut location) = crate::segments::rewrite_code(
             &objects[oi],
@@ -2944,13 +2928,12 @@ fn link_impl<'a>(
             objects[oi].code[ci].bytes.len(),
             body.len(),
         );
-        prefix.clear();
-        uint(&mut prefix, body.len().try_into()?);
-        code_offset += prefix.len() as u32;
+        let body_len: u32 = body.len().try_into()?;
+        code_offset += crate::binary::uint_len(body_len) as u32;
         location.start = code_offset;
         code_offsets.insert((oi, ci), location);
         code_offset = code_offset
-            .checked_add(body.len().try_into()?)
+            .checked_add(body_len)
             .context("code section overflow")?;
     }
     let custom_strings = crate::strings::Strings::custom(opts, &objects, &active)?;
