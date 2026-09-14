@@ -1,3 +1,4 @@
+mod reachability;
 use crate::{Options, binary::*, object::*};
 use anyhow::{Context, Result, bail, ensure};
 use bald_ragged_table::RaggedTable;
@@ -1881,6 +1882,23 @@ fn link_impl<'a>(
         }
     }
     let mut live_symbols = Reachable::new(objects.iter().map(|object| object.symbols.len()), dense_reachability);
+    if let Some(pool) = archive_pool.as_deref().filter(|pool| {
+        opts.gc && dense_reachability && pool.current_num_threads() > 1
+    }) {
+        // Parallel prefill has resolved every selected symbol. Freeze the
+        // entries while workers share them, then retain the cache for layout.
+        let frozen = resolution_cache.freeze();
+        let complete = reachability::mark(
+            &objects, &active, &defs, &frozen, synthetic_object, &section_bounds,
+            &queue, pool, &mut live_symbols, &mut live_code, &mut live_data,
+            &mut live_globals, &mut live_tags,
+        );
+        resolution_cache = frozen.thaw();
+        if complete { queue.clear(); }
+    }
+    // Failed proofs leave the original roots and memberships intact, so the
+    // ordered walk still selects the established first diagnostic.
+    let resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(&objects, &defs, r));
     while let Some(r) = queue.pop() {
         let r = resolve(r);
         if !live_symbols.insert(r) {
