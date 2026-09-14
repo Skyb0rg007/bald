@@ -854,6 +854,7 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
         mut bytes,
         validation,
         staged,
+        prepared,
     } = link::link(&opts, &diagnostics)?;
     if opts.lto_worker.index_only {
         return Ok(());
@@ -884,6 +885,9 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
         validate::validate(&bytes, opts.threads)
     };
     validated.context("linked WebAssembly module failed validation")?;
+    if let Some(prepared) = prepared {
+        return prepared?.finish(&bytes, &opts.output);
+    }
     // Atomic publication also preserves an existing output on any earlier failure.
     let parent = opts
         .output

@@ -540,6 +540,7 @@ pub struct Linked {
     pub bytes: Vec<u8>,
     pub validation: Option<(usize, Result<()>)>,
     pub staged: Option<crate::output::Staged>,
+    pub prepared: Option<Result<crate::output::Prepared>>,
 }
 
 enum ArchivePool {
@@ -705,6 +706,7 @@ impl Linked {
             bytes,
             validation: None,
             staged: None,
+            prepared: None,
         }
     }
 }
@@ -1169,11 +1171,19 @@ fn link_impl<'a>(
                 break;
             }
         }
-        if let Some(pool) = parse_pool.filter(|_| parsed_members.is_empty()) {
+        // A speculative member can stop being needed after an earlier member
+        // supplies its symbols. Refill for the next selected member instead of
+        // letting that unused cached result disable all later parallel parses.
+        let selected_member = extraction.select(&needed);
+        if let Some(pool) = parse_pool.filter(|_| {
+            selected_member.is_some_and(|index| !parsed_members.contains_key(&index))
+        }) {
             use rayon::prelude::*;
             let mut frontier: Vec<_> = needed
                 .iter()
                 .filter_map(|id| extraction.first_unselected_provider(id))
+                .chain(selected_member)
+                .filter(|index| !parsed_members.contains_key(index))
                 .collect();
             frontier.sort_unstable();
             frontier.dedup();
@@ -1189,7 +1199,7 @@ fn link_impl<'a>(
                 parsed_members.extend(parsed);
             }
         }
-        if let Some(index) = extraction.select(&needed) {
+        if let Some(index) = selected_member {
             let member = &mut lazy[index];
             if opts.why_extract.is_some() {
                 let symbol = member
@@ -3780,6 +3790,29 @@ fn link_impl<'a>(
         .and_then(|size| u32::try_from(size).ok());
     p.clear();
     let (code_out, code_base) = if let Some(size) = direct_size {
+        // Data and names normally trigger Vec's next geometric growth after
+        // CODE. Reserve that same capacity before filling the code bytes, so
+        // the later append need not copy the complete native section again.
+        if (output_data_count != 0 || opts.keep_metadata("name"))
+            && (!opts.pic() || opts.shared_memory)
+        {
+            let reserve = (|| {
+                let end = output.len().checked_add(1)?
+                    .checked_add(crate::binary::uint_len(size))?
+                    .checked_add(size as usize)?;
+                if end <= output.capacity() { return None; }
+                let data_bytes = passive_data.iter()
+                    .map(|&(oi, di)| objects[oi].data[di].bytes.len())
+                    .chain(output_segments.iter().filter(|s| s.runtime.index.is_some()).map(|s| s.bytes.len()))
+                    .try_fold(0usize, |total, bytes| total.checked_add(bytes))?;
+                let data_bound = data_bytes.checked_add((output_data_count as usize).checked_mul(24)?)?.checked_add(16)?;
+                if data_bound > end { return None; }
+                end.checked_mul(2)?.checked_sub(output.len())
+            })();
+            // This is only a capacity hint. Allocation failure retains the
+            // established allocation and diagnostic path below.
+            if let Some(additional) = reserve { let _ = output.try_reserve(additional); }
+        }
         output.push(10);
         uint(&mut output, size);
         let base = output.len();
@@ -3952,6 +3985,7 @@ fn link_impl<'a>(
     }
     timer.phase("wasm-emit");
     let mut validation = None;
+    let mut prepared = None;
     if opts.keep_metadata("name") {
         let collect_names = || {
             let mut literal = HashSet::new();
@@ -4079,7 +4113,20 @@ fn link_impl<'a>(
             // Types and code are immutable now. Include name collection, not
             // just rendering, in the work overlapped with body validation.
             let (checked, tail) = pool.join(
-                || crate::validate::with_pool(&output, pool),
+                || {
+                    if code_offset >= 2 * 1024 * 1024 {
+                        let (checked, file) = pool.join(
+                            || crate::validate::with_pool(&output, pool),
+                            || crate::output::Prepared::new(&opts.output, &output),
+                        );
+                        // Delay I/O errors until normal publication, after all
+                        // validation and fatal-warning checks have completed.
+                        prepared = Some(file);
+                        checked
+                    } else {
+                        crate::validate::with_pool(&output, pool)
+                    }
+                },
                 || {
                     let (maps, literal) = collect_names();
                     let mut tail = Vec::new();
@@ -4188,6 +4235,7 @@ fn link_impl<'a>(
         bytes: output,
         validation,
         staged,
+        prepared,
     })
 }
 

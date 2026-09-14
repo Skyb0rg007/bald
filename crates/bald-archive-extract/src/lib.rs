@@ -140,11 +140,18 @@ impl<K: Eq + Hash, S: BuildHasher + Default> MemberOrder<K, S> {
     }
 }
 
+enum IdProviders {
+    // Most native providers have one definition. Reuse the domain array and
+    // avoid an offset table plus a second member array for that common case.
+    Single(Vec<usize>),
+    Multiple(RaggedTable<usize>),
+}
+
 /// The same member-order policy for callers that already intern symbol names.
 /// Provider rows are indexed directly by ID. Later symbols outside the initial
 /// domain have no providers; selection still survives live-symbol restarts.
 pub struct IdMemberOrder {
-    providers: RaggedTable<usize>,
+    providers: IdProviders,
     selected: Vec<bool>,
 }
 
@@ -164,6 +171,18 @@ impl IdMemberOrder {
                     .context("archive symbol ID outside initial domain")? += 1;
             }
         }
+        if counts.iter().all(|&count| count <= 1) {
+            counts.fill(usize::MAX);
+            for (member, definitions) in members.iter().enumerate() {
+                for &id in definitions.as_ref() {
+                    counts[id] = member;
+                }
+            }
+            return Ok(Self {
+                providers: IdProviders::Single(counts),
+                selected: vec![false; members.len()],
+            });
+        }
         // Revisit the caller's compact member lists, avoiding another full
         // (symbol, member) claim array just to transpose already-interned IDs.
         let mut providers = RaggedTable::filled(counts.iter().copied(), 0);
@@ -175,7 +194,7 @@ impl IdMemberOrder {
             }
         }
         Ok(Self {
-            providers,
+            providers: IdProviders::Multiple(providers),
             selected: vec![false; members.len()],
         })
     }
@@ -194,7 +213,7 @@ impl IdMemberOrder {
             counts[row] += 1;
         }
         Self {
-            providers,
+            providers: IdProviders::Multiple(providers),
             selected,
         }
     }
@@ -209,11 +228,17 @@ impl IdMemberOrder {
     }
 
     pub fn first_unselected_provider(&self, id: &usize) -> Option<usize> {
-        self.providers
-            .get(*id)?
-            .iter()
-            .copied()
-            .find(|&index| !self.selected[index])
+        match &self.providers {
+            IdProviders::Single(providers) => {
+                let &index = providers.get(*id)?;
+                (index != usize::MAX && !self.selected[index]).then_some(index)
+            }
+            IdProviders::Multiple(providers) => providers
+                .get(*id)?
+                .iter()
+                .copied()
+                .find(|&index| !self.selected[index]),
+        }
     }
 
     pub fn is_selected(&self, index: usize) -> bool {
@@ -533,7 +558,10 @@ mod tests {
     fn flat_provider_rows_keep_empty_members_and_duplicate_claims() {
         let mut order = MemberOrder::<usize>::new([vec![7, 7, 8], vec![], vec![7], vec![9, 8]]);
         assert_eq!(
-            order.order.providers.iter().collect::<Vec<_>>(),
+            match &order.order.providers {
+                IdProviders::Multiple(rows) => rows.iter().collect::<Vec<_>>(),
+                IdProviders::Single(_) => panic!("multiple provider claims expected"),
+            },
             [&[0, 0, 2][..], &[0, 3][..], &[3][..],]
         );
         assert_eq!(order.select([&8]), Some(0));
@@ -608,6 +636,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn single_provider_domains_keep_empty_slots_and_replaced_roots() {
+        let mut order = IdMemberOrder::new(8, [vec![1, 5], vec![3], vec![], vec![7]]).unwrap();
+        assert!(matches!(order.providers, IdProviders::Single(_)));
+        assert_eq!(order.select([&7, &3]), Some(1));
+        assert_eq!(order.select([&7, &1]), Some(0));
+        assert_eq!(order.first_unselected_provider(&5), None);
+        for id in [0, 2, 4, 6, 8, usize::MAX] {
+            assert_eq!(order.first_unselected_provider(&id), None);
+        }
+        assert_eq!(order.select([&7]), Some(3));
+        assert_eq!(order.select([&1, &3, &5, &7]), None);
+        assert!(!order.is_selected(2));
+        let duplicate = IdMemberOrder::new(1, [vec![0, 0]]).unwrap();
+        assert!(matches!(duplicate.providers, IdProviders::Multiple(_)));
     }
 
     #[test]
