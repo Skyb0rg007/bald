@@ -1066,6 +1066,7 @@ fn link_impl<'a>(
                 >= PARSE_MIN_BYTES
     });
     let mut parsed_members = HashMap::new();
+    let mut frontier_seen = Vec::new();
 
     let (mut defs, variants, duplicate_warnings) = loop {
         select_comdats(
@@ -1190,15 +1191,29 @@ fn link_impl<'a>(
             selected_member.is_some_and(|index| !parsed_members.contains_key(&index))
         }) {
             use rayon::prelude::*;
-            let mut frontier: Vec<_> = needed
+            // Several unresolved names can point to the same member. Reject
+            // duplicate IDs before the parsed-result lookup and ordering work.
+            frontier_seen.resize(lazy.len(), false);
+            frontier_seen.fill(false);
+            let mut frontier = Vec::with_capacity((needed.len() + 1).min(lazy.len()));
+            for index in needed
                 .iter()
                 .filter_map(|id| extraction.first_unselected_provider(id))
                 .chain(selected_member)
-                .filter(|index| !parsed_members.contains_key(index))
-                .collect();
+            {
+                if !std::mem::replace(&mut frontier_seen[index], true)
+                    && !parsed_members.contains_key(&index)
+                {
+                    frontier.push(index);
+                }
+            }
+            let limit = pool.current_num_threads().saturating_mul(2);
+            if frontier.len() > limit {
+                frontier.select_nth_unstable(limit);
+                frontier.truncate(limit);
+            }
+            // Preserve the same earliest member batch and its input ordering.
             frontier.sort_unstable();
-            frontier.dedup();
-            frontier.truncate(pool.current_num_threads().saturating_mul(2));
             let bytes: usize = frontier.iter().map(|&i| lazy[i].bytes.len()).sum();
             if frontier.len() > 1 && bytes >= PARSE_MIN_BYTES {
                 let parsed: Vec<_> = pool.install(|| {
