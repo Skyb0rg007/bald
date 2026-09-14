@@ -11,7 +11,7 @@
 //! recycled chunks stay hot. This design keeps both properties:
 //!
 //! - Allocation classes: 16-byte steps up to 2 KiB, then powers of two
-//!   up to 2 MiB on Windows, 512 KiB on Linux with huge pages enabled,
+//!   up to 2 MiB on Windows, 2 MiB on Linux with huge pages enabled,
 //!   and 128 KiB otherwise. Small classes use
 //!   per-thread intrusive LIFO free lists. On Windows, classes from
 //!   32 KiB upward share mutex-protected lists so worker-built buffers
@@ -30,7 +30,7 @@
 //!   otherwise allocates-copies-frees like any allocator.
 //! - Allocations at or above 2 MiB use independent VirtualAlloc reservations
 //!   on Windows; Linux with huge pages enabled uses the system allocator from
-//!   512 KiB, and other configurations from 128 KiB. Over-page alignments use
+//!   2 MiB, and other configurations from 128 KiB. Over-page alignments use
 //!   the system allocator on every platform.
 //!
 //! `dealloc`/`realloc` route by owned address ranges and allocation layout. If the region reservation
@@ -64,7 +64,7 @@ const SYS_BIG: usize = 128 << 10;
 // Wasm's opt-in huge-page policy can keep medium object tables in the same
 // advised magazines as smaller buffers. Other users keep SYS_BIG routing.
 #[cfg(target_os = "linux")]
-const MAGAZINE_LIMIT: usize = 512 << 10;
+const MAGAZINE_LIMIT: usize = 2 << 20;
 #[cfg(not(target_os = "linux"))]
 const MAGAZINE_LIMIT: usize = SYS_BIG;
 const PAGE: usize = 4096;
@@ -151,7 +151,7 @@ pub fn configure_one_shot_process() {
 /// Prefer transparent huge pages for this allocator's magazine reservation.
 /// This is an optional process-entry policy: failure leaves ordinary pages,
 /// and allocation ownership, recycling, alignment and release remain tracked by
-/// the same address-range checks. On Linux, medium buffers below 512 KiB may
+/// the same address-range checks. On Linux, medium buffers below 2 MiB may
 /// use the advised magazine region too; reusable hosts retain default routing.
 pub fn prefer_huge_pages() {
     #[cfg(target_os = "linux")]
