@@ -11,7 +11,8 @@
 //! recycled chunks stay hot. This design keeps both properties:
 //!
 //! - Allocation classes: 16-byte steps up to 2 KiB, then powers of two
-//!   up to 2 MiB on Windows and 128 KiB elsewhere. Small classes use
+//!   up to 2 MiB on Windows, 512 KiB on Linux with huge pages enabled,
+//!   and 128 KiB otherwise. Small classes use
 //!   per-thread intrusive LIFO free lists. On Windows, classes from
 //!   32 KiB upward share mutex-protected lists so worker-built buffers
 //!   freed by a collector can be reused by other workers.
@@ -28,7 +29,8 @@
 //!   is the thread's most recent carve (the `Vec` growth pattern), and
 //!   otherwise allocates-copies-frees like any allocator.
 //! - Allocations at or above 2 MiB use independent VirtualAlloc reservations
-//!   on Windows; other platforms use the system allocator from 128 KiB. Over-page alignments use
+//!   on Windows; Linux with huge pages enabled uses the system allocator from
+//!   512 KiB, and other configurations from 128 KiB. Over-page alignments use
 //!   the system allocator on every platform.
 //!
 //! `dealloc`/`realloc` route by owned address ranges and allocation layout. If the region reservation
@@ -54,19 +56,25 @@ const REGION_MIN: usize = 1 << 26;
 /// Per-thread carve size. Big enough that the shared `fetch_add` is rare,
 /// small enough that idle worker threads don't strand much.
 const CHUNK: usize = 1 << 21;
-/// At or above this size, use the outside-region allocator.
+/// Default cutoff for the outside-region allocator.
 #[cfg(windows)]
 const SYS_BIG: usize = 2 << 20;
 #[cfg(not(windows))]
 const SYS_BIG: usize = 128 << 10;
+// Wasm's opt-in huge-page policy can keep medium object tables in the same
+// advised magazines as smaller buffers. Other users keep SYS_BIG routing.
+#[cfg(target_os = "linux")]
+const MAGAZINE_LIMIT: usize = 512 << 10;
+#[cfg(not(target_os = "linux"))]
+const MAGAZINE_LIMIT: usize = SYS_BIG;
 const PAGE: usize = 4096;
 
 /// 16-byte-step classes cover (0, 2 KiB]; power-of-two classes cover
-/// (2 KiB, SYS_BIG]. Class 0 is unused (size 0 never reaches alloc).
+/// (2 KiB, MAGAZINE_LIMIT]. Class 0 is unused (size 0 never reaches alloc).
 const STEP_CLASSES: usize = 128; // 16, 32, ..., 2048
-const NCLASS: usize = STEP_CLASSES + 1 + (SYS_BIG.trailing_zeros() as usize - 11);
+const NCLASS: usize = STEP_CLASSES + 1 + (MAGAZINE_LIMIT.trailing_zeros() as usize - 11);
 
-/// Class index for a size in (0, SYS_BIG]. Bucket size for class c:
+/// Class index for a size in (0, MAGAZINE_LIMIT]. Bucket size for class c:
 /// c <= 128 → c * 16; c > 128 → 1 << (c - 117) (4 KiB at c=129).
 #[inline]
 fn class_of(size: usize) -> usize {
@@ -74,7 +82,7 @@ fn class_of(size: usize) -> usize {
         (size + 15) >> 4
     } else {
         // 2049..=4096 → 129 (4 KiB), ..., 65537..=131072 → 134 (128 KiB)
-        let bits = usize::BITS - (size - 1).leading_zeros(); // 12..=log2(SYS_BIG)
+        let bits = usize::BITS - (size - 1).leading_zeros(); // 12..=log2(MAGAZINE_LIMIT)
         STEP_CLASSES + (bits as usize) - 11
     }
 }
@@ -110,6 +118,21 @@ pub struct Bump;
 #[cfg(target_os = "linux")]
 static PREFER_HUGE_PAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+#[inline]
+fn magazine_size(size: usize) -> bool {
+    if size < SYS_BIG {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        size < MAGAZINE_LIMIT && PREFER_HUGE_PAGES.load(Ordering::Relaxed)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// Reuse large heap allocations for a one-shot linker process. Keep this at
 /// executable entry points: an embedded linker must not change its host's
 /// allocator policy. This is the policy historically used by `bald`.
@@ -127,7 +150,9 @@ pub fn configure_one_shot_process() {
 
 /// Prefer transparent huge pages for this allocator's magazine reservation.
 /// This is an optional process-entry policy: failure leaves ordinary pages,
-/// and allocation ownership, recycling, alignment and release stay identical.
+/// and allocation ownership, recycling, alignment and release remain tracked by
+/// the same address-range checks. On Linux, medium buffers below 512 KiB may
+/// use the advised magazine region too; reusable hosts retain default routing.
 pub fn prefer_huge_pages() {
     #[cfg(target_os = "linux")]
     PREFER_HUGE_PAGES.store(true, Ordering::Relaxed);
@@ -667,7 +692,7 @@ unsafe impl GlobalAlloc for Bump {
     #[inline]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let (size, align) = (layout.size(), layout.align());
-        if size >= SYS_BIG || align > PAGE || !ready() {
+        if !magazine_size(size) || align > PAGE || !ready() {
             return unsafe { outside_alloc(layout, false) };
         }
         let class = class_of(size);
@@ -705,7 +730,7 @@ unsafe impl GlobalAlloc for Bump {
     #[inline]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         let (size, align) = (layout.size(), layout.align());
-        if size >= SYS_BIG || align > PAGE || !ready() {
+        if !magazine_size(size) || align > PAGE || !ready() {
             return unsafe { outside_alloc(layout, true) };
         }
         // Recycled blocks are dirty; initialize the requested extent before reuse.
@@ -721,8 +746,8 @@ unsafe impl GlobalAlloc for Bump {
             return unsafe { outside_realloc(ptr, layout, new_size) };
         }
         let old_size = layout.size();
-        let old_class = class_of(old_size.min(SYS_BIG - 1));
-        if new_size < SYS_BIG {
+        let old_class = class_of(old_size.min(MAGAZINE_LIMIT - 1));
+        if magazine_size(new_size) {
             let new_class = class_of(new_size);
             // Same bucket (or shrinking into a smaller one): the block
             // already fits. Keep it; dealloc will use new_size's class,
@@ -1023,9 +1048,74 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn medium_magazines_preserve_zeroing_alignment_resize_and_cross_thread_free() {
+        prefer_huge_pages();
+        for align in [16, 64, PAGE, PAGE * 2] {
+            for size in [SYS_BIG, SYS_BIG + 17, 256 * 1024, MAGAZINE_LIMIT - 1] {
+                let layout = Layout::from_size_align(size, align).unwrap();
+                let ptr = unsafe { Bump.alloc_zeroed(layout) };
+                assert!(!ptr.is_null());
+                assert_eq!(ptr as usize % align, 0);
+                assert!(
+                    unsafe { std::slice::from_raw_parts(ptr, size) }
+                        .iter()
+                        .all(|&v| v == 0)
+                );
+                unsafe {
+                    std::ptr::write_bytes(ptr, 0x5a, size);
+                }
+                let enlarged = MAGAZINE_LIMIT + 17;
+                let ptr = unsafe { Bump.realloc(ptr, layout, enlarged) };
+                assert!(!ptr.is_null());
+                assert_eq!(ptr as usize % align, 0);
+                assert!(
+                    unsafe { std::slice::from_raw_parts(ptr, size) }
+                        .iter()
+                        .all(|&v| v == 0x5a)
+                );
+                let layout = Layout::from_size_align(enlarged, align).unwrap();
+                let small = SYS_BIG / 2;
+                let ptr = unsafe { Bump.realloc(ptr, layout, small) };
+                assert!(!ptr.is_null());
+                assert_eq!(ptr as usize % align, 0);
+                assert!(
+                    unsafe { std::slice::from_raw_parts(ptr, small) }
+                        .iter()
+                        .all(|&v| v == 0x5a)
+                );
+                unsafe {
+                    Bump.dealloc(ptr, Layout::from_size_align(small, align).unwrap());
+                }
+            }
+        }
+        let size = 256 * 1024 + 7;
+        let address = std::thread::spawn(move || {
+            let layout = Layout::from_size_align(size, 16).unwrap();
+            let ptr = unsafe { Bump.alloc(layout) };
+            assert!(!ptr.is_null());
+            unsafe {
+                std::ptr::write_bytes(ptr, 0x6b, size);
+            }
+            ptr as usize
+        })
+        .join()
+        .unwrap();
+        let ptr = address as *mut u8;
+        assert!(
+            unsafe { std::slice::from_raw_parts(ptr, size) }
+                .iter()
+                .all(|&v| v == 0x6b)
+        );
+        unsafe {
+            Bump.dealloc(ptr, Layout::from_size_align(size, 16).unwrap());
+        }
+    }
+
     #[test]
     fn classes_round_trip() {
-        for size in 1..=SYS_BIG - 1 {
+        for size in 1..=MAGAZINE_LIMIT - 1 {
             let c = class_of(size);
             assert!(bucket_size(c) >= size, "size {size} class {c}");
             assert!(c < NCLASS);
@@ -1037,7 +1127,7 @@ mod tests {
         assert_eq!(class_of(2048), 128);
         assert_eq!(class_of(2049), 129);
         assert_eq!(bucket_size(129), 4096);
-        assert_eq!(class_of(SYS_BIG - 1), NCLASS - 1);
-        assert_eq!(bucket_size(NCLASS - 1), SYS_BIG);
+        assert_eq!(class_of(MAGAZINE_LIMIT - 1), NCLASS - 1);
+        assert_eq!(bucket_size(NCLASS - 1), MAGAZINE_LIMIT);
     }
 }
