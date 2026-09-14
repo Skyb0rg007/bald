@@ -4100,12 +4100,14 @@ fn link_impl<'a>(
     });
     crate::metadata::append(&mut output, &objects, &active, features, opts);
     if validation.is_none()
-        && u64::from(code_offset) >= crate::validate::WIDE_MIN_BYTES
+        && code_offset >= 64 * 1024
         && let Some(pool) = archive_pool
             .as_deref()
-            .filter(|pool| pool.current_num_threads() > 2)
+            .filter(|pool| pool.current_num_threads() > 1)
     {
-        // Keep the immutable output on its existing pool for large-code
+        // Reuse workers already started by input or archive processing. The
+        // validator still checks its job sizes before distributing bodies.
+        // Keep the immutable output on its existing pool for substantial-code
         // validation. Return any error through the normal publication path.
         validation = Some((output.len(), crate::validate::with_pool(&output, pool)));
         timer.phase("wasm-core-validation");
