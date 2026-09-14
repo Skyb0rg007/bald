@@ -909,26 +909,40 @@ fn link_impl<'a>(
     // Native provider metadata already supplies a checked upper bound. Avoid
     // growing and copying both interner arrays repeatedly on large archives.
     let provider_names: usize = lazy.iter().map(|member| member.definitions.len()).sum();
-    if provider_names >= 32 * 1024 {
-        names.reserve(provider_names);
-    }
-    let member_definitions: Vec<_> = lazy
-        .iter()
-        .map(|member| {
-            if member.bitcode_metadata.is_none() {
-                member
-                    .definitions
-                    .iter()
-                    .map(|&name| names.intern_input(name))
-                    .collect::<Vec<_>>()
-            } else {
-                member
-                    .definitions()
-                    .map(|name| names.intern(name))
-                    .collect::<Vec<_>>()
-            }
-        })
-        .collect();
+    let parallel_names = archive_pool.as_deref().filter(|pool| {
+        pool.current_num_threads() > 1
+            && provider_names >= 32 * 1024
+            && lazy.iter().all(|member| member.bitcode_metadata.is_none())
+    });
+    let member_definitions: Vec<_> = if let Some(pool) = parallel_names {
+        let inputs = lazy.iter().flat_map(|member| member.definitions.iter().copied());
+        let (built, ids) = crate::names::Names::parallel_inputs(inputs, provider_names, pool);
+        names = built;
+        let mut ids = ids.into_iter();
+        lazy.iter()
+            .map(|member| ids.by_ref().take(member.definitions.len()).collect::<Vec<_>>())
+            .collect()
+    } else {
+        if provider_names >= 32 * 1024 {
+            names.reserve(provider_names);
+        }
+        lazy.iter()
+            .map(|member| {
+                if member.bitcode_metadata.is_none() {
+                    member
+                        .definitions
+                        .iter()
+                        .map(|&name| names.intern_input(name))
+                        .collect::<Vec<_>>()
+                } else {
+                    member
+                        .definitions()
+                        .map(|name| names.intern(name))
+                        .collect::<Vec<_>>()
+                }
+            })
+            .collect()
+    };
     let mut extraction =
         bald_archive_extract::IdMemberOrder::new(names.symbol_count(), &member_definitions)?;
     // Original input order is immutable across generated-object replacement.
