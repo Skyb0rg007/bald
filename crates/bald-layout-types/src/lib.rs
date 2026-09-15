@@ -149,6 +149,17 @@ pub struct SectionDels {
 }
 
 impl SectionDels {
+    /// Remap a relocation stream without searching the same deletion ranges
+    /// repeatedly. Backward offsets retain the random-access mapping semantics.
+    pub fn remapper(&self) -> SectionRemapper<'_> {
+        SectionRemapper {
+            section: self,
+            next: 0,
+            removed: 0,
+            previous: 0,
+        }
+    }
+
     pub fn new(dels: Vec<(u32, u32)>) -> Self {
         Self::with_rebase(dels, Vec::new())
     }
@@ -210,6 +221,60 @@ impl SectionDels {
     }
 }
 
+pub struct SectionRemapper<'a> {
+    section: &'a SectionDels,
+    next: usize,
+    removed: u64,
+    previous: u64,
+}
+
+impl SectionRemapper<'_> {
+    #[inline]
+    pub fn remap(&mut self, off: u64) -> u64 {
+        if off < self.previous {
+            self.next = self
+                .section
+                .dels
+                .partition_point(|&(o, c)| o as u64 + c as u64 <= off);
+            self.removed = self.section.cum[self.next] as u64;
+        } else {
+            while let Some(&(start, count)) = self.section.dels.get(self.next) {
+                if start as u64 + count as u64 > off {
+                    break;
+                }
+                self.removed += count as u64;
+                self.next += 1;
+            }
+        }
+        self.previous = off;
+        off - self.removed
+    }
+}
+
+#[cfg(test)]
+mod section_remapper_tests {
+    use super::*;
+
+    #[test]
+    fn streaming_offsets_match_random_access_at_boundaries_and_backtracks() {
+        for ranges in [
+            vec![],
+            vec![(4, 4)],
+            vec![(0, 2), (4, 4), (8, 4), (20, 0), (24, 8)],
+        ] {
+            let section = SectionDels::new(ranges);
+            let mut cursor = section.remapper();
+            let offsets = (0..40)
+                .flat_map(|x| [x, x])
+                .chain((0..40).rev())
+                .chain([32, 1, 24, 8, 0, 100]);
+            for off in offsets {
+                assert_eq!(cursor.remap(off), section.remap(off), "offset {off}");
+            }
+        }
+    }
+}
+
 #[derive(Default, Clone, PartialEq, Eq)]
 pub struct Deletions {
     map: FxHashMap<InputSectionId, SectionDels>,
@@ -232,6 +297,12 @@ impl Deletions {
         // No relaxation (every x86-64/aarch64 link): identity, no map lookup.
         if self.map.is_empty() {
             return off;
+        }
+        // Section symbols and function-per-section definitions usually name
+        // offset zero. Deletions cannot move that boundary, so even a relaxed
+        // link can answer without looking up the section's deletion table.
+        if off == 0 {
+            return 0;
         }
         match self.map.get(&section) {
             Some(sd) => sd.remap(off),

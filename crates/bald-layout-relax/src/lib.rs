@@ -37,11 +37,11 @@ use bald_elf::{
     R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20,
     R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC, SHF_EXECINSTR,
 };
-use bald_elf_abi::Rela;
+use bald_elf_abi::{Rela, Sym};
 use bald_input_types::{FileRef, InputSectionId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Is `relas[i]` immediately followed by an `R_RISCV_RELAX` at the same
 /// offset — i.e. did the assembler bless this relocation as relaxable?
@@ -49,6 +49,55 @@ fn relaxable(relas: &[Rela], i: usize) -> bool {
     relas
         .get(i + 1)
         .is_some_and(|n| n.rtype() == R_RISCV_RELAX && n.r_offset == relas[i].r_offset)
+}
+
+/// Section-local lookup for PC-relative gp relaxation. A low part names a
+/// label at its high instruction, rather than the high part's target symbol.
+/// Build this lazily: most sections have no gp-reachable PC-relative pairs.
+/// Offset lookups replace two full relocation scans per pair. Low parts share
+/// one flat buffer, including the uncommon case of several lows per label.
+#[derive(Default)]
+struct PcRelPairs {
+    highs: FxHashSet<u64>,
+    lows: FxHashMap<u64, usize>,
+    links: Vec<(u32, Option<usize>)>,
+}
+
+impl PcRelPairs {
+    fn new(relas: &[Rela], symbols: &[Sym], shndx: usize) -> Self {
+        let mut index = Self::default();
+        for rela in relas {
+            match rela.rtype() {
+                R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20
+                | R_RISCV_TLS_GD_HI20 => {
+                    index.highs.insert(rela.r_offset);
+                }
+                R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S => {
+                    if let Some(label) = symbols.get(rela.sym() as usize)
+                        && label.st_shndx as usize == shndx
+                    {
+                        let previous = index.lows.insert(label.st_value, index.links.len());
+                        index.links.push((rela.r_offset as u32, previous));
+                    }
+                }
+                _ => {}
+            }
+        }
+        index
+    }
+
+    fn has_high(&self, offset: u64) -> bool {
+        self.highs.contains(&offset)
+    }
+
+    fn lows_at(&self, offset: u64) -> impl Iterator<Item = u32> + '_ {
+        let mut next = self.lows.get(&offset).copied();
+        std::iter::from_fn(move || {
+            let (low, following) = self.links[next?];
+            next = following;
+            Some(low)
+        })
+    }
 }
 
 /// `gp` and `tp` as register numbers: the two bases a relaxed low part can
@@ -195,6 +244,7 @@ pub fn plan(files: &[FileRef], layout: RelaxLayout<'_, '_>) -> anyhow::Result<De
             // register: gp (x3) or tp (x4).
             let mut rebase: Vec<(u32, u8)> = Vec::new();
             let mut deleted = 0u64;
+            let mut pcrel_pairs = None;
             // Whether a symbol's absolute (`lui`/`%lo`) accesses in this
             // section may all become gp-relative: in range everywhere, and
             // with the `lui` that sets the register up in this section. One
@@ -299,25 +349,11 @@ pub fn plan(files: &[FileRef], layout: RelaxLayout<'_, '_>) -> anyhow::Result<De
                         // part, deleting this one would make the two share a
                         // key. Cheaper to leave this pair alone than to make
                         // that case representable.
-                        let next_is_hi = relas.iter().any(|r| {
-                            r.r_offset == off + 4
-                                && matches!(
-                                    r.rtype(),
-                                    R_RISCV_PCREL_HI20
-                                        | R_RISCV_GOT_HI20
-                                        | R_RISCV_TLS_GOT_HI20
-                                        | R_RISCV_TLS_GD_HI20
-                                )
-                        });
-                        if !next_is_hi {
+                        let pairs = pcrel_pairs
+                            .get_or_insert_with(|| PcRelPairs::new(relas, obj.symbols, shndx));
+                        if !pairs.has_high(off + 4) {
                             let rebase_start = rebase.len();
-                            rebase.extend(relas.iter().filter_map(|r| {
-                                (matches!(r.rtype(), R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S)
-                                    && obj.symbols.get(r.sym() as usize).is_some_and(|label| {
-                                        label.st_shndx as usize == shndx && label.st_value == off
-                                    }))
-                                .then_some((r.r_offset as u32, GP_REG))
-                            }));
+                            rebase.extend(pairs.lows_at(off).map(|low| (low, GP_REG)));
                             // A high part no low part names is not a pair.
                             if rebase.len() > rebase_start {
                                 dels.push((off as u32, 4));
@@ -360,4 +396,57 @@ pub fn plan(files: &[FileRef], layout: RelaxLayout<'_, '_>) -> anyhow::Result<De
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pcrel_index_preserves_aliases_multiple_lows_and_section_boundaries() {
+        let symbol = |section, value| Sym {
+            st_name: 0,
+            st_info: 0,
+            st_other: 0,
+            st_shndx: section,
+            st_value: value,
+            st_size: 0,
+        };
+        let symbols = [symbol(3, 8), symbol(3, 8), symbol(4, 8), symbol(3, 40)];
+        let rela = |offset, kind, sym: u32| Rela {
+            r_offset: offset,
+            r_info: (u64::from(sym) << 32) | u64::from(kind),
+            r_addend: 0,
+        };
+        let mut relas = vec![
+            rela(8, R_RISCV_PCREL_HI20, 0),
+            rela(12, R_RISCV_GOT_HI20, 0),
+            rela(16, R_RISCV_TLS_GOT_HI20, 0),
+            rela(20, R_RISCV_TLS_GD_HI20, 0),
+            rela(24, R_RISCV_PCREL_LO12_I, 0),
+            rela(28, R_RISCV_PCREL_LO12_S, 1),
+            rela(32, R_RISCV_PCREL_LO12_I, 2), // label in another section
+            rela(36, R_RISCV_PCREL_LO12_I, 99), // invalid symbol is not indexed
+            rela(44, R_RISCV_PCREL_LO12_I, 3),
+            rela(48, R_RISCV_LO12_I, 0), // absolute low part is unrelated
+        ];
+        // Relocation order need not match the order of the labels they name.
+        for _ in 0..relas.len() {
+            relas.rotate_left(1);
+            let pairs = PcRelPairs::new(&relas, &symbols, 3);
+            let mut lows: Vec<_> = pairs.lows_at(8).collect();
+            lows.sort_unstable();
+            assert_eq!(lows, [24, 28]);
+            assert_eq!(pairs.lows_at(40).collect::<Vec<_>>(), [44]);
+            assert!(pairs.lows_at(0).next().is_none());
+            assert!(pairs.lows_at(9).next().is_none());
+            assert!(pairs.lows_at(41).next().is_none());
+            for offset in [8, 12, 16, 20] {
+                assert!(pairs.has_high(offset));
+            }
+            for offset in [0, 4, 24, 40] {
+                assert!(!pairs.has_high(offset));
+            }
+        }
+    }
 }

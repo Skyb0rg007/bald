@@ -129,6 +129,7 @@ pub(super) struct Registry {
     thread_infos: Vec<ThreadInfo>,
     sleep: Sleep,
     short_idle_search: bool,
+    skip_empty_stealers: bool,
     injected_jobs: Injector<JobRef>,
     broadcasts: Mutex<Vec<Worker<JobRef>>>,
     panic_handler: Option<Box<PanicHandler>>,
@@ -273,6 +274,7 @@ impl Registry {
             thread_infos: stealers.into_iter().map(ThreadInfo::new).collect(),
             sleep: Sleep::new(n_threads),
             short_idle_search: builder.short_idle_search && n_threads <= 32,
+            skip_empty_stealers: builder.skip_empty_stealers && n_threads <= 32,
             injected_jobs: Injector::new(),
             broadcasts: Mutex::new(broadcasts),
             terminate_count: AtomicUsize::new(1),
@@ -776,6 +778,8 @@ impl WorkerThread {
         if !latch.probe() {
             if self.registry.short_idle_search {
                 self.wait_until_cold_short(latch);
+            } else if self.registry.skip_empty_stealers {
+                self.wait_until_cold_skip_empty(latch);
             } else if self.registry.num_threads() > 32 {
                 self.wait_until_cold_wide(latch);
             } else {
@@ -892,6 +896,38 @@ impl WorkerThread {
         mem::forget(abort_guard);
     }
 
+    #[cold]
+    unsafe fn wait_until_cold_skip_empty(&self, latch: &CoreLatch) {
+        // Keep the normal 32-round response window while making unsuccessful
+        // steals cheaper. Other pools retain their existing search loops.
+        let abort_guard = unwind::AbortIfPanic;
+
+        'outer: while !latch.probe() {
+            if let Some(job) = self.take_local_job() {
+                self.execute(job);
+                continue;
+            }
+
+            let mut idle_state = self.registry.sleep.start_looking(self.index);
+            while !latch.probe() {
+                if let Some(job) = self.find_work_skip_empty() {
+                    self.registry.sleep.work_found();
+                    self.execute(job);
+                    continue 'outer;
+                } else {
+                    self.registry
+                        .sleep
+                        .no_work_found(&mut idle_state, latch, || self.has_injected_job())
+                }
+            }
+
+            self.registry.sleep.work_found();
+            break;
+        }
+
+        mem::forget(abort_guard);
+    }
+
     unsafe fn wait_until_out_of_work(&self) {
         debug_assert_eq!(self as *const _, WorkerThread::current());
         let registry = &*self.registry;
@@ -914,6 +950,17 @@ impl WorkerThread {
         // we take on something new.
         self.take_local_job()
             .or_else(|| self.steal())
+            .or_else(|| self.registry.pop_injected_job())
+    }
+
+    fn find_work_skip_empty(&self) -> Option<JobRef> {
+        // Try to find some work to do. We give preference first
+        // to things in our local deque, then in other workers
+        // deques, and finally to injected jobs from the
+        // outside. The idea is to finish what we started before
+        // we take on something new.
+        self.take_local_job()
+            .or_else(|| self.steal_skip_empty())
             .or_else(|| self.registry.pop_injected_job())
     }
 
@@ -965,6 +1012,46 @@ impl WorkerThread {
                 .filter(move |&i| i != self.index)
                 .find_map(|victim_index| {
                     let victim = &thread_infos[victim_index];
+                    match victim.stealer.steal() {
+                        Steal::Success(job) => Some(job),
+                        Steal::Empty => None,
+                        Steal::Retry => {
+                            retry = true;
+                            None
+                        }
+                    }
+                });
+            if job.is_some() || !retry {
+                return job;
+            }
+        }
+    }
+    fn steal_skip_empty(&self) -> Option<JobRef> {
+        // we only steal when we don't have any work to do locally
+        debug_assert!(self.local_deque_is_empty());
+
+        // otherwise, try to steal
+        let thread_infos = &self.registry.thread_infos.as_slice();
+        let num_threads = thread_infos.len();
+        if num_threads <= 1 {
+            return None;
+        }
+
+        loop {
+            let mut retry = false;
+            let start = self.rng.next_usize(num_threads);
+            let job = (start..num_threads)
+                .chain(0..start)
+                .filter(move |&i| i != self.index)
+                .find_map(|victim_index| {
+                    let victim = &thread_infos[victim_index];
+                    // is_empty uses the deque's synchronized index snapshot
+                    // without epoch pinning. A concurrent push may follow an
+                    // empty snapshot, just as with Steal::Empty; the existing
+                    // jobs counter and sleep protocol handle that race.
+                    if victim.stealer.is_empty() {
+                        return None;
+                    }
                     match victim.stealer.steal() {
                         Steal::Success(job) => Some(job),
                         Steal::Empty => None,

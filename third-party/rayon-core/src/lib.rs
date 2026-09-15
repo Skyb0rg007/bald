@@ -202,6 +202,7 @@ pub struct ThreadPoolBuilder<S = DefaultSpawn> {
 
     /// Use the opt-in short idle-search path.
     short_idle_search: bool,
+    skip_empty_stealers: bool,
 }
 
 /// Contains the rayon thread pool configuration. Use [`ThreadPoolBuilder`] instead.
@@ -239,6 +240,7 @@ impl Default for ThreadPoolBuilder {
             spawn_handler: DefaultSpawn,
             breadth_first: false,
             short_idle_search: false,
+            skip_empty_stealers: false,
         }
     }
 }
@@ -450,6 +452,7 @@ impl<S> ThreadPoolBuilder<S> {
             exit_handler: self.exit_handler,
             breadth_first: self.breadth_first,
             short_idle_search: self.short_idle_search,
+            skip_empty_stealers: self.skip_empty_stealers,
         }
     }
 
@@ -634,6 +637,14 @@ impl<S> ThreadPoolBuilder<S> {
         self
     }
 
+    /// Check queue emptiness before pinning the epoch for a steal attempt.
+    /// Applies to pools through 32 threads using the normal search window;
+    /// the short-search policy takes precedence when both are enabled.
+    pub fn skip_empty_stealers(mut self, enabled: bool) -> Self {
+        self.skip_empty_stealers = enabled;
+        self
+    }
+
     fn get_breadth_first(&self) -> bool {
         self.breadth_first
     }
@@ -815,6 +826,7 @@ impl<S> fmt::Debug for ThreadPoolBuilder<S> {
             spawn_handler: _,
             ref breadth_first,
             ref short_idle_search,
+            ref skip_empty_stealers,
         } = *self;
 
         // Just print `Some(<closure>)` or `None` to the debug
@@ -840,6 +852,7 @@ impl<S> fmt::Debug for ThreadPoolBuilder<S> {
             .field("exit_handler", &exit_handler)
             .field("breadth_first", &breadth_first)
             .field("short_idle_search", &short_idle_search)
+            .field("skip_empty_stealers", &skip_empty_stealers)
             .finish()
     }
 }

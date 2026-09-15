@@ -659,6 +659,48 @@ pub fn scan_file_riscv64(
         // they never create GOT slots or dynamic relocations.
         let alloc = sec_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
+            // These relocations cannot request a GOT entry or dynamic binding.
+            // In particular, RISC-V debug information contains many paired
+            // ADD/SUB relocations. Avoid resolving their symbol and global
+            // flags merely to discard both. Keep the general path when IFUNC
+            // discovery still needs to inspect otherwise inert references.
+            if !has_ifuncs
+                && matches!(
+                    rela.rtype(),
+                    R_RISCV_NONE
+                        | R_RISCV_RELAX
+                        | R_RISCV_ALIGN
+                        | R_RISCV_TPREL_ADD
+                        | R_RISCV_32_PCREL
+                        | R_RISCV_PCREL_HI20
+                        | R_RISCV_PCREL_LO12_I
+                        | R_RISCV_PCREL_LO12_S
+                        | R_RISCV_BRANCH
+                        | R_RISCV_JAL
+                        | R_RISCV_RVC_BRANCH
+                        | R_RISCV_RVC_JUMP
+                        | R_RISCV_ADD8
+                        | R_RISCV_ADD16
+                        | R_RISCV_ADD32
+                        | R_RISCV_ADD64
+                        | R_RISCV_SUB8
+                        | R_RISCV_SUB16
+                        | R_RISCV_SUB32
+                        | R_RISCV_SUB64
+                        | R_RISCV_SET6
+                        | R_RISCV_SUB6
+                        | R_RISCV_SET8
+                        | R_RISCV_SET16
+                        | R_RISCV_SET32
+                        | R_RISCV_SET_ULEB128
+                        | R_RISCV_SUB_ULEB128
+                        | R_RISCV_TPREL_HI20
+                        | R_RISCV_TPREL_LO12_I
+                        | R_RISCV_TPREL_LO12_S
+                )
+            {
+                continue;
+            }
             if alloc && rela.rtype() == R_RISCV_64 {
                 abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }

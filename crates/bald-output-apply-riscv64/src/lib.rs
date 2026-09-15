@@ -8,8 +8,8 @@
 //! whole section is processed together: first index every high-part
 //! relocation by the address it sits at, then apply each relocation.
 //!
-//! Linker relaxation (`R_RISCV_RELAX`) is not performed — always correct,
-//! just occasionally a couple of instructions larger than a relaxing linker.
+//! Relaxation decisions come from bald-layout-relax. Apply uses the same
+//! deletion mapping to relocate the compacted instruction stream.
 
 use anyhow::{Result, bail};
 use bald_riscv_encoding::{patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i};
@@ -151,11 +151,12 @@ pub fn apply_section<'link>(
     let tp = layout.tp_addr as i64;
     // With relaxation, `dst` holds the compacted image and a relocation's
     // input offset maps to a shifted output offset (identity when unrelaxed).
-    // Resolve this section's deletions once; each relocation then remaps its
-    // offset with a binary search, avoiding a per-relocation map lookup.
+    // Resolve this section's deletions once and walk them with the relocation
+    // stream. The remapper falls back to a search if an offset moves backward.
     let sec_dels = layout.deletions.section(job.section);
-    let rmap = |o: u64| match sec_dels {
-        Some(sd) => sd.remap(o),
+    let mut remapper = sec_dels.map(|sd| sd.remapper());
+    let mut rmap = |o: u64| match &mut remapper {
+        Some(cursor) => cursor.remap(o),
         None => o,
     };
 
@@ -219,6 +220,14 @@ pub fn apply_section<'link>(
     // GOT/TLS high parts address a GOT slot rather than the symbol itself.
     let mut hi: FxHashMap<u64, i64> = FxHashMap::default();
     for rela in relas {
+        // Only high parts need an index entry. In particular, RELAX markers
+        // must not advance a stateful remapper just to discard the result.
+        if !matches!(
+            rela.rtype(),
+            R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 | R_RISCV_TLS_GD_HI20
+        ) {
+            continue;
+        }
         let p = (job.addr + rmap(rela.r_offset)) as i64;
         let v = match rela.rtype() {
             // A deleted `auipc` means the planner made this pair
@@ -233,13 +242,20 @@ pub fn apply_section<'link>(
             R_RISCV_TLS_GD_HI20 => slot_of(rela.sym(), GotEntry::TlsIndex)? - p,
             _ => continue,
         };
-        hi.insert(job.addr + rmap(rela.r_offset), v);
+        hi.insert(p as u64, v);
     }
 
     for rela in relas {
-        let off = rmap(rela.r_offset) as usize;
         let rtype = rela.rtype();
-        let p = (job.addr + rmap(rela.r_offset)) as i64;
+        if matches!(
+            rtype,
+            R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD
+        ) {
+            continue;
+        }
+        let mapped = rmap(rela.r_offset);
+        let off = mapped as usize;
+        let p = (job.addr + mapped) as i64;
         let err = |what: &str| {
             anyhow::anyhow!(
                 "{}: riscv relocation {} against `{}` {}",

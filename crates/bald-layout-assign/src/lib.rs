@@ -513,9 +513,23 @@ fn build_file_symbols<'link>(
     let outsecs = &context.layout.sections.outsecs;
     let merge = &context.layout.sections.merge;
     let iplt = &context.layout.synthetic.iplt;
+    // RISC-V relaxation repeats assignment between serial planning passes.
+    // Batch short file tasks so idle workers do not repeatedly steal tiny
+    // jobs. Leave at least one batch per worker and retain fine splitting
+    // for the other backends.
+    let files_per_task = if context
+        .files
+        .first()
+        .is_some_and(|f| f.e_machine == bald_elf::EM_RISCV)
+    {
+        (context.files.len() / rayon::current_num_threads()).clamp(1, 4)
+    } else {
+        1
+    };
     context
         .files
         .par_iter()
+        .with_min_len(files_per_task)
         .enumerate()
         .map(|(file_index, object)| {
             // Arena-backed: these tables live for the rest of the link, so a
@@ -787,15 +801,27 @@ pub fn assign_addresses<'link>(
         && bald_performance_policy::symbols::PRODUCTION
             .fast_global_records(resolution.globals.len())
         && deletions.is_empty();
+    // Resolving a small run of RISC-V globals is cheaper than scheduling a
+    // separate task for each subdivision, especially after GC discards most
+    // definitions and relaxation repeats this pass.
+    let symbols_per_task = if options.sections.arch == bald_elf::Arch::Riscv64
+        && resolution.globals.len() / rayon::current_num_threads() >= 128
+    {
+        128
+    } else {
+        1
+    };
     let mut global_records = if prep.emit_symtab {
         if fast_regular_globals {
             GlobalRecords::Fast(collect_global_records(
                 &mut resolution.globals,
+                symbols_per_task,
                 |index, global| resolve_context.resolve_fast(index, global),
             )?)
         } else {
             GlobalRecords::General(collect_global_records(
                 &mut resolution.globals,
+                symbols_per_task,
                 |index, global| resolve_context.resolve_general(index, global),
             )?)
         }
@@ -806,6 +832,7 @@ pub fn assign_addresses<'link>(
         resolution
             .globals
             .par_iter_mut()
+            .with_min_len(symbols_per_task)
             .enumerate()
             .for_each(|(index, global)| {
                 if let Err(error) = resolve_context.resolve_general(index, global) {

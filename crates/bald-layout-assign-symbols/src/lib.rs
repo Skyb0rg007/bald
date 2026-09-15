@@ -68,6 +68,7 @@ pub fn relocation_globals(
 #[inline]
 pub fn collect_global_records<'link, T, F>(
     globals: &mut [bald_resolve_types::Global<'link>],
+    symbols_per_task: usize,
     resolve: F,
 ) -> Result<Vec<Option<T>>>
 where
@@ -77,6 +78,7 @@ where
     let err = std::sync::Mutex::new(None);
     let records = globals
         .par_iter_mut()
+        .with_min_len(symbols_per_task)
         .enumerate()
         .map(|(gidx, global)| match resolve(gidx, global) {
             Ok(record) => record,

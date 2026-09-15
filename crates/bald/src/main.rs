@@ -3,7 +3,7 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
 use bald_error::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
-use bald_input_format::{Detection, InputFormat, detect as detect_input_format};
+use bald_input_format::{Detection, ElfArch, InputFormat, detect_with_elf_arch};
 use bald_output_io::OutputTransaction;
 use bald_pool as pool;
 use bald_process_lifetime::ProcessLifetime;
@@ -305,14 +305,17 @@ fn run() -> std::result::Result<(), CliFailure> {
     // here and then repeated both probes inside `link`.
     // /MACHINE is an explicit PE target. Its library inputs can require
     // /LIBPATH lookup before any concrete object is available to inspect.
-    let detection = if parsed.pe.machine.is_some()
+    let (detection, elf_arch) = if parsed.pe.machine.is_some()
         || parsed.pe.lto_library.is_some()
         || parsed.pe.lto_cache.is_some()
     {
-        Detection::Recognized(InputFormat::Coff)
+        (Detection::Recognized(InputFormat::Coff), None)
     } else {
-        detect_input_format(&parsed.common.inputs, &parsed.pe.definitions)
+        detect_with_elf_arch(&parsed.common.inputs, &parsed.pe.definitions)
     };
+    // RISC-V relaxation alternates serial planning with short parallel
+    // assignment bursts. Skip epoch pinning for empty queues between those bursts.
+    let skip_empty_stealers = elf_arch == Some(ElfArch::Riscv64);
     let input_format = match detection {
         Detection::Recognized(format) => format,
         // Plain text can be a GNU linker script. The ELF input layer owns
@@ -421,7 +424,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     } else if fixed_macho_pool && !defer_pool {
         pool::build(worker_environment, parsed.common.threads).map(Some)
     } else if let Some(estimate) = input_estimate.filter(|_| automatic_route.is_none()) {
-        pool::build_sized(
+        pool::sized_builder(
             worker_environment,
             parsed.common.threads,
             parsed.common.inputs.len(),
@@ -429,6 +432,8 @@ fn run() -> std::result::Result<(), CliFailure> {
             estimate.two_direct_files,
             estimate.small_dynamic_link,
         )
+        .skip_empty_stealers(skip_empty_stealers)
+        .build()
         .map(Some)
     } else {
         Ok(None)
@@ -520,6 +525,7 @@ fn run() -> std::result::Result<(), CliFailure> {
         runtime: bald_elf_driver::LinkRuntime {
             workers: worker_environment,
             route: &route_config,
+            skip_empty_stealers,
         },
         layout_tuning,
         defer_pool,

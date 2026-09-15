@@ -444,7 +444,10 @@ pub fn finish_link_expanded<'link>(
         })
     };
     if let Some(workers) = write_workers {
-        let pool = ProcessLifetime::new(build_primed_route_pool(workers)?);
+        let pool = ProcessLifetime::new(build_primed_route_pool(
+            workers,
+            arch == bald_elf::Arch::Riscv64,
+        )?);
         pool.value().install(write)?;
     } else {
         write()?;

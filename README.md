@@ -690,6 +690,12 @@ does (and more gp-relative ones). The initial-exec and general-dynamic
 TLS sequences are kept as the compiler emitted them, which is what ld does
 with them too.
 
+The [RISC-V performance scorecard](scripts/results/riscv-2026-09-15/relaxation.md)
+covers 19 workloads at 1, 8 and 16 workers. It documents the removal of
+quadratic GP-relaxation scans, verifies byte-identical Bald outputs, and
+records the remaining Wild and Reld gaps. See the
+[benchmark instructions](scripts/bench-riscv.md) to reproduce the corpus and run.
+
 Both cross backends are executed under qemu-user — by the differential
 suite and by the backends' own tests, which link real glibc programs
 (static and dynamic) with bald and run them — and differentially checked

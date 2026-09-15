@@ -9,6 +9,8 @@ use bald_macho as macho;
 use bald_macho_input as macho_input;
 use std::path::{Path, PathBuf};
 
+pub use bald_elf::Arch as ElfArch;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputFormat {
     Elf,
@@ -72,11 +74,27 @@ fn header_evidence(data: &[u8]) -> HeaderEvidence {
     }
 }
 
+fn elf_header_arch(data: &[u8]) -> Option<ElfArch> {
+    if !data.starts_with(&bald_elf::ELF_MAGIC) {
+        return None;
+    }
+    let machine: [u8; 2] = data.get(18..20)?.try_into().ok()?;
+    let machine = match data.get(5)? {
+        1 => u16::from_le_bytes(machine),
+        2 => u16::from_be_bytes(machine),
+        _ => return None,
+    };
+    ElfArch::from_machine(machine)
+}
+
 /// An ar envelope is format-neutral. Inspect members only when every concrete
 /// command-line input was an archive, so ordinary links pay only one tiny
 /// header read. Local storage keeps the archive bytes alive while the parser's
 /// borrowed member views are inspected.
-fn archive_input_format(path: &Path) -> Detection<'_> {
+fn archive_input_format<'input>(
+    path: &'input Path,
+    elf_arch: &mut Option<ElfArch>,
+) -> Detection<'input> {
     let data = match std::fs::read(path) {
         Ok(data) => data,
         Err(source) => {
@@ -93,7 +111,10 @@ fn archive_input_format(path: &Path) -> Detection<'_> {
     if let Ok(members) = archive::parse_archive(&input_context, archive_path, data, thin) {
         for member in members {
             match header_evidence(member.data) {
-                HeaderEvidence::Recognized(format) => return Detection::Recognized(format),
+                HeaderEvidence::Recognized(format) => {
+                    *elf_arch = elf_header_arch(member.data);
+                    return Detection::Recognized(format);
+                }
                 HeaderEvidence::Bitcode => saw_bitcode = true,
                 HeaderEvidence::Unknown => {}
             }
@@ -135,6 +156,26 @@ pub fn detect<'input>(
     inputs: &'input [Input<'_>],
     pe_definitions: &[PathBuf],
 ) -> Detection<'input> {
+    detect_with_elf_arch(inputs, pe_definitions).0
+}
+
+/// Retain the ELF machine from the same header read used for dispatch. This
+/// is a scheduling hint; the input parser still validates every full object
+/// and diagnoses unsupported or mixed architectures.
+pub fn detect_with_elf_arch<'input>(
+    inputs: &'input [Input<'_>],
+    pe_definitions: &[PathBuf],
+) -> (Detection<'input>, Option<ElfArch>) {
+    let mut elf_arch = None;
+    let detection = detect_inner(inputs, pe_definitions, &mut elf_arch);
+    (detection, elf_arch)
+}
+
+fn detect_inner<'input>(
+    inputs: &'input [Input<'_>],
+    pe_definitions: &[PathBuf],
+    elf_arch: &mut Option<ElfArch>,
+) -> Detection<'input> {
     let mut first_archive: Option<&Path> = None;
     let mut first_unknown: Option<&Path> = None;
     let mut first_bitcode: Option<&Path> = None;
@@ -173,7 +214,10 @@ pub fn detect<'input>(
             continue;
         }
         match header_evidence(header) {
-            HeaderEvidence::Recognized(format) => return Detection::Recognized(format),
+            HeaderEvidence::Recognized(format) => {
+                *elf_arch = elf_header_arch(header);
+                return Detection::Recognized(format);
+            }
             HeaderEvidence::Bitcode => {
                 first_bitcode.get_or_insert(path);
             }
@@ -183,7 +227,7 @@ pub fn detect<'input>(
         }
     }
     if let Some(path) = first_archive {
-        match archive_input_format(path) {
+        match archive_input_format(path, elf_arch) {
             Detection::Unknown { .. } => {
                 first_unknown.get_or_insert(path);
             }
@@ -208,6 +252,56 @@ pub fn detect<'input>(
 mod input_format_tests {
     use super::*;
 
+    #[test]
+    fn elf_arch_hint_respects_byte_order_and_truncated_headers() {
+        let mut header = [0u8; 20];
+        header[..4].copy_from_slice(&bald_elf::ELF_MAGIC);
+        header[4] = 2;
+        for endian in [1, 2] {
+            header[5] = endian;
+            let machine = if endian == 1 {
+                bald_elf::EM_RISCV.to_le_bytes()
+            } else {
+                bald_elf::EM_RISCV.to_be_bytes()
+            };
+            header[18..20].copy_from_slice(&machine);
+            assert_eq!(elf_header_arch(&header), Some(ElfArch::Riscv64));
+            for len in 0..20 {
+                assert_eq!(elf_header_arch(&header[..len]), None);
+            }
+        }
+        header[5] = 0;
+        assert_eq!(elf_header_arch(&header), None);
+    }
+
+    #[test]
+    fn retains_elf_arch_for_direct_objects_and_archive_only_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut header = [0u8; 20];
+        header[..4].copy_from_slice(&bald_elf::ELF_MAGIC);
+        header[4] = 2;
+        header[5] = 1;
+        header[18..20].copy_from_slice(&bald_elf::EM_RISCV.to_le_bytes());
+        for archived in [false, true] {
+            let path = dir.path().join(if archived { "only.a" } else { "input.o" });
+            let data = if archived {
+                ar_with_member(&header)
+            } else {
+                header.to_vec()
+            };
+            std::fs::write(&path, data).unwrap();
+            let path_arg = path.display().to_string();
+            let std::ops::ControlFlow::Continue(args) =
+                bald_args::parse([path_arg.as_str()].into_iter()).unwrap()
+            else {
+                unreachable!()
+            };
+            let (detection, arch) = detect_with_elf_arch(&args.common.inputs, &[]);
+            assert!(matches!(detection, Detection::Recognized(InputFormat::Elf)));
+            assert_eq!(arch, Some(ElfArch::Riscv64));
+        }
+    }
+
     fn ar_with_member(body: &[u8]) -> Vec<u8> {
         let mut archive = archive::ARCHIVE_MAGIC.to_vec();
         let mut header = [b' '; 60];
@@ -227,7 +321,7 @@ mod input_format_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("only.a");
         std::fs::write(&path, ar_with_member(body)).unwrap();
-        match archive_input_format(&path) {
+        match archive_input_format(&path, &mut None) {
             Detection::Recognized(format) => format,
             other => panic!("expected recognized archive, got {other:?}"),
         }
