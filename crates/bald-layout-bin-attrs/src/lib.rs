@@ -312,10 +312,36 @@ fn newer_version(left: IsaVersion, right: IsaVersion) -> IsaVersion {
     }
 }
 
+struct ArchMerge {
+    left: Vec<u8>,
+    right: Vec<u8>,
+    output: Vec<u8>,
+}
+
+/// Repeated compiler-produced attributes reach the same canonical merge.
+/// Reuse that exact result, including its validation, without reparsing the
+/// same extension lists for every object. Failed merges never enter the cache.
+fn merge_arch_cached(cache: &mut Option<ArchMerge>, left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
+    if let Some(previous) = cache
+        && previous.left == left
+        && previous.right == right
+    {
+        return Ok(previous.output.clone());
+    }
+    let output = merge_arch_strings(left, right)?;
+    *cache = Some(ArchMerge {
+        left: left.to_vec(),
+        right: right.to_vec(),
+        output: output.clone(),
+    });
+    Ok(output)
+}
+
 fn merge_riscv_attribute(
     merged: &mut BTreeMap<u64, RiscvAttributeValue>,
     tag: u64,
     value: RiscvAttributeValue,
+    arch_cache: &mut Option<ArchMerge>,
 ) -> Result<()> {
     if !matches!(tag, 4 | 5 | 6 | 8 | 10 | 12 | 14 | 16) {
         if tag % 128 < 64 {
@@ -333,7 +359,7 @@ fn merge_riscv_attribute(
     let result = match tag {
         5 => match (&previous, &value) {
             (RiscvAttributeValue::String(a), RiscvAttributeValue::String(b)) => {
-                RiscvAttributeValue::String(merge_arch_strings(a, b)?)
+                RiscvAttributeValue::String(merge_arch_cached(arch_cache, a, b)?)
             }
             _ => bail!("RISC-V architecture attribute has the wrong type"),
         },
@@ -421,13 +447,14 @@ fn encode_riscv_attributes(
 
 pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<Vec<u8>> {
     let mut attributes = BTreeMap::new();
+    let mut arch_cache = None;
     let mut vendors: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
     for &section in inputs {
         let obj = files[section.file().index()];
         let parsed = parse_riscv_attributes(obj.section_bytes(section.section().index())?)
             .with_context(|| format!("{}: invalid .riscv.attributes", obj.name))?;
         for (tag, value) in parsed.file {
-            merge_riscv_attribute(&mut attributes, tag, value)
+            merge_riscv_attribute(&mut attributes, tag, value, &mut arch_cache)
                 .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?;
         }
         for (vendor, raw) in parsed.vendors {
@@ -490,7 +517,29 @@ pub fn is_or_property(pr_type: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_arch_strings, read_uleb};
+    use super::{merge_arch_cached, merge_arch_strings, read_uleb};
+
+    #[test]
+    fn cached_arch_merges_preserve_canonicalization_and_errors() {
+        let mut cache = None;
+        for (left, right) in [
+            ("rv64i2p0_m2p0", "rv64i2p1_a2p1"),
+            ("rv64i2p0_m2p0", "rv64i2p1_a2p1"),
+            ("rv64i2p1_m2p0_a2p1", "rv64i2p1_a2p1"),
+            ("rv64i2p1_m2p0_a2p1", "rv64i2p1_a2p1"),
+            ("rv64i2p0", "rv64e2p0"),
+            ("rv64i2p0", "rv64e2p0"),
+            ("rv64m2p0", "rv64i2p0"),
+            ("rv64i2p1_m2p0_a2p1", "rv64i2p1_a2p1"),
+        ] {
+            assert_eq!(
+                merge_arch_cached(&mut cache, left.as_bytes(), right.as_bytes())
+                    .map_err(|error| error.to_string()),
+                merge_arch_strings(left.as_bytes(), right.as_bytes())
+                    .map_err(|error| error.to_string()),
+            );
+        }
+    }
 
     #[test]
     fn attribute_uleb_respects_record_and_slice_bounds() {

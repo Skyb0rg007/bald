@@ -65,7 +65,21 @@ struct PcRelPairs {
 
 impl PcRelPairs {
     fn new(relas: &[Rela], symbols: &[Sym], shndx: usize) -> Self {
-        let mut index = Self::default();
+        // This index is already lazy. Once needed, count the two populations
+        // so a large section does not repeatedly rehash the same pairs.
+        let (highs, lows) = relas
+            .iter()
+            .fold((0, 0), |(highs, lows), rela| match rela.rtype() {
+                R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20
+                | R_RISCV_TLS_GD_HI20 => (highs + 1, lows),
+                R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S => (highs, lows + 1),
+                _ => (highs, lows),
+            });
+        let mut index = Self {
+            highs: FxHashSet::with_capacity_and_hasher(highs, Default::default()),
+            lows: FxHashMap::with_capacity_and_hasher(lows, Default::default()),
+            links: Vec::with_capacity(lows),
+        };
         for rela in relas {
             match rela.rtype() {
                 R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20

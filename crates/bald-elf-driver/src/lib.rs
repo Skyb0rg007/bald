@@ -54,7 +54,7 @@ fn two_stage_plan(
 pub struct LinkRuntime<'a> {
     pub workers: bald_env::WorkerConfig,
     pub route: &'a route::Config,
-    pub skip_empty_stealers: bool,
+    pub riscv64: bool,
 }
 
 /// Decisions made before the ELF driver takes ownership of execution.
@@ -211,7 +211,7 @@ fn link_inner<'arg: 'link, 'link>(
         );
     }
     if defer_pool {
-        let executor = pool::sized_builder(
+        let builder = pool::sized_builder(
             runtime.workers,
             args.common.threads,
             args.common.inputs.len(),
@@ -219,8 +219,18 @@ fn link_inner<'arg: 'link, 'link>(
             input_estimate.two_direct_files,
             input_estimate.small_dynamic_link,
         )
-        .skip_empty_stealers(runtime.skip_empty_stealers)
-        .build()?;
+        .skip_empty_stealers(runtime.riscv64);
+        let executor = if runtime.riscv64 {
+            let seed = bald_elf_memory::riscv_arena_seed(
+                input_context.storage(),
+                &args.common.inputs,
+                input_estimate,
+                pool::threads(runtime.workers, args.common.threads),
+            );
+            pool::build_seeded(builder, seed, true)?
+        } else {
+            builder.build()?
+        };
         let compact_wide_arena = compact_wide_arena(
             args.common.inputs.len(),
             input_estimate,
@@ -362,7 +372,7 @@ fn link_full<'arg: 'link, 'link>(
     ) {
         let pool = ProcessLifetime::new(build_primed_route_pool(
             post_workers,
-            runtime.skip_empty_stealers,
+            runtime.riscv64,
         )?);
         pool.value().install(|| {
             let mut prepared = prepare_link_expanded(
@@ -471,12 +481,12 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     let mut precreated_post_pool = match plan.lifecycle {
         route::PoolLifecycle::Precreated => Some(build_primed_route_pool(
             plan.post_workers,
-            runtime.skip_empty_stealers,
+            runtime.riscv64,
         )?),
         route::PoolLifecycle::Prewarmed => {
             drop(build_primed_route_pool(
                 plan.post_workers,
-                runtime.skip_empty_stealers,
+                runtime.riscv64,
             )?);
             None
         }
@@ -508,7 +518,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         timer.phase("fast-relink");
     }
     let bootstrap_pool =
-        build_primed_route_pool(plan.bootstrap_workers, runtime.skip_empty_stealers)?;
+        build_primed_route_pool(plan.bootstrap_workers, runtime.riscv64)?;
     let bootstrap_workers = bootstrap_pool.current_num_threads();
     // Keep bootstrap construction out of the expansion sample. In the
     // historical post-first order this also prevents Rayon's one-time process
@@ -595,7 +605,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         let speculative_workers = speculative_pool.current_num_threads();
         drop(speculative_pool);
         (
-            build_primed_route_pool(late.workers, runtime.skip_empty_stealers)?,
+            build_primed_route_pool(late.workers, runtime.riscv64)?,
             route::PoolLifecycle::Fresh,
             Some(speculative_workers),
             Some("expanded"),
@@ -607,7 +617,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
                 let post_pool = match precreated_post_pool.take() {
                     Some(pool) => pool,
                     None => {
-                        build_primed_route_pool(plan.post_workers, runtime.skip_empty_stealers)?
+                        build_primed_route_pool(plan.post_workers, runtime.riscv64)?
                     }
                 };
                 (post_pool, plan.lifecycle)

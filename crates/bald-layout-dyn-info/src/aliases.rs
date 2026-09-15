@@ -64,7 +64,7 @@ pub(super) fn build_copy_aliases<'link>(
             .or_default();
     }
     for (&dso, addresses) in &mut by_dso {
-        for (&name, &symbol) in &dsos[dso.index()].defs {
+        for (&name, &&symbol) in &dsos[dso.index()].defs {
             if symbol.sym_type == STT_OBJECT
                 && let Some(aliases) = addresses.get_mut(&symbol.value)
                 && !is_version_lookup_key(name, symbol.version)

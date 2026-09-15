@@ -356,3 +356,81 @@ where
     let pool = ProcessLifetime::new(pool);
     pool.value().install(operation)
 }
+
+/// Build a pool with compact first arenas installed as its workers start.
+/// This is the shared Wasm/ELF startup path: seeding needs no broadcast or
+/// second synchronization after construction. Caller participation is only
+/// appropriate for process-lifetime pools because Rayon retains its registry.
+pub fn build_seeded(
+    builder: rayon::ThreadPoolBuilder,
+    seed: Option<bald_input_storage::CompactArenaSeed>,
+    use_caller: bool,
+) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    let seed = seed.map(std::sync::Arc::new);
+    let builder = if let Some(seed) = &seed {
+        let seed = std::sync::Arc::clone(seed);
+        builder.start_handler(move |index| seed.install_worker(index))
+    } else {
+        builder
+    };
+    if use_caller && rayon::current_thread_index().is_none() {
+        let pool = builder.use_current_thread().build()?;
+        // Rayon's caller-owned lane does not run the start handler.
+        if let Some(seed) = seed {
+            seed.install_worker(0);
+        }
+        Ok(pool)
+    } else {
+        builder.build()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn seeded_pool_preserves_width_arenas_and_nested_install() {
+        for use_caller in [false, true] {
+            // A caller-owned Rayon registry belongs to this thread's lifetime.
+            std::thread::spawn(move || {
+                let storage = bald_input_storage::LinkStorage::new();
+                let seed = bald_input_storage::CompactArenaSeed::reserve_with_block(
+                    storage.clone(),
+                    4,
+                    512 * 1024,
+                );
+                let pool = super::build_seeded(
+                    rayon::ThreadPoolBuilder::new().num_threads(4),
+                    seed,
+                    use_caller,
+                )
+                .unwrap();
+                assert_eq!(pool.current_num_threads(), 4);
+                assert_eq!(rayon::current_thread_index(), use_caller.then_some(0));
+                let blocks = pool.broadcast(|context| {
+                    storage.with_arena(|arena| {
+                        let block = arena.alloc(8);
+                        assert_eq!(block, &[0; 8]);
+                        block.fill(context.index() as u8 + 1);
+                        &*block
+                    })
+                });
+                for (index, block) in blocks.iter().enumerate() {
+                    assert_eq!(*block, &[index as u8 + 1; 8]);
+                }
+                pool.install(|| {
+                    // Reusing this entry point inside Rayon must build a
+                    // regular nested pool, not try to claim the caller twice.
+                    let nested = super::build_seeded(
+                        rayon::ThreadPoolBuilder::new().num_threads(2),
+                        None,
+                        true,
+                    )
+                    .unwrap();
+                    assert_eq!(nested.install(|| rayon::join(|| 17, || 25)), (17, 25));
+                });
+            })
+            .join()
+            .unwrap();
+        }
+    }
+}

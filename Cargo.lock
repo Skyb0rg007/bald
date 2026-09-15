@@ -34,6 +34,7 @@ dependencies = [
  "bald-elf-driver",
  "bald-elf-driver-inputs",
  "bald-elf-estimate",
+ "bald-elf-memory",
  "bald-env",
  "bald-error",
  "bald-fast-relink-probe",
@@ -311,6 +312,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
+ "bald-input-name",
  "bald-input-storage",
  "bytemuck",
  "rustc-hash",
@@ -556,6 +558,7 @@ dependencies = [
  "bald-args-common",
  "bald-elf",
  "bald-elf-estimate",
+ "bald-input-storage",
  "bald-input-types",
  "bald-output-io",
  "bald-performance-policy",
@@ -2915,6 +2918,7 @@ name = "bald-pool"
 version = "0.1.0"
 dependencies = [
  "bald-env",
+ "bald-input-storage",
  "bald-pool-policy",
  "bald-pool-topology",
  "bald-process-lifetime",

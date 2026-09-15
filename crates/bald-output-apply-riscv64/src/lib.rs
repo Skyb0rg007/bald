@@ -156,16 +156,14 @@ pub fn apply_section<'link>(
     let sec_dels = layout.deletions.section(job.section);
     let mut remapper = sec_dels.map(|sd| sd.remapper());
     let mut rmap = |o: u64| match &mut remapper {
-        Some(cursor) => cursor.remap(o),
-        None => o,
+        Some(cursor) => cursor.relocation(o),
+        None => (o, false, None),
     };
 
     // Relaxation may have removed the high part of an address computation
     // and pointed what remains at `gp` or `tp`. Both questions — was this
     // instruction deleted, and does this one read from a new base register —
     // are answered from the same per-section record.
-    let rebased = |o: u64| sec_dels.and_then(|sd| sd.rebased(o));
-    let deleted_here = |o: u64| sec_dels.is_some_and(|sd| sd.deleted_at(o));
     let gp = layout.gp_addr.unwrap_or(0) as i64;
     let set_rs1 = |insn: u32, reg: u8| (insn & !(0x1f << 15)) | ((reg as u32) << 15);
 
@@ -228,14 +226,13 @@ pub fn apply_section<'link>(
         ) {
             continue;
         }
-        let p = (job.addr + rmap(rela.r_offset)) as i64;
+        let (mapped, deleted, _) = rmap(rela.r_offset);
+        let p = (job.addr + mapped) as i64;
         let v = match rela.rtype() {
             // A deleted `auipc` means the planner made this pair
             // gp-relative; the low part reads its value from here, so this
             // is where the base changes from the (gone) PC to gp.
-            R_RISCV_PCREL_HI20 if deleted_here(rela.r_offset) => {
-                sym_val(rela.sym())? + rela.r_addend - gp
-            }
+            R_RISCV_PCREL_HI20 if deleted => sym_val(rela.sym())? + rela.r_addend - gp,
             R_RISCV_PCREL_HI20 => sym_val(rela.sym())? + rela.r_addend - p,
             R_RISCV_GOT_HI20 => got_slot(rela.sym())? - p,
             R_RISCV_TLS_GOT_HI20 => slot_of(rela.sym(), GotEntry::TpOff)? - p,
@@ -253,7 +250,7 @@ pub fn apply_section<'link>(
         ) {
             continue;
         }
-        let mapped = rmap(rela.r_offset);
+        let (mapped, deleted, rebased) = rmap(rela.r_offset);
         let off = mapped as usize;
         let p = (job.addr + mapped) as i64;
         let err = |what: &str| {
@@ -290,14 +287,14 @@ pub fn apply_section<'link>(
             // (%lo) — the medlow code model, for images that live low.
             // A `lui` the planner deleted is not here to write to: `off`
             // now names the instruction that moved up into its place.
-            R_RISCV_HI20 if deleted_here(rela.r_offset) => {}
+            R_RISCV_HI20 if deleted => {}
             R_RISCV_HI20 => {
                 let insn = set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend);
                 write32(dst, off, insn);
             }
             R_RISCV_LO12_I | R_RISCV_LO12_S => {
                 let (mut v, mut insn) = (sym_val(rela.sym())? + rela.r_addend, read32(dst, off));
-                if let Some(reg) = rebased(rela.r_offset) {
+                if let Some(reg) = rebased {
                     v -= gp;
                     if !(-2048..2048).contains(&v) {
                         return Err(err("is out of gp range after relaxation"));
@@ -313,7 +310,7 @@ pub fn apply_section<'link>(
             }
             // PC-relative pair (medany): auipc %pcrel_hi, then the low part
             // recovered from that same auipc's value.
-            R_RISCV_PCREL_HI20 if deleted_here(rela.r_offset) => {}
+            R_RISCV_PCREL_HI20 if deleted => {}
             R_RISCV_PCREL_HI20 => {
                 let insn = set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend - p);
                 write32(dst, off, insn);
@@ -344,7 +341,7 @@ pub fn apply_section<'link>(
                 let mut insn = read32(dst, off);
                 // The paired `auipc` is gone and `v` came back measured from
                 // gp, so this instruction's base register becomes gp.
-                if let Some(reg) = rebased(rela.r_offset) {
+                if let Some(reg) = rebased {
                     if !(-2048..2048).contains(&v) {
                         return Err(err("is out of gp range after relaxation"));
                     }
@@ -481,7 +478,7 @@ pub fn apply_section<'link>(
                 // instruction's base register up, so it reads from tp
                 // directly. The planner decided that — the pair it belonged
                 // to may be nowhere near this instruction.
-                if let Some(reg) = rebased(rela.r_offset) {
+                if let Some(reg) = rebased {
                     if !(-2048..2048).contains(&v) {
                         return Err(err("is out of tp range after relaxation"));
                     }

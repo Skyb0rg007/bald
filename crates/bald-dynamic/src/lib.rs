@@ -68,7 +68,8 @@ pub struct DsoRef<'link> {
 pub struct SharedObject<'link> {
     pub name: String,
     pub soname: String,
-    pub defs: FxHashMap<&'link [u8], DsoSym<'link>>,
+    /// Plain and versioned names share one link-owned symbol record.
+    pub defs: FxHashMap<&'link [u8], &'link DsoSym<'link>>,
     /// Names this library REFERENCES (undefined dynsym entries). An
     /// executable linking against it must export its own regular
     /// definitions of these names, or the runtime linker can't bind the
@@ -167,7 +168,7 @@ impl<'link> SharedObject<'link> {
         let sections: &'link [Shdr] = cast_slice(data, ehdr.e_shoff, shnum, "section headers")
             .with_context(|| format!("{name}: bad section headers"))?;
 
-        let mut defs: FxHashMap<&'link [u8], DsoSym<'link>> = FxHashMap::default();
+        let mut defs: FxHashMap<&'link [u8], &'link DsoSym<'link>> = FxHashMap::default();
         let mut undefs: Vec<&'link [u8]> = Vec::new();
         let mut strong_undefs: Vec<&'link [u8]> = Vec::new();
         let mut needed: Vec<&'link [u8]> = Vec::new();
@@ -225,8 +226,11 @@ impl<'link> SharedObject<'link> {
                     // key. Rather than leak each key separately (thousands of
                     // tiny allocations for glibc), collect them and pack every
                     // key into one buffer below.
-                    let mut versioned: Vec<(&'link [u8], &'link [u8], DsoSym<'link>)> = Vec::new();
-                    for (i, sym) in syms.iter().enumerate().skip(1) {
+                    let mut versioned: Vec<(&'link [u8], &'link [u8], &'link DsoSym<'link>)> =
+                        Vec::new();
+                    let entries =
+                        storage.with_arena(|arena| arena.slice_uninit::<DsoSym<'link>>(count));
+                    for (i, (sym, entry_slot)) in syms.iter().zip(entries).enumerate().skip(1) {
                         if sym.binding() == STB_LOCAL {
                             continue;
                         }
@@ -279,13 +283,13 @@ impl<'link> SharedObject<'link> {
                         } else {
                             None
                         };
-                        let entry = DsoSym {
+                        let entry: &'link DsoSym<'link> = entry_slot.write(DsoSym {
                             weak: sym.binding() == STB_WEAK,
                             sym_type: sym.sym_type(),
                             size: sym.st_size,
                             value: sym.st_value,
                             version,
-                        };
+                        });
                         // A hidden versym is a non-default compatibility
                         // definition (`name@VERSION`). It may satisfy an
                         // explicit versioned reference below, but it cannot
@@ -294,13 +298,13 @@ impl<'link> SharedObject<'link> {
                         // lookup. Index only unversioned/default definitions
                         // under the base name, preferring strong over weak.
                         if !hidden {
-                            let better = match defs.get(nm) {
-                                None => true,
-                                Some(cur) => cur.weak && !entry.weak,
-                            };
-                            if better {
-                                defs.insert(nm, entry);
-                            }
+                            defs.entry(nm)
+                                .and_modify(|cur| {
+                                    if cur.weak && !entry.weak {
+                                        *cur = entry;
+                                    }
+                                })
+                                .or_insert(entry);
                         }
                         // Defer the explicit versioned name (`base@version`),
                         // which lets a client request a specific version via
@@ -518,8 +522,31 @@ fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {
     if rest.is_empty() {
         return None;
     }
-    let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-    Some(&rest[..end])
+    // Object-file symbols already use the shared bounded/vectorized reader.
+    // Keep this parser's checked u64 offset and None-on-invalid contract.
+    Some(bald_input_name::c_str(rest, 0))
+}
+
+#[cfg(test)]
+mod string_tests {
+    #[test]
+    fn dso_strings_preserve_offsets_empty_names_and_unterminated_tails() {
+        for table in [&b"\0name\0\xfftail\0"[..], &b"unterminated"[..], &b""[..]] {
+            for offset in (0..=table.len() as u64).chain([u64::MAX]) {
+                let expected = usize::try_from(offset)
+                    .ok()
+                    .and_then(|offset| table.get(offset..))
+                    .filter(|rest| !rest.is_empty())
+                    .map(|rest| {
+                        &rest[..rest
+                            .iter()
+                            .position(|&byte| byte == 0)
+                            .unwrap_or(rest.len())]
+                    });
+                assert_eq!(super::c_str(table, offset), expected);
+            }
+        }
+    }
 }
 
 fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {

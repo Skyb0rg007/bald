@@ -640,23 +640,36 @@ const COMPACT_ARENA_REGION: usize = 64 * 1024 * 1024;
 pub struct CompactArenaSeed {
     storage: LinkStorage,
     base: usize,
+    block_bytes: usize,
     slots: Vec<(std::sync::atomic::AtomicBool, usize)>,
 }
 
 impl CompactArenaSeed {
     pub fn reserve(storage: LinkStorage, workers: usize) -> Option<Self> {
-        let workers = workers.min(COMPACT_ARENA_REGION / COMPACT_ARENA_BLOCK);
-        if workers == 0 {
-            return None;
-        }
-        let (base, heads) = map_compact_arena(&storage, workers * COMPACT_ARENA_BLOCK, workers)?;
+        Self::reserve_with_block(storage, workers, COMPACT_ARENA_BLOCK)
+    }
+
+    /// Seed workers with the same configurable first-block size supported by
+    /// `CompactArena::install_current_pool_with_block`.
+    pub fn reserve_with_block(
+        storage: LinkStorage,
+        workers: usize,
+        block_bytes: usize,
+    ) -> Option<Self> {
+        let (workers, bytes) = compact_arena_size(workers, block_bytes)?;
+        let (base, heads) = map_compact_arena(&storage, bytes, workers)?;
         // Mapping owns the drop heads and is itself retained by storage. Keep
         // addresses here so this owned initializer can move into a 'static
         // start handler without borrowing the caller's LinkStorage handle.
         let slots = heads.iter().map(|head| {
             (std::sync::atomic::AtomicBool::new(false), head as *const DropHead as usize)
         }).collect();
-        Some(Self { storage, base, slots })
+        Some(Self {
+            storage,
+            base,
+            block_bytes,
+            slots,
+        })
     }
 
     pub fn install_worker(&self, index: usize) {
@@ -673,8 +686,8 @@ impl CompactArenaSeed {
             // install_compact_block preserves an already active local arena.
             unsafe {
                 let block = std::slice::from_raw_parts_mut(
-                    (self.base + index * COMPACT_ARENA_BLOCK) as *mut u8,
-                    COMPACT_ARENA_BLOCK,
+                    (self.base + index * self.block_bytes) as *mut u8,
+                    self.block_bytes,
                 );
                 arena.install_compact_block(&self.storage, block, &*(*head as *const DropHead));
             }
@@ -706,12 +719,7 @@ impl<'link> CompactArena<'link> {
         storage: &'link LinkStorage,
         block_bytes: usize,
     ) -> Option<Self> {
-        if block_bytes == 0 || !block_bytes.is_multiple_of(8) || block_bytes > COMPACT_ARENA_REGION
-        {
-            return None;
-        }
-        let workers = rayon::current_num_threads().min(COMPACT_ARENA_REGION / block_bytes);
-        let bytes = workers.checked_mul(block_bytes)?;
+        let (workers, bytes) = compact_arena_size(rayon::current_num_threads(), block_bytes)?;
         let (base, drop_heads) = map_compact_arena(storage, bytes, workers)?;
         let arena = Self {
             base,
@@ -745,6 +753,14 @@ impl<'link> CompactArena<'link> {
             ))
         }
     }
+}
+
+fn compact_arena_size(workers: usize, block_bytes: usize) -> Option<(usize, usize)> {
+    if block_bytes == 0 || !block_bytes.is_multiple_of(8) || block_bytes > COMPACT_ARENA_REGION {
+        return None;
+    }
+    let workers = workers.min(COMPACT_ARENA_REGION / block_bytes);
+    (workers != 0).then(|| (workers, workers * block_bytes))
 }
 
 #[cfg(unix)]
@@ -1201,9 +1217,9 @@ mod tests {
 
     #[test]
     fn compact_start_handler_seeds_all_workers_without_replacing_live_ranges() {
-        for workers in [8, 16] {
+        for (workers, block_bytes) in [(8, 256 * 1024), (16, 512 * 1024)] {
             let storage = LinkStorage::new();
-            let seed = std::sync::Arc::new(CompactArenaSeed::reserve(storage.clone(), workers).unwrap());
+            let seed = std::sync::Arc::new(CompactArenaSeed::reserve_with_block(storage.clone(), workers, block_bytes).unwrap());
             let start = seed.clone();
             let pool = rayon::ThreadPoolBuilder::new().num_threads(workers)
                 .start_handler(move |index| start.install_worker(index)).build().unwrap();
@@ -1217,7 +1233,7 @@ mod tests {
                 first.as_ptr() as usize
             });
             for (index, address) in addresses.into_iter().enumerate() {
-                assert_eq!(address, seed.base + index * COMPACT_ARENA_BLOCK);
+                assert_eq!(address, seed.base + index * block_bytes);
             }
         }
     }

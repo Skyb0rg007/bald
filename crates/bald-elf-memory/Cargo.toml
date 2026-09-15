@@ -9,6 +9,7 @@ anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
 bald-input-types = { path = "../bald-input-types" }
+bald-input-storage = { path = "../bald-input-storage" }
 bald-output-io = { path = "../bald-output-io" }
 bald-pool-policy = { path = "../bald-pool-policy" }
 bald-performance-policy = { path = "../bald-performance-policy" }

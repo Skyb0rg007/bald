@@ -157,6 +157,7 @@ impl SectionDels {
             next: 0,
             removed: 0,
             previous: 0,
+            rebase_next: 0,
         }
     }
 
@@ -226,12 +227,57 @@ pub struct SectionRemapper<'a> {
     next: usize,
     removed: u64,
     previous: u64,
+    rebase_next: usize,
 }
 
 impl SectionRemapper<'_> {
+    /// Map a relocation and read its deletion/base-register decisions with
+    /// the same forward walk. Backtracks retain the stateless lookup semantics.
+    #[inline]
+    pub fn relocation(&mut self, off: u64) -> (u64, bool, Option<u8>) {
+        let mapped = self.remap(off);
+        if off > u32::MAX as u64 {
+            return (
+                mapped,
+                self.section.deleted_at(off),
+                self.section.rebased(off),
+            );
+        }
+        let off = off as u32;
+        let deleted = self
+            .section
+            .dels
+            .get(self.next)
+            .is_some_and(|&(start, _)| start == off)
+            || self
+                .next
+                .checked_sub(1)
+                .and_then(|i| self.section.dels.get(i))
+                .is_some_and(|&(start, _)| start == off);
+        while self
+            .section
+            .rebase
+            .get(self.rebase_next)
+            .is_some_and(|&(start, _)| start < off)
+        {
+            self.rebase_next += 1;
+        }
+        let base = self
+            .section
+            .rebase
+            .get(self.rebase_next)
+            .filter(|&&(start, _)| start == off)
+            .map(|&(_, base)| base);
+        (mapped, deleted, base)
+    }
+
     #[inline]
     pub fn remap(&mut self, off: u64) -> u64 {
         if off < self.previous {
+            self.rebase_next = self
+                .section
+                .rebase
+                .partition_point(|&(start, _)| (start as u64) < off);
             self.next = self
                 .section
                 .dels
@@ -262,14 +308,34 @@ mod section_remapper_tests {
             vec![(4, 4)],
             vec![(0, 2), (4, 4), (8, 4), (20, 0), (24, 8)],
         ] {
-            let section = SectionDels::new(ranges);
-            let mut cursor = section.remapper();
-            let offsets = (0..40)
-                .flat_map(|x| [x, x])
-                .chain((0..40).rev())
-                .chain([32, 1, 24, 8, 0, 100]);
-            for off in offsets {
-                assert_eq!(cursor.remap(off), section.remap(off), "offset {off}");
+            let section = SectionDels::with_rebase(ranges, vec![(2, 3), (8, 4), (24, 3)]);
+            for interleave in [false, true] {
+                let mut cursor = section.remapper();
+                let offsets = (0..40).flat_map(|x| [x, x]).chain((0..40).rev()).chain([
+                    32,
+                    1,
+                    24,
+                    8,
+                    0,
+                    100,
+                    u32::MAX as u64 + 3,
+                    8,
+                ]);
+                for off in offsets {
+                    // Remap-only consumers may interleave with relocation queries.
+                    if interleave {
+                        assert_eq!(cursor.remap(off / 2), section.remap(off / 2));
+                    }
+                    assert_eq!(
+                        cursor.relocation(off),
+                        (
+                            section.remap(off),
+                            section.deleted_at(off),
+                            section.rebased(off)
+                        ),
+                        "offset {off}"
+                    );
+                }
             }
         }
     }

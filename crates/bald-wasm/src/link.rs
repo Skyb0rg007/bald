@@ -599,24 +599,14 @@ impl ArchivePool {
             let capacity = bald_pool::threads(environment, opts.threads);
             (capacity >= 8).then(|| {
                 bald_input_storage::CompactArenaSeed::reserve(storage.clone(), capacity)
-                    .map(std::sync::Arc::new)
             }).flatten()
         });
-        let builder = if let Some(seed) = &seed {
-            let seed = std::sync::Arc::clone(seed);
-            builder.start_handler(move |index| seed.install_worker(index))
-        } else {
-            builder
-        };
-        if opts.lto_worker.process_lifetime && rayon::current_thread_index().is_none() {
-            let pool = builder.use_current_thread().build()?;
-            // Rayon's caller-owned lane does not run the start handler.
-            if let Some(seed) = seed {
-                seed.install_worker(0);
-            }
+        let process = opts.lto_worker.process_lifetime && rayon::current_thread_index().is_none();
+        let pool = bald_pool::build_seeded(builder, seed, process)?;
+        if process {
             Ok(Self::Process(bald_process_lifetime::ProcessLifetime::new(pool)))
         } else {
-            Ok(Self::Scoped(builder.build()?))
+            Ok(Self::Scoped(pool))
         }
     }
 }

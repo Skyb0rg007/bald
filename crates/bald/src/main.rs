@@ -315,7 +315,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     };
     // RISC-V relaxation alternates serial planning with short parallel
     // assignment bursts. Skip epoch pinning for empty queues between those bursts.
-    let skip_empty_stealers = elf_arch == Some(ElfArch::Riscv64);
+    let riscv64_input = elf_arch == Some(ElfArch::Riscv64);
     let input_format = match detection {
         Detection::Recognized(format) => format,
         // Plain text can be a GNU linker script. The ELF input layer owns
@@ -419,12 +419,18 @@ fn run() -> std::result::Result<(), CliFailure> {
             })
             .flatten()
     });
+    let link_storage = ProcessLifetime::new(
+        arena_counter.map_or_else(bald_input_storage::LinkStorage::new_one_shot, |counter| {
+            bald_input_storage::LinkStorage::new_one_shot().with_arena_counter(counter)
+        }),
+    );
+    let link_storage = link_storage.value();
     let initial_pool = if let Some(route) = pe_route {
         pool::build(worker_environment, Some(route.bootstrap_workers)).map(Some)
     } else if fixed_macho_pool && !defer_pool {
         pool::build(worker_environment, parsed.common.threads).map(Some)
     } else if let Some(estimate) = input_estimate.filter(|_| automatic_route.is_none()) {
-        pool::sized_builder(
+        let builder = pool::sized_builder(
             worker_environment,
             parsed.common.threads,
             parsed.common.inputs.len(),
@@ -432,9 +438,18 @@ fn run() -> std::result::Result<(), CliFailure> {
             estimate.two_direct_files,
             estimate.small_dynamic_link,
         )
-        .skip_empty_stealers(skip_empty_stealers)
-        .build()
-        .map(Some)
+        .skip_empty_stealers(riscv64_input);
+        if riscv64_input {
+            let seed = bald_elf_memory::riscv_arena_seed(
+                link_storage,
+                &parsed.common.inputs,
+                estimate,
+                pool::threads(worker_environment, parsed.common.threads),
+            );
+            pool::build_seeded(builder, seed, true).map(Some)
+        } else {
+            builder.build().map(Some)
+        }
     } else {
         Ok(None)
     };
@@ -445,12 +460,6 @@ fn run() -> std::result::Result<(), CliFailure> {
             1,
         )
     })?;
-    let link_storage = ProcessLifetime::new(
-        arena_counter.map_or_else(bald_input_storage::LinkStorage::new_one_shot, |counter| {
-            bald_input_storage::LinkStorage::new_one_shot().with_arena_counter(counter)
-        }),
-    );
-    let link_storage = link_storage.value();
     let (args_hash, rename_args_hash) =
         if matches!(input_format, InputFormat::Coff | InputFormat::Macho) {
             let (mut strict, mut rename) = (args_hash, rename_args_hash);
@@ -525,7 +534,7 @@ fn run() -> std::result::Result<(), CliFailure> {
         runtime: bald_elf_driver::LinkRuntime {
             workers: worker_environment,
             route: &route_config,
-            skip_empty_stealers,
+            riscv64: riscv64_input,
         },
         layout_tuning,
         defer_pool,

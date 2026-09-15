@@ -9,6 +9,49 @@ use bald_performance_policy::memory::{
 use bald_pool_policy::PRODUCTION as POOL_POLICY;
 use rayon::prelude::*;
 
+/// Reuse compact first blocks for byte-small RISC-V links. Substantial inputs
+/// repay the ordinary huge-page arena; compiler-driver DSO links retain the
+/// estimator's existing correction for nominal `-l` sizes.
+pub fn riscv_arena_seed(
+    storage: &bald_input_storage::LinkStorage,
+    inputs: &[Input<'_>],
+    estimate: InputEstimate,
+    workers: usize,
+) -> Option<bald_input_storage::CompactArenaSeed> {
+    if estimate.small_dynamic_link
+        || estimate.bytes.is_some_and(|bytes| {
+            let policy = bald_performance_policy::estimate::PRODUCTION;
+            // Below the early-return threshold and metadata-probe cap,
+            // the estimate includes every input. Remove its nominal DSO
+            // search allowance before sizing actual first-block storage.
+            // Truncated estimates remain conservatively unadjusted.
+            let allowance =
+                if !POOL_POLICY.is_byte_large(bytes) && inputs.len() <= policy.max_stats() {
+                    inputs
+                        .iter()
+                        .filter(|input| {
+                            matches!(input.kind, InputKind::Lib(_) | InputKind::Framework(_))
+                                && !input.link_static
+                                && !input.whole_archive
+                        })
+                        .count() as u64
+                        * policy.nominal_library_bytes()
+                } else {
+                    0
+                };
+            POOL_POLICY.is_small_link(bytes.saturating_sub(allowance))
+        })
+    {
+        bald_input_storage::CompactArenaSeed::reserve_with_block(
+            storage.clone(),
+            workers,
+            512 * 1024,
+        )
+    } else {
+        None
+    }
+}
+
 #[inline]
 pub fn compact_wide_arena(
     input_count: usize,
