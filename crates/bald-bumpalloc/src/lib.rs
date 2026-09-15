@@ -156,7 +156,7 @@ pub fn configure_one_shot_process() {
 /// use the advised magazine region too; reusable hosts retain default routing.
 pub fn prefer_huge_pages() {
     #[cfg(target_os = "linux")]
-    PREFER_HUGE_PAGES.store(true, Ordering::Relaxed);
+    let already_preferred = PREFER_HUGE_PAGES.swap(true, Ordering::Relaxed);
     #[cfg(target_os = "linux")]
     if ready() {
         let base = BASE.load(Ordering::Relaxed);
@@ -167,7 +167,21 @@ pub fn prefer_huge_pages() {
         unsafe {
             libc::madvise(base as *mut libc::c_void, bytes, libc::MADV_HUGEPAGE);
         }
+        if !already_preferred {
+            // Rust's startup can fault ordinary pages in the first magazine
+            // before main enables this policy. Its partially populated first
+            // huge page then stays on small pages for a short-lived link.
+            // Leave live allocations and free lists intact, but carve future
+            // buffers from a fresh, untouched chunk after applying the advice.
+            retire_current_magazine();
+        }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn retire_current_magazine() {
+    CUR.set(0);
+    LIM.set(0);
 }
 
 #[cfg(unix)]
@@ -1050,6 +1064,29 @@ mod tests {
             Bump.dealloc(address as *mut u8, layout);
             Bump.dealloc(ptr, layout);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn retiring_startup_magazine_preserves_live_ranges_and_recycling() {
+        std::thread::spawn(|| unsafe {
+            let layout = Layout::from_size_align(1024, 64).unwrap();
+            let old = Bump.alloc(layout);
+            assert!(!old.is_null());
+            std::ptr::write_bytes(old, 0x5a, layout.size());
+            let old_end = LIM.get();
+            retire_current_magazine();
+            let next = Bump.alloc_zeroed(layout);
+            assert!(!next.is_null());
+            assert!(next as usize >= old_end);
+            assert!(std::slice::from_raw_parts(next, layout.size()).iter().all(|&b| b == 0));
+            assert!(std::slice::from_raw_parts(old, layout.size()).iter().all(|&b| b == 0x5a));
+            let grown = Bump.realloc(old, layout, 8192);
+            assert!(!grown.is_null());
+            assert!(std::slice::from_raw_parts(grown, layout.size()).iter().all(|&b| b == 0x5a));
+            Bump.dealloc(next, layout);
+            Bump.dealloc(grown, Layout::from_size_align(8192, 64).unwrap());
+        }).join().unwrap();
     }
 
     #[cfg(target_os = "linux")]

@@ -573,6 +573,15 @@ enum ArchivePool {
 // at most 128 inputs, whose original budget is at most eight workers.
 impl ArchivePool {
     fn new(opts: &Options, environment: bald_env::WorkerConfig, bytes: usize) -> Result<Self> {
+        Self::with_storage(opts, environment, bytes, None)
+    }
+
+    fn with_storage(
+        opts: &Options,
+        environment: bald_env::WorkerConfig,
+        bytes: usize,
+        storage: Option<&bald_input_storage::LinkStorage>,
+    ) -> Result<Self> {
         let builder = bald_pool::sized_builder(
             environment, opts.threads, opts.inputs.len(), Some(bytes as u64), false, false,
         );
@@ -586,8 +595,25 @@ impl ArchivePool {
             builder
         };
         let builder = builder.short_idle_search(true);
+        let seed = storage.and_then(|storage| {
+            let capacity = bald_pool::threads(environment, opts.threads);
+            (capacity >= 8).then(|| {
+                bald_input_storage::CompactArenaSeed::reserve(storage.clone(), capacity)
+                    .map(std::sync::Arc::new)
+            }).flatten()
+        });
+        let builder = if let Some(seed) = &seed {
+            let seed = std::sync::Arc::clone(seed);
+            builder.start_handler(move |index| seed.install_worker(index))
+        } else {
+            builder
+        };
         if opts.lto_worker.process_lifetime && rayon::current_thread_index().is_none() {
             let pool = builder.use_current_thread().build()?;
+            // Rayon's caller-owned lane does not run the start handler.
+            if let Some(seed) = seed {
+                seed.install_worker(0);
+            }
             Ok(Self::Process(bald_process_lifetime::ProcessLifetime::new(pool)))
         } else {
             Ok(Self::Scoped(builder.build()?))
@@ -607,6 +633,54 @@ impl std::ops::Deref for ArchivePool {
 }
 
 const PARSE_MIN_BYTES: usize = 256 * 1024;
+
+#[cfg(test)]
+mod archive_pool_tests {
+    #[test]
+    fn serial_archive_expansion_keeps_parallel_identities_and_first_error() {
+        let storage = bald_input_storage::LinkStorage::default();
+        let context = bald_input_load::InputContext::new(
+            &storage, bald_input_cache_state::CacheHandles::new(None).recorder(),
+            false, false, None,
+        );
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(8).build().unwrap();
+        let mut bytes = bald_input_archive::ARCHIVE_MAGIC.to_vec();
+        let mut offsets = Vec::new();
+        for index in 0..80u8 {
+            offsets.push(bytes.len());
+            let header = format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+                                 "same.o/", 0, 0, 0, "100644", 3);
+            assert_eq!(header.len(), 60);
+            bytes.extend_from_slice(header.as_bytes());
+            bytes.extend_from_slice(&[index, 0, 1, b'\n']);
+        }
+        let parallel = pool.install(|| {
+            bald_input_archive::parse_archive_with_unique_names(&context, "members.a", &bytes, false)
+        }).unwrap();
+        let serial = bald_input_archive::parse_archive_with_unique_names_serial(
+            &context, "members.a", &bytes, false,
+        ).unwrap();
+        assert_eq!(serial.len(), 80);
+        for (index, (serial, parallel)) in serial.iter().zip(&parallel).enumerate() {
+            assert_eq!(serial.name, parallel.name);
+            assert_eq!(serial.data, parallel.data);
+            assert_eq!(serial.data[0], index as u8);
+            assert!(serial.name.contains(&format!("at {}:", offsets[index])));
+        }
+        let mut damaged = bytes.clone();
+        for index in [1, 70] {
+            damaged[offsets[index] + 58] = b'!';
+        }
+        let parallel = pool.install(|| {
+            bald_input_archive::parse_archive_with_unique_names(&context, "members.a", &damaged, false)
+        }).err().unwrap().to_string();
+        let serial = bald_input_archive::parse_archive_with_unique_names_serial(
+            &context, "members.a", &damaged, false,
+        ).err().unwrap().to_string();
+        assert_eq!(serial, parallel);
+        assert!(serial.contains(&format!("offset {}", offsets[1])));
+    }
+}
 
 /// Consecutive eager native inputs can be parsed independently. Drain at input
 /// kind boundaries so archives, stubs, LTO and diagnostics retain their order.
@@ -861,6 +935,7 @@ fn link_impl<'a>(
     let environment = bald_env::workers();
     ensure!(!environment.invalid(), "invalid RAYON_NUM_THREADS");
     let mut archive_pool = None;
+    let mut archive_work = 0usize;
     let mut input_names = Vec::new();
     for (input_index, (path, whole)) in opts.inputs.iter().enumerate() {
         input_names.push(path.to_string_lossy());
@@ -924,39 +999,41 @@ fn link_impl<'a>(
             // The shared parser owns GNU/BSD names, thin-member loading and
             // archive fan-out policy. Keep its work in bald's bounded local
             // pool rather than implicitly starting Rayon's global executor.
+            // A small inline archive cannot repay pool startup by itself.
+            // Count preceding archives as well so interleaved small archives
+            // still activate the requested pool once their combined work grows.
+            // Thin archives retain parallel loading because header bytes do
+            // not describe the amount of external file I/O they require.
             if archive_pool.is_none() {
+                archive_work = archive_work.saturating_add(bytes.len());
+            }
+            if archive_pool.is_none()
+                && (thin || archive_work >= PARSE_MIN_BYTES || eager.substantial())
+            {
                 let eager_bytes: usize = eager.0.iter().map(|(_, bytes)| bytes.len()).sum();
                 let pool_bytes = if eager.0.len() > 1 && eager_bytes >= PARSE_MIN_BYTES {
                     eager_bytes
                 } else {
-                    bytes.len()
+                    archive_work
                 };
-                archive_pool = Some(ArchivePool::new(opts, environment, pool_bytes).or_else(|error| {
+                archive_pool = Some(ArchivePool::with_storage(opts, environment, pool_bytes, Some(storage)).or_else(|error| {
                     parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
                     Err(error)
                 })?);
-                // Wide archive pools otherwise map and trim a separate first
-                // arena on every worker, contending on the process mapping
-                // lock. Seed disjoint compact blocks from one link-owned
-                // reservation; busy workers refill through the usual arena.
-                // The setup broadcast needs more than a root-plus-archive
-                // link to amortize its extra worker synchronization.
-                let pool = archive_pool.as_ref().unwrap();
-                if pool.current_num_threads() > 8 && opts.inputs.len() > 2 {
-                    pool.install(|| {
-                        bald_input_storage::CompactArena::install_current_pool(storage);
-                    });
-                }
             }
             let archive_name = storage.retain(path.display().to_string());
-            let mut members = archive_pool.as_ref().unwrap().install(|| {
-                bald_input_archive::parse_archive_with_unique_names(
-                    context,
-                    archive_name,
-                    bytes,
-                    thin,
+            let members = if let Some(pool) = archive_pool.as_ref() {
+                pool.install(|| {
+                    bald_input_archive::parse_archive_with_unique_names(
+                        context, archive_name, bytes, thin,
+                    )
+                })
+            } else {
+                bald_input_archive::parse_archive_with_unique_names_serial(
+                    context, archive_name, bytes, thin,
                 )
-            }).or_else(|error| {
+            };
+            let mut members = members.or_else(|error| {
                 parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
                 Err(error)
             })?;

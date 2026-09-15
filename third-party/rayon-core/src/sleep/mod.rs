@@ -61,6 +61,10 @@ const ROUNDS_UNTIL_SLEEPING: u32 = ROUNDS_UNTIL_SLEEPY + 1;
 // linker phases. Keep the upstream narrow path unchanged and specialize only
 // the separately dispatched wide loop below.
 const WIDE_ROUNDS_UNTIL_SLEEPY: u32 = 256;
+// Wasm's compact worker arenas finish the short archive bursts quickly.
+// Keep idle searches bounded so those workers do not spend the saved time
+// scanning one another's empty queues during serial linker phases.
+const SHORT_ROUNDS_UNTIL_SLEEPY: u32 = 2;
 
 impl Sleep {
     pub(super) fn new(n_threads: usize) -> Sleep {
@@ -148,19 +152,19 @@ impl Sleep {
         latch: &CoreLatch,
         has_injected_jobs: impl FnOnce() -> bool,
     ) {
-        if idle_state.rounds < 4 {
+        if idle_state.rounds < SHORT_ROUNDS_UNTIL_SLEEPY {
             thread::yield_now();
             idle_state.rounds += 1;
-        } else if idle_state.rounds == 4 {
+        } else if idle_state.rounds == SHORT_ROUNDS_UNTIL_SLEEPY {
             idle_state.jobs_counter = self.announce_sleepy();
             idle_state.rounds += 1;
             thread::yield_now();
-        } else if idle_state.rounds < 4 + 1 {
+        } else if idle_state.rounds < SHORT_ROUNDS_UNTIL_SLEEPY + 1 {
             idle_state.rounds += 1;
             thread::yield_now();
         } else {
-            debug_assert_eq!(idle_state.rounds, 4 + 1);
-            self.sleep(idle_state, latch, 4, has_injected_jobs);
+            debug_assert_eq!(idle_state.rounds, SHORT_ROUNDS_UNTIL_SLEEPY + 1);
+            self.sleep(idle_state, latch, SHORT_ROUNDS_UNTIL_SLEEPY, has_injected_jobs);
         }
     }
 
@@ -394,7 +398,7 @@ mod rearm_tests {
         let latch = owner.as_core_latch();
         let mut idle = sleep.start_looking(0);
         let step = |idle: &mut IdleState| match rounds {
-            4 => sleep.no_work_found_short(idle, latch, || false),
+            SHORT_ROUNDS_UNTIL_SLEEPY => sleep.no_work_found_short(idle, latch, || false),
             ROUNDS_UNTIL_SLEEPY => sleep.no_work_found(idle, latch, || false),
             WIDE_ROUNDS_UNTIL_SLEEPY => sleep.no_work_found_wide(idle, latch, || false),
             _ => unreachable!(),
@@ -426,7 +430,7 @@ mod rearm_tests {
 
     #[test]
     fn short_partial_wake_rearms_sleep_announcement() {
-        partial_wake_refreshes_counter(4);
+        partial_wake_refreshes_counter(SHORT_ROUNDS_UNTIL_SLEEPY);
     }
     #[test]
     fn normal_partial_wake_rearms_sleep_announcement() {

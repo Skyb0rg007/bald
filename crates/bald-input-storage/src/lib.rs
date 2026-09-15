@@ -634,6 +634,54 @@ impl Drop for Mapping {
 const COMPACT_ARENA_BLOCK: usize = 256 * 1024;
 const COMPACT_ARENA_REGION: usize = 64 * 1024 * 1024;
 
+/// Owned first blocks that a worker pool can install from its start handler.
+/// Each slot is claimed once, so even repeated or concurrent index requests
+/// cannot expose the same storage to two thread-local arenas.
+pub struct CompactArenaSeed {
+    storage: LinkStorage,
+    base: usize,
+    slots: Vec<(std::sync::atomic::AtomicBool, usize)>,
+}
+
+impl CompactArenaSeed {
+    pub fn reserve(storage: LinkStorage, workers: usize) -> Option<Self> {
+        let workers = workers.min(COMPACT_ARENA_REGION / COMPACT_ARENA_BLOCK);
+        if workers == 0 {
+            return None;
+        }
+        let (base, heads) = map_compact_arena(&storage, workers * COMPACT_ARENA_BLOCK, workers)?;
+        // Mapping owns the drop heads and is itself retained by storage. Keep
+        // addresses here so this owned initializer can move into a 'static
+        // start handler without borrowing the caller's LinkStorage handle.
+        let slots = heads.iter().map(|head| {
+            (std::sync::atomic::AtomicBool::new(false), head as *const DropHead as usize)
+        }).collect();
+        Some(Self { storage, base, slots })
+    }
+
+    pub fn install_worker(&self, index: usize) {
+        let Some((claimed, head)) = self.slots.get(index) else {
+            return;
+        };
+        if claimed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
+        ALIGN_ARENA.with(|arena| {
+            // SAFETY: the atomic claim grants this slot to only one call.
+            // Distinct slots do not overlap, and storage owns both the zeroed
+            // mapping and its drop heads until all link borrows have ended.
+            // install_compact_block preserves an already active local arena.
+            unsafe {
+                let block = std::slice::from_raw_parts_mut(
+                    (self.base + index * COMPACT_ARENA_BLOCK) as *mut u8,
+                    COMPACT_ARENA_BLOCK,
+                );
+                arena.install_compact_block(&self.storage, block, &*(*head as *const DropHead));
+            }
+        });
+    }
+}
+
 /// One reservation owned by a link for the compact first blocks of a wide
 /// expansion pool.
 pub struct CompactArena<'link> {
@@ -1149,6 +1197,66 @@ mod tests {
                     .all(|&address| (arena.base..arena.base + arena.bytes).contains(&address))
             );
         }
+    }
+
+    #[test]
+    fn compact_start_handler_seeds_all_workers_without_replacing_live_ranges() {
+        for workers in [8, 16] {
+            let storage = LinkStorage::new();
+            let seed = std::sync::Arc::new(CompactArenaSeed::reserve(storage.clone(), workers).unwrap());
+            let start = seed.clone();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(workers)
+                .start_handler(move |index| start.install_worker(index)).build().unwrap();
+            let addresses = pool.broadcast(|context| {
+                let first = storage.with_arena(|arena| arena.alloc(8));
+                first.fill(context.index() as u8 + 1);
+                seed.install_worker(context.index());
+                let second = storage.with_arena(|arena| arena.alloc(8));
+                assert_eq!(first.as_ptr() as usize + 8, second.as_ptr() as usize);
+                assert!(first.iter().all(|&byte| byte == context.index() as u8 + 1));
+                first.as_ptr() as usize
+            });
+            for (index, address) in addresses.into_iter().enumerate() {
+                assert_eq!(address, seed.base + index * COMPACT_ARENA_BLOCK);
+            }
+        }
+    }
+
+    #[test]
+    fn compact_seed_duplicate_claims_on_other_threads_cannot_alias() {
+        let storage = LinkStorage::new();
+        let seed = CompactArenaSeed::reserve(storage.clone(), 1).unwrap();
+        let barrier = std::sync::Barrier::new(8);
+        let buffers = std::thread::scope(|scope| {
+            let jobs: Vec<_> = (0..8u8).map(|index| {
+                let (storage, seed, barrier) = (&storage, &seed, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    seed.install_worker(0);
+                    let bytes = storage.with_arena(|arena| arena.alloc(8));
+                    bytes.fill(index);
+                    (index, bytes)
+                })
+            }).collect();
+            jobs.into_iter().map(|job| job.join().unwrap()).collect::<Vec<_>>()
+        });
+        assert_eq!(buffers.iter().filter(|(_, bytes)| bytes.as_ptr() as usize == seed.base).count(), 1);
+        for (index, bytes) in buffers {
+            assert!(bytes.iter().all(|&byte| byte == index));
+        }
+    }
+
+    #[test]
+    fn compact_seed_owns_mapping_until_its_last_storage_handle_drops() {
+        let storage = LinkStorage::new();
+        let weak = std::sync::Arc::downgrade(&storage.inner);
+        let seed = CompactArenaSeed::reserve(storage.clone(), 1).unwrap();
+        drop(storage);
+        assert!(weak.upgrade().is_some());
+        seed.install_worker(0);
+        seed.storage.with_arena(|arena| arena.alloc(8).fill(42));
+        drop(seed);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]

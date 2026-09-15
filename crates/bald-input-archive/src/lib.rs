@@ -42,7 +42,7 @@ pub fn parse_archive_with_stats<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<ExpandedArchive<'link>> {
-    parse_archive_impl::<false>(context, archive_path, data, thin)
+    parse_archive_impl::<false>(context, archive_path, data, thin, true)
 }
 
 /// Include the member-header offset in each name. LLVM module identifiers and
@@ -54,7 +54,19 @@ pub fn parse_archive_with_unique_names<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin).map(|archive| archive.members)
+    parse_archive_impl::<true>(context, archive_path, data, thin, true).map(|archive| archive.members)
+}
+
+/// Expand a small archive without initializing Rayon's global pool. Callers
+/// that have not yet found enough work for a local pool can defer that startup
+/// while retaining the same member identity, bounds checks and error order.
+pub fn parse_archive_with_unique_names_serial<'link>(
+    context: &bald_input_load::InputContext<'link>,
+    archive_path: &'link str,
+    data: &'link [u8],
+    thin: bool,
+) -> Result<Vec<Member<'link>>> {
+    parse_archive_impl::<true>(context, archive_path, data, thin, false).map(|archive| archive.members)
 }
 
 fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
@@ -62,6 +74,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
     archive_path: &'link str,
     data: &'link [u8],
     thin: bool,
+    allow_parallel: bool,
 ) -> Result<ExpandedArchive<'link>> {
     // Member headers form a chain — each member's size gives the next
     // member's offset — so finding the members cannot be parallelised. But
@@ -205,9 +218,13 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
     // Small archives are not worth a fan-out; a thin one is worth it sooner
     // because every member costs an open and an mmap.
     use bald_performance_policy::extraction::ArchiveParseRoute;
-    let members: Vec<Member<'link>> = match bald_performance_policy::extraction::PRODUCTION
-        .archive_parse(thin, spans.len(), data.len(), rayon::current_num_threads)
-    {
+    let route = if allow_parallel {
+        bald_performance_policy::extraction::PRODUCTION
+            .archive_parse(thin, spans.len(), data.len(), rayon::current_num_threads)
+    } else {
+        ArchiveParseRoute::Serial
+    };
+    let members: Vec<Member<'link>> = match route {
         ArchiveParseRoute::ParallelCoarse => {
             use rayon::prelude::*;
             bald_input_storage::par_collect_ok(spans.par_iter().with_min_len(8).map(one))?

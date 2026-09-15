@@ -75,7 +75,7 @@ class WasmTests(unittest.TestCase):
                 run(AR, 'rcST' if thin else 'rcS', archive, obj)
             flags = ['--no-entry', '--export=result', root, *archives]
             expected = None
-            for threads in [1, 2, 8]:
+            for threads in [1, 2, 8, 16]:
                 run(BINARY, *flags, '--threads='+str(threads), '-o', output)
                 self.assertEqual(self.execute(output, 'e.result()'), 42)
                 if expected is None: expected = output.read_bytes()
@@ -88,7 +88,7 @@ class WasmTests(unittest.TestCase):
                 self.assertIn(b'\x07linking\x02', damaged)
                 damaged_path.write_bytes(damaged.replace(b'\x07linking\x02', b'\x07linking'+bytes([version]), 1))
             first_error = None
-            for threads in [1, 2, 8]:
+            for threads in [1, 2, 8, 16]:
                 output.write_bytes(b'previous output')
                 result = run(BINARY, *flags, '--threads='+str(threads), '-o', output, ok=False)
                 self.assertNotEqual(result.returncode, 0)
@@ -765,6 +765,7 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             if flags in [2,6]:body+=leb(0)
             if flags&1==0:body+=b'\x41'+leb(offset)+b'\x0b'
             if flags&3:body+=bytes([0x70 if flags&4 else 0])
+            header=body
             body+=leb(len(functions))
             for index in functions:body+=(b'\xd2'+leb(index)+b'\x0b') if flags&4 else leb(index)
             altered=self.dir/('elements'+str(flags)+'.o')
@@ -772,6 +773,16 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             for inputs in [[altered],[self.partial([altered])]]:
                 linkers=[BINARY] if flags>=3 and inputs==[altered] and 'LLD 18.' in run(LLD,'--version').stdout else [BINARY,LLD]
                 self.compare(inputs,['--export=result'],'e.result()',42,linkers=linkers)
+            if flags in [0,2,3]:
+                # Even discarded pointer metadata must check its final index.
+                bad=header+leb(2)+leb(functions[0])+leb(0xffffffff)
+                altered.write_bytes(original[:start]+b'\x09'+leb(len(bad))+bad+original[end:])
+                output=self.dir/'bad-elements.wasm'
+                output.write_bytes(b'previous output')
+                result=run(BINARY,'--no-entry','--export=result',altered,'-o',output,ok=False)
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn('invalid element function index',result.stderr)
+                self.assertEqual(output.read_bytes(),b'previous output')
 
     def test_multiple_tables_and_partial_indices(self):
         source=self.dir/'tables.s'
