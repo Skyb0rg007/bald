@@ -29,7 +29,25 @@ impl<'a> NulStrings<'a> {
     }
     #[inline]
     pub fn strings(self) -> impl Iterator<Item = &'a [u8]> {
-        self.0.split_inclusive(|&b| b == 0)
+        self.strings_with(|bytes| bytes.iter().position(|&byte| byte == 0))
+    }
+    /// Iterate using the caller's NUL scanner, keeping runtime dispatch out of
+    /// this no_std crate. The scanner receives only validated nonempty suffixes.
+    #[inline]
+    pub fn strings_with(
+        self,
+        mut find_nul: impl FnMut(&[u8]) -> Option<usize>,
+    ) -> impl Iterator<Item = &'a [u8]> {
+        let mut remaining = self.0;
+        core::iter::from_fn(move || {
+            if remaining.is_empty() {
+                return None;
+            }
+            let end = find_nul(remaining).expect("validated NUL string suffix") + 1;
+            let (string, rest) = remaining.split_at(end);
+            remaining = rest;
+            Some(string)
+        })
     }
 }
 

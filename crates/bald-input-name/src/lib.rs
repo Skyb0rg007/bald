@@ -117,6 +117,14 @@ unsafe fn nul_len_sse2(rest: &[u8]) -> usize {
     }
 }
 
+/// Find a NUL without accepting an unterminated suffix as a string.
+/// Reuses the bounded scanner used for object and dynamic-symbol names.
+#[inline]
+pub fn find_nul(bytes: &[u8]) -> Option<usize> {
+    let len = nul_len(bytes);
+    (len < bytes.len()).then_some(len)
+}
+
 pub fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
     let offset = offset as usize;
     if offset >= strtab.len() {
@@ -693,5 +701,29 @@ mod tests {
         assert_eq!(first.keys().words(), &first_words);
         assert_eq!(second.keys().words(), &second_words);
         assert!(!first.install(&second_words));
+    }
+}
+
+#[cfg(test)]
+mod nul_search_tests {
+    #[test]
+    fn scanner_respects_slice_bounds_alignment_and_termination() {
+        for padding in 0..32 {
+            for length in [0, 1, 7, 15, 16, 31, 32, 63, 64, 255, 1024] {
+                let mut bytes = vec![0xff; padding + length + 2];
+                bytes[padding + length] = 0;
+                let data = &bytes[padding..padding + length + 1];
+                assert_eq!(super::find_nul(data), Some(length));
+                assert_eq!(super::find_nul(&data[..length]), None);
+            }
+        }
+        for data in [&b"\0a\0\0longer string\0\xff\0"[..], &b"unterminated"[..]] {
+            for start in 0..=data.len() {
+                assert_eq!(
+                    super::find_nul(&data[start..]),
+                    data[start..].iter().position(|&b| b == 0)
+                );
+            }
+        }
     }
 }

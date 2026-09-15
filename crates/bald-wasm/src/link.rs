@@ -854,6 +854,11 @@ impl Linked {
 
 pub fn link(opts: &Options, diagnostics: &bald_args_diagnostics::Diagnostics) -> Result<Linked> {
     let storage = bald_input_storage::LinkStorage::new();
+    // Reuse the workers' compact first block on the calling thread too. Tiny
+    // input probes need only ordinary pages; larger links retain arena refill.
+    if let Some(seed) = bald_input_storage::CompactArenaSeed::reserve(storage.clone(), 1) {
+        seed.install_worker(0);
+    }
     let context = bald_input_load::InputContext::new(
         &storage,
         bald_input_cache_state::CacheRecorder::disabled(),

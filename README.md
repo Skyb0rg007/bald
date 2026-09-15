@@ -697,6 +697,9 @@ byte-identical outputs. Three unsupported Wild controls are excluded; Reld
 has three inconclusive comparisons. The changes reuse existing pool, arena,
 string and relocation code. See the
 [benchmark instructions](scripts/bench-riscv.md) to reproduce the corpus and run.
+The [shared-code reuse follow-up](scripts/results/reuse-2026-09-15/summary.md)
+confirms all 54 Wild wins with more samples, while recording seven small
+slowdowns against the previous Bald build.
 
 Both cross backends are executed under qemu-user — by the differential
 suite and by the backends' own tests, which link real glibc programs
@@ -743,6 +746,11 @@ primary screen, direct confirmations, and the remaining 21 losses.
 The [validation and layout follow-up](scripts/results/wasm-2026-09-14/wild-layout-and-validation.md)
 confirms 12–17% gains on three large eight-worker workloads and records 36/54
 lower medians against Wild, the remaining 18 losses, and a zlib timing regression.
+The [shared-code reuse qualification](scripts/results/reuse-2026-09-15/summary.md)
+covers 53 Wasm workloads at 1, 8, 16 and automatic worker counts. Bald confirms
+all 156 comparable Wild wins, averaging 31.3% less link time; 56 unsupported
+comparisons remain excluded. Against the previous Bald build, 144 cells improve
+and 68 are inconclusive, with no confirmed slowdowns.
 
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.
