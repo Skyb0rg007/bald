@@ -939,8 +939,10 @@ fn link_impl<'a>(
                 // arena on every worker, contending on the process mapping
                 // lock. Seed disjoint compact blocks from one link-owned
                 // reservation; busy workers refill through the usual arena.
+                // The setup broadcast needs more than a root-plus-archive
+                // link to amortize its extra worker synchronization.
                 let pool = archive_pool.as_ref().unwrap();
-                if pool.current_num_threads() > 8 {
+                if pool.current_num_threads() > 8 && opts.inputs.len() > 2 {
                     pool.install(|| {
                         bald_input_storage::CompactArena::install_current_pool(storage);
                     });
