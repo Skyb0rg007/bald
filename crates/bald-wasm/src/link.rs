@@ -935,6 +935,16 @@ fn link_impl<'a>(
                     parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
                     Err(error)
                 })?);
+                // Wide archive pools otherwise map and trim a separate first
+                // arena on every worker, contending on the process mapping
+                // lock. Seed disjoint compact blocks from one link-owned
+                // reservation; busy workers refill through the usual arena.
+                let pool = archive_pool.as_ref().unwrap();
+                if pool.current_num_threads() > 8 {
+                    pool.install(|| {
+                        bald_input_storage::CompactArena::install_current_pool(storage);
+                    });
+                }
             }
             let archive_name = storage.retain(path.display().to_string());
             let mut members = archive_pool.as_ref().unwrap().install(|| {

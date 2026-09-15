@@ -1126,27 +1126,29 @@ mod tests {
 
     #[test]
     fn compact_arena_seeds_distinct_worker_blocks() {
-        let storage = LinkStorage::new();
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(4)
-            .build()
-            .unwrap();
-        let arena = pool
-            .install(|| CompactArena::install_current_pool(&storage))
-            .expect("compact reservation");
-        let mut addresses =
-            pool.broadcast(|_| storage.with_arena(|arena| arena.alloc(8).as_mut_ptr() as usize));
-        addresses.sort_unstable();
-        addresses.dedup();
-        assert_eq!(addresses.len(), 4);
-        assert_eq!(arena.bytes, 4 * COMPACT_ARENA_BLOCK);
-        assert_eq!(arena.block_bytes, COMPACT_ARENA_BLOCK);
-        assert_eq!(arena.drop_heads.len(), 4);
-        assert!(
-            addresses
-                .iter()
-                .all(|&address| (arena.base..arena.base + arena.bytes).contains(&address))
-        );
+        for workers in [4, 16] {
+            let storage = LinkStorage::new();
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .unwrap();
+            let arena = pool
+                .install(|| CompactArena::install_current_pool(&storage))
+                .expect("compact reservation");
+            let mut addresses =
+                pool.broadcast(|_| storage.with_arena(|arena| arena.alloc(8).as_mut_ptr() as usize));
+            addresses.sort_unstable();
+            addresses.dedup();
+            assert_eq!(addresses.len(), workers);
+            assert_eq!(arena.bytes, workers * COMPACT_ARENA_BLOCK);
+            assert_eq!(arena.block_bytes, COMPACT_ARENA_BLOCK);
+            assert_eq!(arena.drop_heads.len(), workers);
+            assert!(
+                addresses
+                    .iter()
+                    .all(|&address| (arena.base..arena.base + arena.bytes).contains(&address))
+            );
+        }
     }
 
     #[test]
