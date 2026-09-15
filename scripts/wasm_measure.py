@@ -8,47 +8,67 @@ import subprocess
 import tempfile
 import time
 
+import bench_exec
+import bench_stats
 
-def measure(commands, output, samples, env, rss_samples=0, prepare=None):
+
+def measure(commands, output, samples, env, rss_samples=0, prepare=None,
+            order_key=None, direct_exec=False):
     if samples < 1 or rss_samples < 0:
         raise ValueError('samples must be positive and RSS samples nonnegative')
+    def launch(command):
+        if direct_exec:
+            wall, status, drained, error = bench_exec.run(command, cwd=Path.cwd(), environment=env)
+            if status or not drained:
+                raise RuntimeError(f'link failed or descendants did not drain: {error}')
+            return wall / 1000
+        started = time.perf_counter()
+        subprocess.run(command, check=True, env=env, timeout=120)
+        return time.perf_counter() - started
+
     output = Path(output)
     results = {name: {'instructions': [], 'counter_running_percent': [],
                       'elapsed_seconds': []} for name in commands}
     with tempfile.TemporaryDirectory(prefix='bald-link-measure-') as tmp:
         counters = Path(tmp)/'counters.csv'
         for metric in ('instructions', 'elapsed_seconds', 'max_rss_kib'):
-            for sample in range(rss_samples if metric == 'max_rss_kib' else samples):
-                order = list(commands)
-                if sample % 2:
+            count = rss_samples if metric == 'max_rss_kib' else samples
+            orders = (bench_stats.balanced_arm_orders(list(commands), count, f'{order_key}:{metric}')
+                      if order_key is not None and count else None)
+            for sample in range(count):
+                order = list(orders[sample]) if orders else list(commands)
+                if orders is None and sample % 2:
                     order.reverse()
                 for name in order:
                     if prepare is not None:
                         prepare(name, metric, sample)
                     output.unlink(missing_ok=True)
                     command = commands[name]
+                    if order_key is not None:
+                        results[name].setdefault('sample_orders', {}).setdefault(metric, []).append(order)
                     if metric == 'instructions':
-                        subprocess.run(['perf', 'stat', '--no-big-num', '-x', ',', '-o', str(counters),
-                                        '-e', 'instructions:u', '--', *command], check=True, env=env)
+                        launch(['perf', 'stat', '--no-big-num', '-x', ',', '-o', str(counters),
+                                        '-e', 'instructions:u', '--', *command])
                         event = next(row for row in csv.reader(counters.read_text().splitlines())
                                      if len(row) > 4 and row[2] == 'instructions:u')
                         results[name][metric].append(int(event[0]))
                         results[name]['counter_running_percent'].append(float(event[4]))
                     elif metric == 'elapsed_seconds':
-                        start = time.perf_counter()
-                        subprocess.run(command, check=True, env=env)
-                        results[name][metric].append(time.perf_counter()-start)
+                        results[name][metric].append(launch(command))
                     else:
-                        subprocess.run(['/usr/bin/time', '-f', '%M', '-o', str(counters),
-                                        *command], check=True, env=env)
-                        results[name].setdefault(metric, []).append(int(counters.read_text()))
+                        launch(['/usr/bin/time', '-f', '%M %U %S' if direct_exec else '%M',
+                                '-o', str(counters), *command])
+                        fields = counters.read_text().split()
+                        results[name].setdefault(metric, []).append(int(fields[0]))
+                        if direct_exec:
+                            results[name].setdefault('cpu_seconds', []).append(float(fields[1]) + float(fields[2]))
                     digest = hashlib.sha256(output.read_bytes()).hexdigest()
                     previous = results[name].setdefault('output_sha256', digest)
                     if digest != previous:
                         raise RuntimeError(f'{name}: nondeterministic output across samples')
                     results[name]['output_bytes'] = output.stat().st_size
     for result in results.values():
-        for metric in ('instructions', 'elapsed_seconds', 'max_rss_kib'):
+        for metric in ('instructions', 'elapsed_seconds', 'max_rss_kib', 'cpu_seconds'):
             if metric in result:
                 result['median_'+metric] = statistics.median(result[metric])
     return results

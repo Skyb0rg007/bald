@@ -52,6 +52,7 @@ class LinkerBench(unittest.TestCase):
             self.assertEqual(run([ok, {**ok, 'stdout': 'Name: .debug_info'}]), 'output-policy-failed')
             sections = {**ok, 'stdout': 'Segment { Size: 4 } Segment { Size: 8 }'}
             self.assertEqual(run([ok, sections], max_data_segments=1), 'output-policy-failed')
+            self.assertEqual(run([ok, sections], debug_policy='require'), 'output-policy-failed')
             self.assertEqual(run([ok, sections, {**ok, 'stdout': '41\n'}]), 'runtime-failed')
             self.assertEqual(run([ok, sections, bad]), 'runtime-failed')
 

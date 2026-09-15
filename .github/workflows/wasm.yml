@@ -31,6 +31,20 @@ jobs:
           cargo test --profile ci-test --locked -p bald-wasm
           python3 scripts/test-wasm-package-hosts.py
           python3 scripts/test-wasm-sdk-source.py
+          python3 scripts/test-wasm-measure.py
+          python3 scripts/test-bench-wasm-linkers.py
+          python3 scripts/test-bench-wasm-scorecard.py
+      - name: Benchmark corpus and runtime contracts (no performance gate)
+        run: |
+          sudo apt-get install --no-install-recommends -y strace
+          python3 scripts/prepare-wasm-benchmarks.py --directory "$RUNNER_TEMP/wasm-bench-core" \
+            --bald "$PWD/target/ci-test/bald-wasm"
+          python3 scripts/bench-wasm-scorecard.py \
+            --manifest "$RUNNER_TEMP/wasm-bench-core/manifest.json" \
+            --directory "$RUNNER_TEMP/wasm-bench-preflight" --readobj /usr/bin/llvm-readobj-18 \
+            --threads 1 2 --preflight-only \
+            --case core-startup --case core-dense --case core-archive-25pct \
+            --case core-debug-full --case core-cpp-templates --case core-relocatable
       - name: Differential links and runtime tests
         run: |
           python3 scripts/test-wasm.py target/ci-test/bald-wasm

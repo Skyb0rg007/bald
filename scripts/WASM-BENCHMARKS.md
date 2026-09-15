@@ -1,0 +1,199 @@
+# WebAssembly benchmark scorecard
+
+Use `prepare-wasm-benchmarks.py` to build the corpus once, then
+`bench-wasm-scorecard.py` to compare exact linker invocations. Preparation,
+compilation, input tracing, runtime checks and report generation are outside
+measurement. Existing application captures can join the same campaign.
+
+The default prepared corpus has 20 workloads. `--rustc rustc` adds a captured
+Rust standard-library/collections link; `--lto` adds full and ThinLTO workloads
+for a total of 23. Generated workloads use explicit expected results, and every
+eligible output must pass its runtime contract before measurement.
+
+| Dimension | Core coverage | Larger or specialized campaigns |
+| --- | --- | --- |
+| Startup / input scale | Tiny link, dense code, 100 small objects; `--scale` expands object counts | Captured application manifests and the existing large-code corpus |
+| Languages | C and C++ templates with duplicate COMDAT definitions; optional Rust std | Captured Rust applications, WASI C and Emscripten C++ |
+| Archives | 1%, 25%, 100% extraction; thin archives at 1% and 100% | Large lazy archive/code workloads |
+| GC / relocations | Mostly dead code, function pointers, compressed relocations | Existing resolution-stress, GC and typed-reference fixtures |
+| Data / debug | 1 MiB and 16 MiB data, full debug and stripped debug | Captured debug applications and separate size reports |
+| Wasm modes | wasm32, memory64, shared memory, PIC shared library, relocatable output | Dynamic TLS/pthreads and SDK runtime configurations |
+| LTO | Optional multi-object full and ThinLTO with a matching backend | Captured SDK final links; explicit cold/warm cache experiments remain separate |
+| Workers | Default 1, 8, 16, automatic on a recorded CPU mask | `--threads 1 2 4 8 16 32 0` when the host has enough CPUs |
+
+This is a bounded scorecard, not an attempt to port the entire ELF application
+population or benchmark every feature combination. The specialized acceptance
+suites still own exhaustive semantics; unsupported runtimes must not be
+replaced with structure-only checks.
+
+## Prepare and run
+
+Linux dependencies: Python 3.11+, Clang/LLD/LLVM tools with Wasm support, Node
+with memory64 support (Node 24 works), `strace`, `perf`, and GNU `time`.
+Rust is optional and requires an already installed `wasm32-unknown-unknown`
+target. There are no implicit downloads. Tool paths are explicit so an SDK can
+be used instead of system LLVM.
+
+```sh
+python3 scripts/prepare-wasm-benchmarks.py \
+  --directory /data/wasm-core \
+  --bald "$PWD/target/release/bald-wasm" \
+  --lld /opt/llvm/bin/wasm-ld \
+  --clang /opt/llvm/bin/clang --cxx /opt/llvm/bin/clang++ \
+  --ar /opt/llvm/bin/llvm-ar --node /opt/node/bin/node \
+  --wild /opt/wild/wild --reld /opt/reld/reld --rustc rustc
+
+# Validate first; does not require perf counters.
+taskset -c 0-15 python3 scripts/bench-wasm-scorecard.py \
+  --manifest /data/wasm-core/manifest.json --directory /data/wasm-preflight \
+  --readobj /opt/llvm/bin/llvm-readobj --threads 1 8 16 0 --preflight-only
+
+# Separate primary and independent confirmation, 12 and 24 paired rounds.
+taskset -c 0-15 python3 scripts/bench-wasm-scorecard.py \
+  --manifest /data/wasm-core/manifest.json --directory /data/wasm-campaign \
+  --readobj /opt/llvm/bin/llvm-readobj
+```
+
+Choose CPUs from the host's **allowed affinity**, preferably physical cores.
+The runner rejects explicit widths larger than the available CPU count.
+`0` means native automatic sizing inside that same mask. It does not imply the
+same actual pool size in each linker. The runner records governor, SMT,
+frequency driver, cgroup quota and pressure; it does not alter those controls.
+Use a quiet host and keep builds and other campaigns out of the timing window.
+Directories must be new: neither corpus preparation nor campaigns overwrite
+previous records.
+
+For full/ThinLTO, add `--lto --bald-backend /path/to/package/lib/bald/wasm-lto`
+to preparation, with a backend matching the compiler's LLVM reader. The
+backend files are fingerprinted. These are fresh-output final-link workloads
+with no configured persistent ThinLTO cache. Driver/partial-pipeline timing and
+warm-cache LTO belong in separately labelled campaigns using
+`bench-wasm-captured.py` or `bench-wasm-partial-size.py`.
+
+## Captured applications and before/after gates
+
+`--arms arms.json` accepts a dictionary of exact commands/environments, or a
+manifest containing that dictionary. This supports source-matched optimized
+executables, alternate LLD builds, and a prior Bald baseline. For example:
+
+```json
+{
+  "bald": {"command": ["/opt/bald/new/bald-wasm"]},
+  "before": {"command": ["/opt/bald/previous/bald-wasm"]},
+  "lld": {"command": ["/opt/llvm/bin/wasm-ld"]},
+  "wild": {
+    "command": ["/opt/wild/wild", "-flavor", "wasm", "--no-fork"],
+    "environment": {"WILD_EXPERIMENTAL_PLATFORMS": "1"},
+    "omit_arguments": ["--strip-debug"]
+  }
+}
+```
+
+`omit_arguments` applies when **generating** core or Emscripten application arguments. The provided
+Wild convenience configuration omits its unsupported `--strip-debug` flag;
+the preflight still demands debug-free output in stripped rows. It does not
+omit unsupported features to make their cases pass. All final per-arm
+arguments are visible in the generated manifest. A debug-preserving row
+requires actual debug sections.
+
+Adapt an existing `bench-wasm-linkers.py` capture using explicit arm mappings:
+
+```sh
+python3 scripts/import-wasm-benchmarks.py \
+  --source /data/captured-applications/manifest.json --arms /data/arms.json \
+  --map bald=after --map before=before --map lld=lld --map wild=wild-head \
+  --metadata /data/application-strata.json --output /data/applications.json
+
+python3 scripts/bench-wasm-scorecard.py \
+  --manifest /data/wasm-core/manifest.json --manifest /data/applications.json \
+  --directory /data/wasm-expanded --readobj /opt/llvm/bin/llvm-readobj \
+  --reference bald --baseline before --threads 1 8 16 0
+```
+
+The Emscripten application adapter also accepts native final-link reports from
+`bench-wasm-final.py` and `bench-wasm-partial-size.py`:
+
+```sh
+python3 scripts/prepare-wasm-application-benchmarks.py \
+  --capture-report /data/applications/final-links.json --arms /data/arms.json \
+  --sdk /opt/emsdk --node /opt/emsdk/node/bin/node \
+  --output /data/emscripten-applications.json
+```
+
+It imports the six established Lua, zlib and nlohmann-json wasm32/wasm64 native
+variants. The runtime checker post-links a **copy** with the matching SDK,
+then executes the application contract in Node. The measured output remains
+unchanged. Add this manifest with another `--manifest`; compiler-driver and
+post-link work stay outside timing. Applications with different contracts need
+explicit checker commands, not guessed success criteria.
+
+Use the same arm configuration for both manifests. Duplicate case names and
+conflicting arm/environment/input definitions are rejected. Use `--map reld=-`
+when a capture has no Reld invocation; this leaves that arm explicitly unconfigured. Importing retains
+runtime checks, exact arguments, input hashes and source scope; it does not
+reuse timing samples or invent missing linker arguments. Inputs and SDKs stay
+external, like the ELF capture corpus. Preserve their directories or regenerate
+captures on a new machine. Missing or changed inputs fail closed.
+
+The optional metadata file maps case names to `family`, `language`, `width`,
+`mode` and `population`. For example, a captured ripgrep link can declare
+`{"family":"application","language":"Rust","width":32,"mode":"native","population":"held-out"}`.
+Unknown metadata remains **unclassified**. Generated cases start as
+`generated-unclassified`; the harness does not infer whether a PGO profile has
+seen a workload. Declare training populations only with provenance, keep
+acceptance inputs out of training, and do not combine warmed-cache and fresh
+full-link samples into a headline number.
+
+`--baseline before` enforces output byte identity and the existing 3%
+instruction / non-growing output-size guards in both passes. Cross-linker
+comparisons require semantic equivalence, not identical bytes or layout.
+There is no noisy wall-time CI gate and no requirement that Bald win a campaign.
+A failed reference runtime check or baseline guard makes the command fail.
+Other failed arms remain explicitly unavailable, not wins. A `link-failed`
+status records the actual error; it is not proof that a feature is universally
+unsupported by every version of that linker.
+
+## Measurement and reports
+
+The scorecard reuses ELF's `bench_exec`, `bench_stats`, `bench_env` and
+`bench_manifest` helpers:
+
+- Seeded cyclic/reverse multi-arm schedules balance positions without factorial
+  growth. Workload order changes between passes. Every per-metric arm schedule
+  and raw sample is retained.
+- Wall time starts immediately before direct exec, after launcher setup, and
+  ends at linker-parent exit. Descendants are drained before the next sample,
+  including counter and resource-measurement runs. Timed commands must invoke
+  the linker directly, with no shell/compiler wrapper or detached process.
+- `perf instructions:u`, elapsed time and resource samples are separate.
+  Counters must run at least 99% of the interval. Outputs are removed before
+  every sample, checked for deterministic bytes afterward, and matched to the
+  output validated before timing.
+- Untimed `strace` discovers opened regular files, including resolved libraries
+  and thin members. Inputs, executables, helpers and declared backend files are
+  hashed and rechecked. Shared fingerprints and per-arm output hashes must
+  match between passes. Manifest runtime check tools/assets should be included
+  in `input_sha256`, and backend executables in `fingerprint_files`.
+- CPU uses GNU time's waited-child user+system time, at 0.01-second resolution;
+  very short links can report zero. RSS is the maximum individual-process peak,
+  **not an aggregate cgroup memory peak**. Full ELF cgroup CPU/memory accounting
+  is deliberately not duplicated here; use dedicated profiling for that scope.
+- Ratios use `exp(median(log(reference / competitor)))` over paired rounds.
+  Paired bootstrap intervals preserve within-round covariance. A confirmed win
+  needs its 95% interval below 1 in **both** primary and confirmation. A tiny
+  median lead can therefore be inconclusive.
+- Geometric means are separated by thread setting, competitor and stratum.
+  They report their comparable-cell counts; competitors with different coverage
+  do not have interchangeable denominators. Intervals describe this fixed
+  corpus, not unseen workloads.
+
+`summary.md` is the readable scorecard; `summary.json` retains all cells,
+confidence intervals, strata, coverage exceptions and regression failures.
+`primary/` and `confirmation/` contain raw records and traces. Keep the complete
+campaign directory with the corpus and executable identities when publishing.
+The older harness retains its legacy subprocess boundary unless `--scorecard`
+is selected. **Do not compare new direct-exec results numerically with the old
+subprocess-timed campaign as if the measurement boundary were identical.**
+
+CI runs unit tests and a small preflight selection only. Performance campaigns
+belong on an isolated machine; optional SDK/application suites remain opt-in.

@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Coverage, provenance and statistical acceptance tests; no counters required."""
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import subprocess
+import sys
+import unittest
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name+'.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+score = load('bench-wasm-scorecard')
+prepare = load('prepare-wasm-benchmarks')
+importer = load('import-wasm-benchmarks')
+applications = load('prepare-wasm-application-benchmarks')
+
+
+def report(bald=1, competitor=2):
+    def values(wall):
+        return {'elapsed_seconds': [wall]*6, 'median_elapsed_seconds': wall,
+                'instructions': [100]*6, 'median_instructions': 100,
+                'counter_running_percent': [100]*6, 'output_bytes': 20, 'output_sha256': 'output'}
+    return {'status': 'completed', 'samples_per_metric': 6, 'fingerprints': {'linker': 'same'},
+            'cases': [{'name': 'test', 'threads': 16, 'metadata': {'family': 'archive'},
+                       'preflight': {k: {'status': 'passed', 'output_sha256': 'output'} for k in ['bald', 'lld']},
+                       'results': {'bald': values(bald), 'lld': values(competitor)}}]}
+
+
+class Scorecard(unittest.TestCase):
+    def summarize(self, primary=None, confirmation=None, arms=('bald', 'lld'), baseline=None):
+        return score.summarize({'primary': primary or report(), 'confirmation': confirmation or report()},
+                               'bald', arms, baseline, bootstraps=100)
+
+    def test_independent_confirmed_win(self):
+        result = self.summarize()
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['confirmed_comparisons'][0]['classification'], 'win')
+        self.assertEqual(result['passes']['confirmation']['comparisons'][0]['reference_over_competitor'], .5)
+        self.assertTrue(any(x['stratum'] == 'archive' for x in result['passes']['primary']['aggregates']))
+
+    def test_reversal_does_not_confirm_primary_win(self):
+        result = self.summarize(confirmation=report(3, 2))
+        self.assertEqual(result['confirmed_comparisons'][0]['classification'], 'inconclusive')
+
+    def test_noisy_point_lead_is_not_a_confident_win(self):
+        primary = report()
+        primary['cases'][0]['results']['bald']['elapsed_seconds'] = [.1, 4, .1, 4, .1, 4]
+        primary['cases'][0]['results']['bald']['median_elapsed_seconds'] = 2.05
+        result = self.summarize(primary, copy.deepcopy(primary))
+        self.assertEqual(result['confirmed_comparisons'][0]['classification'], 'inconclusive')
+
+    def test_unsupported_and_unconfigured_arms_stay_in_denominator(self):
+        primary = report()
+        primary['cases'][0]['preflight']['lld'] = {'status': 'link-failed'}
+        del primary['cases'][0]['results']['lld']
+        result = self.summarize(primary, copy.deepcopy(primary), arms=('bald', 'lld', 'reld'))
+        self.assertEqual(len(result['confirmed_comparisons']), 2)
+        self.assertTrue(all(x['classification'] == 'unavailable' for x in result['confirmed_comparisons']))
+        self.assertEqual(result['passes']['primary']['coverage'][0]['arms']['reld'], 'not-configured')
+        self.assertFalse(result['passes']['primary']['aggregates'])
+
+    def test_invalid_reference_fails_campaign(self):
+        primary = report()
+        primary['cases'][0]['preflight']['bald'] = {'status': 'runtime-failed'}
+        del primary['cases'][0]['results']['bald']
+        self.assertEqual(self.summarize(primary)['status'], 'failed')
+
+    def test_missing_or_duplicate_confirmation_cells_rejected(self):
+        for rows in ([], report()['cases'] * 2):
+            confirmation = report()
+            confirmation['cases'] = rows
+            with self.assertRaises(ValueError):
+                self.summarize(confirmation=confirmation)
+
+    def test_changed_inputs_and_outputs_between_passes_rejected(self):
+        confirmation = report()
+        confirmation['fingerprints']['linker'] = 'changed'
+        with self.assertRaisesRegex(ValueError, 'tool changed'):
+            self.summarize(confirmation=confirmation)
+        confirmation = report()
+        confirmation['cases'][0]['preflight']['bald']['output_sha256'] = 'changed'
+        with self.assertRaisesRegex(ValueError, 'output changed'):
+            self.summarize(confirmation=confirmation)
+
+    def test_baseline_guards_apply_even_when_wall_time_wins(self):
+        primary = report()
+        primary['cases'][0]['results']['bald']['median_instructions'] = 104
+        primary['cases'][0]['results']['bald']['instructions'] = [104]*6
+        result = self.summarize(primary, baseline='lld')
+        self.assertEqual(result['status'], 'failed')
+        self.assertTrue(any('median_instructions' in x for x in result['failures']))
+
+    def test_incomplete_counters_and_nonfinite_samples_rejected(self):
+        for metric, value in [('counter_running_percent', 98), ('elapsed_seconds', float('nan'))]:
+            primary = report()
+            primary['cases'][0]['results']['bald'][metric][0] = value
+            with self.assertRaises(ValueError):
+                self.summarize(primary)
+
+    def test_merge_preserves_inputs_and_rejects_conflicts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'manifest.json'
+            manifest = {'scope': 'test', 'arms': {'bald': {'command': ['bald']}},
+                        'input_sha256': {}, 'cases': [{'name': 'one'}]}
+            path.write_text(json.dumps(manifest))
+            merged = score.merge_manifests([path])
+            self.assertIn(str(path.resolve()), merged['input_sha256'])
+            with self.assertRaisesRegex(ValueError, 'duplicate workload'):
+                score.merge_manifests([path, path])
+            other = Path(tmp)/'other.json'
+            manifest['arms']['bald']['command'] = ['different-binary']
+            other.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, 'conflicting arms'):
+                score.merge_manifests([path, other])
+
+    def test_capture_import_preserves_missing_arguments_and_requires_explicit_maps(self):
+        source = {'arms': {'after': {}, 'wild-head': {}}, 'cases': [
+            {'name': 'captured', 'arguments': {'after': ['--no-entry', 'captured.o']}, 'checks': [{'command': ['node']}]}
+        ]}
+        arms = {'bald': {'command': ['new-bald']}, 'wild': {'command': ['wild']}}
+        result = importer.adapt(source, arms, {'bald': 'after', 'wild': 'wild-head'},
+                                {'captured': {'language': 'Rust'}})
+        self.assertEqual(result['cases'][0]['arguments'], {'bald': ['--no-entry', 'captured.o']})
+        self.assertEqual(result['cases'][0]['metadata']['language'], 'Rust')
+        with self.assertRaises(ValueError):
+            importer.adapt(source, arms, {'bald': 'after'}, {})
+        with self.assertRaises(ValueError):
+            importer.adapt(source, arms, {'bald': 'after', 'wild': 'absent'}, {})
+
+    def test_application_capture_retains_flags_and_rebinds_output_threads(self):
+        case = {'case': 'emscripten-json-64-native', 'commands': {'after': {'final':
+            ['old-linker', '-flavor', 'wasm', '--threads=2', '-L/library', 'app.o', '-o', 'old.wasm']}}}
+        converted = applications.convert(case, {'bald': {}}, Path('/sdk'), Path('/node'), Path('/check'))
+        self.assertEqual(converted['arguments']['bald'], ['-L/library', 'app.o', '--threads={threads}'])
+        self.assertEqual(converted['metadata']['width'], 64)
+        self.assertEqual(converted['checks'][0]['stdout'], 'json=ok\n')
+        case['case'] = 'unknown-application'
+        with self.assertRaises(ValueError):
+            applications.convert(case, {'bald': {}}, Path('/sdk'), Path('/node'), Path('/check'))
+
+    def test_post_link_runtime_check_cannot_rewrite_measured_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sdk = root/'sdk/upstream/emscripten'
+            sdk.mkdir(parents=True)
+            emcc = sdk/'emcc'
+            emcc.write_text('#!'+sys.executable+'\nfrom pathlib import Path\nimport sys\nPath(sys.argv[2]).write_bytes(b"rewritten")\n')
+            emcc.chmod(0o755)
+            node = root/'node'
+            node.write_text('#!'+sys.executable+'\nprint("lua=ok")\n')
+            node.chmod(0o755)
+            module = root/'measured.wasm'
+            module.write_bytes(b'original measured output')
+            result = subprocess.run([sys.executable, str(Path(__file__).parent/'fixtures/wasm-bench/check-emscripten.py'),
+                                     str(root/'sdk'), str(node), str(module), '32', 'lua'], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, 'lua=ok\n')
+            self.assertEqual(module.read_bytes(), b'original measured output')
+
+    def test_requested_grid_rejects_cells_missing_from_both_passes(self):
+        manifest = {'cases': [{'name': 'test'}, {'name': 'missing'}]}
+        with self.assertRaisesRegex(ValueError, 'requested case/thread matrix'):
+            score.validate_grid(manifest, [16], report())
+        score.validate_grid({'cases': [{'name': 'test'}]}, [16], report())
+
+    def test_corrupt_median_rejected(self):
+        primary = report()
+        primary['cases'][0]['results']['bald']['median_elapsed_seconds'] = .001
+        with self.assertRaisesRegex(ValueError, 'recorded median'):
+            self.summarize(primary)
+
+    def test_current_direct_capture_input_hashes_and_unresolved_partial_capture(self):
+        case = {'capture': {'final': {'inputs': {'object.o': 'one'}}},
+                'library_search_path_sha256': {'library.a': 'two'}}
+        self.assertEqual(applications.input_hashes(case), {'object.o': 'one', 'library.a': 'two'})
+        case['capture']['partial'] = {'inputs': {}}
+        with self.assertRaisesRegex(ValueError, 'direct capture'):
+            applications.input_hashes(case)
+
+    def test_compiler_proxy_keeps_argv_zero_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)/'multicall'
+            target.write_text('#!/bin/sh\nexit 0\n')
+            target.chmod(0o755)
+            proxy = Path(tmp)/'rustc'
+            proxy.symlink_to(target)
+            self.assertEqual(prepare.executable(proxy), str(proxy))
+
+
+if __name__ == '__main__':
+    unittest.main()

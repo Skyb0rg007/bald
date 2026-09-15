@@ -14,8 +14,12 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
+import sys
 import subprocess
 
+import bench_env
+import bench_manifest
 from wasm_measure import measure
 
 
@@ -51,7 +55,7 @@ def warmup(command, output, env, count):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def preflight(command, checks, output, threads, env, readobj, max_data_segments=None):
+def preflight(command, checks, output, threads, env, readobj, max_data_segments=None, debug_policy="forbid"):
     output.unlink(missing_ok=True)
     result = {'link': checked_run(command, env), 'checks': []}
     if result['link']['returncode'] != 0:
@@ -59,7 +63,9 @@ def preflight(command, checks, output, threads, env, readobj, max_data_segments=
     sections = checked_run([str(readobj), '--sections', str(output)], env)
     result['sections'] = {**sections, 'stdout': '\n'.join(re.findall(
         r'^    (?:Type|Size|Offset|Name):.*$', sections['stdout'], re.MULTILINE))}
-    if sections['returncode'] != 0 or '.debug_' in sections['stdout']:
+    has_debug = '.debug_' in sections['stdout']
+    if (sections['returncode'] != 0 or (debug_policy == 'forbid' and has_debug)
+            or (debug_policy == 'require' and not has_debug)):
         return {**result, 'status': 'output-policy-failed'}
     segment_bytes = [int(n) for n in re.findall(
         r'Segment \{\s*Size: (\d+)', sections['stdout'])]
@@ -95,6 +101,10 @@ def main():
     p.add_argument('--sample-warmups', type=int, default=0,
                    help='untimed fresh-output links of the same arm before each elapsed sample')
     p.add_argument('--preflight-only', action='store_true')
+    p.add_argument('--scorecard', action='store_true',
+                   help='ELF direct-exec timing, balanced multi-arm orders, controlled environment and host provenance')
+    p.add_argument('--order-key', default='wasm-scorecard')
+    p.add_argument('--trace-inputs', action='store_true', help='fingerprint resolved inputs via untimed strace')
     p.add_argument('--case', action='append')
     p.add_argument('--arm', action='append')
     a = p.parse_args()
@@ -107,6 +117,10 @@ def main():
     arms = {k: v for k, v in manifest['arms'].items() if not a.arm or k in a.arm}
     if not arms or (a.arm and set(a.arm) != set(arms)):
         p.error('empty or unknown arm selection')
+    if any(c.get('debug_policy', 'forbid') not in ('forbid', 'allow', 'require') for c in cases):
+        p.error('invalid debug policy')
+    if len({c['name'] for c in cases}) != len(cases) or len(set(a.threads)) != len(a.threads):
+        p.error('duplicate cases or thread counts')
     if any(not c.get('checks') for c in cases):
         p.error('every case requires runtime checks')
     directory = a.directory.resolve()
@@ -119,12 +133,29 @@ def main():
     for arm in arms.values():
         for path in arm.get('fingerprint_files', []) + [arm['command'][0]]:
             fingerprints[path] = digest(path)
+    for helper in ('bench_exec.py', 'bench_stats.py', 'bench_env.py', 'bench_manifest.py'):
+        path = Path(__file__).with_name(helper).resolve()
+        fingerprints[str(path)] = digest(path)
+    if a.scorecard:
+        fingerprint_tools = [sys.executable] + ([] if a.preflight_only else ['perf', '/usr/bin/time'])
+        for tool in fingerprint_tools:
+            path = shutil.which(tool)
+            if path is None:
+                p.error(f'missing measurement tool: {tool}')
+            fingerprints[path] = digest(path)
     verify_files(fingerprints)
-    report = {'scope': manifest['scope'], 'manifest': str(a.manifest.resolve()),
+    cpu_info = Path('/proc/cpuinfo').read_text() if Path('/proc/cpuinfo').exists() else ''
+    cpu_model = next((line.partition(':')[2].strip() for line in cpu_info.splitlines()
+                      if line.startswith('model name')), platform.processor())
+    report = {'cpu_model': cpu_model, 'logical_cpu_count': os.cpu_count(), 'scope': manifest['scope'], 'manifest': str(a.manifest.resolve()),
               'samples_per_metric': a.samples, 'rss_samples': a.rss_samples,
               'warmups': 2, 'affinity': sorted(os.sched_getaffinity(0)),
               'elapsed_sample_warmups': a.sample_warmups,
-              'host': list(platform.uname()), 'fingerprints': fingerprints, 'cases': []}
+              'host': list(platform.uname()), 'fingerprints': fingerprints, 'cases': [],
+              'measurement_contract': 'direct-exec-v1' if a.scorecard else 'subprocess-v1',
+              'order_key': a.order_key if a.scorecard else None,
+              'resource_scope': 'GNU time waited-child CPU (0.01s resolution) and maximum individual-process RSS; not cgroup aggregate',
+              'host_controls_before': bench_manifest.linux_host_controls() if a.scorecard else None}
     def save():
         pending = directory/'results.pending.json'
         pending.write_text(json.dumps(report, indent=2)+'\n')
@@ -133,10 +164,14 @@ def main():
     for case in cases:
         for threads in a.threads:
             output = directory/'out.wasm'
-            env = os.environ.copy()
+            env = bench_env.controlled_environment() if a.scorecard else os.environ.copy()
             for key in ('RAYON_NUM_THREADS', 'BALD_THREADS', 'BALD_LTO_WORKER',
                         'BALD_LTO_BACKEND', 'BALD_REAL_LINKER', 'LD_PRELOAD'):
                 env.pop(key, None)
+            if a.scorecard:
+                for key in ('EM_LLVM_ROOT', 'EMCC_CFLAGS', 'EMCC_CORES', 'BINARYEN_CORES'):
+                    env.pop(key, None)
+                env['BALD_CACHE'] = '0'
             env.update(manifest.get('environment', {}))
             if threads:
                 env['RAYON_NUM_THREADS'] = str(threads)
@@ -149,12 +184,24 @@ def main():
                    'environment': {k: env.get(k) for k in
                                    ('RAYON_NUM_THREADS', 'BALD_THREADS', 'LC_ALL')},
                    'arm_environment': {k: arms[k].get('environment', {}) for k in commands},
-                   'preflight': {}, 'results': {}}
+                   'environment_fingerprints': {k: bench_manifest.environment_fingerprint(v) for k, v in environments.items()} if a.scorecard else {},
+                   'metadata': case.get('metadata', {}), 'preflight': {}, 'results': {}}
             report['cases'].append(row)
             for name, command in commands.items():
                 row['preflight'][name] = preflight(command, case['checks'], output,
                                                    threads, environments[name], a.readobj,
-                                                   case.get('max_data_segments'))
+                                                   case.get('max_data_segments'), case.get('debug_policy', 'forbid'))
+                if a.trace_inputs and row['preflight'][name]['status'] == 'passed':
+                    trace = directory / f'trace-{len(report["cases"])}-{list(commands).index(name)}.txt'
+                    code, error, opened = bench_manifest.trace_command_inputs(
+                        command, cwd=Path.cwd(), environment=environments[name], trace=trace, excluded=[output])
+                    if code:
+                        raise RuntimeError(f'{name}: input trace failed: {error}')
+                    discovered = {str(path): digest(path) for path in opened}
+                    # Never replace an earlier fingerprint with a changed input.
+                    verify_files({path: fingerprints[path] for path in discovered if path in fingerprints})
+                    fingerprints.update(discovered)
+                    row.setdefault('resolved_inputs', {})[name] = discovered
             valid = {k: v for k, v in commands.items()
                      if row['preflight'][k]['status'] == 'passed'}
             save()
@@ -173,7 +220,9 @@ def main():
                         # timing the next fresh-output process.
                         warmup(valid[name], output, measured_env, a.sample_warmups)
                 row['results'] = measure(valid, output, a.samples, measured_env,
-                                         rss_samples=a.rss_samples, prepare=prepare)
+                                         rss_samples=a.rss_samples, prepare=prepare,
+                                         order_key=f'{a.order_key}:{case["name"]}:{threads}' if a.scorecard else None,
+                                         direct_exec=a.scorecard)
                 for name, result in row['results'].items():
                     if result['output_sha256'] != row['preflight'][name]['output_sha256']:
                         raise RuntimeError(f'{name}: measured output differs from validated output')
@@ -183,6 +232,8 @@ def main():
             print(case['name'], threads, {k: (round(row['results'][k]['median_elapsed_seconds']*1000, 3)
                   if k in row['results'] else v['status']) for k, v in row['preflight'].items()}, flush=True)
     verify_files(fingerprints)
+    if a.scorecard:
+        report['host_controls_after'] = bench_manifest.linux_host_controls()
     report['status'] = 'completed'
     save()
 

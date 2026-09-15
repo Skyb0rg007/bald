@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Exercise benchmark gates without requiring performance counters."""
 import unittest
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+import wasm_measure
 from wasm_measure import regressions
 
 class Gates(unittest.TestCase):
@@ -14,5 +18,46 @@ class Gates(unittest.TestCase):
         self.assertFalse(regressions({'x': old}, {'x': {**old, 'elapsed_seconds': [9999]}}))
         for counters in ([], [float('nan')]):
             self.assertTrue(regressions({'x': old}, {'x': {**old, 'counter_running_percent': counters}}))
+
+class Measurement(unittest.TestCase):
+    def test_balanced_three_arm_orders_and_direct_exec_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)/'out.wasm'
+            seen = []
+            def run(command, **kwargs):
+                self.assertFalse(output.exists())
+                counters = Path(command[command.index('-o')+1])
+                counters.write_text('100,,instructions:u,1,100\n' if command[0] == 'perf' else '20 0.01 0.02\n')
+                output.write_bytes(b'constant')
+            def direct(command, **kwargs):
+                self.assertFalse(output.exists())
+                if command[0] in ('perf', '/usr/bin/time'):
+                    run(command)
+                else:
+                    seen.append(command[0])
+                output.write_bytes(b'constant')
+                return 2.0, 0, True, ''
+            with patch.object(wasm_measure.subprocess, 'run', side_effect=run), \
+                 patch.object(wasm_measure.bench_exec, 'run', side_effect=direct):
+                rows = wasm_measure.measure({k: [k] for k in ['A','B','C']}, output, 6, {},
+                                            rss_samples=6, order_key='fixture', direct_exec=True)
+            orders = rows['A']['sample_orders']['elapsed_seconds']
+            for arm in rows:
+                for position in range(3):
+                    self.assertEqual(sum(order[position] == arm for order in orders), 2)
+                self.assertEqual(rows[arm]['median_elapsed_seconds'], .002)
+                self.assertAlmostEqual(rows[arm]['median_cpu_seconds'], .03)
+            self.assertEqual(seen, [arm for order in orders for arm in order])
+
+    def test_undrained_descendants_fail_even_with_successful_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)/'out.wasm'
+            def run(command, **kwargs):
+                Path(command[command.index('-o')+1]).write_text('100,,instructions:u,1,100\n')
+                output.write_bytes(b'constant')
+            with patch.object(wasm_measure.subprocess, 'run', side_effect=run), \
+                 patch.object(wasm_measure.bench_exec, 'run', return_value=(1, 0, False, 'orphan')):
+                with self.assertRaisesRegex(RuntimeError, 'did not drain'):
+                    wasm_measure.measure({'A':['A'],'B':['B']}, output, 2, {}, direct_exec=True)
 
 if __name__ == '__main__': unittest.main()

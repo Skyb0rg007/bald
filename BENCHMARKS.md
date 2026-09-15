@@ -847,6 +847,16 @@ The architecture and the rationale retained from these measurements live in
 [`DESIGN.md`](DESIGN.md). Routing policy and its audit tools live in
 [`routing/README.md`](routing/README.md).
 
+## WebAssembly scorecard
+
+The [WebAssembly benchmark guide](scripts/WASM-BENCHMARKS.md) defines a durable
+core corpus, captured-application imports, thread scaling through 16 and
+automatic sizing, independent confirmation, and per-feature coverage reports.
+The scorecard shares ELF's direct-exec timing, balanced schedules, paired
+statistics, environment controls and input provenance helpers. Unsupported
+Wasm modes stay visible; its CPU/RSS scope is explicitly narrower than the
+ELF cgroup accounting.
+
 ## Benchmark tools
 
 - `scripts/bench-scorecard.py`: canonical Bald/Wild/Reld/Mold fixed matrix.
