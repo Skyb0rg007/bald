@@ -1,56 +1,62 @@
 # WebAssembly benchmark scorecard
 
-Use `prepare-wasm-benchmarks.py` to build the corpus once, then
-`bench-wasm-scorecard.py` to compare exact linker invocations. Preparation,
-compilation, input tracing, runtime checks and report generation are outside
-measurement. Existing application captures can join the same campaign.
+The standard scorecard is **53 required workloads**: 23 core cases including
+Rust and full/ThinLTO, 19 captured application/stress cases, five large-code
+cases, and six Emscripten Lua/zlib/nlohmann-json variants across wasm32/wasm64.
+It compares Bald, LLD, Wild and Reld at **1, 8, 16 and automatic threads**, with
+12 primary and 24 independent confirmation rounds. Unsupported comparator
+invocations remain visible in coverage. Every Bald output must pass its runtime
+contract.
 
-The default prepared corpus has 20 workloads. `--rustc rustc` adds a captured
-Rust standard-library/collections link; `--lto` adds full and ThinLTO workloads
-for a total of 23. Generated workloads use explicit expected results, and every
-eligible output must pass its runtime contract before measurement.
+`prepare-wasm-scorecard.py` assembles the complete suite. Missing toolchains,
+LTO support or application captures fail preparation or preflight. They never
+silently shrink the benchmark. `wasm_benchmark_suite.py` owns the required case
+list; changing standard coverage is a reviewed source change.
 
-| Dimension | Core coverage | Larger or specialized campaigns |
-| --- | --- | --- |
-| Startup / input scale | Tiny link, dense code, 100 small objects; `--scale` expands object counts | Captured application manifests and the existing large-code corpus |
-| Languages | C and C++ templates with duplicate COMDAT definitions; optional Rust std | Captured Rust applications, WASI C and Emscripten C++ |
-| Archives | 1%, 25%, 100% extraction; thin archives at 1% and 100% | Large lazy archive/code workloads |
-| GC / relocations | Mostly dead code, function pointers, compressed relocations | Existing resolution-stress, GC and typed-reference fixtures |
-| Data / debug | 1 MiB and 16 MiB data, full debug and stripped debug | Captured debug applications and separate size reports |
-| Wasm modes | wasm32, memory64, shared memory, PIC shared library, relocatable output | Dynamic TLS/pthreads and SDK runtime configurations |
-| LTO | Optional multi-object full and ThinLTO with a matching backend | Captured SDK final links; explicit cold/warm cache experiments remain separate |
-| Workers | Default 1, 8, 16, automatic on a recorded CPU mask | `--threads 1 2 4 8 16 32 0` when the host has enough CPUs |
+| Dimension | Required standard coverage |
+| --- | --- |
+| Input scale | Tiny startup, dense code, many small objects, five large-code cases |
+| Languages / applications | C, C++ COMDAT/templates, Rust std, ripgrep, pulldown-cmark, WASI zlib, Emscripten Lua/zlib/JSON |
+| Archives | Sparse/dense extraction, thin archives, large lazy archives |
+| GC / relocations | Mostly dead code, function pointers, compressed relocations |
+| Data / debug | 1 MiB and 16 MiB data, full and stripped debug |
+| Wasm modes | wasm32, memory64, shared memory, PIC shared library, relocatable output |
+| LTO | Multi-object full and ThinLTO with a matching backend |
+| Workers | 1, 8, 16 and automatic on a recorded CPU mask |
 
-This is a bounded scorecard, not an attempt to port the entire ELF application
-population or benchmark every feature combination. The specialized acceptance
-suites still own exhaustive semantics; unsupported runtimes must not be
-replaced with structure-only checks.
+CI has a fixed **six-case runtime smoke test**, selected by `--smoke`. It runs
+at one and two threads without timing and labels its report `ci-smoke`.
+A focused `--case` run is labelled `diagnostic`; reduced sampling or a different
+thread matrix also produces a diagnostic report. An incomplete manifest with
+no explicit case selection fails. Only the complete corpus and sampling policy
+can produce a `standard` performance report.
 
 ## Prepare and run
 
-Linux dependencies: Python 3.11+, Clang/LLD/LLVM tools with Wasm support, Node
-with memory64 support (Node 24 works), `strace`, `perf`, and GNU `time`.
-Rust is optional and requires an already installed `wasm32-unknown-unknown`
-target. There are no implicit downloads. Tool paths are explicit so an SDK can
-be used instead of system LLVM.
+Linux dependencies: Python 3.11+, Clang/LLD/LLVM tools with Wasm support, a
+matching Bald LTO backend, Rust with `wasm32-unknown-unknown` installed, an
+Emscripten SDK, Node with memory64 support (Node 24 works), `strace`, `perf`,
+and GNU `time`. Existing captures must be present and match their fingerprints.
+Preparation and measurement do not download dependencies.
+
+Copy [host.example.json](fixtures/wasm-bench/host.example.json) and fill in this
+machine's tool and capture locations. The config specifies six tool paths,
+the four linker commands, the normal/large capture manifests, the application
+capture report, SDK location and source-to-target arm names. It has no switches
+for removing Rust, LTO, applications or large workloads.
 
 ```sh
-python3 scripts/prepare-wasm-benchmarks.py \
-  --directory /data/wasm-core \
-  --bald "$PWD/target/release/bald-wasm" \
-  --lld /opt/llvm/bin/wasm-ld \
-  --clang /opt/llvm/bin/clang --cxx /opt/llvm/bin/clang++ \
-  --ar /opt/llvm/bin/llvm-ar --node /opt/node/bin/node \
-  --wild /opt/wild/wild --reld /opt/reld/reld --rustc rustc
+python3 scripts/prepare-wasm-scorecard.py \
+  --config /data/wasm-host.json --directory /data/wasm-suite
 
-# Validate first; does not require perf counters.
+# Validate the complete standard matrix first; no perf counters required.
 taskset -c 0-15 python3 scripts/bench-wasm-scorecard.py \
-  --manifest /data/wasm-core/manifest.json --directory /data/wasm-preflight \
-  --readobj /opt/llvm/bin/llvm-readobj --threads 1 8 16 0 --preflight-only
+  --manifest /data/wasm-suite/manifest.json --directory /data/wasm-preflight \
+  --readobj /opt/llvm/bin/llvm-readobj --preflight-only
 
-# Separate primary and independent confirmation, 12 and 24 paired rounds.
+# Run the standard scorecard with its fixed coverage and sampling defaults.
 taskset -c 0-15 python3 scripts/bench-wasm-scorecard.py \
-  --manifest /data/wasm-core/manifest.json --directory /data/wasm-campaign \
+  --manifest /data/wasm-suite/manifest.json --directory /data/wasm-campaign \
   --readobj /opt/llvm/bin/llvm-readobj
 ```
 
@@ -63,14 +69,22 @@ Use a quiet host and keep builds and other campaigns out of the timing window.
 Directories must be new: neither corpus preparation nor campaigns overwrite
 previous records.
 
-For full/ThinLTO, add `--lto --bald-backend /path/to/package/lib/bald/wasm-lto`
-to preparation, with a backend matching the compiler's LLVM reader. The
-backend files are fingerprinted. These are fresh-output final-link workloads
-with no configured persistent ThinLTO cache. Driver/partial-pipeline timing and
-warm-cache LTO belong in separately labelled campaigns using
-`bench-wasm-captured.py` or `bench-wasm-partial-size.py`.
+The standard preparer always builds Rust and full/ThinLTO fixtures. Configure
+the Bald arm's `--lto-backend` with a backend matching the compiler's LLVM
+reader, and include its files in `fingerprint_files`. These are fresh-output
+final-link workloads with no configured persistent ThinLTO cache.
+Compiler-driver timing, warm-cache LTO, exhaustive SDK feature combinations
+and aggregate cgroup CPU/memory profiling have separate purposes and remain
+outside this bounded scorecard.
 
-## Captured applications and before/after gates
+## Corpus maintenance and diagnostic tools
+
+The commands below are building blocks for maintaining captures and running
+focused investigations. The standard preparer already calls them and assembles
+all required parts. `prepare-wasm-benchmarks.py` alone builds core fixtures;
+its output is not a complete scorecard.
+
+### Captured applications and before/after gates
 
 `--arms arms.json` accepts a dictionary of exact commands/environments, or a
 manifest containing that dictionary. This supports source-matched optimized
@@ -107,7 +121,7 @@ python3 scripts/import-wasm-benchmarks.py \
 python3 scripts/bench-wasm-scorecard.py \
   --manifest /data/wasm-core/manifest.json --manifest /data/applications.json \
   --directory /data/wasm-expanded --readobj /opt/llvm/bin/llvm-readobj \
-  --reference bald --baseline before --threads 1 8 16 0
+  --reference bald --baseline before --case core-dense --case rust-ripgrep --threads 1 8 16 0
 ```
 
 The Emscripten application adapter also accepts native final-link reports from
@@ -135,7 +149,7 @@ reuse timing samples or invent missing linker arguments. Inputs and SDKs stay
 external, like the ELF capture corpus. Preserve their directories or regenerate
 captures on a new machine. Missing or changed inputs fail closed.
 
-The optional metadata file maps case names to `family`, `language`, `width`,
+A metadata file maps case names to `family`, `language`, `width`,
 `mode` and `population`. For example, a captured ripgrep link can declare
 `{"family":"application","language":"Rust","width":32,"mode":"native","population":"held-out"}`.
 Unknown metadata remains **unclassified**. Generated cases start as
@@ -195,5 +209,5 @@ The older harness retains its legacy subprocess boundary unless `--scorecard`
 is selected. **Do not compare new direct-exec results numerically with the old
 subprocess-timed campaign as if the measurement boundary were identical.**
 
-CI runs unit tests and a small preflight selection only. Performance campaigns
-belong on an isolated machine; optional SDK/application suites remain opt-in.
+CI runs unit tests and the fixed smoke test. The standard performance campaign
+belongs on an isolated machine and includes all required SDK/application cases.

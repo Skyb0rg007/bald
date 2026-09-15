@@ -21,6 +21,8 @@ score = load('bench-wasm-scorecard')
 prepare = load('prepare-wasm-benchmarks')
 importer = load('import-wasm-benchmarks')
 applications = load('prepare-wasm-application-benchmarks')
+standard = load('prepare-wasm-scorecard')
+import wasm_benchmark_suite as suite
 
 
 def report(bald=1, competitor=2):
@@ -35,6 +37,45 @@ def report(bald=1, competitor=2):
 
 
 class Scorecard(unittest.TestCase):
+    def scope(self, names=suite.STANDARD, **kwargs):
+        return suite.campaign_scope([{'name': name} for name in names],
+                                    kwargs.pop('threads', suite.THREADS),
+                                    kwargs.pop('samples', 12), kwargs.pop('confirmation_samples', 24),
+                                    kwargs.pop('rss_samples', 3), kwargs.pop('bootstraps', 4000), **kwargs)
+
+    def test_standard_requires_rust_lto_large_and_every_application(self):
+        self.assertEqual(len(suite.STANDARD), 53)
+        self.assertEqual(self.scope(), 'standard')
+        for name in ['core-rust-collections', 'core-lto-full', 'core-lto-thin',
+                     *suite.LARGE, *suite.APPLICATIONS]:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'incomplete standard'):
+                self.scope([case for case in suite.STANDARD if case != name])
+        with self.assertRaisesRegex(ValueError, 'undeclared workloads'):
+            self.scope([*suite.STANDARD, 'extra'])
+
+    def test_focused_or_reduced_sampling_cannot_claim_standard_scope(self):
+        self.assertEqual(self.scope(['core-startup'], selected=True), 'diagnostic')
+        self.assertEqual(self.scope(threads=[16]), 'diagnostic')
+        for kwargs in [{'samples': 6}, {'confirmation_samples': 12}, {'rss_samples': 0}, {'bootstraps': 100}]:
+            self.assertEqual(self.scope(**kwargs), 'diagnostic')
+        self.assertEqual(self.scope(preflight=True), 'standard-preflight')
+        self.assertEqual(self.scope(suite.SMOKE, smoke=True, preflight=True), 'ci-smoke')
+        with self.assertRaisesRegex(ValueError, 'incomplete standard'):
+            self.scope(['core-startup'], smoke=True)
+
+    def test_host_config_cannot_select_away_required_corpus_parts(self):
+        config = {'tools': dict.fromkeys(['clang', 'cxx', 'ar', 'lld', 'node', 'rustc'], '/tool'),
+                  'arms': dict.fromkeys(['bald', 'lld', 'wild', 'reld'], {}),
+                  'capture_arms': dict.fromkeys(['bald', 'lld', 'wild', 'reld'], '-'),
+                  'normal_manifest': '/normal.json', 'large_manifest': '/large.json',
+                  'application_report': '/apps.json', 'sdk': '/sdk'}
+        standard.validate_config(config)
+        for key in config:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                standard.validate_config({k: v for k, v in config.items() if k != key})
+        with self.assertRaisesRegex(ValueError, 'rustc'):
+            standard.validate_config({**config, 'tools': {k: v for k, v in config['tools'].items() if k != 'rustc'}})
+
     def summarize(self, primary=None, confirmation=None, arms=('bald', 'lld'), baseline=None):
         return score.summarize({'primary': primary or report(), 'confirmation': confirmation or report()},
                                'bald', arms, baseline, bootstraps=100)

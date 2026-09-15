@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Prepare a bounded Wasm benchmark corpus with no downloads or timing.
+"""Build core fixtures for prepare-wasm-scorecard.py and the CI smoke test.
 
 Requires LLVM Wasm tools and Node; Rust's installed wasm32-unknown-unknown
 standard library is used when --rustc is supplied. --lto adds matching-reader
-full/ThinLTO fixtures; configure each arm's backend explicitly in --arms.
+full/ThinLTO fixtures; the standard preparer always requests both and Rust.
+This low-level builder alone does not produce a complete scorecard.
 """
 import argparse
 import hashlib
@@ -215,7 +216,7 @@ def main():
     (d/'preparation.json').write_text(json.dumps({'commands': commands, 'tools': tools, 'scale': a.scale,
         'versions': {name: subprocess.check_output([path, '--version'], env=env, text=True).splitlines()[0]
                      for name, path in tools.items()}}, indent=2)+'\n')
-    print(f'{len(cases)} workloads prepared: {d / "manifest.json"}')
+    print(f'{len(cases)} core fixtures prepared: {d / "manifest.json"}; use prepare-wasm-scorecard.py for the complete suite')
 
 
 if __name__ == '__main__':

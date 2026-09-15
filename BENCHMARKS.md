@@ -850,8 +850,10 @@ The architecture and the rationale retained from these measurements live in
 ## WebAssembly scorecard
 
 The [WebAssembly benchmark guide](scripts/WASM-BENCHMARKS.md) defines a durable
-core corpus, captured-application imports, thread scaling through 16 and
-automatic sizing, independent confirmation, and per-feature coverage reports.
+standard 53-workload corpus including Rust, LTO and real applications, thread
+scaling through 16 and automatic sizing, independent confirmation, and
+per-feature coverage reports. `prepare-wasm-scorecard.py` assembles that full
+corpus; incomplete default campaigns fail and focused runs are labelled diagnostic.
 The scorecard shares ELF's direct-exec timing, balanced schedules, paired
 statistics, environment controls and input provenance helpers. Unsupported
 Wasm modes stay visible; its CPU/RSS scope is explicitly narrower than the

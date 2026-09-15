@@ -17,6 +17,7 @@ import statistics
 import sys
 
 import bench_stats
+import wasm_benchmark_suite as suite
 from wasm_measure import regressions
 
 
@@ -147,6 +148,7 @@ def summarize(reports, reference, arms, baseline=None, bootstraps=4000):
 
 def write_markdown(summary, path):
     lines = ['# WebAssembly scorecard', '',
+             'Campaign scope: **'+summary.get('campaign_scope', 'unclassified')+'**.', '',
              *(['Preflight only: no timing measurements were taken.', ''] if summary.get('preflight_only') else []),
              'Ratios are reference / competitor; lower is better. Wins require a 95% paired bootstrap interval below 1 in both passes. Missing and failed arms are excluded from speed ratios and retained in coverage.', '',
              'Intervals describe noise on this fixed corpus, not performance on unseen applications.', '',
@@ -186,8 +188,13 @@ def main():
     p.add_argument('--bootstraps', type=int, default=4000)
     p.add_argument('--seed', default='wasm-scorecard-v1')
     p.add_argument('--preflight-only', action='store_true', help='validate coverage/runtime without perf or timing')
+    p.add_argument('--smoke', action='store_true', help='fixed six-case CI preflight at 1 and 2 threads; never a performance scorecard')
     p.add_argument('--case', action='append')
     a = p.parse_args()
+    if a.smoke:
+        if a.case:
+            p.error('--smoke owns its fixed case selection')
+        a.case, a.threads, a.preflight_only = list(suite.SMOKE), [1, 2], True
     if min(a.samples, a.confirmation_samples, a.bootstraps) < 2 or a.rss_samples < 0:
         p.error('at least two samples/bootstrap draws are required; RSS count must be nonnegative')
     if not a.threads or min(a.threads) < 0 or len(set(a.threads)) != len(a.threads):
@@ -197,6 +204,8 @@ def main():
         p.error('requested workers exceed available CPUs; select an appropriate taskset mask or smaller --threads')
     manifest = merge_manifests(a.manifest)
     manifest['input_sha256'][str(Path(__file__).resolve())] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    policy = Path(suite.__file__).resolve()
+    manifest['input_sha256'][str(policy)] = hashlib.sha256(policy.read_bytes()).hexdigest()
     arms = list(manifest['arms'])
     if a.reference not in arms or len(arms) < 2 or (a.baseline and (a.baseline not in arms or a.baseline == a.reference)):
         p.error('select a reference and at least one distinct comparator; baseline must be a distinct configured arm')
@@ -206,6 +215,14 @@ def main():
             p.error('unknown selected workload')
     if not manifest['cases']:
         p.error('empty corpus')
+    if not a.case and not {'bald', 'lld', 'wild', 'reld'} <= set(arms):
+        p.error('standard scorecard requires bald, lld, wild and reld arms; use --case for a labelled diagnostic')
+    try:
+        scope = suite.campaign_scope(manifest['cases'], a.threads, a.samples, a.confirmation_samples,
+                                     a.rss_samples, a.bootstraps, selected=bool(a.case), smoke=a.smoke,
+                                     preflight=a.preflight_only)
+    except ValueError as error:
+        p.error(str(error)+'; use prepare-wasm-scorecard.py for the complete suite or --case for a labelled diagnostic')
     a.directory = a.directory.resolve()
     a.directory.mkdir()  # Never reuse a campaign directory.
     (a.directory/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
@@ -232,6 +249,7 @@ def main():
             break
     summary = summarize(reports, a.reference, arms, None if a.preflight_only else a.baseline, a.bootstraps)
     summary['preflight_only'] = a.preflight_only
+    summary['campaign_scope'] = scope
     summary['source_scopes'] = manifest['source_scopes']
     summary['reference'] = a.reference
     summary['seed'] = a.seed

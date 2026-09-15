@@ -1,0 +1,38 @@
+{
+  "tools": {
+    "clang": "/opt/emsdk/upstream/bin/clang",
+    "cxx": "/opt/emsdk/upstream/bin/clang++",
+    "ar": "/opt/emsdk/upstream/bin/llvm-ar",
+    "lld": "/opt/emsdk/upstream/bin/wasm-ld",
+    "node": "/opt/node/bin/node",
+    "rustc": "/opt/rust/bin/rustc"
+  },
+  "arms": {
+    "bald": {
+      "command": ["/opt/bald/bin/bald-wasm", "--lto-backend=/opt/bald/lib/bald/wasm-lto"],
+      "fingerprint_files": [
+        "/opt/bald/lib/bald/wasm-lto/backend.json",
+        "/opt/bald/lib/bald/wasm-lto/bald-lto-worker-22",
+        "/opt/bald/lib/bald/wasm-lto/libLLVM.so.22.0git",
+        "/opt/bald/lib/bald/wasm-lto/libLTO.so",
+        "/opt/bald/lib/bald/wasm-lto/libbald-wasm-metadata.so"
+      ]
+    },
+    "lld": {"command": ["/opt/emsdk/upstream/bin/wasm-ld"]},
+    "wild": {
+      "command": ["/opt/wild/wild", "-flavor", "wasm", "--no-fork"],
+      "environment": {"WILD_EXPERIMENTAL_PLATFORMS": "1"},
+      "omit_arguments": ["--strip-debug"]
+    },
+    "reld": {
+      "command": ["/opt/reld/reld", "-flavor", "wasm", "--no-fork"],
+      "environment": {"WILD_EXPERIMENTAL_PLATFORMS": "1"},
+      "omit_arguments": ["--strip-debug"]
+    }
+  },
+  "normal_manifest": "/data/captures/normal-manifest.json",
+  "large_manifest": "/data/captures/large-manifest.json",
+  "capture_arms": {"bald": "after", "lld": "lld", "wild": "wild-head", "reld": "-"},
+  "application_report": "/data/captures/application-final-links.json",
+  "sdk": "/opt/emsdk"
+}
