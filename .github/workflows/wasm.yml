@@ -34,6 +34,8 @@ jobs:
           python3 scripts/test-wasm-measure.py
           python3 scripts/test-bench-wasm-linkers.py
           python3 scripts/test-bench-wasm-scorecard.py
+          python3 scripts/test-bench-riscv.py
+          python3 scripts/test-bench-many-core.py
       - name: Benchmark corpus and runtime contracts (no performance gate)
         run: |
           sudo apt-get install --no-install-recommends -y strace

@@ -77,6 +77,13 @@ matched physical-core widths, all-logical-CPU SMT, and unrestricted automatic
 policy separately. On the EPYC host the fixed grid is 1/4/8/16/32/48/96/auto,
 with every workload in both passes.
 
+The [2026-09-16 publication](scripts/results/many-core-2026-09-16/summary.md)
+contains 424 Wasm and 152 RISC-V cells per pass against refreshed Wild and
+Reld builds, including separate ordinary-release and PGO Wild arms. It retains
+all losses and inconclusive comparisons, raw measurements and scaling charts.
+The broader coverage exposes a dense RISC-V archive loss to Wild at 96 threads
+and two Wasm thin-archive losses to LLD at that width.
+
 ## Latest published results
 
 These are dated snapshots, not promises about an arbitrary checkout or host.

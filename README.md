@@ -701,6 +701,13 @@ The [shared-code reuse follow-up](scripts/results/reuse-2026-09-15/summary.md)
 confirms all 54 Wild wins with more samples, while recording seven small
 slowdowns against the previous Bald build.
 
+The [many-core follow-up](scripts/results/many-core-2026-09-16/summary.md)
+extends the full corpus to 1/4/8/16/32/48/96/automatic workers. Against refreshed
+Wild, it records 138 wins, five inconclusive comparisons and one loss; Wild-PGO
+has 136 wins, seven inconclusive comparisons and one loss. Eight cells per
+build are unsupported. The dense 256-object archive at 96 threads is the
+confirmed loss against both Wild builds.
+
 Both cross backends are executed under qemu-user — by the differential
 suite and by the backends' own tests, which link real glibc programs
 (static and dynamic) with bald and run them — and differentially checked
@@ -751,6 +758,12 @@ covers 53 Wasm workloads at 1, 8, 16 and automatic worker counts. Bald confirms
 all 156 comparable Wild wins, averaging 31.3% less link time; 56 unsupported
 comparisons remain excluded. Against the previous Bald build, 144 cells improve
 and 68 are inconclusive, with no confirmed slowdowns.
+
+The [many-core scorecard](scripts/results/many-core-2026-09-16/summary.md)
+runs all 53 workloads at 1/4/8/16/32/48/96/automatic workers: 424 cells per pass.
+Against each refreshed Wild build (ordinary release and PGO), it records
+309 wins, three inconclusive comparisons and no confirmed losses; 112 cells
+are unsupported. Two thin-archive losses to LLD at 96 threads are also retained.
 
 See [DESIGN.md](DESIGN.md) for the current architecture and the implementation
 record behind the ELF, Mach-O, and PE/COFF backends.
