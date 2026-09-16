@@ -34,8 +34,8 @@ def verify_files(files):
 
 
 def expand(command, output, threads):
-    return [arg.replace('{output}', str(output)).replace('{threads}', str(threads))
-            for arg in command if threads or arg != '--threads={threads}']
+    return [arg.replace('{output}', str(output))
+            for arg in bench_env.thread_command(command, threads)]
 
 
 def checked_run(command, env, **kwargs):
@@ -173,8 +173,7 @@ def main():
                     env.pop(key, None)
                 env['BALD_CACHE'] = '0'
             env.update(manifest.get('environment', {}))
-            if threads:
-                env['RAYON_NUM_THREADS'] = str(threads)
+            env = bench_env.thread_environment(env, threads)
             commands = {name: expand([*arm['command'], *case['arguments'][name],
                                       '-o', '{output}'], output, threads)
                         for name, arm in arms.items() if name in case['arguments']}

@@ -38,6 +38,8 @@ class LinkerBench(unittest.TestCase):
         args = ['tool', '--threads={threads}', '-o', '{output}']
         self.assertEqual(bench.expand(args, '/out', 8), ['tool', '--threads=8', '-o', '/out'])
         self.assertEqual(bench.expand(args, '/out', 0), ['tool', '-o', '/out'])
+        self.assertEqual(bench.expand(['wild', '--thread-count={threads}'], '/out', 0), ['wild'])
+        self.assertEqual(bench.expand(['wild', '--thread-count={threads}'], '/out', 96), ['wild', '--thread-count=96'])
 
     def test_preflight_failures(self):
         ok = {'returncode': 0, 'stdout': '', 'stderr': ''}

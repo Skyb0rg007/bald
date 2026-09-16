@@ -1,5 +1,8 @@
 # RISC-V ELF performance scorecard
 
+For complete host-wide scaling, use the [many-core runner](bench-many-core.md).
+The command below preserves the original 1/8/16 comparison.
+
 Prepare inputs separately from timing:
 
 ```sh

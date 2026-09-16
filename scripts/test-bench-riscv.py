@@ -11,6 +11,24 @@ SPEC=importlib.util.spec_from_file_location('riscv_bench',Path(__file__).with_na
 MODULE=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(MODULE)
 
 class ScorecardTests(unittest.TestCase):
+    def test_all_named_workloads_are_required(self):
+        cases = [dict(name=name) for name in MODULE.REQUIRED_CASES]
+        MODULE.require_cases(cases)
+        for invalid in (cases[:-1], cases[:-1]+[cases[0]], cases[:-1]+[dict(name='substitute')]):
+            with self.assertRaisesRegex(ValueError, 'workloads'):
+                MODULE.require_cases(invalid)
+
+    def test_automatic_clears_prior_width_and_preserves_unrelated_options(self):
+        environment = {'LC_ALL': 'C', 'RAYON_NUM_THREADS': '96'}
+        automatic = MODULE.thread_environment(environment, 0)
+        self.assertEqual(automatic, {'LC_ALL': 'C'})
+        self.assertEqual(environment['RAYON_NUM_THREADS'], '96')
+        self.assertEqual(MODULE.thread_environment(automatic, 48)['RAYON_NUM_THREADS'], '48')
+        for option in ('--threads={threads}', '--thread-count={threads}'):
+            command = ['wild', '--no-fork', option, '-m', 'elf64lriscv']
+            self.assertEqual(MODULE.thread_command(command, 0), ['wild', '--no-fork', '-m', 'elf64lriscv'])
+            self.assertIn(option.replace('{threads}', '96'), MODULE.thread_command(command, 96))
+
     def test_failed_link_cannot_reuse_a_previous_output(self):
         with tempfile.TemporaryDirectory() as d:
             output=Path(d)/'out';output.write_bytes(b'previous valid output')

@@ -69,6 +69,14 @@ score measures linker work rather than storage latency. Incremental comparison
 is omitted because Wild, Reld, and Mold expose no compatible incremental-link
 mode.
 
+## WebAssembly and RISC-V many-core coverage
+
+Use the [many-core scorecards](scripts/bench-many-core.md) for complete Wasm
+and RISC-V scaling. They reuse the maintained backend harnesses and cover
+matched physical-core widths, all-logical-CPU SMT, and unrestricted automatic
+policy separately. On the EPYC host the fixed grid is 1/4/8/16/32/48/96/auto,
+with every workload in both passes.
+
 ## Latest published results
 
 These are dated snapshots, not promises about an arbitrary checkout or host.

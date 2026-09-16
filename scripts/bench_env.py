@@ -51,3 +51,16 @@ def controlled_environment(preserve: Iterable[str] = ()) -> dict[str, str]:
 
 def matching_files(directory: str, pattern: str) -> list[str]:
     return sorted(glob.glob(os.path.join(directory, pattern)))
+
+
+def thread_environment(environment, threads):
+    environment = dict(environment)
+    environment.pop('RAYON_NUM_THREADS', None)
+    if threads:
+        environment['RAYON_NUM_THREADS'] = str(threads)
+    return environment
+
+
+def thread_command(command, threads):
+    return [arg.replace('{threads}', str(threads)) for arg in command
+            if threads or arg not in ('--threads={threads}', '--thread-count={threads}')]
