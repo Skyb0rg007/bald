@@ -437,14 +437,23 @@ fn run() -> std::result::Result<(), CliFailure> {
             estimate.bytes,
             estimate.two_direct_files,
             estimate.small_dynamic_link,
-        )
-        .skip_empty_stealers(riscv64_input);
+        );
+        let short_search = riscv64_input
+            && pool::short_direct_search(
+                estimate.two_direct_files,
+                estimate.bytes,
+                builder.get_num_threads(),
+            );
+        let skip_empty = riscv64_input || builder.get_num_threads() > 32;
+        let builder = builder
+            .short_idle_search(short_search)
+            .skip_empty_stealers(skip_empty);
         if riscv64_input {
             let seed = bald_elf_memory::riscv_arena_seed(
                 link_storage,
                 &parsed.common.inputs,
                 estimate,
-                pool::threads(worker_environment, parsed.common.threads),
+                builder.get_num_threads(),
             );
             pool::build_seeded(builder, seed, true).map(Some)
         } else {

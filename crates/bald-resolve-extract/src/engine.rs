@@ -120,20 +120,20 @@ struct LazyTable {
 
 impl LazyTable {
     #[inline]
-    fn bloom_slot(confirm: u64) -> (usize, u64) {
-        let bit = (confirm >> 45) as usize;
+    fn bloom_slot(hash: u64) -> (usize, u64) {
+        let bit = (hash >> 45) as usize;
         (bit >> 6, 1u64 << (bit & 63))
     }
 
     #[inline]
-    fn may_contain(&self, confirm: u64) -> bool {
-        let (word, mask) = Self::bloom_slot(confirm);
+    fn may_contain(&self, hash: u64) -> bool {
+        let (word, mask) = Self::bloom_slot(hash);
         self.bloom[word] & mask != 0
     }
 
     #[inline]
     fn find(&self, hash: u64, confirm: u64, name_len: usize) -> Option<LazyMatch<'_>> {
-        if !self.may_contain(confirm) {
+        if !self.may_contain(hash) {
             return None;
         }
         self.shards[(hash as usize) & self.shard_mask]
@@ -143,6 +143,17 @@ impl LazyTable {
             .map(|entry| LazyMatch {
                 state: &entry.state,
             })
+    }
+
+    #[inline]
+    fn find_name(&self, keys: &NameHashKeys, name: &[u8]) -> Option<LazyMatch<'_>> {
+        let hash = name_hash(name);
+        // The routing sample is only a negative filter. A possible match
+        // still needs the independent keyed identity and length check.
+        if !self.may_contain(hash) {
+            return None;
+        }
+        self.find(hash, name_confirm(keys, name), name.len())
     }
 
     #[inline]
@@ -346,7 +357,7 @@ fn build_lazy_table<'link, T: ExtractionInput<'link>>(
                     if (meta.h as usize) & (shard_count - 1) != shard {
                         continue;
                     }
-                    let (word, mask) = LazyTable::bloom_slot(meta.c);
+                    let (word, mask) = LazyTable::bloom_slot(meta.h);
                     bloom[word].fetch_or(mask, std::sync::atomic::Ordering::Relaxed);
                     match table.entry(
                         meta.c,
@@ -485,15 +496,15 @@ fn collect_object_seed<'link, 'table, R>(
         // Drive the ordinary path from compact metadata. Most symbols die at
         // the Bloom before the larger Sym and string-table streams are read.
         for index in 0..object.symbols.len() - first_global {
-            let confirm = match metadata.get(index) {
-                Some(meta) => meta.c,
+            let hash = match metadata.get(index) {
+                Some(meta) => meta.h,
                 None => {
                     object
                         .sym_name_hashed2_at(name_hash_keys, first_global + index)
-                        .2
+                        .1
                 }
             };
-            if !lazy.may_contain(confirm) {
+            if !lazy.may_contain(hash) {
                 continue;
             }
             let symbol = &object.symbols[first_global + index];
@@ -517,7 +528,7 @@ fn collect_object_seed<'link, 'table, R>(
             hash = name_hash(renamed);
             confirm = name_confirm(name_hash_keys, renamed);
         }
-        if !lazy.may_contain(confirm) {
+        if !lazy.may_contain(hash) {
             continue;
         }
         let Some(target) = lazy.find(hash, confirm, name.len()) else {
@@ -636,9 +647,7 @@ fn collect_dso_definitions<'link, 'table>(
     seed: &mut FileSeed<'link, 'table>,
 ) {
     for name in dso.defs.keys() {
-        let hash = name_hash(name);
-        let confirm = name_confirm(name_hash_keys, name);
-        if let Some(target) = lazy.find(hash, confirm, name.len()) {
+        if let Some(target) = lazy.find_name(name_hash_keys, name) {
             seed.definitions.push(DefinitionSeed::new(target, REAL_DEF));
         }
     }
@@ -880,4 +889,51 @@ where
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bald_input_name::NameHashContext;
+    use bald_input_types::LoadedFile;
+
+    #[test]
+    fn route_filter_collisions_still_require_keyed_name_identity() {
+        let context = NameHashContext::default();
+        let keys = context.keys();
+        let mut first = [b'x'; 40];
+        let mut collision = first;
+        // Outside the beginning/middle/end words sampled by name_hash.
+        first[10] = b'a';
+        collision[10] = b'b';
+        let hash = name_hash(&first);
+        let confirm = name_confirm(keys, &first);
+        assert_eq!(hash, name_hash(&collision));
+        assert_ne!(confirm, name_confirm(keys, &collision));
+
+        let symbols = [LazySym::StrongDef(&first)];
+        let metadata = [GsymMeta {
+            len: first.len() as u32,
+            _pad: 0,
+            h: hash,
+            c: confirm,
+        }];
+        let files = [LoadedFile::Lazy {
+            name: "archive(member)",
+            data: &[],
+            syms: &symbols,
+            meta: &metadata,
+        }];
+        let table = build_lazy_table(&files, &[(&metadata, 1)]);
+        assert!(table.may_contain(hash));
+        let hit = table.find_name(keys, &first).unwrap();
+        raise_definition_state(hit.state, REAL_DEF);
+        let cached = table.find(hash, confirm, first.len()).unwrap();
+        assert_eq!(
+            cached.state.load(std::sync::atomic::Ordering::Relaxed),
+            REAL_DEF
+        );
+        assert!(table.find_name(keys, &collision).is_none());
+        assert!(table.find_name(keys, b"unrelated").is_none());
+    }
 }

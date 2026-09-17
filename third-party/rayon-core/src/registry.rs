@@ -273,8 +273,8 @@ impl Registry {
         let registry = Arc::new(Registry {
             thread_infos: stealers.into_iter().map(ThreadInfo::new).collect(),
             sleep: Sleep::new(n_threads),
-            short_idle_search: builder.short_idle_search && n_threads <= 32,
-            skip_empty_stealers: builder.skip_empty_stealers && n_threads <= 32,
+            short_idle_search: builder.short_idle_search,
+            skip_empty_stealers: builder.skip_empty_stealers,
             injected_jobs: Injector::new(),
             broadcasts: Mutex::new(broadcasts),
             terminate_count: AtomicUsize::new(1),
@@ -777,9 +777,17 @@ impl WorkerThread {
         let latch = latch.as_core_latch();
         if !latch.probe() {
             if self.registry.short_idle_search {
-                self.wait_until_cold_short(latch);
+                if self.registry.skip_empty_stealers {
+                    self.wait_until_cold_short::<true>(latch);
+                } else {
+                    self.wait_until_cold_short::<false>(latch);
+                }
             } else if self.registry.skip_empty_stealers {
-                self.wait_until_cold_skip_empty(latch);
+                if self.registry.num_threads() > 32 {
+                    self.wait_until_cold_wide_skip_empty(latch);
+                } else {
+                    self.wait_until_cold_skip_empty(latch);
+                }
             } else if self.registry.num_threads() > 32 {
                 self.wait_until_cold_wide(latch);
             } else {
@@ -863,7 +871,7 @@ impl WorkerThread {
     }
 
     #[cold]
-    unsafe fn wait_until_cold_short(&self, latch: &CoreLatch) {
+    unsafe fn wait_until_cold_short<const SKIP_EMPTY: bool>(&self, latch: &CoreLatch) {
         // Deliberately duplicate the upstream loop instead of branching in
         // its hottest empty-search path. Default pools through 32 workers still call
         // the byte-for-byte upstream implementation above; only this opt-in short
@@ -878,7 +886,12 @@ impl WorkerThread {
 
             let mut idle_state = self.registry.sleep.start_looking(self.index);
             while !latch.probe() {
-                if let Some(job) = self.find_work() {
+                let work = if SKIP_EMPTY {
+                    self.find_work_skip_empty()
+                } else {
+                    self.find_work()
+                };
+                if let Some(job) = work {
                     self.registry.sleep.work_found();
                     self.execute(job);
                     continue 'outer;
@@ -928,6 +941,44 @@ impl WorkerThread {
         mem::forget(abort_guard);
     }
 
+    #[cold]
+    unsafe fn wait_until_cold_wide_skip_empty(&self, latch: &CoreLatch) {
+        // Keep the wide 256-round response window while making unsuccessful
+        // steals cheaper. Other pools retain their existing search loops.
+        let abort_guard = unwind::AbortIfPanic;
+
+        'outer: while !latch.probe() {
+            if let Some(job) = self.take_local_job() {
+                self.execute(job);
+                continue;
+            }
+
+            let mut idle_state = self.registry.sleep.start_looking(self.index);
+            let backoff = crossbeam_utils::Backoff::new();
+            while !latch.probe() {
+                if let Some(job) = self.find_work_skip_empty() {
+                    self.registry.sleep.work_found();
+                    self.execute(job);
+                    continue 'outer;
+                } else {
+                    // Empty snapshots make each search much cheaper than an
+                    // epoch-pinned steal. Keep workers responsive between
+                    // dependent phases with bounded CPU backoff, retaining
+                    // the existing yield, sleep and wakeup protocol.
+                    backoff.spin();
+                    self.registry
+                        .sleep
+                        .no_work_found_wide(&mut idle_state, latch, || self.has_injected_job())
+                }
+            }
+
+            self.registry.sleep.work_found();
+            break;
+        }
+
+        mem::forget(abort_guard);
+    }
+
     unsafe fn wait_until_out_of_work(&self) {
         debug_assert_eq!(self as *const _, WorkerThread::current());
         let registry = &*self.registry;
@@ -949,19 +1000,30 @@ impl WorkerThread {
         // outside. The idea is to finish what we started before
         // we take on something new.
         self.take_local_job()
-            .or_else(|| self.steal())
+            .or_else(|| self.steal::<false>())
             .or_else(|| self.registry.pop_injected_job())
     }
 
     fn find_work_skip_empty(&self) -> Option<JobRef> {
-        // Try to find some work to do. We give preference first
-        // to things in our local deque, then in other workers
-        // deques, and finally to injected jobs from the
-        // outside. The idea is to finish what we started before
-        // we take on something new.
-        self.take_local_job()
-            .or_else(|| self.steal_skip_empty())
-            .or_else(|| self.registry.pop_injected_job())
+        // Called only inside an idle search, after the outer loop drained
+        // the local deque. Only this worker can push local jobs, and every
+        // executed job returns to that outer loop. Remote broadcasts can
+        // still arrive, so preserve their priority and retry handling.
+        debug_assert!(self.local_deque_is_empty());
+        let broadcast = if self.stealer.is_empty() {
+            None
+        } else {
+            self.take_local_job()
+        };
+        broadcast.or_else(|| self.steal::<true>()).or_else(|| {
+            // The injector exposes the same synchronized empty snapshot
+            // used by the sleep protocol. A later push announces new work
+            // there, just as after an unsuccessful steal.
+            self.registry
+                .has_injected_job()
+                .then(|| self.registry.pop_injected_job())
+                .flatten()
+        })
     }
 
     pub(super) fn yield_now(&self) -> Yield {
@@ -993,7 +1055,7 @@ impl WorkerThread {
     ///
     /// This should only be done as a last resort, when there is no
     /// local work to do.
-    fn steal(&self) -> Option<JobRef> {
+    fn steal<const SKIP_EMPTY: bool>(&self) -> Option<JobRef> {
         // we only steal when we don't have any work to do locally
         debug_assert!(self.local_deque_is_empty());
 
@@ -1007,62 +1069,24 @@ impl WorkerThread {
         loop {
             let mut retry = false;
             let start = self.rng.next_usize(num_threads);
-            let job = (start..num_threads)
-                .chain(0..start)
-                .filter(move |&i| i != self.index)
-                .find_map(|victim_index| {
-                    let victim = &thread_infos[victim_index];
-                    match victim.stealer.steal() {
-                        Steal::Success(job) => Some(job),
-                        Steal::Empty => None,
-                        Steal::Retry => {
-                            retry = true;
-                            None
-                        }
+            // Split out our own queue once, preserving the random cyclic
+            // victim order without a per-victim owner comparison.
+            for victims in rotated_without_self(thread_infos, self.index, start) {
+                for victim in victims {
+                    // Keep Crossbeam's synchronized empty snapshot. A later
+                    // push is covered by the existing jobs/sleep protocol.
+                    if SKIP_EMPTY && victim.stealer.is_empty() {
+                        continue;
                     }
-                });
-            if job.is_some() || !retry {
-                return job;
+                    match victim.stealer.steal() {
+                        Steal::Success(job) => return Some(job),
+                        Steal::Empty => {}
+                        Steal::Retry => retry = true,
+                    }
+                }
             }
-        }
-    }
-    fn steal_skip_empty(&self) -> Option<JobRef> {
-        // we only steal when we don't have any work to do locally
-        debug_assert!(self.local_deque_is_empty());
-
-        // otherwise, try to steal
-        let thread_infos = &self.registry.thread_infos.as_slice();
-        let num_threads = thread_infos.len();
-        if num_threads <= 1 {
-            return None;
-        }
-
-        loop {
-            let mut retry = false;
-            let start = self.rng.next_usize(num_threads);
-            let job = (start..num_threads)
-                .chain(0..start)
-                .filter(move |&i| i != self.index)
-                .find_map(|victim_index| {
-                    let victim = &thread_infos[victim_index];
-                    // is_empty uses the deque's synchronized index snapshot
-                    // without epoch pinning. A concurrent push may follow an
-                    // empty snapshot, just as with Steal::Empty; the existing
-                    // jobs counter and sleep protocol handle that race.
-                    if victim.stealer.is_empty() {
-                        return None;
-                    }
-                    match victim.stealer.steal() {
-                        Steal::Success(job) => Some(job),
-                        Steal::Empty => None,
-                        Steal::Retry => {
-                            retry = true;
-                            None
-                        }
-                    }
-                });
-            if job.is_some() || !retry {
-                return job;
+            if !retry {
+                return None;
             }
         }
     }
@@ -1161,5 +1185,44 @@ impl XorShift64Star {
     /// Return a value from `0..n`.
     fn next_usize(&self, n: usize) -> usize {
         (self.next() % n as u64) as usize
+    }
+}
+
+// Cyclic traversal from `start`, omitting the owner while keeping each inner
+// loop a contiguous slice walk. The caller supplies valid worker indices.
+#[inline]
+fn rotated_without_self<T>(items: &[T], owner: usize, start: usize) -> [&[T]; 3] {
+    let (before, owner_and_after) = items.split_at(owner);
+    let after = &owner_and_after[1..];
+    if start <= owner {
+        let (head, tail) = before.split_at(start);
+        [tail, after, head]
+    } else {
+        let (head, tail) = after.split_at(start - owner - 1);
+        [tail, before, head]
+    }
+}
+
+#[cfg(test)]
+mod victim_order_tests {
+    #[test]
+    fn rotated_slices_visit_every_other_worker_in_cyclic_order() {
+        for width in [1, 2, 3, 4, 16, 32, 48, 96] {
+            let workers: Vec<_> = (0..width).collect();
+            for owner in 0..width {
+                for start in 0..width {
+                    let actual: Vec<_> = super::rotated_without_self(&workers, owner, start)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .collect();
+                    let expected: Vec<_> = (0..width)
+                        .map(|offset| (start + offset) % width)
+                        .filter(|&worker| worker != owner)
+                        .collect();
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
     }
 }

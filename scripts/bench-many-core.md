@@ -93,3 +93,15 @@ hashes and runtime outcomes. The parent directory adds the CPU plan, governor
 records, complete comparisons and per-width geometric averages. `summary.md`
 is the readable report and `summary.json` contains all comparisons, including
 losses and inconclusive cases. There is no aggregate across worker widths.
+
+For source-change qualification, include the prior Bald binary as a `before`
+arm with identical arguments. Both backends then enforce the existing output
+size and three-percent instruction regression guards; Wasm also requires
+byte-identical baseline output. The `before` comparisons remain in the complete
+report alongside the external linkers.
+
+A completed width with failed qualification guards does not truncate the grid.
+The runner collects the remaining planned widths, retains every failure in the
+root summary, and exits unsuccessfully. Incomplete measurements, invalid samples,
+changed inputs, and missing outputs still prevent publication of a complete grid.
+A timing win in a failed scorecard does not imply passed regression guards.

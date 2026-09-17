@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Test topology, complete coverage and evidence validation without counters."""
 import importlib.util
+import copy
+import json
+import tempfile
 from pathlib import Path
 import unittest
 
@@ -53,6 +56,38 @@ class ScalingTests(unittest.TestCase):
         for bad in (complete[:1], complete + complete[:1], [dict(case='one', threads=16), complete[1]]):
             with self.assertRaisesRegex(ValueError, 'coverage'):
                 m.validate_cells(bad, ['one', 'two'], 32)
+
+    def test_failed_guards_retain_complete_grid_and_failed_status(self):
+        value = dict(elapsed_seconds=[1.]*12, instructions=[104.]*12,
+                     median_elapsed_seconds=1., median_instructions=104.,
+                     counter_running_percent=[100.]*12, max_rss_kib=[10.]*3,
+                     output_sha256='same-output')
+        before = {**value, 'elapsed_seconds': [2.]*12, 'median_elapsed_seconds': 2.,
+                  'instructions': [100.]*12, 'median_instructions': 100.}
+        configs = [dict(name=f't{t}', threads=t, affinity=[0, 1, 2, 3], policy='matched-physical')
+                   for t in (1, 4)]
+        manifest = {'cases': [{'name': 'one'}]}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for config in configs:
+                cell = dict(case='one', threads=config['threads'], results={'bald': value, 'before': before})
+                report = dict(status='failed', failures=['instruction guard exceeded'],
+                              arms=['bald', 'before'], identities={}, affinity=config['affinity'],
+                              passes={stage: {'cells': [copy.deepcopy(cell)]}
+                                      for stage in ('primary', 'confirmation')})
+                directory = root/config['name']
+                directory.mkdir()
+                (directory/'report.json').write_text(json.dumps(report))
+            summary = m.inspect_reports(root, 'riscv', manifest, configs, 12, 12)
+            self.assertEqual(summary['status'], 'failed')
+            self.assertEqual(summary['cells_per_pass'], 2)
+            self.assertEqual(len(summary['failures']), 2)
+            self.assertEqual([r['classification'] for r in summary['comparisons']], ['win', 'win'])
+            self.assertIn('Qualification failed', m.markdown(summary))
+            report['passes']['confirmation']['cells'] = []
+            (root/'t4/report.json').write_text(json.dumps(report))
+            with self.assertRaises((ValueError, AssertionError)):
+                m.inspect_reports(root, 'riscv', manifest, configs, 12, 12)
 
     def test_incomplete_or_invalid_evidence_cannot_publish(self):
         value = dict(elapsed_seconds=[1.]*12, instructions=[100.]*12,

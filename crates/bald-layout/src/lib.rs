@@ -470,7 +470,8 @@ fn relax_layout<'link>(
     let mut inputs = *inputs;
     inputs.folds = &[];
     let files = inputs.files;
-    let mut dels = relax::plan(files, relax_state(&unrelaxed))?;
+    let mut planner = relax::Planner::new(files);
+    let mut dels = planner.plan(relax_state(&unrelaxed))?;
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
@@ -487,7 +488,7 @@ fn relax_layout<'link>(
             None,
             relr_size_hint,
         )?;
-        let next = relax::plan(files, relax_state(&layout))?;
+        let next = planner.plan(relax_state(&layout))?;
         let total = next.deletion_count();
         if next == layout.relocations.deletions {
             return Ok(layout);

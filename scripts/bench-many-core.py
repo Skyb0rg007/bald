@@ -104,6 +104,14 @@ def validate_samples(value, samples):
         raise ValueError('incomplete RSS samples')
 
 
+def scorecard_failures(report):
+    """Only completed measurements may carry failed qualification guards."""
+    status, failures = report.get('status'), report.get('failures', [])
+    if status not in ('completed', 'failed') or (status == 'failed') != bool(failures):
+        raise ValueError('incomplete or inconsistent scorecard status')
+    return failures
+
+
 def inspect_reports(directory, backend, manifest, configs, samples, confirmation_samples):
     """Require every cell and reconcile provenance and output hashes globally."""
     wasm = load('bench-wasm-scorecard')
@@ -111,15 +119,17 @@ def inspect_reports(directory, backend, manifest, configs, samples, confirmation
     names = [case['name'] for case in manifest['cases']]
     metadata = {case['name']: case.get('metadata', {}) for case in manifest['cases']}
     identities, output_hashes, comparisons, aggregates = {}, {}, [], []
+    failures = []
     for config in configs:
         root = directory / config['name']
         if backend == 'wasm':
             reports = {stage: json.loads((root / stage / 'results.json').read_text())
                        for stage in ('primary', 'confirmation')}
             arms = list(manifest['arms'])
-            checked = wasm.summarize(reports, 'bald', arms, bootstraps=4000)
-            if checked['status'] != 'completed':
-                raise ValueError(checked['failures'])
+            checked = wasm.summarize(reports, 'bald', arms,
+                                     baseline='before' if 'before' in arms else None,
+                                     bootstraps=4000)
+            failures.extend(f'{config["name"]}: {failure}' for failure in scorecard_failures(checked))
             confirmed = checked['confirmed_comparisons']
             indexes = {stage: {(r['case'], r['threads'], r['competitor']): r
                                for r in checked['passes'][stage]['comparisons']}
@@ -130,14 +140,15 @@ def inspect_reports(directory, backend, manifest, configs, samples, confirmation
                 report['cells'] = report['cases']
         else:
             report = json.loads((root / 'report.json').read_text())
-            if report['status'] != 'completed' or report['failures']:
-                raise ValueError(f'{root}: incomplete or failed scorecard')
+            failures.extend(f'{config["name"]}: {failure}' for failure in scorecard_failures(report))
             reports = report['passes']
             arms = list(report['arms'])
             confirmed = riscv.summarize(reports, arms)
             for stage_report in reports.values():
                 stage_report['fingerprints'] = {p: v['sha256'] for p, v in report['identities'].items()}
                 stage_report['affinity'] = report['affinity']
+        if set(reports) != {'primary', 'confirmation'}:
+            raise ValueError('incomplete measurement passes')
         for stage, report in reports.items():
             validate_cells(report['cells'], names, config['threads'])
             if report['affinity'] != config['affinity']:
@@ -174,7 +185,7 @@ def inspect_reports(directory, backend, manifest, configs, samples, confirmation
                if not Path(path).is_file() or bench_manifest.sha256(Path(path), fresh=True) != digest]
     if changed:
         raise ValueError(f'inputs/tools changed during campaign: {changed}')
-    return dict(schema='bald.many-core.v1', status='completed', backend=backend, configurations=configs, workloads=len(names),
+    return dict(schema='bald.many-core.v1', status='failed' if failures else 'completed', failures=failures, backend=backend, configurations=configs, workloads=len(names),
                 cells_per_pass=len(names)*len(configs), samples=samples, confirmation_samples=confirmation_samples,
                 comparisons=comparisons, aggregates=aggregates, verified_input_files=len(identities),
                 bald_output_sha256=output_hashes)
@@ -202,6 +213,9 @@ def markdown(summary):
             low, high = row['ci95']
             lines.append(f'| {row["configuration"]} | {row["competitor"]} | {row["population"]} | {row["cells"]} | '
                          f'{1/row["bald_over_competitor"]:.3f}× [{1/high:.3f}, {1/low:.3f}] |')
+    if summary.get('failures'):
+        lines += ['', 'Qualification failed; measured comparisons above do not clear these guards:', '']
+        lines.extend(f'- {failure}' for failure in summary['failures'])
     return '\n'.join(lines)+'\n'
 
 
@@ -267,11 +281,23 @@ def main():
                            '--threads', str(config['threads']), '--samples', str(a.samples),
                            '--confirmation-samples', str(a.confirmation_samples)]
                 command += ['--readobj', str(a.readobj.resolve())] if a.backend == 'wasm' else ['--arms', str(a.arms.resolve())]
+                if a.backend == 'wasm' and 'before' in arms:
+                    command += ['--baseline', 'before']
                 if a.preflight_only:
                     command.append('--preflight-only')
                 with (directory/(config['name']+'.log')).open('w') as log:
-                    subprocess.run(['taskset', '-c', ','.join(map(str, config['affinity'])), *command],
-                                   check=True, stdout=log, stderr=subprocess.STDOUT)
+                    completed = subprocess.run(['taskset', '-c', ','.join(map(str, config['affinity'])), *command],
+                                               stdout=log, stderr=subprocess.STDOUT)
+                if completed.returncode:
+                    result_path = directory/config['name']/('summary.json' if a.backend == 'wasm' else 'report.json')
+                    if a.preflight_only or not result_path.is_file():
+                        completed.check_returncode()
+                    result = json.loads(result_path.read_text())
+                    if not scorecard_failures(result):
+                        completed.check_returncode()
+                    # Retain failed guards while collecting every planned width.
+                    # inspect_reports still rejects missing/invalid measurements.
+                    print('qualification guards failed', a.backend, config['name'], flush=True)
         finally:
             for path, original in governors.items():
                 Path(path).write_text(original)
@@ -297,7 +323,8 @@ def main():
                                  observation.get('competitor_ms', ''),
                                  observation.get('reference_over_competitor', observation.get('ratio', '')),
                                  *observation.get('ci95', ['', ''])])
-    print('completed', a.backend, summary['cells_per_pass'], 'cells per pass', flush=True)
+    print(summary['status'], a.backend, summary['cells_per_pass'], 'cells per pass', flush=True)
+    return int(summary['status'] != 'completed')
 
 
 if __name__ == '__main__':
@@ -305,4 +332,4 @@ if __name__ == '__main__':
         raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, terminated)
     signal.signal(signal.SIGHUP, terminated)
-    main()
+    raise SystemExit(main())

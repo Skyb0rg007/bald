@@ -231,17 +231,13 @@ pub struct SectionRemapper<'a> {
 }
 
 impl SectionRemapper<'_> {
-    /// Map a relocation and read its deletion/base-register decisions with
-    /// the same forward walk. Backtracks retain the stateless lookup semantics.
+    /// Map an offset and read its deletion decision without walking base-register
+    /// changes. High-part indexing needs only these two results.
     #[inline]
-    pub fn relocation(&mut self, off: u64) -> (u64, bool, Option<u8>) {
+    pub fn remap_deleted(&mut self, off: u64) -> (u64, bool) {
         let mapped = self.remap(off);
         if off > u32::MAX as u64 {
-            return (
-                mapped,
-                self.section.deleted_at(off),
-                self.section.rebased(off),
-            );
+            return (mapped, self.section.deleted_at(off));
         }
         let off = off as u32;
         let deleted = self
@@ -254,6 +250,18 @@ impl SectionRemapper<'_> {
                 .checked_sub(1)
                 .and_then(|i| self.section.dels.get(i))
                 .is_some_and(|&(start, _)| start == off);
+        (mapped, deleted)
+    }
+
+    /// Map a relocation and read its deletion/base-register decisions with
+    /// the same forward walk. Backtracks retain the stateless lookup semantics.
+    #[inline]
+    pub fn relocation(&mut self, off: u64) -> (u64, bool, Option<u8>) {
+        let (mapped, deleted) = self.remap_deleted(off);
+        if off > u32::MAX as u64 {
+            return (mapped, deleted, self.section.rebased(off));
+        }
+        let off = off as u32;
         while self
             .section
             .rebase
@@ -309,7 +317,7 @@ mod section_remapper_tests {
             vec![(0, 2), (4, 4), (8, 4), (20, 0), (24, 8)],
         ] {
             let section = SectionDels::with_rebase(ranges, vec![(2, 3), (8, 4), (24, 3)]);
-            for interleave in [false, true] {
+            for interleave in 0..3 {
                 let mut cursor = section.remapper();
                 let offsets = (0..40).flat_map(|x| [x, x]).chain((0..40).rev()).chain([
                     32,
@@ -323,9 +331,18 @@ mod section_remapper_tests {
                 ]);
                 for off in offsets {
                     // Remap-only consumers may interleave with relocation queries.
-                    if interleave {
+                    if interleave == 1 {
                         assert_eq!(cursor.remap(off / 2), section.remap(off / 2));
+                    } else if interleave == 2 {
+                        assert_eq!(
+                            cursor.remap_deleted(off / 2),
+                            (section.remap(off / 2), section.deleted_at(off / 2))
+                        );
                     }
+                    assert_eq!(
+                        cursor.remap_deleted(off),
+                        (section.remap(off), section.deleted_at(off))
+                    );
                     assert_eq!(
                         cursor.relocation(off),
                         (

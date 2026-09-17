@@ -11,20 +11,62 @@ work. The longer wide-only window reduced fixed-96 cold links by roughly 17%
 on W8, 21% on W10, and 27% on the dense-archive workload, while the preserved
 narrow path was neutral in a 200-pair 24-thread gate.
 
-`ThreadPoolBuilder::short_idle_search(true)` opts pools through 32 workers into
-a separate four-round search loop. Wasm archive pools select this policy to
-reduce empty searches during serial intervals; wider pools keep their original
-256-round window. The builder default preserves the existing policy. All three
-paths use the same latch, sleep-announcement and wakeup protocol.
+`ThreadPoolBuilder::short_idle_search(true)` opts pools into a separate
+two-round search loop. Wasm archive pools select it through 32 workers.
+RISC-V and eager Wasm input parsing share the same selection for wide pools
+linking two small direct inputs, whose serial intervals leave most workers idle. Other wide pools keep the 256-round window.
+The builder default preserves the existing policy. All three paths use the same latch, sleep-announcement and wakeup protocol.
 
 Keep separately dispatched loops when updating Rayon: a pool-width branch
 inside `Sleep::no_work_found` measured about 1% slower at normal widths even
 after retraining PGO. The new policy also chooses its loop outside that path.
 
 Partial wakeups after a jobs-counter change must return to the selected policy's
-sleep-announcement threshold (4, 32 or 256), not always the upstream threshold.
+sleep-announcement threshold (2, 32 or 256), not always the upstream threshold.
 Otherwise the short path skips renewal of its dummy jobs counter and can keep
 searching until another job or latch completion, while the wide path repeats
 224 unnecessary ready rounds. The sleep helper carries the caller's threshold;
 deterministic tests cover publication between the sleepy announcement and sleep
 registration for each policy, alongside the threaded wakeup tests.
+
+`get_num_threads()` exposes the builder's resolved worker budget. Arena sizing
+uses the pool's selected width, including automatic workload routing, rather
+than the host's available CPU count.
+
+All search windows can combine with `skip_empty_stealers`. Separately
+dispatched loops reuse the existing empty-queue check without a policy branch
+inside the hot loop; the original narrow helper retains its compiled identity. Wasm selects the check above 32 workers, including its short direct-input
+search; other wide Wasm pools retain the 256-round response window. Pools without the opt-in retain their existing steals and
+sleep window.
+
+ELF pools select empty-queue checks above 32 workers; RISC-V also retains
+them at narrower widths. Initial, deferred and refined pool construction share
+that policy. Requested worker counts and search-round thresholds are unchanged.
+Narrow native pools retain their original epoch-pinned steal attempts.
+
+Wide empty-queue searches use Crossbeam's bounded CPU spin backoff before the
+existing yield. Cheaper scans otherwise reach sleep sooner between dependent
+phases and can increase scheduler/wakeup costs despite fewer instructions.
+The backoff resets after executing a job. Narrow and short search loops retain
+their existing waits, and all paths retain the same publication/sleep protocol.
+
+Both stealing policies share one const-generic traversal over rotated slices
+of worker references, avoiding repeated indexed address arithmetic and bounds
+checks. Only the empty-queue policy performs the synchronized empty snapshot.
+Random victim order, self-exclusion, retry handling and queue synchronization
+stay unchanged; ordinary steals still attempt every victim as before.
+
+Within an empty-queue search, the outer loop has already drained local jobs.
+The search checks the separate broadcast queue before reusing the existing
+local/broadcast pop helper, avoiding repeated empty local pops and broadcast
+steals. Only the owner can push local jobs, and every executed job returns to
+the outer loop. Broadcast priority, retry handling and wakeups are preserved.
+
+The same opt-in search uses the injector's existing synchronized emptiness
+query before attempting its steal loop. A concurrent push still announces
+work through the unchanged jobs counter and sleep protocol.
+
+The rotated victim traversal splits out the caller's queue before walking
+contiguous slices. Each other worker is visited once in the original cyclic
+order, without repeating the owner comparison for every victim. Exhaustive
+owner/start tests cover narrow and wide pool sizes.

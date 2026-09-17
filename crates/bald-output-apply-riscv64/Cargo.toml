@@ -15,3 +15,4 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-reloc = { path = "../bald-reloc" }
+bald-ragged-table = { path = "../bald-ragged-table" }

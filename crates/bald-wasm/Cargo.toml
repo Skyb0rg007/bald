@@ -34,7 +34,10 @@ bald-response = { path = "../bald-response" }
 bald-reproduce = { path = "../bald-reproduce" }
 bald-output-io = { path = "../bald-output-io" }
 tempfile.workspace = true
-wasmparser = { version = "0.258.0", default-features = false, features = ["std", "validate", "features", "simd", "hash-collections"] }
-wasm-encoder = { version = "0.258.0", default-features = false, features = ["std", "wasmparser"] }
+# Use the parser's existing randomized hashbrown backend for validation.
+# Its std feature selects SipHash; the encoder's std feature forwards it.
+# Error traits are available through core without either feature.
+wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }
+wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
 bald-ragged-table = { path = "../bald-ragged-table" }
 bald-timing = { path = "../bald-timing" }

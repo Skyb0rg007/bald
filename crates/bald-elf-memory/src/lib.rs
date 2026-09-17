@@ -9,15 +9,18 @@ use bald_performance_policy::memory::{
 use bald_pool_policy::PRODUCTION as POOL_POLICY;
 use rayon::prelude::*;
 
-/// Reuse compact first blocks for byte-small RISC-V links. Substantial inputs
-/// repay the ordinary huge-page arena; compiler-driver DSO links retain the
-/// estimator's existing correction for nominal `-l` sizes.
+/// Reuse compact first blocks for small RISC-V links and wide pools whose
+/// estimated input bytes fit the aggregate first-block budget. Pricing only
+/// total bytes makes many lightly loaded workers fault whole huge pages.
+/// Substantial per-worker inputs retain the ordinary huge-page arena;
+/// compiler-driver DSO links retain the correction for nominal `-l` sizes.
 pub fn riscv_arena_seed(
     storage: &bald_input_storage::LinkStorage,
     inputs: &[Input<'_>],
     estimate: InputEstimate,
     workers: usize,
 ) -> Option<bald_input_storage::CompactArenaSeed> {
+    const FIRST_BLOCK: usize = 512 * 1024;
     if estimate.small_dynamic_link
         || estimate.bytes.is_some_and(|bytes| {
             let policy = bald_performance_policy::estimate::PRODUCTION;
@@ -39,13 +42,15 @@ pub fn riscv_arena_seed(
                 } else {
                     0
                 };
-            POOL_POLICY.is_small_link(bytes.saturating_sub(allowance))
+            let bytes = bytes.saturating_sub(allowance);
+            POOL_POLICY.is_small_link(bytes)
+                || bytes <= (workers as u64).saturating_mul(FIRST_BLOCK as u64)
         })
     {
         bald_input_storage::CompactArenaSeed::reserve_with_block(
             storage.clone(),
             workers,
-            512 * 1024,
+            FIRST_BLOCK,
         )
     } else {
         None
@@ -254,13 +259,43 @@ pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>
 
 pub fn build_primed_route_pool(
     workers: usize,
-    skip_empty_stealers: bool,
+    narrow_empty_checks: bool,
 ) -> anyhow::Result<rayon::ThreadPool> {
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(workers)
-        .skip_empty_stealers(skip_empty_stealers)
+        .skip_empty_stealers(narrow_empty_checks || workers > 32)
         .build()?;
     // Local pools may return from `build` before every worker is ready.
     pool.broadcast(|_| ());
     Ok(pool)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_riscv_seed_prices_actual_pool_width() {
+        for (bytes, workers, compact) in [
+            (4 << 20, 1, true),
+            (12 << 20, 16, false),
+            (12 << 20, 24, true),
+            ((12 << 20) + 1, 24, false),
+            (12 << 20, 96, true),
+            (64 << 20, 96, false),
+        ] {
+            let storage = bald_input_storage::LinkStorage::new();
+            let estimate = InputEstimate {
+                bytes: Some(bytes),
+                prefer_known_len: false,
+                two_direct_files: false,
+                small_dynamic_link: false,
+            };
+            assert_eq!(
+                riscv_arena_seed(&storage, &[], estimate, workers).is_some(),
+                compact,
+                "bytes={bytes}, workers={workers}"
+            );
+        }
+    }
 }

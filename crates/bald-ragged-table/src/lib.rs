@@ -2,6 +2,9 @@
 
 use std::ops::{Index, IndexMut};
 
+mod dense;
+pub use dense::DenseRange;
+
 /// A rectangular-in-ownership, ragged-in-shape table.
 ///
 /// All entries share one allocation. `starts` preserves each row's natural

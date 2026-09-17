@@ -573,7 +573,7 @@ enum ArchivePool {
 // at most 128 inputs, whose original budget is at most eight workers.
 impl ArchivePool {
     fn new(opts: &Options, environment: bald_env::WorkerConfig, bytes: usize) -> Result<Self> {
-        Self::with_storage(opts, environment, bytes, None)
+        Self::with_storage(opts, environment, bytes, None, false)
     }
 
     fn with_storage(
@@ -581,6 +581,7 @@ impl ArchivePool {
         environment: bald_env::WorkerConfig,
         bytes: usize,
         storage: Option<&bald_input_storage::LinkStorage>,
+        two_direct_files: bool,
     ) -> Result<Self> {
         let builder = bald_pool::sized_builder(
             environment, opts.threads, opts.inputs.len(), Some(bytes as u64), false, false,
@@ -594,10 +595,19 @@ impl ArchivePool {
         } else {
             builder
         };
-        let builder = builder.short_idle_search(true);
+        let workers = builder.get_num_threads();
+        let short_search = workers <= 32
+            || bald_pool::short_direct_search(two_direct_files, Some(bytes as u64), workers);
+        // Wide pools retain their response window across dependent phases,
+        // but avoid pinning the epoch just to discover an empty victim queue.
+        let builder = builder
+            .short_idle_search(short_search)
+            .skip_empty_stealers(workers > 32);
         let seed = storage.and_then(|storage| {
-            let capacity = bald_pool::threads(environment, opts.threads);
-            (capacity >= 8).then(|| {
+            let capacity = builder.get_num_threads();
+            // Automatic sizing may choose fewer workers than the configured
+            // budget. Keep its compact storage, reserving only actual lanes.
+            (bald_pool::threads(environment, opts.threads) >= 8).then(|| {
                 bald_input_storage::CompactArenaSeed::reserve(storage.clone(), capacity)
             }).flatten()
         });
@@ -694,7 +704,10 @@ impl<'a> EagerInputs<'a> {
             && bytes >= PARSE_MIN_BYTES
             && bald_pool::threads(environment, opts.threads) > 1;
         if parallel && pool.is_none() {
-            *pool = Some(ArchivePool::new(opts, environment, bytes)?);
+            *pool = Some(ArchivePool::with_storage(
+                opts, environment, bytes, None,
+                self.0.len() == 2 && opts.inputs.len() == 2,
+            )?);
         }
         self.parse_in_pool(opts, pool.as_deref().filter(|_| parallel))
     }
@@ -825,6 +838,14 @@ fn parse_native_inputs<'a>(
     environment: bald_env::WorkerConfig,
     pool: &mut Option<ArchivePool>,
 ) -> Result<()> {
+    // A single substantial member also needs the later emission/validation
+    // budget, even though its input parsing cannot fan out.
+    if pool.is_none() && !pending_lazy.0.is_empty() {
+        let bytes = pending_lazy.0.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
+        if bytes >= PARSE_MIN_BYTES && bald_pool::threads(environment, opts.threads) > 1 {
+            *pool = Some(ArchivePool::new(opts, environment, bytes)?);
+        }
+    }
     if let Some(workers) = pool.as_deref().filter(|workers| {
         workers.current_num_threads() > 1 && eager.substantial() && !pending_lazy.0.is_empty()
     }) {
@@ -997,13 +1018,13 @@ fn link_impl<'a>(
             // A small inline archive cannot repay pool startup by itself.
             // Count preceding archives as well so interleaved small archives
             // still activate the requested pool once their combined work grows.
-            // Thin archives retain parallel loading because header bytes do
-            // not describe the amount of external file I/O they require.
+            // Thin headers alone do not prove substantial work. Defer pool
+            // startup until the mapped members reveal their actual bytes.
             if archive_pool.is_none() {
                 archive_work = archive_work.saturating_add(bytes.len());
             }
             if archive_pool.is_none()
-                && (thin || archive_work >= PARSE_MIN_BYTES || eager.substantial())
+                && (archive_work >= PARSE_MIN_BYTES || eager.substantial())
             {
                 let eager_bytes: usize = eager.0.iter().map(|(_, bytes)| bytes.len()).sum();
                 let pool_bytes = if eager.0.len() > 1 && eager_bytes >= PARSE_MIN_BYTES {
@@ -1011,7 +1032,7 @@ fn link_impl<'a>(
                 } else {
                     archive_work
                 };
-                archive_pool = Some(ArchivePool::with_storage(opts, environment, pool_bytes, Some(storage)).or_else(|error| {
+                archive_pool = Some(ArchivePool::with_storage(opts, environment, pool_bytes, Some(storage), false).or_else(|error| {
                     parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
                     Err(error)
                 })?);

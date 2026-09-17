@@ -12,6 +12,7 @@
 //! deletion mapping to relocate the compacted instruction stream.
 
 use anyhow::{Result, bail};
+use bald_ragged_table::DenseRange;
 use bald_riscv_encoding::{patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i};
 use rustc_hash::FxHashMap;
 
@@ -31,6 +32,70 @@ use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
 use bald_output_apply_types::{Job, RelocationLayout};
+
+// Most function sections contain one PC-relative pair. Keep that index inline;
+// larger sections allocate their complete index once, without repeated growth.
+#[derive(Default)]
+enum HighParts {
+    #[default]
+    Empty,
+    One(u64, i64),
+    Many(FxHashMap<u64, i64>),
+    Dense(DenseRange<i64>),
+}
+
+impl HighParts {
+    fn insert(
+        &mut self,
+        address: u64,
+        value: i64,
+        bounds: impl FnOnce() -> (u64, u64, usize, bool),
+    ) {
+        match self {
+            Self::Empty => *self = Self::One(address, value),
+            Self::One(key, previous) if *key == address => *previous = value,
+            Self::One(key, previous) => {
+                let (first, last, count, aligned) = bounds();
+                let dense = aligned
+                    .then(|| DenseRange::with_bounds(first / 2, last / 2, count.saturating_mul(8)))
+                    .flatten();
+                if let Some(mut index) = dense {
+                    index.insert(*key / 2, *previous);
+                    index.insert(address / 2, value);
+                    *self = Self::Dense(index);
+                } else {
+                    let mut index = FxHashMap::with_capacity_and_hasher(count, Default::default());
+                    index.insert(*key, *previous);
+                    index.insert(address, value);
+                    *self = Self::Many(index);
+                }
+            }
+            Self::Dense(index) => {
+                index.insert(address / 2, value);
+            }
+            Self::Many(index) => {
+                index.insert(address, value);
+            }
+        }
+    }
+
+    fn get(&self, address: u64) -> Option<i64> {
+        match self {
+            Self::Empty => None,
+            Self::One(key, value) => (*key == address).then_some(*value),
+            Self::Many(index) => index.get(&address).copied(),
+            Self::Dense(index) if address.is_multiple_of(2) => index.get(address / 2).copied(),
+            Self::Dense(_) => None,
+        }
+    }
+}
+
+fn pcrel_high(kind: u32) -> bool {
+    matches!(
+        kind,
+        R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 | R_RISCV_TLS_GD_HI20
+    )
+}
 
 fn read16(b: &[u8], o: usize) -> u32 {
     u16::from_le_bytes([b[o], b[o + 1]]) as u32
@@ -155,10 +220,6 @@ pub fn apply_section<'link>(
     // stream. The remapper falls back to a search if an offset moves backward.
     let sec_dels = layout.deletions.section(job.section);
     let mut remapper = sec_dels.map(|sd| sd.remapper());
-    let mut rmap = |o: u64| match &mut remapper {
-        Some(cursor) => cursor.relocation(o),
-        None => (o, false, None),
-    };
 
     // Relaxation may have removed the high part of an address computation
     // and pointed what remains at `gp` or `tp`. Both questions — was this
@@ -216,17 +277,16 @@ pub fn apply_section<'link>(
     // First pass: index the high part of every PC-relative pair by the output
     // address of its auipc, so the paired low part can recover the value. The
     // GOT/TLS high parts address a GOT slot rather than the symbol itself.
-    let mut hi: FxHashMap<u64, i64> = FxHashMap::default();
+    let mut hi = HighParts::default();
     for rela in relas {
         // Only high parts need an index entry. In particular, RELAX markers
         // must not advance a stateful remapper just to discard the result.
-        if !matches!(
-            rela.rtype(),
-            R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 | R_RISCV_TLS_GD_HI20
-        ) {
+        if !pcrel_high(rela.rtype()) {
             continue;
         }
-        let (mapped, deleted, _) = rmap(rela.r_offset);
+        let (mapped, deleted) = remapper
+            .as_mut()
+            .map_or((rela.r_offset, false), |cursor| cursor.remap_deleted(rela.r_offset));
         let p = (job.addr + mapped) as i64;
         let v = match rela.rtype() {
             // A deleted `auipc` means the planner made this pair
@@ -239,7 +299,24 @@ pub fn apply_section<'link>(
             R_RISCV_TLS_GD_HI20 => slot_of(rela.sym(), GotEntry::TlsIndex)? - p,
             _ => continue,
         };
-        hi.insert(p as u64, v);
+        hi.insert(p as u64, v, || {
+            // Reuse the section cursor to price the actual output-key span.
+            // This scan runs only when the inline entry first spills; sparse
+            // or odd addresses keep the existing hash representation.
+            let mut cursor = sec_dels.map(|section| section.remapper());
+            let (mut first, mut last, mut count, mut aligned) = (u64::MAX, 0, 0usize, true);
+            for high in relas.iter().filter(|rela| pcrel_high(rela.rtype())) {
+                let mapped = cursor
+                    .as_mut()
+                    .map_or(high.r_offset, |cursor| cursor.remap(high.r_offset));
+                let address = job.addr + mapped;
+                first = first.min(address);
+                last = last.max(address);
+                count += 1;
+                aligned &= address.is_multiple_of(2);
+            }
+            (first, last, count, aligned)
+        });
     }
 
     for rela in relas {
@@ -250,7 +327,9 @@ pub fn apply_section<'link>(
         ) {
             continue;
         }
-        let (mapped, deleted, rebased) = rmap(rela.r_offset);
+        let (mapped, deleted, rebased) = remapper
+            .as_mut()
+            .map_or((rela.r_offset, false, None), |cursor| cursor.relocation(rela.r_offset));
         let off = mapped as usize;
         let p = (job.addr + mapped) as i64;
         let err = |what: &str| {
@@ -268,8 +347,7 @@ pub fn apply_section<'link>(
         // by the label symbol's address); everything else uses S + A.
         let lo_value = || -> Result<i64> {
             let label = sym_val(rela.sym())? as u64;
-            hi.get(&label)
-                .copied()
+            hi.get(label)
                 .ok_or_else(|| err("has no matching PCREL_HI20"))
         };
 
@@ -533,5 +611,65 @@ mod uleb_tests {
                 format!("RISC-V ULEB128 relocation at {offset:#x}: {reason}")
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod high_part_tests {
+    use super::*;
+
+    #[test]
+    fn dense_and_sparse_highs_preserve_full_keys_and_last_values() {
+        for keys in [
+            [0, 4, 8],
+            [1, 5, 9],
+            [0, 4, 1 << 40],
+            [u64::MAX - 9, u64::MAX - 5, u64::MAX - 1],
+        ] {
+            for rotation in 0..3 {
+                let mut keys = keys;
+                keys.rotate_left(rotation);
+                let mut index = HighParts::default();
+                let mut expected = FxHashMap::default();
+                for (key, value) in keys.into_iter().zip([i64::MIN, 0, i64::MAX]) {
+                    index.insert(key, value, || {
+                        (
+                            *keys.iter().min().unwrap(),
+                            *keys.iter().max().unwrap(),
+                            keys.len(),
+                            keys.iter().all(|key| key.is_multiple_of(2)),
+                        )
+                    });
+                    expected.insert(key, value);
+                }
+                index.insert(keys[0], 17, || panic!("reuse existing index"));
+                expected.insert(keys[0], 17);
+                for key in keys.into_iter().flat_map(|key| [key, key ^ 1]) {
+                    assert_eq!(index.get(key), expected.get(&key).copied());
+                }
+                assert_eq!(
+                    matches!(index, HighParts::Dense(_)),
+                    keys.iter().all(|key| key.is_multiple_of(2))
+                        && keys.iter().max().unwrap() - keys.iter().min().unwrap() < 100
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn high_parts_preserve_overwrites_before_and_after_spilling() {
+        let mut index = HighParts::default();
+        assert_eq!(index.get(0), None);
+        index.insert(0, 10, || panic!("one high needs no allocation"));
+        index.insert(0, 20, || panic!("overwrite needs no allocation"));
+        assert_eq!(index.get(0), Some(20));
+        assert_eq!(index.get(4), None);
+        index.insert(4, -30, || (0, 8, 3, true));
+        index.insert(0, 40, || panic!("existing map must be reused"));
+        index.insert(8, 50, || panic!("existing map must be reused"));
+        assert_eq!(index.get(0), Some(40));
+        assert_eq!(index.get(4), Some(-30));
+        assert_eq!(index.get(8), Some(50));
+        assert_eq!(index.get(12), None);
     }
 }

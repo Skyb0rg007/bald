@@ -463,7 +463,7 @@ impl<S> ThreadPoolBuilder<S> {
 
     /// Get the number of threads that will be used for the thread
     /// pool. See `num_threads()` for more information.
-    fn get_num_threads(&self) -> usize {
+    pub fn get_num_threads(&self) -> usize {
         if self.num_threads > 0 {
             self.num_threads
         } else {
@@ -628,9 +628,8 @@ impl<S> ThreadPoolBuilder<S> {
         self
     }
 
-    /// Search briefly before parking idle workers in pools through 32 threads.
-    /// Wider pools and the default retain their original policies. Intended for
-    /// pools whose serial
+    /// Search briefly before parking idle workers. The default retains its
+    /// original width-dependent policy. Intended for pools whose serial
     /// intervals are substantially longer than their empty-search window.
     pub fn short_idle_search(mut self, enabled: bool) -> Self {
         self.short_idle_search = enabled;
@@ -638,8 +637,8 @@ impl<S> ThreadPoolBuilder<S> {
     }
 
     /// Check queue emptiness before pinning the epoch for a steal attempt.
-    /// Applies to pools through 32 threads using the normal search window;
-    /// the short-search policy takes precedence when both are enabled.
+    /// Preserves the selected idle-search window at every width, including
+    /// wide pools and the short-search policy. Disabled by default.
     pub fn skip_empty_stealers(mut self, enabled: bool) -> Self {
         self.skip_empty_stealers = enabled;
         self

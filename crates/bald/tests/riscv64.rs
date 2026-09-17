@@ -1622,3 +1622,163 @@ void _start(void){
         );
     }
 }
+
+#[test]
+fn large_local_symbol_tables_preserve_relaxed_aliases_and_backtracks() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let mut source = String::from(
+        ".option norvc\n.text\n.globl _start,after,callee\n_start:\ncall callee\nafter:\nret\ncallee:\nret\n.data\ndatum:\n.quad 42\n",
+    );
+    for index in 0..4100 {
+        let target = ["after", "_start", "datum"][index % 3];
+        source.push_str(&format!(
+            ".local alias_{index}\n.set alias_{index}, {target}\n"
+        ));
+    }
+    let object = t.cc("local-aliases.s", &source, "medany");
+    for emit_relocs in [false, true] {
+        let mut previous = None;
+        for threads in ["--threads=1", "--threads=8"] {
+            let mut flags = vec![threads];
+            if emit_relocs {
+                flags.push("--emit-relocs");
+            }
+            let (exe, result) = t.link_with("aliases.elf", "_start", &[&object], &flags);
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let start = sym_addr(&exe, "_start");
+            let after = sym_addr(&exe, "after");
+            let datum = sym_addr(&exe, "datum");
+            assert_eq!(after - start, 4, "the call must actually relax");
+            for index in [0, 1, 2, 3, 4095, 4096, 4097, 4099] {
+                assert_eq!(
+                    sym_addr(&exe, &format!("alias_{index}")),
+                    [after, start, datum][index % 3]
+                );
+            }
+            let bytes = std::fs::read(&exe).unwrap();
+            if let Some(previous) = previous {
+                assert_eq!(bytes, previous);
+            }
+            previous = Some(bytes);
+        }
+    }
+}
+
+#[test]
+fn gp_only_plan_rechecks_targets_after_other_sections_shrink() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let Some((_, qemu)) = gnu_and_qemu(
+        "riscv64-linux-gnu-gcc",
+        &["qemu-riscv64-static", "qemu-riscv64"],
+    ) else {
+        eprintln!("skipping: RISC-V execution tools unavailable");
+        return;
+    };
+    let t = R::new();
+    let mut source = String::from(
+        r#"
+.option norvc
+.section .sdata,"aw"
+.quad 42
+.section .text.start,"ax"
+.globl _start
+_start:
+.option push
+.option norelax
+1: auipc gp, %pcrel_hi(__global_pointer$)
+addi gp, gp, %pcrel_lo(1b)
+.option pop
+call shrink
+call check
+li a7, 93
+ecall
+.section .text.shrink,"ax"
+.globl shrink, shrink_end
+shrink:
+mv s0,ra
+"#,
+    );
+    for _ in 0..600 {
+        source.push_str("call leaf\n");
+    }
+    source.push_str(
+        "mv ra,s0\nret\nshrink_end:\nleaf: ret\n.section .text.check,\"ax\"\n.globl check, check_end\ncheck:\n",
+    );
+    for i in 0..3 {
+        source.push_str(&format!(
+            ".Lfar{i}: auipc a{i}, %pcrel_hi(far_datum)\nld a{i}, %pcrel_lo(.Lfar{i})(a{i})\n"
+        ));
+    }
+    source.push_str("add a0,a0,a1\nadd a0,a0,a2\nret\ncheck_end:\n.section .rodata,\"a\"\n.globl far_datum\nfar_datum: .quad 7\n");
+    let object = t.cc("gp-retry.s", &source, "medany");
+    let script = t.path("gp-retry.ld");
+    std::fs::write(
+        &script,
+        r#"
+SECTIONS {
+  . = 0x10000;
+  .sdata : { *(.sdata) }
+  .text : { *(.text.start) *(.text.shrink) *(.text.check) }
+  .rodata : { *(.rodata) }
+}
+"#,
+    )
+    .unwrap();
+    let script = script.to_str().unwrap();
+    let (original, result) = t.link_with(
+        "unrelaxed.elf",
+        "_start",
+        &[&object],
+        &["--threads=1", "--no-relax", "-T", script],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(sym_addr(&original, "far_datum") - sym_addr(&original, "__global_pointer$") > 2048);
+    let mut previous = None;
+    for threads in ["--threads=1", "--threads=8"] {
+        let (image, result) = t.link_with(
+            "relaxed.elf",
+            "_start",
+            &[&object],
+            &[threads, "-T", script],
+        );
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(sym_addr(&image, "far_datum") - sym_addr(&image, "__global_pointer$") < 2048);
+        assert_eq!(
+            sym_addr(&image, "shrink_end") - sym_addr(&image, "shrink"),
+            2412
+        );
+        assert_eq!(
+            sym_addr(&image, "check_end") - sym_addr(&image, "check"),
+            24,
+            "the initially unreachable section must be replanned"
+        );
+        assert_eq!(
+            Command::new(&qemu).arg(&image).status().unwrap().code(),
+            Some(21)
+        );
+        let bytes = std::fs::read(&image).unwrap();
+        if let Some(previous) = previous {
+            assert_eq!(bytes, previous);
+        }
+        previous = Some(bytes);
+    }
+}

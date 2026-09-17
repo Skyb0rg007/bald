@@ -357,6 +357,23 @@ where
     pool.value().install(operation)
 }
 
+/// Few direct objects cannot feed a wide executor between serial layout phases.
+/// Keep the full requested width, but park its unused workers sooner.
+pub fn short_direct_search(two_direct_files: bool, bytes: Option<u64>, workers: usize) -> bool {
+    workers > 32 && two_direct_files && bytes.is_some_and(|bytes| PRODUCTION.is_small_link(bytes))
+}
+
+// No link work is published until caller-owned pool construction returns.
+// Hold wide workers out of empty-queue searches while their siblings start.
+// Release them on every exit, including partial thread-spawn failure/unwind.
+struct StartupGuard(std::sync::Arc<std::sync::OnceLock<()>>);
+
+impl Drop for StartupGuard {
+    fn drop(&mut self) {
+        let _ = self.0.set(());
+    }
+}
+
 /// Build a pool with compact first arenas installed as its workers start.
 /// This is the shared Wasm/ELF startup path: seeding needs no broadcast or
 /// second synchronization after construction. Caller participation is only
@@ -366,14 +383,28 @@ pub fn build_seeded(
     seed: Option<bald_input_storage::CompactArenaSeed>,
     use_caller: bool,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    let use_caller = use_caller && rayon::current_thread_index().is_none();
+    let startup = (use_caller && builder.get_num_threads() > 32).then(|| {
+        StartupGuard(std::sync::Arc::new(std::sync::OnceLock::new()))
+    });
     let seed = seed.map(std::sync::Arc::new);
-    let builder = if let Some(seed) = &seed {
-        let seed = std::sync::Arc::clone(seed);
-        builder.start_handler(move |index| seed.install_worker(index))
+    let builder = if seed.is_some() || startup.is_some() {
+        let worker_seed = seed.clone();
+        let ready = startup.as_ref().map(|guard| guard.0.clone());
+        builder.start_handler(move |index| {
+            if let Some(seed) = &worker_seed {
+                seed.install_worker(index);
+            }
+            if let Some(ready) = &ready {
+                // Wait through the standard one-time publication primitive,
+                // without competing with the caller as it starts siblings.
+                ready.wait();
+            }
+        })
     } else {
         builder
     };
-    if use_caller && rayon::current_thread_index().is_none() {
+    if use_caller {
         let pool = builder.use_current_thread().build()?;
         // Rayon's caller-owned lane does not run the start handler.
         if let Some(seed) = seed {
@@ -387,6 +418,53 @@ pub fn build_seeded(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn startup_guard_releases_waiters_on_unwind() {
+        let ready = std::sync::Arc::new(std::sync::OnceLock::new());
+        let (send, receive) = std::sync::mpsc::channel();
+        let waiting = ready.clone();
+        let waiter = std::thread::spawn(move || {
+            waiting.wait();
+            send.send(()).unwrap();
+        });
+        let result = std::panic::catch_unwind(|| {
+            let _guard = super::StartupGuard(ready);
+            panic!("simulate failed construction");
+        });
+        assert!(result.is_err());
+        receive
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        waiter.join().unwrap();
+    }
+
+    #[test]
+    fn wide_seeded_pool_runs_every_worker_and_wakes_after_idle() {
+        for short_search in [false, true] {
+            std::thread::spawn(move || {
+                let pool = super::build_seeded(
+                    rayon::ThreadPoolBuilder::new()
+                        .num_threads(48)
+                        .short_idle_search(short_search)
+                        .skip_empty_stealers(short_search),
+                    None,
+                    true,
+                )
+                .unwrap();
+                assert_eq!(pool.current_num_threads(), 48);
+                for _ in 0..2 {
+                    assert_eq!(
+                        pool.broadcast(|context| context.index()),
+                        (0..48).collect::<Vec<_>>()
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            })
+            .join()
+            .unwrap();
+        }
+    }
+
     #[test]
     fn seeded_pool_preserves_width_arenas_and_nested_install() {
         for use_caller in [false, true] {

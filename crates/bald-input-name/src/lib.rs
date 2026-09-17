@@ -170,12 +170,11 @@ fn name_hash_finish(h: u64, len: usize) -> u64 {
 /// Deterministic routing sample for symbol names.
 ///
 /// Name identity is established by the independent keyed NH lane below; this
-/// value only assigns a name to one of resolution's deterministic shards (and
-/// the equivalent COMDAT partition). A full word-by-word hash was therefore
-/// proportional work for a four-bit decision. Sample the beginning, middle,
-/// end and length instead, then avalanche them. The keyed hash is used for
-/// hash-table bucket placement, so even deliberately equal route samples do
-/// not create a collision chain.
+/// value assigns a deterministic resolution/COMDAT partition and supports
+/// resolution's negative Bloom filter. Sample the beginning, middle, end and
+/// length instead of hashing every word. The keyed hash still establishes
+/// identity and hash-table bucket placement, so deliberately equal route
+/// samples cause filter false positives rather than a collision chain.
 #[inline]
 fn name_route_hash(name: &[u8]) -> u64 {
     let len = name.len();
