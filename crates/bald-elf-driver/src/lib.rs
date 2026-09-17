@@ -236,7 +236,8 @@ fn link_inner<'arg: 'link, 'link>(
                 input_estimate,
                 builder.get_num_threads(),
             );
-            pool::build_seeded(builder, seed, true, pool::StartupWait::Backoff)?
+            let startup_wait = pool::direct_startup_wait(short_search, builder.get_num_threads());
+            pool::build_seeded(builder, seed, true, startup_wait)?
         } else {
             builder.build()?
         };

@@ -455,7 +455,8 @@ fn run() -> std::result::Result<(), CliFailure> {
                 estimate,
                 builder.get_num_threads(),
             );
-            pool::build_seeded(builder, seed, true, pool::StartupWait::Backoff).map(Some)
+            let startup_wait = pool::direct_startup_wait(short_search, builder.get_num_threads());
+            pool::build_seeded(builder, seed, true, startup_wait).map(Some)
         } else {
             builder.build().map(Some)
         }

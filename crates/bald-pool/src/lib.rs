@@ -371,13 +371,28 @@ struct StartupGuard(std::sync::Arc<std::sync::OnceLock<()>>);
 /// How workers wait until caller-owned pool construction publishes work.
 #[derive(Clone, Copy)]
 pub enum StartupWait {
+    /// Let the pool's existing idle search park workers as they start.
+    WorkerIdle,
     Park,
     Backoff,
+}
+
+/// Small direct links cannot feed SMT siblings during pool construction.
+/// Let their existing short idle search park workers independently, avoiding
+/// both startup spinning and a gate that wakes every worker at once. Pools
+/// within physical capacity retain the lower-latency spinning startup.
+pub fn direct_startup_wait(short_search: bool, workers: usize) -> StartupWait {
+    if short_search && workers > TopologySnapshot::current().physical_cores() {
+        StartupWait::WorkerIdle
+    } else {
+        StartupWait::Backoff
+    }
 }
 
 impl StartupWait {
     fn wait(self, ready: &std::sync::OnceLock<()>) {
         match self {
+            Self::WorkerIdle => unreachable!("worker idle startup does not use a gate"),
             Self::Park => {
                 ready.wait();
             }
@@ -408,8 +423,10 @@ pub fn build_seeded(
     startup_wait: StartupWait,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let use_caller = use_caller && rayon::current_thread_index().is_none();
-    let startup = (use_caller && builder.get_num_threads() > 32)
-        .then(|| StartupGuard(std::sync::Arc::new(std::sync::OnceLock::new())));
+    let startup = (use_caller
+        && builder.get_num_threads() > 32
+        && !matches!(startup_wait, StartupWait::WorkerIdle))
+    .then(|| StartupGuard(std::sync::Arc::new(std::sync::OnceLock::new())));
     let seed = seed.map(std::sync::Arc::new);
     let builder = if seed.is_some() || startup.is_some() {
         let worker_seed = seed.clone();
@@ -462,7 +479,11 @@ mod tests {
     #[test]
     fn wide_seeded_pool_runs_every_worker_and_wakes_after_idle() {
         for short_search in [false, true] {
-            for startup_wait in [super::StartupWait::Park, super::StartupWait::Backoff] {
+            for startup_wait in [
+                super::StartupWait::Park,
+                super::StartupWait::Backoff,
+                super::StartupWait::WorkerIdle,
+            ] {
                 std::thread::spawn(move || {
                     let pool = super::build_seeded(
                         rayon::ThreadPoolBuilder::new()
