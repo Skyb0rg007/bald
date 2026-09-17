@@ -65,6 +65,7 @@ const WIDE_ROUNDS_UNTIL_SLEEPY: u32 = 256;
 // Keep idle searches bounded so those workers do not spend the saved time
 // scanning one another's empty queues during serial linker phases.
 const SHORT_ROUNDS_UNTIL_SLEEPY: u32 = 2;
+const BACKOFF_YIELD_INTERVAL: u32 = 4;
 
 impl Sleep {
     pub(super) fn new(n_threads: usize) -> Sleep {
@@ -95,14 +96,16 @@ impl Sleep {
     }
 
     #[inline]
-    pub(super) fn no_work_found(
+    pub(super) fn no_work_found<const BACKOFF: bool>(
         &self,
         idle_state: &mut IdleState,
         latch: &CoreLatch,
         has_injected_jobs: impl FnOnce() -> bool,
     ) {
         if idle_state.rounds < ROUNDS_UNTIL_SLEEPY {
-            thread::yield_now();
+            if !BACKOFF || idle_state.rounds % BACKOFF_YIELD_INTERVAL == 0 {
+                thread::yield_now();
+            }
             idle_state.rounds += 1;
         } else if idle_state.rounds == ROUNDS_UNTIL_SLEEPY {
             idle_state.jobs_counter = self.announce_sleepy();
@@ -118,14 +121,20 @@ impl Sleep {
     }
 
     #[inline]
-    pub(super) fn no_work_found_wide(
+    pub(super) fn no_work_found_wide<const BACKOFF: bool>(
         &self,
         idle_state: &mut IdleState,
         latch: &CoreLatch,
         has_injected_jobs: impl FnOnce() -> bool,
     ) {
         if idle_state.rounds < WIDE_ROUNDS_UNTIL_SLEEPY {
-            thread::yield_now();
+            // Empty-queue searches already use bounded CPU backoff. Yielding
+            // after every such search makes scheduler work dominate short
+            // linker phases; retain periodic cooperation without a syscall
+            // on every round. Ordinary wide searches keep their old policy.
+            if !BACKOFF || idle_state.rounds % BACKOFF_YIELD_INTERVAL == 0 {
+                thread::yield_now();
+            }
             idle_state.rounds += 1;
         } else if idle_state.rounds == WIDE_ROUNDS_UNTIL_SLEEPY {
             idle_state.jobs_counter = self.announce_sleepy();
@@ -392,15 +401,15 @@ mod rearm_tests {
     use super::*;
     use crate::latch::{AsCoreLatch, OnceLatch};
 
-    fn partial_wake_refreshes_counter(rounds: u32) {
+    fn partial_wake_refreshes_counter<const BACKOFF: bool>(rounds: u32) {
         let sleep = Sleep::new(1);
         let owner = OnceLatch::new();
         let latch = owner.as_core_latch();
         let mut idle = sleep.start_looking(0);
         let step = |idle: &mut IdleState| match rounds {
             SHORT_ROUNDS_UNTIL_SLEEPY => sleep.no_work_found_short(idle, latch, || false),
-            ROUNDS_UNTIL_SLEEPY => sleep.no_work_found(idle, latch, || false),
-            WIDE_ROUNDS_UNTIL_SLEEPY => sleep.no_work_found_wide(idle, latch, || false),
+            ROUNDS_UNTIL_SLEEPY => sleep.no_work_found::<BACKOFF>(idle, latch, || false),
+            WIDE_ROUNDS_UNTIL_SLEEPY => sleep.no_work_found_wide::<BACKOFF>(idle, latch, || false),
             _ => unreachable!(),
         };
         for _ in 0..=rounds {
@@ -430,14 +439,19 @@ mod rearm_tests {
 
     #[test]
     fn short_partial_wake_rearms_sleep_announcement() {
-        partial_wake_refreshes_counter(SHORT_ROUNDS_UNTIL_SLEEPY);
+        partial_wake_refreshes_counter::<false>(SHORT_ROUNDS_UNTIL_SLEEPY);
     }
     #[test]
     fn normal_partial_wake_rearms_sleep_announcement() {
-        partial_wake_refreshes_counter(ROUNDS_UNTIL_SLEEPY);
+        partial_wake_refreshes_counter::<false>(ROUNDS_UNTIL_SLEEPY);
     }
     #[test]
     fn wide_partial_wake_rearms_sleep_announcement() {
-        partial_wake_refreshes_counter(WIDE_ROUNDS_UNTIL_SLEEPY);
+        partial_wake_refreshes_counter::<false>(WIDE_ROUNDS_UNTIL_SLEEPY);
+    }
+    #[test]
+    fn backoff_partial_wake_rearms_sleep_announcement() {
+        partial_wake_refreshes_counter::<true>(ROUNDS_UNTIL_SLEEPY);
+        partial_wake_refreshes_counter::<true>(WIDE_ROUNDS_UNTIL_SLEEPY);
     }
 }

@@ -259,11 +259,11 @@ pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>
 
 pub fn build_primed_route_pool(
     workers: usize,
-    narrow_empty_checks: bool,
+    empty_checks: bool,
 ) -> anyhow::Result<rayon::ThreadPool> {
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(workers)
-        .skip_empty_stealers(narrow_empty_checks || workers > 32)
+        .skip_empty_stealers(empty_checks)
         .build()?;
     // Local pools may return from `build` before every worker is ready.
     pool.broadcast(|_| ());

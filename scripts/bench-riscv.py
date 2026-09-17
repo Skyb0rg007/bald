@@ -2,7 +2,7 @@
 """RISC-V ELF scorecard: fixed corpus, 1/8/16 workers, 12/24 paired samples.
 
 Validate every arm under QEMU before timing. Warm inputs, fresh outputs,
-no linker cache or fork, direct-exec wall time, separate user instructions and
+no linker cache or fork, direct-exec wall time, user and total instructions and
 RSS. Reuse the existing isolated-link measurement and paired statistics.
 The host runs the linkers natively; QEMU only validates their RISC-V outputs.
 """

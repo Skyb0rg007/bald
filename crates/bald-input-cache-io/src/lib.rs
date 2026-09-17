@@ -56,14 +56,21 @@ pub fn touch_modified(path: &std::path::Path) -> std::io::Result<()> {
             "output path contains an interior NUL",
         )
     })?;
+    // UTIME_NOW uses the kernel's coarse filesystem clock on some systems.
+    // An immediate same-length write can then retain exactly that timestamp
+    // and pass the cached output proof. Explicit wall time preserves the
+    // filesystem's nanosecond precision instead of its clock-tick precision.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(std::io::Error::other)?;
     let times = [
         libc::timespec {
             tv_sec: 0,
             tv_nsec: libc::UTIME_OMIT,
         },
         libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_NOW,
+            tv_sec: now.as_secs().try_into().map_err(std::io::Error::other)?,
+            tv_nsec: now.subsec_nanos().into(),
         },
     ];
     if unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) } != 0 {
@@ -117,6 +124,31 @@ pub fn read_stable_patch_candidate(
 #[cfg(test)]
 mod stable_read_tests {
     use super::{read_stable_patch_candidate, stat_file, touch_modified};
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn output_stamp_uses_precise_time_and_detects_immediate_overwrite() {
+        let path = std::env::temp_dir().join(format!(
+            "bald-precise-output-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, b"good").unwrap();
+        let start = std::time::SystemTime::now();
+        touch_modified(&path).unwrap();
+        let stamped = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let end = std::time::SystemTime::now();
+        assert!(
+            stamped >= start && stamped <= end,
+            "stamp must use precise wall time"
+        );
+        std::fs::write(&path, b"bad!").unwrap();
+        assert_ne!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            stamped
+        );
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn touching_a_missing_output_reports_the_error() {

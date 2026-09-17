@@ -1,5 +1,5 @@
 use bald_input_cache_format::{CacheHeader, GcPreParts, Loaded, MergeScanSec, load};
-use bald_input_cache_io::write_at;
+use bald_input_cache_io::{touch_modified, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
 use bald_input_types::{
     CacheRecordId, DynamicSymbolId, GsymMeta, SectionNameLength, SymbolTableId,
@@ -957,13 +957,16 @@ pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
 /// before writeback silently expires and every later null check would
 /// fall back to a full link. Syncing first (in the teardown child for
 /// full links, on the short patch path for patches) makes the recorded
-/// mtime final. Errors are ignored: a failed sync just means the fast
+/// mtime final. Then give it a precise timestamp: the kernel's coarse write
+/// timestamp can otherwise survive a subsequent write within the same tick.
+/// Errors are ignored: a failed sync just means the fast
 /// path re-arms on the next link.
 pub fn sync_output_best_effort(cache: CacheCommit<'_>) {
     if let Some(out) = cache.0.map(CacheSession::output_path)
         && let Ok(file) = std::fs::File::open(out)
     {
         ignore_best_effort_io(file.sync_data());
+        ignore_best_effort_io(touch_modified(out));
     }
 }
 

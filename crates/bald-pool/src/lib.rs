@@ -359,14 +359,37 @@ where
 
 /// Few direct objects cannot feed a wide executor between serial layout phases.
 /// Keep the full requested width, but park its unused workers sooner.
-pub fn short_direct_search(two_direct_files: bool, bytes: Option<u64>, workers: usize) -> bool {
-    workers > 32 && two_direct_files && bytes.is_some_and(|bytes| PRODUCTION.is_small_link(bytes))
+pub fn short_direct_search(few_direct_files: bool, bytes: Option<u64>, workers: usize) -> bool {
+    workers > 32 && few_direct_files && bytes.is_some_and(|bytes| PRODUCTION.is_small_link(bytes))
 }
 
 // No link work is published until caller-owned pool construction returns.
 // Hold wide workers out of empty-queue searches while their siblings start.
 // Release them on every exit, including partial thread-spawn failure/unwind.
 struct StartupGuard(std::sync::Arc<std::sync::OnceLock<()>>);
+
+/// How workers wait until caller-owned pool construction publishes work.
+#[derive(Clone, Copy)]
+pub enum StartupWait {
+    Park,
+    Backoff,
+}
+
+impl StartupWait {
+    fn wait(self, ready: &std::sync::OnceLock<()>) {
+        match self {
+            Self::Park => {
+                ready.wait();
+            }
+            Self::Backoff => {
+                let backoff = crossbeam_utils::Backoff::new();
+                while ready.get().is_none() {
+                    backoff.spin();
+                }
+            }
+        }
+    }
+}
 
 impl Drop for StartupGuard {
     fn drop(&mut self) {
@@ -382,11 +405,11 @@ pub fn build_seeded(
     builder: rayon::ThreadPoolBuilder,
     seed: Option<bald_input_storage::CompactArenaSeed>,
     use_caller: bool,
+    startup_wait: StartupWait,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     let use_caller = use_caller && rayon::current_thread_index().is_none();
-    let startup = (use_caller && builder.get_num_threads() > 32).then(|| {
-        StartupGuard(std::sync::Arc::new(std::sync::OnceLock::new()))
-    });
+    let startup = (use_caller && builder.get_num_threads() > 32)
+        .then(|| StartupGuard(std::sync::Arc::new(std::sync::OnceLock::new())));
     let seed = seed.map(std::sync::Arc::new);
     let builder = if seed.is_some() || startup.is_some() {
         let worker_seed = seed.clone();
@@ -396,9 +419,7 @@ pub fn build_seeded(
                 seed.install_worker(index);
             }
             if let Some(ready) = &ready {
-                // Wait through the standard one-time publication primitive,
-                // without competing with the caller as it starts siblings.
-                ready.wait();
+                startup_wait.wait(ready);
             }
         })
     } else {
@@ -441,27 +462,30 @@ mod tests {
     #[test]
     fn wide_seeded_pool_runs_every_worker_and_wakes_after_idle() {
         for short_search in [false, true] {
-            std::thread::spawn(move || {
-                let pool = super::build_seeded(
-                    rayon::ThreadPoolBuilder::new()
-                        .num_threads(48)
-                        .short_idle_search(short_search)
-                        .skip_empty_stealers(short_search),
-                    None,
-                    true,
-                )
+            for startup_wait in [super::StartupWait::Park, super::StartupWait::Backoff] {
+                std::thread::spawn(move || {
+                    let pool = super::build_seeded(
+                        rayon::ThreadPoolBuilder::new()
+                            .num_threads(48)
+                            .short_idle_search(short_search)
+                            .skip_empty_stealers(short_search),
+                        None,
+                        true,
+                        startup_wait,
+                    )
+                    .unwrap();
+                    assert_eq!(pool.current_num_threads(), 48);
+                    for _ in 0..2 {
+                        assert_eq!(
+                            pool.broadcast(|context| context.index()),
+                            (0..48).collect::<Vec<_>>()
+                        );
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                })
+                .join()
                 .unwrap();
-                assert_eq!(pool.current_num_threads(), 48);
-                for _ in 0..2 {
-                    assert_eq!(
-                        pool.broadcast(|context| context.index()),
-                        (0..48).collect::<Vec<_>>()
-                    );
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-            })
-            .join()
-            .unwrap();
+            }
         }
     }
 
@@ -480,6 +504,7 @@ mod tests {
                     rayon::ThreadPoolBuilder::new().num_threads(4),
                     seed,
                     use_caller,
+                    super::StartupWait::Park,
                 )
                 .unwrap();
                 assert_eq!(pool.current_num_threads(), 4);
@@ -502,6 +527,7 @@ mod tests {
                         rayon::ThreadPoolBuilder::new().num_threads(2),
                         None,
                         true,
+                        super::StartupWait::Park,
                     )
                     .unwrap();
                     assert_eq!(nested.install(|| rayon::join(|| 17, || 25)), (17, 25));

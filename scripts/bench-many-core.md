@@ -100,6 +100,16 @@ size and three-percent instruction regression guards; Wasm also requires
 byte-identical baseline output. The `before` comparisons remain in the complete
 report alongside the external linkers.
 
+New measurements retain both `instructions:u` and `instructions` (user plus
+kernel), collected together. The three-percent work guard uses total
+instructions: filesystem allocation and copying are linker work too. This
+avoids penalizing sparse output for replacing kernel work with a smaller user
+scan. User-only counts remain visible for diagnosis. Both counters must run
+for at least 99% of the interval; permissions must include kernel events.
+Historical records without the total counter keep their original user-only
+guard. Event sets cannot be mixed across arms, passes or thread widths, and
+this protocol change does not reclassify any historical measurement.
+
 A completed width with failed qualification guards does not truncate the grid.
 The runner collects the remaining planned widths, retains every failure in the
 root summary, and exits unsuccessfully. Incomplete measurements, invalid samples,

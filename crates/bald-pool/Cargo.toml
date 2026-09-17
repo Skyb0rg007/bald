@@ -9,4 +9,5 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-pool-policy = { path = "../bald-pool-policy" }
 bald-pool-topology = { path = "../bald-pool-topology" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }
+crossbeam-utils = "0.8.21"
 rayon.workspace = true

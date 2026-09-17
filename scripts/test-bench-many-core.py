@@ -94,6 +94,15 @@ class ScalingTests(unittest.TestCase):
                      median_elapsed_seconds=1., median_instructions=100.,
                      counter_running_percent=[100.]*12, max_rss_kib=[10.]*3)
         m.validate_samples(value, 12)
+        inclusive = {**value, 'total_instructions': [150.]*12,
+                     'median_total_instructions': 150., 'total_counter_running_percent': [100.]*12}
+        m.validate_samples(inclusive, 12)
+        for change in (dict(total_instructions=[150.]*11), dict(median_total_instructions=149.),
+                       dict(total_counter_running_percent=[98.]*12)):
+            with self.assertRaises(ValueError):
+                m.validate_samples({**inclusive, **change}, 12)
+        with self.assertRaises(ValueError):
+            m.validate_samples({**value, 'median_total_instructions': 150.}, 12)
         for change in (dict(elapsed_seconds=[1.]*11), dict(instructions=[float('nan')]*12),
                        dict(median_elapsed_seconds=2.), dict(counter_running_percent=[98.]*12),
                        dict(max_rss_kib=[])):

@@ -823,7 +823,7 @@ impl WorkerThread {
                 } else {
                     self.registry
                         .sleep
-                        .no_work_found(&mut idle_state, latch, || self.has_injected_job())
+                        .no_work_found::<false>(&mut idle_state, latch, || self.has_injected_job())
                 }
             }
 
@@ -859,7 +859,7 @@ impl WorkerThread {
                 } else {
                     self.registry
                         .sleep
-                        .no_work_found_wide(&mut idle_state, latch, || self.has_injected_job())
+                        .no_work_found_wide::<false>(&mut idle_state, latch, || self.has_injected_job())
                 }
             }
 
@@ -922,15 +922,17 @@ impl WorkerThread {
             }
 
             let mut idle_state = self.registry.sleep.start_looking(self.index);
+            let backoff = crossbeam_utils::Backoff::new();
             while !latch.probe() {
                 if let Some(job) = self.find_work_skip_empty() {
                     self.registry.sleep.work_found();
                     self.execute(job);
                     continue 'outer;
                 } else {
+                    backoff.spin();
                     self.registry
                         .sleep
-                        .no_work_found(&mut idle_state, latch, || self.has_injected_job())
+                        .no_work_found::<true>(&mut idle_state, latch, || self.has_injected_job())
                 }
             }
 
@@ -964,11 +966,11 @@ impl WorkerThread {
                     // Empty snapshots make each search much cheaper than an
                     // epoch-pinned steal. Keep workers responsive between
                     // dependent phases with bounded CPU backoff, retaining
-                    // the existing yield, sleep and wakeup protocol.
+                    // periodic yields and the existing sleep/wakeup protocol.
                     backoff.spin();
                     self.registry
                         .sleep
-                        .no_work_found_wide(&mut idle_state, latch, || self.has_injected_job())
+                        .no_work_found_wide::<true>(&mut idle_state, latch, || self.has_injected_job())
                 }
             }
 

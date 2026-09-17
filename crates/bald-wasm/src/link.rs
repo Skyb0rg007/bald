@@ -573,7 +573,7 @@ enum ArchivePool {
 // at most 128 inputs, whose original budget is at most eight workers.
 impl ArchivePool {
     fn new(opts: &Options, environment: bald_env::WorkerConfig, bytes: usize) -> Result<Self> {
-        Self::with_storage(opts, environment, bytes, None, false)
+        Self::with_storage(opts, environment, bytes, None, 0)
     }
 
     fn with_storage(
@@ -581,7 +581,7 @@ impl ArchivePool {
         environment: bald_env::WorkerConfig,
         bytes: usize,
         storage: Option<&bald_input_storage::LinkStorage>,
-        two_direct_files: bool,
+        direct_files: usize,
     ) -> Result<Self> {
         let builder = bald_pool::sized_builder(
             environment, opts.threads, opts.inputs.len(), Some(bytes as u64), false, false,
@@ -596,13 +596,19 @@ impl ArchivePool {
             builder
         };
         let workers = builder.get_num_threads();
+        // A small all-direct batch with at most one input per four workers
+        // leaves most lanes idle between phases. Reuse the shared short search
+        // policy; archives retain their response window for later extraction.
         let short_search = workers <= 32
-            || bald_pool::short_direct_search(two_direct_files, Some(bytes as u64), workers);
-        // Wide pools retain their response window across dependent phases,
-        // but avoid pinning the epoch just to discover an empty victim queue.
+            || bald_pool::short_direct_search(
+                direct_files != 0 && direct_files <= workers / 4,
+                Some(bytes as u64), workers,
+            );
+        // Avoid pinning the epoch just to discover an empty victim queue,
+        // including in the existing short-search path for narrow Wasm pools.
         let builder = builder
             .short_idle_search(short_search)
-            .skip_empty_stealers(workers > 32);
+            .skip_empty_stealers(true);
         let seed = storage.and_then(|storage| {
             let capacity = builder.get_num_threads();
             // Automatic sizing may choose fewer workers than the configured
@@ -612,7 +618,7 @@ impl ArchivePool {
             }).flatten()
         });
         let process = opts.lto_worker.process_lifetime && rayon::current_thread_index().is_none();
-        let pool = bald_pool::build_seeded(builder, seed, process)?;
+        let pool = bald_pool::build_seeded(builder, seed, process, bald_pool::StartupWait::Park)?;
         if process {
             Ok(Self::Process(bald_process_lifetime::ProcessLifetime::new(pool)))
         } else {
@@ -706,7 +712,7 @@ impl<'a> EagerInputs<'a> {
         if parallel && pool.is_none() {
             *pool = Some(ArchivePool::with_storage(
                 opts, environment, bytes, None,
-                self.0.len() == 2 && opts.inputs.len() == 2,
+                if self.0.len() == opts.inputs.len() { self.0.len() } else { 0 },
             )?);
         }
         self.parse_in_pool(opts, pool.as_deref().filter(|_| parallel))
@@ -1032,7 +1038,7 @@ fn link_impl<'a>(
                 } else {
                     archive_work
                 };
-                archive_pool = Some(ArchivePool::with_storage(opts, environment, pool_bytes, Some(storage), false).or_else(|error| {
+                archive_pool = Some(ArchivePool::with_storage(opts, environment, pool_bytes, Some(storage), 0).or_else(|error| {
                     parse_native_inputs(&mut eager, &mut pending_lazy, &mut objects, &mut lazy, opts, environment, &mut archive_pool)?;
                     Err(error)
                 })?);

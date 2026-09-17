@@ -225,7 +225,7 @@ fn link_inner<'arg: 'link, 'link>(
                 input_estimate.bytes,
                 builder.get_num_threads(),
             );
-        let skip_empty = runtime.riscv64 || builder.get_num_threads() > 32;
+        let skip_empty = runtime.riscv64;
         let builder = builder
             .short_idle_search(short_search)
             .skip_empty_stealers(skip_empty);
@@ -236,7 +236,7 @@ fn link_inner<'arg: 'link, 'link>(
                 input_estimate,
                 builder.get_num_threads(),
             );
-            pool::build_seeded(builder, seed, true)?
+            pool::build_seeded(builder, seed, true, pool::StartupWait::Backoff)?
         } else {
             builder.build()?
         };

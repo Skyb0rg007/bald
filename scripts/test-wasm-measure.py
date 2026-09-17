@@ -8,6 +8,21 @@ import wasm_measure
 from wasm_measure import regressions
 
 class Gates(unittest.TestCase):
+    def test_total_work_guards_preserve_user_counter_and_reject_mixed_events(self):
+        old = {'counter_running_percent': [100.0], 'median_instructions': 100,
+               'total_counter_running_percent': [100.0], 'median_total_instructions': 1000,
+               'output_bytes': 50}
+        # Moving kernel work into a user scan is permitted only when total work
+        # meets the same bound. Both counters remain independently observable.
+        shifted = {**old, 'median_instructions': 500, 'median_total_instructions': 300}
+        self.assertFalse(regressions({'x': old}, {'x': shifted}))
+        self.assertTrue(regressions({'x': old}, {'x': {**shifted, 'median_total_instructions': 1031}}))
+        for counters in ([], [98.0], [float('nan')]):
+            self.assertTrue(regressions({'x': old}, {'x': {**shifted, 'total_counter_running_percent': counters}}))
+        legacy = {k: v for k, v in old.items() if 'total' not in k}
+        self.assertTrue(regressions({'x': legacy}, {'x': old}))
+        self.assertTrue(regressions({'x': old}, {'x': legacy}))
+
     def test_failure_modes(self):
         old = {'counter_running_percent': [100.0], 'median_instructions': 100, 'output_bytes': 50}
         self.assertFalse(regressions({'x': old}, {'x': old}))
@@ -27,7 +42,7 @@ class Measurement(unittest.TestCase):
             def run(command, **kwargs):
                 self.assertFalse(output.exists())
                 counters = Path(command[command.index('-o')+1])
-                counters.write_text('100,,instructions:u,1,100\n' if command[0] == 'perf' else '20 0.01 0.02\n')
+                counters.write_text('100,,instructions:u,1,100\n150,,instructions,1,100\n' if command[0] == 'perf' else '20 0.01 0.02\n')
                 output.write_bytes(b'constant')
             def direct(command, **kwargs):
                 self.assertFalse(output.exists())
@@ -47,6 +62,9 @@ class Measurement(unittest.TestCase):
                     self.assertEqual(sum(order[position] == arm for order in orders), 2)
                 self.assertEqual(rows[arm]['median_elapsed_seconds'], .002)
                 self.assertAlmostEqual(rows[arm]['median_cpu_seconds'], .03)
+                self.assertEqual(rows[arm]['median_instructions'], 100)
+                self.assertEqual(rows[arm]['median_total_instructions'], 150)
+                self.assertEqual(rows[arm]['total_counter_running_percent'], [100.] * 6)
             self.assertEqual(seen, [arm for order in orders for arm in order])
 
     def test_undrained_descendants_fail_even_with_successful_exit(self):

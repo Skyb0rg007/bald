@@ -444,7 +444,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                 estimate.bytes,
                 builder.get_num_threads(),
             );
-        let skip_empty = riscv64_input || builder.get_num_threads() > 32;
+        let skip_empty = riscv64_input;
         let builder = builder
             .short_idle_search(short_search)
             .skip_empty_stealers(skip_empty);
@@ -455,7 +455,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                 estimate,
                 builder.get_num_threads(),
             );
-            pool::build_seeded(builder, seed, true).map(Some)
+            pool::build_seeded(builder, seed, true, pool::StartupWait::Backoff).map(Some)
         } else {
             builder.build().map(Some)
         }

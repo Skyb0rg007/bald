@@ -91,7 +91,10 @@ def validate_cells(rows, names, threads):
 
 
 def validate_samples(value, samples):
-    for field in ('elapsed_seconds', 'instructions'):
+    inclusive = any(key in value for key in ('total_instructions', 'median_total_instructions', 'total_counter_running_percent'))
+    if inclusive and not all(key in value for key in ('total_instructions', 'median_total_instructions', 'total_counter_running_percent')):
+        raise ValueError('incomplete total instruction records')
+    for field in ('elapsed_seconds', 'instructions', *(('total_instructions',) if inclusive else ())):
         observations = value[field]
         if len(observations) != samples or any(not math.isfinite(x) or x <= 0 for x in observations):
             raise ValueError('invalid or incomplete timing/counter samples')
@@ -100,6 +103,10 @@ def validate_samples(value, samples):
     counters = value['counter_running_percent']
     if len(counters) != samples or any(not math.isfinite(x) or x < 99 for x in counters):
         raise ValueError('incomplete hardware counters')
+    if inclusive:
+        counters = value['total_counter_running_percent']
+        if len(counters) != samples or any(not math.isfinite(x) or x < 99 for x in counters):
+            raise ValueError('incomplete total hardware counters')
     if len(value['max_rss_kib']) != 3 or any(not math.isfinite(x) or x <= 0 for x in value['max_rss_kib']):
         raise ValueError('incomplete RSS samples')
 
@@ -119,6 +126,7 @@ def inspect_reports(directory, backend, manifest, configs, samples, confirmation
     names = [case['name'] for case in manifest['cases']]
     metadata = {case['name']: case.get('metadata', {}) for case in manifest['cases']}
     identities, output_hashes, comparisons, aggregates = {}, {}, [], []
+    instruction_events = set()
     failures = []
     for config in configs:
         root = directory / config['name']
@@ -165,6 +173,9 @@ def inspect_reports(directory, backend, manifest, configs, samples, confirmation
                     raise ValueError(f'{config["name"]}/{name}: Bald unavailable')
                 for arm, value in values.items():
                     validate_samples(value, count)
+                    instruction_events.add('instructions' if 'total_instructions' in value else 'instructions:u')
+                    if len(instruction_events) != 1:
+                        raise ValueError('instruction events differ across widths/passes')
                 digest = values['bald']['output_sha256']
                 if output_hashes.setdefault(name, digest) != digest:
                     raise ValueError(f'Bald output differs across widths/passes: {name}')

@@ -54,6 +54,7 @@ def summarize(reports, reference, arms, baseline=None, bootstraps=4000):
     result = {'passes': {}, 'confirmed_comparisons': [], 'failures': []}
     expected = None
     identities, output_hashes = {}, {}
+    instruction_events = set()
     for stage, report in reports.items():
         if report.get('status') != 'completed':
             raise ValueError(f'{stage}: incomplete measurement report')
@@ -77,6 +78,10 @@ def summarize(reports, reference, arms, baseline=None, bootstraps=4000):
                     if output_hashes.setdefault((*key, arm), digest) != digest:
                         raise ValueError(f'{key}: {arm}: output changed between passes')
             values = row['results']
+            instruction_events.update('instructions' if 'total_instructions' in value else 'instructions:u'
+                                      for value in values.values())
+            if len(instruction_events) > 1:
+                raise ValueError('instruction events differ across arms/passes')
             if baseline:
                 if not {reference, baseline} <= values.keys():
                     result['failures'].append(f'{stage}: {key}: missing baseline measurement')
@@ -92,7 +97,10 @@ def summarize(reports, reference, arms, baseline=None, bootstraps=4000):
                     continue
                 old, new = values[arm], values[reference]
                 for item in (old, new):
-                    for metric in ('elapsed_seconds', 'instructions'):
+                    inclusive = any(k in item for k in ('total_instructions', 'median_total_instructions', 'total_counter_running_percent'))
+                    if inclusive and not all(k in item for k in ('total_instructions', 'median_total_instructions', 'total_counter_running_percent')):
+                        raise ValueError(f'{stage}: {key}: incomplete total instruction records')
+                    for metric in ('elapsed_seconds', 'instructions', *(('total_instructions',) if inclusive else ())):
                         if len(item[metric]) != report['samples_per_metric'] or any(
                                 not math.isfinite(x) or x <= 0 for x in item[metric]):
                             raise ValueError(f'{stage}: {key}: invalid samples')
@@ -103,6 +111,12 @@ def summarize(reports, reference, arms, baseline=None, bootstraps=4000):
                     if len(item['counter_running_percent']) != report['samples_per_metric'] or any(
                             not math.isfinite(x) or x < 99 for x in item['counter_running_percent']):
                         raise ValueError(f'{stage}: {key}: incomplete counters')
+                    if inclusive and (len(item['total_counter_running_percent']) != report['samples_per_metric'] or any(
+                            not math.isfinite(x) or x < 99 for x in item['total_counter_running_percent'])):
+                        raise ValueError(f'{stage}: {key}: incomplete total counters')
+                inclusive = 'median_total_instructions' in new
+                if inclusive != ('median_total_instructions' in old):
+                    raise ValueError(f'{stage}: {key}: instruction event sets differ')
                 point, low, high = bench_stats.paired_ratio(old['elapsed_seconds'], new['elapsed_seconds'],
                                                            f'{stage}:{key}:{arm}', bootstraps)
                 comparison = {'case': key[0], 'threads': key[1], 'competitor': arm,
@@ -112,6 +126,9 @@ def summarize(reports, reference, arms, baseline=None, bootstraps=4000):
                               'competitor_ms': old['median_elapsed_seconds'] * 1000,
                               'instruction_ratio': new['median_instructions'] / old['median_instructions'],
                               'output_size_ratio': new['output_bytes'] / old['output_bytes']}
+                comparison['instruction_guard_event'] = 'instructions' if inclusive else 'instructions:u'
+                if inclusive:
+                    comparison['total_instruction_ratio'] = new['median_total_instructions'] / old['median_total_instructions']
                 comparisons[(key[0], key[1], arm)] = comparison
                 metadata = row.get('metadata', {})
                 for dimension in ('all', 'family', 'language', 'width', 'mode', 'population'):

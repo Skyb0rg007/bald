@@ -13,8 +13,10 @@ narrow path was neutral in a 200-pair 24-thread gate.
 
 `ThreadPoolBuilder::short_idle_search(true)` opts pools into a separate
 two-round search loop. Wasm archive pools select it through 32 workers.
-RISC-V and eager Wasm input parsing share the same selection for wide pools
-linking two small direct inputs, whose serial intervals leave most workers idle. Other wide pools keep the 256-round window.
+RISC-V selects it for two small direct inputs. Eager Wasm input parsing reuses
+the same small-link policy when all inputs are direct and there is at most one
+input per four workers. These serial intervals leave most workers idle. Other
+wide pools keep the 256-round window.
 The builder default preserves the existing policy. All three paths use the same latch, sleep-announcement and wakeup protocol.
 
 Keep separately dispatched loops when updating Rayon: a pool-width branch
@@ -35,20 +37,30 @@ than the host's available CPU count.
 
 All search windows can combine with `skip_empty_stealers`. Separately
 dispatched loops reuse the existing empty-queue check without a policy branch
-inside the hot loop; the original narrow helper retains its compiled identity. Wasm selects the check above 32 workers, including its short direct-input
+inside the hot loop; the original narrow helper retains its compiled identity. Wasm selects the check at all widths, including its short direct-input
 search; other wide Wasm pools retain the 256-round response window. Pools without the opt-in retain their existing steals and
 sleep window.
 
-ELF pools select empty-queue checks above 32 workers; RISC-V also retains
-them at narrower widths. Initial, deferred and refined pool construction share
-that policy. Requested worker counts and search-round thresholds are unchanged.
-Narrow native pools retain their original epoch-pinned steal attempts.
+RISC-V pools select empty-queue checks at all widths. Initial, deferred and
+refined pool construction share that policy. Requested worker counts and
+search-round thresholds are unchanged. Native ELF retains ordinary epoch-pinned
+steal attempts at every width: shortening its cheap idle searches regressed
+some many-core wall times despite reducing total instructions.
 
-Wide empty-queue searches use Crossbeam's bounded CPU spin backoff before the
-existing yield. Cheaper scans otherwise reach sleep sooner between dependent
-phases and can increase scheduler/wakeup costs despite fewer instructions.
-The backoff resets after executing a job. Narrow and short search loops retain
-their existing waits, and all paths retain the same publication/sleep protocol.
+Normal and wide empty-queue searches use Crossbeam's bounded CPU spin backoff
+and yield once every four ready rounds. Yielding after every cheap empty scan shifted
+work into the kernel scheduler, as inclusive instruction and cycle profiles
+showed. Sleep announcement still yields, and the 32/256-round thresholds and
+wakeup protocol are unchanged. The backoff resets after executing a job.
+Ordinary searches and short searches retain their
+existing waits. The sleep rearming test covers both wide specializations.
+
+The shared Bald pool constructor releases startup workers through one
+`OnceLock` guarded by RAII, including construction failure and unwind. RISC-V
+workers poll it with the existing bounded backoff; Wasm workers park on it.
+Native ELF pool construction is unchanged. This retains responsive RISC-V
+archive startup without duplicating construction,
+arena seeding, or publication logic.
 
 Both stealing policies share one const-generic traversal over rotated slices
 of worker references, avoiding repeated indexed address arithmetic and bounds

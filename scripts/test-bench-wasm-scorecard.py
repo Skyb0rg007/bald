@@ -139,6 +139,28 @@ class Scorecard(unittest.TestCase):
         self.assertEqual(result['status'], 'failed')
         self.assertTrue(any('median_instructions' in x for x in result['failures']))
 
+    def test_total_instruction_guard_keeps_both_ratios_and_rejects_mixed_passes(self):
+        def inclusive():
+            value = report()
+            for arm, item in value['cases'][0]['results'].items():
+                user, total = (500, 300) if arm == 'bald' else (100, 1000)
+                item.update(instructions=[user]*6, median_instructions=user,
+                            total_instructions=[total]*6, median_total_instructions=total,
+                            total_counter_running_percent=[100]*6)
+            return value
+        result = self.summarize(inclusive(), confirmation=inclusive(), baseline='lld')
+        self.assertEqual(result['status'], 'completed')
+        comparison = result['passes']['primary']['comparisons'][0]
+        self.assertEqual(comparison['instruction_ratio'], 5)
+        self.assertEqual(comparison['total_instruction_ratio'], .3)
+        self.assertEqual(comparison['instruction_guard_event'], 'instructions')
+        with self.assertRaisesRegex(ValueError, 'instruction events differ'):
+            self.summarize(inclusive(), confirmation=report(), baseline='lld')
+        damaged = inclusive()
+        damaged['cases'][0]['results']['bald']['total_counter_running_percent'] = []
+        with self.assertRaisesRegex(ValueError, 'incomplete total counters'):
+            self.summarize(damaged, confirmation=inclusive(), baseline='lld')
+
     def test_incomplete_counters_and_nonfinite_samples_rejected(self):
         for metric, value in [('counter_running_percent', 98), ('elapsed_seconds', float('nan'))]:
             primary = report()
