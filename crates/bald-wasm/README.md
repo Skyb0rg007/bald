@@ -357,10 +357,17 @@ bitcode and returning object bytes directly. There is no subprocess route or
 still published atomically. Full-LTO fallback generators receive their options
 on every call, including repeated archive-extraction rounds.
 
+Multi-input native COMDAT links require the matching shared helper. Ordinary
+`any` groups retain combined LTO. Other selection kinds, or groups colliding
+with native definitions, preserve each input through separate LTO code generation
+so Bald's existing COFF resolver can compare actual section sizes and contents
+and retain associated sections with their leader. These links retain per-module
+optimization but forgo cross-module LTO optimization.
+
 The packager requires a shared LLVM SDK. The Wine source builder instead embeds
 the helper in libLTO itself, sharing one runtime with static Windows LLVM builds.
 Rebuild backend packages when upgrading: manifest version 2 names `library` and
-`helper`, and the compiler ABI is `bald_lto_run_configured_v4`.
+`helper`, and the compiler ABI is `bald_lto_run_configured_v5`.
 
 The package pins its own LLVM components; that does not guarantee compatibility
 with bitcode from every compiler. Package acceptance is validated with the

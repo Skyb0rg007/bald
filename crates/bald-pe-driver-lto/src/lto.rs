@@ -249,7 +249,11 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     }
                 }
             }
-            compilation.compile_worker(&worker, &native.into_iter().collect::<Vec<_>>(), false)?
+            Some(compilation.compile_worker(
+                &worker,
+                &native.into_iter().collect::<Vec<_>>(),
+                false,
+            )?)
         } else {
             None
         };

@@ -74,8 +74,8 @@ impl Session {
         NativeLink::new(self, inputs, options)
     }
 
-    /// Return `None` only when the worker requests legacy compilation for an
-    /// unsupported native IR feature. Compiler errors remain errors.
+    /// Compile through the shared helper; native COMDAT choices reach the
+    /// existing object-format resolver without discarding contributions.
     fn compile_native(
         &self,
         helper: &Path,
@@ -83,7 +83,7 @@ impl Session {
         native_definitions: &[String],
         options: CompileOptions<'_>,
         pic: bool,
-    ) -> Result<Option<Vec<Vec<u8>>>> {
+    ) -> Result<Vec<Vec<u8>>> {
         self.configure(options)?;
         let compiler = self.helper(helper)?;
         let identifiers: Vec<_> = (0..modules.len())
@@ -114,7 +114,7 @@ impl Session {
                 }
             })
             .collect();
-        match worker::compile_native(
+        worker::compile_native(
             &compiler,
             worker::Request {
                 options: &worker::Options::default(),
@@ -128,11 +128,7 @@ impl Session {
                 llvm_args: &backend,
             },
             native_definitions,
-        ) {
-            Ok(objects) => Ok(Some(objects)),
-            Err(error) if error.is::<worker::UnsupportedNativeResolution>() => Ok(None),
-            Err(error) => Err(error),
-        }
+        )
     }
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {

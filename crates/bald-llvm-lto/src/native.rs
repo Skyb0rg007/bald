@@ -157,15 +157,18 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         explicit: Option<&Path>,
         probe: impl FnMut(&Path) -> Result<()>,
     ) -> Result<Option<std::path::PathBuf>> {
+        let mut comdat = false;
         if explicit.is_none() && self.options.backend.is_empty() {
             if self.modules.len() < 2 {
                 return Ok(None);
             }
-            while !self.prepared.definitions.as_ref().unwrap().shared {
-                let Some(input) = self.inputs.get(self.prepared.parsed.len()) else {
-                    return Ok(None);
-                };
+            for input in &self.inputs[self.prepared.parsed.len()..] {
                 self.prepared.push_metadata(input.analysis(self.session)?);
+            }
+            let definitions = self.prepared.definitions.as_ref().unwrap();
+            comdat = definitions.comdat;
+            if !definitions.shared && !comdat {
+                return Ok(None);
             }
         }
         worker::Options {
@@ -175,19 +178,18 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         .discover(
             self.session.lib.path(),
             &self.session.version()?,
-            explicit.is_some() || !self.options.backend.is_empty(),
+            explicit.is_some() || !self.options.backend.is_empty() || comdat,
             probe,
         )
     }
 
-    /// The worker owns code generation. Keep the lightweight symbol analysis
-    /// available in case it requests legacy compilation for unsupported IR.
+    /// The helper preserves native COMDAT choices until object-format linking.
     pub fn compile_worker(
         &mut self,
         helper: &Path,
         native_definitions: &[String],
         pic: bool,
-    ) -> Result<Option<Vec<Vec<u8>>>> {
+    ) -> Result<Vec<Vec<u8>>> {
         self.session
             .compile_native(helper, &self.modules, native_definitions, self.options, pic)
     }

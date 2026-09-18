@@ -670,7 +670,7 @@ fn run_lto<'link>(
                 native.insert(std::str::from_utf8(name.bytes)?.to_owned());
             }
         }
-        compilation.compile_worker(&worker, &native.into_iter().collect::<Vec<_>>(), true)?
+        Some(compilation.compile_worker(&worker, &native.into_iter().collect::<Vec<_>>(), true)?)
     } else {
         None
     };

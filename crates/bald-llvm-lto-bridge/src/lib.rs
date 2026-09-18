@@ -55,7 +55,7 @@ impl Compiler {
             "LLVM helper {actual} does not match libLTO ({version})"
         );
         Ok(Self {
-            run: library::symbol!(&library, "bald_lto_run_configured_v4", Run),
+            run: library::symbol!(&library, "bald_lto_run_configured_v5", Run),
             full: library::symbol!(&library, "bald_lto_full_v1", Full),
             _library: library,
             path: path.to_owned(),
@@ -135,9 +135,6 @@ unsafe extern "C" fn emit(context: *mut c_void, kind: u32, data: *const c_char, 
 }
 impl Output {
     fn finish(self, status: u32) -> Result<Vec<Vec<u8>>> {
-        if status == 78 {
-            return Err(UnsupportedNativeResolution.into());
-        }
         ensure!(
             status == 0 && self.error.is_empty(),
             "LLVM helper failed: {}",
@@ -146,11 +143,3 @@ impl Output {
         Ok(self.objects)
     }
 }
-#[derive(Debug)]
-pub struct UnsupportedNativeResolution;
-impl std::fmt::Display for UnsupportedNativeResolution {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("native IR requires the legacy LTO compiler")
-    }
-}
-impl std::error::Error for UnsupportedNativeResolution {}
