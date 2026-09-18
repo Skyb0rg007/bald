@@ -1,0 +1,18 @@
+[package]
+name = "bald-pe-driver-extract"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
+bald-name-table = { path = "../bald-name-table" }
+hashbrown.workspace = true
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+bald-archive-extract = { path = "../bald-archive-extract" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-input-storage = { path = "../bald-input-storage" }
+rayon.workspace = true
+rustc-hash.workspace = true

@@ -1,8 +1,8 @@
 //! Input-section planning for the PE image writer.
 
 mod exports;
-mod imports;
-mod symbols;
+use bald_pe_write_symbols::imports;
+use bald_pe_write_symbols::symbols;
 mod synthetics;
 
 use anyhow::Result;

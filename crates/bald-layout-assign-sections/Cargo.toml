@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-segments = { path = "../bald-layout-segments" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true

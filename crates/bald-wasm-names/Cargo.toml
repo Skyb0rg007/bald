@@ -1,0 +1,9 @@
+[package]
+name = "bald-wasm-names"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rayon.workspace = true
+hashbrown.workspace = true
+bald-name-table = { path = "../bald-name-table" }

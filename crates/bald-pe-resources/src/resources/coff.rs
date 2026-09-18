@@ -1,0 +1,310 @@
+//! In-process conversion for ordinary resources with default metadata.
+//! Extended metadata retains the SDK converter path.
+//! Wire layouts:
+//! https://learn.microsoft.com/en-us/windows/win32/menurc/resourceheader
+//! https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-rsrc-section
+use std::collections::BTreeMap;
+
+use bald_binary_read::{read_u16_le as u16_at, read_u32_le as u32_at};
+
+type Languages<'a> = BTreeMap<u16, &'a [u8]>;
+// Strings precede integer IDs in PE resource directories.
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+enum Name {
+    String(Vec<u16>),
+    Id(u16),
+}
+type Names<'a> = BTreeMap<Name, Languages<'a>>;
+
+fn name(bytes: &[u8], at: &mut usize) -> Option<Name> {
+    let first = u16_at(bytes, *at)?;
+    *at = at.checked_add(2)?;
+    if first == 0xffff {
+        let id = u16_at(bytes, *at)?;
+        *at = at.checked_add(2)?;
+        return Some(Name::Id(id));
+    }
+    let mut chars = Vec::new();
+    let mut ch = first;
+    while ch != 0 {
+        if chars.len() == u16::MAX as usize {
+            return None;
+        }
+        chars.push(ch);
+        ch = u16_at(bytes, *at)?;
+        *at = at.checked_add(2)?;
+    }
+    Some(Name::String(chars))
+}
+
+fn named_entry<'a>(
+    out: &mut [u8],
+    strings: &mut Vec<(usize, &'a [u16])>,
+    at: usize,
+    name: &'a Name,
+    offset: usize,
+) -> Option<()> {
+    let id = match name {
+        Name::Id(id) => *id,
+        Name::String(chars) => {
+            strings.push((at, chars));
+            0
+        }
+    };
+    entry(out, at, id, offset, true)
+}
+
+fn put16(bytes: &mut [u8], at: usize, value: u16) {
+    bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+}
+fn put32(bytes: &mut [u8], at: usize, value: u32) {
+    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+fn align4(size: usize) -> Option<usize> {
+    Some(size.checked_add(3)? & !3)
+}
+fn directory(out: &mut Vec<u8>, count: usize, named: usize) -> Option<usize> {
+    let count = u16::try_from(count).ok()?;
+    let at = out.len();
+    out.resize(at.checked_add(16 + usize::from(count) * 8)?, 0);
+    put16(out, at + 12, u16::try_from(named).ok()?);
+    put16(out, at + 14, count - u16::try_from(named).ok()?);
+    Some(at)
+}
+fn entry(out: &mut [u8], at: usize, id: u16, offset: usize, child: bool) -> Option<()> {
+    let offset = u32::try_from(offset).ok()?;
+    if offset >= 0x8000_0000 {
+        return None;
+    }
+    put32(out, at, u32::from(id));
+    put32(out, at + 4, offset | if child { 0x8000_0000 } else { 0 });
+    Some(())
+}
+
+pub(super) fn object(inputs: &[Vec<u8>], machine: u16, timestamp: u32) -> Option<Vec<u8>> {
+    let mut types: BTreeMap<Name, Names<'_>> = BTreeMap::new();
+    for bytes in inputs {
+        // The canonical null resource header distinguishes .res from COFF.
+        if bytes.get(..32)?
+            != [
+                0, 0, 0, 0, 32, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0,
+            ]
+        {
+            return None;
+        }
+        let mut at = 32;
+        while at < bytes.len() {
+            let size = u32_at(bytes, at)? as usize;
+            let header_size = u32_at(bytes, at.checked_add(4)?)? as usize;
+            let start = at.checked_add(header_size)?;
+            let header = bytes.get(at..start)?;
+            let mut pos = 8;
+            let typ = name(header, &mut pos)?;
+            let name = name(header, &mut pos)?;
+            pos = align4(pos)?;
+            if pos.checked_add(16)? != header.len()
+                || u32_at(header, pos)? != 0
+                || u32_at(header, pos + 8)? != 0
+                || u32_at(header, pos + 12)? != 0
+            {
+                return None;
+            }
+            let language = u16_at(header, pos + 6)?;
+            let end = start.checked_add(size)?;
+            let data = bytes.get(start..end)?;
+            if types
+                .entry(typ)
+                .or_default()
+                .entry(name)
+                .or_default()
+                .insert(language, data)
+                .is_some()
+            {
+                return None; // Let the SDK diagnose duplicate resource keys.
+            }
+            at = align4(end)?;
+            if at > bytes.len() && end != bytes.len() {
+                return None;
+            }
+        }
+    }
+    if types.is_empty() {
+        return None;
+    }
+    let mut resource = Vec::new();
+    let root = directory(
+        &mut resource,
+        types.len(),
+        types
+            .keys()
+            .filter(|k| matches!(k, Name::String(_)))
+            .count(),
+    )?;
+    let mut strings = Vec::new();
+    let mut leaves = Vec::new();
+    for (ti, (typ, names)) in types.iter().enumerate() {
+        let type_dir = directory(
+            &mut resource,
+            names.len(),
+            names
+                .keys()
+                .filter(|k| matches!(k, Name::String(_)))
+                .count(),
+        )?;
+        named_entry(
+            &mut resource,
+            &mut strings,
+            root + 16 + ti * 8,
+            typ,
+            type_dir,
+        )?;
+        for (ni, (name, languages)) in names.iter().enumerate() {
+            let name_dir = directory(&mut resource, languages.len(), 0)?;
+            named_entry(
+                &mut resource,
+                &mut strings,
+                type_dir + 16 + ni * 8,
+                name,
+                name_dir,
+            )?;
+            for (li, (&language, &data)) in languages.iter().enumerate() {
+                leaves.push((name_dir + 16 + li * 8, language, data));
+            }
+        }
+    }
+    for (at, chars) in strings {
+        let offset = u32::try_from(resource.len()).ok()?;
+        if offset >= 0x8000_0000 {
+            return None;
+        }
+        put32(&mut resource, at, offset | 0x8000_0000);
+        resource.extend_from_slice(&u16::try_from(chars.len()).ok()?.to_le_bytes());
+        for ch in chars {
+            resource.extend_from_slice(&ch.to_le_bytes());
+        }
+    }
+    resource.resize(align4(resource.len())?, 0);
+    let leaf_count = u16::try_from(leaves.len()).ok()?;
+    let mut data_entries = Vec::with_capacity(leaves.len());
+    for (at, language, data) in leaves {
+        let offset = resource.len();
+        resource.resize(offset.checked_add(16)?, 0);
+        entry(&mut resource, at, language, offset, false)?;
+        put32(&mut resource, offset + 4, u32::try_from(data.len()).ok()?);
+        data_entries.push((offset, data));
+    }
+    for &(at, data) in &data_entries {
+        let offset = u32::try_from(resource.len()).ok()?;
+        put32(&mut resource, at, offset);
+        resource.extend_from_slice(data);
+        resource.resize(align4(resource.len())?, 0);
+    }
+    let relocations = 60usize.checked_add(resource.len())?;
+    let symbols = relocations.checked_add(usize::from(leaf_count) * 10)?;
+    let mut out = vec![0; symbols.checked_add(22)?];
+    put16(&mut out, 0, machine);
+    put16(&mut out, 2, 1);
+    put32(&mut out, 4, timestamp);
+    put32(&mut out, 8, u32::try_from(symbols).ok()?);
+    put32(&mut out, 12, 1);
+    out[20..25].copy_from_slice(b".rsrc");
+    put32(&mut out, 36, u32::try_from(resource.len()).ok()?);
+    put32(&mut out, 40, 60);
+    put32(&mut out, 44, u32::try_from(relocations).ok()?);
+    put16(&mut out, 52, leaf_count);
+    put32(&mut out, 56, 0x4030_0040);
+    out[60..relocations].copy_from_slice(&resource);
+    for (i, &(at, _)) in data_entries.iter().enumerate() {
+        put32(&mut out, relocations + i * 10, u32::try_from(at).ok()?);
+        put16(
+            &mut out,
+            relocations + i * 10 + 8,
+            if machine == 0xaa64 { 2 } else { 3 },
+        );
+    }
+    out[symbols..symbols + 8].copy_from_slice(b"$R000000");
+    put16(&mut out, symbols + 12, 1);
+    out[symbols + 16] = 3;
+    put32(&mut out, symbols + 18, 4);
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unicode_names_precede_ids_and_keep_case() {
+        let ordinary = super::super::manifest_resource(b"abc", 1).unwrap();
+        let mut named = ordinary[..44].to_vec();
+        let expected: Vec<u16> = "MixedCase_Ω".encode_utf16().collect();
+        for ch in expected.iter().copied().chain(Some(0)) {
+            named.extend_from_slice(&ch.to_le_bytes());
+        }
+        named.resize(align4(named.len()).unwrap(), 0);
+        named.extend_from_slice(&ordinary[48..64]);
+        let header_size = named.len() - 32;
+        put32(&mut named, 36, header_size as u32);
+        named.extend_from_slice(&ordinary[64..]);
+        let bytes = object(&[ordinary, named], 0x8664, 0).unwrap();
+        let parsed = bald_coff::CoffObject::parse("resources", &bytes).unwrap();
+        let data = parsed.section_data(&parsed.sections[0]);
+        let type_dir = (u32_at(data, 20).unwrap() & 0x7fff_ffff) as usize;
+        assert_eq!(u16_at(data, type_dir + 12), Some(1));
+        assert_eq!(u16_at(data, type_dir + 14), Some(1));
+        assert_eq!(u32_at(data, type_dir + 24), Some(1));
+        let name = u32_at(data, type_dir + 16).unwrap();
+        assert_ne!(name & 0x8000_0000, 0);
+        let name = (name & 0x7fff_ffff) as usize;
+        let length = u16_at(data, name).unwrap() as usize;
+        let actual: Vec<_> = (0..length)
+            .map(|i| u16_at(data, name + 2 + i * 2).unwrap())
+            .collect();
+        assert_eq!(actual, expected);
+        assert_eq!(parsed.relocs(0).count(), 2);
+    }
+
+    #[test]
+    fn nondefault_metadata_and_malformed_resources_use_the_converter() {
+        let input = super::super::manifest_resource(b"abc", 1).unwrap();
+        for at in [32 + 4, 32 + 8, 32 + 12, 32 + 16, 32 + 24, 32 + 28] {
+            let mut modified = input.clone();
+            modified[at] ^= 1;
+            assert!(object(&[modified], 0x8664, 0).is_none());
+        }
+        let mut truncated = input.clone();
+        put32(&mut truncated, 32, u32::MAX);
+        assert!(object(&[truncated], 0x8664, 0).is_none());
+    }
+
+    #[test]
+    fn multiple_types_names_languages_and_odd_payloads_round_trip() {
+        let mut input = super::super::manifest_resource(b"abc", 1).unwrap();
+        let mut second = super::super::manifest_resource(b"xyz12", 2).unwrap();
+        put16(&mut second, 32 + 10, 10);
+        input.extend_from_slice(&second[32..]);
+        let mut third = super::super::manifest_resource(b"def", 1).unwrap();
+        put16(&mut third, 32 + 22, 0x411);
+        input.extend_from_slice(&third[32..]);
+        for machine in [0x8664, 0xaa64] {
+            let bytes = object(&[input.clone()], machine, 42).unwrap();
+            let parsed = bald_coff::CoffObject::parse("resources", &bytes).unwrap();
+            let data = parsed.section_data(&parsed.sections[0]);
+            assert_eq!(u16_at(data, 14), Some(2));
+            assert_eq!(u32_at(data, 16), Some(10));
+            assert_eq!(u32_at(data, 24), Some(24));
+            let mut found = Vec::new();
+            for relocation in parsed.relocs(0) {
+                let at = relocation.virtual_address as usize;
+                let offset = u32_at(data, at).unwrap() as usize;
+                let size = u32_at(data, at + 4).unwrap() as usize;
+                found.push(data[offset..offset + size].to_vec());
+            }
+            assert_eq!(found, [b"xyz12".to_vec(), b"abc".to_vec(), b"def".to_vec()]);
+        }
+        for len in 0..input.len() {
+            let _ = object(&[input[..len].to_vec()], 0x8664, 0);
+        }
+        assert!(object(&[input.clone(), input], 0x8664, 0).is_none());
+    }
+}

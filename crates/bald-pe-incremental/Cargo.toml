@@ -1,0 +1,16 @@
+[package]
+name = "bald-pe-incremental"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-incremental-debug = { path = "../bald-pe-incremental-debug" }
+bald-pe-image-layout = { path = "../bald-pe-image-layout" }
+bald-cache-codec = { path = "../bald-cache-codec" }
+rustc-hash.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-pe-pdb = { path = "../bald-pe-pdb" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+twox-hash.workspace = true

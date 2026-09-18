@@ -1,0 +1,13 @@
+[package]
+name = "bald-input-decompress"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-binary-read = { path = "../bald-binary-read" }
+miniz_oxide.workspace = true
+ruzstd.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-input-storage = { path = "../bald-input-storage" }

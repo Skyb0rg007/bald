@@ -1,20 +1,12 @@
 //! Input-section placement and traditional import contribution planning.
 
-mod addrsig;
+use bald_pe_section_icf::addrsig;
 mod call_graph;
+use bald_pe_section_gc::gc;
+use bald_pe_section_icf::icf;
 pub use call_graph::CallGraphOptions;
-mod gc;
-mod icf;
 mod merge;
 pub use gc::GcOptions;
-
-#[derive(Clone, Copy, Default)]
-pub struct IcfOptions<'a> {
-    pub mode: bald_pe_write_plan::IcfMode,
-    pub exports: &'a [String],
-    pub export_all: bool,
-    pub filter: bald_pe_write_plan::AutoExportFilter<'a>,
-}
 
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -616,6 +608,8 @@ pub fn plan_with_security_timed<'a>(
     merge::apply(objects, &mut plan)?;
     Ok(plan)
 }
+
+pub use bald_pe_section_icf::IcfOptions;
 
 #[cfg(test)]
 mod tests {

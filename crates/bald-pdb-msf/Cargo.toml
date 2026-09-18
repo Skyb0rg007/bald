@@ -1,0 +1,13 @@
+[package]
+name = "bald-pdb-msf"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-codeview-types = { path = "../bald-codeview-types" }
+bald-pdb-model = { path = "../bald-pdb-model" }
+anyhow.workspace = true
+bald-parallel-write = { path = "../bald-parallel-write" }
+rayon.workspace = true
+
+[dev-dependencies]

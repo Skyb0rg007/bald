@@ -4,13 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-decompress = { path = "../bald-input-decompress" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-binary-read = { path = "../bald-binary-read" }
 bytemuck.workspace = true
-miniz_oxide.workspace = true
 rustc-hash.workspace = true
-ruzstd.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf64-view = { path = "../bald-elf64-view" }

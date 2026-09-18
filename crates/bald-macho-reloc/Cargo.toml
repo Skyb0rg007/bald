@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-loh = { path = "../bald-macho-loh" }
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
@@ -15,4 +16,3 @@ bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
-bald-output-field = { path = "../bald-output-field" }

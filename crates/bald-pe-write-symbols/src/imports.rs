@@ -1,0 +1,225 @@
+use anyhow::{Context, Result};
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use bald_arithmetic::align_up_pow2 as align_up;
+use bald_coff::{CoffObject, IMAGE_SYM_UNDEFINED};
+use bald_coff_archive::ShortImport;
+use bald_pe_import as import;
+use bald_pe_write_plan::{ImportSelection, Placement, collect_forced_symbols, select_import};
+use bald_pe_write_sections::SectionPlan;
+use bald_pe_write_types::OutputSectionId;
+
+pub struct ImportPlan<'a> {
+    pub forced_symbols: Vec<&'a [u8]>,
+    pub forced_imports: FxHashSet<&'a [u8]>,
+    pub thunk_syms: Vec<String>,
+    pub idata: import::Idata,
+    pub delay: import::delay::Plan,
+    pub mixed_out: Option<OutputSectionId>,
+}
+
+pub fn plan<'a>(
+    objects: &'a [CoffObject<'a>],
+    imports: &[ShortImport],
+    delay_load: &[String],
+    sections: &mut SectionPlan<'a>,
+    defined: &bald_pe_write_plan::names::NameMap<'a, ()>,
+    alternate_by_source: &FxHashMap<&'a [u8], &'a [u8]>,
+    coff_weak_by_source: &FxHashMap<&'a [u8], &'a [u8]>,
+) -> Result<ImportPlan<'a>> {
+    let available = imports
+        .iter()
+        .map(|import| (import.name.as_str(), import))
+        .collect();
+    let forced_symbols = collect_forced_symbols(objects)?;
+    let mut forced_imports = FxHashSet::default();
+    let mut needed = Vec::new();
+    let mut needed_seen = FxHashSet::default();
+    let mut thunk_syms = Vec::new();
+    let mut thunk_seen = FxHashSet::default();
+    let mut selection = ImportSelection {
+        alternate_names: alternate_by_source,
+        defined,
+        coff_weak: coff_weak_by_source,
+        available: &available,
+        needed: &mut needed,
+        needed_seen: &mut needed_seen,
+        thunk_symbols: &mut thunk_syms,
+        thunk_seen: &mut thunk_seen,
+    };
+
+    select_relocation_imports(objects, &sections.placements, &mut selection)?;
+    for &name in &forced_symbols {
+        if !defined.contains_key(name) && select_import(name, &mut selection) {
+            forced_imports.insert(name);
+        }
+    }
+
+    let (delayed, needed): (Vec<_>, Vec<_>) = needed.into_iter().partition(|n| {
+        delay_load
+            .iter()
+            .any(|dll| dll.eq_ignore_ascii_case(&n.dll))
+    });
+    for needed in &delayed {
+        anyhow::ensure!(
+            available[needed.symbol.as_str()].import_type == 0,
+            "cannot delay-load data symbol {} from {}",
+            needed.symbol,
+            needed.dll
+        );
+    }
+    let delay = import::delay::plan(
+        &delayed,
+        objects
+            .first()
+            .is_some_and(|o| o.header.machine == bald_coff::IMAGE_FILE_MACHINE_ARM64),
+    )?;
+    let mut idata = import::plan(&needed)?;
+    let mixed_out = merge_traditional_imports(sections, &needed, &mut idata)?;
+    Ok(ImportPlan {
+        forced_symbols,
+        forced_imports,
+        thunk_syms,
+        idata,
+        delay,
+        mixed_out,
+    })
+}
+
+fn select_relocation_imports(
+    objects: &[CoffObject<'_>],
+    placements: &[Vec<Placement>],
+    selection: &mut ImportSelection<'_>,
+) -> Result<()> {
+    let defined = selection.defined;
+    let candidates: Vec<Result<Vec<_>>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(object_index, object)| {
+            let mut names = Vec::new();
+            for (section_index, _) in object.sections.iter().enumerate() {
+                if placements[object_index][section_index].dropped {
+                    continue;
+                }
+                for relocation in object.relocs(section_index) {
+                    let symbol =
+                        object
+                            .symbols
+                            .get(relocation.symbol.index())
+                            .with_context(|| {
+                                format!(
+                                    "{}: relocation names symbol {} but the table has {}",
+                                    object.name,
+                                    relocation.symbol.get(),
+                                    object.symbols.len()
+                                )
+                            })?;
+                    if symbol.section_number == IMAGE_SYM_UNDEFINED {
+                        let name = object.symbol_name(symbol);
+                        if !defined.contains_key(name) {
+                            names.push(name);
+                        }
+                    }
+                }
+            }
+            Ok(names)
+        })
+        .collect();
+    // Indexed collection preserves first-use ordering of import slots/thunks.
+    for names in candidates {
+        for name in names? {
+            select_import(name, selection);
+        }
+    }
+    Ok(())
+}
+
+fn merge_traditional_imports<'a>(
+    sections: &mut SectionPlan<'a>,
+    needed: &[import::Needed],
+    idata: &mut import::Idata,
+) -> Result<Option<OutputSectionId>> {
+    if idata.size == 0 {
+        return Ok(None);
+    }
+    let Some(traditional) = sections.traditional_import.as_mut() else {
+        return Ok(None);
+    };
+    let descriptor_size = idata
+        .dir_size
+        .checked_sub(20)
+        .context("short import table has no null descriptor")?;
+    let descriptor_end = traditional
+        .dir_size
+        .checked_sub(20)
+        .context("traditional import table has no null descriptor")?;
+    let descriptor_insert = traditional
+        .dir_off
+        .checked_add(descriptor_end)
+        .context("mixed import layout exceeds 64 bits")?;
+    shift_placements(
+        &mut sections.placements,
+        traditional.out,
+        descriptor_insert,
+        descriptor_size,
+    )?;
+    sections.outsecs[traditional.out.index()].size = sections.outsecs[traditional.out.index()]
+        .size
+        .checked_add(descriptor_size)
+        .context("mixed import layout exceeds 64 bits")?;
+    traditional.dir_size = traditional
+        .dir_size
+        .checked_add(descriptor_size)
+        .context("mixed import layout exceeds 64 bits")?;
+    traditional.iat_off = traditional
+        .iat_off
+        .checked_add(descriptor_size)
+        .context("mixed import layout exceeds 64 bits")?;
+
+    let iat_insert = traditional
+        .iat_off
+        .checked_add(traditional.iat_size)
+        .context("mixed import layout exceeds 64 bits")?;
+    shift_placements(
+        &mut sections.placements,
+        traditional.out,
+        iat_insert,
+        idata.iat_size,
+    )?;
+    sections.outsecs[traditional.out.index()].size = sections.outsecs[traditional.out.index()]
+        .size
+        .checked_add(idata.iat_size)
+        .context("mixed import layout exceeds 64 bits")?;
+    traditional.iat_size = traditional
+        .iat_size
+        .checked_add(idata.iat_size)
+        .context("mixed import layout exceeds 64 bits")?;
+
+    let body_offset = align_up(sections.outsecs[traditional.out.index()].size, 8);
+    *idata = import::plan_mixed(needed, descriptor_insert, iat_insert, body_offset)?;
+    sections.outsecs[traditional.out.index()].size = idata.size;
+    sections.outsecs[traditional.out.index()].align =
+        sections.outsecs[traditional.out.index()].align.max(8);
+    sections.outsecs[traditional.out.index()].has_raw = true;
+    Ok(Some(traditional.out))
+}
+
+fn shift_placements(
+    placements: &mut [Vec<Placement>],
+    output: OutputSectionId,
+    start: u64,
+    amount: u64,
+) -> Result<()> {
+    for object_placements in placements {
+        for placement in object_placements {
+            if !placement.dropped && placement.out == output && placement.off >= start {
+                placement.off = placement
+                    .off
+                    .checked_add(amount)
+                    .context("mixed import layout exceeds 64 bits")?;
+            }
+        }
+    }
+    Ok(())
+}

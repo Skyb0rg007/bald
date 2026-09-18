@@ -4,14 +4,14 @@
 //! symbols are remapped into those shared index spaces. The writer also emits
 //! C13 lines/checksums, DBI modules, and the global `/names` table.
 
-pub mod incremental;
-mod index;
-mod injected;
-mod msf;
-mod sections;
-mod symbols;
-mod type_server;
-mod types;
+pub use bald_pdb_incremental::incremental;
+use bald_pdb_index::index;
+pub use bald_pdb_model::*;
+use bald_pdb_msf::msf;
+use bald_pdb_sections::sections;
+use bald_pdb_symbols::symbols;
+use bald_pdb_type_merge::types;
+use bald_pdb_type_server::type_server;
 
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
@@ -21,62 +21,6 @@ use rustc_hash::FxHashMap;
 use msf::build_msf;
 #[cfg(test)]
 const BLOCK: usize = 4096;
-
-#[derive(Clone)]
-pub struct PublicSymbol<'a> {
-    pub name: &'a [u8],
-    pub section: u16,
-    pub offset: u32,
-    pub function: bool,
-}
-
-#[derive(Clone, Copy)]
-pub struct Contribution {
-    /// Zero-based DBI module index (unlike the one-based S_PROCREF module).
-    pub module: u16,
-    pub section: u16,
-    pub offset: u32,
-    pub size: u32,
-    pub characteristics: u32,
-}
-
-pub struct Module<'a> {
-    pub name: String,
-    pub symbols: Vec<PublicSymbol<'a>>,
-    /// Complete embedded `.debug$T` section, including the C13 signature.
-    pub types: &'a [u8],
-    /// Relocated DEBUG_S_SYMBOLS payloads, in input section order.
-    pub codeview_symbols: Vec<Vec<u8>>,
-    /// `(subsection, byte offset, string)` references into the shared /names.
-    pub symbol_names: Vec<(usize, usize, String)>,
-    /// Byte offsets in C13 at which an inlinee item ID must be remapped.
-    pub inlinee_indices: Vec<usize>,
-    /// Relocated C13 lines, checksums, and inlinee lines, including their
-    /// eight-byte subsection headers and four-byte padding.
-    pub c13: Vec<u8>,
-    /// Direct input ranges retained by the collector, before any type/name remapping.
-    pub c13_patches: Vec<C13Patch>,
-    /// `(offset in c13, source path)` patches. Object-file checksum records
-    /// name their local string table; PDB records name the global `/names`
-    /// table, so the four-byte ID at each offset is rewritten by the writer.
-    pub checksum_names: Vec<(usize, String)>,
-    pub sources: Vec<String>,
-}
-
-#[derive(Clone)]
-pub struct C13Patch {
-    pub section: usize,
-    pub input: usize,
-    pub c13: usize,
-    pub len: usize,
-}
-
-/// Immutable type input, in the same order as the eventual PDB modules.
-#[derive(Clone, Copy)]
-pub struct TypeSource<'a> {
-    pub name: &'a str,
-    pub types: &'a [u8],
-}
 
 /// Type merging depends on input types and names, not output section addresses.
 /// Retain the borrowed inputs so a later writer cannot accidentally apply these
@@ -97,17 +41,6 @@ pub fn prepare_types<'a>(
         type_server_dir: type_server_dir.map(std::path::Path::to_owned),
     })
 }
-
-struct ModuleStream {
-    bytes: Vec<u8>,
-    symbols_size: u32,
-    c13_size: u32,
-}
-
-/// Allocate an exactly sized, zero-initialized output, run its population
-/// callback synchronously, and release/commit any mapping before returning.
-pub type OutputWriter<'a> =
-    dyn FnMut(usize, &mut dyn FnMut(&mut [u8]) -> Result<()>) -> Result<()> + 'a;
 
 /// Compatibility entry point for callers that only need an identity PDB.
 pub fn minimal_pdb(guid: [u8; 16], machine: u16) -> Vec<u8> {
@@ -342,114 +275,6 @@ pub fn write_pdb_with_prepared_types_timed(
     Ok(incremental)
 }
 
-fn build_module_stream(
-    module: &Module<'_>,
-    name_ids: &FxHashMap<&str, u32>,
-    type_map: &types::Map,
-    ids: &types::Records,
-) -> Result<ModuleStream> {
-    let mut bytes = build_module_symbols(module)?;
-    let capacity = module
-        .codeview_symbols
-        .iter()
-        .try_fold(module.c13.len(), |size, chunk| {
-            size.checked_add(chunk.len())
-                .context("PDB module size overflow")
-        })?
-        .checked_add(4)
-        .context("PDB module size overflow")?;
-    bytes.reserve(capacity);
-    symbols::append(&mut bytes, module, name_ids, type_map, ids)?;
-    let symbols_size = u32::try_from(bytes.len()).context("PDB module symbols are too large")?;
-    let c13_size = u32::try_from(module.c13.len()).context("PDB module lines are too large")?;
-    let extra = module
-        .c13
-        .len()
-        .checked_add(4)
-        .context("PDB module stream size overflows usize")?;
-    bytes.reserve(extra);
-    let c13_start = bytes.len();
-    bytes.extend_from_slice(&module.c13);
-    for &offset in &module.inlinee_indices {
-        let value = types::u32_at(&module.c13, offset)?;
-        put32(
-            &mut bytes,
-            c13_start + offset,
-            type_map.remap(value, types::Space::Id)?,
-        );
-    }
-    for (at, name) in &module.checksum_names {
-        let id = *name_ids
-            .get(name.as_str())
-            .with_context(|| format!("source file `{name}` is absent from the PDB name table"))?;
-        let start = c13_start
-            .checked_add(*at)
-            .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
-        let end = start
-            .checked_add(4)
-            .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
-        let dst = bytes
-            .get_mut(start..end)
-            .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
-        dst.copy_from_slice(&id.to_le_bytes());
-    }
-    bytes.extend_from_slice(&0u32.to_le_bytes()); // global-reference byte count
-    Ok(ModuleStream {
-        bytes,
-        symbols_size,
-        c13_size,
-    })
-}
-
-fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    push32(&mut out, 20_000_404);
-    push32(&mut out, 0);
-    push32(&mut out, 1);
-    out.extend_from_slice(&guid);
-    out.extend_from_slice(&injected::named_map(named)?);
-    push32(&mut out, 20140508); // IPI stream present
-    Ok(out)
-}
-
-fn build_module_symbols(module: &Module<'_>) -> Result<Vec<u8>> {
-    // Public symbols belong to the shared symbol-record stream and PSI,
-    // emitted by index::build. Duplicating them in every module bloats the
-    // PDB and forces the global-index pass to scan them a second time.
-    let capacity = module
-        .name
-        .len()
-        .checked_add(16)
-        .context("PDB module symbol capacity overflows usize")?;
-    let mut out = Vec::with_capacity(capacity);
-    push32(&mut out, 4); // CV_SIGNATURE_C13
-
-    let record = begin_symbol_record(&mut out, 0x1101); // S_OBJNAME
-    push32(&mut out, 0); // signature
-    out.extend_from_slice(module.name.as_bytes());
-    out.push(0);
-    finish_symbol_record(&mut out, record)?;
-
-    Ok(out)
-}
-
-fn begin_symbol_record(out: &mut Vec<u8>, kind: u16) -> usize {
-    let start = out.len();
-    out.extend_from_slice(&[0, 0]);
-    push16(out, kind);
-    start
-}
-
-fn finish_symbol_record(out: &mut Vec<u8>, start: usize) -> Result<()> {
-    while !(out.len() - start).is_multiple_of(4) {
-        out.push(0);
-    }
-    let len =
-        u16::try_from(out.len() - start - 2).context("CodeView symbol record is too large")?;
-    out[start..start + 2].copy_from_slice(&len.to_le_bytes());
-    Ok(())
-}
-
 struct DbiExtra<'a> {
     global_index: u16,
     section_contributions: Vec<u8>,
@@ -673,46 +498,6 @@ fn build_names_with_extra<'a>(
     Ok((out, ids))
 }
 
-fn hash_string_v1(mut bytes: &[u8]) -> u32 {
-    let mut hash = 0u32;
-    while bytes.len() >= 4 {
-        hash ^= u32::from_le_bytes(bytes[..4].try_into().unwrap());
-        bytes = &bytes[4..];
-    }
-    if bytes.len() >= 2 {
-        hash ^= u16::from_le_bytes(bytes[..2].try_into().unwrap()) as u32;
-        bytes = &bytes[2..];
-    }
-    if let Some(&byte) = bytes.first() {
-        hash ^= byte as u32;
-    }
-    hash |= 0x2020_2020;
-    hash ^= hash >> 11;
-    hash ^ (hash >> 16)
-}
-
-fn pad4(out: &mut Vec<u8>) {
-    while !out.len().is_multiple_of(4) {
-        out.push(0);
-    }
-}
-
-fn push16(out: &mut Vec<u8>, value: u16) {
-    out.extend_from_slice(&value.to_le_bytes());
-}
-
-fn push32(out: &mut Vec<u8>, value: u32) {
-    out.extend_from_slice(&value.to_le_bytes());
-}
-
-fn put16(out: &mut [u8], at: usize, value: u16) {
-    out[at..at + 2].copy_from_slice(&value.to_le_bytes());
-}
-
-fn put32(out: &mut [u8], at: usize, value: u32) {
-    out[at..at + 4].copy_from_slice(&value.to_le_bytes());
-}
-
 /// Candidate compiler PDB paths in the exact order used by type merging.
 pub fn type_server_search_paths(
     types: &[u8],
@@ -793,6 +578,8 @@ impl<'a> PatchReader<'a> {
         self.0.ranges_from_end(stream, from_end, len)
     }
 }
+
+use bald_pdb_symbols::build_module_stream;
 
 #[cfg(test)]
 mod tests {

@@ -5,7 +5,7 @@
 //! options are rejected explicitly instead of being silently consumed.
 
 mod lto;
-mod pe;
+use bald_args_pe_options::pe;
 
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
@@ -14,8 +14,6 @@ use std::path::PathBuf;
 
 use bald_args_common::{CommonArgs, Input, InputKind};
 use bald_args_diagnostics::Diagnostics;
-#[cfg(test)]
-use bald_args_elf::HashStyle;
 use bald_args_elf::{
     Bsymbolic, DiagnosticsArgs, DynamicArgs, ElfArgs, LayoutArgs, LinkingArgs, OptimizationArgs,
     OrphanHandling, OutputKind, ScriptArgs,
@@ -27,9 +25,6 @@ use bald_args_state::{
     OptimizationState, ParseAction, ParseState, PrintRequest, ScriptState,
 };
 use bald_args_values::{HELP, canonical_option, expand_sysroot_path};
-
-#[cfg(test)]
-use bald_elf::{DF_1_ORIGIN, DF_ORIGIN};
 
 /// `Continue` carries a link to execute; `Break` carries the complete stdout
 /// response requested by an informational option such as `--help`.
@@ -775,6 +770,3 @@ fn finish_parse<'arg>(
         elf,
     })
 }
-
-#[cfg(test)]
-mod tests;

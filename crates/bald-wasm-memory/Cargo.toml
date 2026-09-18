@@ -1,0 +1,20 @@
+[package]
+name = "bald-wasm-memory"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-select = { path = "../bald-wasm-select" }
+bald-wasm-inputs = { path = "../bald-wasm-inputs" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-strings = { path = "../bald-wasm-strings" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-dwarf = { path = "../bald-wasm-dwarf" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-data-order = { path = "../bald-wasm-data-order" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+anyhow.workspace = true
+hashbrown.workspace = true
+bald-ragged-table = { path = "../bald-ragged-table" }

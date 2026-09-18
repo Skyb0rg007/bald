@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{Arch, PF_R, PF_X, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS, SHT_NOTE};
+use bald_elf::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS, SHT_NOTE};
 use bald_elf_abi::Phdr;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_assign_state::{
@@ -22,9 +22,7 @@ use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
 use bald_layout_script_types::{
     MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
 };
-use bald_layout_types::{
-    BASE_ADDR, Deletions, PAGE, Placement, Segment, TCB_SIZE_AARCH64, TlsInfo, ehdr_size, phdr_size,
-};
+use bald_layout_types::{BASE_ADDR, Deletions, PAGE, Placement, Segment, ehdr_size, phdr_size};
 use bald_resolve_types::{Definition, Resolution};
 
 /// Address-assignment policy, snapshotted from the root linker options before
@@ -216,170 +214,7 @@ fn script_object_symbols(
         .collect()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "segment construction keeps independent layout policies explicit"
-)]
-fn build_load_segments(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    outsecs: &[OutputSection],
-    order: &[OutputSectionId],
-    magic: bald_args_elf::Magic,
-    rosegment: bool,
-    section_start: &[(String, u64)],
-    execute_only: bool,
-    scripted: bool,
-) -> (Vec<Segment>, bool) {
-    let one_segment = magic != bald_args_elf::Magic::Normal;
-    let mut segments: Vec<Segment> = Vec::new();
-    if !scripted {
-        for (pos, &i) in order.iter().enumerate() {
-            // Non-alloc sections (a strict suffix, by rank) join no segment.
-            if outsecs[i.index()].flags & SHF_ALLOC == 0 {
-                continue;
-            }
-            let perm = match outsecs[i.index()].perm() {
-                PF_R if !rosegment => PF_R | PF_X,
-                p => p,
-            };
-            if one_segment {
-                match segments.last_mut() {
-                    Some(seg) => {
-                        seg.last = pos;
-                        seg.flags |= perm;
-                    }
-                    None => segments.push(empty_segment(perm, pos)),
-                }
-                continue;
-            }
-            // A section placed by hand starts its own LOAD segment even when
-            // its permissions match the previous one.
-            let placed = section_start
-                .iter()
-                .any(|(name, _)| name.as_bytes() == outsecs[i.index()].name.as_ref());
-            match segments.last_mut() {
-                Some(seg) if seg.flags == perm && !placed => seg.last = pos,
-                _ => segments.push(empty_segment(perm, pos)),
-            }
-        }
-    }
-
-    // The first LOAD carries the readable ELF and program headers. Any later
-    // executable LOAD can be made execute-only.
-    if execute_only {
-        let mut demoted = false;
-        for (i, seg) in segments.iter_mut().enumerate() {
-            if i > 0 && seg.flags == PF_R | PF_X {
-                seg.flags = PF_X;
-                demoted = true;
-            }
-        }
-        if !demoted {
-            diagnostics.warn(format_args!(
-                "--execute-only: the only executable segment also carries the ELF headers, \
-                 which the loader must read; it stays readable"
-            ));
-        }
-    }
-    (segments, one_segment)
-}
-
-fn empty_segment(flags: u32, pos: usize) -> Segment {
-    Segment {
-        flags,
-        first: pos,
-        last: pos,
-        vaddr: 0,
-        paddr: 0,
-        offset: 0,
-        filesz: 0,
-        memsz: 0,
-    }
-}
-
-fn validate_section_addresses(
-    outsecs: &[OutputSection],
-    order: &[OutputSectionId],
-    check_sections: bool,
-    script: Option<&bald_script_sections::Sections>,
-) -> Result<()> {
-    if !check_sections {
-        return Ok(());
-    }
-    let mut placed: Vec<OutputSectionId> = order
-        .iter()
-        .copied()
-        .filter(|&i| {
-            let section = &outsecs[i.index()];
-            section.flags & SHF_ALLOC != 0
-                && section.size != 0
-                // A TLS NOBITS section is a thread-block image, not a range
-                // of the address space, so it overlaps by design.
-                && !(section.flags & SHF_TLS != 0 && section.is_nobits())
-        })
-        .collect();
-    placed.sort_by_key(|section| outsecs[section.index()].addr);
-    let overlay_of = |section: OutputSectionId| -> Option<u32> {
-        script
-            .and_then(|sc| sc.output(&outsecs[section.index()].name))
-            .and_then(|os| os.overlay)
-    };
-    for pair in placed.windows(2) {
-        let (a, b) = (&outsecs[pair[0].index()], &outsecs[pair[1].index()]);
-        if overlay_of(pair[0]).is_some() && overlay_of(pair[0]) == overlay_of(pair[1]) {
-            continue;
-        }
-        if a.addr + a.size > b.addr {
-            return Err(bald_error::invalid_invocation(format!(
-                "section {} VMA [{:016x},{:016x}] overlaps section {} VMA [{:016x},{:016x}]",
-                String::from_utf8_lossy(&a.name),
-                a.addr,
-                a.addr + a.size - 1,
-                String::from_utf8_lossy(&b.name),
-                b.addr,
-                b.addr + b.size - 1,
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u64) {
-    let mut sections = outsecs
-        .iter()
-        .filter(|section| section.flags & SHF_TLS != 0);
-    let Some(first) = sections.next() else {
-        return (None, 0);
-    };
-    let mut tls = TlsInfo {
-        vaddr: first.addr,
-        offset: first.offset,
-        filesz: 0,
-        memsz: 0,
-        align: 1,
-    };
-    let mut filesz_end = 0;
-    let mut memsz_end = 0;
-    for section in std::iter::once(first).chain(sections) {
-        if section.addr < tls.vaddr {
-            tls.vaddr = section.addr;
-            tls.offset = section.offset;
-        }
-        tls.align = tls.align.max(section.align);
-        memsz_end = memsz_end.max(section.addr + section.size);
-        if !section.is_nobits() {
-            filesz_end = filesz_end.max(section.addr + section.size);
-        }
-    }
-    tls.filesz = filesz_end.saturating_sub(tls.vaddr);
-    tls.memsz = memsz_end - tls.vaddr;
-    let tp_addr = match arch {
-        Arch::Aarch64 => tls.vaddr - align_up(TCB_SIZE_AARCH64, tls.align),
-        Arch::X86_64 | Arch::X86 => align_up(tls.vaddr + tls.memsz, tls.align),
-        Arch::Riscv64 => tls.vaddr,
-    };
-    (Some(tls), tp_addr)
-}
+use bald_layout_segments::{build_load_segments, tls_layout, validate_section_addresses};
 
 struct AddressInputs<'a, 'opts, 'link> {
     script: Option<&'opts bald_script_sections::Sections>,

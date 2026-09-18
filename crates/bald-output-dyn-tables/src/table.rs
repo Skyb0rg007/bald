@@ -1,0 +1,247 @@
+use anyhow::{Context, Result};
+
+use bald_elf::{
+    Arch, DT_ANDROID_RELR, DT_ANDROID_RELRENT, DT_ANDROID_RELRSZ, DT_AUDIT, DT_AUXILIARY, DT_DEBUG,
+    DT_DEPAUDIT, DT_FILTER, DT_FINI, DT_FINI_ARRAY, DT_FINI_ARRAYSZ, DT_FLAGS, DT_FLAGS_1,
+    DT_GNU_HASH, DT_HASH, DT_INIT, DT_INIT_ARRAY, DT_INIT_ARRAYSZ, DT_JMPREL, DT_NEEDED, DT_NULL,
+    DT_PLTGOT, DT_PLTREL, DT_PLTRELSZ, DT_REL, DT_RELA, DT_RELACOUNT, DT_RELAENT, DT_RELASZ,
+    DT_RELCOUNT, DT_RELENT, DT_RELR, DT_RELRENT, DT_RELRSZ, DT_RELSZ, DT_RUNPATH, DT_SONAME,
+    DT_STRSZ, DT_STRTAB, DT_SYMENT, DT_SYMTAB, DT_VERDEF, DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM,
+    DT_VERSYM,
+};
+use bald_elf_abi::{Dyn, Dyn32};
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_types::DynStringOffset;
+use bald_resolve_types::Resolution;
+
+#[derive(Clone, Copy)]
+pub struct TableSections {
+    pub dynsym: OutputSectionId,
+    pub dynstr: OutputSectionId,
+    pub hash: Option<OutputSectionId>,
+    pub gnu_hash: Option<OutputSectionId>,
+    pub init: Option<OutputSectionId>,
+    pub fini: Option<OutputSectionId>,
+    pub init_array: Option<OutputSectionId>,
+    pub fini_array: Option<OutputSectionId>,
+    pub rela_dyn: Option<OutputSectionId>,
+    pub relr_dyn: Option<OutputSectionId>,
+    pub rela_plt: Option<OutputSectionId>,
+    pub got_plt: Option<OutputSectionId>,
+    pub gnu_version: Option<OutputSectionId>,
+    pub gnu_version_r: Option<OutputSectionId>,
+    pub gnu_version_d: Option<OutputSectionId>,
+    pub dynamic: OutputSectionId,
+}
+
+#[derive(Clone, Copy)]
+pub struct LoaderNames<'a> {
+    pub needed: &'a [DynStringOffset],
+    pub soname: Option<DynStringOffset>,
+    pub runpath: Option<DynStringOffset>,
+    pub legacy_rpath: bool,
+    pub filters: &'a [DynStringOffset],
+    pub auxiliaries: &'a [DynStringOffset],
+    pub audit: Option<DynStringOffset>,
+    pub depaudit: Option<DynStringOffset>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Lifecycle<'a> {
+    pub init_name: Option<&'a [u8]>,
+    pub fini_name: Option<&'a [u8]>,
+}
+
+#[derive(Clone, Copy)]
+pub struct TableLayout<'a> {
+    pub sections: TableSections,
+    pub names: LoaderNames<'a>,
+    pub lifecycle: Lifecycle<'a>,
+    pub dynstr_len: usize,
+    pub relacount: u64,
+    pub verneed_count: usize,
+    pub verdef_count: usize,
+    pub dt_flags: u64,
+    pub dt_flags_1: u64,
+    pub dyn_count: u64,
+}
+
+#[inline]
+fn push(entries: &mut Vec<Dyn>, tag: i64, value: u64) {
+    entries.push(Dyn {
+        d_tag: tag,
+        d_val: value,
+    });
+}
+
+pub fn write(
+    out: &mut [u8],
+    resolution: &Resolution,
+    arch: Arch,
+    outsecs: &[OutputSection],
+    shared: bool,
+    android_relr_tags: bool,
+    layout: TableLayout<'_>,
+) -> Result<()> {
+    let section = |index: OutputSectionId| &outsecs[index.index()];
+    let class32 = arch.is_32bit();
+    let mut entries = Vec::with_capacity(layout.dyn_count as usize);
+    for &offset in layout.names.needed {
+        push(&mut entries, DT_NEEDED, u64::from(offset.get()));
+    }
+    if let Some(offset) = layout.names.soname {
+        push(&mut entries, DT_SONAME, u64::from(offset.get()));
+    }
+    if let Some(offset) = layout.names.runpath {
+        push(
+            &mut entries,
+            if layout.names.legacy_rpath {
+                bald_elf::DT_RPATH
+            } else {
+                DT_RUNPATH
+            },
+            u64::from(offset.get()),
+        );
+    }
+    // Filter before auxiliary, the order ld writes them in.
+    for &offset in layout.names.filters {
+        push(&mut entries, DT_FILTER, u64::from(offset.get()));
+    }
+    for &offset in layout.names.auxiliaries {
+        push(&mut entries, DT_AUXILIARY, u64::from(offset.get()));
+    }
+    if let Some(offset) = layout.names.audit {
+        push(&mut entries, DT_AUDIT, u64::from(offset.get()));
+    }
+    if let Some(offset) = layout.names.depaudit {
+        push(&mut entries, DT_DEPAUDIT, u64::from(offset.get()));
+    }
+    push(
+        &mut entries,
+        DT_SYMTAB,
+        section(layout.sections.dynsym).addr,
+    );
+    push(&mut entries, DT_SYMENT, bald_layout_types::sym_size(arch));
+    push(
+        &mut entries,
+        DT_STRTAB,
+        section(layout.sections.dynstr).addr,
+    );
+    push(&mut entries, DT_STRSZ, layout.dynstr_len as u64);
+    if let Some(hash_sec) = layout.sections.hash {
+        push(&mut entries, DT_HASH, section(hash_sec).addr);
+    }
+    if let Some(hash_sec) = layout.sections.gnu_hash {
+        push(&mut entries, DT_GNU_HASH, section(hash_sec).addr);
+    }
+    if !shared {
+        push(&mut entries, DT_DEBUG, 0);
+    }
+    if layout.relacount > 0 {
+        push(
+            &mut entries,
+            if class32 { DT_RELCOUNT } else { DT_RELACOUNT },
+            layout.relacount,
+        );
+    }
+    match (layout.lifecycle.init_name, layout.sections.init) {
+        (Some(name), _) => {
+            let global = resolution.lookup(name).context("-init symbol vanished")?;
+            push(&mut entries, DT_INIT, global.value.resolved_value());
+        }
+        (None, Some(section_index)) => {
+            push(&mut entries, DT_INIT, section(section_index).addr);
+        }
+        (None, None) => {}
+    }
+    match (layout.lifecycle.fini_name, layout.sections.fini) {
+        (Some(name), _) => {
+            let global = resolution.lookup(name).context("-fini symbol vanished")?;
+            push(&mut entries, DT_FINI, global.value.resolved_value());
+        }
+        (None, Some(section_index)) => {
+            push(&mut entries, DT_FINI, section(section_index).addr);
+        }
+        (None, None) => {}
+    }
+    if let Some(section_index) = layout.sections.init_array {
+        push(&mut entries, DT_INIT_ARRAY, section(section_index).addr);
+        push(&mut entries, DT_INIT_ARRAYSZ, section(section_index).size);
+    }
+    if let Some(section_index) = layout.sections.fini_array {
+        push(&mut entries, DT_FINI_ARRAY, section(section_index).addr);
+        push(&mut entries, DT_FINI_ARRAYSZ, section(section_index).size);
+    }
+    if let Some(rela_dyn_sec) = layout.sections.rela_dyn {
+        let (tag, size_tag, entry_tag, entry_size) = if class32 {
+            (DT_REL, DT_RELSZ, DT_RELENT, 8)
+        } else {
+            (DT_RELA, DT_RELASZ, DT_RELAENT, 24)
+        };
+        push(&mut entries, tag, section(rela_dyn_sec).addr);
+        push(&mut entries, size_tag, section(rela_dyn_sec).size);
+        push(&mut entries, entry_tag, entry_size);
+    }
+    if let Some(relr_dyn_sec) = layout.sections.relr_dyn {
+        let (tag, size_tag, entry_tag) = if android_relr_tags {
+            (DT_ANDROID_RELR, DT_ANDROID_RELRSZ, DT_ANDROID_RELRENT)
+        } else {
+            (DT_RELR, DT_RELRSZ, DT_RELRENT)
+        };
+        push(&mut entries, tag, section(relr_dyn_sec).addr);
+        push(&mut entries, size_tag, section(relr_dyn_sec).size);
+        push(&mut entries, entry_tag, 8);
+    }
+    if let (Some(rela_plt_sec), Some(got_plt_sec)) =
+        (layout.sections.rela_plt, layout.sections.got_plt)
+    {
+        push(&mut entries, DT_JMPREL, section(rela_plt_sec).addr);
+        push(&mut entries, DT_PLTRELSZ, section(rela_plt_sec).size);
+        push(
+            &mut entries,
+            DT_PLTREL,
+            if class32 { DT_REL } else { DT_RELA } as u64,
+        );
+        push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr);
+    }
+    if let Some(version_sec) = layout.sections.gnu_version {
+        push(&mut entries, DT_VERSYM, section(version_sec).addr);
+    }
+    if let Some(version_sec) = layout.sections.gnu_version_r {
+        push(&mut entries, DT_VERNEED, section(version_sec).addr);
+        push(&mut entries, DT_VERNEEDNUM, layout.verneed_count as u64);
+    }
+    if let Some(version_sec) = layout.sections.gnu_version_d {
+        push(&mut entries, DT_VERDEF, section(version_sec).addr);
+        push(&mut entries, DT_VERDEFNUM, layout.verdef_count as u64);
+    }
+    if layout.dt_flags != 0 {
+        push(&mut entries, DT_FLAGS, layout.dt_flags);
+    }
+    if layout.dt_flags_1 != 0 {
+        push(&mut entries, DT_FLAGS_1, layout.dt_flags_1);
+    }
+    push(&mut entries, DT_NULL, 0);
+    while (entries.len() as u64) < layout.dyn_count {
+        push(&mut entries, DT_NULL, 0);
+    }
+    if entries.len() as u64 != layout.dyn_count {
+        return Err(bald_error::internal(
+            "internal error: .dynamic size mismatch",
+        ));
+    }
+    let dynamic_section = section(layout.sections.dynamic);
+    let narrowed_entries: Vec<Dyn32>;
+    let bytes: &[u8] = if class32 {
+        narrowed_entries = entries
+            .iter()
+            .map(Dyn32::try_from)
+            .collect::<std::result::Result<_, _>>()?;
+        bytemuck::cast_slice(&narrowed_entries)
+    } else {
+        bytemuck::cast_slice(&entries)
+    };
+    let start = dynamic_section.offset as usize;
+    out[start..start + bytes.len()].copy_from_slice(bytes);
+    Ok(())
+}

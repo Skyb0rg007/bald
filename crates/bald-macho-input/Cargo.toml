@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-dylib = { path = "../bald-macho-dylib" }
+bald-macho-read = { path = "../bald-macho-read" }
 bytemuck.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }

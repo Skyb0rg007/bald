@@ -4,30 +4,25 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-prepare = { path = "../bald-elf-prepare" }
 bald-args-elf = { path = "../bald-args-elf" }
-bald-args-common = { path = "../bald-args-common" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bald-elf-archive-prepare = { path = "../bald-elf-archive-prepare" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
 bald-env = { path = "../bald-env" }
 bald-elf-finish = { path = "../bald-elf-finish" }
 bald-elf-memory = { path = "../bald-elf-memory" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
-bald-elf-reports = { path = "../bald-elf-reports" }
 bald-fast-relink = { path = "../bald-fast-relink" }
 bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-input = { path = "../bald-input" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
-bald-input-materialize = { path = "../bald-input-materialize" }
 bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
 bald-layout-options = { path = "../bald-layout-options" }
-bald-link-lto = { path = "../bald-link-lto" }
 bald-output-io = { path = "../bald-output-io" }
 bald-pool = { path = "../bald-pool" }
 bald-pool-policy = { path = "../bald-pool-policy" }
@@ -38,4 +33,3 @@ bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true

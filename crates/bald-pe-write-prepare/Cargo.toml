@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-rayon.workspace = true
+bald-pe-write-symbols = { path = "../bald-pe-write-symbols" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 rustc-hash.workspace = true

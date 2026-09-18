@@ -4,13 +4,13 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-assign-values = { path = "../bald-layout-assign-values" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
-bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
@@ -22,4 +22,3 @@ bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-performance-policy = { path = "../bald-performance-policy" }
-bald-script-sections = { path = "../bald-script-sections" }

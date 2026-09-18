@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-gcc-lto-discovery = { path = "../bald-gcc-lto-discovery" }
 bald-resolve-extract = { path = "../bald-resolve-extract" }
 bald-args-common = { path = "../bald-args-common" }
 anyhow.workspace = true

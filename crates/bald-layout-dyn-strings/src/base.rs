@@ -1,0 +1,83 @@
+use anyhow::{Context, Result};
+use rustc_hash::FxHashMap;
+
+use bald_input_types::GlobalId;
+use bald_layout_dyn_select::EffectiveDynamic;
+use bald_resolve_types::{Definition, Resolution};
+
+/// Prove a dynamic-string subphase's final table length once. Callers then
+/// construct compact offsets without repeating this branch for every append.
+pub fn validate_dynstr_growth(
+    current: usize,
+    lengths: impl IntoIterator<Item = usize>,
+    phase: &str,
+) -> Result<()> {
+    let final_size = lengths.into_iter().try_fold(current, |total, length| {
+        total.checked_add(length)?.checked_add(1)
+    });
+    let final_size = final_size.with_context(|| format!("{phase} string table overflows usize"))?;
+    u32::try_from(final_size).with_context(|| format!("{phase} string table exceeds 4 GiB"))?;
+    Ok(())
+}
+
+pub fn dynamic_metadata(
+    global_index: GlobalId,
+    resolution: &Resolution,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+) -> Option<EffectiveDynamic> {
+    effective.get(&global_index).copied().or_else(|| {
+        let global = &resolution.globals[global_index.index()];
+        match global.def {
+            Definition::Dynamic {
+                source,
+                sym_type,
+                size,
+                ..
+            } => Some(EffectiveDynamic {
+                source,
+                sym_type,
+                size,
+            }),
+            Definition::WeakUndef | Definition::DeferredUndef => Some(EffectiveDynamic {
+                source: bald_resolve_types::DynamicSource::UNRESOLVED,
+                sym_type: global.unresolved_type(),
+                size: 0,
+            }),
+            _ => None,
+        }
+    })
+}
+
+pub fn undef_overrides(
+    resolution: &Resolution,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+) -> FxHashMap<GlobalId, (u8, u64)> {
+    let mut overrides = FxHashMap::default();
+    for (&global_index, metadata) in effective {
+        let original = match resolution.globals[global_index.index()].def {
+            Definition::Dynamic { sym_type, size, .. } => (sym_type, size),
+            Definition::WeakUndef | Definition::DeferredUndef => (
+                resolution.globals[global_index.index()].unresolved_type(),
+                0,
+            ),
+            _ => continue,
+        };
+        let selected = (metadata.sym_type, metadata.size);
+        if selected != original {
+            overrides.insert(global_index, selected);
+        }
+    }
+    overrides
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_dynstr_growth;
+
+    #[test]
+    fn dynamic_string_capacity_is_fallible() {
+        validate_dynstr_growth(1, [3, 5], "test").unwrap();
+        assert!(validate_dynstr_growth(u32::MAX as usize, [0], "test").is_err());
+        assert!(validate_dynstr_growth(usize::MAX, [0], "test").is_err());
+    }
+}

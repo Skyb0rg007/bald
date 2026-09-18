@@ -1,8 +1,8 @@
 //! Layout phase 2: dynamic symbol selection, relocation demand, and synthetic
 //! section sizing.
 
-mod inputs;
-mod relocations;
+use bald_layout_dyn_inputs::inputs;
+use bald_layout_dyn_inputs::relocations;
 mod sections;
 
 use anyhow::Result;

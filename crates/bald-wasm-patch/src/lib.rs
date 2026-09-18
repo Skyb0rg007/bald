@@ -1,0 +1,174 @@
+#![forbid(unsafe_code)]
+use anyhow::{Context, Result, ensure};
+use bald_wasm_compress::compress::Locations;
+use bald_wasm_object::object::Chunk;
+pub struct Patcher<'ctx, 'a, R, S> {
+    pub opts: &'ctx bald_wasm_options::Options,
+    pub objects: &'ctx [bald_wasm_object::object::Object<'a>],
+    pub type_maps: &'ctx [Vec<u32>],
+    pub custom_offsets: &'ctx hashbrown::HashMap<(usize, usize), u32>,
+    pub values: &'ctx bald_wasm_values::values::SymbolValues,
+    pub dynamic_got: &'ctx std::collections::BTreeMap<(usize, usize), u32>,
+    pub got: &'ctx std::collections::BTreeMap<(usize, usize), u32>,
+    pub table_ids: &'ctx bald_wasm_values::values::TableIndices,
+    pub custom_strings: &'ctx bald_wasm_strings::strings::Strings,
+    pub strings: &'ctx bald_wasm_strings::strings::Strings,
+    pub address_limit: u64,
+    pub tls_base: u64,
+    pub data_addrs: &'ctx bald_ragged_table::RaggedTable<Option<u64>>,
+    pub resolve: R,
+    pub is_stub: S,
+}
+impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_, R, S> {
+    pub fn in_place(
+        &self,
+        oi: usize,
+        c: &Chunk<'_>,
+        data_index: Option<usize>,
+        debug: bool,
+        code_offsets: &Locations,
+        bytes: &mut [u8],
+    ) -> Result<()> {
+        let opts = self.opts;
+        let objects = self.objects;
+        let type_maps = self.type_maps;
+        let custom_offsets = self.custom_offsets;
+        let values = self.values;
+        let dynamic_got = self.dynamic_got;
+        let got = self.got;
+        let table_ids = self.table_ids;
+        let custom_strings = self.custom_strings;
+        let strings = self.strings;
+        let address_limit = self.address_limit;
+        let tls_base = self.tls_base;
+        let data_addrs = self.data_addrs;
+        let resolve = &self.resolve;
+        let is_stub = &self.is_stub;
+        for r in objects[oi].relocs(c) {
+            if opts.pic() && !debug && matches!(r.kind, 2 | 5 | 16 | 19) {
+                ensure!(
+                    data_index.is_some(),
+                    "absolute dynamic relocation outside data; compile with -fPIC"
+                );
+                bytes[r.offset..r.offset + r.width()].fill(0);
+                continue;
+            }
+            let target = if r.kind == 6 {
+                None
+            } else {
+                Some(resolve((oi, r.index())))
+            };
+            let mut value = if r.kind == 6 {
+                u64::from(type_maps[oi][r.index()])
+            } else if matches!(r.kind, 8 | 22) {
+                let target = target.expect("function-offset relocation target");
+                let obj = &objects[target.0];
+                let sym = &obj.symbols[target.1];
+                sym.index
+                    .checked_sub(obj.imports.len() as u32)
+                    .and_then(|ci| code_offsets.get((target.0, ci as usize)))
+                    .map(|location| location.address(r.addend))
+                    .transpose()?
+                    .unwrap_or(0)
+            } else if r.kind == 9 {
+                u64::from(
+                    *custom_offsets
+                        .get(&(oi, objects[oi].symbols[r.index()].index as usize))
+                        .context("relocation to missing custom section")?,
+                )
+            } else if debug {
+                values
+                    .get(&target.expect("symbol relocation target"))
+                    .copied()
+                    .unwrap_or(0)
+            } else {
+                *values
+                    .get(&target.expect("symbol relocation target"))
+                    .context("missing relocation value")?
+            };
+            ensure!(
+                debug
+                    || !target.is_some_and(|r| dynamic_got.contains_key(&r))
+                    || matches!(r.kind, 0 | 7 | 13 | 20),
+                "dynamic data import requires a GOT relocation; compile input with -fPIC"
+            );
+            if matches!(r.kind, 7 | 13) && target.is_some_and(|r| got.contains_key(&r)) {
+                value = u64::from(got[&target.unwrap()]);
+            }
+            if matches!(r.kind, 1 | 2 | 12 | 18 | 19 | 24) {
+                value = if is_stub(value) {
+                    0
+                } else {
+                    table_ids[&value]
+                        - if matches!(r.kind, 12 | 24) {
+                            opts.table_base
+                        } else {
+                            0
+                        }
+                };
+            }
+            if matches!(r.kind, 3..=5 | 9 | 11 | 14..=17 | 21 | 23 | 25)
+                && !target.is_some_and(|target| {
+                    let symbol = &objects[target.0].symbols[target.1];
+                    symbol.kind == 1 && symbol.undefined()
+                })
+            {
+                let merged = if r.kind == 9 {
+                    u64::try_from(r.addend).ok().and_then(|offset| {
+                        custom_strings
+                            .address((oi, objects[oi].symbols[r.index()].index as usize), offset)
+                    })
+                } else {
+                    target.and_then(|target| {
+                        let symbol = &objects[target.0].symbols[target.1];
+                        if symbol.kind != 1
+                            || symbol.undefined()
+                            || symbol.common()
+                            || symbol.absolute()
+                            || !objects[target.0].data_strings[symbol.index as usize]
+                        {
+                            return None;
+                        }
+                        let offset =
+                            u64::try_from(i128::from(symbol.offset) + i128::from(r.addend)).ok()?;
+                        strings.address((target.0, symbol.index as usize), offset)
+                    })
+                };
+                let n = merged.map_or(i128::from(value) + i128::from(r.addend), i128::from);
+                ensure!(
+                    (0..=i128::from(address_limit)).contains(&n),
+                    "memory relocation overflow"
+                );
+                value = n as u64;
+            }
+            if matches!(r.kind, 21 | 25)
+                && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined())
+            {
+                value = value.wrapping_sub(tls_base);
+            }
+            if r.kind == 23 && !target.is_some_and(|r| objects[r.0].symbols[r.1].undefined()) {
+                let di = data_index.context("local-relative memory relocation outside data")?;
+                value = value.wrapping_sub(
+                    data_addrs[oi][di].expect("missing data address") + r.offset as u64,
+                );
+            }
+            if r.kind == 23 {
+                value &= u64::from(u32::MAX);
+            }
+            r.write_value(&mut bytes[r.offset..r.offset + r.width()], value)?;
+        }
+        Ok(())
+    }
+    pub fn patch(
+        &self,
+        oi: usize,
+        c: &Chunk<'_>,
+        data_index: Option<usize>,
+        debug: bool,
+        code_offsets: &Locations,
+    ) -> Result<Vec<u8>> {
+        let mut bytes = c.bytes.to_vec();
+        self.in_place(oi, c, data_index, debug, code_offsets, &mut bytes)?;
+        Ok(bytes)
+    }
+}

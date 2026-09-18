@@ -1,0 +1,340 @@
+//! Resolve bitcode through ordinary COFF archive extraction, then replace the
+//! symbol-only views with objects from the shared LLVM code generator.
+use super::*;
+use anyhow::{bail, ensure};
+use bald_llvm_lto::{ModuleMetadata, Session, is_bitcode};
+use rustc_hash::FxHashMap;
+use std::path::{Path, PathBuf};
+
+type Key = (usize, usize);
+struct Input<'a> {
+    bitcode: bald_llvm_lto::NativeInput<'a>,
+    summary: &'a [u8],
+    empty: &'a [u8],
+    machine: u16,
+    preserve: Vec<usize>,
+    has_strong_definitions: bool,
+    compiled: bool,
+}
+pub struct Lto<'ctx, 'link> {
+    context: &'ctx InputContext<'link>,
+    backend: Vec<String>,
+    library: Option<PathBuf>,
+    cache: Option<PathBuf>,
+    worker: Option<PathBuf>,
+    generated_data: rustc_hash::FxHashSet<usize>,
+    session: Option<Session>,
+    inputs: FxHashMap<Key, Input<'link>>,
+    summaries: FxHashMap<usize, Key>,
+    selected: Vec<Key>,
+    thin_datas: FxHashMap<PathBuf, &'link [u8]>,
+}
+impl<'ctx, 'link> Lto<'ctx, 'link> {
+    pub fn into_thin_paths(self) -> Vec<PathBuf> {
+        self.thin_datas.into_keys().collect()
+    }
+    pub fn new(
+        context: &'ctx InputContext<'link>,
+        library: Option<PathBuf>,
+        cache: Option<PathBuf>,
+        backend: &[String],
+        worker: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            context,
+            library,
+            backend: backend.to_vec(),
+            cache,
+            worker,
+            generated_data: Default::default(),
+            session: None,
+            inputs: FxHashMap::default(),
+            summaries: FxHashMap::default(),
+            selected: Vec::new(),
+            thin_datas: FxHashMap::default(),
+        }
+    }
+    pub fn load_thin(&mut self, path: &Path) -> Result<&'link [u8]> {
+        if let Some(&bytes) = self.thin_datas.get(path) {
+            return Ok(bytes);
+        }
+        let bytes = mmap_input(self.context, path)?;
+        self.thin_datas.insert(path.to_owned(), bytes);
+        Ok(bytes)
+    }
+    fn find_library(&self) -> Result<PathBuf> {
+        let found = bald_llvm_lto::discovery::find(
+            &std::env::var_os("PATH").unwrap_or_default(),
+            &[
+                "LTO.dll",
+                "../lib/libLTO.dylib",
+                "../lib/libLTO.so",
+                "libLTO.so",
+            ],
+            |path| relink::is_file(self.context.cache_recorder(), path),
+            |clang| {
+                if relink::is_file(self.context.cache_recorder(), clang) {
+                    clang.canonicalize().ok()
+                } else {
+                    None
+                }
+            },
+        )
+        .context("libLTO was not found on PATH")?;
+        if let Some(clang) = found.clang {
+            mmap_input(self.context, &clang)?;
+        }
+        Ok(found.path)
+    }
+
+    fn session(&mut self) -> Result<&Session> {
+        if self.session.is_none() {
+            let library = if let Some(path) = &self.library {
+                path.clone()
+            } else {
+                self.find_library().context("LLVM bitcode requires libLTO; pass --lto-library with the compiler's LTO library")?
+            };
+            // The compiler library affects generated code and is a real cache dependency.
+            mmap_input(self.context, &library)?;
+            self.session = Some(Session::open(&library)?);
+        }
+        Ok(self.session.as_ref().unwrap())
+    }
+    pub fn parse(&mut self, name: String, bytes: &'link [u8]) -> Result<ParsedCoff<'link>> {
+        if !is_bitcode(bytes) {
+            return coff::CoffObject::parse(name, bytes)
+                .map(Arc::new)
+                .map_err(bald_error::Error::into_anyhow);
+        }
+        let key = (bytes.as_ptr() as usize, bytes.len());
+        if !self.inputs.contains_key(&key) {
+            let bitcode = bald_llvm_lto::NativeInput::new(bytes);
+            let metadata = bitcode
+                .metadata(self.session()?)
+                .with_context(|| format!("{name}: reading LLVM bitcode"))?;
+            let triple = std::str::from_utf8(&metadata.triple)?;
+            ensure!(
+                triple
+                    .split('-')
+                    .any(|part| part == "windows" || part == "win32"),
+                "{name}: LLVM target `{triple}` is not PE/COFF"
+            );
+            let machine = match triple.split('-').next() {
+                Some("x86_64") => coff::IMAGE_FILE_MACHINE_AMD64,
+                Some("aarch64") => coff::IMAGE_FILE_MACHINE_ARM64,
+                _ => bail!("{name}: unsupported PE LLVM target `{triple}`"),
+            };
+            let (summary, preserve) = summary(machine, metadata)?;
+            let has_strong_definitions = metadata.symbols.iter().any(|(_, attributes)| {
+                attributes & 0x3800 != 0x800
+                    && attributes & 0x700 == 0x100
+                    && attributes & 0x4000 == 0
+            });
+            let summary = self.context.storage().retain(summary).as_slice();
+            // Retain directives even after compilation so default-library and
+            // weak-alias discovery see the same input contracts on every pass.
+            let empty = summary_object(machine, &metadata.linker_options, &[])?;
+            let empty = self.context.storage().retain(empty).as_slice();
+            self.summaries.insert(summary.as_ptr() as usize, key);
+            self.summaries.insert(empty.as_ptr() as usize, key);
+            self.inputs.insert(
+                key,
+                Input {
+                    bitcode,
+                    summary,
+                    empty,
+                    machine,
+                    preserve,
+                    has_strong_definitions,
+                    compiled: false,
+                },
+            );
+        }
+        let input = &self.inputs[&key];
+        let data = if input.compiled {
+            input.empty
+        } else {
+            input.summary
+        };
+        coff::CoffObject::parse(name, data)
+            .map(Arc::new)
+            .map_err(bald_error::Error::into_anyhow)
+    }
+    /// Code generation may introduce runtime calls. The caller reruns normal
+    /// extraction with this object, discovering any newly needed libraries or
+    /// bitcode members before the final link.
+    pub fn compile(
+        &mut self,
+        objects: &[ParsedCoff<'link>],
+        excluded_libraries: &[String],
+    ) -> Result<Option<Vec<&'link [u8]>>> {
+        if self.session.is_none() {
+            return Ok(None);
+        }
+        let mut added = false;
+        let mut seen = rustc_hash::FxHashSet::default();
+        for object in objects {
+            let Some(key) = self.summaries.get(&(object.data.as_ptr() as usize)) else {
+                continue;
+            };
+            let filter = bald_pe_write_plan::AutoExportFilter {
+                symbols: &[],
+                libraries: excluded_libraries,
+            };
+            ensure!(
+                filter.allows(&object.name, b""),
+                "--exclude-libs cannot filter selected LLVM bitcode from {}; use --exclude-symbols or explicit exports",
+                object.name
+            );
+            let input = self.inputs.get_mut(key).unwrap();
+            ensure!(
+                seen.insert(*key) || !input.has_strong_definitions,
+                "{}: duplicate LLVM bitcode input",
+                object.name
+            );
+            if !input.compiled {
+                input.compiled = true;
+                self.selected.push(*key);
+                added = true;
+            }
+        }
+        if !added {
+            return Ok(None);
+        }
+        let machine = self.inputs[&self.selected[0]].machine;
+        ensure!(
+            objects.iter().all(|o| o.header.machine == machine),
+            "incompatible machine types in PE LTO link"
+        );
+        let modules: Vec<_> = self
+            .selected
+            .iter()
+            .map(|key| &self.inputs[key].bitcode)
+            .collect();
+        // Keep externally visible definitions: native objects, directives,
+        // exports and later runtime-library extraction can all reference them.
+        let session = self.session.as_ref().unwrap();
+        let mut preserve = Vec::new();
+        for key in &self.selected {
+            let input = &self.inputs[key];
+            let metadata = input.bitcode.metadata(session)?;
+            preserve.extend(
+                input
+                    .preserve
+                    .iter()
+                    .map(|&index| metadata.symbols[index].0.as_slice()),
+            );
+        }
+        let options = bald_llvm_lto::CompileOptions {
+            threads: rayon::current_num_threads(),
+            cache_dir: self.cache.as_deref(),
+            backend: &self.backend,
+        };
+        let mut compilation = session.native_link(&modules, options);
+        let worker = compilation.worker(self.worker.as_deref(), |path| {
+            bald_input_load::record_file_probe(self.context, path)
+        })?;
+        let generated = if let Some(worker) = worker {
+            let mut native = std::collections::BTreeSet::new();
+            for object in objects {
+                let address = object.data.as_ptr() as usize;
+                if self.summaries.contains_key(&address) || self.generated_data.contains(&address) {
+                    continue;
+                }
+                for symbol in &object.symbols {
+                    if symbol.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL
+                        && (symbol.section_number != 0 || symbol.value != 0)
+                    {
+                        native.insert(std::str::from_utf8(object.symbol_name(symbol))?.to_owned());
+                    }
+                }
+            }
+            compilation.compile_worker(&worker, &native.into_iter().collect::<Vec<_>>(), false)?
+        } else {
+            None
+        };
+        let generated = match generated {
+            Some(objects) => objects,
+            None => compilation.compile(preserve, false)?,
+        };
+        ensure!(
+            generated.iter().all(|object| coff::is_coff(object)),
+            "libLTO did not produce a supported COFF object"
+        );
+        Ok(Some(
+            generated
+                .into_iter()
+                .map(|object| {
+                    let bytes = self.context.storage().retain(object).as_slice();
+                    self.generated_data.insert(bytes.as_ptr() as usize);
+                    bytes
+                })
+                .collect(),
+        ))
+    }
+}
+
+pub fn summary(machine: u16, metadata: &ModuleMetadata) -> Result<(Vec<u8>, Vec<usize>)> {
+    let mut symbols = Vec::new();
+    let mut preserve = Vec::new();
+    for (index, (name, attributes)) in metadata.symbols.iter().enumerate() {
+        if attributes & 0x3800 == 0x800 {
+            continue;
+        } // internal scope
+        let definition = attributes & 0x700;
+        if definition == 0x500 {
+            continue;
+        } // weak undefineds do not pull archives
+        let section = if definition == 0x400 || definition == 0x200 {
+            0i16
+        } else {
+            1
+        };
+        let value = u32::from(definition == 0x200); // tentative definitions satisfy roots
+        if definition != 0x400 {
+            preserve.push(index);
+        }
+        symbols.push((name.as_slice(), section, value));
+    }
+    Ok((
+        summary_object(machine, &metadata.linker_options, &symbols)?,
+        preserve,
+    ))
+}
+
+/// The resolver consumes only symbol and directive metadata from this object.
+/// These views are replaced before section layout or PDB collection.
+fn summary_object(
+    machine: u16,
+    directives: &[u8],
+    symbols: &[(&[u8], i16, u32)],
+) -> Result<Vec<u8>> {
+    let mut out = vec![0; 100];
+    out[..2].copy_from_slice(&machine.to_le_bytes());
+    out[2..4].copy_from_slice(&2u16.to_le_bytes());
+    out[20..25].copy_from_slice(b".text");
+    out[56..60].copy_from_slice(&0x60000020u32.to_le_bytes());
+    out[60..68].copy_from_slice(b".drectve");
+    out[76..80].copy_from_slice(&u32::try_from(directives.len())?.to_le_bytes());
+    out[80..84].copy_from_slice(&100u32.to_le_bytes());
+    out[96..100].copy_from_slice(&0x00100a00u32.to_le_bytes());
+    out.extend_from_slice(directives);
+    let symoff = u32::try_from(out.len())?;
+    out[8..12].copy_from_slice(&symoff.to_le_bytes());
+    out[12..16].copy_from_slice(&u32::try_from(symbols.len())?.to_le_bytes());
+    let mut strings = vec![0; 4];
+    for (name, section, value) in symbols {
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(strings.len())?.to_le_bytes());
+        strings.extend_from_slice(name);
+        strings.push(0);
+        out.extend_from_slice(&value.to_le_bytes());
+        out.extend_from_slice(&section.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&[coff::IMAGE_SYM_CLASS_EXTERNAL, 0]);
+    }
+    let len = u32::try_from(strings.len())?;
+    strings[..4].copy_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&strings);
+    Ok(out)
+}

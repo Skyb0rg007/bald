@@ -1,0 +1,6 @@
+[package]
+name = "bald-gcc-lto-discovery"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

@@ -1,0 +1,10 @@
+[package]
+name = "bald-dwarf-read"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+rustc-hash.workspace = true

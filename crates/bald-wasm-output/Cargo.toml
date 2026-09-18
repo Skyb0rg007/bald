@@ -1,0 +1,14 @@
+[package]
+name = "bald-wasm-output"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-validate = { path = "../bald-wasm-validate" }
+bald-wasm-segments = { path = "../bald-wasm-segments" }
+anyhow.workspace = true
+bald-input-load = { path = "../bald-input-load" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-output-io = { path = "../bald-output-io" }
+tempfile.workspace = true

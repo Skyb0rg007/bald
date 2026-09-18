@@ -1,0 +1,136 @@
+use anyhow::{Context, Result};
+pub mod injected;
+#[derive(Clone)]
+pub struct PublicSymbol<'a> {
+    pub name: &'a [u8],
+    pub section: u16,
+    pub offset: u32,
+    pub function: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Contribution {
+    /// Zero-based DBI module index (unlike the one-based S_PROCREF module).
+    pub module: u16,
+    pub section: u16,
+    pub offset: u32,
+    pub size: u32,
+    pub characteristics: u32,
+}
+
+pub struct Module<'a> {
+    pub name: String,
+    pub symbols: Vec<PublicSymbol<'a>>,
+    /// Complete embedded `.debug$T` section, including the C13 signature.
+    pub types: &'a [u8],
+    /// Relocated DEBUG_S_SYMBOLS payloads, in input section order.
+    pub codeview_symbols: Vec<Vec<u8>>,
+    /// `(subsection, byte offset, string)` references into the shared /names.
+    pub symbol_names: Vec<(usize, usize, String)>,
+    /// Byte offsets in C13 at which an inlinee item ID must be remapped.
+    pub inlinee_indices: Vec<usize>,
+    /// Relocated C13 lines, checksums, and inlinee lines, including their
+    /// eight-byte subsection headers and four-byte padding.
+    pub c13: Vec<u8>,
+    /// Direct input ranges retained by the collector, before any type/name remapping.
+    pub c13_patches: Vec<C13Patch>,
+    /// `(offset in c13, source path)` patches. Object-file checksum records
+    /// name their local string table; PDB records name the global `/names`
+    /// table, so the four-byte ID at each offset is rewritten by the writer.
+    pub checksum_names: Vec<(usize, String)>,
+    pub sources: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct C13Patch {
+    pub section: usize,
+    pub input: usize,
+    pub c13: usize,
+    pub len: usize,
+}
+
+/// Immutable type input, in the same order as the eventual PDB modules.
+#[derive(Clone, Copy)]
+pub struct TypeSource<'a> {
+    pub name: &'a str,
+    pub types: &'a [u8],
+}
+
+pub struct ModuleStream {
+    pub bytes: Vec<u8>,
+    pub symbols_size: u32,
+    pub c13_size: u32,
+}
+
+/// Allocate an exactly sized, zero-initialized output, run its population
+/// callback synchronously, and release/commit any mapping before returning.
+pub type OutputWriter<'a> =
+    dyn FnMut(usize, &mut dyn FnMut(&mut [u8]) -> Result<()>) -> Result<()> + 'a;
+
+pub fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    push32(&mut out, 20_000_404);
+    push32(&mut out, 0);
+    push32(&mut out, 1);
+    out.extend_from_slice(&guid);
+    out.extend_from_slice(&injected::named_map(named)?);
+    push32(&mut out, 20140508); // IPI stream present
+    Ok(out)
+}
+
+pub fn begin_symbol_record(out: &mut Vec<u8>, kind: u16) -> usize {
+    let start = out.len();
+    out.extend_from_slice(&[0, 0]);
+    push16(out, kind);
+    start
+}
+
+pub fn finish_symbol_record(out: &mut Vec<u8>, start: usize) -> Result<()> {
+    while !(out.len() - start).is_multiple_of(4) {
+        out.push(0);
+    }
+    let len =
+        u16::try_from(out.len() - start - 2).context("CodeView symbol record is too large")?;
+    out[start..start + 2].copy_from_slice(&len.to_le_bytes());
+    Ok(())
+}
+
+pub fn hash_string_v1(mut bytes: &[u8]) -> u32 {
+    let mut hash = 0u32;
+    while bytes.len() >= 4 {
+        hash ^= u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        bytes = &bytes[4..];
+    }
+    if bytes.len() >= 2 {
+        hash ^= u16::from_le_bytes(bytes[..2].try_into().unwrap()) as u32;
+        bytes = &bytes[2..];
+    }
+    if let Some(&byte) = bytes.first() {
+        hash ^= byte as u32;
+    }
+    hash |= 0x2020_2020;
+    hash ^= hash >> 11;
+    hash ^ (hash >> 16)
+}
+
+pub fn pad4(out: &mut Vec<u8>) {
+    while !out.len().is_multiple_of(4) {
+        out.push(0);
+    }
+}
+
+pub fn push16(out: &mut Vec<u8>, value: u16) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+pub fn push32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+pub fn put16(out: &mut [u8], at: usize, value: u16) {
+    out[at..at + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+pub fn put32(out: &mut [u8], at: usize, value: u32) {
+    out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}

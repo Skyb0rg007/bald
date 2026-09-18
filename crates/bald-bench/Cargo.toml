@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-bench-support = { path = "../bald-bench-support" }
 anyhow.workspace = true
 bald-sha256 = { path = "../bald-sha256" }
 libc.workspace = true

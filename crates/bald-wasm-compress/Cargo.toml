@@ -1,0 +1,11 @@
+[package]
+name = "bald-wasm-compress"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+anyhow.workspace = true
+bald-ragged-table = { path = "../bald-ragged-table" }

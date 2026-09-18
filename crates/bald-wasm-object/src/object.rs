@@ -1,0 +1,274 @@
+pub mod relocations;
+
+use anyhow::{Context, Result, ensure};
+pub use relocations::{Relocations, Relocs};
+
+pub const TRAP_BODY: &[u8] = &[0, 0, 0x0b];
+
+#[derive(Clone, Debug)]
+pub struct Import<'a> {
+    pub module: &'a str,
+    pub name: &'a str,
+    pub ty: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Symbol<'a> {
+    pub kind: u8,
+    pub flags: u32,
+    pub index: u32,
+    pub offset: u64,
+    pub size: u64,
+    pub alignment: u32,
+    pub name: &'a str,
+}
+impl Symbol<'_> {
+    pub fn common(&self) -> bool {
+        self.flags & 3 == 3
+    }
+    pub fn absolute(&self) -> bool {
+        self.flags & 0x200 != 0
+    }
+    pub fn undefined(&self) -> bool {
+        self.flags & 0x10 != 0
+    }
+    pub fn local(&self) -> bool {
+        self.flags & 3 == 2
+    }
+    pub fn weak(&self) -> bool {
+        self.flags & 3 == 1
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Reloc {
+    pub kind: u8,
+    pub offset: usize,
+    // Symbol/type indices are ULEB32, including in memory64 objects. Keeping
+    // their encoded width shrinks each relocation from 32 to 24 bytes on a
+    // 64-bit host; widen only when indexing host-side tables.
+    pub index: u32,
+    pub addend: i64,
+}
+impl Reloc {
+    #[inline]
+    pub fn index(&self) -> usize {
+        self.index as usize
+    }
+
+    pub fn width_for(kind: u8) -> usize {
+        match kind {
+            2 | 5 | 8 | 9 | 13 | 23 | 26 => 4,
+            16 | 19 | 22 => 8,
+            14 | 15 | 17 | 18 | 24 | 25 => 10,
+            _ => 5,
+        }
+    }
+    pub fn width(&self) -> usize {
+        Self::width_for(self.kind)
+    }
+    pub fn write_value(&self, field: &mut [u8], value: u64) -> Result<()> {
+        let width = self.width();
+        ensure!(field.len() == width, "invalid relocation field width");
+        ensure!(
+            width > 5 || value <= u64::from(u32::MAX),
+            "32-bit relocation overflow"
+        );
+        if width == 4 {
+            field.copy_from_slice(&(value as u32).to_le_bytes());
+        } else if width == 8 {
+            field.copy_from_slice(&value.to_le_bytes());
+        } else if width == 5 {
+            let mut last = (value >> 28) as u8;
+            if self.signed() && value & (1 << 31) != 0 {
+                last |= 0x70;
+            }
+            field.copy_from_slice(&[
+                value as u8 | 0x80,
+                (value >> 7) as u8 | 0x80,
+                (value >> 14) as u8 | 0x80,
+                (value >> 21) as u8 | 0x80,
+                last,
+            ]);
+        } else {
+            for (i, byte) in field.iter_mut().enumerate() {
+                *byte = ((value >> (i * 7)) & 127) as u8 | if i + 1 < width { 128 } else { 0 };
+            }
+            let sign = if width == 5 { 1u64 << 31 } else { 1u64 << 63 };
+            if self.signed() && value & sign != 0 {
+                field[width - 1] |= if width == 5 { 0x70 } else { 0x7e };
+            }
+        }
+        Ok(())
+    }
+    pub fn signed(&self) -> bool {
+        // Type indices also occur in signed heaptype/blocktype immediates.
+        // Positive signed encodings are valid unsigned LEBs as well; this
+        // preserves both forms when compression crosses the 63/64 boundary.
+        matches!(self.kind, 1 | 4 | 6 | 11 | 12 | 15 | 17 | 18 | 21 | 24 | 25)
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Chunk<'a> {
+    pub bytes: &'a [u8],
+    // Positions are relative to a section whose encoded size is ULEB32.
+    // Alignment exponents are validated below the memory's 32/64-bit width.
+    pub start: u32,
+    pub alignment_and_flags: u8,
+    pub retain: bool,
+    // Range in the owning object's immutable relocation array.
+    pub relocs: std::ops::Range<usize>,
+    pub discarded: bool,
+    pub tls: bool,
+}
+impl Chunk<'_> {
+    pub fn alignment(&self) -> u32 {
+        u32::from(self.alignment_and_flags & 0x7f)
+    }
+
+    pub fn needs_table_or_got(&self) -> bool {
+        self.alignment_and_flags & 0x80 != 0
+    }
+}
+#[derive(Debug)]
+pub struct Comdat<'a> {
+    pub name: &'a str,
+    pub entries: Vec<(u8, u32)>,
+}
+pub struct GlobalRef {
+    pub start: usize,
+    pub end: usize,
+    pub kind: u8,
+    pub index: u32,
+}
+pub struct Custom<'a> {
+    pub name: String,
+    pub section: usize,
+    pub chunk: Chunk<'a>,
+}
+pub struct Object<'a> {
+    pub relocations: Relocations,
+    pub direct_calls: std::sync::OnceLock<Vec<bool>>,
+    pub initializer_symbols: std::sync::OnceLock<hashbrown::HashMap<(u8, u32), usize>>,
+    pub name: String,
+    pub memory64: bool,
+    pub type_info: crate::types::InputTypes,
+    pub imports: Vec<Import<'a>>,
+    pub globals: Vec<Import<'a>>,
+    pub tables: Vec<Import<'a>>,
+    pub table_types: Vec<crate::table_type::TableType>,
+    pub defined_globals: Vec<Chunk<'a>>,
+    pub global_types: Vec<u32>,
+    pub global_refs: Vec<Vec<GlobalRef>>,
+    pub tag_imports: Vec<Import<'a>>,
+    pub tags: Vec<u32>,
+    pub discarded_tags: Vec<bool>,
+    pub functions: Vec<u32>,
+    pub code: Vec<Chunk<'a>>,
+    pub data: Vec<Chunk<'a>>,
+    pub data_passive: Vec<bool>,
+    pub runtime_data_segments: Vec<bool>,
+    pub code_data_refs: Vec<Vec<(usize, usize)>>,
+    pub elements: Vec<Option<crate::elements::Element>>,
+    pub runtime_element_segments: bool,
+    pub code_element_refs: Vec<Vec<(usize, usize)>>,
+    pub data_names: Vec<&'a str>,
+    pub data_strings: Vec<bool>,
+    pub symbols: Vec<Symbol<'a>>,
+    pub constructors: Vec<(u32, usize)>,
+    pub comdats: Vec<Comdat<'a>>,
+    pub features: Vec<(u8, String)>,
+    pub exports: Vec<(String, u32)>,
+    pub custom: Vec<Custom<'a>>,
+    pub producers: Vec<(String, String, String)>,
+    pub debug_names: crate::debug_names::DebugNames<'a>,
+}
+impl<'a> Object<'a> {
+    #[inline]
+    pub fn relocs(&self, chunk: &Chunk<'_>) -> Relocs<'_> {
+        self.relocations.slice(chunk.relocs.clone())
+    }
+
+    pub fn runtime_elements(&self) -> impl Iterator<Item = (usize, &crate::elements::Element)> {
+        self.elements.iter().enumerate().filter_map(|(i, e)| {
+            self.runtime_element_segments
+                .then_some(e.as_ref())
+                .flatten()
+                .map(|e| (i, e))
+        })
+    }
+    pub fn runtime_data(&self, index: usize) -> bool {
+        self.runtime_data_segments[index]
+    }
+    pub fn modern_types(&self) -> bool {
+        self.type_info.modern
+            || self.features.iter().any(|(prefix, name)| {
+                *prefix != b'-'
+                    && matches!(
+                        name.as_str(),
+                        "gc" | "typed-function-references" | "function-references"
+                    )
+            })
+    }
+    /// Address-only declarations need not have the selected definition's type.
+    /// Function-index LEB relocations require it for module validation, matching
+    /// LLD's direct-call classification (including references outside code).
+    pub fn is_called_directly(&self, symbol: usize) -> bool {
+        // Relocation symbol coordinates remain stable across signature repair
+        // and wrap aliases; appended trap bodies introduce no relocations.
+        self.direct_calls
+            .get_or_init(|| {
+                let mut marks = vec![false; self.symbols.len()];
+                for rel in self.relocations.slice(0..self.relocations.len()) {
+                    if rel.kind == 0 {
+                        marks[rel.index()] = true;
+                    }
+                }
+                for (_, element) in self.runtime_elements() {
+                    for value in &element.values {
+                        for &(kind, si) in &value.symbols {
+                            if kind == 0 {
+                                marks[si as usize] = true;
+                            }
+                        }
+                    }
+                }
+                marks
+            })
+            .get(symbol)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    pub fn initializer_symbol(&self, reference: &GlobalRef) -> Result<usize> {
+        self.initializer_symbols
+            .get_or_init(|| {
+                let mut index = hashbrown::HashMap::new();
+                for (si, symbol) in self.symbols.iter().enumerate() {
+                    index.entry((symbol.kind, symbol.index)).or_insert(si);
+                }
+                index
+            })
+            .get(&(reference.kind, reference.index))
+            .copied()
+            .context("global initializer reference has no linking symbol")
+    }
+    pub fn discarded(&self, s: &Symbol) -> bool {
+        if self.comdats.is_empty() {
+            return false;
+        }
+        if s.undefined() || s.common() || s.absolute() {
+            return false;
+        }
+        match s.kind {
+            0 => self.code[s.index as usize - self.imports.len()].discarded,
+            1 => self.data[s.index as usize].discarded,
+            2 => self.defined_globals[s.index as usize - self.globals.len()].discarded,
+            4 => self.discarded_tags[s.index as usize - self.tag_imports.len()],
+            _ => false,
+        }
+    }
+
+    // Keep the relocation loop's live state separate from section/type parsing.
+    // Large objects spend most parser time here; sharing its register pressure
+    // with the full object decoder causes repeated spills in optimized builds.
+}

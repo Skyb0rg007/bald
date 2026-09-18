@@ -1,0 +1,25 @@
+[package]
+name = "bald-elf-prepare"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args-elf = { path = "../bald-args-elf" }
+bald-args-common = { path = "../bald-args-common" }
+anyhow.workspace = true
+bald-elf-archive-prepare = { path = "../bald-elf-archive-prepare" }
+bald-elf-estimate = { path = "../bald-elf-estimate" }
+bald-env = { path = "../bald-env" }
+bald-elf-driver-state = { path = "../bald-elf-driver-state" }
+bald-elf-reports = { path = "../bald-elf-reports" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-materialize = { path = "../bald-input-materialize" }
+bald-input-types = { path = "../bald-input-types" }
+bald-link-lto = { path = "../bald-link-lto" }
+bald-output-io = { path = "../bald-output-io" }
+bald-performance-policy = { path = "../bald-performance-policy" }
+bald-route = { path = "../bald-route" }
+bald-timing = { path = "../bald-timing" }
+
+[dev-dependencies]

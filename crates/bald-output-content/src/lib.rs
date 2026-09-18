@@ -1,7 +1,7 @@
 mod copy;
-mod digest;
-mod got;
-mod merge;
+use bald_output_content_tables::digest;
+use bald_output_content_tables::got;
+use bald_output_content_tables::merge;
 
 use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};

@@ -1,0 +1,8 @@
+[package]
+name = "bald-wasm-options"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }

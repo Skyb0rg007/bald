@@ -1,0 +1,8 @@
+[package]
+name = "bald-wasm-data-order"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+rayon.workspace = true

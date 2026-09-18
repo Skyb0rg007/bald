@@ -1,0 +1,89 @@
+//! Use ordinary weak aliases to select IAT providers and retain their sections.
+use super::*;
+use rustc_hash::FxHashSet;
+
+#[derive(Default)]
+pub struct Aliases {
+    pub names: Vec<String>,
+    seen: FxHashSet<String>,
+}
+impl Aliases {
+    pub fn discover(
+        &mut self,
+        objects: &[ParsedCoff<'_>],
+        imports: &[coff_archive::ShortImport],
+        cache: &ExtractionCache<'_>,
+    ) -> Result<Option<Vec<String>>> {
+        let defined: FxHashSet<_> = objects
+            .iter()
+            .flat_map(|o| {
+                o.symbols.iter().filter_map(|s| {
+                    (s.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL
+                        && (s.section_number != 0 || s.value != 0))
+                        .then_some(o.symbol_name(s))
+                })
+            })
+            .collect();
+        let mappings = coff::alternate_names(objects.iter().map(Arc::as_ref))?;
+        let aliases: FxHashSet<_> = mappings
+            .iter()
+            .map(|&(from, _)| from)
+            .chain(objects.iter().flat_map(|o| {
+                o.symbols.iter().filter_map(|s| {
+                    (s.storage_class == coff::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
+                        .then_some(o.symbol_name(s))
+                })
+            }))
+            .collect();
+        let data_imports: FxHashSet<_> = imports
+            .iter()
+            .filter(|i| i.import_type != coff_archive::IMPORT_TYPE_CODE)
+            .map(|i| i.name.as_bytes())
+            .collect();
+        let code_imports: FxHashSet<_> = imports
+            .iter()
+            .filter(|i| i.import_type == coff_archive::IMPORT_TYPE_CODE)
+            .map(|i| i.name.as_bytes())
+            .collect();
+        let mut directives = Vec::new();
+        let candidates = objects
+            .iter()
+            .flat_map(|o| {
+                o.symbols.iter().filter_map(|s| {
+                    (s.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL
+                        && s.section_number == 0
+                        && s.value == 0)
+                        .then_some(o.symbol_name(s))
+                })
+            })
+            .chain(mappings.iter().map(|&(_, to)| to))
+            .chain(objects.iter().flat_map(|o| o.directive_values(b"include")));
+        for name in candidates {
+            if name.starts_with(b"__imp_")
+                || defined.contains(name)
+                || aliases.contains(name)
+                || code_imports.contains(name)
+            {
+                continue;
+            }
+            let name = std::str::from_utf8(name).context("auto-import symbol is not UTF-8")?;
+            if self.seen.contains(name) {
+                continue;
+            }
+            let indirect = format!("__imp_{name}");
+            let available = data_imports.contains(name.as_bytes())
+                || defined.contains(indirect.as_bytes())
+                || cache
+                    .names
+                    .lookup(indirect.as_bytes())
+                    .is_some_and(|i| cache.definers.get(i).is_some_and(Option::is_some));
+            if !available {
+                continue;
+            }
+            self.seen.insert(name.to_owned());
+            self.names.push(name.to_owned());
+            directives.push(format!("/alternatename:{name}={indirect}"));
+        }
+        Ok((!directives.is_empty()).then_some(directives))
+    }
+}

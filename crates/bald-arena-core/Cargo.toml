@@ -1,0 +1,12 @@
+[package]
+name = "bald-arena-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+libc.workspace = true
+bald-input-name = { path = "../bald-input-name" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"] }

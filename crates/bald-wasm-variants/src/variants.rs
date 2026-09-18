@@ -1,0 +1,171 @@
+//! LLVM's signature variants are resolved in encounter order. Weak/strong
+//! replacement is evaluated against the primary variant, while recovery chooses
+//! the first defined variant. This differs from ordinary same-type resolution.
+use crate::{
+    link::{Ref, same_function_type},
+    object::Object,
+};
+use anyhow::{Result, ensure};
+use hashbrown::HashMap;
+use std::collections::BTreeMap;
+
+pub struct Resolution {
+    pub selected: Ref,
+    pub stubs: Vec<Vec<Ref>>,
+    pub primary_loses: bool,
+}
+struct Variant {
+    ty: Ref,
+    definition: Option<Ref>,
+    directly_called: bool,
+    refs: Vec<Ref>,
+}
+fn replace(
+    objects: &[Object],
+    existing: Option<Ref>,
+    new: Ref,
+    opts: &crate::Options,
+    warnings: &mut Vec<String>,
+) -> Result<bool> {
+    let Some(old) = existing else { return Ok(true) };
+    let old_symbol = &objects[old.0].symbols[old.1];
+    let new_symbol = &objects[new.0].symbols[new.1];
+    if new_symbol.weak() {
+        return Ok(false);
+    }
+    if old_symbol.weak() {
+        return Ok(true);
+    }
+    if opts.allow_multiple_definition {
+        return Ok(false);
+    }
+    let message = format!(
+        "duplicate symbol {} in {} and {}",
+        new_symbol.name, objects[old.0].name, objects[new.0].name
+    );
+    ensure!(opts.no_inhibit_exec, "{message}");
+    warnings.push(message);
+    Ok(true)
+}
+
+pub fn analyze(
+    objects: &[Object],
+    active: &[bool],
+    opts: &crate::Options,
+    warnings: &mut Vec<String>,
+) -> Result<BTreeMap<String, Resolution>> {
+    let mut first_definitions = HashMap::new();
+    let mut candidates = hashbrown::HashSet::new();
+    for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for (si, s) in o.symbols.iter().enumerate() {
+            if s.kind == 0 && !s.local() && !s.undefined() && !o.discarded(s) {
+                let first = *first_definitions.entry(s.name).or_insert((oi, si));
+                if first != (oi, si) && !same_function_type(objects, first, (oi, si))? {
+                    candidates.insert(s.name);
+                }
+            }
+        }
+    }
+    let mut result = BTreeMap::new();
+    if candidates.is_empty() {
+        return Ok(result);
+    }
+    let mut groups: BTreeMap<&str, Vec<Ref>> = BTreeMap::new();
+    for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for (si, s) in o.symbols.iter().enumerate() {
+            if s.kind == 0 && !s.local() && !o.discarded(s) && candidates.contains(s.name) {
+                groups.entry(s.name).or_default().push((oi, si));
+            }
+        }
+    }
+    for (name, refs) in groups {
+        let mut variants: Vec<Variant> = Vec::new();
+        let mut primary = 0;
+        for r in refs {
+            let symbol = &objects[r.0].symbols[r.1];
+            let ty = r;
+            let direct = objects[r.0].is_called_directly(r.1);
+            if variants.is_empty() {
+                variants.push(Variant {
+                    ty,
+                    definition: (!symbol.undefined()).then_some(r),
+                    directly_called: direct,
+                    refs: vec![r],
+                });
+                continue;
+            }
+            let p = &variants[primary];
+            if symbol.undefined() {
+                let mut target = primary;
+                if direct && !same_function_type(objects, p.ty, ty)? {
+                    if p.definition.is_none() && !p.directly_called {
+                        variants[primary].ty = ty;
+                    } else if let Some(index) = variants
+                        .iter()
+                        .position(|v| same_function_type(objects, v.ty, ty).unwrap_or(false))
+                    {
+                        target = index;
+                    } else {
+                        target = variants.len();
+                        variants.push(Variant {
+                            ty,
+                            definition: None,
+                            directly_called: true,
+                            refs: vec![],
+                        });
+                    }
+                }
+                if variants[primary].definition.is_none() {
+                    variants[primary].directly_called |= direct;
+                }
+                variants[target].refs.push(r);
+            } else {
+                let mismatch = (p.definition.is_some() || p.directly_called)
+                    && !same_function_type(objects, p.ty, ty)?;
+                let mut target = primary;
+                if mismatch {
+                    if let Some(index) = variants
+                        .iter()
+                        .position(|v| same_function_type(objects, v.ty, ty).unwrap_or(false))
+                    {
+                        target = index;
+                        if replace(objects, variants[primary].definition, r, opts, warnings)? {
+                            variants[target].definition = Some(r);
+                        }
+                    } else {
+                        target = variants.len();
+                        variants.push(Variant {
+                            ty,
+                            definition: Some(r),
+                            directly_called: false,
+                            refs: vec![],
+                        });
+                    }
+                    primary = target;
+                } else if replace(objects, p.definition, r, opts, warnings)? {
+                    variants[target].definition = Some(r);
+                    variants[target].ty = ty;
+                }
+                variants[target].refs.push(r);
+            }
+        }
+        let winner = variants
+            .iter()
+            .position(|v| v.definition.is_some())
+            .expect("group has definitions");
+        result.insert(
+            name.into(),
+            Resolution {
+                selected: variants[winner].definition.unwrap(),
+                primary_loses: primary != winner,
+                stubs: variants
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != winner)
+                    .map(|(_, v)| v.refs)
+                    .collect(),
+            },
+        );
+    }
+    Ok(result)
+}

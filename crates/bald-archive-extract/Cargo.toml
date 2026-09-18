@@ -4,6 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-archive-providers = { path = "../bald-archive-providers" }
 anyhow.workspace = true
-bald-ragged-table = { path = "../bald-ragged-table" }
 rustc-hash.workspace = true

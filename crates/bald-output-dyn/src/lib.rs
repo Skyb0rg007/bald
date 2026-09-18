@@ -2,9 +2,9 @@
 //! its hash tables, PLT/.got.plt, .rela.dyn/.rela.plt, symbol versioning,
 //! and .dynamic itself.
 
-mod plt;
+use bald_output_dyn_tables::plt;
 mod relocs;
-mod table;
+use bald_output_dyn_tables::table;
 
 use anyhow::Result;
 

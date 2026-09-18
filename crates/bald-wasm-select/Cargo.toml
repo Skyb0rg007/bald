@@ -1,0 +1,29 @@
+[package]
+name = "bald-wasm-select"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-inputs = { path = "../bald-wasm-inputs" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-variants = { path = "../bald-wasm-variants" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+bald-wasm-parse = { path = "../bald-wasm-parse" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-names = { path = "../bald-wasm-names" }
+bald-wasm-lto = { path = "../bald-wasm-lto" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+rayon.workspace = true
+anyhow.workspace = true
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+hashbrown.workspace = true
+bald-arithmetic = { path = "../bald-arithmetic" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-pool = { path = "../bald-pool" }
+bald-env = { path = "../bald-env" }
+# Use the parser's existing randomized hashbrown backend for validation.
+# Its std feature selects SipHash; the encoder's std feature forwards it.
+# Error traits are available through core without either feature.
+wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }

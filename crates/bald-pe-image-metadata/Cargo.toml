@@ -1,0 +1,17 @@
+[package]
+name = "bald-pe-image-metadata"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-image-layout = { path = "../bald-pe-image-layout" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-pe-export = { path = "../bald-pe-export" }
+bald-pe-pdb = { path = "../bald-pe-pdb" }
+bald-pe-write-debug = { path = "../bald-pe-write-debug" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+rayon.workspace = true
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }

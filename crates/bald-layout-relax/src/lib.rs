@@ -192,14 +192,14 @@ impl PcRelPairs {
             extras: FxHashMap::default(),
         };
         for rela in relas {
-            if let Some(label) = pcrel_low_label(rela, symbols, shndx) {
-                if !index.lows.insert_first(label, rela.r_offset as u32) {
-                    index
-                        .extras
-                        .entry(label)
-                        .or_default()
-                        .push(rela.r_offset as u32);
-                }
+            if let Some(label) = pcrel_low_label(rela, symbols, shndx)
+                && !index.lows.insert_first(label, rela.r_offset as u32)
+            {
+                index
+                    .extras
+                    .entry(label)
+                    .or_default()
+                    .push(rela.r_offset as u32);
             }
         }
         // A high at H collides with deleting the high at H - 4. Remove

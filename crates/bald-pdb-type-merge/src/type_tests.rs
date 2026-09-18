@@ -1,0 +1,369 @@
+#[cfg(test)]
+mod tests {
+    use crate::types::*;
+    use crate::*;
+
+    #[test]
+    fn scalar_readers_distinguish_offset_overflow_from_truncation() {
+        let bytes = [0xaa, 1, 2, 3, 4];
+        assert_eq!(u16_at(&bytes, 1).unwrap(), 0x0201);
+        assert_eq!(u32_at(&bytes, 1).unwrap(), 0x0403_0201);
+        assert_eq!(
+            u16_at(&bytes, 4).unwrap_err().to_string(),
+            "truncated CodeView u16"
+        );
+        assert_eq!(
+            u32_at(&bytes, 2).unwrap_err().to_string(),
+            "truncated CodeView u32"
+        );
+        assert_eq!(
+            u16_at(&bytes, usize::MAX).unwrap_err().to_string(),
+            "CodeView offset overflow"
+        );
+        assert_eq!(
+            u32_at(&bytes, usize::MAX).unwrap_err().to_string(),
+            "CodeView offset overflow"
+        );
+    }
+
+    #[test]
+    fn record_views_preserve_padding_and_stop_after_malformed_input() {
+        let bytes = [2, 0, 1, 0x15, 6, 0, 2, 0x15, 0xaa, 0xf3, 0xf2, 0xf1];
+        let views = records(&bytes).unwrap();
+        assert_eq!(views, [&bytes[..4], &bytes[4..]]);
+        assert_eq!(views[0].as_ptr(), bytes.as_ptr());
+        assert_eq!(views[1].as_ptr(), bytes[4..].as_ptr());
+        assert!(records(&[]).unwrap().is_empty());
+
+        for (tail, expected) in [
+            (&[1, 0][..], "CodeView record is shorter than its header"),
+            (&[6, 0, 2, 0x15][..], "truncated CodeView record"),
+        ] {
+            let mut malformed = bytes.to_vec();
+            malformed.extend_from_slice(tail);
+            assert_eq!(records(&malformed).unwrap_err().to_string(), expected);
+            let mut iter = record_iter(&malformed);
+            assert_eq!(iter.next().unwrap().unwrap(), &bytes[..4]);
+            assert_eq!(iter.next().unwrap().unwrap(), &bytes[4..]);
+            assert_eq!(iter.next().unwrap().unwrap_err().to_string(), expected);
+            assert!(iter.next().is_none());
+        }
+    }
+
+    fn record(kind: u16, payload: &[u8]) -> Vec<u8> {
+        let mut b = vec![0; 4];
+        put16(&mut b, 2, kind);
+        b.extend_from_slice(payload);
+        for n in (1..=(4 - b.len() % 4) % 4).rev() {
+            b.push(0xf0 + n as u8);
+        }
+        let n = (b.len() - 2) as u16;
+        put16(&mut b, 0, n);
+        b
+    }
+    fn section(records: &[Vec<u8>]) -> Vec<u8> {
+        let mut b = 4u32.to_le_bytes().to_vec();
+        for r in records {
+            b.extend_from_slice(r);
+        }
+        b
+    }
+    fn module(bytes: &[u8]) -> Module<'_> {
+        Module {
+            name: "types.obj".into(),
+            symbols: vec![],
+            types: bytes,
+            codeview_symbols: vec![],
+            symbol_names: vec![],
+            inlinee_indices: vec![],
+            c13: vec![],
+            c13_patches: Vec::new(),
+            checksum_names: vec![],
+            sources: vec![],
+        }
+    }
+    fn pointer(value: u32) -> Vec<u8> {
+        let mut p = value.to_le_bytes().to_vec();
+        push32(&mut p, 0x1000c);
+        record(0x1002, &p)
+    }
+    fn precomp(count: u32, signature: u32, path: &str) -> Vec<u8> {
+        let mut bytes = FIRST.to_le_bytes().to_vec();
+        push32(&mut bytes, count);
+        push32(&mut bytes, signature);
+        bytes.extend_from_slice(path.as_bytes());
+        bytes.push(0);
+        record(0x1509, &bytes)
+    }
+    #[test]
+    fn precompiled_types_share_maps_independent_of_input_order() {
+        let provider = section(&[
+            pointer(0x74),
+            record(0x1605, b"\0\0\0\0shared-id\0"),
+            record(0x0014, &42u32.to_le_bytes()),
+            pointer(FIRST),
+        ]);
+        let consumer = section(&[
+            precomp(2, 42, "C:\\old\\pch.obj"),
+            pointer(FIRST),
+            record(0x1605, &[1, 0x10, 0, 0, b'x', 0]),
+        ]);
+        let mut p = module(&provider);
+        p.name = "relocated.lib(pch.obj)".into();
+        let c = module(&consumer);
+        let modules = [c, p];
+        let merged = merge(&modules, None).unwrap();
+        assert_eq!(merged.types.len(), 2);
+        assert_eq!(merged.ids.len(), 2);
+        assert_eq!(&merged.maps[0].records[..2], &merged.maps[1].records[..2]);
+        assert_eq!(merged.maps[0].records[2], merged.maps[1].records[3]);
+        assert!(merged.maps[1].remap(FIRST + 2, Space::Type).is_err());
+        assert_eq!(u32_at(merged.ids.get(1).unwrap(), 4).unwrap(), FIRST);
+        let states = crate::incremental::record(&modules, &merged, &Default::default());
+        assert!(states.iter().all(Vec::is_empty));
+        // Filename fallback follows Windows spelling after relocation.
+        let fallback = section(&[precomp(2, 99, "C:\\old\\PCH.OBJ"), pointer(FIRST)]);
+        assert!(
+            merge(
+                &[module(&fallback), {
+                    let mut m = module(&provider);
+                    m.name = "lib(pch.obj)".into();
+                    m
+                }],
+                None
+            )
+            .is_ok()
+        );
+    }
+    #[test]
+    fn precompiled_types_reject_missing_mismatched_and_malformed_providers() {
+        let provider = section(&[pointer(0x74), record(0x0014, &42u32.to_le_bytes())]);
+        let consumer = section(&[precomp(1, 42, "pch.obj"), pointer(FIRST)]);
+        assert!(merge(&[module(&consumer)], None).is_err());
+        let wrong_count = section(&[precomp(2, 42, "pch.obj")]);
+        assert!(merge(&[module(&provider), module(&wrong_count)], None).is_err());
+        assert!(
+            merge(
+                &[module(&provider), module(&provider), module(&consumer)],
+                None
+            )
+            .is_err()
+        );
+        for records in [
+            vec![record(0x0014, &[])],
+            vec![
+                record(0x0014, &42u32.to_le_bytes()),
+                record(0x0014, &43u32.to_le_bytes()),
+            ],
+            vec![pointer(FIRST + 1), record(0x0014, &42u32.to_le_bytes())],
+        ] {
+            assert!(merge(&[module(&section(&records))], None).is_err());
+        }
+        let private_ref = section(&[
+            pointer(FIRST + 2),
+            record(0x0014, &42u32.to_le_bytes()),
+            pointer(0x74),
+        ]);
+        assert!(merge(&[module(&private_ref), module(&consumer)], None).is_err());
+        let mut invalid_start = consumer.clone();
+        put32(&mut invalid_start, 8, FIRST + 1);
+        assert!(merge(&[module(&provider), module(&invalid_start)], None).is_err());
+    }
+    #[test]
+    fn gathered_type_stream_round_trips_and_rejects_inconsistent_headers() {
+        let mut records = Records::default();
+        records.push(&pointer(0x74)).unwrap();
+        records.push(&pointer(FIRST)).unwrap();
+        let (bytes, hashes) = stream(records, 7).unwrap();
+        let rebuilt = stream(Records::from_stream(bytes.clone()).unwrap(), 7).unwrap();
+        assert_eq!(rebuilt, (bytes.clone(), hashes));
+        let mut bad = bytes.clone();
+        put32(&mut bad, 16, (bytes.len() - 55) as u32);
+        assert!(Records::from_stream(bad).is_err());
+        let mut bad = bytes.clone();
+        put32(&mut bad, 12, FIRST + 3);
+        assert!(Records::from_stream(bad).is_err());
+        let mut bad = bytes;
+        bad.pop();
+        assert!(Records::from_stream(bad).is_err());
+    }
+
+    #[test]
+    fn compact_type_metadata_preserves_maximum_record_offsets() {
+        assert_eq!(std::mem::size_of::<Reference>(), 4);
+        assert!(std::mem::size_of::<Record<'_>>() <= 24);
+        let mut bytes = vec![0; u16::MAX as usize + 2];
+        let count = (bytes.len() - 8) / 4;
+        put16(&mut bytes, 0, u16::MAX);
+        put16(&mut bytes, 2, 0x1201);
+        put32(&mut bytes, 4, count as u32);
+        let mut references = Vec::new();
+        let record = parse_record(&bytes, &mut references).unwrap();
+        assert_eq!(record.references(&references).len(), count);
+        assert_eq!(
+            usize::from(references.last().unwrap().at),
+            8 + (count - 1) * 4
+        );
+        assert!(references.last().unwrap().at > 32767);
+        bytes.push(0);
+        assert!(parse_record(&bytes, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn parallel_grouping_matches_scalar_on_permuted_shared_type_dags() {
+        // Cross the grouping batch boundary as well as source boundaries.
+        const RECORDS: u32 = 1024;
+        let mut random = 7u32;
+        let sections: Vec<_> = (0..32)
+            .map(|module_index| {
+                let mut input = Vec::new();
+                let mut type_indices = Vec::new();
+                let mut id_indices = Vec::new();
+                for i in 0..RECORDS {
+                    random = random.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let is_id = i % 5 == 0;
+                    let candidates = if is_id { &id_indices } else { &type_indices };
+                    let target: u32 = if candidates.is_empty() {
+                        if is_id { 0 } else { 0x74 }
+                    } else {
+                        candidates[random as usize % candidates.len()]
+                    };
+                    let mut bytes = if is_id {
+                        let mut payload = target.to_le_bytes().to_vec();
+                        payload.extend_from_slice(format!("scope_{}\0", i % 7).as_bytes());
+                        record(0x1605, &payload)
+                    } else {
+                        pointer(target)
+                    };
+                    if module_index % 2 != 0 && target >= FIRST {
+                        put32(&mut bytes, 4, FIRST + RECORDS - 1 - (target - FIRST));
+                    }
+                    input.push(bytes);
+                    if is_id {
+                        id_indices.push(FIRST + i);
+                    } else {
+                        type_indices.push(FIRST + i);
+                    }
+                }
+                if module_index % 2 != 0 {
+                    input.reverse();
+                }
+                section(&input)
+            })
+            .collect();
+        let modules: Vec<_> = sections.iter().map(|bytes| module(bytes)).collect();
+        // The test build compares every parallel map and output byte against
+        // the scalar implementation inside merge().
+        let merged = merge(&modules, None).unwrap();
+        assert_eq!(merged.maps.len(), modules.len());
+        assert!(merged.types.len() < 32 * RECORDS as usize * 4 / 5);
+    }
+
+    #[test]
+    fn packed_types_preserve_collision_distinctions_and_wire_records() {
+        let a = pointer(0x74);
+        let b = pointer(0x75);
+        let mut table = Table::default();
+        assert_eq!(table.insert_hashed(&a, 0).unwrap(), FIRST);
+        assert_eq!(table.insert_hashed(&b, 0).unwrap(), FIRST + 1);
+        assert_eq!(table.insert_hashed(&a, 0).unwrap(), FIRST);
+        assert_eq!(table.records.len(), 2);
+        assert!(table.records.get(2).is_none());
+        let (stream, _) = stream(table.records, 7).unwrap();
+        assert_eq!(&stream[56..], [a, b].concat());
+        assert_eq!(u32_at(&stream, 12).unwrap(), FIRST + 2);
+        assert_eq!(u32_at(&stream, 16).unwrap() as usize, stream.len() - 56);
+    }
+    #[test]
+    fn deduplicates_after_remapping_and_separates_item_ids() {
+        let args = record(0x1201, &0u32.to_le_bytes());
+        let mut proc = 0x74u32.to_le_bytes().to_vec();
+        push32(&mut proc, 0);
+        push32(&mut proc, FIRST);
+        let proc = record(0x1008, &proc);
+        let mut id = vec![0; 4];
+        push32(&mut id, FIRST + 1);
+        id.extend_from_slice(b"function\0");
+        let a = section(&[args.clone(), proc.clone(), record(0x1601, &id)]);
+        let mut shifted_proc = proc;
+        put32(&mut shifted_proc, 12, FIRST + 1);
+        put32(&mut id, 4, FIRST + 2);
+        let b = section(&[pointer(0x74), args, shifted_proc, record(0x1601, &id)]);
+        let merged = merge(&[module(&a), module(&b)], None).unwrap();
+        assert_eq!(merged.types.len(), 3);
+        assert_eq!(merged.ids.len(), 1);
+        assert_eq!(
+            merged.maps[0].records[1].value,
+            merged.maps[1].records[2].value
+        );
+        assert_eq!(merged.maps[1].records[3].space, Space::Id);
+        assert_eq!(
+            u32_at(&merged.ids[0], 8).unwrap(),
+            merged.maps[0].records[1].value
+        );
+    }
+    #[test]
+    fn accepts_forward_edges_but_rejects_cycles_and_bad_indices() {
+        let a = section(&[pointer(FIRST + 1), pointer(0x74)]);
+        let merged = merge(&[module(&a)], None).unwrap();
+        assert_eq!(u32_at(&merged.types[1], 4).unwrap(), FIRST);
+        for bad in [section(&[pointer(FIRST)]), section(&[pointer(FIRST + 7)])] {
+            assert!(merge(&[module(&bad)], None).is_err());
+        }
+    }
+    #[test]
+    fn rejects_unknown_truncated_and_cross_namespace_records() {
+        let mut id = vec![0; 4];
+        id.extend_from_slice(b"name\0");
+        let records = section(&[record(0x1605, &id), pointer(FIRST)]);
+        assert!(
+            format!("{:#}", merge(&[module(&records)], None).err().unwrap()).contains("namespace")
+        );
+        for kind in [0xffff, 0x1515, 0x1509, 0x1001, 0x1505, 0x1203] {
+            let bad = section(&[record(kind, &[0xff, 0xff])]);
+            assert!(merge(&[module(&bad)], None).is_err(), "kind {kind:x}");
+        }
+        let data = section(&[pointer(0x74)]);
+        for end in 1..data.len() {
+            if end != 4 {
+                assert!(
+                    merge(&[module(&data[..end])], None).is_err(),
+                    "length {end}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn field_list_references_include_continuations_and_member_types() {
+        let mut fields = Vec::new();
+        fields.extend_from_slice(&0x150du16.to_le_bytes());
+        fields.extend_from_slice(&3u16.to_le_bytes());
+        push32(&mut fields, FIRST);
+        fields.extend_from_slice(&0u16.to_le_bytes());
+        fields.extend_from_slice(b"x\0");
+        fields.extend_from_slice(&0x1404u16.to_le_bytes());
+        fields.extend_from_slice(&0u16.to_le_bytes());
+        push32(&mut fields, FIRST + 1);
+        let input = section(&[pointer(0x74), record(0x1203, &[]), record(0x1203, &fields)]);
+        let merged = merge(&[module(&input)], None).unwrap();
+        assert_eq!(u32_at(&merged.types[2], 8).unwrap(), FIRST);
+        assert_eq!(u32_at(&merged.types[2], 20).unwrap(), FIRST + 1);
+    }
+    #[test]
+    fn crc_matches_pdb_jamcrc_zero_seed() {
+        // Independent bit-at-a-time reference exercises the table implementation.
+        let bytes = b"CodeView type record";
+        let mut value = 0u32;
+        for &b in bytes {
+            value ^= b as u32;
+            for _ in 0..8 {
+                value = if value & 1 == 1 {
+                    (value >> 1) ^ 0xedb88320
+                } else {
+                    value >> 1
+                };
+            }
+        }
+        assert_eq!(record_crc(bytes), value);
+    }
+}

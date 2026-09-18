@@ -1,0 +1,8 @@
+[package]
+name = "bald-resolve-extract-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
+bald-input-types = { path = "../bald-input-types" }

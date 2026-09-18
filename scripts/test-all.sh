@@ -23,6 +23,10 @@ FUZZ_SECS=${FUZZ_SECS:-20}
 LOG=$(mktemp)
 trap 'rm -f "$LOG"' EXIT
 
+echo "== Rust crate-size guard =="
+uv run --managed-python --script scripts/check-crate-size.py || exit 1
+echo
+
 echo "== Git file-size guard =="
 uv run --managed-python --script scripts/check-git-size.py || exit 1
 echo

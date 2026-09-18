@@ -7,37 +7,35 @@ edition.workspace = true
 fuzzing = []
 
 [dependencies]
-bald-input-name = { path = "../bald-input-name" }
-rayon.workspace = true
+bald-wasm-args = { path = "../bald-wasm-args" }
+bald-wasm-image = { path = "../bald-wasm-image" }
+bald-wasm-memory = { path = "../bald-wasm-memory" }
+bald-wasm-imports = { path = "../bald-wasm-imports" }
+bald-wasm-gc = { path = "../bald-wasm-gc" }
+bald-wasm-archive-resolve = { path = "../bald-wasm-archive-resolve" }
+bald-wasm-load = { path = "../bald-wasm-load" }
+bald-wasm-select = { path = "../bald-wasm-select" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-wrap = { path = "../bald-wasm-wrap" }
+bald-wasm-validate = { path = "../bald-wasm-validate" }
+bald-wasm-reports = { path = "../bald-wasm-reports" }
+bald-wasm-partial = { path = "../bald-wasm-partial" }
+bald-wasm-parse = { path = "../bald-wasm-parse" }
+bald-wasm-output = { path = "../bald-wasm-output" }
+bald-wasm-features = { path = "../bald-wasm-features" }
+bald-wasm-dso = { path = "../bald-wasm-dso" }
+bald-wasm-archive = { path = "../bald-wasm-archive" }
+bald-wasm-options = { path = "../bald-wasm-options" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
-bald-archive-extract = { path = "../bald-archive-extract" }
 anyhow.workspace = true
-cpp_demangle.workspace = true
-sha1 = "0.11.0"
-getrandom = "0.4.3"
-twox-hash = { workspace = true, features = ["xxhash3_64"] }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 hashbrown.workspace = true
-bald-name-table = { path = "../bald-name-table" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-binary-write = { path = "../bald-binary-write" }
-bald-arithmetic = { path = "../bald-arithmetic" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }
-bald-input-archive = { path = "../bald-input-archive" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-pool = { path = "../bald-pool" }
-bald-process-lifetime = { path = "../bald-process-lifetime" }
-bald-env = { path = "../bald-env" }
 bald-response = { path = "../bald-response" }
 bald-reproduce = { path = "../bald-reproduce" }
 bald-output-io = { path = "../bald-output-io" }
 tempfile.workspace = true
-# Use the parser's existing randomized hashbrown backend for validation.
-# Its std feature selects SipHash; the encoder's std feature forwards it.
-# Error traits are available through core without either feature.
-wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }
-wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
-bald-ragged-table = { path = "../bald-ragged-table" }
 bald-timing = { path = "../bald-timing" }

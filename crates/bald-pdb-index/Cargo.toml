@@ -1,0 +1,15 @@
+[package]
+name = "bald-pdb-index"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-codeview-types = { path = "../bald-codeview-types" }
+bald-pdb-model = { path = "../bald-pdb-model" }
+anyhow.workspace = true
+hashbrown.workspace = true
+bald-parallel-write = { path = "../bald-parallel-write" }
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]

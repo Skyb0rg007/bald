@@ -1,0 +1,12 @@
+[package]
+name = "bald-macho-driver-paths"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-load = { path = "../bald-input-load" }
+bald-macho = { path = "../bald-macho" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-input = { path = "../bald-macho-input" }

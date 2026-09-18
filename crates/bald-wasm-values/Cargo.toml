@@ -1,0 +1,10 @@
+[package]
+name = "bald-wasm-values"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+rayon.workspace = true
+hashbrown.workspace = true
+bald-ragged-table = { path = "../bald-ragged-table" }

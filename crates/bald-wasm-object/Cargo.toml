@@ -1,0 +1,11 @@
+[package]
+name = "bald-wasm-object"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+anyhow.workspace = true
+hashbrown.workspace = true
+

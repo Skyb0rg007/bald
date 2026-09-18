@@ -1,0 +1,14 @@
+[package]
+name = "bald-macho-dylib"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho-read = { path = "../bald-macho-read" }
+bytemuck.workspace = true
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+bald-binary-read = { path = "../bald-binary-read" }
+bald-macho = { path = "../bald-macho" }
+bald-macho-fat = { path = "../bald-macho-fat" }
+memchr.workspace = true

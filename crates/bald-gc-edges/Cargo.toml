@@ -1,0 +1,8 @@
+[package]
+name = "bald-gc-edges"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+bald-input-types = { path = "../bald-input-types" }

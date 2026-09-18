@@ -1,0 +1,20 @@
+[package]
+name = "bald-layout-dyn-inputs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-error = { path = "../bald-error" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-dynamic = { path = "../bald-dynamic" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
+bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
+bald-reloc = { path = "../bald-reloc" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }

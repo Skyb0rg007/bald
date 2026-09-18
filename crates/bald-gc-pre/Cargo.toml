@@ -4,8 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-gc-edges = { path = "../bald-gc-edges" }
 anyhow.workspace = true
-bytemuck.workspace = true
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }

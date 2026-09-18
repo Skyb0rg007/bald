@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-finish-resolution = { path = "../bald-elf-finish-resolution" }
 bald-resolve-comdat = { path = "../bald-resolve-comdat" }
 bald-resolve-run = { path = "../bald-resolve-run" }
-bald-resolve-types = { path = "../bald-resolve-types" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-common = { path = "../bald-args-common" }
 bald-error = { path = "../bald-error" }
@@ -15,27 +15,16 @@ anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-diagnostics = { path = "../bald-elf-diagnostics" }
-bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
 bald-elf-memory = { path = "../bald-elf-memory" }
 bald-elf-link-options = { path = "../bald-elf-link-options" }
 bald-elf-post = { path = "../bald-elf-post" }
 bald-elf-reports = { path = "../bald-elf-reports" }
-bald-gc-mark = { path = "../bald-gc-mark" }
 bald-gc-pre = { path = "../bald-gc-pre" }
-bald-gc-why-live = { path = "../bald-gc-why-live" }
-bald-icf = { path = "../bald-icf" }
-bald-dynamic = { path = "../bald-dynamic" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-load = { path = "../bald-input-load" }
 bald-layout = { path = "../bald-layout" }
 bald-layout-bin = { path = "../bald-layout-bin" }
-bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
-bald-layout-bin-core = { path = "../bald-layout-bin-core" }
-bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
-bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output = { path = "../bald-output" }
@@ -47,4 +36,3 @@ bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
-rustc-hash.workspace = true

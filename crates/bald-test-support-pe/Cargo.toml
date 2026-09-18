@@ -1,0 +1,8 @@
+[package]
+name = "bald-test-support-pe"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tempfile.workspace = true
+bald-test-support-base = { path = "../bald-test-support-base" }

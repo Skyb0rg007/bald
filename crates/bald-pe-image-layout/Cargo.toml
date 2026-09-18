@@ -1,0 +1,16 @@
+[package]
+name = "bald-pe-image-layout"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-arithmetic = { path = "../bald-arithmetic" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-pe-write-headers = { path = "../bald-pe-write-headers" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+rayon.workspace = true
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }

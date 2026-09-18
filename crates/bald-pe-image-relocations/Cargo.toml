@@ -1,0 +1,17 @@
+[package]
+name = "bald-pe-image-relocations"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-image-layout = { path = "../bald-pe-image-layout" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-output-io = { path = "../bald-output-io" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+rayon.workspace = true
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }

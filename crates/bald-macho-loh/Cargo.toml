@@ -1,0 +1,15 @@
+[package]
+name = "bald-macho-loh"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-macho = { path = "../bald-macho" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-names = { path = "../bald-macho-names" }
+bald-output-field = { path = "../bald-output-field" }

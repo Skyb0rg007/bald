@@ -1,0 +1,14 @@
+[package]
+name = "bald-pe-comdat"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-names = { path = "../bald-pe-names" }
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }

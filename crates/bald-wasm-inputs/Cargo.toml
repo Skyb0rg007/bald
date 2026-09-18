@@ -1,0 +1,21 @@
+[package]
+name = "bald-wasm-inputs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-reports = { path = "../bald-wasm-reports" }
+bald-wasm-parse = { path = "../bald-wasm-parse" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-archive = { path = "../bald-wasm-archive" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+rayon.workspace = true
+anyhow.workspace = true
+bald-input-load = { path = "../bald-input-load" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-archive = { path = "../bald-input-archive" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-pool = { path = "../bald-pool" }
+bald-process-lifetime = { path = "../bald-process-lifetime" }
+bald-env = { path = "../bald-env" }

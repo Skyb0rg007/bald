@@ -1,0 +1,228 @@
+//! MSVC/LLD-link spellings. Recognize known switches without stealing Unix paths.
+use anyhow::{Result, bail};
+use bald_args_state::ParseState;
+
+pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
+    if matches!(arg, "--rsp-quoting=windows" | "--rsp-quoting=posix") {
+        return Ok(true);
+    }
+    if !arg.starts_with(['/', '-']) || arg.starts_with("--") {
+        return Ok(false);
+    }
+    let (key, value) = arg[1..]
+        .split_once(':')
+        .map_or((&arg[1..], None), |(k, v)| (k, Some(v)));
+    let required = || -> Result<&str> {
+        value
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("{arg} requires a value"))
+    };
+    let no_value = || -> Result<()> {
+        if value.is_some() {
+            bail!("unexpected value for {arg}");
+        }
+        Ok(())
+    };
+    match key.to_ascii_lowercase().as_str() {
+        "out" => state.common.output = required()?.into(),
+        "entry" => state.common.entry = required()?.into(),
+        "dll" => {
+            no_value()?;
+            state.common.shared = true;
+        }
+        "libpath" => state.input.lib_dirs.push(required()?.into()),
+        "implib" => state.pe.out_implib = Some(required()?.into()),
+        "pdb" => state.pe.pdb = Some(required()?.into()),
+        "pdbaltpath" => state.pe.pdb_alt_path = Some(required()?.into()),
+        "pdbsourcepath" => state.pe.pdb_source_path = Some(required()?.into()),
+        "pdbpagesize" => {
+            let size = number(required()?)?;
+            if !matches!(size, 512 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768) {
+                bail!("invalid PDB page size: {size}");
+            }
+            state.pe.pdb_page_size = Some(size as u32);
+        }
+        "machine" => {
+            state.pe.machine = Some(match required()?.to_ascii_lowercase().as_str() {
+                "x64" | "amd64" => 0x8664,
+                "arm64" => 0xaa64,
+                other => bail!("unsupported PE machine: {other}"),
+            })
+        }
+        "subsystem" => {
+            let (name, version) = required()?
+                .split_once(',')
+                .map_or((required()?, None), |(a, b)| (a, Some(b)));
+            if !name.eq_ignore_ascii_case("console") && !name.eq_ignore_ascii_case("windows") {
+                bail!("unsupported PE subsystem: {name}");
+            }
+            state.pe.subsystem = Some(name.into());
+            if let Some(version) = version {
+                state.pe.subsystem_version = version_pair(version)?;
+            }
+        }
+        "osversion" => state.pe.os_version = version_pair(required()?)?,
+        "version" => state.pe.image_version = version_pair(required()?)?,
+        "base" => state.common.image_base = Some(number(required()?)?),
+        "stack" | "heap" => {
+            let (reserve, commit) = required()?
+                .split_once(',')
+                .map_or((required()?, None), |(a, b)| (a, Some(b)));
+            let reserve = number(reserve)?;
+            let commit = commit.map(number).transpose()?;
+            if key.eq_ignore_ascii_case("stack") {
+                state.pe.stack_reserve = reserve;
+                if let Some(commit) = commit {
+                    state.pe.stack_commit = commit;
+                }
+            } else {
+                state.pe.heap_reserve = reserve;
+                if let Some(commit) = commit {
+                    state.pe.heap_commit = commit;
+                }
+            }
+        }
+        "timestamp" => state.pe.timestamp = u32::try_from(number(required()?)?)?,
+        "include" | "alternatename" | "defaultlib" | "section" | "merge" => {
+            required()?;
+            state
+                .pe
+                .directives
+                .push(format!("/{}:{}", key.to_ascii_lowercase(), required()?));
+        }
+        "nodefaultlib" | "disallowlib" => {
+            if let Some(name) = value {
+                if name.is_empty() {
+                    bail!("empty library name in {arg}");
+                }
+                state.pe.directives.push(format!("/nodefaultlib:{name}"));
+            } else {
+                state.pe.no_default_libraries = true;
+            }
+        }
+        "debug" => {
+            let value = value.unwrap_or("full");
+            if value.eq_ignore_ascii_case("none") {
+                state.pe.debug = false;
+                state.pe.pdb = None;
+            } else if matches!(value.to_ascii_lowercase().as_str(), "full" | "ghash") {
+                state.pe.debug = true;
+            } else {
+                bail!("unsupported PE debug mode: {value}");
+            }
+        }
+        "wx" => state.common.fatal_warnings = boolean(value)?,
+        "largeaddressaware" => state.pe.large_address_aware = boolean(value)?,
+        "cetcompat" => state.pe.cet_compat = boolean(value)?,
+        "guard" => {
+            for mode in required()?.to_ascii_lowercase().split(',') {
+                match mode {
+                    "cf" | "longjmp" => {
+                        state.pe.guard_cf = true;
+                        state.pe.guard_longjmp = true;
+                    }
+                    "ehcont" => {
+                        state.pe.guard_cf = true;
+                        state.pe.guard_ehcont = true;
+                    }
+                    "nolongjmp" => state.pe.guard_longjmp = false,
+                    "noehcont" => state.pe.guard_ehcont = false,
+                    "no" => {
+                        state.pe.guard_cf = false;
+                        state.pe.guard_longjmp = false;
+                        state.pe.guard_ehcont = false;
+                    }
+                    _ => bail!("unsupported guard mode: {arg}"),
+                }
+            }
+        }
+        "delayload" => state.pe.delay_load.push(required()?.into()),
+        "natvis" => state.pe.natvis.push(required()?.into()),
+        "manifest" => match value.unwrap_or("yes").to_ascii_lowercase().as_str() {
+            "embed" => {
+                state.pe.manifest_embed = true;
+                state.pe.manifest_id = None;
+            }
+            "no" => state.pe.manifest_embed = false,
+            mode if mode.starts_with("embed,id=") => {
+                let id = mode[9..].parse::<u16>()?;
+                state.pe.manifest_embed = true;
+                state.pe.manifest_id = Some(id);
+            }
+            _ => bail!("unsupported manifest output mode: {arg}"),
+        },
+        "manifestinput" => state.pe.manifest_inputs.push(required()?.into()),
+        "manifestuac" => {
+            if !required()?.eq_ignore_ascii_case("no") {
+                bail!("unsupported manifest UAC mode: {arg}");
+            }
+            state.pe.manifest_uac = false;
+        }
+        "lldignoreenv" => {
+            no_value()?;
+            state.pe.ignore_env = true;
+        }
+        "profile" => {
+            no_value()?;
+            state.pe.profile = true;
+        }
+        "incremental" => state.elf_link.incremental = boolean(value)?,
+        // These select existing invariants: relocatable images,
+        // non-tail-merged sections, and deterministic input section ordering.
+        "fixed" => state.pe.fixed = boolean(value)?,
+        "safeseh" => {
+            if boolean(value)? {
+                bail!("{arg} is not implemented");
+            }
+        }
+        "nxcompat" => state.pe.nx_compat = boolean(value)?,
+        "dynamicbase" => state.pe.dynamic_base = Some(boolean(value)?),
+        "align" => state.pe.section_alignment = u32::try_from(number(required()?)?)?,
+        "filealign" => state.pe.file_alignment = u32::try_from(number(required()?)?)?,
+
+        "call-graph-ordering-file" => bald_args_parse_c::call_graph_file(
+            required()?,
+            &mut state.common,
+            &mut state.optimization,
+        )?,
+        "call-graph-profile-sort" => state.optimization.call_graph_profile_sort = boolean(value)?,
+        "nologo" | "prefetch-inputs" => {
+            no_value()?;
+        }
+        "ignore" => {
+            for warning in required()?.split(',') {
+                // These MSVC advisories have no corresponding Bald warning.
+                // Suppression does not downgrade malformed/missing debug inputs
+                // or unresolved imports, which remain errors in the PE driver.
+                if !matches!(warning, "4049" | "4099" | "4199" | "4217" | "4221") {
+                    bail!("unknown PE warning number: {warning}");
+                }
+            }
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+fn boolean(value: Option<&str>) -> Result<bool> {
+    match value.unwrap_or("yes").to_ascii_lowercase().as_str() {
+        "yes" => Ok(true),
+        "no" => Ok(false),
+        value => bail!("expected YES or NO, got {value}"),
+    }
+}
+fn number(value: &str) -> Result<u64> {
+    Ok(
+        if let Some(hex) = value
+            .strip_prefix("0x")
+            .or_else(|| value.strip_prefix("0X"))
+        {
+            u64::from_str_radix(hex, 16)?
+        } else {
+            value.parse()?
+        },
+    )
+}
+fn version_pair(value: &str) -> Result<(u16, u16)> {
+    let (major, minor) = value.split_once('.').unwrap_or((value, "0"));
+    Ok((major.parse()?, minor.parse()?))
+}

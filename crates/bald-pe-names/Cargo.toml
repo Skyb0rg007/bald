@@ -1,0 +1,10 @@
+[package]
+name = "bald-pe-names"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-name-table = { path = "../bald-name-table" }
+hashbrown.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "bald-wasm-metadata"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+rayon.workspace = true
+cpp_demangle.workspace = true
+hashbrown.workspace = true

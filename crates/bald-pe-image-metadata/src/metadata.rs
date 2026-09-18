@@ -1,0 +1,369 @@
+use anyhow::{Context, Result, bail};
+use bald_coff::{CoffObject, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
+use bald_pe_export as export;
+use bald_pe_pdb as pdb;
+use bald_pe_write_debug::{ModuleMetadata, collect_pdb_modules_with_metadata};
+use bald_pe_write_prepare::Prepared;
+use bald_pe_write_types::ExportSymbol;
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+
+use crate::symbols::{ImportAddresses, Symbols};
+
+pub fn write_exports(
+    file: &mut [u8],
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+) -> Result<[u64; 2]> {
+    let (Some(section_index), Some(plan)) = (prepared.edata_idx, &prepared.edata_plan) else {
+        return Ok([0, 0]);
+    };
+    let mut rvas = FxHashMap::default();
+    for request in &prepared.export_requests {
+        if request.forwarder {
+            continue;
+        }
+        match symbols.definitions.get(request.target.as_bytes()) {
+            Some(definition) => {
+                rvas.insert(request.name.clone(), definition.rva);
+            }
+            None if request.target == request.name => {
+                bail!("exported symbol `{}` is undefined", request.name)
+            }
+            None => bail!(
+                "exported symbol `{}` targets undefined symbol `{}`",
+                request.name,
+                request.target
+            ),
+        }
+    }
+    let section = &prepared.outsecs[section_index.index()];
+    let bytes = export::write(plan, section.rva, &rvas)?;
+    let at = usize::try_from(section.file_off).context("PE export file offset exceeds usize")?;
+    let end = at
+        .checked_add(bytes.len())
+        .context("PE export output range overflows usize")?;
+    file.get_mut(at..end)
+        .context("PE export output range exceeds the image")?
+        .copy_from_slice(&bytes);
+    Ok([section.rva, plan.size])
+}
+
+pub fn exception_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<[u64; 2]> {
+    let record_size = if prepared.arm64 { 8usize } else { 12usize };
+    let Some(&index) = prepared.out_index.get(b".pdata".as_slice()) else {
+        return Ok([0, 0]);
+    };
+    let section = &prepared.outsecs[index.index()];
+    let section_size = usize::try_from(section.size).context("PE .pdata size exceeds usize")?;
+    if section.rva == 0 || section_size < record_size {
+        return Ok([0, 0]);
+    }
+    let count = section_size / record_size;
+    let base = usize::try_from(section.file_off).context("PE .pdata file offset exceeds usize")?;
+    let end = count
+        .checked_mul(record_size)
+        .and_then(|size| base.checked_add(size));
+    if end.is_none_or(|end| end > file.len()) {
+        bail!(
+            ".pdata claims {count} records of {record_size} bytes at {base:#x}, past the {:#x}-byte image",
+            file.len()
+        );
+    }
+    let records = &mut file[base..end.unwrap()];
+    if prepared.arm64 {
+        sort_exception_records::<8>(records);
+    } else {
+        sort_exception_records::<12>(records);
+    }
+    Ok([section.rva, section.size])
+}
+
+fn sort_exception_records<const N: usize>(bytes: &mut [u8]) {
+    let (records, remainder) = bytes.as_chunks_mut::<N>();
+    debug_assert!(remainder.is_empty());
+    records.par_sort_by_key(|record| u32::from_le_bytes(record[..4].try_into().unwrap()));
+}
+
+pub fn import_directories(prepared: &Prepared<'_>, addresses: &ImportAddresses) -> [u64; 4] {
+    if let Some(import) = prepared.traditional_import {
+        let rva = prepared.outsecs[import.out.index()].rva;
+        return [
+            rva + import.dir_off,
+            import.dir_size,
+            rva + import.iat_off,
+            import.iat_size,
+        ];
+    }
+    if prepared.idata_section.is_some() {
+        return [
+            addresses.idata_rva + prepared.idata_plan.dir_off,
+            prepared.idata_plan.dir_size,
+            addresses.idata_rva + prepared.idata_plan.iat_off,
+            prepared.idata_plan.iat_size,
+        ];
+    }
+    [0; 4]
+}
+
+pub fn type_sources<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<pdb::TypeSource<'a>>> {
+    objects
+        .par_iter()
+        .map(|object| {
+            let mut types = &[][..];
+            for (index, section) in object.sections.iter().enumerate() {
+                if bald_coff::is_codeview_type_section(object.section_name_at(index)) {
+                    anyhow::ensure!(
+                        types.is_empty(),
+                        "{}: multiple CodeView type sections",
+                        object.name
+                    );
+                    types = object.section_data(section);
+                }
+            }
+            Ok(pdb::TypeSource {
+                name: &object.name,
+                types,
+            })
+        })
+        .collect()
+}
+
+pub struct PdbOutput {
+    pub bytes: Option<Vec<u8>>,
+    pub patches: Vec<Vec<pdb::C13Patch>>,
+    pub states: Vec<Vec<u8>>,
+}
+
+// Timing and mapped-output callbacks accompany the prepared image metadata.
+#[expect(clippy::too_many_arguments)]
+pub fn pdb(
+    objects: &[CoffObject<'_>],
+    options: &bald_pe_write_plan::PeOptions,
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+    section_numbers: &[u16],
+    image: &[u8],
+    phase: &mut dyn FnMut(&str),
+    writer: Option<&mut pdb::OutputWriter<'_>>,
+    prepared_types: Option<pdb::PreparedTypes<'_>>,
+) -> Result<PdbOutput> {
+    let Some(debug) = &prepared.debug_plan else {
+        return Ok(PdbOutput {
+            bytes: None,
+            patches: Vec::new(),
+            states: Vec::new(),
+        });
+    };
+    if debug.record_size == 0 {
+        return Ok(PdbOutput {
+            bytes: None,
+            patches: Vec::new(),
+            states: Vec::new(),
+        });
+    }
+    let mut modules = collect_pdb_modules_with_metadata(
+        objects,
+        &prepared.placements,
+        &symbols.definitions,
+        &symbols.local_rvas,
+        &prepared.outsecs,
+        section_numbers,
+        ModuleMetadata {
+            record_patches: options.incremental
+                && options.incremental_record
+                && !options.icf.enabled(),
+            patch_inputs: options.incremental_inputs.as_ref(),
+            comdats: Some(&prepared.comdats),
+            public_sources: symbols.public_sources.as_deref(),
+        },
+    )?;
+    if let Some(base) = &options.pdb_source_path {
+        for module in &mut modules {
+            for name in &mut module.sources {
+                *name = source_path(base, name);
+            }
+            for (_, name) in &mut module.checksum_names {
+                *name = source_path(base, name);
+            }
+        }
+    }
+    phase("pe-pdb-collect-modules");
+    // Keep module/input-section order while each object's contribution scan
+    // runs independently. The first contribution still identifies its module.
+    let grouped: Vec<Result<Vec<pdb::Contribution>>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(module, object)| {
+            let mut contributions = Vec::new();
+            for (index, section) in object.sections.iter().enumerate() {
+                let placement = &prepared.placements[module][index];
+                let size = if section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
+                    section.size_of_raw_data.max(section.virtual_size)
+                } else {
+                    section.size_of_raw_data
+                };
+                if placement.dropped || placement.folded || size == 0 {
+                    continue;
+                }
+                let number = section_numbers[placement.out.index()];
+                if number == 0 {
+                    continue;
+                }
+                contributions.push(pdb::Contribution {
+                    module: u16::try_from(module).context("PDB module index exceeds u16")?,
+                    section: number,
+                    offset: u32::try_from(placement.off)
+                        .context("PDB contribution offset exceeds u32")?,
+                    size,
+                    characteristics: section.characteristics,
+                });
+            }
+            Ok(contributions)
+        })
+        .collect();
+    let grouped = grouped.into_iter().collect::<Result<Vec<_>>>()?;
+    let mut contributions = Vec::with_capacity(grouped.iter().map(Vec::len).sum());
+    for group in grouped {
+        contributions.extend(group);
+    }
+    phase("pe-pdb-collect");
+    let build_options = pdb::BuildOptions {
+        incremental_inputs: (options.incremental
+            && options.incremental_record
+            && !options.icf.enabled())
+        .then_some(options.incremental_inputs.as_ref())
+        .flatten(),
+        page_size: options.pdb_page_size,
+        type_server_dir: options.type_server_dir.as_deref(),
+        injected_sources: &options.natvis,
+    };
+    let states;
+    let output = if let Some(writer) = writer {
+        states = pdb::write_pdb_with_prepared_types_timed(
+            debug.guid,
+            options.machine,
+            &modules,
+            image,
+            &contributions,
+            build_options,
+            prepared_types,
+            phase,
+            writer,
+        )?;
+        None
+    } else {
+        let mut bytes = Vec::new();
+        states = pdb::write_pdb_with_prepared_types_timed(
+            debug.guid,
+            options.machine,
+            &modules,
+            image,
+            &contributions,
+            build_options,
+            prepared_types,
+            phase,
+            &mut |size, populate| {
+                bytes.resize(size, 0);
+                populate(&mut bytes)
+            },
+        )?;
+        Some(bytes)
+    };
+    let patches = modules
+        .iter_mut()
+        .map(|module| {
+            let mut patches = std::mem::take(&mut module.c13_patches);
+            for patch in &mut patches {
+                // Module streams end with C13 followed by a four-byte reference count.
+                patch.c13 = module.c13.len() + 4 - patch.c13;
+            }
+            patches
+        })
+        .collect();
+    drop(modules);
+    drop(contributions);
+    phase("pe-pdb-free-inputs");
+    Ok(PdbOutput {
+        bytes: output,
+        patches,
+        states,
+    })
+}
+
+pub fn exported_symbols(prepared: &Prepared<'_>, symbols: &Symbols<'_>) -> Vec<ExportSymbol> {
+    prepared
+        .export_requests
+        .iter()
+        .map(|request| {
+            let inferred_data = !request.forwarder
+                && symbols
+                    .definitions
+                    .get(request.target.as_bytes())
+                    .is_some_and(|definition| {
+                        prepared.outsecs[definition.out.index()].chars & IMAGE_SCN_CNT_CODE == 0
+                    });
+            ExportSymbol {
+                name: request.name.clone(),
+                ordinal: request.ordinal,
+                is_data: request.data || inferred_data,
+                noname: request.noname,
+                private: request.private,
+                forwarder: request.forwarder.then(|| request.target.clone()),
+            }
+        })
+        .collect()
+}
+
+pub fn source_path(base: &str, path: &str) -> String {
+    let path = path.replace('\\', "/");
+    if path.starts_with('/') || path.as_bytes().get(1) == Some(&b':') {
+        return path;
+    }
+    let joined = format!("{}/{}", base.replace('\\', "/"), path);
+    let mut parts = Vec::new();
+    for part in joined.split('/') {
+        if part == "." {
+            continue;
+        }
+        if part == ".."
+            && parts
+                .last()
+                .is_some_and(|p| !matches!(*p, "" | "..") && !p.ends_with(':'))
+        {
+            parts.pop();
+        } else {
+            parts.push(part);
+        }
+    }
+    parts.join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parallel_exception_sort_preserves_equal_rva_order_and_payloads() {
+        fn check<const N: usize>() {
+            let mut records: Vec<[u8; N]> = (0..32768u32)
+                .map(|i| {
+                    let mut record = [0xa5; N];
+                    record[..4].copy_from_slice(&(i.wrapping_mul(7919) % 8192).to_le_bytes());
+                    record[4..8].copy_from_slice(&i.to_le_bytes());
+                    record
+                })
+                .collect();
+            let mut expected = records.clone();
+            expected.sort_by_key(|record| u32::from_le_bytes(record[..4].try_into().unwrap()));
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build()
+                .unwrap()
+                .install(|| sort_exception_records::<N>(records.as_flattened_mut()));
+            assert_eq!(records, expected);
+        }
+        check::<8>();
+        check::<12>();
+    }
+}

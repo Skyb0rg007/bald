@@ -1,0 +1,23 @@
+[package]
+name = "bald-wasm-image-layout"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-inputs = { path = "../bald-wasm-inputs" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-tables = { path = "../bald-wasm-tables" }
+bald-wasm-strings = { path = "../bald-wasm-strings" }
+bald-wasm-segments = { path = "../bald-wasm-segments" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-dso = { path = "../bald-wasm-dso" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-compress = { path = "../bald-wasm-compress" }
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+anyhow.workspace = true
+hashbrown.workspace = true
+bald-ragged-table = { path = "../bald-ragged-table" }
+bald-timing = { path = "../bald-timing" }

@@ -1,0 +1,15 @@
+[package]
+name = "bald-llvm-lto-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bald-llvm-lto-worker = { path = "../bald-llvm-lto-worker" }
+bald-llvm-wasm-metadata = { path = "../bald-llvm-wasm-metadata" }
+bald-dynamic-library = { path = "../bald-dynamic-library" }
+bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+bald-sha256 = { path = "../bald-sha256" }
+anyhow = { workspace = true }
+tempfile = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]

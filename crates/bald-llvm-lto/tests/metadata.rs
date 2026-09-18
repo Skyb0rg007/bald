@@ -1,0 +1,237 @@
+#[cfg(test)]
+mod metadata_tests {
+    use bald_llvm_lto::wasm_metadata::Reader;
+    use bald_llvm_lto::*;
+    use std::{borrow::Cow, path::Path};
+    use std::{collections::BTreeMap, process::Command};
+    #[test]
+    fn resolution_fields_match_legacy_reader() {
+        let Some(backend) = std::env::var_os("BALD_TEST_WASM_METADATA_BACKEND") else {
+            eprintln!("set BALD_TEST_WASM_METADATA_BACKEND and BALD_TEST_CLANG for LLVM differential tests");
+            return;
+        };
+        let clang = std::env::var_os("BALD_TEST_CLANG").expect("matching Clang required");
+        let backend = bald_llvm_lto::worker::Backend::discover(Some(Path::new(&backend)), false)
+            .unwrap()
+            .unwrap();
+        let legacy = bald_llvm_lto::Session::open(&backend.library).unwrap();
+        let reader = Reader::open(
+            backend.wasm_metadata.as_ref().unwrap(),
+            &legacy.version().unwrap(),
+        )
+        .unwrap();
+        if reader.has_runtime_libcalls() {
+            for triple in [
+                b"wasm32-unknown-emscripten".as_slice(),
+                b"wasm64-unknown-emscripten",
+            ] {
+                let symbols = reader.runtime_libcalls(triple, &[]).unwrap();
+                assert!(symbols.iter().any(|name| name == "memcpy"));
+                assert!(symbols.iter().any(|name| name == "__divti3"));
+                assert!(symbols.iter().all(|name| !name.is_empty()));
+            }
+        }
+        assert!(Reader::open(
+            backend.wasm_metadata.as_ref().unwrap(),
+            "LLVM version 0.0.0"
+        )
+        .is_err());
+        let directory = tempfile::tempdir().unwrap();
+        if reader.can_run_configured() {
+            use bald_llvm_lto::worker::{Module, Options, Request, Resolutions};
+            assert!(reader.run_configured(b"[]", &[]).is_err());
+            assert!(reader
+                .run_configured(br#"{"protocol":1,"modules":[{}]}"#, &[])
+                .unwrap_err()
+                .to_string()
+                .contains("input count"));
+            let invalid = [Module {
+                identifier: "bad.o",
+                bytes: b"not bitcode",
+                resolutions: Resolutions::Ordered(vec![]),
+            }];
+            assert!(reader
+                .run_configured(
+                    br#"{"protocol":1,"modules":[{"identifier":"bad.o","symbols":[]}]}"#,
+                    &invalid
+                )
+                .is_err());
+            let source = directory.path().join("configured.c");
+            let object = source.with_extension("o");
+            std::fs::write(&source, "int result(void) { return 42; }").unwrap();
+            let output = directory.path().join("configured.wasm");
+            for width in [32, 64] {
+                for mode in ["full", "thin"] {
+                    assert!(Command::new(&clang)
+                        .args([
+                            format!("--target=wasm{width}"),
+                            format!("-flto={mode}"),
+                            "-O2".into(),
+                            "-c".into()
+                        ])
+                        .arg(&source)
+                        .arg("-o")
+                        .arg(&object)
+                        .status()
+                        .unwrap()
+                        .success());
+                    let bytes = std::fs::read(&object).unwrap();
+                    let metadata = reader.read(&bytes).unwrap().unwrap();
+                    let mut modules = [Module {
+                        identifier: "configured.o",
+                        bytes: &bytes,
+                        resolutions: Resolutions::Ordered(vec![7; metadata.symbols.len()]),
+                    }];
+                    let opts = Options::default();
+                    let cache = directory.path().join(format!("cache-{width}-{mode}"));
+                    let run = |modules: &[Module<'_>], embedded| {
+                        bald_llvm_lto::worker::compile(
+                            &backend.executable,
+                            Request {
+                                options: &opts,
+                                modules,
+                                skipped: &[],
+                                output: &output,
+                                optimize: 2,
+                                threads: 2,
+                                pic: false,
+                                cache: (mode == "thin").then_some(cache.as_path()),
+                                llvm_args: &[],
+                                io_ranges: true,
+                                in_process: embedded,
+                            },
+                        )
+                        .unwrap()
+                    };
+                    let isolated = run(&modules, None);
+                    // Repeated full/ThinLTO calls share this exact LLVM instance:
+                    // no leaked compiler graph, reparsed global flags or escaped buffers.
+                    assert_eq!(run(&modules, Some(&reader)), isolated);
+                    assert_eq!(run(&modules, Some(&reader)), isolated);
+                    if backend.packed_symbols {
+                        modules[0].resolutions =
+                            Resolutions::Packed("7".repeat(metadata.symbols.len()));
+                        assert_eq!(run(&modules, None), isolated);
+                        assert_eq!(run(&modules, Some(&reader)), isolated);
+                        for symbols in ["", "77", "W", "/", "a", "\0", "雪"] {
+                            let request = serde_json::to_vec(&serde_json::json!({
+                                "protocol":1,
+                                "modules":[{"identifier":"configured.o","symbols":symbols}]
+                            }))
+                            .unwrap();
+                            assert!(reader.run_configured(&request, &modules).is_err());
+                        }
+                    }
+                }
+            }
+        }
+        let source = directory.path().join("symbols.c");
+        std::fs::write(
+            &source,
+            r#"
+            extern int missing(int);
+            extern int optional(int) __attribute__((weak));
+            double sine(double x) { return __builtin_sin(x); }
+            int common;
+            __attribute__((weak)) int weak_data = 3;
+            __attribute__((visibility("hidden"))) int hidden = 4;
+            __attribute__((visibility("protected"))) int protected_data = 5;
+            static int local(int x) { return x + 1; }
+            int alias(int) __attribute__((weak,alias("local")));
+            __attribute__((used)) static int kept(int x) { return x + 2; }
+            __attribute__((constructor)) static void init(void) { common = 7; }
+            __attribute__((export_name("answer"))) int result(int x) {
+                return alias(x) + missing(x) + (optional ? optional(x) : 0)
+                    + common + weak_data + hidden + protected_data;
+            }
+        "#,
+        )
+        .unwrap();
+        fn fields<Name: AsRef<[u8]>>(
+            metadata: &ModuleMetadata<Name>,
+        ) -> BTreeMap<Vec<u8>, (u32, bool)> {
+            metadata
+                .symbols
+                .iter()
+                .filter(|(_, flags)| flags & 0x3800 != 0x800)
+                .map(|(name, flags)| {
+                    (
+                        name.as_ref().to_vec(),
+                        (flags & 0x700, flags & 0x3800 == 0x1000),
+                    )
+                })
+                .collect()
+        }
+        for width in [32, 64] {
+            for mode in ["full", "thin"] {
+                for mismatch in [false, true] {
+                    let object = directory.path().join("symbols.bc");
+                    let mut command = Command::new(&clang);
+                    command
+                        .args([format!("--target=wasm{width}"), format!("-flto={mode}")])
+                        .args(["-O1", "-ffast-math", "-fcommon", "-c"])
+                        .arg(&source)
+                        .arg("-o")
+                        .arg(&object);
+                    // The environment override is diagnostic-only and scoped
+                    // to the compiler child: exercise LLVM's upgrade fallback.
+                    if mismatch {
+                        command.env("LLVM_OVERRIDE_PRODUCER", "deliberately-different-producer");
+                    }
+                    assert!(command.status().unwrap().success());
+                    let bytes = std::fs::read(object).unwrap();
+                    let old = legacy.metadata(&bytes).unwrap();
+                    if reader.has_input_runtime_libcalls() {
+                        let hints = reader.runtime_libcalls(&old.triple, &[&bytes]).unwrap();
+                        for required in [
+                            "memcpy", "memmove", "memset", "__divti3", "sin", "sinf", "fma",
+                        ] {
+                            assert!(hints.iter().any(|name| name == required), "{required}");
+                        }
+                        assert!(!hints.iter().any(|name| name == "cos" || name == "cosf"));
+                        assert_eq!(
+                            reader
+                                .runtime_libcalls(&old.triple, &[&bytes[..8]])
+                                .unwrap(),
+                            reader.runtime_libcalls(&old.triple, &[]).unwrap(),
+                            "unreadable hints retain conservative speculation"
+                        );
+                    }
+                    assert!(!old.worker_symbols_ordered);
+                    let new = reader.read(&bytes).unwrap();
+                    assert_eq!(new.is_none(), mismatch, "producer routing");
+                    if let Some(metadata) = &new {
+                        assert_eq!(
+                            metadata.worker_symbols_ordered,
+                            reader.has_ordered_symbols()
+                        );
+                        assert!(metadata
+                            .symbols
+                            .iter()
+                            .all(|(name, _)| matches!(name, Cow::Borrowed(_))));
+                    }
+                    let new = new
+                        .unwrap_or_else(|| legacy.metadata(&bytes).unwrap().map_names(Cow::Owned));
+                    assert_eq!(new.triple, old.triple);
+                    assert_eq!(
+                        fields(&new),
+                        fields(&old),
+                        "wasm{width} {mode} mismatch={mismatch}"
+                    );
+                    // Truncation reports an error rather than yielding partial
+                    // metadata; the adapter retains no module between calls.
+                    assert!(!matches!(reader.read(&bytes[..8]), Ok(Some(_))));
+                    assert!(!matches!(
+                        reader.read(&bytes[..bytes.len() / 2]),
+                        Ok(Some(_))
+                    ));
+                    let again = reader
+                        .read(&bytes)
+                        .unwrap()
+                        .unwrap_or_else(|| legacy.metadata(&bytes).unwrap().map_names(Cow::Owned));
+                    assert_eq!(fields(&again), fields(&old));
+                }
+            }
+        }
+    }
+}

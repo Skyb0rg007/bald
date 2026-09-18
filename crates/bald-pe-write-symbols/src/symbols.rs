@@ -1,0 +1,241 @@
+use anyhow::{Context, Result};
+use bald_pe_write_plan::names::NameMap;
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+
+use bald_arithmetic::align_up_pow2 as align_up;
+use bald_coff::{
+    CoffObject, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
+    IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED,
+};
+use bald_pe_write_plan::{OutSec, Placement};
+use bald_pe_write_sections::SectionPlan;
+use bald_pe_write_types::OutputSectionId;
+
+pub struct SymbolPlan<'a> {
+    pub defined: NameMap<'a, ()>,
+    pub directive_aliases: Vec<(&'a [u8], &'a [u8])>,
+    pub alternate_by_source: FxHashMap<&'a [u8], &'a [u8]>,
+    pub weak_aliases: Vec<(&'a [u8], &'a [u8])>,
+    pub coff_weak_by_source: FxHashMap<&'a [u8], &'a [u8]>,
+    pub ctor_list_out: Option<OutputSectionId>,
+    pub dtor_list_out: Option<OutputSectionId>,
+    pub common_place: FxHashMap<&'a [u8], u64>,
+    pub common_out: Option<OutputSectionId>,
+}
+
+pub fn plan<'a>(
+    objects: &'a [CoffObject<'a>],
+    sections: &mut SectionPlan<'a>,
+) -> Result<SymbolPlan<'a>> {
+    let (mut defined, references_ctor_list, references_dtor_list) =
+        collect_definitions(objects, &sections.placements);
+    let directive_aliases = bald_coff::alternate_names(objects)?;
+    let alternate_by_source = directive_aliases.iter().copied().collect();
+    let weak_aliases = collect_weak_aliases(objects)?;
+    let mut coff_weak_by_source = FxHashMap::default();
+    for &(source, fallback) in &weak_aliases {
+        coff_weak_by_source.entry(source).or_insert(fallback);
+    }
+
+    // GNU/MinGW's `__main` expects sentinel-terminated constructor and
+    // destructor lists even when the input contributions themselves are empty.
+    let ctor_list_out = references_ctor_list
+        .then(|| synthesize_runtime_list(sections, &mut defined, b".ctors", b"__CTOR_LIST__"))
+        .flatten();
+    let dtor_list_out = references_dtor_list
+        .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", b"__DTOR_LIST__"))
+        .flatten();
+    let (common_place, common_out) = allocate_commons(objects, sections, &mut defined);
+
+    Ok(SymbolPlan {
+        defined,
+        directive_aliases,
+        alternate_by_source,
+        weak_aliases,
+        coff_weak_by_source,
+        ctor_list_out,
+        dtor_list_out,
+        common_place,
+        common_out,
+    })
+}
+
+fn collect_definitions<'a>(
+    objects: &'a [CoffObject<'a>],
+    placements: &[Vec<Placement>],
+) -> (NameMap<'a, ()>, bool, bool) {
+    let scanned: Vec<_> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(oi, object)| {
+            let mut defined = Vec::with_capacity(object.defined_external_count());
+            let mut ctor = false;
+            let mut dtor = false;
+            for symbol in &object.symbols {
+                if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+                    continue;
+                }
+                if symbol.section_number > 0 {
+                    let section = symbol.section_number as usize - 1;
+                    if section < placements[oi].len() && !placements[oi][section].dropped {
+                        defined.push((object.symbol_name(symbol), ()));
+                    }
+                } else if symbol.section_number == IMAGE_SYM_UNDEFINED {
+                    match object.symbol_name(symbol) {
+                        b"__CTOR_LIST__" => ctor = true,
+                        b"__DTOR_LIST__" => dtor = true,
+                        _ => {}
+                    }
+                }
+            }
+            (defined, ctor, dtor)
+        })
+        .collect();
+    let ctor = scanned.iter().any(|(_, flag, _)| *flag);
+    let dtor = scanned.iter().any(|(_, _, flag)| *flag);
+    let groups: Vec<_> = scanned.into_iter().map(|(group, _, _)| group).collect();
+    (NameMap::from_groups(&groups, |_, _| {}), ctor, dtor)
+}
+
+fn collect_weak_aliases<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u8], &'a [u8])>> {
+    let mut aliases = Vec::new();
+    for object in objects {
+        for (index, symbol) in object.symbols.iter().enumerate() {
+            let Some(fallback_index) =
+                object.weak_fallback_index(bald_coff::SymbolId::from_usize_unchecked(index))
+            else {
+                continue;
+            };
+            let fallback = object
+                .symbols
+                .get(fallback_index.index())
+                .with_context(|| {
+                    format!(
+                        "{}: weak symbol {} names fallback {}, but the table has {} entries",
+                        object.name,
+                        String::from_utf8_lossy(object.symbol_name(symbol)),
+                        fallback_index.get(),
+                        object.symbols.len()
+                    )
+                })?;
+            aliases.push((object.symbol_name(symbol), object.symbol_name(fallback)));
+        }
+    }
+    Ok(aliases)
+}
+
+fn synthesize_runtime_list<'a>(
+    sections: &mut SectionPlan<'a>,
+    defined: &mut NameMap<'a, ()>,
+    section_name: &'static [u8],
+    symbol_name: &'static [u8],
+) -> Option<OutputSectionId> {
+    if defined.contains_key(symbol_name) {
+        return None;
+    }
+    let index = match sections.out_index.get(section_name) {
+        Some(&index) => index,
+        None => {
+            sections.outsecs.push(OutSec {
+                name: section_name.to_vec(),
+                chars: IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
+                align: 8,
+                size: 0,
+                rva: 0,
+                file_off: 0,
+                has_raw: true,
+            });
+            let output = OutputSectionId::from_usize_unchecked(sections.outsecs.len() - 1);
+            sections.out_index.insert(section_name, output);
+            output
+        }
+    };
+    for object_placements in &mut sections.placements {
+        for placement in object_placements {
+            if !placement.dropped && placement.out == index {
+                placement.off += 8;
+            }
+        }
+    }
+    let output = &mut sections.outsecs[index.index()];
+    output.size += 16;
+    output.align = output.align.max(8);
+    output.chars |= IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
+    output.has_raw = true;
+    defined.insert(symbol_name, ());
+    Some(index)
+}
+
+fn allocate_commons<'a>(
+    objects: &'a [CoffObject<'a>],
+    sections: &mut SectionPlan<'a>,
+    defined: &mut NameMap<'a, ()>,
+) -> (FxHashMap<&'a [u8], u64>, Option<OutputSectionId>) {
+    let commons = collect_commons(objects, defined);
+    if commons.is_empty() {
+        return (FxHashMap::default(), None);
+    }
+
+    let index = match sections.out_index.get(b".bss".as_slice()) {
+        Some(&index) => index,
+        None => {
+            sections.outsecs.push(OutSec {
+                name: b".bss".to_vec(),
+                chars: IMAGE_SCN_CNT_UNINITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
+                align: 1,
+                size: 0,
+                rva: 0,
+                file_off: 0,
+                has_raw: false,
+            });
+            let output = OutputSectionId::from_usize_unchecked(sections.outsecs.len() - 1);
+            sections.out_index.insert(b".bss".as_slice(), output);
+            output
+        }
+    };
+    sections.outsecs[index.index()].chars |= IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+    let mut placements = FxHashMap::default();
+    for &(name, size, align) in &commons {
+        let offset = align_up(sections.outsecs[index.index()].size, align);
+        placements.insert(name, offset);
+        sections.outsecs[index.index()].size = offset + size;
+        sections.outsecs[index.index()].align = sections.outsecs[index.index()].align.max(align);
+    }
+    for (name, _, _) in &commons {
+        defined.insert(name, ());
+    }
+    (placements, Some(index))
+}
+
+fn collect_commons<'a>(
+    objects: &'a [CoffObject<'a>],
+    defined: &NameMap<'a, ()>,
+) -> Vec<(&'a [u8], u64, u64)> {
+    let mut commons: Vec<(&[u8], u64, u64)> = Vec::new();
+    let mut indices: FxHashMap<&[u8], usize> = FxHashMap::default();
+    for object in objects {
+        for symbol in &object.symbols {
+            let Some(size) = symbol.common_size() else {
+                continue;
+            };
+            let name = object.symbol_name(symbol);
+            if defined.contains_key(name) {
+                continue;
+            }
+            let size = size as u64;
+            let align = size.next_power_of_two().clamp(1, 16);
+            match indices.get(name) {
+                Some(&index) => {
+                    commons[index].1 = commons[index].1.max(size);
+                    commons[index].2 = commons[index].2.max(align);
+                }
+                None => {
+                    indices.insert(name, commons.len());
+                    commons.push((name, size, align));
+                }
+            }
+        }
+    }
+    commons
+}

@@ -25,7 +25,7 @@ impl<'input> NativeInput<'input> {
         if self.metadata.get().is_none() {
             let module = Module::parse_metadata(&session.lib, self.bytes)?;
             // SAFETY: the module belongs to this live library.
-            let thin = unsafe { (session.lib.thin.is_thin)(module.raw) };
+            let thin = module.is_thin();
             let metadata = InputMetadata {
                 thin,
                 module: module.metadata(),
@@ -104,7 +104,7 @@ impl<'session> ParsedModules<'session> {
     pub fn push(&mut self, session: &'session Session, data: &[u8]) -> Result<()> {
         let module = Module::parse(&session.lib, data)?;
         // SAFETY: the module belongs to this live library.
-        let thin = unsafe { (session.lib.thin.is_thin)(module.raw) };
+        let thin = module.is_thin();
         if thin {
             for index in 0..module.num_symbols() {
                 if matches!(
@@ -173,7 +173,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
             ..Default::default()
         }
         .discover(
-            &self.session.lib.path,
+            self.session.lib.path(),
             &self.session.version()?,
             explicit.is_some(),
             true,

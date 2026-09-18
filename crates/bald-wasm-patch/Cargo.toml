@@ -1,0 +1,14 @@
+[package]
+name = "bald-wasm-patch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-strings = { path = "../bald-wasm-strings" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-compress = { path = "../bald-wasm-compress" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+anyhow.workspace = true
+hashbrown.workspace = true
+bald-ragged-table = { path = "../bald-ragged-table" }

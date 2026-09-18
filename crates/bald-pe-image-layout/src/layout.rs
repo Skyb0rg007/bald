@@ -1,0 +1,205 @@
+use anyhow::{Context, Result};
+use bald_pe_write_headers::DOS_STUB;
+use bald_pe_write_plan::OutSec;
+use bald_pe_write_prepare::Prepared;
+use bald_pe_write_reloc::build_reloc;
+use bald_pe_write_types::OutputSectionId;
+
+pub struct ImageLayout {
+    pub headers_size: u64,
+    pub next_rva: u64,
+    pub next_file_offset: u64,
+    pub image_end: u64,
+}
+
+pub struct RelocLayout {
+    pub directory: [u64; 2],
+    pub image_end: u64,
+}
+
+/// Append a linker-generated table to the read-only data section before layout.
+pub fn reserve_rdata(prepared: &mut Prepared<'_>, size: u64) -> Result<(OutputSectionId, u64)> {
+    let index = if let Some(&index) = prepared.out_index.get(b".rdata".as_slice()) {
+        index
+    } else {
+        let index = OutputSectionId::from_usize_unchecked(prepared.outsecs.len());
+        prepared.outsecs.push(OutSec {
+            name: b".rdata".to_vec(),
+            chars: 0x40000040,
+            align: 4,
+            size: 0,
+            rva: 0,
+            file_off: 0,
+            has_raw: true,
+        });
+        prepared.out_index.insert(b".rdata", index);
+        prepared.order.push(index);
+        index
+    };
+    let section = &mut prepared.outsecs[index.index()];
+    let offset = checked_align_up(section.size, 4)?;
+    section.size = offset
+        .checked_add(size)
+        .context("PE read-only table size overflows u64")?;
+    section.align = section.align.max(4);
+    section.has_raw = true;
+    Ok((index, offset))
+}
+
+fn checked_align_up(value: u64, alignment: u64) -> Result<u64> {
+    if alignment == 0 {
+        anyhow::bail!("PE alignment must be nonzero");
+    }
+    bald_arithmetic::checked_align_up(value, alignment)
+        .context("PE layout overflows 64 bits while aligning")
+}
+
+fn checked_pe_size(value: u64, field: &str) -> Result<()> {
+    u32::try_from(value)
+        .with_context(|| format!("PE {field} {value:#x} exceeds the 32-bit image format"))?;
+    Ok(())
+}
+
+pub fn place_sections(prepared: &mut Prepared<'_>) -> Result<ImageLayout> {
+    let nsec_hint = prepared
+        .outsecs
+        .len()
+        .checked_add(1)
+        .context("PE section count overflows usize")?;
+    let section_headers = u64::try_from(nsec_hint)
+        .context("PE section count exceeds u64")?
+        .checked_mul(40)
+        .context("PE section-header size overflows u64")?;
+    let headers_size = u64::try_from(64 + DOS_STUB.len() + 4 + 20 + 240)
+        .context("PE fixed-header size exceeds u64")?
+        .checked_add(section_headers)
+        .context("PE header size overflows u64")?;
+    let headers_size = checked_align_up(headers_size, prepared.file_align)?;
+    let mut rva = checked_align_up(headers_size, prepared.sect_align)?;
+    let mut file_offset = headers_size;
+    for &index in &prepared.order {
+        let section = prepared.outsecs.get_mut(index.index()).with_context(|| {
+            format!(
+                "PE section order references missing section {}",
+                index.index()
+            )
+        })?;
+        section.rva = checked_align_up(rva, prepared.sect_align.max(section.align))?;
+        rva = section
+            .rva
+            .checked_add(section.size)
+            .context("PE virtual section layout overflows u64")?;
+        if section.has_raw {
+            section.file_off = checked_align_up(file_offset, prepared.file_align)?;
+            file_offset = section
+                .file_off
+                .checked_add(checked_align_up(section.size, prepared.file_align)?)
+                .context("PE file section layout overflows u64")?;
+        } else {
+            section.file_off = 0;
+        }
+        checked_pe_size(section.rva, "section RVA")?;
+        checked_pe_size(section.size, "section size")?;
+        checked_pe_size(section.file_off, "section file offset")?;
+    }
+    let image_end = checked_align_up(rva, prepared.sect_align)?;
+    checked_pe_size(headers_size, "header size")?;
+    checked_pe_size(image_end, "image size")?;
+    checked_pe_size(file_offset, "file size")?;
+    usize::try_from(file_offset).context("PE file size exceeds usize")?;
+    Ok(ImageLayout {
+        headers_size,
+        next_rva: rva,
+        next_file_offset: file_offset,
+        image_end,
+    })
+}
+
+pub fn section_numbers(prepared: &Prepared<'_>) -> Result<Vec<u16>> {
+    let mut numbers = vec![0; prepared.outsecs.len()];
+    for (index, &out) in prepared.order.iter().enumerate() {
+        numbers[out.index()] = u16::try_from(index + 1).context("too many PE output sections")?;
+    }
+    Ok(numbers)
+}
+
+pub fn append_base_relocations(
+    file: &mut Vec<u8>,
+    prepared: &mut Prepared<'_>,
+    layout: &ImageLayout,
+    section_numbers: &mut Vec<u16>,
+    sites: &[(u64, u16)],
+) -> Result<RelocLayout> {
+    let bytes = build_reloc(sites)?;
+    let size = u64::try_from(bytes.len()).context("PE relocation table exceeds u64")?;
+    if bytes.is_empty() {
+        return Ok(RelocLayout {
+            directory: [0, 0],
+            image_end: layout.image_end,
+        });
+    }
+
+    let rva = checked_align_up(layout.next_rva, prepared.sect_align)?;
+    let file_offset = checked_align_up(layout.next_file_offset, prepared.file_align)?;
+    let file_size = file_offset
+        .checked_add(checked_align_up(size, prepared.file_align)?)
+        .context("PE relocation file layout overflows u64")?;
+    let image_end = checked_align_up(
+        rva.checked_add(size)
+            .context("PE relocation image layout overflows u64")?,
+        prepared.sect_align,
+    )?
+    .max(layout.image_end);
+    checked_pe_size(rva, "relocation RVA")?;
+    checked_pe_size(size, "relocation size")?;
+    checked_pe_size(file_offset, "relocation file offset")?;
+    checked_pe_size(file_size, "file size")?;
+    checked_pe_size(image_end, "image size")?;
+    let output_size = usize::try_from(file_size).context("PE file size exceeds usize")?;
+    let output_offset = usize::try_from(file_offset).context("PE file offset exceeds usize")?;
+    prepared.outsecs.push(OutSec {
+        name: b".reloc".to_vec(),
+        chars: bald_coff::IMAGE_SCN_CNT_INITIALIZED_DATA
+            | bald_coff::IMAGE_SCN_MEM_READ
+            | bald_coff::IMAGE_SCN_MEM_DISCARDABLE,
+        align: 4,
+        size,
+        rva,
+        file_off: file_offset,
+        has_raw: true,
+    });
+    prepared.order.push(OutputSectionId::from_usize_unchecked(
+        prepared.outsecs.len() - 1,
+    ));
+    section_numbers
+        .push(u16::try_from(prepared.order.len()).context("too many PE output sections")?);
+    file.resize(output_size, 0);
+    let end = output_offset
+        .checked_add(bytes.len())
+        .context("PE relocation output range overflows usize")?;
+    file.get_mut(output_offset..end)
+        .context("PE relocation output range exceeds the image")?
+        .copy_from_slice(&bytes);
+    Ok(RelocLayout {
+        directory: [rva, size],
+        image_end,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_alignment_rejects_invalid_or_overflowing_inputs() {
+        assert_eq!(checked_align_up(0x1001, 0x1000).unwrap(), 0x2000);
+        assert!(checked_align_up(1, 0).is_err());
+        assert!(checked_align_up(u64::MAX, 0x1000).is_err());
+    }
+
+    #[test]
+    fn pe_size_check_enforces_the_format_boundary() {
+        checked_pe_size(u64::from(u32::MAX), "test").unwrap();
+        assert!(checked_pe_size(u64::from(u32::MAX) + 1, "test").is_err());
+    }
+}

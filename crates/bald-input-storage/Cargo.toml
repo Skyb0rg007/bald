@@ -4,12 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-arena-core = { path = "../bald-arena-core" }
 anyhow.workspace = true
 bytemuck.workspace = true
 libc.workspace = true
 rayon.workspace = true
 allocator-api2.workspace = true
-bald-input-name = { path = "../bald-input-name" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"] }

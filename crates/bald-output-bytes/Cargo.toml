@@ -1,0 +1,11 @@
+[package]
+name = "bald-output-bytes"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]

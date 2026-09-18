@@ -4,6 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 rustc-hash.workspace = true

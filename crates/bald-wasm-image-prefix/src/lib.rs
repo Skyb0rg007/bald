@@ -1,0 +1,285 @@
+#![forbid(unsafe_code)]
+use anyhow::{Context, Result};
+use bald_wasm_binary::binary::*;
+use bald_wasm_types::types;
+use std::collections::BTreeSet;
+pub struct Prefix<'ctx, 'a> {
+    pub opts: &'ctx bald_wasm_options::Options,
+    pub objects: &'ctx [bald_wasm_object::object::Object<'a>],
+    pub data: &'ctx [(usize, usize)],
+    pub active: &'ctx [bool],
+    pub data_end: u64,
+    pub table_size: u64,
+    pub libraries: &'ctx [bald_wasm_dso::dso::Library],
+    pub exports: &'ctx std::collections::BTreeMap<String, (usize, usize)>,
+    pub symbols: &'ctx [(usize, usize)],
+    pub types: bald_wasm_types::types::Types,
+    pub imports: &'ctx [(bald_wasm_object::object::Import<'a>, u32)],
+    pub global_imports: &'ctx [bald_wasm_object::object::Import<'a>],
+    pub tag_imports: &'ctx [(bald_wasm_object::object::Import<'a>, u32)],
+    pub tables: &'ctx bald_wasm_tables::tables::Tables<'a>,
+    pub maximum: Option<u64>,
+    pub memory64: bool,
+    pub initial: u64,
+    pub function_count: u32,
+    pub functions: &'ctx [(usize, usize)],
+    pub type_maps: &'ctx [Vec<u32>],
+    pub weak_functions: &'ctx [((usize, usize), u32)],
+    pub tls_type: u32,
+    pub emit_ctors: bool,
+    pub void_type: u32,
+    pub wrappers: &'ctx [(u32, Vec<u8>)],
+    pub emit_memory_init: bool,
+    pub emit_global_relocs: bool,
+    pub live_tags: &'ctx std::collections::BTreeSet<(usize, usize)>,
+}
+pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
+    let Prefix {
+        opts,
+        objects,
+        data,
+        active,
+        data_end,
+        table_size,
+        libraries,
+        exports,
+        symbols,
+        types,
+        imports,
+        global_imports,
+        tag_imports,
+        tables,
+        maximum,
+        memory64,
+        initial,
+        function_count,
+        functions,
+        type_maps,
+        weak_functions,
+        tls_type,
+        emit_ctors,
+        void_type,
+        wrappers,
+        emit_memory_init,
+        emit_global_relocs,
+        live_tags,
+    } = input;
+    let mut output = b"\0asm\x01\0\0\0".to_vec();
+    let mut p = vec![];
+    if opts.pic() {
+        let alignment = data
+            .iter()
+            .map(|&(oi, di)| objects[oi].data[di].alignment())
+            .chain(
+                objects
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| active[*i])
+                    .flat_map(|(_, object)| object.symbols.iter())
+                    .filter_map(|s| s.common().then_some(s.alignment)),
+            )
+            .max()
+            .unwrap_or(0);
+        let mut info = vec![];
+        uint(
+            &mut info,
+            data_end
+                .try_into()
+                .context("dynamic memory exceeds dylink.0 size limit")?,
+        );
+        uint(&mut info, alignment);
+        uint(&mut info, table_size.try_into()?);
+        uint(&mut info, 0);
+        name(&mut p, "dylink.0");
+        p.push(1);
+        blob(&mut p, &info);
+        if !libraries.is_empty() {
+            info.clear();
+            uint(&mut info, libraries.len() as u32);
+            for library in libraries {
+                name(&mut info, &library.name);
+            }
+            p.push(2);
+            blob(&mut p, &info);
+        }
+        if !opts.runtime_paths.is_empty() {
+            info.clear();
+            uint(&mut info, opts.runtime_paths.len().try_into()?);
+            for path in &opts.runtime_paths {
+                name(&mut info, path);
+            }
+            p.push(5);
+            blob(&mut p, &info);
+        }
+        let tls_exports: Vec<_> = exports
+            .iter()
+            .filter(|(_, r)| objects[r.0].symbols[r.1].flags & 0x100 != 0)
+            .collect();
+        if !tls_exports.is_empty() {
+            info.clear();
+            uint(&mut info, tls_exports.len() as u32);
+            for (field, r) in tls_exports {
+                name(&mut info, field);
+                uint(&mut info, objects[r.0].symbols[r.1].flags & (0x100 | 3 | 4));
+            }
+            p.push(3);
+            blob(&mut p, &info);
+        }
+        let mut weak = BTreeSet::new();
+        for r in symbols {
+            let sym = &objects[r.0].symbols[r.1];
+            if !sym.weak() || !sym.undefined() {
+                continue;
+            }
+            if sym.kind == 0 {
+                let import = &objects[r.0].imports[sym.index as usize];
+                weak.insert((import.module, import.name));
+            }
+            if sym.kind == 1 {
+                // The loader resolves GOT entries by symbol name in env.
+                weak.insert(("env", sym.name));
+            }
+        }
+        if !weak.is_empty() {
+            info.clear();
+            uint(&mut info, weak.len() as u32);
+            for (module, field) in weak {
+                name(&mut info, module);
+                name(&mut info, field);
+                uint(&mut info, 0x11);
+            }
+            p.push(4);
+            blob(&mut p, &info);
+        }
+        section(&mut output, 0, &p);
+        p.clear();
+    }
+    uint(&mut p, types.values.len() as u32);
+    for ty in types.values {
+        p.extend(ty);
+    }
+    section(&mut output, 1, &p);
+    if !imports.is_empty()
+        || !global_imports.is_empty()
+        || !tag_imports.is_empty()
+        || !tables.imports.is_empty()
+        || opts.import_memory.is_some()
+    {
+        p.clear();
+        uint(
+            &mut p,
+            imports.len() as u32
+                + global_imports.len() as u32
+                + tag_imports.len() as u32
+                + u32::from(opts.import_memory.is_some())
+                + tables.imports.len() as u32,
+        );
+        for (i, ty) in imports {
+            name(&mut p, i.module);
+            name(&mut p, i.name);
+            p.push(0);
+            uint(&mut p, *ty);
+        }
+        for (import, ty) in tag_imports {
+            name(&mut p, import.module);
+            name(&mut p, import.name);
+            p.extend([4, 0]);
+            uint(&mut p, *ty);
+        }
+        for import in global_imports {
+            name(&mut p, import.module);
+            name(&mut p, import.name);
+            p.push(3);
+            types::write_global(&mut p, import.ty);
+        }
+        for (import, ty) in &tables.imports {
+            name(&mut p, import.module);
+            name(&mut p, import.name);
+            p.push(1);
+            ty.write(&mut p);
+        }
+        if let Some((module, field)) = &opts.import_memory {
+            name(&mut p, module);
+            name(&mut p, field);
+            p.push(2);
+            uint(
+                &mut p,
+                u32::from(maximum.is_some())
+                    | (u32::from(opts.shared_memory) << 1)
+                    | (u32::from(memory64) << 2)
+                    | (u32::from(opts.page_size != 65536) << 3),
+            );
+            uint64(&mut p, initial);
+            if let Some(max) = maximum {
+                uint64(&mut p, max);
+            }
+            if opts.page_size != 65536 {
+                uint(&mut p, 0);
+            }
+        }
+        section(&mut output, 2, &p);
+    }
+    // Always offer the constructor dispatcher. Like wasm-ld it is called by
+    // startup code, not installed as a start section that could run it twice.
+    p.clear();
+    uint(&mut p, function_count);
+    for &(i, ci) in functions {
+        uint(&mut p, type_maps[i][objects[i].functions[ci] as usize]);
+    }
+    for &(_, ty) in weak_functions {
+        uint(&mut p, ty);
+    }
+    if opts.shared_memory {
+        uint(&mut p, tls_type);
+    }
+    if emit_ctors {
+        uint(&mut p, void_type);
+    }
+    for (ty, _) in wrappers {
+        uint(&mut p, *ty);
+    }
+    for _ in 0..(u32::from(emit_memory_init) + u32::from(opts.pic())) {
+        uint(&mut p, void_type);
+    }
+    if emit_global_relocs {
+        uint(&mut p, void_type);
+    }
+    section(&mut output, 3, &p);
+    if !tables.definitions.is_empty() {
+        p.clear();
+        uint(&mut p, tables.definitions.len() as u32);
+        for ty in &tables.definitions {
+            ty.write(&mut p);
+        }
+        section(&mut output, 4, &p);
+    }
+    p.clear();
+    uint(&mut p, 1);
+    uint(
+        &mut p,
+        u32::from(maximum.is_some())
+            | (u32::from(opts.shared_memory) << 1)
+            | (u32::from(memory64) << 2)
+            | (u32::from(opts.page_size != 65536) << 3),
+    );
+    uint64(&mut p, initial);
+    if let Some(max) = maximum {
+        uint64(&mut p, max);
+    }
+    if opts.page_size != 65536 {
+        uint(&mut p, 0);
+    }
+    if opts.import_memory.is_none() {
+        section(&mut output, 5, &p);
+    }
+    if !live_tags.is_empty() {
+        p.clear();
+        uint(&mut p, live_tags.len() as u32);
+        for &(oi, ti) in live_tags {
+            p.push(0);
+            uint(&mut p, type_maps[oi][objects[oi].tags[ti] as usize]);
+        }
+        section(&mut output, 13, &p);
+    }
+    Ok((output, p))
+}

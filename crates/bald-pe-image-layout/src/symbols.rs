@@ -1,0 +1,326 @@
+use anyhow::{Result, bail};
+use bald_coff::{CoffObject, IMAGE_SYM_CLASS_EXTERNAL};
+use bald_pe_write_plan::names::NameMap;
+use bald_pe_write_plan::{Def, NO_RVA};
+use bald_pe_write_prepare::Prepared;
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+
+pub struct Symbols<'a> {
+    pub absolutes: FxHashMap<&'a [u8], u64>,
+    pub definitions: NameMap<'a, Def>,
+    pub local_rvas: Vec<Vec<u64>>,
+    pub public_sources: Option<Vec<Vec<usize>>>,
+}
+
+impl<'a> Symbols<'a> {
+    pub fn replace_definition(&mut self, name: &'a [u8], definition: Def) {
+        // A later synthetic override can invalidate an input winner. Keep the
+        // original collector as the fallback instead of publishing stale publics.
+        if self
+            .definitions
+            .get(name)
+            .is_some_and(|old| old.source_object().is_some())
+        {
+            self.public_sources = None;
+        }
+        self.definitions.insert(name, definition);
+    }
+}
+
+pub struct ImportAddresses {
+    pub idata_rva: u64,
+    pub slots: FxHashMap<String, u64>,
+    pub thunks: FxHashMap<String, u64>,
+}
+
+pub fn resolve<'a>(
+    objects: &'a [CoffObject<'a>],
+    allow_multiple_definition: bool,
+    prepared: &Prepared<'a>,
+) -> Result<Symbols<'a>> {
+    enum Definition<'a> {
+        Input(&'a [u8], Def, usize),
+        Absolute(&'a [u8], u64),
+        Error(anyhow::Error),
+    }
+    // Computing local addresses touches every COFF symbol. Only the compact
+    // external-definition events need the ordered, first-definition merge.
+    // Errors are events too, retaining scalar diagnostic precedence.
+    let pending: Vec<_> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(object_index, object)| {
+            let mut local = vec![NO_RVA; object.symbols.len()];
+            let mut events = Vec::new();
+            for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+                if symbol.section_number <= 0 {
+                    if symbol.section_number == -1
+                        && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                    {
+                        events.push(Definition::Absolute(
+                            object.symbol_name(symbol),
+                            u64::from(symbol.value),
+                        ));
+                    }
+                    continue;
+                }
+                let section_index = symbol.section_number as usize - 1;
+                let Some(placement) = prepared.placements[object_index].get(section_index) else {
+                    events.push(Definition::Error(anyhow::anyhow!(
+                        "{}: symbol {symbol_index} names section {} but the object has {}",
+                        object.name,
+                        symbol.section_number,
+                        prepared.placements[object_index].len()
+                    )));
+                    break;
+                };
+                if placement.dropped {
+                    continue;
+                }
+                let rva = prepared.outsecs[placement.out.index()].rva
+                    + placement.off
+                    + symbol.value as u64;
+                local[symbol_index] = rva;
+                if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
+                    events.push(Definition::Input(
+                        object.symbol_name(symbol),
+                        Def::from_input(rva, placement.out, object_index, symbol_index),
+                        symbol_index,
+                    ));
+                }
+            }
+            (local, events)
+        })
+        .collect();
+    let groups: Vec<Vec<_>> = pending
+        .par_iter()
+        .map(|(_, events)| {
+            events
+                .iter()
+                .filter_map(|event| {
+                    if let Definition::Input(name, definition, _) = event {
+                        Some((*name, *definition))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let mut definitions = NameMap::from_groups(&groups, |_, _| {});
+    drop(groups);
+    let collect_publics = !allow_multiple_definition
+        && prepared
+            .debug_plan
+            .as_ref()
+            .is_some_and(|debug| debug.record_size != 0);
+    let duplicates: Vec<_> = pending
+        .par_iter()
+        .enumerate()
+        .map(|(object_index, (_, events))| {
+            let mut publics = Vec::new();
+            if allow_multiple_definition {
+                return (None, publics);
+            }
+            let duplicate = events.iter().enumerate().find_map(|(index, event)| {
+                if let Definition::Input(name, _, symbol_index) = event {
+                    let first = definitions
+                        .get(name)
+                        .expect("every input definition was indexed");
+                    if !first.is_source(object_index, *symbol_index) {
+                        return Some((index, first.source_object().unwrap()));
+                    }
+                    if collect_publics {
+                        publics.push(*symbol_index);
+                    }
+                }
+                None
+            });
+            (duplicate, publics)
+        })
+        .collect();
+    let mut local_rvas = Vec::with_capacity(objects.len());
+    let mut absolutes = FxHashMap::default();
+    for (object_index, (local, events)) in pending.into_iter().enumerate() {
+        for (event_index, event) in events.into_iter().enumerate() {
+            match event {
+                Definition::Error(error) => return Err(error),
+                Definition::Absolute(name, value) => {
+                    if let Some(&old) = absolutes.get(name) {
+                        anyhow::ensure!(
+                            allow_multiple_definition || old == value,
+                            "conflicting absolute symbol {}",
+                            String::from_utf8_lossy(name)
+                        );
+                    }
+                    absolutes.entry(name).or_insert(value);
+                }
+                Definition::Input(name, _, _) => {
+                    if let Some((index, first)) = duplicates[object_index].0
+                        && event_index == index
+                    {
+                        bail!(
+                            "duplicate symbol `{}` defined in {} and {}",
+                            String::from_utf8_lossy(name),
+                            objects[first].name,
+                            objects[object_index].name
+                        );
+                    }
+                }
+            }
+        }
+        local_rvas.push(local);
+    }
+    add_synthetic_definitions(&mut definitions, prepared);
+    resolve_aliases(&mut definitions, prepared);
+    for &name in &prepared.forced_symbols {
+        if !definitions.contains_key(name)
+            && !absolutes.contains_key(name)
+            && !prepared.forced_imports.contains(name)
+        {
+            bail!(
+                "undefined symbol `{}` forced by /INCLUDE",
+                String::from_utf8_lossy(name)
+            );
+        }
+    }
+    Ok(Symbols {
+        absolutes,
+        definitions,
+        local_rvas,
+        public_sources: collect_publics
+            .then(|| duplicates.into_iter().map(|(_, publics)| publics).collect()),
+    })
+}
+
+fn add_synthetic_definitions<'a>(definitions: &mut NameMap<'a, Def>, prepared: &Prepared<'a>) {
+    // CRTs reference the bounds even when auto-import is disabled. An empty
+    // list needs no storage: both addresses can name the start of the image's
+    // first section. Preserve any input-provided bounds in that case.
+    let bounds = prepared
+        .runtime_pseudo_reloc
+        .or_else(|| prepared.order.first().map(|&out| (out, 0, 0)));
+    if let Some((out, offset, size)) = bounds {
+        let start = prepared.outsecs[out.index()].rva + offset;
+        for (name, rva) in [
+            (b"__RUNTIME_PSEUDO_RELOC_LIST__".as_slice(), start),
+            (
+                b"__RUNTIME_PSEUDO_RELOC_LIST_END__".as_slice(),
+                start + size,
+            ),
+        ] {
+            if prepared.runtime_pseudo_reloc.is_some() {
+                definitions.insert(name, Def::synthetic(rva, out));
+            } else {
+                definitions.insert_if_absent(name, Def::synthetic(rva, out));
+            }
+        }
+    }
+    if let Some(common) = prepared.common_out {
+        let base = prepared.outsecs[common.index()].rva;
+        for (name, offset) in &prepared.common_place {
+            definitions.insert_if_absent(name, Def::synthetic(base + offset, common));
+        }
+    }
+    for (name, out) in [
+        (b"__CTOR_LIST__".as_slice(), prepared.ctor_list_out),
+        (b"__DTOR_LIST__".as_slice(), prepared.dtor_list_out),
+    ] {
+        if let Some(out) = out {
+            definitions
+                .insert_if_absent(name, Def::synthetic(prepared.outsecs[out.index()].rva, out));
+        }
+    }
+}
+
+fn resolve_aliases<'a>(definitions: &mut NameMap<'a, Def>, prepared: &Prepared<'a>) {
+    loop {
+        let before = definitions.len();
+        for &(name, fallback) in &prepared.weak_aliases {
+            if !definitions.contains_key(name)
+                && let Some(definition) = definitions.get(fallback).copied()
+            {
+                definitions.insert(name, definition);
+            }
+        }
+        for &(from, to) in &prepared.directive_aliases {
+            if !definitions.contains_key(from)
+                && !prepared.coff_weak_by_source.contains_key(from)
+                && let Some(target) = definitions.get(to).copied()
+            {
+                definitions.insert(from, target);
+            }
+        }
+        if definitions.len() == before {
+            break;
+        }
+    }
+}
+
+pub fn import_addresses(prepared: &Prepared<'_>) -> ImportAddresses {
+    let idata_rva = prepared
+        .idata_section
+        .map(|section| prepared.outsecs[section.id().index()].rva)
+        .unwrap_or(0);
+    let mut slots: FxHashMap<String, u64> = prepared
+        .idata_plan
+        .slot_off
+        .iter()
+        .map(|(name, &offset)| (name.clone(), idata_rva + offset))
+        .collect();
+    if let Some(layout) = prepared.delay_layout {
+        let rva = prepared.outsecs[layout.data.index()].rva;
+        slots.extend(
+            prepared
+                .delay_plan
+                .slots
+                .iter()
+                .map(|(name, offset)| (name.clone(), rva + offset)),
+        );
+    }
+    let thunks = prepared.text_idx.map_or_else(FxHashMap::default, |text| {
+        prepared
+            .thunk_syms
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                (
+                    name.clone(),
+                    prepared.outsecs[text.index()].rva
+                        + prepared.thunk_base
+                        + index as u64 * prepared.thunk_size,
+                )
+            })
+            .collect()
+    });
+    ImportAddresses {
+        idata_rva,
+        slots,
+        thunks,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacing_an_input_definition_invalidates_cached_pdb_publics() {
+        let out = bald_pe_write_plan::Placement::default().out;
+        let mut symbols = Symbols {
+            absolutes: FxHashMap::default(),
+            definitions: NameMap::from_groups(
+                &[vec![(b"input".as_slice(), Def::from_input(1, out, 0, 1))]],
+                |_, _| {},
+            ),
+            local_rvas: vec![],
+            public_sources: Some(vec![vec![1]]),
+        };
+        symbols.replace_definition(b"new", Def::synthetic(2, out));
+        assert_eq!(symbols.public_sources, Some(vec![vec![1]]));
+        symbols.replace_definition(b"input", Def::synthetic(3, out));
+        assert!(symbols.public_sources.is_none());
+        assert_eq!(symbols.definitions.get(b"input").unwrap().rva, 3);
+    }
+}

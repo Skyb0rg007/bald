@@ -4,12 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-comdat = { path = "../bald-pe-comdat" }
+bald-pe-names = { path = "../bald-pe-names" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }
-bald-name-table = { path = "../bald-name-table" }
-hashbrown.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
 rustc-hash.workspace = true
 twox-hash = { workspace = true, features = ["std"] }

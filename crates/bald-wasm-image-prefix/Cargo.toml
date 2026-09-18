@@ -1,0 +1,13 @@
+[package]
+name = "bald-wasm-image-prefix"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-tables = { path = "../bald-wasm-tables" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-dso = { path = "../bald-wasm-dso" }
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+anyhow.workspace = true

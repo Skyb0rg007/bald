@@ -1,0 +1,12 @@
+[package]
+name = "bald-pdb-symbols"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-codeview-types = { path = "../bald-codeview-types" }
+bald-pdb-model = { path = "../bald-pdb-model" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]

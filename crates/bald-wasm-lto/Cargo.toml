@@ -1,0 +1,13 @@
+[package]
+name = "bald-wasm-lto"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-names = { path = "../bald-wasm-names" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-archive-extract = { path = "../bald-archive-extract" }
+anyhow.workspace = true
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
+hashbrown.workspace = true

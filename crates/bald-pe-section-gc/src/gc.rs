@@ -1,0 +1,665 @@
+//! Relocation reachability after COMDAT selection. Only COMDATs are collectible.
+use anyhow::{Context, Result};
+use bald_coff::{CoffObject, IMAGE_SYM_CLASS_EXTERNAL, SymbolId};
+use bald_coff_archive::ShortImport;
+use bald_pe_write_plan::{Comdat, collect_exports, collect_forced_symbols};
+use bald_pe_write_types::InputSectionRef;
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+
+#[derive(Clone, Copy)]
+pub struct GcOptions<'a> {
+    pub entry: &'a str,
+    pub exports: &'a [String],
+    pub export_all: bool,
+    pub filter: bald_pe_write_plan::AutoExportFilter<'a>,
+    pub imports: &'a [ShortImport],
+}
+
+/// A definition's input identity survives GC; ICF supplies candidate IDs later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Definition {
+    Section(InputSectionRef, u32),
+    Absolute(u32),
+    Common,
+    Alternatives(usize),
+}
+
+impl Definition {
+    fn section(self) -> Option<InputSectionRef> {
+        match self {
+            Self::Section(input, _) => Some(input),
+            _ => None,
+        }
+    }
+}
+
+pub struct Definitions<'a> {
+    names: bald_pe_write_plan::names::NameMap<'a, Definition>,
+    alternatives: Vec<Vec<Definition>>,
+}
+
+impl<'a> Definitions<'a> {
+    fn from_groups(groups: &[Vec<(&'a [u8], Definition)>]) -> Self {
+        let alternatives = std::sync::Mutex::new(Vec::<Vec<Definition>>::new());
+        let names = bald_pe_write_plan::names::NameMap::from_groups(groups, |old, new| {
+            if *old == new {
+                return;
+            }
+            // Shards merge each name in input order. Keep only conflicting
+            // histories: GC prefers the first section, whereas ICF prefers
+            // the first surviving section or absolute, ignoring commons.
+            let mut alternatives = alternatives.lock().unwrap();
+            if let Definition::Alternatives(index) = *old {
+                alternatives[index].push(new);
+            } else {
+                let index = alternatives.len();
+                alternatives.push(vec![*old, new]);
+                *old = Definition::Alternatives(index);
+            }
+        });
+        Self {
+            names,
+            alternatives: alternatives.into_inner().unwrap(),
+        }
+    }
+
+    fn candidates<'s>(&'s self, definition: &'s Definition) -> &'s [Definition] {
+        match definition {
+            Definition::Alternatives(index) => &self.alternatives[*index],
+            _ => std::slice::from_ref(definition),
+        }
+    }
+
+    fn section(&self, definition: &Definition) -> Option<InputSectionRef> {
+        self.candidates(definition)
+            .iter()
+            .find_map(|definition| definition.section())
+    }
+
+    pub fn into_icf<T: Copy + Send + Sync>(
+        self,
+        kept: &[Vec<bool>],
+        map: impl Fn(Definition) -> T + Sync,
+    ) -> bald_pe_write_plan::names::NameMap<'a, T> {
+        let Self {
+            names,
+            alternatives,
+        } = self;
+        names.filter_map(|definition| {
+            let candidates = match &definition {
+                Definition::Alternatives(index) => alternatives[*index].as_slice(),
+                _ => std::slice::from_ref(&definition),
+            };
+            Self::first_live(candidates, kept).map(&map)
+        })
+    }
+
+    #[cfg(test)]
+    pub fn icf(&self, name: &[u8], kept: &[Vec<bool>]) -> Option<Definition> {
+        Self::first_live(self.candidates(self.names.get(name)?), kept)
+    }
+
+    fn first_live(candidates: &[Definition], kept: &[Vec<bool>]) -> Option<Definition> {
+        candidates
+            .iter()
+            .copied()
+            .find(|definition| match definition {
+                Definition::Section(input, _) => {
+                    kept[input.object().index()][input.section().index()]
+                }
+                Definition::Absolute(_) => true,
+                _ => false,
+            })
+    }
+}
+
+pub fn retain_reachable<'a>(
+    objects: &'a [CoffObject<'a>],
+    roles: &[Vec<Option<Comdat>>],
+    kept: &mut [Vec<bool>],
+    options: GcOptions<'_>,
+    phase: &mut dyn FnMut(&str),
+) -> Result<Definitions<'a>> {
+    // COMDAT selection propagates winners to associative metadata too.
+    // Debug records must never keep code or data alive through their relocations.
+    for (object, selected) in objects.iter().zip(kept.iter_mut()) {
+        for (index, selected) in selected.iter_mut().enumerate() {
+            *selected &= !object.is_droppable_section(index);
+        }
+    }
+    let scanned: Vec<Result<_>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(oi, object)| {
+            let mut definitions = Vec::new();
+            let mut weak = Vec::new();
+            for (index, symbol) in object.symbols.iter().enumerate() {
+                if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
+                    let name = object.symbol_name(symbol);
+                    if symbol.section_number > 0 {
+                        let si = symbol.section_number as usize - 1;
+                        if *kept[oi]
+                            .get(si)
+                            .context("COFF definition names a missing input section")?
+                        {
+                            definitions.push((
+                                name,
+                                Definition::Section(
+                                    InputSectionRef::from_indices_unchecked(oi, si),
+                                    symbol.value,
+                                ),
+                            ));
+                        }
+                    } else if symbol.section_number < 0 || symbol.value != 0 {
+                        // Absolute/common definitions stop an alternate-name chain.
+                        definitions.push((
+                            name,
+                            if symbol.section_number == -1 {
+                                Definition::Absolute(symbol.value)
+                            } else {
+                                Definition::Common
+                            },
+                        ));
+                    }
+                }
+                if let Some(fallback) =
+                    object.weak_fallback_index(SymbolId::from_usize_unchecked(index))
+                {
+                    let fallback = object
+                        .symbols
+                        .get(fallback.index())
+                        .context("COFF weak fallback is outside the symbol table")?;
+                    weak.push((object.symbol_name(symbol), object.symbol_name(fallback)));
+                }
+            }
+            Ok((definitions, weak))
+        })
+        .collect();
+    let mut definition_groups = Vec::with_capacity(objects.len());
+    let mut weak = FxHashMap::default();
+    for scanned in scanned {
+        let (definitions, aliases) = scanned?;
+        definition_groups.push(definitions);
+        for (name, fallback) in aliases {
+            weak.entry(name).or_insert(fallback);
+        }
+    }
+    let definitions = Definitions::from_groups(&definition_groups);
+    drop(definition_groups);
+    let alternate: FxHashMap<_, _> = bald_coff::alternate_names(objects)?.into_iter().collect();
+    let imports: rustc_hash::FxHashSet<_> = options
+        .imports
+        .iter()
+        .map(|import| import.name.as_bytes())
+        .collect();
+    let bindings = Bindings {
+        definitions,
+        weak,
+        alternate,
+        imports,
+    };
+
+    phase("pe-gc-bindings");
+    // Build direct, deduplicated edges while memoizing each external lookup.
+    // Temporary per-symbol targets are dropped by each worker after its graph
+    // is complete; the walk then reads only object-qualified section IDs.
+    let total_symbols: usize = objects.iter().map(|object| object.symbols.len()).sum();
+    let graphs: Option<Vec<RelocationGraph>> =
+        (total_symbols >= 16384 && rayon::current_num_threads() > 1).then(|| {
+            objects
+                .par_iter()
+                .enumerate()
+                .map(|(oi, object)| relocation_graph(object, oi, &kept[oi], &bindings))
+                .collect()
+        });
+
+    phase("pe-gc-targets");
+    let mut live: Vec<Vec<bool>> = kept
+        .iter()
+        .map(|sections| vec![false; sections.len()])
+        .collect();
+    // Intrusive child lists avoid one heap allocation per input section.
+    let mut first: Vec<Vec<u32>> = kept
+        .iter()
+        .map(|sections| vec![u32::MAX; sections.len()])
+        .collect();
+    let mut next = first.clone();
+    let mut work = Vec::new();
+    for (oi, object_roles) in roles.iter().enumerate() {
+        for (si, role) in object_roles.iter().enumerate() {
+            if !kept[oi][si] {
+                continue;
+            }
+            if let Some(Comdat::Associative { parent }) = role {
+                next[oi][si] = first[oi][parent.index()];
+                first[oi][parent.index()] = si as u32;
+            } else if role.is_none() {
+                enqueue(
+                    InputSectionRef::from_indices_unchecked(oi, si),
+                    &mut live,
+                    &mut work,
+                );
+            }
+        }
+    }
+    for name in [options.entry.as_bytes(), b"_tls_used", b"_load_config_used"] {
+        if let Some(target) = bindings.resolve(name) {
+            enqueue(target, &mut live, &mut work);
+        }
+    }
+    for name in collect_forced_symbols(objects)? {
+        if let Some(target) = bindings.resolve(name) {
+            enqueue(target, &mut live, &mut work);
+        }
+    }
+    for export in collect_exports(objects, options.exports)? {
+        if !export.forwarder
+            && let Some(target) = bindings.resolve(export.target.as_bytes())
+        {
+            enqueue(target, &mut live, &mut work);
+        }
+    }
+    if options.export_all && !options.filter.is_empty() {
+        for object in objects {
+            for symbol in &object.symbols {
+                let name = object.symbol_name(symbol);
+                if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                    && symbol.section_number > 0
+                    && options.filter.allows(&object.name, name)
+                    && let Some(target) = bindings.resolve(name)
+                {
+                    enqueue(target, &mut live, &mut work);
+                }
+            }
+        }
+    } else if options.export_all {
+        for target in bindings
+            .definitions
+            .names
+            .values()
+            .filter_map(|definition| bindings.definitions.section(definition))
+        {
+            enqueue(target, &mut live, &mut work);
+        }
+    }
+    phase("pe-gc-roots");
+    if let Some(graphs) = graphs {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let marked: Vec<Vec<_>> = live
+            .iter()
+            .map(|row| row.iter().map(|&value| AtomicBool::new(value)).collect())
+            .collect();
+        // Marking only computes a set: placement and diagnostics still consume
+        // the original ordered inputs. Workers own their next-frontier buffers.
+        while !work.is_empty() {
+            let visit = |batch: &[InputSectionRef]| -> Result<Vec<InputSectionRef>> {
+                let mut discovered = Vec::new();
+                let mut enqueue = |target: InputSectionRef| {
+                    if !marked[target.object().index()][target.section().index()]
+                        .swap(true, Ordering::Relaxed)
+                    {
+                        discovered.push(target);
+                    }
+                };
+                for &section in batch {
+                    let oi = section.object().index();
+                    let si = section.section().index();
+                    let graph = &graphs[oi];
+                    match graph.invalid[si] {
+                        0 => {}
+                        1 => anyhow::bail!("COFF relocation target names a missing input section"),
+                        _ => anyhow::bail!("COFF relocation symbol is outside the symbol table"),
+                    }
+                    for &target in &graph.targets[graph.offsets[si]..graph.offsets[si + 1]] {
+                        enqueue(target);
+                    }
+                    let mut child = first[oi][si];
+                    while child != u32::MAX {
+                        enqueue(InputSectionRef::from_indices_unchecked(oi, child as usize));
+                        child = next[oi][child as usize];
+                    }
+                }
+                Ok(discovered)
+            };
+            if work.len() < 256 {
+                work = visit(&work)?;
+            } else {
+                let batches: Vec<_> = work.par_chunks(128).map(visit).collect();
+                work.clear();
+                for batch in batches {
+                    work.extend(batch?);
+                }
+            }
+        }
+        for (row, marked) in live.iter_mut().zip(marked) {
+            for (value, marked) in row.iter_mut().zip(marked) {
+                *value = marked.into_inner();
+            }
+        }
+    } else {
+        while let Some(section) = work.pop() {
+            let oi = section.object().index();
+            let si = section.section().index();
+            for relocation in objects[oi].relocs(si) {
+                let symbol = &objects[oi].symbols[relocation.symbol.index()];
+                let target = if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                    || symbol.section_number <= 0
+                {
+                    bindings.resolve(objects[oi].symbol_name(symbol))
+                } else {
+                    let target = symbol.section_number as usize - 1;
+                    kept[oi]
+                        .get(target)
+                        .context("COFF relocation target names a missing input section")?
+                        .then(|| InputSectionRef::from_indices_unchecked(oi, target))
+                };
+                if let Some(target) = target {
+                    enqueue(target, &mut live, &mut work);
+                }
+            }
+            let mut child = first[oi][si];
+            while child != u32::MAX {
+                enqueue(
+                    InputSectionRef::from_indices_unchecked(oi, child as usize),
+                    &mut live,
+                    &mut work,
+                );
+                child = next[oi][child as usize];
+            }
+        }
+    }
+    for (kept, live) in kept.iter_mut().zip(live) {
+        for (kept, live) in kept.iter_mut().zip(live) {
+            *kept &= live;
+        }
+    }
+    Ok(bindings.definitions)
+}
+
+struct RelocationGraph {
+    offsets: Vec<usize>,
+    targets: Vec<InputSectionRef>,
+    // Invalid local section references matter only if their source is reached.
+    invalid: Vec<u8>,
+}
+
+fn relocation_graph(
+    object: &CoffObject<'_>,
+    oi: usize,
+    selected: &[bool],
+    bindings: &Bindings<'_, '_>,
+) -> RelocationGraph {
+    let mut graph = RelocationGraph {
+        offsets: Vec::with_capacity(selected.len() + 1),
+        targets: Vec::new(),
+        invalid: vec![0; selected.len()],
+    };
+    let mut targets = vec![None; object.symbols.len()];
+    let mut seen = [usize::MAX; 256];
+    for (si, &eligible) in selected.iter().enumerate() {
+        let start = graph.targets.len();
+        graph.offsets.push(start);
+        if !eligible {
+            continue;
+        }
+        for relocation in object.relocs(si) {
+            let index = relocation.symbol.index();
+            let Some(symbol) = object.symbols.get(index) else {
+                if graph.invalid[si] == 0 {
+                    graph.invalid[si] = 2;
+                }
+                continue;
+            };
+            let target = if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                || symbol.section_number <= 0
+            {
+                *targets[index].get_or_insert_with(|| bindings.resolve(object.symbol_name(symbol)))
+            } else {
+                let target = symbol.section_number as usize - 1;
+                match selected.get(target) {
+                    Some(&kept) => {
+                        kept.then(|| InputSectionRef::from_indices_unchecked(oi, target))
+                    }
+                    None => {
+                        if graph.invalid[si] == 0 {
+                            graph.invalid[si] = 1;
+                        }
+                        None
+                    }
+                }
+            };
+            if let Some(target) = target {
+                push_edge(&mut graph.targets, &mut seen, start, target);
+            }
+        }
+    }
+    graph.offsets.push(graph.targets.len());
+    graph
+}
+
+// Like ELF's small per-section filter, collisions only retain extra edges.
+// Exact target comparisons prevent distinct object/section pairs being lost.
+fn push_edge(
+    edges: &mut Vec<InputSectionRef>,
+    seen: &mut [usize; 256],
+    start: usize,
+    target: InputSectionRef,
+) {
+    let slot = (target.object().index().wrapping_mul(31) ^ target.section().index()) & 255;
+    let previous = seen[slot];
+    if previous >= start && edges.get(previous) == Some(&target) {
+        return;
+    }
+    seen[slot] = edges.len();
+    edges.push(target);
+}
+
+fn enqueue(section: InputSectionRef, live: &mut [Vec<bool>], work: &mut Vec<InputSectionRef>) {
+    let bit = &mut live[section.object().index()][section.section().index()];
+    if !*bit {
+        *bit = true;
+        work.push(section);
+    }
+}
+
+struct Bindings<'a, 'imports> {
+    definitions: Definitions<'a>,
+    weak: FxHashMap<&'a [u8], &'a [u8]>,
+    alternate: FxHashMap<&'a [u8], &'a [u8]>,
+    imports: rustc_hash::FxHashSet<&'imports [u8]>,
+}
+
+impl Bindings<'_, '_> {
+    fn resolve<'s>(&'s self, mut name: &'s [u8]) -> Option<InputSectionRef> {
+        for _ in 0..=self.weak.len() + self.alternate.len() {
+            if let Some(&target) = self.definitions.names.get(name) {
+                return self.definitions.section(&target);
+            }
+            if let Some(&fallback) = self.weak.get(name) {
+                name = fallback;
+                continue;
+            }
+            if self
+                .imports
+                .contains(name.strip_prefix(b"__imp_").unwrap_or(name))
+            {
+                return None;
+            }
+            name = *self.alternate.get(name)?;
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_definitions_preserve_order_after_gc() {
+        fn object(section: i16, value: u32) -> Vec<u8> {
+            let mut bytes = vec![0u8; 60 + 18 + 4];
+            bytes[..2].copy_from_slice(&bald_coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+            bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+            bytes[8..12].copy_from_slice(&60u32.to_le_bytes());
+            bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+            bytes[20..25].copy_from_slice(b".data");
+            bytes[60..66].copy_from_slice(b"target");
+            bytes[68..72].copy_from_slice(&value.to_le_bytes());
+            bytes[72..74].copy_from_slice(&section.to_le_bytes());
+            bytes[76] = IMAGE_SYM_CLASS_EXTERNAL;
+            bytes[78..82].copy_from_slice(&4u32.to_le_bytes());
+            bytes
+        }
+        for cases in [
+            vec![(1, 4)],
+            vec![(-1, 7), (-1, 7)],
+            vec![(0, 4), (0, 8)],
+            vec![(-1, 7), (-1, 8)],
+            vec![(0, 4), (1, 4)],
+            vec![(1, 4), (1, 4)],
+            vec![(-1, 7), (1, 4)],
+            vec![(1, 4), (-1, 7)],
+            vec![(-2, 5), (-1, 7)],
+        ] {
+            let bytes: Vec<_> = cases
+                .iter()
+                .map(|&(section, value)| object(section, value))
+                .collect();
+            let objects: Vec<_> = bytes
+                .iter()
+                .map(|bytes| CoffObject::parse("definition.obj", bytes).unwrap())
+                .collect();
+            let roles = vec![vec![None]; objects.len()];
+            let mut kept = vec![vec![true]; objects.len()];
+            let options = GcOptions {
+                entry: "target",
+                exports: &[],
+                export_all: false,
+                filter: Default::default(),
+                imports: &[],
+            };
+            let result =
+                retain_reachable(&objects, &roles, &mut kept, options, &mut |_| {}).unwrap();
+            let definitions = result;
+            let expected_gc = cases
+                .iter()
+                .position(|&(section, _)| section == 1)
+                .map(|object| InputSectionRef::from_indices_unchecked(object, 0));
+            assert_eq!(
+                definitions.section(definitions.names.get(b"target").unwrap()),
+                expected_gc
+            );
+            assert!(kept.iter().all(|sections| sections[0]));
+            for drop_first in [false, true] {
+                kept[0][0] = !drop_first;
+                let expected = cases
+                    .iter()
+                    .enumerate()
+                    .find_map(|(object, &(section, value))| match section {
+                        1 if kept[object][0] => Some(Definition::Section(
+                            InputSectionRef::from_indices_unchecked(object, 0),
+                            value,
+                        )),
+                        -1 => Some(Definition::Absolute(value)),
+                        _ => None,
+                    });
+                assert_eq!(definitions.icf(b"target", &kept), expected, "{cases:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn edge_filter_preserves_distinct_targets_and_section_boundaries() {
+        let mut edges = Vec::new();
+        let mut seen = [usize::MAX; 256];
+        let inputs: Vec<_> = (0..1000)
+            .map(|i| InputSectionRef::from_indices_unchecked(i % 3, i * 256))
+            .collect();
+        for _ in 0..2 {
+            let start = edges.len();
+            for &target in inputs.iter().chain(inputs.iter().rev()) {
+                push_edge(&mut edges, &mut seen, start, target);
+                let len = edges.len();
+                push_edge(&mut edges, &mut seen, start, target);
+                assert_eq!(edges.len(), len);
+            }
+            assert_eq!(
+                edges[start..]
+                    .iter()
+                    .copied()
+                    .collect::<std::collections::BTreeSet<_>>(),
+                inputs.iter().copied().collect()
+            );
+        }
+    }
+
+    #[test]
+    fn graph_records_invalid_targets_without_failing_unvisited_sections() {
+        let mut bytes = vec![0; 96];
+        bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+        bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+        bytes[8..12].copy_from_slice(&74u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+        bytes[20..25].copy_from_slice(b".text");
+        for (at, value) in [(36, 4u32), (40, 60), (44, 64), (56, 0x60000020)] {
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[52..54].copy_from_slice(&1u16.to_le_bytes());
+        bytes[72..74].copy_from_slice(&3u16.to_le_bytes());
+        bytes[74..79].copy_from_slice(b"local");
+        bytes[86..88].copy_from_slice(&2u16.to_le_bytes());
+        bytes[90] = 3;
+        bytes[92..96].copy_from_slice(&4u32.to_le_bytes());
+        let bindings = Bindings {
+            definitions: Definitions::from_groups(&[]),
+            weak: FxHashMap::default(),
+            alternate: FxHashMap::default(),
+            imports: rustc_hash::FxHashSet::default(),
+        };
+        for (symbol_index, error) in [(0u32, 1), (1, 2)] {
+            bytes[68..72].copy_from_slice(&symbol_index.to_le_bytes());
+            let object = CoffObject::parse("invalid.obj", &bytes).unwrap();
+            for eligible in [false, true] {
+                let graph = relocation_graph(&object, 0, &[eligible], &bindings);
+                assert_eq!(graph.offsets, [0, 0]);
+                assert!(graph.targets.is_empty());
+                assert_eq!(graph.invalid, [if eligible { error } else { 0 }]);
+            }
+        }
+    }
+
+    #[test]
+    fn alias_roots_follow_resolution_precedence_and_terminate_cycles() {
+        let target = InputSectionRef::from_indices_unchecked(2, 3);
+        let other = InputSectionRef::from_indices_unchecked(4, 5);
+        let mut bindings = Bindings {
+            definitions: Definitions::from_groups(&[vec![
+                (b"target".as_slice(), Definition::Section(target, 0)),
+                (b"other".as_slice(), Definition::Section(other, 0)),
+            ]]),
+            weak: [(b"alias".as_slice(), b"target".as_slice())]
+                .into_iter()
+                .collect(),
+            alternate: [
+                (b"alias".as_slice(), b"other".as_slice()),
+                (b"import".as_slice(), b"target".as_slice()),
+            ]
+            .into_iter()
+            .collect(),
+            imports: [b"import".as_slice()].into_iter().collect(),
+        };
+        assert_eq!(bindings.resolve(b"alias"), Some(target));
+        assert_eq!(bindings.resolve(b"import"), None);
+        bindings.definitions = Definitions::from_groups(&[vec![
+            (b"target".as_slice(), Definition::Section(target, 0)),
+            (b"other".as_slice(), Definition::Section(other, 0)),
+            (b"alias".as_slice(), Definition::Section(other, 0)),
+        ]]);
+        assert_eq!(bindings.resolve(b"alias"), Some(other));
+        bindings.alternate.insert(b"cycle1", b"cycle2");
+        bindings.alternate.insert(b"cycle2", b"cycle1");
+        assert_eq!(bindings.resolve(b"cycle1"), None);
+    }
+}

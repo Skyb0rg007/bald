@@ -1,0 +1,9 @@
+[package]
+name = "bald-wasm-input-relocs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+anyhow.workspace = true

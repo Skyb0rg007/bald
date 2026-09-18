@@ -1,15 +1,13 @@
-mod post_resolution;
-mod resolution;
+use bald_elf_finish_resolution::post_resolution;
+use bald_elf_finish_resolution::resolution;
 
 use anyhow::{Context, Result};
 use bald_args_common::IcfArg;
 use bald_args_elf::LinkArgs;
-use bald_elf_driver_inputs::load_just_symbols;
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
 use bald_elf_memory::{build_primed_route_pool, live_file_section_bytes};
 use bald_elf_post::post_process_debug;
-use bald_elf_reports::write_symbol_counts;
 use bald_input_load::InputContext;
 use bald_layout as layout;
 use bald_output as output;

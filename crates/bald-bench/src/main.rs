@@ -1,11 +1,7 @@
 //! A small executable-copy benchmark. One loop, fixed counts, no plan generator.
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-mod process;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod runner;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod stats;
 
 fn main() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]

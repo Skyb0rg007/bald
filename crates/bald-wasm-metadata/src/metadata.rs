@@ -1,0 +1,354 @@
+use crate::{binary::*, object::Object};
+use std::collections::BTreeMap;
+
+pub fn append(
+    output: &mut Vec<u8>,
+    objects: &[Object],
+    active: &[bool],
+    features: BTreeMap<String, u8>,
+    opts: &crate::Options,
+) {
+    let mut p = vec![];
+    if opts.keep_metadata("producers") {
+        let mut producers = BTreeMap::<String, BTreeMap<String, String>>::new();
+        for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+            for (field, tool, version) in &object.producers {
+                producers
+                    .entry(field.clone())
+                    .or_default()
+                    .entry(tool.clone())
+                    .or_insert_with(|| version.clone());
+            }
+        }
+        if !producers.is_empty() {
+            p.clear();
+            name(&mut p, "producers");
+            uint(&mut p, producers.len() as u32);
+            for (field, tools) in producers {
+                name(&mut p, &field);
+                uint(&mut p, tools.len() as u32);
+                for (tool, version) in tools {
+                    name(&mut p, &tool);
+                    name(&mut p, &version);
+                }
+            }
+            section(output, 0, &p);
+        }
+    }
+    if !features.is_empty() && opts.keep_metadata("target_features") {
+        p.clear();
+        name(&mut p, "target_features");
+        uint(&mut p, features.len() as u32);
+        for (feature, prefix) in features {
+            p.push(prefix);
+            name(&mut p, &feature);
+        }
+        section(output, 0, &p);
+    }
+}
+
+pub fn display_name(symbol: &str, demangle: bool) -> std::borrow::Cow<'_, str> {
+    if demangle
+        && let Some(name) = cpp_demangle::Symbol::new(symbol)
+            .ok()
+            .and_then(|s| s.demangle().ok())
+    {
+        return std::borrow::Cow::Owned(name);
+    }
+    std::borrow::Cow::Borrowed(symbol)
+}
+
+fn append_display_name(output: &mut Vec<u8>, symbol: &str, demangle: bool, scratch: &mut String) {
+    scratch.clear();
+    if demangle
+        && let Ok(parsed) = cpp_demangle::Symbol::new(symbol)
+        && parsed
+            .structured_demangle(scratch, &Default::default())
+            .is_ok()
+    {
+        name(output, scratch);
+    } else {
+        // Rendering can fail after writing a prefix: use the original symbol,
+        // just as display_name does, and clear scratch before the next name.
+        name(output, symbol);
+    }
+}
+
+// A literal subsection has a known encoded size. Count it before writing so
+// its entries can go straight into the section body without a growing scratch
+// buffer and a second copy. Oversized maps retain the established fallback.
+fn literal_name_map<S: AsRef<str>>(
+    body: &mut Vec<u8>,
+    kind: u8,
+    names: &[Option<S>],
+) -> Option<()> {
+    let mut count = 0u32;
+    let mut size = 0usize;
+    for (index, symbol) in names.iter().enumerate() {
+        let Some(symbol) = symbol else { continue };
+        let len: u32 = symbol.as_ref().len().try_into().ok()?;
+        let index: u32 = index.try_into().ok()?;
+        count = count.checked_add(1)?;
+        size = size
+            .checked_add(uint_len(index) + uint_len(len))?
+            .checked_add(len as usize)?;
+    }
+    if count == 0 {
+        return Some(());
+    }
+    size = size.checked_add(uint_len(count))?;
+    let encoded: u32 = size.try_into().ok()?;
+    let reserve = size.checked_add(1 + uint_len(encoded))?;
+    body.reserve(reserve);
+    body.push(kind);
+    uint(body, encoded);
+    uint(body, count);
+    for (index, symbol) in names.iter().enumerate() {
+        if let Some(symbol) = symbol {
+            uint(body, index as u32);
+            name(body, symbol.as_ref());
+        }
+    }
+    Some(())
+}
+
+pub fn names<S: AsRef<str> + Sync>(
+    output: &mut Vec<u8>,
+    opts: &crate::Options,
+    maps: &[(u8, Vec<Option<S>>)],
+    literal: &hashbrown::HashSet<(u8, u32)>,
+    pool: Option<&rayon::ThreadPool>,
+) {
+    if !opts.keep_metadata("name") {
+        return;
+    }
+    let mut body = Vec::new();
+    name(&mut body, "name");
+    let mut entries = Vec::new();
+    let module = opts.soname.as_deref().unwrap_or_else(|| {
+        opts.output
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+    });
+    name(&mut entries, module);
+    body.push(0);
+    blob(&mut body, &entries);
+    for (kind, names) in maps {
+        if (!opts.demangle || !matches!(kind, 1 | 7))
+            && literal_name_map(&mut body, *kind, names).is_some()
+        {
+            continue;
+        }
+        let count = names.iter().flatten().count();
+        if count == 0 {
+            continue;
+        }
+        // Indices are bounded by the already-laid-out output, not raw input
+        // names. Holes stay unnamed and enumeration supplies canonical order.
+        let named = || {
+            names
+                .iter()
+                .enumerate()
+                .filter_map(|(index, symbol)| symbol.as_ref().map(|symbol| (index as u32, symbol)))
+        };
+        entries.clear();
+        uint(&mut entries, count as u32);
+        // Reuse an already-created input pool only for substantial C++ name
+        // work. This is a scheduling hint, not a restriction on what the serial
+        // demangler accepts. Small/non-C++ maps retain their allocation-free walk.
+        let mut mangled_bytes = 0usize;
+        let parallel = opts.demangle
+            && matches!(kind, 1 | 7)
+            && pool.is_some_and(|pool| pool.current_num_threads() > 1)
+            && named().any(|(index, symbol)| {
+                let symbol = symbol.as_ref();
+                if symbol.starts_with("_Z") && !literal.contains(&(*kind, index)) {
+                    mangled_bytes = mangled_bytes.saturating_add(symbol.len());
+                }
+                mangled_bytes >= 64 * 1024
+            });
+        if parallel {
+            use rayon::prelude::*;
+            // Indexed collection keeps the exact serial index and alias order.
+            let input: Vec<_> = named().collect();
+            let rendered: Vec<_> = pool.unwrap().install(|| {
+                input
+                    .par_chunks(64)
+                    .map(|chunk| {
+                        let mut encoded = Vec::new();
+                        let mut scratch = String::new();
+                        for &(index, symbol) in chunk {
+                            uint(&mut encoded, index);
+                            append_display_name(
+                                &mut encoded,
+                                symbol.as_ref(),
+                                !literal.contains(&(*kind, index)),
+                                &mut scratch,
+                            );
+                        }
+                        encoded
+                    })
+                    .collect()
+            });
+            // Write the subsection once: workers already encoded its entries.
+            body.push(*kind);
+            uint(
+                &mut body,
+                (entries.len() + rendered.iter().map(Vec::len).sum::<usize>()) as u32,
+            );
+            body.extend_from_slice(&entries);
+            for encoded in rendered {
+                body.extend(encoded);
+            }
+            continue;
+        } else {
+            let mut scratch = String::new();
+            for (index, symbol) in named() {
+                uint(&mut entries, index);
+                append_display_name(
+                    &mut entries,
+                    symbol.as_ref(),
+                    opts.demangle && matches!(kind, 1 | 7) && !literal.contains(&(*kind, index)),
+                    &mut scratch,
+                );
+            }
+        }
+        body.push(*kind);
+        blob(&mut body, &entries);
+    }
+    section(output, 0, &body);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn literal_maps_match_buffered_maps_across_leb_widths_and_holes() {
+        for count in [0, 1, 128, 16_385] {
+            let values: Vec<_> = (0..count)
+                .map(|index| {
+                    if index % 7 == 1 {
+                        None
+                    } else if index + 1 == count {
+                        Some("λ".repeat(8192))
+                    } else if index % 7 == 2 {
+                        Some(String::new())
+                    } else {
+                        Some(format!("name.\0.{index}.☃"))
+                    }
+                })
+                .collect();
+            let maps = [(1, values)];
+            let literal: hashbrown::HashSet<_> = (0..count).map(|i| (1, i as u32)).collect();
+            let mut opts = crate::Options {
+                demangle: true,
+                ..Default::default()
+            };
+            let mut expected = Vec::new();
+            // Explicit literals force the existing buffered path to keep every
+            // spelling, even with demangling enabled for this subsection.
+            names(&mut expected, &opts, &maps, &literal, None);
+            opts.demangle = false;
+            let mut actual = Vec::new();
+            names(&mut actual, &opts, &maps, &literal, None);
+            assert_eq!(actual, expected, "count={count}");
+        }
+    }
+
+    #[test]
+    fn scratch_rendering_matches_owned_names() {
+        let symbols = [
+            "plain",
+            "",
+            "☃",
+            "_Z1fv",
+            "_Znot_valid",
+            "_ZN5space3fooEibc",
+            "_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEPKc",
+        ];
+        let mut scratch = String::from("discard this previous result");
+        let mut actual = Vec::new();
+        let mut expected = Vec::new();
+        for demangle in [true, false, true] {
+            for symbol in symbols {
+                append_display_name(&mut actual, symbol, demangle, &mut scratch);
+                name(&mut expected, &display_name(symbol, demangle));
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+    #[test]
+    fn parallel_names_match_serial_bytes_and_literal_overrides() {
+        let symbol = "_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEPKc";
+        let map: Vec<_> = (0..4096).map(|_| Some(symbol.to_owned())).collect();
+        let maps = [(1, map.clone()), (7, map.clone()), (9, map)];
+        let literal = [(1, 0), (1, 17), (7, 29)].into_iter().collect();
+        let mut opts = crate::Options::default();
+        for demangle in [true, false] {
+            opts.demangle = demangle;
+            let mut serial = Vec::new();
+            names(&mut serial, &opts, &maps, &literal, None);
+            for threads in [1, 2, 4] {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap();
+                let mut parallel = Vec::new();
+                names(&mut parallel, &opts, &maps, &literal, Some(&pool));
+                assert_eq!(serial, parallel);
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_names_keep_holes_empty_names_and_literal_overrides() {
+        let opts = crate::Options::default();
+        let maps = [
+            (1, vec![None, Some("_Z1fv"), None, Some(""), Some("_Z1fv")]),
+            (5, vec![None; 7]),
+            (7, vec![Some("global"), None]),
+        ];
+        let literal = [(1, 4)].into_iter().collect();
+        let mut actual = Vec::new();
+        names(&mut actual, &opts, &maps, &literal, None);
+
+        // Independent ordered-map oracle, including an unnamed subsection.
+        let mut body = Vec::new();
+        name(&mut body, "name");
+        let mut entries = Vec::new();
+        name(
+            &mut entries,
+            opts.output.file_name().unwrap().to_str().unwrap(),
+        );
+        body.push(0);
+        blob(&mut body, &entries);
+        for (kind, slots) in maps {
+            let ordered: BTreeMap<_, _> = slots
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, symbol)| symbol.map(|symbol| (index as u32, symbol)))
+                .collect();
+            if ordered.is_empty() {
+                continue;
+            }
+            entries.clear();
+            uint(&mut entries, ordered.len() as u32);
+            for (index, symbol) in ordered {
+                uint(&mut entries, index);
+                name(
+                    &mut entries,
+                    &display_name(
+                        symbol,
+                        opts.demangle && matches!(kind, 1 | 7) && !literal.contains(&(kind, index)),
+                    ),
+                );
+            }
+            body.push(kind);
+            blob(&mut body, &entries);
+        }
+        let mut expected = Vec::new();
+        section(&mut expected, 0, &body);
+        assert_eq!(actual, expected);
+    }
+}

@@ -1,0 +1,34 @@
+[package]
+name = "bald-elf-finish-resolution"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-resolve-run = { path = "../bald-resolve-run" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-args-elf = { path = "../bald-args-elf" }
+bald-args-common = { path = "../bald-args-common" }
+bald-script-sections = { path = "../bald-script-sections" }
+anyhow.workspace = true
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-elf = { path = "../bald-elf" }
+bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
+bald-elf-reports = { path = "../bald-elf-reports" }
+bald-gc-mark = { path = "../bald-gc-mark" }
+bald-gc-pre = { path = "../bald-gc-pre" }
+bald-gc-why-live = { path = "../bald-gc-why-live" }
+bald-icf = { path = "../bald-icf" }
+bald-dynamic = { path = "../bald-dynamic" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-load = { path = "../bald-input-load" }
+bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
+bald-layout-bin-core = { path = "../bald-layout-bin-core" }
+bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
+bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
+bald-layout-bin-types = { path = "../bald-layout-bin-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-output-io = { path = "../bald-output-io" }
+bald-timing = { path = "../bald-timing" }
+rayon.workspace = true
+rustc-hash.workspace = true

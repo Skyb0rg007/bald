@@ -1,0 +1,60 @@
+use std::path::Path;
+use std::process::Command;
+
+/// GNU `readelf`, or LLVM's drop-in when GNU binutils are absent.
+pub fn readelf() -> &'static str {
+    static PICK: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    PICK.get_or_init(|| {
+        let available = |program: &str| {
+            Command::new(program)
+                .arg("--version")
+                .output()
+                .is_ok_and(|output| output.status.success())
+        };
+        if available("readelf") {
+            "readelf"
+        } else {
+            "llvm-readelf"
+        }
+    })
+}
+
+/// Symbol address reported by `llvm-nm`.
+pub fn sym_addr(exe: &Path, name: &str) -> u64 {
+    let output = Command::new("llvm-nm").arg(exe).output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines()
+        .find(|line| line.split_whitespace().nth(2) == Some(name))
+        .map(|line| u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap())
+        .unwrap_or_else(|| panic!("no symbol {name} in {}", exe.display()))
+}
+
+/// Read bytes at a virtual address, mapping through the containing ELF
+/// `PROGBITS` section.
+pub fn read_at_va(exe: &Path, va: u64, len: usize) -> Vec<u8> {
+    let output = Command::new(readelf())
+        .args(["-S", "-W"])
+        .arg(exe)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    for line in text.lines() {
+        let columns: Vec<&str> = line.split_whitespace().collect();
+        if let Some(kind) = columns
+            .iter()
+            .position(|column| column.starts_with("PROGBITS"))
+            && let (Ok(address), Ok(offset), Ok(size)) = (
+                u64::from_str_radix(columns[kind + 1], 16),
+                u64::from_str_radix(columns[kind + 2], 16),
+                u64::from_str_radix(columns[kind + 3], 16),
+            )
+            && va >= address
+            && va + len as u64 <= address + size
+        {
+            let file = std::fs::read(exe).unwrap();
+            let file_offset = (offset + (va - address)) as usize;
+            return file[file_offset..file_offset + len].to_vec();
+        }
+    }
+    panic!("va {va:#x} not in any PROGBITS section");
+}

@@ -1,0 +1,18 @@
+[package]
+name = "bald-pdb-incremental"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pdb-index = { path = "../bald-pdb-index" }
+bald-pdb-symbols = { path = "../bald-pdb-symbols" }
+bald-pdb-msf = { path = "../bald-pdb-msf" }
+bald-codeview-reindex = { path = "../bald-codeview-reindex" }
+bald-codeview-types = { path = "../bald-codeview-types" }
+bald-pdb-model = { path = "../bald-pdb-model" }
+bald-cache-codec = { path = "../bald-cache-codec" }
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]

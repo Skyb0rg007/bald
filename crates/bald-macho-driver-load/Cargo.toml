@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-driver-paths = { path = "../bald-macho-driver-paths" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 rayon.workspace = true
@@ -11,13 +12,10 @@ rustc-hash.workspace = true
 bald-archive-extract = { path = "../bald-archive-extract" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-macho = { path = "../bald-args-macho" }
-bald-binary-read = { path = "../bald-binary-read" }
 bald-input-archive = { path = "../bald-input-archive" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-macho = { path = "../bald-macho" }
-bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-fat = { path = "../bald-macho-fat" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }

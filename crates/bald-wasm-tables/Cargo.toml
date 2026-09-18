@@ -1,0 +1,11 @@
+[package]
+name = "bald-wasm-tables"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+anyhow.workspace = true
+hashbrown.workspace = true

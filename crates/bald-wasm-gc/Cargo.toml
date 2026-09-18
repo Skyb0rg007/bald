@@ -1,0 +1,25 @@
+[package]
+name = "bald-wasm-gc"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-select = { path = "../bald-wasm-select" }
+bald-wasm-inputs = { path = "../bald-wasm-inputs" }
+bald-wasm-reachability = { path = "../bald-wasm-reachability" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-wrap = { path = "../bald-wasm-wrap" }
+bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-tables = { path = "../bald-wasm-tables" }
+bald-wasm-reports = { path = "../bald-wasm-reports" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-dso = { path = "../bald-wasm-dso" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+anyhow.workspace = true
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+hashbrown.workspace = true
+bald-input-storage = { path = "../bald-input-storage" }
+bald-timing = { path = "../bald-timing" }

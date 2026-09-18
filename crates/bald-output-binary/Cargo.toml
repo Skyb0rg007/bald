@@ -1,0 +1,11 @@
+[package]
+name = "bald-output-binary"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+
+[target.'cfg(windows)'.dependencies]

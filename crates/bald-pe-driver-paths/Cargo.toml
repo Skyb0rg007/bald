@@ -1,0 +1,13 @@
+[package]
+name = "bald-pe-driver-paths"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-driver-extract = { path = "../bald-pe-driver-extract" }
+bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
+anyhow.workspace = true
+bald-input-storage = { path = "../bald-input-storage" }
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-input-cache-state = { path = "../bald-input-cache-state" }

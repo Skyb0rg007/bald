@@ -4,16 +4,15 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-resources = { path = "../bald-pe-resources" }
+bald-pe-driver-paths = { path = "../bald-pe-driver-paths" }
+bald-pe-driver-extract = { path = "../bald-pe-driver-extract" }
+bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
+bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-name-table = { path = "../bald-name-table" }
-hashbrown.workspace = true
-tempfile.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bald-archive-extract = { path = "../bald-archive-extract" }
 bald-args-common = { path = "../bald-args-common" }
-bald-args-pe = { path = "../bald-args-pe" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }
 bald-input-format = { path = "../bald-input-format" }
@@ -29,10 +28,4 @@ bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-fast-relink = { path = "../bald-fast-relink" }
-bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-pe-pdb = { path = "../bald-pe-pdb" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }

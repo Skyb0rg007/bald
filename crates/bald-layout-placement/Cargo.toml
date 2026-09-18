@@ -1,0 +1,10 @@
+[package]
+name = "bald-layout-placement"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }

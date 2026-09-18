@@ -4,14 +4,16 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-binary-read = { path = "../bald-binary-read" }
-bald-cache-codec = { path = "../bald-cache-codec" }
-memchr.workspace = true
+bald-pdb-type-merge = { path = "../bald-pdb-type-merge" }
+bald-pdb-incremental = { path = "../bald-pdb-incremental" }
+bald-pdb-sections = { path = "../bald-pdb-sections" }
+bald-pdb-index = { path = "../bald-pdb-index" }
+bald-pdb-symbols = { path = "../bald-pdb-symbols" }
+bald-pdb-type-server = { path = "../bald-pdb-type-server" }
+bald-pdb-msf = { path = "../bald-pdb-msf" }
+bald-pdb-model = { path = "../bald-pdb-model" }
 anyhow.workspace = true
-hashbrown.workspace = true
-bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true

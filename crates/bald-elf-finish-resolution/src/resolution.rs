@@ -1,0 +1,290 @@
+use anyhow::Result;
+use bald_args_elf::{UndefAction, Unresolved};
+use bald_elf_driver_inputs::load_just_symbols;
+use bald_resolve_run as resolve_run;
+use bald_resolve_types as resolve_types;
+use bald_timing::Timer;
+
+#[derive(Clone, Copy)]
+pub struct ResolveOptions<'a> {
+    pub shared: bool,
+    pub relocatable: bool,
+    pub allow_multiple_definitions: bool,
+    pub defsyms: &'a [(String, u64)],
+    pub defsym_aliases: &'a [(String, String)],
+    pub no_undefined: bool,
+    pub unresolved: Unresolved,
+    pub undef_action: UndefAction,
+    pub ignore_unresolved: &'a [String],
+    pub just_symbols: &'a [String],
+    pub script: Option<&'a bald_script_sections::Sections>,
+}
+
+#[derive(Clone, Copy)]
+pub struct GcOptions<'a> {
+    pub enabled: bool,
+    pub entry: &'a str,
+    pub keep_exported: bool,
+    pub print_collected_sections: bool,
+    pub script: Option<&'a bald_script_sections::Sections>,
+}
+
+#[derive(Clone, Copy)]
+pub struct PreLayoutOptions<'a> {
+    pub enabled: bool,
+    pub strip_debug: bool,
+    pub prescan_merges: bool,
+    pub script: Option<&'a bald_script_sections::Sections>,
+}
+
+pub struct ResolutionRequest<'a, 'link> {
+    pub resolve: ResolveOptions<'a>,
+    pub gc: GcOptions<'a>,
+    pub pre_layout: PreLayoutOptions<'a>,
+    pub timer: &'a mut Timer,
+    pub files: &'a [bald_input_types::FileRef<'link>],
+    pub dsos: &'a [bald_dynamic::SharedObject<'link>],
+    pub undefined: &'a [String],
+    pub file_indices: &'a [usize],
+    pub merge_pipeline: Option<&'a bald_layout_bin_merge_scan::MergePipeline<'link>>,
+    pub bin_options: bald_layout_bin_core::BinOptions<'a>,
+    pub phase1: resolve_run::Phase1<'link>,
+    pub discarded: Vec<Option<Vec<bool>>>,
+    pub gc_work: GcWork<'link>,
+}
+
+/// Resolution-independent GC work prepared by the preceding phase. Keeping
+/// the disabled and ready states distinct prevents the resolution tail from
+/// reconstructing phase ordering from an `Option<GcPre>`.
+pub enum GcWork<'link> {
+    Disabled,
+    Ready(bald_gc_pre::GcPre<'link>),
+}
+
+enum ResolveArm<'link> {
+    WithoutGc(resolve_run::ResolveMid<'link>),
+    GcAfterResolve(resolve_run::ResolveMid<'link>, bald_gc_pre::GcPre<'link>),
+    GcOverlapped {
+        resolution: resolve_types::Resolution<'link>,
+        early: bald_gc_mark::GcEarly<'link>,
+    },
+}
+
+pub struct ResolutionOutput<'link> {
+    pub discarded: Vec<Option<Vec<bool>>>,
+    pub resolution: resolve_types::Resolution<'link>,
+    pub merge_roots: Option<Vec<bald_layout_merge_types::MergeRoot>>,
+    pub pre_core: Option<bald_layout_bin_types::PreLayout<'link>>,
+}
+
+pub fn run<'link>(
+    input_context: &bald_input_load::InputContext<'link>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    request: ResolutionRequest<'_, 'link>,
+) -> Result<ResolutionOutput<'link>> {
+    let ResolutionRequest {
+        resolve,
+        gc,
+        pre_layout,
+        timer,
+        files,
+        dsos,
+        undefined,
+        file_indices,
+        merge_pipeline,
+        bin_options,
+        phase1,
+        mut discarded,
+        gc_work,
+    } = request;
+    let empty_deletions = bald_layout_types::Deletions::default();
+    let overlap_gc = gc.enabled
+        && resolve.defsyms.is_empty()
+        && resolve.defsym_aliases.is_empty()
+        && resolve.just_symbols.is_empty();
+    let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
+    let script_symbols = resolve
+        .script
+        .map(|sections| sections.symbols())
+        .unwrap_or_default();
+    let finish = |mid: resolve_run::ResolveMid<'link>| {
+        resolve_run::resolve_finish(
+            diagnostics,
+            mid,
+            resolve_run::ResolveInputs {
+                storage: input_context.storage(),
+                files,
+                dsos,
+                shared: resolve.shared,
+                relocatable: resolve.relocatable,
+                defsyms: resolve.defsyms,
+                defsym_aliases: resolve.defsym_aliases,
+                undefined,
+                no_undefined: resolve.no_undefined,
+                unresolved: resolve.unresolved,
+                undef_action: resolve.undef_action,
+                ignore_unresolved: resolve.ignore_unresolved,
+                just_symbols: &just_symbols,
+                script_symbols: &script_symbols,
+            },
+        )
+    };
+    let (resolve_arm, pre_core) = rayon::join(
+        || -> anyhow::Result<ResolveArm<'link>> {
+            let mid = resolve_run::resolve_mid(
+                input_context.storage(),
+                files,
+                &discarded,
+                phase1,
+                resolve.allow_multiple_definitions,
+            );
+            match gc_work {
+                GcWork::Ready(gc_pre) if overlap_gc => {
+                    let mut early = bald_gc_mark::gc_early(
+                        input_context.storage(),
+                        files,
+                        &mid,
+                        gc_pre,
+                        gc.entry,
+                    );
+                    let (resolution, _) =
+                        rayon::join(|| finish(mid), || bald_gc_mark::gc_drain(&mut early, files));
+                    Ok(ResolveArm::GcOverlapped {
+                        resolution: resolution?,
+                        early,
+                    })
+                }
+                GcWork::Ready(gc_pre) => Ok(ResolveArm::GcAfterResolve(mid, gc_pre)),
+                GcWork::Disabled => Ok(ResolveArm::WithoutGc(mid)),
+            }
+        },
+        || -> anyhow::Result<Option<bald_layout_bin_types::PreLayout<'link>>> {
+            if !pre_layout.enabled {
+                return Ok(None);
+            }
+            let Some(pre) = bald_layout_bin_classify::classify_all(
+                input_context.storage(),
+                files,
+                &discarded,
+                pre_layout.strip_debug,
+                pre_layout.script,
+            )?
+            else {
+                return Ok(None);
+            };
+            if pre_layout.prescan_merges {
+                let merge = match merge_pipeline {
+                    Some(pipeline) if pipeline.has_scans() => {
+                        bald_layout_bin_merge_dedup::prescan_merge_pipelined(
+                            input_context.storage(),
+                            input_context.cache_recorder(),
+                            files,
+                            &pre,
+                            file_indices,
+                            pipeline,
+                        )?
+                    }
+                    _ => bald_layout_bin_merge_dedup::prescan_merge(
+                        input_context.storage(),
+                        input_context.cache_recorder(),
+                        files,
+                        &pre,
+                    )?,
+                };
+                Ok(Some(bald_layout_bin_types::PreLayout::Pre(Box::new(
+                    bald_layout_bin_types::PreLayoutPrescan { class: pre, merge },
+                ))))
+            } else {
+                Ok(Some(bald_layout_bin_types::PreLayout::Core(Box::new(
+                    bald_layout_bin_core::bin_core(
+                        input_context.storage(),
+                        input_context.cache_recorder(),
+                        files,
+                        &discarded,
+                        bin_options,
+                        &empty_deletions,
+                        Some(pre),
+                        None,
+                    )?,
+                ))))
+            }
+        },
+    );
+    let resolve_arm = resolve_arm?;
+    let pre_core = pre_core?;
+    let before_gc = gc.print_collected_sections.then(|| discarded.clone());
+    let (resolution, merge_roots) = match resolve_arm {
+        ResolveArm::GcOverlapped { resolution, early } => {
+            timer.phase("resolve");
+            let merge_roots = bald_gc_mark::gc_finish(
+                early,
+                gc_inputs(gc, files, &resolution, &mut discarded, undefined),
+            );
+            (resolution, merge_roots)
+        }
+        ResolveArm::GcAfterResolve(mid, gc_pre) => {
+            let resolution = finish(mid)?;
+            timer.phase("resolve");
+            let merge_roots = bald_gc_mark::collect_after_resolve(
+                input_context.storage(),
+                gc_pre,
+                gc_inputs(gc, files, &resolution, &mut discarded, undefined),
+            );
+            (resolution, merge_roots)
+        }
+        ResolveArm::WithoutGc(mid) => {
+            let resolution = finish(mid)?;
+            timer.phase("resolve");
+            (resolution, None)
+        }
+    };
+    if let Some(before) = before_gc {
+        report_collected_sections(files, &before, &discarded);
+    }
+    Ok(ResolutionOutput {
+        discarded,
+        resolution,
+        merge_roots,
+        pre_core,
+    })
+}
+
+fn gc_inputs<'a, 'link>(
+    options: GcOptions<'a>,
+    files: &'a [bald_input_types::FileRef<'link>],
+    resolution: &'a resolve_types::Resolution<'link>,
+    discarded: &'a mut [Option<Vec<bool>>],
+    undefined: &'a [String],
+) -> bald_gc_mark::GcInputs<'a, 'link> {
+    bald_gc_mark::GcInputs {
+        files,
+        resolution,
+        discarded,
+        entry: options.entry,
+        undefined,
+        keep_exported: options.keep_exported,
+        script: options.script,
+    }
+}
+
+fn report_collected_sections(
+    files: &[bald_input_types::FileRef<'_>],
+    before: &[Option<Vec<bool>>],
+    after: &[Option<Vec<bool>>],
+) {
+    for (file_index, object) in files.iter().enumerate() {
+        let Some(now) = &after[file_index] else {
+            continue;
+        };
+        let was = before[file_index].as_deref().unwrap_or(&[]);
+        for (shndx, section) in object.sections.iter().enumerate() {
+            if now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) {
+                println!(
+                    "bald: removing unused section '{}' in file '{}'",
+                    String::from_utf8_lossy(object.section_name(section)),
+                    object.name
+                );
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+[package]
+name = "bald-output-policy"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

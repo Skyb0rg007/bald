@@ -1,0 +1,349 @@
+//! PE guards around the shared null-link proof and commit machinery.
+use super::LinkRequest;
+use bald_input_cache_io::stat_path;
+use bald_input_cache_state::{CacheCommit, CacheRecorder, veto_null};
+use bald_input_load::InputContext;
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+pub fn exists(cache: CacheRecorder<'_>, path: &Path) -> bool {
+    let found = path.exists();
+    if !found {
+        bald_input_cache_state::note_miss(cache, path);
+    }
+    found
+}
+pub fn is_file(cache: CacheRecorder<'_>, path: &Path) -> bool {
+    let found = path.is_file();
+    if !found {
+        bald_input_cache_state::note_miss(cache, path);
+    }
+    found
+}
+fn proof_path(cache: CacheCommit<'_>) -> Option<PathBuf> {
+    let mut path = cache.cache_path()?.as_os_str().to_owned();
+    path.push(".pe-outputs");
+    Some(path.into())
+}
+fn output_proof(paths: &[PathBuf]) -> Option<Vec<u8>> {
+    let mut bytes = b"BPEOUT01".to_vec();
+    for path in paths {
+        let name = path.to_str()?;
+        bytes.extend_from_slice(&u32::try_from(name.len()).ok()?.to_le_bytes());
+        bytes.extend_from_slice(name.as_bytes());
+        if let Some((metadata, id)) = stat_path(path) {
+            if !metadata.is_file() {
+                return None;
+            }
+            bytes.push(1);
+            for value in [id.size, id.mtime_ns, id.inode, id.device] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+        } else if !path.exists() {
+            bytes.push(0);
+        } else {
+            return None;
+        }
+    }
+    Some(bytes)
+}
+
+/// Prove all PE side outputs before allowing the shared cache to reuse an image.
+pub fn try_relink(
+    context: &InputContext<'_>,
+    cache: CacheCommit<'_>,
+    request: &LinkRequest<'_, '_>,
+    stats: bool,
+    timer: &mut bald_timing::Timer,
+) -> Option<bald_error::Result<()>> {
+    if !context.cache_read().is_enabled() {
+        return None;
+    }
+    let paths: Vec<_> = [
+        &request.options.pdb,
+        &request.options.out_implib,
+        &request.options.output_def,
+    ]
+    .into_iter()
+    .flatten()
+    .cloned()
+    .collect();
+    let valid = proof_path(cache)
+        .and_then(|path| read_bounded(&path, 1 << 20))
+        .zip(output_proof(&paths))
+        .is_some_and(|(old, now)| old == now);
+    if !valid {
+        if stats {
+            eprintln!(
+                "bald: fast relink fell back to full link: PE side outputs changed or proof unavailable"
+            );
+        }
+        return None;
+    }
+    let verdict = bald_fast_relink_probe::cached_fast_relink(context.cache_read(), request.inputs);
+    if matches!(
+        verdict,
+        bald_fast_relink_plan::FastVerdict::Full(
+            bald_fast_relink_plan::FastRelinkMiss::PatchProofFailed
+        )
+    ) && let Some(result) = patch(context, cache, request, timer)
+    {
+        return Some(result);
+    }
+    if !matches!(verdict, bald_fast_relink_plan::FastVerdict::Full(_))
+        && let Some(loaded) = context.cache_read().loaded()
+        && let Some(mut notes) =
+            bald_input_cache_format::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
+    {
+        for _ in 0..notes.counts.notes {
+            if let Some(note) = notes.cursor.next_note() {
+                context.record_cached_dependency(Path::new(note.path));
+            }
+        }
+    }
+    bald_fast_relink::complete_fast_relink(
+        cache,
+        verdict,
+        request.output,
+        request.output_transaction,
+        stats,
+        timer,
+    )
+    .map(|r| r.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
+}
+
+pub fn record_outputs<'a>(context: &InputContext<'a>, cache: CacheCommit<'a>, paths: &[PathBuf]) {
+    if !context.cache_read().is_enabled() {
+        return;
+    }
+    let Some(path) = proof_path(cache) else {
+        return;
+    };
+    if output_proof(paths)
+        .and_then(|bytes| save_bytes(&path, &bytes))
+        .is_none()
+    {
+        veto_null(context.cache_recorder());
+    }
+}
+
+fn patch_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
+    let mut path = cache.cache_path()?.as_os_str().to_owned();
+    path.push(".pe-patch");
+    Some(path.into())
+}
+fn save_bytes(path: &Path, bytes: &[u8]) -> Option<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).ok()?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).ok()?;
+    file.write_all(bytes).ok()?;
+    file.persist(path).ok()?;
+    Some(())
+}
+pub fn save_patch(context: &InputContext<'_>, bytes: &[u8]) {
+    if let Some(path) = patch_path(context.cache_read()) {
+        let _ = save_bytes(&path, bytes);
+    }
+}
+fn patch(
+    context: &InputContext<'_>,
+    cache: CacheCommit<'_>,
+    request: &LinkRequest<'_, '_>,
+    timer: &mut bald_timing::Timer,
+) -> Option<bald_error::Result<()>> {
+    use bald_input_cache_fingerprint::probe_hash;
+    use bald_input_cache_format::{CacheHeader, DecodedCacheNotes};
+    use bald_input_cache_io::{read_stable_patch_candidate, stat_file, write_at};
+    use bald_pe_write_link::incremental;
+    use std::collections::BTreeMap;
+    let loaded = context.cache_read().loaded()?;
+    let args = bald_input_cache_state::args_identity(context.cache_read())?;
+    if loaded.args_hash != args.args_hash() || request.icf.enabled() || request.options.auto_import
+    {
+        return None;
+    }
+    let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)?;
+    let mut changed = BTreeMap::new();
+    let mut repairs = Vec::new();
+    let mut budget = 0u64;
+    for _ in 0..notes.counts.notes {
+        let note = notes.cursor.next_note()?;
+        let (_, id) = stat_path(Path::new(note.path))?;
+        if id.size == note.size && id.mtime_ns == note.mtime_ns {
+            continue;
+        }
+        budget = budget.checked_add(id.size)?;
+        if budget > 256 << 20 {
+            return None;
+        }
+        let (data, mtime) = read_stable_patch_candidate(note.path, id, 256 << 20)?;
+        let digest = probe_hash(&data);
+        repairs.push((note.size_field_offset, data.len() as u64));
+        repairs.push((note.mtime_field_offset, mtime));
+        repairs.push((note.content_hash_field_offset, digest));
+        if digest != note.content_hash {
+            changed.insert(note.path.to_owned(), data);
+        }
+    }
+    if changed.is_empty() {
+        return None;
+    }
+    let snapshot_path = patch_path(context.cache_read())?;
+    let encoded = read_bounded(&snapshot_path, 128 << 20)?;
+    if encoded.len() > 128 << 20 {
+        return None;
+    }
+    let (_, identity) = stat_path(request.output)?;
+    let (mut image, _) =
+        read_stable_patch_candidate(request.output.to_str()?, identity, 4u64 << 30)?;
+    timer.phase("pe-patch-load");
+    let mut plan = incremental::prepare(&encoded, &changed, &image)?;
+    timer.phase("pe-patch-image");
+    let pdb = if let Some(path) = &request.options.pdb {
+        let (_, id) = stat_path(path)?;
+        let (bytes, _) = read_stable_patch_candidate(path.to_str()?, id, 4u64 << 30)?;
+        timer.phase("pe-patch-pdb-load");
+        let writes = incremental::prepare_pdb(
+            &mut plan,
+            &bytes,
+            request.options.pdb_page_size,
+            &mut |name| timer.phase(name),
+        )?;
+        timer.phase("pe-patch-pdb-prepare");
+        Some((path, id, writes))
+    } else {
+        None
+    };
+    for (at, bytes) in &plan.writes {
+        image
+            .get_mut(*at..at.checked_add(bytes.len())?)?
+            .copy_from_slice(bytes);
+    }
+    let snapshot = incremental::finish_snapshot(plan.snapshot, &image);
+    // Open all destinations and recheck identities before modifying anything.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(request.output)
+        .ok()?;
+    if stat_file(&file)? != identity {
+        return None;
+    }
+    let pdb_file = if let Some((path, id, writes)) = pdb {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .ok()?;
+        if stat_file(&file)? != id {
+            return None;
+        }
+        Some((path, file, writes))
+    } else {
+        None
+    };
+    let cache_file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(cache.cache_path()?)
+        .ok()?;
+    let write_all = |file: &std::fs::File, mut bytes: &[u8], mut at: u64| -> std::io::Result<()> {
+        while !bytes.is_empty() {
+            let n = write_at(file, bytes, at)?;
+            if n == 0 {
+                return Err(std::io::ErrorKind::WriteZero.into());
+            }
+            bytes = &bytes[n..];
+            at += n as u64;
+        }
+        Ok(())
+    };
+    let result = (|| -> anyhow::Result<()> {
+        // Invalidate both argument routes before mutation. A crash or failed
+        // cache write cannot leave a reusable proof for a partially patched image.
+        for patch in [
+            CacheHeader::args_hash_patch(0),
+            CacheHeader::rename_args_hash_patch(0),
+        ] {
+            write_all(&cache_file, patch.bytes(), patch.offset() as u64)?;
+        }
+        request
+            .output_transaction
+            .track_opened(request.output, &file)?;
+        if let Some((path, pdb, _)) = &pdb_file {
+            request.output_transaction.track_opened(path, pdb)?;
+        }
+        for (at, bytes) in &plan.writes {
+            write_all(&file, bytes, *at as u64)?;
+        }
+        if let Some((_, pdb, writes)) = &pdb_file {
+            for (at, bytes) in &writes.writes {
+                write_all(pdb, bytes, *at as u64)?;
+            }
+            pdb.set_len(writes.len as u64)?;
+            pdb.sync_data()?;
+        }
+        file.sync_data()?;
+        bald_input_cache_io::touch_modified(request.output)?;
+        timer.phase("pe-patch-write");
+        // Commit the new snapshot before restoring the reusable cache header.
+        let mut valid = save_bytes(&snapshot_path, &snapshot).is_some();
+        for (at, value) in repairs {
+            valid &= write_all(&cache_file, &value.to_le_bytes(), at as u64).is_ok();
+        }
+        let sides: Vec<_> = [
+            &request.options.pdb,
+            &request.options.out_implib,
+            &request.options.output_def,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+        valid &= proof_path(cache)
+            .zip(output_proof(&sides))
+            .is_some_and(|(p, b)| save_bytes(&p, &b).is_some());
+        if valid && let Some((_, id)) = stat_path(request.output) {
+            let identity_patch = CacheHeader::output_identity_patch(id);
+            write_all(
+                &cache_file,
+                identity_patch.bytes(),
+                identity_patch.offset() as u64,
+            )?;
+            for patch in [
+                CacheHeader::rename_args_hash_patch(args.rename_args_hash()),
+                CacheHeader::args_hash_patch(args.args_hash()),
+            ] {
+                write_all(&cache_file, patch.bytes(), patch.offset() as u64)?;
+            }
+        }
+        if let Some(mut notes) =
+            bald_input_cache_format::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
+        {
+            for _ in 0..notes.counts.notes {
+                if let Some(note) = notes.cursor.next_note() {
+                    context.record_cached_dependency(Path::new(note.path));
+                }
+            }
+        }
+        bald_input_cache_state::mark_fast_relink_committed(cache);
+        timer.phase("patch-link");
+        Ok(())
+    })();
+    Some(result.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
+}
+
+fn read_bounded(path: &Path, maximum: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > maximum as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(maximum as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= maximum).then_some(bytes)
+}

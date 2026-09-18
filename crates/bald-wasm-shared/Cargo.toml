@@ -1,0 +1,7 @@
+[package]
+name = "bald-wasm-shared"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-binary = { path = "../bald-wasm-binary" }

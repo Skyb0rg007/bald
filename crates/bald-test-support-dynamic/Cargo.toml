@@ -1,0 +1,7 @@
+[package]
+name = "bald-test-support-dynamic"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-test-support-base = { path = "../bald-test-support-base" }

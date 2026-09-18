@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-dyn-tables = { path = "../bald-output-dyn-tables" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
-bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-relr = { path = "../bald-elf-relr" }
@@ -15,7 +15,6 @@ bald-input-types = { path = "../bald-input-types" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
-bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-output-dyn-meta = { path = "../bald-output-dyn-meta" }
 bald-output-dyn-symbols = { path = "../bald-output-dyn-symbols" }
 bald-output-plt = { path = "../bald-output-plt" }

@@ -1,0 +1,510 @@
+use crate::{Options, object::*};
+use anyhow::{Result, ensure};
+use hashbrown::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub type Ref = (usize, usize);
+// Input bytes and generated spellings are retained for the entire link.
+// The selection table and symbol records share those immutable names.
+pub use crate::definitions::Definitions;
+
+use bald_wasm_resolution::link::function_type_index;
+use bald_wasm_select::select::*;
+pub struct ImportsInputs<'ctx, 'a> {
+    pub active: Vec<bool>,
+    pub defs: Definitions<'a>,
+    pub diagnostics: &'ctx bald_args_diagnostics::Diagnostics,
+    pub exports: BTreeMap<String, (usize, usize)>,
+    pub libraries: Vec<bald_wasm_dso::dso::Library>,
+    pub live_code: bald_wasm_values::reachable::Reachable,
+    pub live_data: bald_wasm_values::reachable::Reachable,
+    pub live_symbols: bald_wasm_values::reachable::Reachable,
+    pub memory64: bool,
+    pub objects: Vec<bald_wasm_object::object::Object<'a>>,
+    pub opts: &'ctx Options,
+    pub pointer_type: u8,
+    pub resolution_cache: bald_wasm_values::values::ResolutionCache,
+    pub shared_definitions: hashbrown::HashMap<String, usize>,
+    pub table64: bool,
+    pub timer: &'ctx mut bald_timing::Timer,
+    pub type_maps: Vec<Vec<u32>>,
+    pub want_ctors: bool,
+    pub stubs: hashbrown::HashMap<String, Vec<String>>,
+    pub linker_names: BTreeSet<String>,
+}
+pub struct Imports<'a> {
+    pub active: Vec<bool>,
+    pub defs: Definitions<'a>,
+    pub dynamic_got: BTreeMap<(usize, usize), u32>,
+    pub exports: BTreeMap<String, (usize, usize)>,
+    pub global_imports: Vec<bald_wasm_object::object::Import<'a>>,
+    pub imports: Vec<(bald_wasm_object::object::Import<'a>, u32)>,
+    pub libraries: Vec<bald_wasm_dso::dso::Library>,
+    pub live_code: bald_wasm_values::reachable::Reachable,
+    pub live_data: bald_wasm_values::reachable::Reachable,
+    pub memory64: bool,
+    pub objects: Vec<bald_wasm_object::object::Object<'a>>,
+    pub pointer_type: u8,
+    pub resolution_cache: bald_wasm_values::values::ResolutionCache,
+    pub symbols: Vec<(usize, usize)>,
+    pub synthetic_global_ids: hashbrown::HashMap<String, u32>,
+    pub synthetic_globals: Vec<(String, bool)>,
+    pub table64: bool,
+    pub tag_imports: Vec<(bald_wasm_object::object::Import<'a>, u32)>,
+    pub type_maps: Vec<Vec<u32>>,
+    pub values: bald_wasm_values::values::SymbolValues,
+    pub want_ctors: bool,
+    pub weak_functions: Vec<((usize, usize), u32)>,
+}
+
+pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
+    let ImportsInputs {
+        active,
+        defs,
+        diagnostics,
+        mut exports,
+        libraries,
+        live_code,
+        live_data,
+        live_symbols,
+        memory64,
+        objects,
+        opts,
+        pointer_type,
+        resolution_cache,
+        shared_definitions,
+        table64,
+        timer,
+        type_maps,
+        mut want_ctors,
+        stubs,
+        linker_names,
+    } = input;
+    let resolve = |r| {
+        resolution_cache.resolve(r, || {
+            bald_wasm_resolution::link::resolve(&objects, &defs, r)
+        })
+    };
+    let mut imports = Vec::<(Import, u32)>::new();
+    let mut import_ids = HashMap::new();
+    crate::reports::garbage_collection(opts, &objects, &active, &live_code, &live_data);
+    let symbols = live_symbols.into_sorted_positions();
+    let mut values = crate::values::SymbolValues::for_sorted_keys(objects.len(), &symbols);
+    let mut synthetic_globals = Vec::new();
+    let mut synthetic_global_ids = HashMap::new();
+    let mut weak_functions = Vec::new();
+    let mut tag_imports = Vec::<(Import, u32)>::new();
+    let mut tag_import_ids = HashMap::new();
+    let mut global_imports = Vec::<Import>::new();
+    let mut global_import_ids = HashMap::new();
+    let mut dynamic_got = BTreeMap::new();
+    let mut synthetic_refs = Vec::new();
+    if opts.pic() {
+        for (name, mutable) in [
+            ("__memory_base", false),
+            ("__table_base", false),
+            ("__stack_pointer", true),
+        ] {
+            global_import_ids.insert(("env", name), global_imports.len() as u32);
+            global_imports.push(Import {
+                module: "env",
+                name,
+                ty: u32::from(pointer_type) | (u32::from(mutable) << 8),
+            });
+        }
+    }
+    if opts.pic() && memory64 && !table64 {
+        global_imports.push(Import {
+            module: "env",
+            name: "__table_base32",
+            ty: 0x7f,
+        });
+    }
+    let warn_unresolved = opts.warn_unresolved && !opts.ignore_undefined && !opts.import_dynamic;
+    let mut warned = BTreeSet::new();
+    let mut warn = |symbol: &Symbol, object: &Object| {
+        if warn_unresolved && !symbol.weak() && warned.insert(symbol.name.to_owned()) {
+            diagnostics.warn(format_args!(
+                "undefined symbol: {} (in {})",
+                symbol.name, object.name
+            ));
+        }
+    };
+    let mut unresolved_errors = BTreeSet::new();
+    for r in &symbols {
+        let o = &objects[r.0];
+        let s = &o.symbols[r.1];
+        if !s.undefined() {
+            continue;
+        }
+        if let Some(&index) = shared_definitions.get(s.name) {
+            let library = &libraries[index];
+            let export = &library.exports[s.name];
+            ensure!(
+                export.flags & 0x100 == 0
+                    || (opts.shared_memory && s.kind == 1 && s.flags & 0x100 != 0),
+                "dynamic TLS import {} requires a TLS declaration and --shared-memory",
+                s.name
+            );
+            let compatible = match s.kind {
+                0 => {
+                    export.kind == wasmparser::ExternalKind::Func
+                        && (!opts.check_shared_signatures
+                            || library.types.equivalent(
+                                export.type_index,
+                                &o.type_info,
+                                function_type_index(&objects, *r)?,
+                            ))
+                }
+                1 => {
+                    export.kind == wasmparser::ExternalKind::Global
+                        && export.ty == u32::from(pointer_type)
+                }
+                2 => {
+                    export.kind == wasmparser::ExternalKind::Global
+                        && crate::types::same_value(
+                            export.ty,
+                            &library.types,
+                            o.globals[s.index as usize].ty,
+                            &o.type_info,
+                        )
+                }
+                4 => {
+                    export.kind == wasmparser::ExternalKind::Tag
+                        && library.types.equivalent(
+                            export.type_index,
+                            &o.type_info,
+                            o.tag_imports[s.index as usize].ty,
+                        )
+                }
+                _ => false,
+            };
+            ensure!(
+                compatible,
+                "shared-library symbol type mismatch for {} in {}",
+                s.name,
+                library.name
+            );
+        }
+        match (s.kind, s.name) {
+            (0, "__wasm_call_ctors") => want_ctors = true,
+            (0, "__wasm_apply_data_relocs") if opts.pic() => {
+                ensure!(
+                    function_signature_is(&objects, *r, &[])?,
+                    "invalid __wasm_apply_data_relocs signature"
+                );
+            }
+            (2, name @ ("__memory_base" | "__table_base" | "__stack_pointer")) if opts.pic() => {
+                // LLVM objects may declare base globals mutable. The PIC ABI
+                // supplies immutable bases; the stack pointer remains mutable.
+                let index = global_import_ids[&("env", name)];
+                ensure!(
+                    o.globals[s.index as usize].ty & 0xff == u32::from(pointer_type)
+                        && (name != "__stack_pointer"
+                            || o.globals[s.index as usize].ty & 0x100 != 0),
+                    "invalid PIC global type for {name} in {}: {:#x}, expected {:#x}",
+                    o.name,
+                    o.globals[s.index as usize].ty,
+                    global_imports[index as usize].ty
+                );
+                values.insert(*r, u64::from(index));
+            }
+            (0, "__wasm_init_tls") if opts.shared_memory => {
+                ensure!(
+                    function_signature_is(
+                        &objects,
+                        *r,
+                        &[if memory64 {
+                            wasmparser::ValType::I64
+                        } else {
+                            wasmparser::ValType::I32
+                        }]
+                    )?,
+                    "invalid __wasm_init_tls signature"
+                );
+            }
+            (
+                2,
+                name @ ("__stack_pointer" | "__memory_base" | "__table_base" | "__tls_base"
+                | "__tls_size" | "__tls_align"),
+            ) => {
+                ensure!(
+                    opts.shared_memory || !matches!(name, "__tls_size" | "__tls_align"),
+                    "{name} requires --shared-memory"
+                );
+                let mutable = o.globals[s.index as usize].ty & 0x100 != 0;
+                if opts.shared_memory && name.starts_with("__tls_") {
+                    ensure!(
+                        mutable == (name == "__tls_base"),
+                        "invalid mutability for {name}"
+                    );
+                }
+                ensure!(
+                    o.globals[s.index as usize].ty
+                        == u32::from(pointer_type) | (u32::from(mutable) << 8),
+                    "invalid {name} type: {:#x}",
+                    o.globals[s.index as usize].ty
+                );
+                let next = synthetic_globals.len() as u32;
+                let id = *synthetic_global_ids
+                    .entry(name.to_owned())
+                    .or_insert_with(|| {
+                        synthetic_globals.push((name.to_owned(), mutable));
+                        next
+                    });
+                ensure!(
+                    name != "__stack_pointer" || mutable,
+                    "stack pointer must be mutable"
+                );
+                ensure!(
+                    synthetic_globals[id as usize].1 == mutable,
+                    "global type mismatch for {name}"
+                );
+                synthetic_refs.push((*r, id));
+            }
+            (5, "__indirect_function_table") => {}
+            (5, _) => {
+                if !(opts.allow_undefined
+                    || opts.import_dynamic
+                    || opts.allowed_undefined.contains(s.name)
+                    || o.tables[s.index as usize].module != "env")
+                {
+                    unresolved_errors
+                        .insert(format!("undefined symbol: {} (in {})", s.name, o.name));
+                }
+            }
+            (1, name) if linker_names.contains(name) => {}
+            (1, _)
+                if (s.weak() && !opts.pic())
+                    || (!opts.import_dynamic
+                        && (opts.ignore_undefined
+                            || warn_unresolved
+                            || opts.allowed_undefined.contains(s.name))) =>
+            {
+                if !opts.allowed_undefined.contains(s.name) {
+                    warn(s, o);
+                }
+                values.insert(*r, 0);
+            }
+            (1, _) if opts.import_dynamic => {
+                let key = ("GOT.mem", s.name);
+                let index = *global_import_ids.entry(key).or_insert_with(|| {
+                    let index = global_imports.len() as u32;
+                    global_imports.push(Import {
+                        module: "GOT.mem",
+                        name: s.name,
+                        ty: 0x100 | u32::from(pointer_type),
+                    });
+                    index
+                });
+                dynamic_got.insert(*r, index);
+                values.insert(*r, 0);
+            }
+            (0, _)
+                if (s.weak() && !opts.pic())
+                    || ((opts.ignore_undefined || warn_unresolved)
+                        && !opts.allow_undefined
+                        && !opts.allowed_undefined.contains(s.name)
+                        && !stubs.contains_key(s.name)
+                        && s.flags & 0x40 == 0
+                        && o.imports[s.index as usize].module == "env") =>
+            {
+                warn(s, o);
+                weak_functions.push((*r, type_maps[r.0][o.imports[s.index as usize].ty as usize]));
+            }
+
+            (0, _)
+                if opts.allow_undefined
+                    || opts.import_dynamic
+                    || opts.allowed_undefined.contains(s.name)
+                    || stubs.contains_key(s.name)
+                    || s.flags & 0x40 != 0
+                    || o.imports[s.index as usize].module != "env" =>
+            {
+                ensure!(
+                    !s.weak() || opts.pic(),
+                    "undefined weak function {} is unsupported",
+                    s.name
+                );
+                let import = &o.imports[s.index as usize];
+                let ty = type_maps[r.0][import.ty as usize];
+                let key = (import.module, import.name);
+                let index = if let Some(&(index, old_ty)) = import_ids.get(&key) {
+                    ensure!(old_ty == ty, "import signature mismatch for {}", s.name);
+                    index
+                } else {
+                    let index = imports.len() as u32;
+                    import_ids.insert(key, (index, ty));
+                    imports.push((import.clone(), ty));
+                    index
+                };
+                values.insert(*r, u64::from(index));
+            }
+            (2, _)
+                if opts.allow_undefined
+                    || opts.import_dynamic
+                    || opts.allowed_undefined.contains(s.name)
+                    || o.globals[s.index as usize].module != "env" =>
+            {
+                let import = &o.globals[s.index as usize];
+                let ty = crate::types::remap_value(import.ty, &type_maps[r.0])?;
+                let key = (import.module, import.name);
+                let index = if let Some(&index) = global_import_ids.get(&key) {
+                    ensure!(
+                        global_imports[index as usize].ty == ty,
+                        "global import type mismatch for {}",
+                        s.name
+                    );
+                    index
+                } else {
+                    let index = global_imports.len() as u32;
+                    global_import_ids.insert(key, index);
+                    global_imports.push(Import {
+                        ty,
+                        ..import.clone()
+                    });
+                    index
+                };
+                values.insert(*r, u64::from(index));
+            }
+            (4, _)
+                if opts.allow_undefined
+                    || opts.import_dynamic
+                    || opts.allowed_undefined.contains(s.name)
+                    || o.tag_imports[s.index as usize].module != "env" =>
+            {
+                let import = &o.tag_imports[s.index as usize];
+                let ty = type_maps[r.0][import.ty as usize];
+                let key = (import.module, import.name);
+                let index = if let Some(&index) = tag_import_ids.get(&key) {
+                    ensure!(
+                        tag_imports[index as usize].1 == ty,
+                        "tag type mismatch for {}",
+                        s.name
+                    );
+                    index
+                } else {
+                    let index = tag_imports.len() as u32;
+                    tag_import_ids.insert(key, index);
+                    tag_imports.push((import.clone(), ty));
+                    index
+                };
+                values.insert(*r, u64::from(index));
+            }
+            _ => {
+                unresolved_errors.insert(format!("undefined symbol: {} (in {})", s.name, o.name));
+            }
+        }
+    }
+    ensure!(
+        unresolved_errors.is_empty(),
+        "{}",
+        diagnostics
+            .apply_error_limit(unresolved_errors.into_iter().collect())
+            .join("\n")
+    );
+    if opts.pic() {
+        for (oi, ci) in live_code.iter() {
+            ensure!(
+                !objects[oi]
+                    .relocs(&objects[oi].code[ci])
+                    .iter()
+                    .any(|r| matches!(r.kind, 1..=5 | 14..=16 | 18 | 19)),
+                "PIC output requires position-independent code; compile with -fPIC"
+            );
+        }
+        ensure!(
+            opts.shared_memory
+                || !symbols
+                    .iter()
+                    .any(|r| objects[r.0].symbols[r.1].flags & 0x100 != 0),
+            "PIC TLS requires --shared-memory"
+        );
+        let mut imported_addresses = BTreeSet::new();
+        for (oi, chunk) in live_code
+            .iter()
+            .map(|(oi, ci)| (oi, &objects[oi].code[ci]))
+            .chain(live_data.iter().map(|(oi, di)| (oi, &objects[oi].data[di])))
+        {
+            ensure!(
+                !chunk.tls || opts.shared_memory,
+                "PIC TLS requires --shared-memory"
+            );
+            for rel in objects[oi].relocs(chunk) {
+                if !matches!(rel.kind, 2 | 5 | 7 | 13 | 16 | 19) {
+                    continue;
+                }
+                let r = resolve((oi, rel.index()));
+                let s = &objects[r.0].symbols[r.1];
+                if matches!(s.kind, 0 | 1)
+                    && !s.absolute()
+                    && (s.undefined()
+                        || (opts.shared && !opts.symbolic && !s.local() && s.flags & 4 == 0))
+                    && !dynamic_got.contains_key(&r)
+                {
+                    imported_addresses.insert(r);
+                }
+            }
+        }
+        for r in imported_addresses {
+            let s = &objects[r.0].symbols[r.1];
+            if !s.undefined() {
+                // Even --no-export-dynamic must expose definitions needed by GOT lookup.
+                add_export(
+                    &mut exports,
+                    crate::wrap::output_name(opts, s.name).into(),
+                    r,
+                )?;
+            }
+            let index = global_imports.len() as u32;
+            global_imports.push(Import {
+                module: if s.kind == 0 { "GOT.func" } else { "GOT.mem" },
+                name: s.name,
+                ty: 0x100 | u32::from(pointer_type),
+            });
+            dynamic_got.insert(r, index);
+        }
+    }
+
+    if opts.shared_memory {
+        for (name, mutable) in [
+            ("__tls_base", true),
+            ("__tls_size", false),
+            ("__tls_align", false),
+        ] {
+            if !synthetic_global_ids.contains_key(name) {
+                synthetic_global_ids.insert(name.to_owned(), synthetic_globals.len() as u32);
+                synthetic_globals.push((name.to_owned(), mutable));
+            }
+        }
+    }
+    for (r, index) in synthetic_refs {
+        values.insert(r, u64::from(global_imports.len() as u32 + index));
+    }
+    timer.phase("wasm-imports");
+
+    Ok(Imports {
+        active,
+        defs,
+        dynamic_got,
+        exports,
+        global_imports,
+        imports,
+        libraries,
+        live_code,
+        live_data,
+        memory64,
+        objects,
+        pointer_type,
+        resolution_cache,
+        symbols,
+        synthetic_global_ids,
+        synthetic_globals,
+        table64,
+        tag_imports,
+        type_maps,
+        values,
+        want_ctors,
+        weak_functions,
+    })
+}

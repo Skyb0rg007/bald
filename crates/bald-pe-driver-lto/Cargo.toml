@@ -1,0 +1,15 @@
+[package]
+name = "bald-pe-driver-lto"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+bald-coff = { path = "../bald-coff" }
+bald-input-load = { path = "../bald-input-load" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+rayon.workspace = true
+rustc-hash.workspace = true

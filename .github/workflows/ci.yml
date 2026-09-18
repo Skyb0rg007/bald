@@ -24,6 +24,8 @@ jobs:
         run: uv python install
       - name: Toolchain
         run: rustup show active-toolchain
+      - name: Crate size
+        run: uv run --managed-python --script scripts/check-crate-size.py
       - name: Format
         run: |
           cargo fmt --all -- --check

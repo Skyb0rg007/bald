@@ -1,0 +1,199 @@
+//! Link reports use the same selected inputs and live chunks as code generation.
+use crate::{Options, object::Object};
+use anyhow::Result;
+
+pub fn parse<'a>(opts: &Options, name: String, bytes: &'a [u8]) -> Result<Object<'a>> {
+    let object = crate::parse::parse_for_link(opts, name, bytes)?;
+    parsed(opts, &object);
+    Ok(object)
+}
+
+pub fn parsed(opts: &Options, object: &Object<'_>) {
+    if object.name.starts_with("<linker-") {
+        return;
+    }
+    if opts.trace {
+        println!("{}", object.name);
+    }
+    for symbol in &object.symbols {
+        if !symbol.local() && opts.trace_symbols.contains(symbol.name) {
+            println!(
+                "{}: {} {}",
+                object.name,
+                if symbol.undefined() {
+                    "reference to"
+                } else {
+                    "definition of"
+                },
+                symbol.name
+            );
+        }
+    }
+}
+
+pub fn extracted(opts: &Options, rows: &[(String, String, String)]) -> Result<()> {
+    if let Some(path) = &opts.why_extract {
+        let mut text = String::from("reference\textracted\tsymbol\n");
+        for (reference, extracted, symbol) in rows {
+            text.push_str(&format!("{reference}\t{extracted}\t{symbol}\n"));
+        }
+        std::fs::write(path, text)?;
+    }
+    Ok(())
+}
+
+pub fn garbage_collection(
+    opts: &Options,
+    objects: &[Object],
+    active: &[bool],
+    code: &crate::reachable::Reachable,
+    data: &crate::reachable::Reachable,
+) {
+    if !opts.print_gc || !opts.gc {
+        return;
+    }
+    for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for (ci, _) in o.code.iter().enumerate() {
+            if !code.contains(&(oi, ci)) {
+                let name = o
+                    .symbols
+                    .iter()
+                    .find(|s| s.kind == 0 && s.index as usize == o.imports.len() + ci)
+                    .map_or("<anonymous>", |s| s.name);
+                println!("removing unused section {}:({name})", o.name);
+            }
+        }
+        for (di, name) in o.data_names.iter().enumerate() {
+            if !data.contains(&(oi, di)) {
+                println!("removing unused section {}:({name})", o.name);
+            }
+        }
+    }
+}
+
+pub enum Location {
+    Function(u32),
+    Data {
+        segment: Option<u32>,
+        offset: u64,
+        address: u64,
+    },
+    Index(u64),
+}
+pub struct MapSymbol {
+    pub location: Location,
+    pub size: u64,
+    pub name: String,
+    pub source: String,
+}
+pub fn map(
+    opts: &Options,
+    bytes: &[u8],
+    imported_functions: u32,
+    symbols: Vec<MapSymbol>,
+) -> Result<()> {
+    use crate::binary::Reader;
+    use std::fmt::Write;
+    if !opts.print_map && opts.map.is_none() {
+        return Ok(());
+    }
+    let mut text = String::from("    Addr      Off     Size Out     In      Symbol\n");
+    let mut reader = Reader::new(bytes);
+    reader.take(8)?;
+    let mut functions = Vec::new();
+    let mut segments = Vec::new();
+    while !reader.done() {
+        let start = reader.pos;
+        let id = reader.byte()?;
+        let payload = reader.blob()?;
+        let base = reader.pos - payload.len();
+        let mut body = Reader::new(payload);
+        let label = match id {
+            0 => body.name()?,
+            1 => "TYPE".into(),
+            2 => "IMPORT".into(),
+            3 => "FUNCTION".into(),
+            4 => "TABLE".into(),
+            5 => "MEMORY".into(),
+            6 => "GLOBAL".into(),
+            7 => "EXPORT".into(),
+            8 => "START".into(),
+            9 => "ELEM".into(),
+            10 => "CODE".into(),
+            11 => "DATA".into(),
+            12 => "DATACOUNT".into(),
+            13 => "TAG".into(),
+            _ => format!("SECTION{id}"),
+        };
+        writeln!(
+            text,
+            "{:8x} {start:8x} {:8x} {label}",
+            0,
+            reader.pos - start
+        )?;
+        if id == 10 {
+            for _ in 0..body.u32()? {
+                let code = body.blob()?;
+                functions.push(((base + body.pos - code.len()) as u64, code.len() as u64));
+            }
+        } else if id == 11 {
+            for _ in 0..body.u32()? {
+                let flags = body.u32()?;
+                if flags == 2 {
+                    body.u32()?;
+                }
+                if flags != 1 {
+                    match body.byte()? {
+                        0x41 => {
+                            body.i32()?;
+                        }
+                        0x42 => {
+                            body.i64()?;
+                        }
+                        0x23 => {
+                            body.u32()?;
+                        }
+                        _ => anyhow::bail!("unsupported map data offset"),
+                    }
+                    anyhow::ensure!(body.byte()? == 0x0b, "invalid map data offset");
+                }
+                let data = body.blob()?;
+                segments.push((base + body.pos - data.len()) as u64);
+            }
+        }
+    }
+    for symbol in symbols {
+        let (address, offset, size) = match symbol.location {
+            Location::Function(index) => {
+                let range = index
+                    .checked_sub(imported_functions)
+                    .and_then(|i| functions.get(i as usize))
+                    .copied();
+                (0, range.map_or(0, |r| r.0), range.map_or(0, |r| r.1))
+            }
+            Location::Data {
+                segment,
+                offset,
+                address,
+            } => (
+                address,
+                segment.map_or(0, |i| segments[i as usize] + offset),
+                symbol.size,
+            ),
+            Location::Index(index) => (index, 0, symbol.size),
+        };
+        writeln!(
+            text,
+            "{address:8x} {offset:8x} {size:8x}         {}:({})",
+            symbol.source,
+            crate::metadata::display_name(&symbol.name, opts.demangle)
+        )?;
+    }
+    if opts.print_map {
+        print!("{text}");
+    }
+    if let Some(path) = &opts.map {
+        std::fs::write(path, text)?;
+    }
+    Ok(())
+}

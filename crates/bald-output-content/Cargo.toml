@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-content-tables = { path = "../bald-output-content-tables" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
-libc.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }

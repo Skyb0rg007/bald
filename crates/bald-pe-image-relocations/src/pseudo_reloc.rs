@@ -1,0 +1,185 @@
+//! MinGW v2 runtime fixups for references initially linked to an IAT slot.
+use crate::symbols::{ImportAddresses, Symbols};
+use anyhow::{Context, Result, bail, ensure};
+use bald_coff::*;
+use bald_pe_write_plan::PeOptions;
+use bald_pe_write_prepare::Prepared;
+use bald_pe_write_types::OutputSectionId;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+struct Entry<'a> {
+    import: &'a str,
+    out: OutputSectionId,
+    offset: u64,
+    bits: u32,
+}
+pub struct Table<'a> {
+    entries: Vec<Entry<'a>>,
+}
+
+pub fn reserve<'a>(
+    objects: &[CoffObject<'_>],
+    prepared: &mut Prepared<'_>,
+    opts: &'a PeOptions,
+) -> Result<Table<'a>> {
+    let mut table = Table {
+        entries: Vec::new(),
+    };
+    if !opts.auto_import {
+        return Ok(table);
+    }
+    // Real definitions win over both automatically generated and user aliases.
+    let placements = &prepared.placements;
+    let defined: FxHashSet<_> = objects
+        .iter()
+        .enumerate()
+        .flat_map(|(oi, object)| {
+            object.symbols.iter().filter_map(move |symbol| {
+                (symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                    && (symbol.section_number == IMAGE_SYM_ABSOLUTE
+                        || (symbol.section_number == 0 && symbol.value != 0)
+                        || (symbol.section_number > 0
+                            && !placements[oi][symbol.section_number as usize - 1].dropped)))
+                    .then_some(object.symbol_name(symbol))
+            })
+        })
+        .collect();
+    let mut imported: FxHashMap<&[u8], &str> = opts
+        .auto_import_symbols
+        .iter()
+        .filter(|name| !defined.contains(name.as_bytes()))
+        .map(|name| (name.as_bytes(), name.as_str()))
+        .collect();
+    loop {
+        let before = imported.len();
+        for &(from, to) in prepared
+            .weak_aliases
+            .iter()
+            .chain(&prepared.directive_aliases)
+        {
+            if defined.contains(from) || imported.contains_key(from) {
+                continue;
+            }
+            // Match the normal resolver's precedence for COFF weak externals.
+            let to = prepared
+                .coff_weak_by_source
+                .get(from)
+                .copied()
+                .unwrap_or(to);
+            if let Some(&target) = imported.get(to) {
+                imported.insert(from, target);
+            }
+        }
+        if imported.len() == before {
+            break;
+        }
+    }
+    for (oi, object) in objects.iter().enumerate() {
+        for (si, section) in object.sections.iter().enumerate() {
+            let placement = prepared.placements[oi][si];
+            if placement.dropped
+                || placement.folded
+                || section.characteristics & IMAGE_SCN_MEM_DISCARDABLE != 0
+                || !prepared.outsecs[placement.out.index()].has_raw
+            {
+                continue;
+            }
+            for reloc in object.relocs(si) {
+                let symbol = object
+                    .symbols
+                    .get(reloc.symbol.index())
+                    .context("auto-import relocation symbol is out of range")?;
+                if symbol.section_number != 0 || symbol.value != 0 {
+                    continue;
+                }
+                let Some(&import) = imported.get(object.symbol_name(symbol)) else {
+                    continue;
+                };
+                let bits = match (prepared.arm64, reloc.rtype) {
+                    (_, 0) => continue,
+                    (false, IMAGE_REL_AMD64_ADDR64) | (true, IMAGE_REL_ARM64_ADDR64) => 64,
+                    (
+                        false,
+                        IMAGE_REL_AMD64_ADDR32 | IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5,
+                    )
+                    | (true, IMAGE_REL_ARM64_ADDR32 | IMAGE_REL_ARM64_REL32) => 32,
+                    _ => bail!(
+                        "{}: auto-import of `{import}` uses unsupported runtime pseudo-relocation type {:#x}; use __declspec(dllimport) or a compiler-generated reference pointer",
+                        object.name,
+                        reloc.rtype
+                    ),
+                };
+                ensure!(
+                    opts.runtime_pseudo_reloc,
+                    "auto-import of `{import}` requires runtime pseudo-relocations; remove --disable-runtime-pseudo-reloc"
+                );
+                ensure!(
+                    (reloc.virtual_address as usize)
+                        .checked_add(bits as usize / 8)
+                        .is_some_and(|end| end <= object.section_data(section).len()),
+                    "auto-import relocation field extends past its input section"
+                );
+                table.entries.push(Entry {
+                    import,
+                    out: placement.out,
+                    offset: placement.off + u64::from(reloc.virtual_address),
+                    bits,
+                });
+            }
+        }
+    }
+    let size = u64::try_from(table.entries.len())?
+        .checked_add(1)
+        .and_then(|count| count.checked_mul(12))
+        .context("runtime pseudo-relocation table is too large")?;
+    let (out, offset) = crate::layout::reserve_rdata(prepared, size)?;
+    prepared.runtime_pseudo_reloc = Some((out, offset, size));
+    Ok(table)
+}
+
+impl Table<'_> {
+    pub fn write(
+        &self,
+        file: &mut [u8],
+        prepared: &Prepared<'_>,
+        symbols: &Symbols<'_>,
+        imports: &ImportAddresses,
+    ) -> Result<()> {
+        let Some((out, offset, size)) = prepared.runtime_pseudo_reloc else {
+            return Ok(());
+        };
+        ensure!(
+            self.entries.is_empty()
+                || symbols
+                    .definitions
+                    .contains_key(b"_pei386_runtime_relocator"),
+            "auto-import requires the MinGW runtime function `_pei386_runtime_relocator`"
+        );
+        let start = usize::try_from(prepared.outsecs[out.index()].file_off + offset)?;
+        let end = start
+            .checked_add(usize::try_from(size)?)
+            .context("runtime pseudo-relocation table range overflows")?;
+        let bytes = file
+            .get_mut(start..end)
+            .context("runtime pseudo-relocation table extends past image")?;
+        bytes[..12].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+        for (entry, bytes) in self.entries.iter().zip(bytes[12..].chunks_exact_mut(12)) {
+            let indirect = format!("__imp_{}", entry.import);
+            let iat = symbols
+                .definitions
+                .get(indirect.as_bytes())
+                .map(|d| d.rva)
+                .or_else(|| imports.slots.get(entry.import).copied())
+                .with_context(|| format!("auto-import `{}` has no IAT slot", entry.import))?;
+            let site = prepared.outsecs[entry.out.index()].rva + entry.offset;
+            for (dst, value) in bytes.chunks_exact_mut(4).zip([
+                u32::try_from(iat)?,
+                u32::try_from(site)?,
+                entry.bits,
+            ]) {
+                dst.copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        Ok(())
+    }
+}

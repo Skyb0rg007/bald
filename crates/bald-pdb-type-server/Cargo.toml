@@ -1,0 +1,13 @@
+[package]
+name = "bald-pdb-type-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pdb-msf = { path = "../bald-pdb-msf" }
+bald-codeview-types = { path = "../bald-codeview-types" }
+bald-pdb-model = { path = "../bald-pdb-model" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]

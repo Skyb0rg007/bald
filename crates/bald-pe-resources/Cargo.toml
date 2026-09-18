@@ -1,0 +1,13 @@
+[package]
+name = "bald-pe-resources"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+tempfile.workspace = true
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+bald-args-pe = { path = "../bald-args-pe" }
+bald-coff = { path = "../bald-coff" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }

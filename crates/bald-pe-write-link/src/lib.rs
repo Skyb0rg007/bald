@@ -1,14 +1,14 @@
 //! PE link orchestration and image construction.
 
 mod image;
-pub mod incremental;
-mod layout;
-mod metadata;
-mod pseudo_reloc;
-mod relocations;
-mod section_attributes;
-mod security;
-mod symbols;
+use bald_pe_image_layout::layout;
+use bald_pe_image_layout::section_attributes;
+use bald_pe_image_layout::symbols;
+use bald_pe_image_metadata::metadata;
+use bald_pe_image_relocations::pseudo_reloc;
+use bald_pe_image_relocations::relocations;
+use bald_pe_image_relocations::security;
+pub use bald_pe_incremental::incremental;
 
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;

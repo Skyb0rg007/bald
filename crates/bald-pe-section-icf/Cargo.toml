@@ -1,0 +1,15 @@
+[package]
+name = "bald-pe-section-icf"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-section-gc = { path = "../bald-pe-section-gc" }
+bald-binary-read = { path = "../bald-binary-read" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }

@@ -1,0 +1,8 @@
+[package]
+name = "bald-macho-chain-encoding"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-error = { path = "../bald-error" }
+bald-macho-ids = { path = "../bald-macho-ids" }

@@ -1,0 +1,282 @@
+//! Control-flow guard tables: reserve space before layout, resolve RVAs afterwards.
+use crate::symbols::{ImportAddresses, Symbols};
+use anyhow::{Context, Result, ensure};
+use bald_coff::{CoffObject, IMAGE_SCN_MEM_EXECUTE, SymbolId};
+use bald_pe_write_plan::{Comdat, Def, NO_RVA, PeOptions, comdat_info};
+use bald_pe_write_prepare::Prepared;
+use bald_pe_write_types::OutputSectionId;
+use rayon::prelude::*;
+
+#[derive(Clone)]
+enum Target {
+    Input(usize, SymbolId, bool),
+    Named(Vec<u8>),
+    Delay(u64),
+}
+struct Table {
+    entries: Vec<Target>,
+    out: Option<OutputSectionId>,
+    offset: u64,
+    values: Vec<u32>,
+}
+pub struct Security {
+    tables: [Table; 4],
+    flags: u64,
+}
+const TABLE_NAMES: [&[u8]; 4] = [
+    b"__guard_fids_table",
+    b"__guard_iat_table",
+    b"__guard_longjmp_table",
+    b"__guard_eh_cont_table",
+];
+const COUNT_NAMES: [&[u8]; 4] = [
+    b"__guard_fids_count",
+    b"__guard_iat_count",
+    b"__guard_longjmp_count",
+    b"__guard_eh_cont_count",
+];
+
+pub fn reserve(
+    objects: &[CoffObject<'_>],
+    prepared: &mut Prepared<'_>,
+    opts: &PeOptions,
+) -> Result<Security> {
+    let mut tables: [Table; 4] = std::array::from_fn(|_| Table {
+        entries: Vec::new(),
+        out: None,
+        offset: 0,
+        values: Vec::new(),
+    });
+    let scanned: Vec<Result<_>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(oi, object)| {
+            let mut entries: [Vec<Target>; 4] = std::array::from_fn(|_| Vec::new());
+            let cf = object
+                .symbols
+                .iter()
+                .any(|s| object.symbol_name(s) == b"@feat.00" && s.value & 0x800 != 0);
+            if !opts.guard_cf {
+                return Ok((cf, entries));
+            }
+            let ehcont = object
+                .symbols
+                .iter()
+                .any(|s| object.symbol_name(s) == b"@feat.00" && s.value & 0x4000 != 0);
+            let roles = comdat_info(object)?;
+            for (si, section) in object.sections.iter().enumerate() {
+                let kind = match object.section_name_at(si) {
+                    b".gfids$y" if cf => Some(0),
+                    b".giats$y" if cf => Some(1),
+                    b".gljmp$y" if cf && opts.guard_longjmp => Some(2),
+                    b".gehcont$y" if ehcont && opts.guard_ehcont => Some(3),
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    let mut owner = si;
+                    for depth in 0..=roles.len() {
+                        ensure!(depth < roles.len(), "cyclic CFG COMDAT association");
+                        match roles[owner] {
+                            Some(Comdat::Associative { parent }) => owner = parent.index(),
+                            _ => break,
+                        }
+                    }
+                    if owner != si && prepared.placements[oi][owner].dropped {
+                        continue;
+                    }
+                    let data = object.section_data(section);
+                    ensure!(
+                        data.len().is_multiple_of(4),
+                        "{}: malformed CFG symbol-index section",
+                        object.name
+                    );
+                    for bytes in data.chunks_exact(4) {
+                        let index = u32::from_le_bytes(bytes.try_into().unwrap());
+                        let symbol = object
+                            .symbols
+                            .get(index as usize)
+                            .context("CFG symbol index is out of range")?;
+                        ensure!(
+                            symbol.storage_class != 0,
+                            "CFG metadata references an auxiliary symbol"
+                        );
+                        entries[kind].push(Target::Input(oi, SymbolId::from_u32(index), true));
+                        if kind == 1 {
+                            let name = object
+                                .symbol_name(symbol)
+                                .strip_prefix(b"__imp_")
+                                .unwrap_or(object.symbol_name(symbol));
+                            if let Ok(name) = std::str::from_utf8(name)
+                                && let Some(&offset) = prepared.delay_plan.load_thunks.get(name)
+                            {
+                                entries[0].push(Target::Delay(offset));
+                            }
+                        }
+                    }
+                } else if !cf && !prepared.placements[oi][si].dropped {
+                    for reloc in object.relocs(si) {
+                        entries[0].push(Target::Input(oi, reloc.symbol, false));
+                    }
+                }
+            }
+            Ok((cf, entries))
+        })
+        .collect();
+    let mut instrumented = false;
+    for scanned in scanned {
+        let (cf, entries) = scanned?;
+        instrumented |= cf;
+        for (table, entries) in tables.iter_mut().zip(entries) {
+            table.entries.extend(entries);
+        }
+    }
+    if opts.guard_cf {
+        tables[0]
+            .entries
+            .push(Target::Named(opts.entry.as_bytes().to_vec()));
+        for export in &prepared.export_requests {
+            if !export.forwarder {
+                tables[0]
+                    .entries
+                    .push(Target::Named(export.target.as_bytes().to_vec()));
+            }
+        }
+        for table in &mut tables {
+            if table.entries.is_empty() {
+                continue;
+            }
+            let size = u64::try_from(table.entries.len())?
+                .checked_mul(4)
+                .context("CFG table size overflows u64")?;
+            let (index, offset) = crate::layout::reserve_rdata(prepared, size)?;
+            table.out = Some(index);
+            table.offset = offset;
+        }
+    }
+    Ok(Security {
+        tables,
+        flags: if opts.guard_cf {
+            0x500
+                | if opts.guard_longjmp { 0x10000 } else { 0 }
+                | if opts.guard_ehcont { 0x400000 } else { 0 }
+        } else if instrumented {
+            0x100
+        } else {
+            0
+        },
+    })
+}
+
+impl Security {
+    pub fn resolve(
+        &mut self,
+        objects: &[CoffObject<'_>],
+        prepared: &Prepared<'_>,
+        symbols: &mut Symbols<'_>,
+        imports: &ImportAddresses,
+    ) -> Result<()> {
+        for (kind, table) in self.tables.iter_mut().enumerate() {
+            for entry in &table.entries {
+                let resolved = match entry {
+                    Target::Input(oi, id, explicit) => {
+                        let symbol = &objects[*oi].symbols[id.index()];
+                        let name = objects[*oi].symbol_name(symbol);
+                        if symbols.local_rvas[*oi][id.index()] != NO_RVA {
+                            let placement =
+                                prepared.placements[*oi][symbol.section_number as usize - 1];
+                            let executable = prepared.outsecs[placement.out.index()].chars
+                                & IMAGE_SCN_MEM_EXECUTE
+                                != 0;
+                            (*explicit
+                                || kind != 0
+                                || (executable && symbol.sym_type & 0x30 == 0x20))
+                                .then_some(symbols.local_rvas[*oi][id.index()])
+                        } else {
+                            named(name, kind, prepared, symbols, imports)
+                        }
+                    }
+                    Target::Named(name) => named(name, kind, prepared, symbols, imports),
+                    Target::Delay(offset) => prepared.delay_layout.map(|layout| {
+                        prepared.outsecs[layout.text.index()].rva + layout.text_off + offset
+                    }),
+                };
+                if let Some(rva) = resolved {
+                    table.values.push(u32::try_from(rva)?);
+                }
+            }
+            table.values.sort_unstable();
+            table.values.dedup();
+            symbols
+                .absolutes
+                .insert(COUNT_NAMES[kind], table.values.len() as u64);
+            if table.values.is_empty() {
+                symbols.absolutes.insert(TABLE_NAMES[kind], 0);
+            } else {
+                let out = table.out.context("CFG table has no output section")?;
+                symbols.replace_definition(
+                    TABLE_NAMES[kind],
+                    Def::synthetic(prepared.outsecs[out.index()].rva + table.offset, out),
+                );
+            }
+        }
+        symbols.absolutes.entry(b"__enclave_config").or_insert(0);
+        symbols.absolutes.insert(b"__guard_flags", self.flags);
+        Ok(())
+    }
+    pub fn write(&self, file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
+        for table in &self.tables {
+            let Some(out) = table.out else {
+                continue;
+            };
+            let offset = usize::try_from(prepared.outsecs[out.index()].file_off + table.offset)?;
+            let bytes = file
+                .get_mut(offset..offset + table.values.len() * 4)
+                .context("CFG table extends past image")?;
+            for (dst, rva) in bytes.chunks_exact_mut(4).zip(&table.values) {
+                dst.copy_from_slice(&rva.to_le_bytes());
+            }
+        }
+        Ok(())
+    }
+}
+fn named(
+    name: &[u8],
+    kind: usize,
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+    imports: &ImportAddresses,
+) -> Option<u64> {
+    if let Some(def) = symbols.definitions.get(name) {
+        return (kind != 0 || prepared.outsecs[def.out.index()].chars & IMAGE_SCN_MEM_EXECUTE != 0)
+            .then_some(def.rva);
+    }
+    let name = std::str::from_utf8(name).ok()?;
+    if kind == 1 {
+        imports.slots.get(name.strip_prefix("__imp_")?).copied()
+    } else {
+        imports.thunks.get(name).copied()
+    }
+}
+
+pub fn load_config(
+    file: &[u8],
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+) -> Result<[u64; 2]> {
+    let Some(def) = symbols.definitions.get(b"_load_config_used".as_slice()) else {
+        return Ok([0, 0]);
+    };
+    let section = &prepared.outsecs[def.out.index()];
+    let offset = usize::try_from(section.file_off + def.rva - section.rva)?;
+    let size = u32::from_le_bytes(
+        file.get(offset..offset + 4)
+            .context("truncated load configuration")?
+            .try_into()
+            .unwrap(),
+    );
+    ensure!(
+        u64::from(size) <= section.size - (def.rva - section.rva),
+        "load configuration extends past its section"
+    );
+    Ok([def.rva, u64::from(size)])
+}

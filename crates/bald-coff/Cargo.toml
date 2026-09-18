@@ -4,10 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-coff-types = { path = "../bald-coff-types" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-coff-archive = { path = "../bald-coff-archive" }
-bytemuck.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
-bald-id = { path = "../bald-id" }
 memchr.workspace = true

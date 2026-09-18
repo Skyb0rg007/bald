@@ -1,0 +1,181 @@
+//! Startup for shared static memory. Ordinary data is initialized once across
+//! instances; TLS templates remain available for runtime-allocated thread areas.
+use crate::binary::{sint, sint64, uint};
+
+#[derive(Clone)]
+pub struct Segment {
+    pub index: Option<u32>,
+    pub address: u64,
+    pub size: u32,
+    pub tls: bool,
+}
+
+pub struct Tls<'a> {
+    pub base: u64,
+    pub size: u64,
+    pub global: u32,
+    pub got: &'a [(u32, u64)],
+    pub stores: &'a [(u64, crate::shared::Address)],
+}
+impl Tls<'_> {
+    fn update_got(&self, body: &mut Vec<u8>, memory64: bool) {
+        for &(global, offset) in self.got {
+            body.push(0x23);
+            uint(body, self.global);
+            ptr(body, offset, memory64);
+            body.push(if memory64 { 0x7c } else { 0x6a });
+            body.push(0x24);
+            uint(body, global);
+        }
+    }
+}
+
+fn i32(out: &mut Vec<u8>, value: u32) {
+    out.push(0x41);
+    sint(out, value as i32);
+}
+fn ptr(out: &mut Vec<u8>, value: u64, memory64: bool) {
+    if memory64 {
+        out.push(0x42);
+        sint64(out, value as i64);
+    } else {
+        i32(out, value.try_into().expect("checked wasm32 address"));
+    }
+}
+fn atomic(out: &mut Vec<u8>, opcode: u8) {
+    out.extend([0xfe, opcode, 2, 0]); // natural alignment, no offset
+}
+fn copy(out: &mut Vec<u8>, index: u32, size: u32) {
+    i32(out, 0);
+    i32(out, size);
+    out.extend([0xfc, 8]); // memory.init
+    uint(out, index);
+    out.push(0);
+}
+
+pub fn init_memory(
+    segments: &[Segment],
+    flag: u64,
+    tls: &Tls<'_>,
+    memory64: bool,
+    memory_base: Option<u32>,
+    global_relocs: Option<u32>,
+) -> Vec<u8> {
+    let address = |body: &mut Vec<u8>, offset| {
+        if let Some(base) = memory_base {
+            body.push(0x23);
+            uint(body, base);
+        }
+        ptr(body, offset, memory64);
+        if memory_base.is_some() {
+            body.push(if memory64 { 0x7c } else { 0x6a });
+        }
+    };
+    let mut body = vec![0]; // no locals
+    // Match the structured atomic-once form recognized by Emscripten's passive
+    // segment metadata reader. States are 0 (unclaimed), 1 (busy), 2 (complete).
+    body.extend([0x02, 0x40, 0x02, 0x40, 0x02, 0x40]); // done, wait, initialize
+    address(&mut body, flag);
+    i32(&mut body, 0);
+    i32(&mut body, 1);
+    atomic(&mut body, 0x48); // i32.atomic.rmw.cmpxchg
+    body.extend([0x0e, 2, 0, 1, 2, 0x0b]); // dispatch old state; close initialize
+    for segment in segments {
+        address(&mut body, segment.address);
+        if let Some(index) = segment.index {
+            copy(&mut body, index, segment.size);
+        } else {
+            i32(&mut body, 0);
+            ptr(&mut body, segment.size.into(), memory64);
+            body.extend([0xfc, 11, 0]);
+        }
+    }
+    if segments.iter().any(|s| s.tls) {
+        address(&mut body, tls.base);
+        body.push(0x24);
+        uint(&mut body, tls.global);
+        tls.update_got(&mut body, memory64);
+    }
+    address(&mut body, flag);
+    i32(&mut body, 2);
+    atomic(&mut body, 0x17); // i32.atomic.store publishes initialized bytes
+    address(&mut body, flag);
+    i32(&mut body, u32::MAX);
+    atomic(&mut body, 0); // memory.atomic.notify all waiters
+    body.extend([0x1a, 0x0c, 1, 0x0b]); // drop notify count, skip wait; close wait
+    address(&mut body, flag);
+    i32(&mut body, 1);
+    body.extend([0x42, 0x7f]); // i64.const -1: infinite timeout
+    atomic(&mut body, 1); // wait, or return immediately if already complete
+    body.extend([0x1a, 0x0b]); // drop status; close done
+    for segment in segments {
+        if !segment.tls
+            && let Some(index) = segment.index
+        {
+            body.extend([0xfc, 9]); // data.drop is per instance
+            uint(&mut body, index);
+        }
+    }
+    if let Some(function) = global_relocs {
+        body.push(0x10);
+        uint(&mut body, function);
+    }
+    body.push(0x0b);
+    body
+}
+
+pub fn init_tls(segments: &[Segment], tls: &Tls<'_>, memory64: bool) -> Vec<u8> {
+    let mut body = vec![0];
+    if tls.size != 0 {
+        body.extend([0x20, 0, 0x24]); // save allocation address in instance-local global
+        uint(&mut body, tls.global);
+        tls.update_got(&mut body, memory64);
+        // Clear alignment gaps as well as BSS, including reused allocations.
+        body.extend([0x20, 0]);
+        i32(&mut body, 0);
+        ptr(&mut body, tls.size, memory64);
+        body.extend([0xfc, 11, 0]); // memory.fill
+        for segment in segments.iter().filter(|s| s.tls) {
+            let Some(index) = segment.index else { continue };
+            body.extend([0x20, 0]);
+            ptr(&mut body, segment.address - tls.base, memory64);
+            body.push(if memory64 { 0x7c } else { 0x6a });
+            copy(&mut body, index, segment.size);
+        }
+    }
+    crate::shared::emit_stores(&mut body, tls.stores, tls.global, memory64);
+    body.push(0x0b);
+    body
+}
+
+/// Imported, unshared memory may already contain data. Clear only omitted BSS
+/// ranges on every instantiation, after the engine applies active segments.
+pub fn init_bss(
+    segments: &[Segment],
+    memory64: bool,
+    memory_base: Option<u32>,
+    global_relocs: Option<u32>,
+) -> Vec<u8> {
+    let mut body = vec![0];
+    for segment in segments.iter().filter(|s| s.index.is_none()) {
+        if let Some(base) = memory_base {
+            body.push(0x23);
+            uint(&mut body, base);
+        }
+        ptr(&mut body, segment.address, memory64);
+        if memory_base.is_some() {
+            body.push(if memory64 { 0x7c } else { 0x6a });
+        }
+        i32(&mut body, 0);
+        ptr(&mut body, segment.size.into(), memory64);
+        body.extend([0xfc, 11, 0]);
+    }
+    // This function owns the start section, so also initialize local GOT globals
+    // before the loader can call exports (including its allocation callbacks).
+    if let Some(function) = global_relocs {
+        body.push(0x10);
+        uint(&mut body, function);
+    }
+    body.push(0x0b);
+    body
+}

@@ -1,0 +1,108 @@
+use anyhow::{Context, Result, bail};
+use bald_elf::Arch;
+use bald_input_types::SymbolValue;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
+use bald_resolve_types::{Definition, Resolution};
+
+#[derive(Clone, Copy)]
+pub struct GotLayout<'view, 'link> {
+    pub arch: Arch,
+    pub outsecs: &'view [OutputSection],
+    pub got_sec: Option<OutputSectionId>,
+    pub got: &'view GotTable,
+    pub values: &'view [&'link [SymbolValue]],
+    pub tls_base: u64,
+    pub tp_addr: u64,
+    pub shared: bool,
+    pub preemptible: Option<&'view GlobalSet>,
+}
+
+pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '_>) -> Result<()> {
+    let Some(got_section) = layout.got_sec else {
+        return Ok(());
+    };
+    let output_section = layout
+        .outsecs
+        .get(got_section.index())
+        .context("GOT output-section index is out of range")?;
+    let tls_base = layout.tls_base;
+    let target_value = |target: GotTarget| -> u64 {
+        match target {
+            GotTarget::Global(index) => resolution.globals[index.index()].value.resolved_value(),
+            GotTarget::Local(file, section) => {
+                layout.values[file.index()][section.index()].resolved_value()
+            }
+        }
+    };
+    let dynamic_target = |target: GotTarget| -> bool {
+        matches!(target, GotTarget::Global(index) if matches!(
+            resolution.globals[index.index()].def,
+            Definition::Dynamic { .. }
+        ))
+    };
+    let word = usize::try_from(layout.arch.word_size()).context("ELF word size exceeds usize")?;
+    let section_start =
+        usize::try_from(output_section.offset).context("GOT output offset exceeds usize")?;
+    let section_size =
+        usize::try_from(output_section.size).context("GOT output size exceeds usize")?;
+    let section_end = section_start
+        .checked_add(section_size)
+        .context("GOT output range overflows usize")?;
+    if section_end > output.len() {
+        bail!("GOT output range exceeds the image");
+    }
+    for &(entry, got_offset) in &layout.got.entries {
+        let write_size = match entry {
+            GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => continue,
+            GotEntry::TlsIndex(_) => word
+                .checked_mul(2)
+                .context("GOT TLS-index width overflows usize")?,
+            GotEntry::Addr(_) | GotEntry::TpOff(_) => word,
+        };
+        let offset = usize::try_from(got_offset).context("GOT entry offset exceeds usize")?;
+        let end = offset
+            .checked_add(write_size)
+            .context("GOT entry range overflows usize")?;
+        if end > section_size {
+            bail!("GOT entry range exceeds its output section");
+        }
+    }
+    let put = |output: &mut [u8], offset: usize, value: u64| {
+        output[offset..offset + word].copy_from_slice(&value.to_le_bytes()[..word]);
+    };
+    for &(entry, got_offset) in &layout.got.entries {
+        // The preflight above proved that every emitted offset and its
+        // complete write fit this output section. A direct cast keeps the
+        // emission loop branch-free on both ELF classes.
+        let output_offset = || section_start + got_offset as usize;
+        match entry {
+            GotEntry::Addr(target) => put(output, output_offset(), target_value(target)),
+            GotEntry::TpOff(target) => {
+                if !(layout.shared || dynamic_target(target)) {
+                    put(
+                        output,
+                        output_offset(),
+                        target_value(target).wrapping_sub(layout.tp_addr),
+                    );
+                }
+            }
+            GotEntry::TlsIndex(target) => {
+                let interposable = dynamic_target(target)
+                    || matches!(
+                        (target, layout.preemptible),
+                        (GotTarget::Global(index), Some(preemptible))
+                            if preemptible.contains(&index)
+                    );
+                if !interposable {
+                    let value = target_value(target)
+                        .wrapping_sub(tls_base)
+                        .wrapping_sub(layout.arch.dtv_bias());
+                    put(output, output_offset() + word, value);
+                }
+            }
+            GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => {}
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,15 @@
+[package]
+name = "bald-layout-dyn-strings"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
+anyhow.workspace = true
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf = { path = "../bald-elf" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-version-script = { path = "../bald-version-script" }
+rustc-hash.workspace = true

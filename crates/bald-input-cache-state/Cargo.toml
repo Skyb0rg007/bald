@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
 bald-env = { path = "../bald-env" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
