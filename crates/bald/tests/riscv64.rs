@@ -1782,3 +1782,51 @@ SECTIONS {
         previous = Some(bytes);
     }
 }
+
+#[test]
+fn relaxation_reaches_a_fixed_point_after_more_than_sixteen_passes() {
+    if !tools() {
+        return;
+    }
+    let t = R::new();
+    let mut assembly = String::from(".option norvc\n");
+    let mut script = String::from("SECTIONS { . = 0x10000;\n");
+    for i in 0usize..32 {
+        assembly.push_str(&format!(
+            ".section .chain{i},\"ax\",@progbits\n.globl chain{i},end{i}\nchain{i}:\ncall chain{}\nend{i}:\n",
+            i.saturating_sub(1)
+        ));
+        if i != 0 {
+            // Initially the previous target lies four bytes beyond JAL reach.
+            // Only shrinking the previous section makes this call relaxable.
+            script.push_str(&format!(
+                ". = ADDR(.chain{}) + SIZEOF(.chain{}) + 1048572;\n",
+                i - 1,
+                i - 1
+            ));
+        }
+        script.push_str(&format!(".chain{i} : {{ *(.chain{i}) }}\n"));
+    }
+    script.push_str("}\n");
+    let script_path = t.path("chain.ld");
+    std::fs::write(&script_path, script).unwrap();
+    let object = t.cc("chain.s", &assembly, "medlow");
+    let (image, output) = t.link_with(
+        "chain.elf",
+        "chain0",
+        &[&object],
+        &["-T", script_path.to_str().unwrap()],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for i in 0usize..32 {
+        assert_eq!(
+            sym_addr(&image, &format!("end{i}")) - sym_addr(&image, &format!("chain{i}")),
+            4,
+            "unrelaxed call {i}"
+        );
+    }
+}

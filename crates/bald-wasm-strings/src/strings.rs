@@ -332,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_interning_preserves_legacy_pool_bytes_and_every_input_offset() {
+    fn borrowed_interning_preserves_pool_bytes_and_every_input_offset() {
         for seed in 0..32usize {
             let inputs: Vec<Vec<u8>> = (0..4)
                 .map(|unit| {

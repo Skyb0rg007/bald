@@ -475,8 +475,8 @@ fn relax_layout<'link>(
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
-    let mut prev_total = None;
-    for _ in 0..16 {
+    let mut cycle = RelaxationCycle::new(dels.clone());
+    loop {
         let layout = build(
             diagnostics,
             cache,
@@ -489,30 +489,47 @@ fn relax_layout<'link>(
             relr_size_hint,
         )?;
         let next = planner.plan(relax_state(&layout))?;
-        let total = next.deletion_count();
         if next == layout.relocations.deletions {
             return Ok(layout);
         }
-        // Guard against a pathological oscillation (should never happen —
-        // deletions grow monotonically).
-        if prev_total == Some(total) && total == layout.relocations.deletions.deletion_count() {
-            return Ok(layout);
-        }
-        prev_total = Some(total);
+        anyhow::ensure!(
+            !cycle.repeats(&next),
+            "RISC-V relaxation does not converge: deletion plans form a cycle"
+        );
         dels = next;
     }
-    // Converged-enough: rebuild once more with the final set.
-    build(
-        diagnostics,
-        cache,
-        &inputs,
-        options,
-        resolution,
-        None,
-        dels,
-        None,
-        relr_size_hint,
-    )
+}
+
+// Brent's cycle detection retains one exact plan, avoiding a growing history
+// of section maps. Alignment padding can change without changing the number
+// of deletions; neither that count nor a pass limit establishes convergence.
+struct RelaxationCycle<T> {
+    checkpoint: T,
+    distance: usize,
+    window: usize,
+}
+
+impl<T: Clone + Eq> RelaxationCycle<T> {
+    fn new(checkpoint: T) -> Self {
+        Self {
+            checkpoint,
+            distance: 0,
+            window: 1,
+        }
+    }
+
+    fn repeats(&mut self, next: &T) -> bool {
+        self.distance += 1;
+        if *next == self.checkpoint {
+            return true;
+        }
+        if self.distance == self.window {
+            self.checkpoint.clone_from(next);
+            self.window = self.window.saturating_mul(2);
+            self.distance = 0;
+        }
+        false
+    }
 }
 
 /// One full layout pass. `islands` opens thunk-group gaps in executable output
@@ -709,6 +726,25 @@ fn build<'link>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relaxation_can_change_equal_sized_plans_beyond_sixteen_passes() {
+        let mut cycle = RelaxationCycle::new(vec![(0, 4)]);
+        for offset in 1..128 {
+            assert!(!cycle.repeats(&vec![(offset, 4)]));
+        }
+    }
+
+    #[test]
+    fn relaxation_detects_cycles_after_a_nonrepeating_prefix() {
+        for period in 2..32 {
+            let mut cycle = RelaxationCycle::new(0);
+            for state in 1..100 {
+                assert!(!cycle.repeats(&state));
+            }
+            assert!((0..256).any(|step| cycle.repeats(&(100 + step % period))));
+        }
+    }
 
     #[test]
     fn final_elf_program_header_count_stops_before_pn_xnum() {

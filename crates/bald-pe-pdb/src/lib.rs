@@ -42,11 +42,6 @@ pub fn prepare_types<'a>(
     })
 }
 
-/// Compatibility entry point for callers that only need an identity PDB.
-pub fn minimal_pdb(guid: [u8; 16], machine: u16) -> Vec<u8> {
-    build_pdb(guid, machine, &[]).expect("an empty PDB is always representable")
-}
-
 pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result<Vec<u8>> {
     build_pdb_with_image(guid, machine, modules, &[], &[])
 }
@@ -549,7 +544,7 @@ pub fn fuzz_decoders(data: &[u8]) {
 
     static MINIMAL: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let mut mutated = MINIMAL
-        .get_or_init(|| minimal_pdb([0x5a; 16], 0x8664))
+        .get_or_init(|| build_pdb([0x5a; 16], 0x8664, &[]).expect("empty PDB"))
         .clone();
     for mutation in data.chunks_exact(3) {
         let offset = usize::from(u16::from_le_bytes([mutation[0], mutation[1]])) % mutated.len();
@@ -727,8 +722,8 @@ mod tests {
     }
 
     #[test]
-    fn minimal_pdb_is_a_block_aligned_msf_file() {
-        let pdb = minimal_pdb([0x5a; 16], 0x8664);
+    fn empty_pdb_is_a_block_aligned_msf_file() {
+        let pdb = build_pdb([0x5a; 16], 0x8664, &[]).expect("empty PDB");
         assert!(pdb.starts_with(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0"));
         assert!(pdb.len().is_multiple_of(BLOCK));
         assert_eq!(

@@ -1,6 +1,6 @@
 //! Small wire primitives for linker snapshots. Counts use little-endian u64;
-//! blobs use a count followed by raw bytes. Versioning, checksums and semantic
-//! validation belong to each snapshot format.
+//! blobs use a count followed by raw bytes. Executable identity, checksums and
+//! semantic validation belong to each snapshot format.
 
 #![no_std]
 #![forbid(unsafe_code)]

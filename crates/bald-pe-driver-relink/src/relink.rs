@@ -28,7 +28,7 @@ fn proof_path(cache: CacheCommit<'_>) -> Option<PathBuf> {
     Some(path.into())
 }
 fn output_proof(paths: &[PathBuf]) -> Option<Vec<u8>> {
-    let mut bytes = b"BPEOUT01".to_vec();
+    let mut bytes = b"BPEOUT\0\0".to_vec();
     for path in paths {
         let name = path.to_str()?;
         bytes.extend_from_slice(&u32::try_from(name.len()).ok()?.to_le_bytes());
