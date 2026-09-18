@@ -31,6 +31,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-types",
  "bald-bumpalloc",
+ "bald-coff",
  "bald-elf-driver",
  "bald-elf-driver-inputs",
  "bald-elf-estimate",

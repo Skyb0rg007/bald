@@ -845,7 +845,7 @@ _load_config_used:
         ] {
             for linker in [bald_executable(), std::path::PathBuf::from("lld-link")] {
                 let image = t.path("ehcont.exe");
-                run(Command::new(linker)
+                run(Command::new(&linker)
                     .args([
                         "/ENTRY:entry",
                         "/NODEFAULTLIB",
@@ -859,10 +859,17 @@ _load_config_used:
                 assert_eq!(size, 280);
                 let config = read_at_rva(&image, u64::from(rva), 296);
                 let u64_at = |at| u64::from_le_bytes(config[at..at + 8].try_into().unwrap());
-                assert_eq!(
-                    u32::from_le_bytes(config[144..148].try_into().unwrap()),
-                    flags
-                );
+                let actual_flags = u32::from_le_bytes(config[144..148].try_into().unwrap());
+                if linker == std::path::Path::new("lld-link") && mode == "/GUARD:CF,EHCONT,NO" {
+                    // Older LLD releases omit CF_INSTRUMENTED when guard tables
+                    // are disabled. Current LLD and MSVC retain it, as Bald does.
+                    assert!(
+                        [0, flags].contains(&actual_flags),
+                        "{linker:?} {target} {mode}: {actual_flags:#x}"
+                    );
+                } else {
+                    assert_eq!(actual_flags, flags, "{linker:?} {target} {mode}");
+                }
                 assert_eq!(u64_at(272), count);
                 if count == 0 {
                     assert_eq!(u64_at(264), 0);
@@ -1021,15 +1028,25 @@ addresses:
             }),
             "{dump}"
         );
-        let bad = t.cc_flags(
-            target,
-            "bad-callgraph.s",
-            &source.replace(
-                ".cg_profile entry,hot,1000",
-                ".section \".llvm.call-graph-profile\",\"dr\"\n.long 0xffffffff,0\n.quad 1",
-            ),
-            &[],
-        );
+        // Patch a valid object so only the profile's symbol index is malformed.
+        // Mixing a hand-written profile section with .cg_profile can make older
+        // assemblers emit an object with inconsistent symbol/string-table offsets.
+        let mut bad_bytes = std::fs::read(&object).unwrap();
+        let profile_offset = {
+            let parsed = bald_coff::CoffObject::parse("callgraph.obj", &bad_bytes).unwrap();
+            let section = parsed
+                .sections
+                .iter()
+                .enumerate()
+                .find(|(i, _)| parsed.section_name_at(*i) == b".llvm.call-graph-profile")
+                .unwrap()
+                .1;
+            assert!(section.size_of_raw_data >= 16);
+            section.pointer_to_raw_data as usize
+        };
+        bad_bytes[profile_offset..profile_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let bad = t.path("bad-callgraph.obj");
+        std::fs::write(&bad, bad_bytes).unwrap();
         let result = Command::new(bald_executable())
             .args(["--no-fork", "/entry:entry"])
             .arg(format!("/out:{}", image.display()))
