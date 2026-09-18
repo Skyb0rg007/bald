@@ -271,3 +271,7 @@ path = "tests/macho/option_outputs.rs"
 [[test]]
 name = "elf_branch_chain"
 path = "tests/elf/branch_chain.rs"
+
+[[test]]
+name = "elf_balanced_order"
+path = "tests/elf/balanced_order.rs"

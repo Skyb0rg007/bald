@@ -1,0 +1,4 @@
+[package]
+name = "bald-balanced-order-types"
+version.workspace = true
+edition.workspace = true

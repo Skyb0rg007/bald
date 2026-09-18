@@ -1,0 +1,16 @@
+[package]
+name = "bald-balanced-order"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-balanced-partition = { path = "../bald-balanced-partition" }
+bald-balanced-order-types = { path = "../bald-balanced-order-types" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-elf = { path = "../bald-elf" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }

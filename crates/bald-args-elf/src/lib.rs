@@ -485,6 +485,7 @@ pub struct OptimizationArgs {
     /// `--call-graph-profile-sort`: order text sections by the call graph
     /// the objects carry in `.llvm.call-graph-profile`. On by default, as in
     /// lld — a link whose inputs have no such section pays nothing.
+    pub balanced_order: bald_balanced_order_types::BalancedOrder,
     pub call_graph_profile_sort: bool,
     /// `--call-graph-ordering-file=FILE`: the same graph, given as
     /// `<caller> <callee> <count>` lines instead of measured sections.

@@ -14,14 +14,6 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
         s if s.starts_with("--rsp-quoting") => {
             bail!("{s} is not implemented: bald reads response files with POSIX quoting")
         }
-        s if s.starts_with("--bp-compression-sort")
-            || s.starts_with("--bp-startup-sort")
-            || s.starts_with("--irpgo-profile") =>
-        {
-            bail!(
-                "{s} is not implemented: compression-oriented section ordering changes input-section layout"
-            )
-        }
         "--debug-names" => {
             bail!("--debug-names is not implemented: bald does not synthesize .debug_names")
         }
@@ -30,9 +22,6 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
         s if s.starts_with("--randomize-section-padding") => {
             bail!("{s} is not implemented: randomized section padding changes input-section layout")
         }
-        "--verbose-bp-section-orderer" => bail!(
-            "--verbose-bp-section-orderer is not implemented: bald does not run LLD's balanced-partitioning section orderer"
-        ),
         "--xosegment" => {
             bail!("--xosegment is not implemented: execute-only segment layout is not implemented")
         }

@@ -100,6 +100,13 @@ _start:
         "the hot pair should lead, and be adjacent"
     );
     assert_eq!(run(&sorted).status.code(), Some(0));
+    let code_order = order(&sorted);
+    let with_data_compression = t.link_ok(&["--bp-compression-sort=data"]);
+    assert_eq!(
+        order(&with_data_compression),
+        code_order,
+        "data compression must preserve profile-guided code order"
+    );
 
     // The profile section and the relocations that name its symbols are the
     // linker's input, not the program's output. (bald used to copy the

@@ -569,6 +569,7 @@ fn build_elf_args(
         memtag_heap,
         memtag_stack,
         execute_only,
+        balanced_order,
         call_graph_profile_sort,
         call_graph_order,
         oformat_binary,
@@ -684,6 +685,7 @@ fn build_elf_args(
             memtag_heap,
             memtag_stack,
             execute_only,
+            balanced_order,
             call_graph_profile_sort,
             call_graph_order,
             remap_inputs,
@@ -704,6 +706,13 @@ fn finish_parse<'arg>(
     diagnostics: &Diagnostics,
     mut state: ParseState<'arg>,
 ) -> Result<Args<'arg>> {
+    let bp = &state.optimization.balanced_order;
+    if (bp.startup || bp.startup_compression) && bp.traces.is_none() {
+        bail!("startup section ordering requires --irpgo-profile");
+    }
+    if bp.enabled() && !state.optimization.call_graph_order.is_empty() {
+        bail!("balanced section ordering is incompatible with --call-graph-ordering-file");
+    }
     if !state.input_stack.is_empty() {
         bail!("--push-state has no matching --pop-state");
     }

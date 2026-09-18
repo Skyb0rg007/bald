@@ -160,6 +160,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .unique
             .as_deref()
             .map(bald_version_script::Pattern::parse),
+        balanced_order: &args.elf.optimization.balanced_order,
         call_graph_profile_sort: args.elf.optimization.call_graph_profile_sort,
         call_graph_order: &args.elf.optimization.call_graph_order,
         print_symbol_order: args.elf.diagnostics.print_symbol_order.as_deref(),

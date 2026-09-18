@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-elf-prepare = { path = "../bald-elf-prepare" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

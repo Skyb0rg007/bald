@@ -23,6 +23,51 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--no-optimize-bb-jumps" => state.optimization.optimize_bb_jumps = false,
         "--branch-to-branch" => state.optimization.branch_to_branch = true,
         "--no-branch-to-branch" => state.optimization.branch_to_branch = false,
+        "--bp-compression-sort-startup-functions" => {
+            state.optimization.balanced_order.startup_compression = true
+        }
+        "--no-bp-compression-sort-startup-functions" => {
+            state.optimization.balanced_order.startup_compression = false
+        }
+        "--verbose-bp-section-orderer" => state.optimization.balanced_order.verbose = true,
+        s if s == "--bp-compression-sort" || s.starts_with("--bp-compression-sort=") => {
+            use bald_balanced_order_types::Compression;
+            let value = match s.split_once('=') {
+                Some((_, value)) => value,
+                None => next(arg)?,
+            };
+            state.optimization.balanced_order.compression = match value {
+                "none" => Compression::None,
+                "function" => Compression::Function,
+                "data" => Compression::Data,
+                "both" => Compression::Both,
+                _ => bail!("--bp-compression-sort expects none, function, data, or both"),
+            };
+        }
+        s if s == "--bp-startup-sort" || s.starts_with("--bp-startup-sort=") => {
+            let value = match s.split_once('=') {
+                Some((_, value)) => value,
+                None => next(arg)?,
+            };
+            state.optimization.balanced_order.startup = match value {
+                "none" => false,
+                "function" => true,
+                _ => bail!("--bp-startup-sort expects none or function"),
+            };
+        }
+        s if s == "--irpgo-profile" || s.starts_with("--irpgo-profile=") => {
+            let path = match s.split_once('=') {
+                Some((_, value)) => value,
+                None => next(arg)?,
+            };
+            note_aux_file(&mut state.common.aux_files, path);
+            let bytes = std::fs::read(path).with_context(|| format!("cannot read {path}"))?;
+            state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(&bytes);
+            state.optimization.balanced_order.traces = Some(
+                bald_temporal_profile::read(&bytes)
+                    .with_context(|| format!("{path}: invalid temporal profile"))?,
+            );
+        }
         // Call-graph ordering: hot callers and callees onto the same
         // pages. lld's default is on, and a link whose objects carry no
         // profile never notices.

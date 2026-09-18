@@ -56,6 +56,7 @@ pub struct ImageOptions<'a> {
 pub struct SectionOptions<'a> {
     pub section_order: bald_args_elf::SectionOrder,
     pub unique: Option<bald_version_script::Pattern>,
+    pub balanced_order: &'a bald_balanced_order_types::BalancedOrder,
     pub call_graph_profile_sort: bool,
     pub call_graph_order: &'a [bald_call_graph_types::NamedCallGraphEdge],
     pub print_symbol_order: Option<&'a std::path::Path>,

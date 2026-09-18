@@ -42,6 +42,7 @@ pub struct BinFinishOptions<'a> {
     pub build_id: Option<&'a bald_args_elf::BuildId>,
     pub symbol_order: &'a [Vec<u8>],
     pub warn_symbol_ordering: bool,
+    pub balanced_order: &'a bald_balanced_order_types::BalancedOrder,
     pub call_graph_profile_sort: bool,
     pub call_graph_order: &'a [bald_call_graph_types::NamedCallGraphEdge],
     pub print_symbol_order: Option<&'a std::path::Path>,
@@ -143,20 +144,62 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         &mut outsecs,
         &mut placements,
     );
-    ordering::apply_call_graph_order(
-        diagnostics,
-        output_transaction,
-        files,
-        resolution,
-        relocatable,
-        scripted,
-        opts.call_graph_profile_sort,
-        opts.call_graph_order,
-        opts.print_symbol_order,
-        deletions,
-        &mut outsecs,
-        &mut placements,
-    )?;
+    // Data compression must not suppress profile-guided code locality.
+    if !opts.balanced_order.orders_code() {
+        ordering::apply_call_graph_order(
+            diagnostics,
+            output_transaction,
+            files,
+            resolution,
+            relocatable,
+            scripted,
+            opts.call_graph_profile_sort,
+            opts.call_graph_order,
+            opts.print_symbol_order
+                .filter(|_| !opts.balanced_order.enabled()),
+            deletions,
+            &mut outsecs,
+            &mut placements,
+        )?;
+    }
+    if opts.balanced_order.enabled() && !relocatable {
+        anyhow::ensure!(
+            !scripted,
+            "balanced section ordering with a linker script is not supported"
+        );
+        anyhow::ensure!(
+            opts.symbol_order.is_empty(),
+            "balanced section ordering cannot be combined with a symbol-ordering file"
+        );
+        anyhow::ensure!(
+            opts.section_order == bald_args_elf::SectionOrder::Input,
+            "balanced section ordering cannot be combined with reverse or shuffled section ordering"
+        );
+        let order = bald_balanced_order::order(bald_balanced_order::Input {
+            files,
+            resolution,
+            placements: &placements,
+            outsecs: &outsecs.secs,
+            options: opts.balanced_order,
+            diagnostics,
+        })?;
+        if let Some(path) = opts.print_symbol_order {
+            bald_layout_bin_order::write_symbol_order(
+                path,
+                output_transaction,
+                &order,
+                files,
+                resolution,
+            )?;
+        }
+        bald_layout_bin_order::place_first(
+            &order,
+            files,
+            deletions,
+            &mut placements,
+            &mut outsecs.secs,
+        );
+    }
     ordering::apply_section_order(
         diagnostics,
         files,

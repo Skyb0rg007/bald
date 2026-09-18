@@ -1,0 +1,191 @@
+//! Read LLVM temporal traces without decoding unrelated counter profiles.
+use anyhow::{Context, Result, bail, ensure};
+use bald_binary_read::{read_u16_le, read_u64_le};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
+    if bytes.starts_with(&0x8169666f72706cffu64.to_le_bytes()) {
+        indexed(bytes)
+    } else {
+        text(bytes)
+    }
+}
+
+fn word(bytes: &[u8], offset: usize) -> Result<u64> {
+    read_u64_le(bytes, offset).context("truncated LLVM profile")
+}
+
+fn position(value: u64, bytes: &[u8]) -> Result<usize> {
+    let value = usize::try_from(value).context("LLVM profile offset exceeds address space")?;
+    ensure!(value <= bytes.len(), "LLVM profile offset exceeds input");
+    Ok(value)
+}
+
+fn take<'a>(bytes: &'a [u8], at: &mut usize, count: usize) -> Result<&'a [u8]> {
+    let end = at
+        .checked_add(count)
+        .context("LLVM profile range overflow")?;
+    let value = bytes
+        .get(*at..end)
+        .context("truncated LLVM profile record")?;
+    *at = end;
+    Ok(value)
+}
+
+fn next(bytes: &[u8], at: &mut usize) -> Result<u64> {
+    Ok(u64::from_le_bytes(take(bytes, at, 8)?.try_into().unwrap()))
+}
+
+fn indexed(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
+    let version = word(bytes, 8)?;
+    ensure!(
+        (10..=12).contains(&(version & 0xffff_ffff)),
+        "unsupported LLVM indexed profile version {}",
+        version & 0xffff_ffff
+    );
+    ensure!(
+        version & (1 << 63) != 0,
+        "LLVM profile contains no temporal traces"
+    );
+    ensure!(
+        word(bytes, 24)? == 0,
+        "unsupported LLVM profile hash algorithm"
+    );
+    let table = position(word(bytes, 32)?, bytes)?;
+    let buckets = position(word(bytes, table)?, bytes)?;
+    let entries = position(
+        word(
+            bytes,
+            table.checked_add(8).context("profile table overflow")?,
+        )?,
+        bytes,
+    )?;
+    let mut cursor = table.checked_add(16).context("profile table overflow")?;
+    let offsets = take(
+        bytes,
+        &mut cursor,
+        buckets
+            .checked_mul(8)
+            .context("profile bucket count overflow")?,
+    )?;
+    let mut names = FxHashMap::default();
+    let mut seen = FxHashSet::default();
+    let mut count = 0usize;
+    for chunk in offsets.chunks_exact(8) {
+        let offset = u64::from_le_bytes(chunk.try_into().unwrap());
+        if offset == 0 {
+            continue;
+        }
+        let mut at = position(offset, bytes)?;
+        ensure!(
+            at < table && seen.insert(at),
+            "invalid or duplicate LLVM profile bucket"
+        );
+        let size = read_u16_le(bytes, at).context("truncated LLVM profile bucket")?;
+        at += 2;
+        for _ in 0..size {
+            let hash = next(bytes, &mut at)?;
+            let key_len = position(next(bytes, &mut at)?, bytes)?;
+            let data_len = position(next(bytes, &mut at)?, bytes)?;
+            let key = take(bytes, &mut at, key_len)?;
+            take(bytes, &mut at, data_len)?;
+            ensure!(at <= table, "LLVM profile bucket overlaps table");
+            if let Some(previous) = names.insert(hash, key) {
+                ensure!(previous == key, "ambiguous LLVM temporal name hash");
+            }
+            count += 1;
+            ensure!(count <= entries, "LLVM profile entry count mismatch");
+        }
+    }
+    ensure!(count == entries, "LLVM profile entry count mismatch");
+    let mut at = position(word(bytes, 56)?, bytes)?;
+    let count = next(bytes, &mut at)?;
+    next(bytes, &mut at)?; // Reservoir stream size; trace order is independent of sampling weight.
+    ensure!(
+        count <= (bytes.len() - at) as u64 / 16,
+        "truncated LLVM temporal traces"
+    );
+    let mut traces = Vec::new();
+    for _ in 0..count {
+        next(bytes, &mut at)?; // Sample weight, as in LLD's ordering input.
+        let count = position(next(bytes, &mut at)?, bytes)?;
+        let refs = take(
+            bytes,
+            &mut at,
+            count
+                .checked_mul(8)
+                .context("temporal trace count overflow")?,
+        )?;
+        let mut trace = Vec::with_capacity(count);
+        for name in refs.chunks_exact(8) {
+            let hash = u64::from_le_bytes(name.try_into().unwrap());
+            // A merged profile can retain traces whose counter records were
+            // filtered out. Those names cannot identify a linker symbol.
+            if let Some(name) = names.get(&hash) {
+                trace.push(name.to_vec());
+            }
+        }
+        traces.push(trace);
+    }
+    Ok(traces)
+}
+
+fn text(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
+    let text =
+        std::str::from_utf8(bytes).context("expected an LLVM indexed or text temporal profile")?;
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'));
+    while let Some(line) = lines.next() {
+        if line.eq_ignore_ascii_case(":temporal_prof_traces") {
+            let count: usize = lines
+                .next()
+                .context("missing temporal trace count")?
+                .parse()?;
+            let _: u64 = lines
+                .next()
+                .context("missing temporal stream size")?
+                .parse()?;
+            ensure!(count <= bytes.len(), "invalid temporal trace count");
+            let mut result = Vec::new();
+            for _ in 0..count {
+                let _: u64 = lines
+                    .next()
+                    .context("missing temporal sample weight")?
+                    .parse()?;
+                let trace = lines.next().context("missing temporal trace")?;
+                result.push(
+                    trace
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                        .map(|n| n.as_bytes().to_vec())
+                        .collect(),
+                );
+            }
+            return Ok(result);
+        }
+        if !line.starts_with(':') {
+            break;
+        }
+    }
+    bail!("LLVM profile contains no temporal traces")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn text_traces_and_truncation() {
+        let traces = read(b":ir\n:temporal_prof_traces\n1\n1\n1\nfoo, file.cc:bar\n").unwrap();
+        assert_eq!(traces, vec![vec![b"foo".to_vec(), b"file.cc:bar".to_vec()]]);
+        for input in [
+            b":temporal_prof_traces\n".as_slice(),
+            b":ir\n",
+            &0x8169666f72706cffu64.to_le_bytes(),
+        ] {
+            assert!(read(input).is_err());
+        }
+    }
+}

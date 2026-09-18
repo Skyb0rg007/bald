@@ -25,6 +25,7 @@ pub enum FastRelinkMiss {
     ManifestRejected,
     InputProofFailed,
     PatchProofFailed,
+    OrderingInputsChanged,
 }
 
 impl std::fmt::Display for FastRelinkMiss {
@@ -37,6 +38,7 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::OutputChanged => "the existing output changed outside the linker",
             Self::ManifestRejected => "the cached input manifest is invalid or incompatible",
             Self::InputProofFailed => "an input could not be proven unchanged or stable",
+            Self::OrderingInputsChanged => "changed input bytes affect section ordering",
             Self::PatchProofFailed => "changed inputs are not safely patchable",
         })
     }

@@ -14,3 +14,6 @@ bald-args-macho = { path = "../bald-args-macho" }
 bald-args-pe = { path = "../bald-args-pe" }
 bald-args-values = { path = "../bald-args-values" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }
+
+bald-balanced-order-types = { path = "../bald-balanced-order-types" }
+bald-temporal-profile = { path = "../bald-temporal-profile" }

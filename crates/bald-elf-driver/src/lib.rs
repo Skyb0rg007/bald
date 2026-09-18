@@ -149,7 +149,7 @@ fn link_inner<'arg: 'link, 'link>(
     // rewrites the output from scratch.
     if let Some(result) = complete_fast_relink(
         cache_commit,
-        cached_fast_relink(input_context.cache_read(), &args.common.inputs),
+        cached_elf_relink(input_context.cache_read(), args),
         &args.common.output,
         output_transaction,
         args.common.stats,
@@ -490,8 +490,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         let Some(post_pool) = precreated_post_pool.as_ref() else {
             anyhow::bail!("deferred bootstrap requires a precreated post pool")
         };
-        let verdict = post_pool
-            .install(|| cached_fast_relink(input_context.cache_read(), &args.common.inputs));
+        let verdict = post_pool.install(|| cached_elf_relink(input_context.cache_read(), args));
         if let Some(result) = complete_fast_relink(
             cache_commit,
             verdict,
@@ -514,8 +513,8 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     // initialisation from masquerading as faster expansion.
     timer.phase("bootstrap-pool");
     if matches!(fast_relink_check, FastRelinkCheck::BootstrapPool) {
-        let verdict = bootstrap_pool
-            .install(|| cached_fast_relink(input_context.cache_read(), &args.common.inputs));
+        let verdict =
+            bootstrap_pool.install(|| cached_elf_relink(input_context.cache_read(), args));
         if let Some(result) = complete_fast_relink(
             cache_commit,
             verdict,
@@ -653,3 +652,18 @@ mod tests;
 
 pub use bald_elf_prepare::LinkRuntime;
 use bald_elf_prepare::{PrepareLinkPlan, prepare_link_expanded};
+
+fn cached_elf_relink(
+    cache: bald_input_cache_state::CacheRead<'_>,
+    args: &bald_args_elf::LinkArgs<'_, '_>,
+) -> bald_fast_relink_plan::FastVerdict {
+    use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
+    let verdict = cached_fast_relink(cache, &args.common.inputs);
+    // Content and section sizes are inputs to balanced ordering. A patch
+    // preserves yesterday's layout, whereas unchanged inputs can still reuse it.
+    if args.elf.optimization.balanced_order.enabled() && matches!(verdict, FastVerdict::Patch(_)) {
+        FastVerdict::Full(FastRelinkMiss::OrderingInputsChanged)
+    } else {
+        verdict
+    }
+}

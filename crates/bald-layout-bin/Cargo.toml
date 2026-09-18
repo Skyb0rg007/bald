@@ -32,3 +32,6 @@ bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-output-io = { path = "../bald-output-io" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }
+
+bald-balanced-order-types = { path = "../bald-balanced-order-types" }
+bald-balanced-order = { path = "../bald-balanced-order" }

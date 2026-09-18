@@ -1,0 +1,210 @@
+#![cfg(not(windows))]
+use bald_test_support::elf_core::*;
+use std::process::Command;
+
+#[test]
+fn llvm_temporal_profiles_order_startup_and_invalidate_cached_order() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "startup.s",
+        r#"
+.section .text.cold_a,"ax"
+.globl cold_a
+cold_a: ret
+.section .text.hot_a,"ax"
+.globl hot_a
+hot_a: ret
+.section .text.cold_b,"ax"
+.globl cold_b
+cold_b: ret
+.section .text.hot_b,"ax"
+.globl hot_b
+hot_b: ret
+.section .text._start,"ax"
+.globl _start
+_start: call hot_a
+call hot_b
+xor %edi,%edi
+mov $60,%eax
+syscall
+"#,
+        &[],
+    );
+    let profile = t.path("temporal.txt");
+    let indexed = t.path("temporal.profdata");
+    let order = t.path("order.txt");
+    for names in ["hot_a, hot_b", "hot_b, hot_a"] {
+        std::fs::write(
+            &profile,
+            format!(
+                ":ir\n:temporal_prof_traces\n1\n1\n1\n{names}\n\nhot_a\n0\n1\n1\n\nhot_b\n0\n1\n1\n"
+            ),
+        )
+        .unwrap();
+        let merge = Command::new("llvm-profdata")
+            .arg("merge")
+            .arg(&profile)
+            .arg("-o")
+            .arg(&indexed)
+            .output()
+            .unwrap();
+        assert!(
+            merge.status.success(),
+            "{}",
+            String::from_utf8_lossy(&merge.stderr)
+        );
+        std::fs::File::open(&indexed)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(2))
+            .unwrap();
+        for input in [&profile, &indexed] {
+            let exe = t.link_ok(&[
+                "--no-fork",
+                "--bp-startup-sort=function",
+                "--irpgo-profile",
+                input.to_str().unwrap(),
+                "--print-symbol-order",
+                order.to_str().unwrap(),
+            ]);
+            assert_eq!(run(&exe).status.code(), Some(0));
+            assert_eq!(
+                std::fs::read_to_string(&order)
+                    .unwrap()
+                    .lines()
+                    .collect::<Vec<_>>(),
+                names.split(", ").collect::<Vec<_>>()
+            );
+        }
+    }
+    let (_, missing) = t.link(&["--bp-startup-sort=function"]);
+    assert!(!missing.status.success());
+    let truncated = std::fs::read(&indexed).unwrap()[..63].to_vec();
+    std::fs::write(&indexed, truncated).unwrap();
+    let (_, bad) = t.link(&[
+        "--bp-startup-sort=function",
+        "--irpgo-profile",
+        indexed.to_str().unwrap(),
+    ]);
+    assert!(!bad.status.success());
+}
+
+#[test]
+fn compression_order_groups_similar_data_and_is_deterministic() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let mut source = String::from(
+        ".section .text._start,\"ax\"\n.globl _start\n_start: xor %edi,%edi\nmov $60,%eax\nsyscall\n",
+    );
+    for i in 0..64 {
+        source += &format!(
+            ".section .rodata.chunk_{i},\"a\"\n.globl chunk_{i}\n.type chunk_{i},@object\nchunk_{i}:\n.rept 16\n.byte "
+        );
+        let mut state = ((i % 16) as u32 + 1) * 12345;
+        let bytes: Vec<_> = (0..256)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                (state & 255).to_string()
+            })
+            .collect();
+        source += &bytes.join(",");
+        source += "\n.endr\n";
+    }
+    t.compile("data.s", &source, &[]);
+    let plain = t.path("plain");
+    t.link_ok(&["--bp-compression-sort=none", "-o", plain.to_str().unwrap()]);
+    let sorted = t.path("sorted");
+    t.link_ok(&[
+        "--bp-compression-sort=data",
+        "--threads=1",
+        "-o",
+        sorted.to_str().unwrap(),
+    ]);
+    let parallel = t.link_ok(&["--bp-compression-sort=data", "--threads=4"]);
+    assert_eq!(
+        std::fs::read(&sorted).unwrap(),
+        std::fs::read(&parallel).unwrap()
+    );
+    assert_eq!(run(&sorted).status.code(), Some(0));
+    let check = Command::new("python3").arg("-c").arg(r#"
+import gzip, struct, sys
+def rodata(path):
+    b = open(path, 'rb').read()
+    off = struct.unpack_from('<Q', b, 40)[0]
+    count, names = struct.unpack_from('<HH', b, 60)
+    s = [struct.unpack_from('<IIQQQQIIQQ', b, off+i*64) for i in range(count)]
+    n = b[s[names][4]:s[names][4]+s[names][5]]
+    section = next(x for x in s if n[x[0]:].split(b'\0')[0] == b'.rodata')
+    return b[section[4]:section[4]+section[5]]
+a, b = map(rodata, sys.argv[1:])
+assert len(a) == len(b)
+assert sorted(a[i:i+4096] for i in range(0,len(a),4096)) == sorted(b[i:i+4096] for i in range(0,len(b),4096))
+x,y = len(gzip.compress(a)),len(gzip.compress(b))
+print('compressed rodata:', x, '->', y)
+assert y < x/2, (x,y)
+"#).arg(&plain).arg(&sorted).output().unwrap();
+    assert!(
+        check.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    eprintln!("{}", String::from_utf8_lossy(&check.stdout));
+}
+
+#[test]
+fn changed_compression_inputs_are_reordered_on_warm_relink() {
+    use bald_test_support::elf_cache::relink_verdict;
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let mut source =
+        String::from(".text\n.globl _start\n_start: xor %edi,%edi\nmov $60,%eax\nsyscall\n");
+    for (i, byte) in [17, 34, 17, 34].iter().enumerate() {
+        source += &format!(
+            ".section .rodata.part{i},\"a\"\n.globl part{i}\npart{i}: .fill 256,1,{byte}\n"
+        );
+    }
+    t.compile("parts.s", &source, &[]);
+    let options = ["--no-fork", "--stats", "--bp-compression-sort=data"];
+    let (exe, first) = t.link(&options);
+    assert!(first.status.success());
+    let before = std::fs::read(&exe).unwrap();
+    let (_, unchanged) = t.link(&options);
+    assert!(unchanged.status.success());
+    assert_eq!(relink_verdict(&unchanged), "null");
+    let object = t.path("parts.o");
+    let mut bytes = std::fs::read(&object).unwrap();
+    let offset = bytes.windows(256).position(|s| s == [17; 256]).unwrap();
+    bytes[offset..offset + 256].fill(34);
+    std::fs::write(&object, bytes).unwrap();
+    std::fs::File::open(&object)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(2))
+        .unwrap();
+    let (_, changed) = t.link(&options);
+    assert!(
+        changed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&changed.stderr)
+    );
+    assert_eq!(relink_verdict(&changed), "full");
+    let after = std::fs::read(&exe).unwrap();
+    assert_ne!(before, after);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    let fresh = t.path("fresh");
+    t.link_ok(&["--bp-compression-sort=data", "-o", fresh.to_str().unwrap()]);
+    assert_eq!(after, std::fs::read(fresh).unwrap());
+    for option in ["--reverse-sections", "--shuffle-sections=1"] {
+        let (_, rejected) = t.link(&["--bp-compression-sort=data", option]);
+        assert!(!rejected.status.success());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("cannot be combined"));
+    }
+}

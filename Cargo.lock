@@ -149,6 +149,7 @@ name = "bald-args-elf"
 version = "0.1.0"
 dependencies = [
  "bald-args-common",
+ "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-script-sections",
  "bald-version-script",
@@ -200,7 +201,9 @@ dependencies = [
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
+ "bald-balanced-order-types",
  "bald-call-graph-types",
+ "bald-temporal-profile",
 ]
 
 [[package]]
@@ -241,6 +244,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-macho",
  "bald-args-pe",
+ "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-script-sections",
  "bald-version-script",
@@ -270,6 +274,33 @@ dependencies = [
 [[package]]
 name = "bald-arithmetic"
 version = "0.1.0"
+
+[[package]]
+name = "bald-balanced-order"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-balanced-order-types",
+ "bald-balanced-partition",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-types",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-balanced-order-types"
+version = "0.1.0"
+
+[[package]]
+name = "bald-balanced-partition"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+]
 
 [[package]]
 name = "bald-bb-jumps"
@@ -560,6 +591,7 @@ dependencies = [
  "bald-error",
  "bald-fast-relink",
  "bald-fast-relink-cache",
+ "bald-fast-relink-plan",
  "bald-fast-relink-probe",
  "bald-input",
  "bald-input-cache-state",
@@ -1432,6 +1464,8 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arithmetic",
+ "bald-balanced-order",
+ "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf",
  "bald-error",
@@ -1825,6 +1859,7 @@ name = "bald-layout-options"
 version = "0.1.0"
 dependencies = [
  "bald-args-elf",
+ "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf",
  "bald-script-sections",
@@ -4050,6 +4085,15 @@ name = "bald-subprocess"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "bald-temporal-profile"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "rustc-hash",
 ]
 
 [[package]]
