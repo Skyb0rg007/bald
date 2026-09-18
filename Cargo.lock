@@ -660,6 +660,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-sections",
  "bald-timing",
+ "bald-version-script",
  "rayon",
  "rustc-hash",
 ]
@@ -845,10 +846,12 @@ dependencies = [
  "bald-gc-pre",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-dyn-common",
  "bald-layout-merge-types",
  "bald-resolve-run",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-version-script",
  "bytemuck",
  "rayon",
 ]

@@ -357,3 +357,53 @@ fn bstatic_bdynamic_selects_archive_vs_shared() {
         "default -lbd should bind the shared library (DT_NEEDED libbd.so)"
     );
 }
+
+#[test]
+fn gc_version_script_keeps_exports_and_references_but_drops_local_dead_code() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "gc-exports.c",
+        r#"
+__attribute__((noinline)) int live_local(void) { return 7; }
+int public_api(void) { return live_local() + 35; }
+int unused_local(void) { return 99; }
+int version_impl(void) { return 23; }
+__asm__(".symver version_impl,version_api@@V1");
+"#,
+        &["-O2", "-fPIC", "-ffunction-sections"],
+    );
+    let script = t.path("exports.map");
+    std::fs::write(
+        &script,
+        "V1 { global: public_api; version_api; local: *; };\n",
+    )
+    .unwrap();
+    for late in [false, true] {
+        let mut args = vec![
+            "-shared",
+            "--gc-sections",
+            "--version-script",
+            script.to_str().unwrap(),
+        ];
+        if late {
+            args.push("--defsym=export_alias=public_api");
+        }
+        let so = t.link_ok(&args);
+        let output = Command::new("nm").arg(&so).output().unwrap();
+        assert!(output.status.success());
+        let names = String::from_utf8_lossy(&output.stdout);
+        assert!(!names.contains("unused_local"), "{names}");
+        assert!(names.contains("live_local"), "{names}");
+        let result = Command::new("python3").args(["-c",
+            "import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); assert lib.public_api()==42; assert lib.version_api()==23"])
+            .arg(&so).output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}

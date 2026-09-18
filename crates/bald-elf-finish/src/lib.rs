@@ -167,6 +167,7 @@ pub fn finish_link_expanded<'link>(
                 entry: &args.common.entry,
                 keep_exported: args.elf.output_kind.is_shared()
                     || args.elf.linking.gc_keep_exported,
+                version_script: args.elf.dynamic.version_script.as_ref(),
                 print_collected_sections: args.elf.linking.print_gc_sections
                     && args.elf.layout.gc_sections
                     && !args.elf.output_kind.is_relocatable(),

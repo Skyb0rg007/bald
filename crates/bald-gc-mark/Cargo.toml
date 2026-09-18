@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
+bald-version-script = { path = "../bald-version-script" }
 bytemuck.workspace = true
 bald-resolve-run = { path = "../bald-resolve-run" }
 bald-resolve-types = { path = "../bald-resolve-types" }

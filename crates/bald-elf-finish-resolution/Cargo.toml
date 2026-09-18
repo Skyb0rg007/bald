@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-version-script = { path = "../bald-version-script" }
 bald-resolve-run = { path = "../bald-resolve-run" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-args-elf = { path = "../bald-args-elf" }

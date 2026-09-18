@@ -25,6 +25,7 @@ pub struct GcOptions<'a> {
     pub enabled: bool,
     pub entry: &'a str,
     pub keep_exported: bool,
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub print_collected_sections: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
 }
@@ -263,6 +264,7 @@ fn gc_inputs<'a, 'link>(
         entry: options.entry,
         undefined,
         keep_exported: options.keep_exported,
+        version_script: options.version_script,
         script: options.script,
     }
 }

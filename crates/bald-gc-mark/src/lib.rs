@@ -187,10 +187,12 @@ where
 /// Default/protected definitions exported by a shared library are roots.
 /// The loader may resolve an external reference to any of them even when no
 /// input relocation points at the section. Hidden/internal definitions remain
-/// ordinary reachability nodes. Version scripts may hide additional names,
-/// but retaining those sections is a conservative size-only difference; GC
-/// must never turn a still-exported dynsym into SHN_ABS address zero.
-fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<InputSectionId> {
+/// ordinary reachability nodes, including names localized by a version script.
+fn exported_section_roots(
+    files: &[FileRef],
+    resolution: &Resolution,
+    version_script: Option<&bald_version_script::VersionScript>,
+) -> Vec<InputSectionId> {
     resolution
         .globals
         .par_iter()
@@ -200,7 +202,13 @@ fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<Inp
             };
             let obj = &files[r.file.index()];
             let sym = obj.symbols.get(r.sym.index())?;
-            if !matches!(sym.st_other & 0x3, 0 | 3) {
+            if !matches!(sym.st_other & 0x3, 0 | 3)
+                || version_script.is_some_and(|script| {
+                    script
+                        .classify(bald_layout_dyn_common::split_symver(g.name).0)
+                        .is_none()
+                })
+            {
                 return None;
             }
             let si = obj.sym_real_section(r.sym.index())?;
@@ -551,6 +559,7 @@ pub struct GcInputs<'a, 'link> {
     pub entry: &'a str,
     pub undefined: &'a [String],
     pub keep_exported: bool,
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub script: Option<&'a bald_script_sections::Sections>,
 }
 
@@ -592,6 +601,7 @@ pub fn gc_finish<'link>(
         entry,
         undefined,
         keep_exported,
+        version_script,
         script,
     } = inputs;
     // Resolve records the (rare) start/stop encapsulation globals as it
@@ -605,7 +615,7 @@ pub fn gc_finish<'link>(
         .filter_map(|g| bald_resolve_types::start_stop_target(g.name))
         .collect();
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
-        exported_section_roots(files, resolution)
+        exported_section_roots(files, resolution, version_script)
     } else {
         Vec::new()
     };
