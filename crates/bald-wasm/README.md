@@ -367,7 +367,7 @@ optimization but forgo cross-module LTO optimization.
 The packager requires a shared LLVM SDK. The Wine source builder instead embeds
 the helper in libLTO itself, sharing one runtime with static Windows LLVM builds.
 Rebuild backend packages when upgrading: manifest version 2 names `library` and
-`helper`, and the compiler ABI is `bald_lto_run_configured_v5`.
+`helper`, and the compiler ABI is `bald_lto_run_configured`.
 
 The package pins its own LLVM components; that does not guarantee compatibility
 with bitcode from every compiler. Package acceptance is validated with the

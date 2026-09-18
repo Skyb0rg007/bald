@@ -45,7 +45,7 @@ impl Compiler {
     pub fn open(path: &Path, version: &str) -> Result<Self> {
         let library = DynamicLibrary::open(path)?;
         type Version = unsafe extern "C" fn() -> *const c_char;
-        let get = library::symbol!(&library, "bald_lto_version_v1", Version);
+        let get = library::symbol!(&library, "bald_lto_version", Version);
         // SAFETY: this ABI returns a static C string owned by the live library.
         let actual = unsafe { get() };
         ensure!(!actual.is_null(), "null LLVM helper version");
@@ -55,8 +55,8 @@ impl Compiler {
             "LLVM helper {actual} does not match libLTO ({version})"
         );
         Ok(Self {
-            run: library::symbol!(&library, "bald_lto_run_configured_v5", Run),
-            full: library::symbol!(&library, "bald_lto_full_v1", Full),
+            run: library::symbol!(&library, "bald_lto_run_configured", Run),
+            full: library::symbol!(&library, "bald_lto_full", Full),
             _library: library,
             path: path.to_owned(),
         })

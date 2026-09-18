@@ -44,7 +44,7 @@ impl Reader {
     pub fn open(path: &Path, llvm_version: &str) -> Result<Self> {
         let library = DynamicLibrary::open(path)?;
         type Version = unsafe extern "C" fn() -> *const c_char;
-        let version = library::symbol!(&library, "bald_wasm_metadata_version_v1", Version);
+        let version = library::symbol!(&library, "bald_wasm_metadata_version", Version);
         // SAFETY: this versioned ABI returns a static NUL-terminated string
         // owned by the live library. Check null before reading it.
         let version = unsafe { version() };
@@ -54,22 +54,22 @@ impl Reader {
             llvm_version == format!("LLVM version {version}"),
             "Wasm metadata reader LLVM {version} does not match libLTO ({llvm_version})"
         );
-        let read = library::symbol!(&library, "bald_wasm_metadata_v1", Read);
+        let read = library::symbol!(&library, "bald_wasm_metadata", Read);
         // SAFETY: lookup uses a terminated name and the library remains owned
         // by Reader. This optional, versioned extension has the exact ABI above.
         let runtime_libcalls = unsafe {
-            let symbol = library.symbol(c"bald_wasm_runtime_libcalls_v1".as_ptr());
+            let symbol = library.symbol(c"bald_wasm_runtime_libcalls".as_ptr());
             (!symbol.is_null()).then(|| std::mem::transmute::<*mut c_void, RuntimeLibcalls>(symbol))
         };
         // SAFETY: same callback ABI with an explicit InputFile symbol-order
         // guarantee. The library remains owned throughout each call.
         let ordered = unsafe {
-            let symbol = library.symbol(c"bald_wasm_metadata_ordered_v1".as_ptr());
+            let symbol = library.symbol(c"bald_wasm_metadata_ordered".as_ptr());
             (!symbol.is_null()).then(|| std::mem::transmute::<*mut c_void, Read>(symbol))
         };
         // SAFETY: optional synchronous borrowed-byte API with the ABI above.
         let runtime_libcalls_for = unsafe {
-            let symbol = library.symbol(c"bald_wasm_runtime_libcalls_for_v1".as_ptr());
+            let symbol = library.symbol(c"bald_wasm_runtime_libcalls_for".as_ptr());
             (!symbol.is_null())
                 .then(|| std::mem::transmute::<*mut c_void, RuntimeLibcallsFor>(symbol))
         };
