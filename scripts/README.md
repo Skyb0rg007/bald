@@ -22,6 +22,7 @@ are the catalog.
 | Accept a new PGO profile | `scripts/pgo-select.sh` | On x86-64 Linux, train candidates and accept one only through the maintained performance comparison. Other hosts use `pgo-train.sh` plus a host-native comparison. |
 | Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | Compare the current PGO build against a saved control on the maintained workload set. |
 | Measure Wasm final links | `uv run --script scripts/bench-wasm-final.py --help` | Replay captured final links with paired instruction/time measurements, A/A controls, memory samples, and exact output checks. |
+| Profile Wasm runtime costs | `python3 scripts/profile-wasm-runtime.py --help` | Replay captured apps with runtime checks, separate wall timings, and CPU attribution for parsing, validation, and other link work. |
 | Screen or confirm wall-time changes | `target/release/bald-bench screen\|confirm PLAN REPORT ...` | One Rust runner; targeted screens and fixed-count confirmation. Build with `cargo build --release -p bald-bench`; see [usage](bench-replicas.md). |
 | Generate the Mach-O unwind workload | `uv run --script scripts/generate-macho-unwind-corpus.py OUTPUT` | Build a 12,000-function object and workload row for compact-unwind scaling comparisons. |
 | Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers, including native-engine Reld when present. |
