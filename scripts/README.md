@@ -26,6 +26,7 @@ are the catalog.
 | Screen or confirm wall-time changes | `target/release/bald-bench screen\|confirm PLAN REPORT ...` | One Rust runner; targeted screens and fixed-count confirmation. Build with `cargo build --release -p bald-bench`; see [usage](bench-replicas.md). |
 | Generate the Mach-O unwind workload | `uv run --script scripts/generate-macho-unwind-corpus.py OUTPUT` | Build a 12,000-function object and workload row for compact-unwind scaling comparisons. |
 | Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers, including native-engine Reld when present. |
+| Measure section-ordering effects | `uv run --script scripts/bench-section-ordering.py --help` | Compare SQLite/Lua startup, runtime, compressed size and full-link time; [recorded results](results/section-ordering-2026-09-19/README.md). |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
 | Full differential fuzzing | `scripts/difftest.py` | Randomized ELF comparison with the reference linker. |
 
