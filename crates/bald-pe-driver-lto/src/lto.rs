@@ -23,6 +23,8 @@ pub struct Lto<'ctx, 'link> {
     cache: Option<PathBuf>,
     worker: Option<PathBuf>,
     generated_data: rustc_hash::FxHashSet<usize>,
+    selected_native: Vec<usize>,
+    comdats: crate::comdat::Selection,
     session: Option<Session>,
     inputs: FxHashMap<Key, Input<'link>>,
     summaries: FxHashMap<usize, Key>,
@@ -30,6 +32,9 @@ pub struct Lto<'ctx, 'link> {
     thin_datas: FxHashMap<PathBuf, &'link [u8]>,
 }
 impl<'ctx, 'link> Lto<'ctx, 'link> {
+    pub fn take_comdats(&mut self) -> crate::comdat::Selection {
+        std::mem::take(&mut self.comdats)
+    }
     pub fn into_thin_paths(self) -> Vec<PathBuf> {
         self.thin_datas.into_keys().collect()
     }
@@ -47,6 +52,8 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             cache,
             worker,
             generated_data: Default::default(),
+            selected_native: Vec::new(),
+            comdats: Default::default(),
             session: None,
             inputs: FxHashMap::default(),
             summaries: FxHashMap::default(),
@@ -198,9 +205,28 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 added = true;
             }
         }
-        if !added {
+        let native_objects: Vec<_> = objects
+            .iter()
+            .filter(|object| {
+                let address = object.data.as_ptr() as usize;
+                !self.summaries.contains_key(&address)
+                    && !self.generated_data.contains(&address)
+                    && object.symbols.iter().any(|symbol| {
+                        symbol.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL
+                            && (symbol.section_number != 0 || symbol.value != 0)
+                    })
+            })
+            .map(|o| o.as_ref())
+            .collect();
+        let native_addresses: Vec<_> = native_objects
+            .iter()
+            .map(|o| o.data.as_ptr() as usize)
+            .collect();
+        if !added && (self.selected.is_empty() || self.selected_native == native_addresses) {
             return Ok(None);
         }
+        self.selected_native = native_addresses;
+        self.comdats.native.clear();
         let machine = self.inputs[&self.selected[0]].machine;
         ensure!(
             objects.iter().all(|o| o.header.machine == machine),
@@ -249,10 +275,13 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     }
                 }
             }
-            Some(compilation.compile_worker(
+            let mut select =
+                |probes: &[bald_llvm_lto::Probe<'_>]| self.comdats.select(&native_objects, probes);
+            Some(compilation.compile_selected(
                 &worker,
                 &native.into_iter().collect::<Vec<_>>(),
                 false,
+                &mut select,
             )?)
         } else {
             None

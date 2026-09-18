@@ -147,7 +147,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
             inputs,
             modules: inputs.iter().map(|input| input.bytes).collect(),
             options,
-            prepared: ParsedModules::new(inputs.len(), inputs.len() > 1),
+            prepared: ParsedModules::new(inputs.len(), true),
         }
     }
 
@@ -159,9 +159,6 @@ impl<'session, 'input> NativeLink<'session, 'input> {
     ) -> Result<Option<std::path::PathBuf>> {
         let mut comdat = false;
         if explicit.is_none() && self.options.backend.is_empty() {
-            if self.modules.len() < 2 {
-                return Ok(None);
-            }
             for input in &self.inputs[self.prepared.parsed.len()..] {
                 self.prepared.push_metadata(input.analysis(self.session)?);
             }
@@ -184,14 +181,36 @@ impl<'session, 'input> NativeLink<'session, 'input> {
     }
 
     /// The helper preserves native COMDAT choices until object-format linking.
+    pub fn compile_selected<'a>(
+        &mut self,
+        helper: &Path,
+        native_definitions: &[String],
+        pic: bool,
+        select: &'a mut crate::Select<'a>,
+    ) -> Result<Vec<Vec<u8>>> {
+        self.session.compile_native(
+            helper,
+            &self.modules,
+            native_definitions,
+            self.options,
+            pic,
+            Some(select),
+        )
+    }
     pub fn compile_worker(
         &mut self,
         helper: &Path,
         native_definitions: &[String],
         pic: bool,
     ) -> Result<Vec<Vec<u8>>> {
-        self.session
-            .compile_native(helper, &self.modules, native_definitions, self.options, pic)
+        self.session.compile_native(
+            helper,
+            &self.modules,
+            native_definitions,
+            self.options,
+            pic,
+            None,
+        )
     }
 
     /// Consume the analysis using Mach-O's PIC or COFF's default model.

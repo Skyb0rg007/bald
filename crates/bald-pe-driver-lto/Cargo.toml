@@ -13,3 +13,4 @@ bald-input-load = { path = "../bald-input-load" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 rayon.workspace = true
 rustc-hash.workspace = true
+bald-pe-comdat = { path = "../bald-pe-comdat" }

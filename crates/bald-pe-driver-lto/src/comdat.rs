@@ -1,0 +1,60 @@
+//! Resolve generated selection objects before LLVM performs cross-module optimization.
+use anyhow::Result;
+use bald_coff::CoffObject;
+use bald_llvm_lto::Probe;
+use bald_pe_comdat::{Comdat, comdat_info, select_comdats};
+use rustc_hash::FxHashMap;
+use std::collections::VecDeque;
+
+#[derive(Default)]
+pub struct Selection {
+    pub native: FxHashMap<usize, VecDeque<Vec<Option<bool>>>>,
+}
+impl Selection {
+    pub fn select(
+        &mut self,
+        native: &[&CoffObject<'_>],
+        probes: &[Probe<'_>],
+    ) -> Result<Vec<(usize, Vec<u8>)>> {
+        // Reparse original views: prior extraction rounds may carry decisions
+        // that must be reconsidered when another archive member is selected.
+        let mut objects = native
+            .iter()
+            .map(|o| CoffObject::parse(o.name.clone(), o.data))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for probe in probes {
+            objects.push(CoffObject::parse(
+                format!("<lto-selection:{}>", probe.module),
+                probe.bytes,
+            )?);
+        }
+        let roles = objects
+            .iter()
+            .map(comdat_info)
+            .collect::<Result<Vec<_>>>()?;
+        let kept = select_comdats(&objects, &roles)?;
+        self.native.clear();
+        for (i, object) in native.iter().enumerate() {
+            self.native
+                .entry(object.data.as_ptr() as usize)
+                .or_default()
+                .push_back(
+                    roles[i]
+                        .iter()
+                        .zip(&kept[i])
+                        .map(|(role, keep)| role.is_some().then_some(*keep))
+                        .collect(),
+                );
+        }
+        let mut rejected = Vec::new();
+        for (i, probe) in probes.iter().enumerate() {
+            let index = native.len() + i;
+            for (role, keep) in roles[index].iter().zip(&kept[index]) {
+                if !keep && let Some(Comdat::Leader { key, .. }) = role {
+                    rejected.push((probe.module, key.to_vec()));
+                }
+            }
+        }
+        Ok(rejected)
+    }
+}

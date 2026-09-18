@@ -17,6 +17,8 @@ use rustc_hash::FxHashMap;
 /// a section associated with another (kept iff the parent is kept).
 #[derive(Clone, Copy)]
 pub enum Comdat<'a> {
+    /// Rejected by pre-LTO selection; never reconsider after optimization.
+    Discarded,
     Leader {
         key: &'a [u8],
         selection: u8,
@@ -224,6 +226,15 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 o.name,
                 section + 1
             );
+        }
+    }
+    for (role, selected) in info.iter_mut().zip(&o.selected_comdats) {
+        if let Some(keep) = selected {
+            *role = Some(if *keep {
+                Comdat::Unique
+            } else {
+                Comdat::Discarded
+            });
         }
     }
     Ok(info)

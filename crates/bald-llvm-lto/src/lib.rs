@@ -18,7 +18,10 @@
 //! compiler's matching library because LLVM bitcode compatibility is versioned.
 
 use anyhow::{Context, Result};
-pub use bald_llvm_lto_worker::discovery;
+pub use bald_llvm_lto_worker::{
+    discovery,
+    worker::{Probe, Select},
+};
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
 
@@ -76,13 +79,14 @@ impl Session {
 
     /// Compile through the shared helper; native COMDAT choices reach the
     /// existing object-format resolver without discarding contributions.
-    fn compile_native(
+    fn compile_native<'a>(
         &self,
         helper: &Path,
         modules: &[&[u8]],
         native_definitions: &[String],
         options: CompileOptions<'_>,
         pic: bool,
+        select: Option<&'a mut Select<'a>>,
     ) -> Result<Vec<Vec<u8>>> {
         self.configure(options)?;
         let compiler = self.helper(helper)?;
@@ -128,6 +132,7 @@ impl Session {
                 llvm_args: &backend,
             },
             native_definitions,
+            select,
         )
     }
     pub fn open(path: &Path) -> Result<Self> {

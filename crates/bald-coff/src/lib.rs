@@ -19,6 +19,8 @@ pub struct CoffObject<'a> {
     pub data: &'a [u8],
     pub header: ObjectHeader,
     pub sections: Vec<SectionHeader>,
+    /// COMDAT choices already resolved against LTO selection objects.
+    pub selected_comdats: Vec<Option<bool>>,
     pub symbols: Vec<Symbol>,
     // Retain the validated raw table so rarely used auxiliary records remain
     // zero-copy and need no per-symbol storage.
@@ -335,6 +337,7 @@ impl<'a> CoffObject<'a> {
             header,
             sections,
             symbols,
+            selected_comdats: Vec::new(),
             symbol_records,
             symbol_size,
             defined_external_count,

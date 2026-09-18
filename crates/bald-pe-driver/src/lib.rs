@@ -444,13 +444,23 @@ fn link_inner<'link>(
     };
 
     drop(extraction_cache);
+    let mut comdats = lto.take_comdats();
     let thin_paths = lto.into_thin_paths();
     // Each live input is selected once. Releasing the metadata cache leaves
     // sole ownership in graph order, so no COFF headers/symbols need copying.
     let objects: Vec<_> = objects
         .into_iter()
         .map(|object| {
-            Arc::into_inner(object).expect("live COFF input has unique ownership after extraction")
+            let mut object = Arc::into_inner(object)
+                .expect("live COFF input has unique ownership after extraction");
+            if let Some(selected) = comdats
+                .native
+                .get_mut(&(object.data.as_ptr() as usize))
+                .and_then(|rows| rows.pop_front())
+            {
+                object.selected_comdats = selected;
+            }
+            object
         })
         .collect();
 

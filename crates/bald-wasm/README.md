@@ -357,12 +357,16 @@ bitcode and returning object bytes directly. There is no subprocess route or
 still published atomically. Full-LTO fallback generators receive their options
 on every call, including repeated archive-extraction rounds.
 
-Multi-input native COMDAT links require the matching shared helper. Ordinary
-`any` groups retain combined LTO. Other selection kinds, or groups colliding
-with native definitions, preserve each input through separate LTO code generation
-so Bald's existing COFF resolver can compare actual section sizes and contents
-and retain associated sections with their leader. These links retain per-module
-optimization but forgo cross-module LTO optimization.
+Native COMDAT links require the matching shared helper. Ordinary
+`any` groups retain combined LTO directly. Size/content-dependent collisions,
+or groups colliding with native definitions, first generate selection objects
+for the participating inputs. Bald's existing COFF resolver selects whole groups
+from their actual sections. Rejected IR bodies and associates are removed, then
+all inputs enter the normal full/ThinLTO pipeline, retaining cross-module
+optimization. Native section decisions remain fixed through final layout;
+newly extracted native archive members trigger selection and compilation again.
+The extra selection pass costs link time for affected inputs, not runtime
+optimization.
 
 The packager requires a shared LLVM SDK. The Wine source builder instead embeds
 the helper in libLTO itself, sharing one runtime with static Windows LLVM builds.
