@@ -1,0 +1,196 @@
+//! Function-body encoding scanner for linker relocation operands.
+//! No operand-stack or function-signature validation is performed.
+#![forbid(unsafe_code)]
+mod prefixes;
+mod types;
+use anyhow::{Result, bail, ensure};
+use bald_wasm_binary::binary::Reader;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Type,
+    Function,
+    Data,
+    Element,
+    Table,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Operand {
+    pub kind: Kind,
+    pub start: usize,
+    pub end: usize,
+    pub index: u32,
+}
+
+struct Scan<'a, F> {
+    reader: Reader<'a>,
+    emit: F,
+}
+impl<F: FnMut(Operand) -> Result<()>> Scan<'_, F> {
+    fn index(&mut self, kind: Kind) -> Result<()> {
+        let start = self.reader.pos;
+        let index = self.reader.u32()?;
+        (self.emit)(Operand {
+            kind,
+            start,
+            end: self.reader.pos,
+            index,
+        })
+    }
+    fn skip_indices(&mut self, count: u32) -> Result<()> {
+        for _ in 0..count {
+            self.reader.u32()?;
+        }
+        Ok(())
+    }
+    fn memarg(&mut self) -> Result<()> {
+        let mut flags = self.reader.u32()?;
+        if flags & 64 != 0 {
+            flags ^= 64;
+            self.reader.u32()?;
+        }
+        ensure!(flags < 64, "malformed memop alignment");
+        self.reader.u64()?;
+        Ok(())
+    }
+    fn block(&mut self) -> Result<()> {
+        let first = *self
+            .reader
+            .bytes
+            .get(self.reader.pos)
+            .ok_or_else(|| anyhow::anyhow!("missing block type"))?;
+        if first == 0x40 {
+            self.reader.pos += 1;
+            return Ok(());
+        }
+        if first & 0xc0 == 0x40 {
+            self.value(false)?;
+        } else {
+            let start = self.reader.pos;
+            let value = self.reader.i33()?;
+            ensure!(value >= 0, "invalid function type");
+            (self.emit)(Operand {
+                kind: Kind::Type,
+                start,
+                end: self.reader.pos,
+                index: value as u32,
+            })?;
+        }
+        Ok(())
+    }
+}
+
+/// Scan locals and operators, reporting only operands the linker transforms.
+/// Callback offsets refer to `bytes`, including the local declaration prefix.
+/// As in the previous scanner, this does not require a final end instruction.
+pub fn scan(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()> {
+    let mut s = Scan {
+        reader: Reader::new(bytes),
+        emit,
+    };
+    for _ in 0..s.reader.u32()? {
+        s.reader.u32()?;
+        s.value(true)?;
+    }
+    let mut parents = Vec::new();
+    let mut frame = Some(0);
+    while !s.reader.done() {
+        ensure!(
+            frame.is_some(),
+            "operators remaining after end of function body"
+        );
+        match s.reader.byte()? {
+            0x00 | 0x01 | 0x0a | 0x0f | 0x1a | 0x1b | 0x45..=0xc4 | 0xd1 | 0xd3 | 0xd4 => {}
+            op @ (0x02..=0x04 | 0x06) => {
+                s.block()?;
+                parents.push(frame.unwrap());
+                frame = Some(op);
+            }
+            0x05 => {
+                ensure!(frame == Some(4), "else outside if");
+                frame = Some(5);
+            }
+            op @ (0x07 | 0x19) => {
+                ensure!(matches!(frame, Some(6 | 7)), "catch outside try");
+                if op == 7 {
+                    s.reader.u32()?;
+                }
+                frame = Some(op);
+            }
+            0x18 => {
+                ensure!(frame == Some(6), "delegate outside try");
+                s.reader.u32()?;
+                frame = parents.pop();
+            }
+            0x0b => {
+                frame = parents.pop();
+            }
+            0x08
+            | 0x09
+            | 0x0c
+            | 0x0d
+            | 0x10
+            | 0x12
+            | 0x20..=0x26
+            | 0x3f
+            | 0x40
+            | 0xd5
+            | 0xd6
+            | 0xe2 => {
+                s.reader.u32()?;
+            }
+            0x0e => {
+                let n = s.reader.u32()?;
+                ensure!(n <= 7_654_321, "br_table too large");
+                s.skip_indices(n)?;
+                s.reader.u32()?;
+            }
+            0x11 | 0x13 => {
+                s.index(Kind::Type)?;
+                s.reader.u32()?;
+            }
+            0x14 | 0x15 => s.index(Kind::Type)?,
+            0x1c => {
+                let n = s.reader.u32()?;
+                ensure!(n <= 10, "too many select types");
+                for _ in 0..n {
+                    s.value(false)?;
+                }
+            }
+            0x1f => {
+                s.block()?;
+                let n = s.reader.u32()?;
+                ensure!(n <= 10_000, "too many catches");
+                for _ in 0..n {
+                    let kind = s.reader.byte()?;
+                    ensure!(kind <= 3, "invalid catch");
+                    s.skip_indices(if kind < 2 { 2 } else { 1 })?;
+                }
+                parents.push(frame.unwrap());
+                frame = Some(0x1f);
+            }
+            0x28..=0x3e => s.memarg()?,
+            0x41 => {
+                s.reader.i32()?;
+            }
+            0x42 => {
+                s.reader.i64()?;
+            }
+            0x43 => {
+                s.reader.take(4)?;
+            }
+            0x44 => {
+                s.reader.take(8)?;
+            }
+            0xd0 => s.heap(false, false)?,
+            0xd2 => s.index(Kind::Function)?,
+            0xfb => s.gc()?,
+            0xfc => s.bulk()?,
+            0xfd => s.simd()?,
+            0xfe => s.atomic()?,
+            0xe0 | 0xe1 | 0xe3..=0xe6 => bail!("unsupported type-bearing instruction in GC object"),
+            _ => bail!("unsupported or malformed instruction"),
+        }
+    }
+    Ok(())
+}

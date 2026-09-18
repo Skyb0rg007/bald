@@ -65,8 +65,8 @@ debug names keep their serial path; no extra pool is created for names.
 ## Linking checks
 
 Archive scans and shared-library loading use [bald-wasm-sections](../bald-wasm-sections/README.md)
-for allocation-free core-module framing. Type/interface and instruction decoding
-still use wasmparser.
+for allocation-free core-module framing. Recursive types and DSO interface
+readers still use wasmparser.
 Packed scalar/reference/global types use the allocation-free
 [bald-wasm-value-types](../bald-wasm-value-types/README.md) codec. Recursive groups
 and their type checks still use wasmparser.
@@ -75,6 +75,9 @@ Global and element initializer decoding use
 references once and reuses Bald’s binary and packed-type codecs. Globals retain
 their original bytes and operand offsets for relocation patching. It checks
 encodings and references needed for linking, without operand-stack validation.
+Function-body relocation scanning uses
+[`bald-wasm-instructions`](../bald-wasm-instructions/README.md), which reports
+operand byte spans directly to the existing relocation checks.
 
 Linking checks input bounds, linking metadata, symbols, cross-object types,
 features, relocation widths/values and the indices it remaps. It does not

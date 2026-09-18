@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic passive-element pipeline benchmark; reuses the GC object fixtures."""
+"""Synthetic element or instruction pipeline benchmark; reuses the GC object fixtures."""
 import argparse
 import hashlib
 import importlib.util
@@ -12,6 +12,33 @@ import time
 from pathlib import Path
 
 
+def objects(gc, fixture, count, workload):
+    if workload == 'instructions':
+        patterns = {
+            'scalar-body': b'\x41\x01\x41\x02\x6a\x1a',
+            'control-body': b'\x02\x40\x41\x00\x0d\x00\x0b',
+            'simd-body': b'\xfd\x0c' + bytes(16) + b'\x1a',
+        }
+        for name, pattern in patterns.items():
+            body = gc.Body().op(b'\x41\x00\xfb\x00').index(6, 0).op(b'\x1a')
+            body.op(pattern * count).op(b'\x41\x2a').end()
+            yield name, fixture.object(name, [gc.STRUCT, gc.func(results=[gc.I32])], [('result', 1, body)])
+        return
+    for nested in [False, True]:
+        name = 'arrays' if nested else 'structs'
+        body = gc.Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1)
+        if nested:
+            body.op(b'\x41\x00\xfb\x0b').index(6, 0).end()
+            ty = gc.ARRAY
+            expr = b'\x41\x28\x41\x02\x6a\xfb\x08\x00\x01\x0b'
+        else:
+            body.op(b'\xfb\x02').index(6, 0).op(b'\x00').end()
+            ty = gc.STRUCT
+            expr = b'\x41\x2a\xfb\x00\x00\x0b'
+        obj = fixture.object(name, [ty, b'\x5e' + gc.ref(0) + b'\x01', gc.func(results=[gc.I32])], [('result', 2, body)], elements=[b'\x05' + gc.ref(0) + gc.leb(count) + expr * count])
+        yield name, obj
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--before', type=Path, required=True)
@@ -19,6 +46,7 @@ def main():
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--count', type=int, default=100_000)
     parser.add_argument('--samples', type=int, default=31)
+    parser.add_argument('--workload', choices=['elements', 'instructions'], default='elements')
     args = parser.parse_args()
     args.directory.mkdir(parents=True, exist_ok=True)
     # This fixture module takes its linker argument from argv on import.
@@ -31,18 +59,7 @@ def main():
     fixture = gc.GcTests()
     fixture.dir = args.directory
     rows = []
-    for nested in [False, True]:
-        name = 'arrays' if nested else 'structs'
-        body = gc.Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1)
-        if nested:
-            body.op(b'\x41\x00\xfb\x0b').index(6, 0).end()
-            ty = gc.ARRAY
-            expr = b'\x41\x28\x41\x02\x6a\xfb\x08\x00\x01\x0b'
-        else:
-            body.op(b'\xfb\x02').index(6, 0).op(b'\x00').end()
-            ty = gc.STRUCT
-            expr = b'\x41\x2a\xfb\x00\x00\x0b'
-        obj = fixture.object(name, [ty, b'\x5e' + gc.ref(0) + b'\x01', gc.func(results=[gc.I32])], [('result', 2, body)], elements=[b'\x05' + gc.ref(0) + gc.leb(args.count) + expr * args.count])
+    for name, obj in objects(gc, fixture, args.count, args.workload):
         commands = {}
         hashes = {}
         rss = {}
@@ -71,7 +88,7 @@ def main():
                 run = subprocess.run(['/usr/bin/time', '-f', '%M', *commands[label]], check=True, capture_output=True, text=True)
                 rss[label].append(int(run.stderr.strip().splitlines()[-1]))
         medians = {key: statistics.median(value) for key, value in samples.items()}
-        rows.append(dict(case=name, count=args.count, commands=commands, sha256=hashes, elapsed_samples=samples, medians=medians, rss_kib=rss, runtime='result() == 42 for all three outputs'))
+        rows.append(dict(case=name, workload=args.workload, count=args.count, commands=commands, sha256=hashes, elapsed_samples=samples, medians=medians, rss_kib=rss, runtime='result() == 42 for all three outputs'))
         print(name, medians, flush=True)
     (args.directory / 'results.json').write_text(json.dumps(rows, indent=2) + '\n')
 

@@ -4156,11 +4156,9 @@ name = "bald-wasm-code-relocs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-wasm-instructions",
  "bald-wasm-object",
- "bald-wasm-types",
  "hashbrown 0.15.5",
- "wasm-encoder",
- "wasmparser",
 ]
 
 [[package]]
@@ -4422,6 +4420,17 @@ dependencies = [
  "bald-wasm-parse",
  "bald-wasm-reports",
  "rayon",
+]
+
+[[package]]
+name = "bald-wasm-instructions"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-value-types",
+ "wasm-encoder",
+ "wasmparser",
 ]
 
 [[package]]

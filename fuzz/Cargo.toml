@@ -13,6 +13,7 @@ cargo-fuzz = true
 # lockfile. The ordinary validation gate checks it with `--locked`.
 
 [dependencies]
+bald-wasm-instructions = { path = "../crates/bald-wasm-instructions" }
 hashbrown = "0.15"
 bald-wasm-const-expr = { path = "../crates/bald-wasm-const-expr" }
 anyhow = "1"
@@ -163,6 +164,13 @@ doc = false
 [[bin]]
 name = "wasm_const_expr"
 path = "fuzz_targets/wasm_const_expr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wasm_instructions"
+path = "fuzz_targets/wasm_instructions.rs"
 test = false
 doc = false
 bench = false

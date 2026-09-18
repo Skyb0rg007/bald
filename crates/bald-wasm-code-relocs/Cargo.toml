@@ -4,12 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-wasm-types = { path = "../bald-wasm-types" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 anyhow.workspace = true
 hashbrown.workspace = true
-# Use the parser's existing randomized hashbrown backend for validation.
-# Its std feature selects SipHash; the encoder's std feature forwards it.
-# Error traits are available through core without either feature.
-wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }
-wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
+bald-wasm-instructions = { path = "../bald-wasm-instructions" }
