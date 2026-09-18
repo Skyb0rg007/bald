@@ -1,0 +1,9 @@
+[package]
+name = "bald-icf-partition"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-parallel-write = { path = "../bald-parallel-write" }
+rayon.workspace = true
+rustc-hash.workspace = true

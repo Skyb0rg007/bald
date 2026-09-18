@@ -127,14 +127,15 @@ fn shape(obj: &MachoObject, sec: &MachoSection, targets: &[RefinementTarget]) ->
 ///
 /// Content and relocation metadata are compared in full. Undefined-symbol
 /// names use interned IDs assigned with byte equality, so name-hash collisions
-/// cannot make different names compare equal. Local targets still compare by
-/// their 64-bit class hash; collisions there can fold different targets.
+/// cannot make different names compare equal. Candidate targets compare exact
+/// partition IDs, while non-candidate local targets retain their full identity.
 fn equivalent(
     objects: &[MachoObject],
-    object_names: &ObjectNames,
-    class: &FxHashMap<AtomId, u64>,
+    classes: &[u32],
     a: AtomId,
     b: AtomId,
+    left_targets: &[RefinementTarget],
+    right_targets: &[RefinementTarget],
 ) -> bool {
     let (ao, bo) = (&objects[a.object().index()], &objects[b.object().index()]);
     let (asec, bsec) = (
@@ -150,31 +151,23 @@ fn equivalent(
     {
         return false;
     }
-    for (ra, rb) in asec.relocs.iter().zip(bsec.relocs.iter()) {
-        if ra.r_address != rb.r_address || ra.r_info != rb.r_info {
+    for (ra, rb) in asec.relocs.iter().zip(&bsec.relocs) {
+        if ra.r_address != rb.r_address
+            || ra.r_type() != rb.r_type()
+            || ra.length() != rb.length()
+            || ra.pcrel() != rb.pcrel()
+            || ra.is_extern() != rb.is_extern()
+        {
             return false;
         }
-        match (
-            target_of(ao, a.object(), object_names, ra),
-            target_of(bo, b.object(), object_names, rb),
-        ) {
-            (Some(Target::Name(x)), Some(Target::Name(y))) if x == y => {}
-            (Some(Target::Local(sa, oa)), Some(Target::Local(sb, ob))) => {
-                if oa != ob {
-                    return false;
-                }
-                // Same offset into targets that are themselves equivalent.
-                // An unclassified target (a data section, say) is identified
-                // by nothing but itself, so only the very same section of the
-                // very same object will do.
-                let left = AtomId::new(a.object(), sa);
-                let right = AtomId::new(b.object(), sb);
-                match (class.get(&left), class.get(&right)) {
-                    (Some(x), Some(y)) if x == y => {}
-                    (None, None) if left == right => {}
-                    _ => return false,
-                }
-            }
+    }
+    for (left, right) in left_targets.iter().zip(right_targets) {
+        match (left, right) {
+            (RefinementTarget::Candidate(x, ox), RefinementTarget::Candidate(y, oy))
+                if ox == oy && classes[*x] == classes[*y] => {}
+            (RefinementTarget::Local(x, ox), RefinementTarget::Local(y, oy))
+                if a.object() == b.object() && x == y && ox == oy => {}
+            (RefinementTarget::Name(x), RefinementTarget::Name(y)) if x == y => {}
             _ => return false,
         }
     }
@@ -235,71 +228,76 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode, object_names: &ObjectName
                     }
                 })
                 .collect();
-            (shape(object, section, &targets), targets)
+            let seed = targets
+                .iter()
+                .fold(shape(object, section, &targets), |h, t| {
+                    hash(
+                        h,
+                        match *t {
+                            RefinementTarget::Candidate(_, offset) => hash(1, offset),
+                            RefinementTarget::Local(section, offset) => hash(
+                                hash(
+                                    hash(2, atom.object().index() as u64),
+                                    section.index() as u64,
+                                ),
+                                offset,
+                            ),
+                            RefinementTarget::Name(name) => hash(3, name.index() as u64),
+                            RefinementTarget::Missing => 4,
+                        },
+                    )
+                });
+            (seed, targets)
         })
         .collect();
     drop(ids);
-    let mut classes: Vec<u64> = prepared.iter().map(|(seed, _)| *seed).collect();
-
-    // Refine: an atom's class absorbs the classes of what it references, so
-    // two functions that call different things separate on the next round.
-    // A round that splits nothing has reached the fixpoint.
-    let count = |classes: &[u64]| {
-        let mut distinct = classes.to_vec();
-        distinct.sort_unstable();
-        distinct.dedup();
-        distinct.len()
-    };
-    let mut prev = count(&classes);
-    for _ in 0..16 {
-        let next: Vec<_> = prepared
-            .par_iter()
-            .enumerate()
-            .map(|(id, (_, targets))| {
-                let oi = atoms[id].object().index();
-                let mut h = classes[id];
-                for target in targets {
-                    h = match *target {
-                        RefinementTarget::Candidate(target, offset) => {
-                            hash(hash(h, offset), classes[target])
-                        }
-                        RefinementTarget::Local(section, offset) => {
-                            hash(hash(hash(h, offset), oi as u64), section.index() as u64)
-                        }
-                        RefinementTarget::Name(name) => hash(h, name.index() as u64),
-                        RefinementTarget::Missing => hash(h, 0xdead),
-                    }
-                }
-                h
+    let coarse = vec![0; atoms.len()];
+    let (initial, _) = bald_icf_partition::partition(
+        atoms.len(),
+        |i| prepared[i].0,
+        |a, b| {
+            a == b
+                || equivalent(
+                    objects,
+                    &coarse,
+                    atoms[a],
+                    atoms[b],
+                    &prepared[a].1,
+                    &prepared[b].1,
+                )
+        },
+    );
+    let classes = bald_icf_partition::refine_classes(
+        initial,
+        |i| {
+            prepared[i].1.iter().filter_map(|t| match t {
+                RefinementTarget::Candidate(id, _) => Some(*id),
+                _ => None,
             })
-            .collect();
-        classes = next;
-        let now = count(&classes);
-        if now == prev {
-            break;
-        }
-        prev = now;
-    }
-    let class: FxHashMap<_, _> = atoms.iter().copied().zip(classes).collect();
-
-    // Group by final class, then VERIFY exactly before folding anything: a
-    // hash collision may cost a fold, never correctness.
-    let mut groups: FxHashMap<u64, Vec<AtomId>> = FxHashMap::default();
-    for &a in &atoms {
-        groups.entry(class[&a]).or_default().push(a);
-    }
-    for (_, mut members) in groups {
-        if members.len() < 2 {
-            continue;
-        }
-        members.sort_unstable();
-        // The first member represents the class; anything that does not
-        // verify against it is left alone rather than folded on faith.
-        let rep = members[0];
-        for &m in &members[1..] {
-            if equivalent(objects, object_names, &class, rep, m) {
-                folds.insert(m, rep);
-            }
+        },
+        |i, classes| {
+            prepared[i]
+                .1
+                .iter()
+                .fold(classes[i] as u64, |h, t| match t {
+                    RefinementTarget::Candidate(id, _) => hash(h, classes[*id] as u64),
+                    _ => h,
+                })
+        },
+        |a, b, classes| {
+            prepared[a].1.iter().zip(&prepared[b].1).all(|(a, b)| {
+                match (a, b) {
+                    (RefinementTarget::Candidate(a, _), RefinementTarget::Candidate(b, _)) => {
+                        classes[*a] == classes[*b]
+                    }
+                    _ => true, // Static target identities already share an exact partition.
+                }
+            })
+        },
+    );
+    for (i, &representative) in classes.iter().enumerate() {
+        if i != representative as usize {
+            folds.insert(atoms[i], atoms[representative as usize]);
         }
     }
     folds

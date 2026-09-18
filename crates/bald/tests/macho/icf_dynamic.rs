@@ -976,3 +976,56 @@ fn rpath_is_emitted_and_dyld_finds_the_dylib() {
         String::from_utf8_lossy(&run.stderr)
     );
 }
+
+#[test]
+fn icf_deep_local_chains_keep_distinct_leaves_and_fold_clones() {
+    use std::fmt::Write as _;
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let depth = 64;
+    let mut source = String::new();
+    for (prefix, leaf) in [('a', 1), ('b', 2), ('c', 1)] {
+        for i in (0..depth).rev() {
+            let body = if i + 1 == depth {
+                leaf.to_string()
+            } else {
+                format!("{prefix}{}()", i + 1)
+            };
+            writeln!(
+                source,
+                "__attribute__((noinline)) int {prefix}{i}(void) {{ return {body}; }}"
+            )
+            .unwrap();
+        }
+    }
+    let object = t.cc("deep-icf.c", &source);
+    for threads in ["--threads=1", "--threads=4"] {
+        let (image, output) = t.link(&[&object], &["-dylib", "--icf=all", threads]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = nm(&image);
+        let symbols: std::collections::HashMap<_, _> = text
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let address = u64::from_str_radix(fields.next()?, 16).ok()?;
+                fields.next()?;
+                Some((fields.next()?, address))
+            })
+            .collect();
+        let mut distinct = std::collections::HashSet::new();
+        for i in 0..depth {
+            let a = symbols[format!("_a{i}").as_str()];
+            let b = symbols[format!("_b{i}").as_str()];
+            let c = symbols[format!("_c{i}").as_str()];
+            assert!(distinct.insert(a), "different A depths folded");
+            assert!(distinct.insert(b), "different depths or leaves folded");
+            assert_eq!(a, c, "identical chains did not fold at depth {i}");
+        }
+    }
+}

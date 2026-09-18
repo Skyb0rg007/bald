@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-icf-partition = { path = "../bald-icf-partition" }
 bald-pe-section-gc = { path = "../bald-pe-section-gc" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-parallel-write = { path = "../bald-parallel-write" }

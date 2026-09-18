@@ -1140,3 +1140,60 @@ void _start(void) {{ exit(sum_a() - sum_b() + sum_c() - 131); }}"
         "distinct-string-literal functions WRONGLY folded"
     );
 }
+
+#[test]
+fn icf_deep_chains_converge_without_losing_valid_folds() {
+    use std::fmt::Write as _;
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let depth = 64;
+    let mut source = String::from(
+        ".section .text._start,\"ax\",@progbits\n.globl _start\n_start:\n\
+         call a0\nmov %eax,%ebx\ncall b0\nadd %eax,%ebx\n\
+         call c0\nadd %ebx,%eax\nmov %eax,%edi\nmov $60,%eax\nsyscall\n",
+    );
+    // A and C are equivalent all the way down. B differs only at its leaf.
+    // No two different depths are equivalent: folding one creates a cycle.
+    for (prefix, leaf) in [('a', 1), ('b', 2), ('c', 1)] {
+        for i in 0..depth {
+            writeln!(
+                source,
+                ".section .text.{prefix}{i},\"ax\",@progbits\n\
+                .globl {prefix}{i}\n.type {prefix}{i},@function\n{prefix}{i}:"
+            )
+            .unwrap();
+            if i + 1 < depth {
+                writeln!(source, "jmp {prefix}{}", i + 1).unwrap();
+            } else {
+                writeln!(source, "mov ${leaf},%eax\nret").unwrap();
+            }
+            writeln!(source, ".size {prefix}{i},.-{prefix}{i}").unwrap();
+        }
+    }
+    t.compile("deep-icf.s", &source, &[]);
+    let names: Vec<_> = ['a', 'b', 'c']
+        .into_iter()
+        .flat_map(|prefix| (0..depth).map(move |i| format!("{prefix}{i}")))
+        .collect();
+    let refs: Vec<_> = names.iter().map(String::as_str).collect();
+    let mut previous = None;
+    for threads in ["--threads=1", "--threads=4"] {
+        let exe = t.link_ok(&["--icf=all", threads]);
+        let addresses = sym_addrs(&exe, &refs);
+        // Check addresses before running: a regression must fail, not hang.
+        let unique: std::collections::HashSet<_> = addresses[..2 * depth].iter().collect();
+        assert_eq!(unique.len(), 2 * depth, "different depths or leaves folded");
+        assert_eq!(
+            &addresses[..depth],
+            &addresses[2 * depth..],
+            "identical chains did not fold"
+        );
+        assert_eq!(run(&exe).status.code(), Some(4));
+        if let Some(previous) = previous {
+            assert_eq!(addresses, previous, "thread count changed folding");
+        }
+        previous = Some(addresses);
+    }
+}

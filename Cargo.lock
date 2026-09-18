@@ -911,8 +911,18 @@ dependencies = [
  "bald-eh-frame-read",
  "bald-elf",
  "bald-elf-abi",
+ "bald-icf-partition",
  "bald-input-types",
  "bald-resolve-types",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-icf-partition"
+version = "0.1.0"
+dependencies = [
+ "bald-parallel-write",
  "rayon",
  "rustc-hash",
 ]
@@ -2322,6 +2332,7 @@ name = "bald-macho-icf"
 version = "0.1.0"
 dependencies = [
  "bald-eh-frame-read",
+ "bald-icf-partition",
  "bald-macho",
  "bald-macho-atoms",
  "bald-macho-ids",
@@ -3545,6 +3556,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-coff",
+ "bald-icf-partition",
  "bald-parallel-write",
  "bald-pe-section-gc",
  "bald-pe-write-plan",

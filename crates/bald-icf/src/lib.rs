@@ -6,10 +6,9 @@
 //! relocation-masked content plus relocation structure, then iterate each
 //! class through the CLASSES of its relocation targets until a fixpoint —
 //! two sections are foldable iff their bytes match and their references
-//! are pairwise equivalent, recursively. Final classes are then verified
-//! by exact comparison (bytes, relocation metadata, targets) against the
-//! representative, so a hash collision can only cost a fold, never
-//! correctness.
+//! are pairwise equivalent, recursively. Initial classes compare bytes,
+//! relocation metadata and static targets exactly. Refinement only splits
+//! those classes using exact target partition IDs; hashes only route comparisons.
 //!
 //! `safe` folds only sections proven address-insignificant by the
 //! compiler's SHT_LLVM_ADDRSIG table (clang -faddrsig, the default);
@@ -94,8 +93,10 @@ fn h(mut x: u64, v: u64) -> u64 {
 enum Target {
     /// (candidate index, effective anchor = st_value + addend).
     Cand(CandidateId, u64),
-    /// Non-merge, non-candidate target: identity token.
-    Stable(u64),
+    /// Exact non-candidate identities, never prehashed equality tokens.
+    Absolute(u64, u64),
+    Global(u32, u64),
+    Section(InputSectionId, u64),
     /// Merge-section target: (file, shndx, fragment byte offset, extra
     /// addend). Compared/hashed by fragment CONTENT plus the extra addend.
     /// The fragment offset is the SYMBOL's st_value for a named symbol
@@ -373,7 +374,7 @@ fn relocation_target(
     let symbol = obj.symbols.get(symbol_index)?;
     let addend = rela.r_addend as u64;
     // Resolve to (file, section, st_value, is_section_symbol), or a stable
-    // identity token. `is_section` decides whether a merge addend selects the
+    // target identity. `is_section` decides whether a merge addend selects the
     // fragment (section symbol) or is an addressing artifact applied after a
     // named symbol.
     let section_target = if symbol_index < obj.first_global {
@@ -383,7 +384,7 @@ fn relocation_target(
                 symbol.st_value,
                 symbol.sym_type() == STT_SECTION,
             )),
-            None => Err(h(h(2, symbol.st_value), addend)),
+            None => Err(Target::Absolute(symbol.st_value, addend)),
         }
     } else {
         let global = context.resolution.file_globals[file.index()][symbol_index - obj.first_global];
@@ -397,10 +398,10 @@ fn relocation_target(
                         defining_symbol.st_value,
                         defining_symbol.sym_type() == STT_SECTION,
                     )),
-                    None => Err(h(h(4, global.get() as u64), addend)),
+                    None => Err(Target::Global(global.get(), addend)),
                 }
             }
-            _ => Err(h(h(5, global.get() as u64), addend)),
+            _ => Err(Target::Global(global.get(), addend)),
         }
     };
 
@@ -423,18 +424,12 @@ fn relocation_target(
                         };
                         Target::Merge(target, fragment_offset, extra)
                     } else {
-                        Target::Stable(h(
-                            h(
-                                h(1, target.file().get() as u64),
-                                target.section().get() as u64,
-                            ),
-                            anchor,
-                        ))
+                        Target::Section(target, anchor)
                     }
                 }
             }
         }
-        Err(token) => Target::Stable(token),
+        Err(target) => target,
     })
 }
 
@@ -539,6 +534,46 @@ fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) -> O
         .cloned()
         .unwrap_or_default();
     hash_cfi(obj, &fdes, relocations.arch, &mut seed)?;
+    // Bucket by static relocation identities too, so many equal instruction
+    // streams calling distinct external symbols do not require pairwise scans.
+    for target in &targets {
+        seed = h(
+            seed,
+            match *target {
+                Target::Cand(_, offset) => h(1, offset),
+                Target::Absolute(value, addend) => h(h(2, value), addend),
+                Target::Global(id, addend) => h(h(3, id as u64), addend),
+                Target::Section(section, offset) => h(
+                    h(
+                        h(4, section.file().get() as u64),
+                        section.section().get() as u64,
+                    ),
+                    offset,
+                ),
+                Target::Merge(section, offset, extra) => {
+                    match merge_fragment(
+                        relocations.files[section.file().index()],
+                        section.section(),
+                        offset,
+                    ) {
+                        Some((bytes, delta)) => bytes
+                            .iter()
+                            .fold(h(h(5, delta), extra), |hash, &byte| h(hash, byte as u64)),
+                        None => h(
+                            h(
+                                h(
+                                    h(6, section.file().get() as u64),
+                                    section.section().get() as u64,
+                                ),
+                                offset,
+                            ),
+                            extra,
+                        ),
+                    }
+                }
+            },
+        );
+    }
     Some(Cand {
         section,
         lsda,
@@ -548,60 +583,56 @@ fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) -> O
     })
 }
 
-fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>]) -> Vec<u64> {
-    let mut classes: Vec<u64> = candidates
-        .iter()
-        .map(|candidate| candidate.as_ref().map_or(0, |candidate| candidate.seed))
-        .collect();
-    let mut previous_distinct = 0usize;
-    for _round in 0..16 {
-        let next: Vec<u64> = (0..candidates.len())
-            .into_par_iter()
-            .map(|index| {
-                let Some(candidate) = &candidates[index] else {
-                    return 0;
-                };
-                // Rebuild from the immutable structural seed each round.
-                // Starting from the previous class can merge mutually
-                // recursive partitions instead of only refining them.
-                candidate
-                    .targets
-                    .iter()
-                    .fold(candidate.seed, |class, target| match *target {
-                        Target::Cand(target, offset) => {
-                            h(h(class, classes[target.index()]), offset)
-                        }
-                        Target::Stable(stable) => h(class, stable),
-                        Target::Merge(section, offset, extra) => {
-                            match merge_fragment(
-                                files[section.file().index()],
-                                section.section(),
-                                offset,
-                            ) {
-                                Some((fragment, delta)) => {
-                                    let fragment_hash = fragment
-                                        .iter()
-                                        .fold(h(h(6, delta), extra), |hash, &byte| {
-                                            h(hash, byte as u64)
-                                        });
-                                    h(class, fragment_hash)
-                                }
-                                None => h(class, h(h(7, offset), extra)),
-                            }
-                        }
-                    })
-            })
-            .collect();
-        classes = next;
-        let mut distinct = classes.clone();
-        distinct.sort_unstable();
-        distinct.dedup();
-        if distinct.len() == previous_distinct {
-            break;
-        }
-        previous_distinct = distinct.len();
-    }
-    classes
+fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>], arch: Arch) -> Vec<u32> {
+    // First compare actual bytes, relocation metadata and stable targets.
+    // Candidate references start in one coarse class and are split below.
+    let coarse = vec![0; candidates.len()];
+    let (initial, _) = bald_icf_partition::partition(
+        candidates.len(),
+        |i| candidates[i].as_ref().map_or(0, |c| c.seed),
+        |a, b| {
+            a == b
+                || match (&candidates[a], &candidates[b]) {
+                    (Some(a), Some(b)) => candidates_equal(files, &coarse, arch, a, b),
+                    _ => false,
+                }
+        },
+    );
+    bald_icf_partition::refine_classes(
+        initial,
+        |i| {
+            candidates[i]
+                .iter()
+                .flat_map(|c| c.targets.iter())
+                .filter_map(|t| {
+                    if let Target::Cand(id, _) = t {
+                        Some(id.index())
+                    } else {
+                        None
+                    }
+                })
+        },
+        |i, classes| {
+            candidates[i].iter().flat_map(|c| c.targets.iter()).fold(
+                classes[i] as u64,
+                |hash, target| match target {
+                    Target::Cand(id, _) => h(hash, classes[id.index()] as u64),
+                    _ => hash,
+                },
+            )
+        },
+        |a, b, classes| match (&candidates[a], &candidates[b]) {
+            (Some(a), Some(b)) => a.targets.iter().zip(&b.targets).all(|(a, b)| {
+                match (a, b) {
+                    (Target::Cand(a, _), Target::Cand(b, _)) => {
+                        classes[a.index()] == classes[b.index()]
+                    }
+                    _ => true, // Exact static identity was established by the initial partition.
+                }
+            }),
+            _ => a == b,
+        },
+    )
 }
 
 fn streams_equal(
@@ -680,9 +711,11 @@ fn masked_cfi_record(
     Some(masked)
 }
 
-fn targets_equal(files: &[FileRef], classes: &[u64], left: &Target, right: &Target) -> bool {
+fn targets_equal(files: &[FileRef], classes: &[u32], left: &Target, right: &Target) -> bool {
     match (left, right) {
-        (Target::Stable(left), Target::Stable(right)) => left == right,
+        (Target::Absolute(a, x), Target::Absolute(b, y)) => a == b && x == y,
+        (Target::Global(a, x), Target::Global(b, y)) => a == b && x == y,
+        (Target::Section(a, x), Target::Section(b, y)) => a == b && x == y,
         (Target::Cand(left, left_offset), Target::Cand(right, right_offset)) => {
             classes[left.index()] == classes[right.index()] && left_offset == right_offset
         }
@@ -706,7 +739,7 @@ fn targets_equal(files: &[FileRef], classes: &[u64], left: &Target, right: &Targ
                     (Some((left, left_delta)), Some((right, right_delta))) => {
                         left == right && left_delta == right_delta
                     }
-                    (None, None) => left_offset == right_offset,
+                    (None, None) => left_section == right_section && left_offset == right_offset,
                     _ => false,
                 }
         }
@@ -716,7 +749,7 @@ fn targets_equal(files: &[FileRef], classes: &[u64], left: &Target, right: &Targ
 
 fn candidates_equal(
     files: &[FileRef],
-    classes: &[u64],
+    classes: &[u32],
     arch: Arch,
     left: &Cand,
     right: &Cand,
@@ -797,44 +830,6 @@ fn candidates_equal(
         .all(|(left, right)| targets_equal(files, classes, left, right))
 }
 
-fn collect_folds(
-    files: &[FileRef],
-    order: &[InputSectionId],
-    candidates: &[Option<Cand>],
-    classes: &[u64],
-    arch: Arch,
-) -> Folds {
-    let mut groups: FxHashMap<u64, Vec<(CandidateId, &Cand)>> = FxHashMap::default();
-    for (index, candidate) in candidates.iter().enumerate() {
-        if let Some(candidate) = candidate {
-            groups
-                .entry(classes[index])
-                .or_default()
-                .push((CandidateId::from_usize_unchecked(index), candidate));
-        }
-    }
-    let mut ordered_groups: Vec<_> = groups.iter().collect();
-    ordered_groups.sort_by_key(|(class, _)| **class);
-    let mut folds = Vec::new();
-    for (_, members) in ordered_groups {
-        if members.len() < 2 {
-            continue;
-        }
-        let mut members = members.clone();
-        members.sort_by_key(|&(index, _)| order[index.index()]);
-        let (representative_index, representative) = members[0];
-        for &(index, candidate) in &members[1..] {
-            if candidates_equal(files, classes, arch, representative, candidate) {
-                folds.push(SectionFold::new(
-                    order[index.index()],
-                    order[representative_index.index()],
-                ));
-            }
-        }
-    }
-    folds
-}
-
 pub fn compute(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
@@ -878,14 +873,15 @@ pub fn compute(
         .par_iter()
         .map(|&section| build_candidate(&context, section))
         .collect();
-    let classes = refine_classes(files, &candidates);
-    Ok(collect_folds(
-        files,
-        &locations.order,
-        &candidates,
-        &classes,
-        arch,
-    ))
+    let classes = refine_classes(files, &candidates, arch);
+    Ok(classes
+        .iter()
+        .enumerate()
+        .filter(|&(i, &representative)| i != representative as usize)
+        .map(|(i, &representative)| {
+            SectionFold::new(locations.order[i], locations.order[representative as usize])
+        })
+        .collect())
 }
 
 #[inline]
@@ -897,6 +893,28 @@ fn validate_candidate_capacity(count: usize) -> Result<()> {
 #[cfg(test)]
 mod capacity_tests {
     use super::validate_candidate_capacity;
+
+    #[test]
+    fn stable_target_hash_collisions_do_not_mean_equal_targets() {
+        use super::{Target, h, targets_equal};
+        let a = 17;
+        let b = 29;
+        let addend = h(2, a) ^ h(2, b);
+        // These exact identities collided under the previous Stable(u64) encoding.
+        assert_eq!(h(h(2, a), 0), h(h(2, b), addend));
+        assert!(!targets_equal(
+            &[],
+            &[],
+            &Target::Absolute(a, 0),
+            &Target::Absolute(b, addend)
+        ));
+        assert!(targets_equal(
+            &[],
+            &[],
+            &Target::Absolute(a, 0),
+            &Target::Absolute(a, 0)
+        ));
+    }
 
     #[test]
     fn candidate_limit_is_fallible() {
