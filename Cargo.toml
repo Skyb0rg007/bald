@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["fuzz", "third-party/rayon-core"]
+exclude = ["fuzz", "third-party/rayon-core", "third-party/wasmparser"]
 
 [workspace.package]
 version = "0.1.0"
@@ -41,4 +41,6 @@ codegen-units = 16
 # linker pools a longer ready window between Bald's short parallel phases.
 # See third-party/rayon-core/BALD-PATCH.md.
 [patch.crates-io]
+# Checked validator fast paths; see third-party/wasmparser/BALD-PATCH.md.
+wasmparser = { path = "third-party/wasmparser" }
 rayon-core = { path = "third-party/rayon-core" }

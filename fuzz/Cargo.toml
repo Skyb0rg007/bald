@@ -39,8 +39,9 @@ bald-version-script = { path = "../crates/bald-version-script" }
 bald-wasm = { path = "../crates/bald-wasm", features = ["fuzzing"] }
 
 # This is a separate cargo-fuzz workspace, so it does not inherit the root
-# workspace's performance patch automatically.
+# workspace's performance patches automatically.
 [patch.crates-io]
+wasmparser = { path = "../third-party/wasmparser" }
 rayon-core = { path = "../third-party/rayon-core" }
 
 [[bin]]

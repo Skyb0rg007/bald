@@ -38,6 +38,13 @@ jobs:
           cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
           cargo clippy --manifest-path third-party/rayon-core/Cargo.toml --all-targets --locked -- -D warnings
           cargo test --manifest-path third-party/rayon-core/Cargo.toml --locked
+      - name: Wasmparser fork
+        run: |
+          cargo test --manifest-path third-party/wasmparser/Cargo.toml --locked
+          cargo test --manifest-path third-party/wasmparser/Cargo.toml --locked --all-features
+          cargo check --manifest-path third-party/wasmparser/Cargo.toml --locked --no-default-features
+          uv run --managed-python --script scripts/test-wasmparser-fork.py --directory "$RUNNER_TEMP/wasmparser-oracle" --modules 2000
+          uv run --managed-python --script scripts/test-wasmparser-fork.py --directory "$RUNNER_TEMP/wasmparser-rollback" --modules 200 --try-op
       - name: Validation suite
         run: scripts/test-all.sh
 
