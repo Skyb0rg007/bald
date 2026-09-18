@@ -67,6 +67,9 @@ debug names keep their serial path; no extra pool is created for names.
 Archive scans and shared-library loading use [bald-wasm-sections](../bald-wasm-sections/README.md)
 for allocation-free core-module framing. Type/interface and instruction decoding
 still use wasmparser.
+Packed scalar/reference/global types use the allocation-free
+[bald-wasm-value-types](../bald-wasm-value-types/README.md) codec. Recursive groups
+and their type checks still use wasmparser.
 
 Linking checks input bounds, linking metadata, symbols, cross-object types,
 features, relocation widths/values and the indices it remaps. It does not

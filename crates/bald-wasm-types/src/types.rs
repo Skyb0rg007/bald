@@ -270,75 +270,11 @@ impl Types {
     }
 }
 
-// Low byte: value opcode. Bit 8: mutability. For ref/ref null the upper bits
-// store heaptype + 64. The validator's type limit leaves room for this payload.
-pub fn read_value(reader: &mut Reader<'_>) -> Result<u32> {
-    let mut parser = wasmparser::BinaryReader::new(&reader.bytes[reader.pos..], 0);
-    let value: wasmparser::ValType = parser.read()?;
-    if let wasmparser::ValType::Ref(r) = value {
-        ensure!(
-            !matches!(
-                r.heap_type(),
-                wasmparser::HeapType::Exact(_)
-                    | wasmparser::HeapType::Abstract { shared: true, .. }
-                    | wasmparser::HeapType::Abstract {
-                        ty: wasmparser::AbstractHeapType::Cont
-                            | wasmparser::AbstractHeapType::NoCont,
-                        ..
-                    }
-            ),
-            "shared, exact and continuation reference types are unsupported"
-        );
-    }
-    reader.take(parser.original_position() as usize)?;
-    let mut bytes = Vec::new();
-    wasm_encoder::reencode::RoundtripReencoder
-        .val_type(value)?
-        .encode(&mut bytes);
-    let opcode = bytes[0];
-    if matches!(opcode, 0x63 | 0x64) {
-        let mut parser = wasmparser::BinaryReader::new(&bytes[1..], 0);
-        let heap = parser.read_var_s33()?;
-        ensure!((-64..1_000_000).contains(&heap), "invalid heap type index");
-        Ok(u32::from(opcode) | (((heap + 64) as u32) << 9))
-    } else {
-        Ok(u32::from(opcode))
-    }
-}
-pub fn read_global(reader: &mut Reader<'_>) -> Result<u32> {
-    let value = read_value(reader)?;
-    let mutable = reader.byte()?;
-    ensure!(mutable <= 1, "invalid global mutability");
-    Ok(value | (u32::from(mutable) << 8))
-}
-pub fn write_value(out: &mut Vec<u8>, ty: u32) {
-    out.push(ty as u8);
-    if matches!(ty as u8, 0x63 | 0x64) {
-        crate::binary::sint64(out, i64::from(ty >> 9) - 64);
-    }
-}
-pub fn write_global(out: &mut Vec<u8>, ty: u32) {
-    write_value(out, ty);
-    out.push(((ty >> 8) & 1) as u8);
-}
-fn concrete(ty: u32) -> Option<u32> {
-    (matches!(ty as u8, 0x63 | 0x64) && ty >> 9 >= 64).then(|| (ty >> 9) - 64)
-}
-pub fn remap_value(ty: u32, map: &[u32]) -> Result<u32> {
-    if let Some(index) = concrete(ty) {
-        let mapped = *map.get(index as usize).context("invalid heap type index")?;
-        Ok((ty & 0x1ff) | ((mapped + 64) << 9))
-    } else {
-        Ok(ty)
-    }
-}
-pub fn validate_value(ty: u32, count: usize) -> Result<()> {
-    ensure!(
-        concrete(ty).is_none_or(|index| (index as usize) < count),
-        "invalid heap type index"
-    );
-    Ok(())
-}
+use bald_wasm_value_types::concrete;
+pub use bald_wasm_value_types::{
+    read_global, read_value, remap_value, validate_value, write_global, write_value,
+};
+
 pub fn same_value(a: u32, at: &InputTypes, b: u32, bt: &InputTypes) -> bool {
     match (concrete(a), concrete(b)) {
         (Some(a_index), Some(b_index)) => {

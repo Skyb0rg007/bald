@@ -394,6 +394,7 @@ dependencies = [
 name = "bald-fuzz"
 version = "0.0.0"
 dependencies = [
+ "anyhow",
  "bald-args",
  "bald-binary-read",
  "bald-binary-write",
@@ -417,8 +418,11 @@ dependencies = [
  "bald-script-parse",
  "bald-version-script",
  "bald-wasm",
+ "bald-wasm-binary",
  "bald-wasm-sections",
+ "bald-wasm-value-types",
  "libfuzzer-sys",
+ "wasm-encoder",
  "wasmparser",
 ]
 
@@ -1801,9 +1805,18 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
+ "bald-wasm-value-types",
  "hashbrown 0.15.5",
  "wasm-encoder",
  "wasmparser",
+]
+
+[[package]]
+name = "bald-wasm-value-types"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
 ]
 
 [[package]]
