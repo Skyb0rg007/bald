@@ -137,3 +137,54 @@ fn corrupted_raw_metadata_fails_without_panics() {
         }
     }
 }
+
+#[test]
+fn incomplete_profiles_require_correlation_instead_of_losing_traces() {
+    for version in 8..=10 {
+        for pointer in [4, 8] {
+            for big in [false, true] {
+                let header = match version {
+                    8 => 88,
+                    9 => 112,
+                    _ => 128,
+                };
+                let names_offset = if version == 8 { 56 } else { 72 };
+                let delta_offset = if version == 8 { 64 } else { 80 };
+                let mut empty = fixture(version, pointer, big, false)[..header].to_vec();
+                for offset in [24, 40, names_offset, delta_offset] {
+                    put(&mut empty, offset, 8, 0, big);
+                }
+                assert!(read(&empty).unwrap().is_empty());
+                for debug in [false, true] {
+                    let mut incomplete = empty.clone();
+                    put(
+                        &mut incomplete,
+                        8,
+                        8,
+                        version | (1 << 63) | if debug { 1 << 59 } else { 0 },
+                        big,
+                    );
+                    put(&mut incomplete, 40, 8, 1, big);
+                    let mut timestamp = [0u8; 8];
+                    put(&mut timestamp, 0, 8, 1, big);
+                    incomplete.extend_from_slice(&timestamp);
+                    for after_valid in [false, true] {
+                        let mut input = if after_valid {
+                            fixture(version, pointer, big, false)
+                        } else {
+                            Vec::new()
+                        };
+                        input.extend_from_slice(&incomplete);
+                        let error = read(&input).unwrap_err().to_string();
+                        assert!(
+                            error.contains("llvm-profdata merge --binary-file="),
+                            "{error}"
+                        );
+                        assert!(error.contains("--debug-info="), "{error}");
+                        assert!(error.contains("--irpgo-profile"), "{error}");
+                    }
+                }
+            }
+        }
+    }
+}

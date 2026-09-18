@@ -449,3 +449,46 @@ int main(int argc, char **argv) {
         }
     }
 }
+
+#[test]
+fn incomplete_profile_diagnostic_reaches_the_command_line() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("empty.s", ".text\n.globl _start\n_start: ret\n", &[]);
+    let path = t.path("incomplete.profraw");
+    for debug in [false, true] {
+        // LLVM raw format 9 with a timestamp but no function records/names.
+        let mut bytes = vec![0u8; 120];
+        for (offset, value) in [
+            (0, 0xff6c70726f667281u64),
+            (8, 9 | (1 << 63) | if debug { 1 << 59 } else { 0 }),
+            (40, 1),
+            (104, 1),
+            (112, 1),
+        ] {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        std::fs::write(&path, bytes).unwrap();
+        let (exe, output) = t.link(&[
+            "--bp-startup-sort=function",
+            "--irpgo-profile",
+            path.to_str().unwrap(),
+        ]);
+        assert!(!output.status.success());
+        assert!(
+            !exe.exists(),
+            "an incomplete profile must not produce an unoptimized output"
+        );
+        let error = String::from_utf8_lossy(&output.stderr);
+        for expected in [
+            "incomplete.profraw",
+            "llvm-profdata merge --binary-file=",
+            "--debug-info=",
+            "--irpgo-profile",
+        ] {
+            assert!(error.contains(expected), "missing {expected}: {error}");
+        }
+    }
+}

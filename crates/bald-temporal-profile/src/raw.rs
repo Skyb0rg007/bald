@@ -6,6 +6,11 @@ use bald_binary_read::{
 };
 use rustc_hash::FxHashMap;
 
+const CORRELATION_REQUIRED: &str = "raw temporal profile requires external correlation data; \
+    run llvm-profdata merge --binary-file=<matching-instrumented-binary> <profile.profraw> -o <profile.profdata> \
+    (or --debug-info=<matching-debug-file> for debug-info correlation), \
+    then pass the resulting file to --irpgo-profile";
+
 const MAGIC64: u64 = 0xff6c70726f667281;
 const MAGIC32: u64 = 0xff6c70726f665281;
 
@@ -120,10 +125,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
             version & (1 << 63) != 0,
             "LLVM profile contains no temporal traces"
         );
-        ensure!(
-            version & (1 << 59) == 0,
-            "correlated raw profiles require llvm-profdata with their correlation data"
-        );
+        ensure!(version & (1 << 59) == 0, "{CORRELATION_REQUIRED}");
         let bitmap = version_number >= 9;
         let vtables = version_number >= 10;
         let header_words = if vtables {
@@ -142,6 +144,14 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
             "unsupported raw profile value kinds"
         );
         let records = size(header(3)?)?;
+        let counter_count = size(header(5)?)?;
+        let name_size = size(header(if bitmap { 9 } else { 7 })?)?;
+        // Binary correlation can omit records/names without setting the debug
+        // correlation bit. Never mistake those counters for an empty trace.
+        ensure!(
+            counter_count == 0 || (records != 0 && name_size != 0),
+            "{CORRELATION_REQUIRED}"
+        );
         let record_size = padded(
             16 + (if bitmap { 4 } else { 3 }) * f.pointer
                 + 4
@@ -158,13 +168,12 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
         let data = take(rest, &mut at, product(records, record_size)?)?;
         take(rest, &mut at, size(header(4)?)?)?;
         let counter_width = if version & (1 << 60) != 0 { 1 } else { 8 };
-        let counters = take(rest, &mut at, product(size(header(5)?)?, counter_width)?)?;
+        let counters = take(rest, &mut at, product(counter_count, counter_width)?)?;
         take(rest, &mut at, size(header(6)?)?)?;
         if bitmap {
             take(rest, &mut at, size(header(7)?)?)?;
             take(rest, &mut at, size(header(8)?)?)?;
         }
-        let name_size = size(header(if bitmap { 9 } else { 7 })?)?;
         names(take(rest, &mut at, name_size)?, &mut symbols)?;
         take(rest, &mut at, padded(name_size)? - name_size)?;
         if vtables {
