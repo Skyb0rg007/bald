@@ -19,11 +19,11 @@
 
 use anyhow::{Context, Result};
 use bald_elf::{
-    Arch, R_AARCH64_ABS16, R_AARCH64_ABS64, R_AARCH64_PREL16, R_X86_64_64, R_X86_64_PC64,
-    SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_STRINGS, SHF_TLS, SHF_WRITE, SHT_PROGBITS,
+    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_STRINGS, SHF_TLS, SHF_WRITE, SHT_PROGBITS,
     STT_SECTION,
 };
 use bald_elf_abi::Rela;
+use bald_icf_relocations::{field, preserved};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionFold, SectionId};
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
@@ -58,25 +58,6 @@ impl CandidateId {
 }
 
 const _: [(); 4] = [(); std::mem::size_of::<CandidateId>()];
-
-/// Bytes a relocation writes at its site. The masked-content digest zeroes
-/// exactly these; anything unknown masks 4 conservatively. Widths mirror
-/// the per-arch apply so masking covers exactly the patched field.
-fn reloc_width(arch: Arch, r_type: u32) -> usize {
-    match arch {
-        Arch::Aarch64 => match r_type {
-            R_AARCH64_ABS64 => 8,
-            R_AARCH64_ABS16 | R_AARCH64_PREL16 => 2,
-            _ => 4, // every instruction relocation patches within one insn
-        },
-        _ => match r_type {
-            R_X86_64_64 | R_X86_64_PC64 | 25 | 26 | 27 | 28 | 33 | 34 => 8,
-            12 | 13 => 2,
-            14 | 15 => 1,
-            _ => 4,
-        },
-    }
-}
 
 fn h(mut x: u64, v: u64) -> u64 {
     x ^= v;
@@ -452,7 +433,8 @@ fn hash_relocation_stream(
         for &byte in &bytes[position.min(end)..end] {
             *seed = h(*seed, byte as u64);
         }
-        position = offset + reloc_width(context.arch, rela.rtype());
+        *seed = h(*seed, preserved(context.arch, rela.rtype(), bytes, offset));
+        position = position.max(offset + field(context.arch, rela.rtype()).0);
         *seed = h(*seed, rela.r_offset);
         *seed = h(*seed, rela.rtype() as u64);
         targets.push(relocation_target(context, file, obj, rela)?);
@@ -492,7 +474,11 @@ fn hash_cfi_record(
         hash_bytes(position, relocation_offset, seed);
         *seed = h(*seed, (relocation_offset - start) as u64);
         *seed = h(*seed, rela.rtype() as u64);
-        position = relocation_offset + reloc_width(arch, rela.rtype());
+        *seed = h(
+            *seed,
+            preserved(arch, rela.rtype(), bytes, relocation_offset),
+        );
+        position = position.max(relocation_offset + field(arch, rela.rtype()).0);
     }
     hash_bytes(position, end, seed);
 }
@@ -670,7 +656,12 @@ fn streams_equal(
         {
             return false;
         }
-        position = offset + reloc_width(arch, left_rela.rtype());
+        if preserved(arch, left_rela.rtype(), left_bytes, offset)
+            != preserved(arch, right_rela.rtype(), right_bytes, offset)
+        {
+            return false;
+        }
+        position = position.max(offset + field(arch, left_rela.rtype()).0);
     }
     left_bytes.get(position.min(left_bytes.len())..)
         == right_bytes.get(position.min(right_bytes.len())..)
@@ -704,8 +695,11 @@ fn masked_cfi_record(
         }
         push_bytes(position, relocation_offset, &mut masked);
         masked.extend_from_slice(&(relocation_offset - start).to_le_bytes());
-        masked.push(rela.rtype() as u8);
-        position = relocation_offset + reloc_width(arch, rela.rtype());
+        masked.extend_from_slice(&rela.rtype().to_le_bytes());
+        masked.extend_from_slice(
+            &preserved(arch, rela.rtype(), bytes, relocation_offset).to_le_bytes(),
+        );
+        position = position.max(relocation_offset + field(arch, rela.rtype()).0);
     }
     push_bytes(position, end, &mut masked);
     Some(masked)

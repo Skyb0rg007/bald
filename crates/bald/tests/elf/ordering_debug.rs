@@ -1150,11 +1150,38 @@ hot_b: ret
                 let header = shoff + i * 64;
                 let kind = u32::from_le_bytes(bytes[header + 4..header + 8].try_into().unwrap());
                 if kind == 0x6fff4c09 {
+                    let payload =
+                        u64::from_le_bytes(bytes[header + 24..header + 32].try_into().unwrap())
+                            as usize;
+                    bytes[payload..payload + 8].copy_from_slice(&0u64.to_le_bytes());
+                    std::fs::write(&obj, &bytes).unwrap();
+                    std::fs::File::open(&obj)
+                        .unwrap()
+                        .set_modified(
+                            std::time::SystemTime::now() + std::time::Duration::from_secs(1),
+                        )
+                        .unwrap();
+                    let reordered = t.link_ok(&[]);
+                    let symbols = Command::new("nm")
+                        .arg("-n")
+                        .arg(reordered)
+                        .output()
+                        .unwrap();
+                    let symbols = String::from_utf8(symbols.stdout).unwrap();
+                    let first = symbols.lines().find(|line| line.contains(" T ")).unwrap();
+                    assert!(
+                        first.ends_with("_start"),
+                        "changed profile reused old ordering: {symbols}"
+                    );
                     bytes[header + 32..header + 40].copy_from_slice(&7u64.to_le_bytes());
                 }
             }
-            std::fs::write(obj, bytes).unwrap();
-            let (_, output) = t.link(&["-o", t.path("malformed").to_str().unwrap()]);
+            std::fs::write(&obj, bytes).unwrap();
+            std::fs::File::open(&obj)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(1))
+                .unwrap();
+            let (_, output) = t.link(&[]);
             assert!(!output.status.success());
             assert!(String::from_utf8_lossy(&output.stderr).contains("call-graph profile weight"));
         }

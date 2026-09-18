@@ -1,0 +1,112 @@
+//! Relocation fields for ICF. Preserve opcodes, registers and input addends;
+//! only bits replaced by relocation application may be ignored.
+use bald_elf::*;
+
+/// Field size and the mask of input bits that survive relocation application.
+pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
+    match arch {
+        Arch::X86 => (i386_rel_addend_width(kind).unwrap_or(0), 0),
+        Arch::X86_64 => (
+            match kind {
+                R_X86_64_64 | R_X86_64_PC64 | 6 | 7 | 8 | 16 | 17 | 18 | 25 | 27 | 28 | 29 | 30
+                | 31 | 33 | 37 | 38 => 8,
+                12 | 13 => 2,
+                14 | 15 => 1,
+                R_X86_64_NONE | R_X86_64_TLSDESC_CALL => 0,
+                R_X86_64_TLSDESC => 16,
+                2 | 3 | 4 | 9 | 10 | 11 | 19 | 20 | 21 | 22 | 23 | 26 | 32 | 34 | 41 | 42 => 4,
+                _ => 0,
+            },
+            0,
+        ),
+        Arch::Aarch64 => aarch64(kind),
+        Arch::Riscv64 => riscv64(kind),
+    }
+}
+
+fn aarch64(kind: u32) -> (usize, u64) {
+    use bald_aarch64_encoding::{patch_adr, patch_field};
+    let mask = match kind {
+        R_AARCH64_ABS64 | R_AARCH64_PREL64 => return (8, 0),
+        R_AARCH64_ABS32 | R_AARCH64_PREL32 => return (4, 0),
+        R_AARCH64_ABS16 | R_AARCH64_PREL16 => return (2, 0),
+        R_AARCH64_ADR_PREL_LO21
+        | R_AARCH64_ADR_PREL_PG_HI21
+        | R_AARCH64_ADR_PREL_PG_HI21_NC
+        | R_AARCH64_ADR_GOT_PAGE
+        | R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
+        | R_AARCH64_TLSDESC_ADR_PAGE21 => patch_adr(u32::MAX, 0),
+        R_AARCH64_ADD_ABS_LO12_NC
+        | R_AARCH64_LDST8_ABS_LO12_NC
+        | R_AARCH64_LDST16_ABS_LO12_NC
+        | R_AARCH64_LDST32_ABS_LO12_NC
+        | R_AARCH64_LDST64_ABS_LO12_NC
+        | R_AARCH64_LDST128_ABS_LO12_NC
+        | R_AARCH64_LD64_GOT_LO12_NC
+        | R_AARCH64_LD64_GOTPAGE_LO15
+        | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
+        | R_AARCH64_TLSLE_ADD_TPREL_HI12
+        | R_AARCH64_TLSLE_ADD_TPREL_LO12
+        | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC
+        | R_AARCH64_TLSDESC_LD64_LO12
+        | R_AARCH64_TLSDESC_ADD_LO12 => patch_field(u32::MAX, 10, 12, 0),
+        R_AARCH64_MOVW_UABS_G0
+        | R_AARCH64_MOVW_UABS_G0_NC
+        | R_AARCH64_MOVW_UABS_G1
+        | R_AARCH64_MOVW_UABS_G1_NC
+        | R_AARCH64_MOVW_UABS_G2
+        | R_AARCH64_MOVW_UABS_G2_NC
+        | R_AARCH64_MOVW_UABS_G3 => patch_field(u32::MAX, 5, 16, 0),
+        R_AARCH64_TSTBR14 => patch_field(u32::MAX, 5, 14, 0),
+        R_AARCH64_CONDBR19 => patch_field(u32::MAX, 5, 19, 0),
+        R_AARCH64_JUMP26 | R_AARCH64_CALL26 => patch_field(u32::MAX, 0, 26, 0),
+        _ => return (0, 0),
+    };
+    (4, u64::from(mask))
+}
+
+fn riscv64(kind: u32) -> (usize, u64) {
+    use bald_riscv_encoding::{patch_hi20, patch_lo12_i};
+    match kind {
+        R_RISCV_32 | R_RISCV_32_PCREL | R_RISCV_SET32 => (4, 0),
+        R_RISCV_64 => (8, 0),
+        R_RISCV_SET8 => (1, 0),
+        R_RISCV_SET16 => (2, 0),
+        R_RISCV_SET6 => (1, 0xc0),
+        R_RISCV_CALL | R_RISCV_CALL_PLT => (
+            8,
+            u64::from(patch_hi20(u32::MAX, 0)) | (u64::from(patch_lo12_i(u32::MAX, 0)) << 32),
+        ),
+        R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 | R_RISCV_TLS_GD_HI20 | R_RISCV_PCREL_HI20
+        | R_RISCV_HI20 | R_RISCV_TPREL_HI20 => (4, u64::from(patch_hi20(u32::MAX, 0))),
+        R_RISCV_PCREL_LO12_I | R_RISCV_LO12_I | R_RISCV_TPREL_LO12_I => {
+            (4, u64::from(patch_lo12_i(u32::MAX, 0)))
+        }
+        R_RISCV_PCREL_LO12_S | R_RISCV_LO12_S | R_RISCV_TPREL_LO12_S | R_RISCV_BRANCH => {
+            (4, 0x01ff_f07f)
+        }
+        R_RISCV_JAL => (4, 0x0000_0fff),
+        R_RISCV_RVC_BRANCH => (2, 0xe383),
+        R_RISCV_RVC_JUMP => (2, 0xe003),
+        // ADD/SUB operations consume existing contents; markers change no bits.
+        // Unknown fields stay in the byte stream rather than being erased.
+        _ => (0, 0),
+    }
+}
+
+pub fn preserved(arch: Arch, kind: u32, bytes: &[u8], offset: usize) -> u64 {
+    let (width, mask) = field(arch, kind);
+    if mask == 0 {
+        return 0;
+    }
+    let mut value = 0;
+    for (i, &byte) in bytes
+        .get(offset..offset.saturating_add(width))
+        .unwrap_or(&[])
+        .iter()
+        .enumerate()
+    {
+        value |= u64::from(byte) << (8 * i);
+    }
+    value & mask
+}

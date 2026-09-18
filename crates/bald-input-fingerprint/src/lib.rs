@@ -73,7 +73,7 @@ pub fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8]) -> bool {
     const SHF_MERGE_: u64 = 0x10;
     const SHF_COMPRESSED_: u64 = 0x800;
     !(matches!(sh_type, SHT_SYMTAB_ | SHT_STRTAB_ | SHT_RELA_ | SHT_REL_ | SHT_GROUP_ | SHT_NOTE_)
-        || sh_type >= 0x7000_0000 // processor-specific (attributes etc.)
+        || sh_type >= 0x6000_0000 // OS/processor metadata: profiles, address significance, attributes
         || sh_flags & (SHF_MERGE_ | SHF_COMPRESSED_) != 0
         || name == b".eh_frame")
 }

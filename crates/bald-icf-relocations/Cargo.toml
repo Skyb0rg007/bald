@@ -1,0 +1,9 @@
+[package]
+name = "bald-icf-relocations"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
+bald-riscv-encoding = { path = "../bald-riscv-encoding" }

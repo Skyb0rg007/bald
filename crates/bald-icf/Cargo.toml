@@ -4,6 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+bald-icf-relocations = { path = "../bald-icf-relocations" }
 bald-icf-partition = { path = "../bald-icf-partition" }
 bald-binary-read = { path = "../bald-binary-read" }
 anyhow.workspace = true

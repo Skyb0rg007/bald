@@ -465,10 +465,6 @@ fn relax_layout<'link>(
     unrelaxed: Layout<'link>,
     relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
-    // ICF folding is not supported on RISC-V; keep re-layout passes explicitly
-    // fold-free rather than relying on the caller's current architecture gate.
-    let mut inputs = *inputs;
-    inputs.folds = &[];
     let files = inputs.files;
     let mut planner = relax::Planner::new(files);
     let mut dels = planner.plan(relax_state(&unrelaxed))?;
@@ -480,7 +476,7 @@ fn relax_layout<'link>(
         let layout = build(
             diagnostics,
             cache,
-            &inputs,
+            inputs,
             options,
             resolution,
             None,

@@ -194,7 +194,7 @@ def main():
     p.add_argument('--confirmation-samples', type=int, default=24)
     p.add_argument('--rss-samples', type=int, default=3)
     p.add_argument('--bootstraps', type=int, default=4000)
-    p.add_argument('--seed', default='wasm-scorecard-v1')
+    p.add_argument('--seed', default='wasm-scorecard')
     p.add_argument('--preflight-only', action='store_true', help='validate coverage/runtime without perf or timing')
     p.add_argument('--smoke', action='store_true', help='fixed six-case CI preflight at 1 and 2 threads; never a performance scorecard')
     p.add_argument('--case', action='append')

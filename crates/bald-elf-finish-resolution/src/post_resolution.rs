@@ -135,10 +135,7 @@ fn compute_icf(
     discarded: &mut [Option<Vec<bool>>],
     arch: bald_elf::Arch,
 ) -> Result<Vec<Fold>> {
-    if options.mode == IcfArg::None
-        || !matches!(arch, bald_elf::Arch::X86_64 | bald_elf::Arch::Aarch64)
-        || options.relocatable
-    {
+    if options.mode == IcfArg::None || options.relocatable {
         return Ok(Vec::new());
     }
     let mode = match options.mode {

@@ -1830,3 +1830,46 @@ fn relaxation_reaches_a_fixed_point_after_more_than_sixteen_passes() {
         );
     }
 }
+
+#[test]
+fn icf_and_relaxation_share_folded_symbol_offsets() {
+    if !tools() {
+        return;
+    }
+    let t = R::new();
+    let mut source = String::from(".option norvc\n");
+    for name in ["a", "b"] {
+        source.push_str(&format!(".section .text.{name},\"ax\",@progbits\n.globl {name},{name}_after\n{name}:\naddi sp,sp,-16\nsd ra,8(sp)\ncall leaf\n{name}_after:\naddi a0,a0,1\nld ra,8(sp)\naddi sp,sp,16\nret\n"));
+    }
+    source.push_str(".section .text.leaf,\"ax\",@progbits\nleaf: li a0,41\nret\n.section .text.start,\"ax\",@progbits\n.globl _start\n_start: call b\nli a7,93\necall\n");
+    let object = t.cc("fold-relax.s", &source, "medlow");
+    for relax in [true, false] {
+        let mut flags = vec!["--icf=all"];
+        if !relax {
+            flags.push("--no-relax");
+        }
+        let (image, output) = t.link_with(
+            if relax { "relaxed" } else { "unrelaxed" },
+            "_start",
+            &[&object],
+            &flags,
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(sym_addr(&image, "a"), sym_addr(&image, "b"));
+        assert_eq!(sym_addr(&image, "a_after"), sym_addr(&image, "b_after"));
+        assert_eq!(
+            sym_addr(&image, "a_after") - sym_addr(&image, "a"),
+            if relax { 12 } else { 16 }
+        );
+        for qemu in ["qemu-riscv64-static", "qemu-riscv64"] {
+            if let Ok(status) = Command::new(qemu).arg(&image).status() {
+                assert_eq!(status.code(), Some(42));
+                break;
+            }
+        }
+    }
+}

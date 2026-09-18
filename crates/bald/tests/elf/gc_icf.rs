@@ -1197,3 +1197,63 @@ fn icf_deep_chains_converge_without_losing_valid_folds() {
         previous = Some(addresses);
     }
 }
+
+#[test]
+fn icf_target_fields_keep_registers_and_implicit_addends() {
+    for (target, first, different) in [
+        (
+            "x86_64-linux-gnu",
+            ".long _GLOBAL_OFFSET_TABLE_ - .\n.long 1",
+            ".long _GLOBAL_OFFSET_TABLE_ - .\n.long 2",
+        ),
+        (
+            "aarch64-linux-gnu",
+            "adrp x0, datum\nret",
+            "adrp x1, datum\nret",
+        ),
+        (
+            "i386-linux-gnu",
+            "mov $datum, %eax\nret",
+            "mov $datum+4, %eax\nret",
+        ),
+        (
+            "riscv64-linux-gnu",
+            "lui a0, %hi(datum)\nret",
+            "lui a1, %hi(datum)\nret",
+        ),
+    ] {
+        let mut t = TestDir::new();
+        let mut source = String::new();
+        for (name, body) in [("a", first), ("b", different), ("c", first)] {
+            source.push_str(&format!(
+                ".section .text.{name},\"ax\",@progbits\n.globl {name}\n{name}:\n{body}\n"
+            ));
+        }
+        source.push_str(".data\n.globl datum\ndatum: .quad 0\n");
+        let src = t.path("fields.s");
+        let obj = t.path("fields.o");
+        std::fs::write(&src, source).unwrap();
+        let output = Command::new("clang")
+            .args(["-target", target, "-c"])
+            .arg(src)
+            .arg("-o")
+            .arg(&obj)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        t.objects.push(obj);
+        for threads in ["--threads=1", "--threads=4"] {
+            let image = t.link_ok(&["--icf=all", "-e", "a", threads]);
+            let addresses = sym_addrs(&image, &["a", "b", "c"]);
+            assert_eq!(addresses[0], addresses[2], "{target}: clones not folded");
+            assert_ne!(
+                addresses[0], addresses[1],
+                "{target}: different register/addend folded"
+            );
+        }
+    }
+}

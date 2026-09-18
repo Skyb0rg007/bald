@@ -915,6 +915,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-icf-partition",
+ "bald-icf-relocations",
  "bald-input-types",
  "bald-resolve-types",
  "rayon",
@@ -928,6 +929,15 @@ dependencies = [
  "bald-parallel-write",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-icf-relocations"
+version = "0.1.0"
+dependencies = [
+ "bald-aarch64-encoding",
+ "bald-elf",
+ "bald-riscv-encoding",
 ]
 
 [[package]]

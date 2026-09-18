@@ -82,7 +82,7 @@ def main():
     manifests.append(path)
     manifest = load('bench-wasm-scorecard').merge_manifests(manifests)
     suite.require_cases(manifest['cases'], exact=True)
-    manifest['benchmark_suite'] = 'standard-wasm-v1'
+    manifest['benchmark_suite'] = 'standard-wasm'
     for path in (a.config.resolve(), Path(__file__).resolve(), ROOT/'wasm_benchmark_suite.py'):
         manifest['input_sha256'][str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
     (directory/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
