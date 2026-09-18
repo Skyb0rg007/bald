@@ -814,6 +814,8 @@ pub struct RelocationLayout {
     pub veneers: Vec<Veneer>,
     /// Redirect map for out-of-range branches: branch-site address → veneer.
     pub veneer_route: FxHashMap<u64, u64>,
+    /// Final destinations of immutable unconditional branch chains.
+    pub branch_routes: FxHashMap<u64, u64>,
 }
 
 pub struct ImageLayout {

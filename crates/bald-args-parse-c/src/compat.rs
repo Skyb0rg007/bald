@@ -22,9 +22,6 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
                 "{s} is not implemented: compression-oriented section ordering changes input-section layout"
             )
         }
-        "--branch-to-branch" | "--no-branch-to-branch" => bail!(
-            "{arg} is not implemented: branch-to-branch optimization rewrites executable sections"
-        ),
         "--debug-names" => {
             bail!("--debug-names is not implemented: bald does not synthesize .debug_names")
         }

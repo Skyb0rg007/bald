@@ -171,6 +171,7 @@ pub struct RelocationLayout<'a, 'link> {
     pub dynamic: Option<DynamicLayout<'a>>,
     pub deletions: &'a Deletions,
     pub gp_addr: Option<u64>,
+    pub branch_routes: Option<&'a FxHashMap<u64, u64>>,
     pub veneer_route: &'a FxHashMap<u64, u64>,
 }
 
@@ -201,6 +202,8 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             }),
             deletions: &layout.relocations.deletions,
             gp_addr: layout.synthetic.gp_addr,
+            branch_routes: (!layout.relocations.branch_routes.is_empty())
+                .then_some(&layout.relocations.branch_routes),
             veneer_route: &layout.relocations.veneer_route,
         }
     }

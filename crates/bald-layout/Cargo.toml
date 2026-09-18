@@ -34,3 +34,4 @@ bald-layout-options = { path = "../bald-layout-options" }
 bald-output-io = { path = "../bald-output-io" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-veneer = { path = "../bald-layout-veneer" }
+bald-branch-chain = { path = "../bald-branch-chain" }

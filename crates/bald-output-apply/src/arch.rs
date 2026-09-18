@@ -104,6 +104,32 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result
         }
     }
     if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
+        && let Some(routes) = layout.branch_routes
+        && let Some(&target) = routes.get(&(branch_symbol.wrapping_add(branch_addend) as u64))
+    {
+        let distance = (target as i64).wrapping_sub(place);
+        if (-(1 << 27)..(1 << 27)).contains(&distance) && distance & 3 == 0 {
+            branch_symbol = target as i64;
+            branch_addend = 0;
+            // A direct in-range destination supersedes a veneer for the old chain.
+            return aarch64::apply(
+                dst,
+                aarch64::ApplyInput {
+                    offset: off,
+                    rtype,
+                    symbol: branch_symbol,
+                    addend: branch_addend,
+                    place,
+                    thread_pointer,
+                    shared: layout.shared,
+                    got_slot,
+                    got_addr: layout.got_addr,
+                },
+                &err_ctx,
+            );
+        }
+    }
+    if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
         && let Some(&veneer) = layout.veneer_route.get(&(place as u64))
     {
         branch_symbol = veneer as i64;

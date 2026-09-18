@@ -128,6 +128,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .unwrap_or_else(|| arch.default_max_page_size()),
         relax: args.elf.optimization.relax,
         relax_gp: args.elf.optimization.relax_gp,
+        branch_to_branch: args.elf.optimization.branch_to_branch,
     };
     let image = ImageOptions {
         entry: &args.common.entry,

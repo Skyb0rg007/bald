@@ -307,6 +307,21 @@ name = "bald-binary-write"
 version = "0.1.0"
 
 [[package]]
+name = "bald-branch-chain"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-output-apply-types",
+ "bald-reloc",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-bumpalloc"
 version = "0.1.0"
 dependencies = [
@@ -1230,6 +1245,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-branch-chain",
  "bald-dynamic",
  "bald-eh-frame",
  "bald-elf",

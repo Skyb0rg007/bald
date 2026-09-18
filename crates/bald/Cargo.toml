@@ -267,3 +267,7 @@ path = "tests/elf/library_search.rs"
 [[test]]
 name = "macho_option_outputs"
 path = "tests/macho/option_outputs.rs"
+
+[[test]]
+name = "elf_branch_chain"
+path = "tests/elf/branch_chain.rs"

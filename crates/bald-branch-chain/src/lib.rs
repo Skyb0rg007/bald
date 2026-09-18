@@ -1,0 +1,167 @@
+//! Collapse relocated unconditional branch chains without moving instructions.
+mod retained;
+
+use anyhow::Result;
+use bald_elf::{Arch, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE};
+use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SymbolId};
+use bald_output_apply_types::RelocationLayout;
+use bald_resolve_types::Resolution;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Edges use final virtual addresses, including PLT routing. Consequently an
+/// interposable reference cannot accidentally match its local implementation.
+/// Only immutable executable bytes with an explicit jump relocation are edges;
+/// data references, unrelocated bytes, calls, and writable code are not decoded.
+pub fn collect(
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &RelocationLayout<'_, '_>,
+) -> Result<FxHashMap<u64, u64>> {
+    if !matches!(layout.arch, Arch::X86_64 | Arch::Aarch64) {
+        return Ok(FxHashMap::default());
+    }
+    let mut edges = FxHashMap::default();
+    for (fi, file) in files.iter().enumerate() {
+        for (si, section) in file.sections.iter().enumerate() {
+            if section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR {
+                continue;
+            }
+            let placement = &layout.placements[fi][si];
+            let Some(output) = placement.out_sec.output_section() else {
+                continue;
+            };
+            if layout.outsecs[output.index()].flags & SHF_WRITE != 0 {
+                continue;
+            }
+            let base = layout.outsecs[output.index()].addr + placement.offset;
+            let bytes = file.section_bytes(si)?;
+            for rela in file.relas_for(si)? {
+                let off = rela.r_offset as usize;
+                let start = match layout.arch {
+                    Arch::X86_64
+                        if matches!(rela.rtype(), R_X86_64_PC32 | R_X86_64_PLT32)
+                            && off > 0
+                            && bytes.get(off - 1) == Some(&0xe9)
+                            && bytes.get(off..off.saturating_add(4)).is_some() =>
+                    {
+                        off - 1
+                    }
+                    Arch::Aarch64
+                        if rela.rtype() == R_AARCH64_JUMP26
+                            && bytes.get(off..off.saturating_add(4)).is_some_and(|b| {
+                                u32::from_le_bytes(b.try_into().unwrap()) & 0xfc00_0000
+                                    == 0x1400_0000
+                            }) =>
+                    {
+                        off
+                    }
+                    _ => continue,
+                };
+                let Some((target, addend)) = target(
+                    files,
+                    resolution,
+                    layout,
+                    fi,
+                    rela.sym() as usize,
+                    rela.r_addend,
+                ) else {
+                    continue;
+                };
+                let bias = if layout.arch == Arch::X86_64 { 4 } else { 0 };
+                edges.insert(
+                    base + start as u64,
+                    target.wrapping_add_signed(addend).wrapping_add(bias),
+                );
+            }
+        }
+    }
+    Ok(collapse(edges))
+}
+
+pub fn optimize(
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &mut bald_layout_types::Layout,
+) -> Result<()> {
+    layout.relocations.branch_routes =
+        collect(files, resolution, &RelocationLayout::from_layout(layout))?;
+    retained::rewrite(files, resolution, layout)
+}
+
+fn target(
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &RelocationLayout<'_, '_>,
+    fi: usize,
+    sym: usize,
+    mut addend: i64,
+) -> Option<(u64, i64)> {
+    let file = &files[fi];
+    let mut target = layout.values[fi].get(sym)?.get()?;
+    if let Some(dynamic) = layout.dynamic.as_ref().filter(|d| d.shared) {
+        let id = InputSymbolId::new(
+            InputSectionId::from_usize_unchecked(fi, 0).file(),
+            SymbolId::from_usize_unchecked(sym),
+        );
+        if let Some(global) =
+            bald_reloc::interposable_gidx(file, resolution, dynamic.preemptible, id)
+            && let Some(plt) = dynamic.plt_addr(layout.outsecs, global)
+        {
+            target = plt;
+            if layout.arch == Arch::Aarch64 {
+                addend = 0;
+            }
+        }
+    }
+    Some((target, addend))
+}
+
+/// Linear graph walk with path compression. Cycles and paths entering cycles
+/// are retained, with no arbitrary chain-length cap and no recursive stack.
+fn collapse(edges: FxHashMap<u64, u64>) -> FxHashMap<u64, u64> {
+    let mut resolved = FxHashMap::<u64, Option<u64>>::default();
+    let mut path = Vec::new();
+    let mut visiting = FxHashSet::default();
+    for &start in edges.keys() {
+        if resolved.contains_key(&start) {
+            continue;
+        }
+        path.clear();
+        visiting.clear();
+        let mut cursor = start;
+        let destination = loop {
+            if let Some(&done) = resolved.get(&cursor) {
+                break done;
+            }
+            let Some(&next) = edges.get(&cursor) else {
+                break Some(cursor);
+            };
+            if !visiting.insert(cursor) {
+                break None;
+            }
+            path.push(cursor);
+            cursor = next;
+        };
+        for &node in &path {
+            resolved.insert(node, destination);
+        }
+    }
+    resolved
+        .into_iter()
+        .filter_map(|(from, to)| to.map(|to| (from, to)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_chains_and_cycles() {
+        let mut edges: FxHashMap<_, _> = (0..100_000).map(|i| (i, i + 1)).collect();
+        edges.extend([(200_000, 200_001), (200_001, 200_000), (200_002, 200_000)]);
+        let result = collapse(edges);
+        assert_eq!(result.len(), 100_000);
+        assert!(result.values().all(|&value| value == 100_000));
+    }
+}

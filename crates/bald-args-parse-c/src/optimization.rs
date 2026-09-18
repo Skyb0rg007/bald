@@ -19,6 +19,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
+        "--branch-to-branch" => state.optimization.branch_to_branch = true,
+        "--no-branch-to-branch" => state.optimization.branch_to_branch = false,
         // Call-graph ordering: hot callers and callees onto the same
         // pages. lld's default is on, and a link whose objects carry no
         // profile never notices.

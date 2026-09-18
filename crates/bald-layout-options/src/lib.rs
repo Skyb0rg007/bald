@@ -25,6 +25,7 @@ pub struct TargetOptions {
     pub page_size: u64,
     pub relax: bool,
     pub relax_gp: bool,
+    pub branch_to_branch: bool,
 }
 
 /// Whole-image and program-header policy.

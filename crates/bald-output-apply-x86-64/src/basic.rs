@@ -68,7 +68,26 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 shared_dyn,
                 layout.outsecs,
             );
-            let v = sv + a - p;
+            let mut v = sv + a - p;
+            // PLT32 denotes an address-insignificant code reference. Preserve
+            // PC32 data/address references even when their bytes resemble a jump.
+            if rtype == bald_elf::R_X86_64_PLT32
+                && let Some(routes) = layout.branch_routes
+            {
+                let section_symbol = obj.symbols[sym_idx].sym_type() == bald_elf::STT_SECTION;
+                let target = if section_symbol {
+                    sv.wrapping_add(a).wrapping_add(4)
+                } else {
+                    sv
+                };
+                if let Some(&destination) = routes.get(&(target as u64)) {
+                    let adjusted = if section_symbol { -4 } else { a };
+                    let redirected = (destination as i64).wrapping_add(adjusted).wrapping_sub(p);
+                    if check_i32(redirected).is_ok() {
+                        v = redirected;
+                    }
+                }
+            }
             check_i32(v)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;
             write32_at_off(dst, off, v as u32);

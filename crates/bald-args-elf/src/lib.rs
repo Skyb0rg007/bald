@@ -503,6 +503,7 @@ pub struct OptimizationArgs {
     /// register. Neither means anything on a target that does not relax.
     pub relax: bool,
     pub relax_gp: bool,
+    pub branch_to_branch: bool,
     /// `--oformat binary`: write the loadable image itself — no ELF headers,
     /// sections laid out by load address — which is what a flash programmer
     /// takes and what `objcopy -O binary` produces from an ELF.

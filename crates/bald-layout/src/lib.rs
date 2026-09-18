@@ -285,7 +285,16 @@ pub fn compute<'link>(
     resolution: &mut Resolution<'link>,
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
 ) -> bald_error::Result<Layout<'link>> {
-    compute_impl(diagnostics, cache, inputs, resolution, pre).with_kind(ErrorKind::MalformedInput)
+    let branch_to_branch =
+        inputs.options.target.branch_to_branch && !inputs.options.image.relocatable;
+    let files = inputs.files;
+    let mut layout = compute_impl(diagnostics, cache, inputs, resolution, pre)
+        .with_kind(ErrorKind::MalformedInput)?;
+    if branch_to_branch {
+        bald_branch_chain::optimize(files, resolution, &mut layout)
+            .with_kind(ErrorKind::MalformedInput)?;
+    }
+    Ok(layout)
 }
 
 fn compute_impl<'link>(
