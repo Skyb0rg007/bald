@@ -1095,3 +1095,68 @@ fn binary_input_embeds_a_data_file() {
         assert!(text.contains(want), "missing `{want}` in:\n{text}");
     }
 }
+
+#[test]
+fn call_graph_profiles_support_normalized_elf32_and_check_record_counts() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let source = r#"
+.section .text.cold,"ax",@progbits
+.globl _start
+_start: ret
+.section .text.hot_a,"ax",@progbits
+.globl hot_a
+hot_a: ret
+.section .text.hot_b,"ax",@progbits
+.globl hot_b
+hot_b: ret
+.cg_profile hot_a, hot_b, 5000
+"#;
+    for target in ["i386-linux-gnu", "x86_64-linux-gnu"] {
+        let mut t = TestDir::new();
+        let src = t.path("cg.s");
+        let obj = t.path("cg.o");
+        std::fs::write(&src, source).unwrap();
+        let output = Command::new("clang")
+            .args(["-target", target, "-c"])
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        t.objects.push(obj.clone());
+        let image = t.link_ok(&[]);
+        let symbols = Command::new("nm").arg("-n").arg(image).output().unwrap();
+        let symbols = String::from_utf8(symbols.stdout).unwrap();
+        let order: Vec<_> = symbols
+            .lines()
+            .filter(|line| line.contains(" T "))
+            .filter_map(|line| line.split_whitespace().nth(2))
+            .collect();
+        assert_eq!(order, ["hot_a", "hot_b", "_start"], "{target}");
+        if target.starts_with("x86_64") {
+            // Truncate only the profile weight payload in the section header,
+            // leaving the relocation section intact and otherwise parseable.
+            let mut bytes = std::fs::read(&obj).unwrap();
+            let shoff = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
+            let count = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as usize;
+            for i in 0..count {
+                let header = shoff + i * 64;
+                let kind = u32::from_le_bytes(bytes[header + 4..header + 8].try_into().unwrap());
+                if kind == 0x6fff4c09 {
+                    bytes[header + 32..header + 40].copy_from_slice(&7u64.to_le_bytes());
+                }
+            }
+            std::fs::write(obj, bytes).unwrap();
+            let (_, output) = t.link(&["-o", t.path("malformed").to_str().unwrap()]);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("call-graph profile weight"));
+        }
+    }
+}

@@ -398,15 +398,15 @@ fn finish_plugin(
                 wrapper
                     .set_collect_gcc_options(routed)
                     .context("cannot configure GCC LTO child options")?;
-                if let Some(tunables) = route_gcc_lto_tunables(
-                    std::env::var_os("GLIBC_TUNABLES").as_deref(),
-                    claimed_bytes,
-                ) {
-                    wrapper
-                        .set_glibc_tunables(tunables)
-                        .context("cannot configure GCC LTO child allocator")?;
-                }
             }
+        }
+        if final_executable
+            && let Some(tunables) =
+                route_gcc_lto_tunables(std::env::var_os("GLIBC_TUNABLES").as_deref(), claimed_bytes)
+        {
+            wrapper
+                .set_glibc_tunables(tunables)
+                .context("cannot configure GCC LTO child allocator")?;
         }
         wrapper
             .configure_ltrans_route(
@@ -865,35 +865,6 @@ mod tests {
     }
 
     #[test]
-    fn routes_large_auto_lto_on_many_core_hosts() {
-        let options = "'-O3' '-flto=auto' '-fno-fat-lto-objects'";
-        assert_eq!(
-            route_gcc_lto_options(options, 96, 34, 4_747_472).as_deref(),
-            Some(
-                "'-O3' '-flto=auto' '-fno-fat-lto-objects' \
-                 '--param=lto-min-partition=2000'"
-            )
-        );
-    }
-
-    #[test]
-    fn scales_auto_lto_grain_with_ir_shape() {
-        let options = "'-O3' '-flto=auto'";
-        for (units, bytes, minimum) in [
-            (14, 22_253_392, 6_000),
-            (81, 20_625_664, 4_000),
-            (87, 2_411_216, 2_000),
-            (156, 65_473_856, 2_000),
-        ] {
-            assert_eq!(
-                route_gcc_lto_options(options, 96, units, bytes).as_deref(),
-                Some(format!("{options} '--param=lto-min-partition={minimum}'").as_str()),
-                "unexpected route for {units} units and {bytes} bytes"
-            );
-        }
-    }
-
-    #[test]
     #[cfg(target_os = "linux")]
     fn routes_large_lto_malloc_without_overriding_the_user() {
         assert_eq!(
@@ -934,19 +905,19 @@ mod tests {
         let options = "'-O3' '-flto=auto'";
         assert_eq!(
             route_gcc_lto_options(options, 96, 168, 145_108_448).as_deref(),
-            Some("'-O3' '-flto=auto' '--param=lto-min-partition=2000' '-flto=48'")
+            Some("'-O3' '-flto=auto' '-flto=48'")
         );
         assert_eq!(
             route_gcc_lto_options(options, 48, 168, 145_108_448).as_deref(),
-            Some("'-O3' '-flto=auto' '--param=lto-min-partition=2000'")
+            None
         );
         assert_eq!(
             route_gcc_lto_options(options, 96, 127, 145_108_448).as_deref(),
-            Some("'-O3' '-flto=auto' '--param=lto-min-partition=2000'")
+            None
         );
         assert_eq!(
             route_gcc_lto_options(options, 96, 168, (128 << 20) - 1).as_deref(),
-            Some("'-O3' '-flto=auto' '--param=lto-min-partition=2000'")
+            None
         );
     }
 
@@ -959,7 +930,7 @@ mod tests {
             "'-flto=8'",
         ] {
             assert_eq!(
-                route_gcc_lto_options(options, 96, 34, 4_747_472),
+                route_gcc_lto_options(options, 96, 168, 145_108_448),
                 None,
                 "unexpected route for {options}"
             );
@@ -969,10 +940,10 @@ mod tests {
     #[test]
     fn honors_the_effective_lto_mode() {
         assert_eq!(
-            route_gcc_lto_options("'-flto=auto' '-flto=8'", 96, 34, 4_747_472),
+            route_gcc_lto_options("'-flto=auto' '-flto=8'", 96, 168, 145_108_448),
             None
         );
-        assert!(route_gcc_lto_options("'-flto=8' '-flto=auto'", 96, 34, 4_747_472).is_some());
+        assert!(route_gcc_lto_options("'-flto=8' '-flto=auto'", 96, 168, 145_108_448).is_some());
     }
 
     #[test]

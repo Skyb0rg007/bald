@@ -1,6 +1,5 @@
 //! GCC LTO partition and LTRANS process routing.
 
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use bald_gcc_lto_policy::{PRODUCTION as POLICY, Workload};
@@ -15,21 +14,8 @@ const LTO_WRAPPER_NAME: &str = "lto-wrapper";
 const MAKE_ROUTE_ENV: &str = "BALD_INTERNAL_GCC_MAKE_ROUTE";
 const LTRANS_ROUTE_NAME: &str = "ltrans-route";
 
-/// Give GCC's balanced LTO partitioner enough pieces to occupy a many-core
-/// host. GCC's default minimum partition size (10,000 estimated instructions)
-/// can leave `-flto=auto` links with only a handful of LTRANS jobs even when
-/// dozens of CPUs and IR units are available. A smaller minimum retains the
-/// production balanced partitioner while exposing the parallelism requested
-/// by `auto`. Avoid splitting a few very large C++ units as finely as many
-/// small C units: the extra LTRANS startup and memory pressure outweigh the
-/// parallelism there. Medium-width, large links use an intermediate grain;
-/// small links naturally produce fewer partitions even at the finest grain.
-/// Very large, wide IR sets are instead limited to 48 concurrent LTRANS
-/// processes: letting each SMT thread run a memory-heavy compiler backend
-/// increases cache pressure after the balanced partitioner is saturated.
-///
-/// Respect explicit partition choices: this is only a routing refinement for
-/// users who delegated LTO parallelism to GCC with `-flto=auto`.
+/// Limit concurrent memory-heavy LTRANS workers without changing GCC's
+/// partition sizes or optimization parameters. Explicit compiler choices win.
 #[doc(hidden)]
 pub fn route_gcc_lto_options(
     options: &str,
@@ -37,7 +23,7 @@ pub fn route_gcc_lto_options(
     claimed_units: usize,
     claimed_bytes: usize,
 ) -> Option<String> {
-    let route = POLICY.partition_route(Workload {
+    let workers = POLICY.worker_limit(Workload {
         cpus,
         claimed_units,
         claimed_bytes,
@@ -53,12 +39,7 @@ pub fn route_gcc_lto_options(
     {
         return None;
     }
-    let minimum = route.minimum_partition;
-    let mut routed = format!("{options} '--param=lto-min-partition={minimum}'");
-    if let Some(workers) = route.worker_limit {
-        write!(&mut routed, " '-flto={workers}'").expect("writing to a String cannot fail");
-    }
-    Some(routed)
+    Some(format!("{options} '-flto={workers}'"))
 }
 
 /// Let memory-heavy GCC LTO subprocesses back malloc arenas with transparent

@@ -144,6 +144,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         &mut placements,
     );
     ordering::apply_call_graph_order(
+        diagnostics,
         output_transaction,
         files,
         resolution,

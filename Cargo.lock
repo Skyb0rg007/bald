@@ -1579,6 +1579,7 @@ name = "bald-layout-bin-order"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-arithmetic",
  "bald-binary-read",
  "bald-call-graph-sort",

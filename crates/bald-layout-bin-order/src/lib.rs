@@ -2,13 +2,13 @@
 
 pub use bald_call_graph_sort as cgsort;
 
-use anyhow::Result;
-use bald_binary_read::{FixedRecord, FixedRecordTable};
+use anyhow::{Context, Result, ensure};
+use bald_binary_read::FixedRecord;
 use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_call_graph_types::NamedCallGraphEdge;
-use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL};
+use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{Deletions, Placement};
@@ -98,12 +98,13 @@ const _: [(); std::mem::size_of::<(InputSectionId, InputSectionId, u64)>()] =
 /// that costs the compiler no symbol table of its own and costs the linker
 /// nothing to read, since the relocation already says which symbol it means.
 pub fn collect_call_graph(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
     resolution: &bald_resolve_types::Resolution,
     profile_sort: bool,
     text_edges: &[NamedCallGraphEdge],
     placements: &[&mut [Placement]],
-) -> Vec<CallGraphEdge> {
+) -> Result<Vec<CallGraphEdge>> {
     // A symbol's defining section, following the resolution for globals: a
     // profile records the call as the compiler saw it, and the definition
     // that won may be in another object entirely.
@@ -145,49 +146,53 @@ pub fn collect_call_graph(
                 if shdr.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE {
                     continue;
                 }
-                let Ok(counts) = obj.section_bytes(idx) else {
+                let counts = obj.section_bytes(idx)?;
+                ensure!(
+                    counts.len().is_multiple_of(8),
+                    "{}: truncated call-graph profile weight",
+                    obj.name
+                );
+                let Some((rel_idx, rel)) = obj.sections.iter().enumerate().find(|(_, r)| {
+                    matches!(r.sh_type, SHT_REL | SHT_RELA) && r.sh_info as usize == idx
+                }) else {
+                    if !counts.is_empty() {
+                        diagnostics.warn(format_args!(
+                            "{}: call-graph profile has no relocation section",
+                            obj.name
+                        ));
+                    }
                     continue;
                 };
-                // The relocations that name the symbols: two per entry, at
-                // the entry's own offset, caller first.
-                let Some(rel) = obj
-                    .sections
-                    .iter()
-                    .find(|r| r.sh_type == SHT_REL && r.sh_info as usize == idx)
-                else {
-                    continue;
-                };
-                let Ok(raw) = obj.section_bytes(
-                    obj.sections
-                        .iter()
-                        .position(|s| std::ptr::eq(s, rel))
-                        .unwrap_or(idx),
-                ) else {
-                    continue;
-                };
-                // A trailing partial record was historically ignored. Retain
-                // that tolerance while tying each decoded pair to complete,
-                // checked 16-byte relocation records.
-                let entry_count = raw.len() / 16;
-                let Some(records) = FixedRecordTable::<16>::new(raw, 0, entry_count) else {
-                    continue;
-                };
-                let mut records = records.iter();
-                while let (Some(caller), Some(callee)) = (records.next(), records.next()) {
-                    let offset = caller.u64_le::<0>();
-                    let from_sym = (caller.u64_le::<8>() >> 32) as u32;
-                    let to_sym = (callee.u64_le::<8>() >> 32) as u32;
-                    let at = offset as usize;
-                    let Some(weight) = FixedRecord::<8>::at(counts, at) else {
+                // ELF32 objects are normalized to ELF64 RELA by the input
+                // reader. Native ELF64 profiles normally use REL, even when
+                // the target's code relocations use RELA.
+                let raw = obj.section_bytes(rel_idx)?;
+                let stride = if rel.sh_type == SHT_REL { 16 } else { 24 };
+                ensure!(
+                    raw.len().is_multiple_of(2 * stride)
+                        && raw.len() / (2 * stride) == counts.len() / 8,
+                    "{}: call-graph profile relocation count does not match weights",
+                    obj.name
+                );
+                for (pair, count) in raw.chunks_exact(2 * stride).zip(counts.chunks_exact(8)) {
+                    let caller =
+                        FixedRecord::<16>::at(pair, 0).context("call-graph caller relocation")?;
+                    let callee = FixedRecord::<16>::at(pair, stride)
+                        .context("call-graph callee relocation")?;
+                    let from_sym = (caller.u64_le::<8>() >> 32) as usize;
+                    let to_sym = (callee.u64_le::<8>() >> 32) as usize;
+                    ensure!(
+                        from_sym < obj.symbols.len() && to_sym < obj.symbols.len(),
+                        "{}: call-graph profile symbol index out of range",
+                        obj.name
+                    );
+                    let weight = u64::from_le_bytes(count.try_into().expect("complete weight"));
+                    let (Some(from), Some(to)) =
+                        (section_of_sym(fi, from_sym), section_of_sym(fi, to_sym))
+                    else {
                         continue;
                     };
-                    let (Some(from), Some(to)) = (
-                        section_of_sym(fi, from_sym as usize),
-                        section_of_sym(fi, to_sym as usize),
-                    ) else {
-                        continue;
-                    };
-                    add(from, to, weight.u64_le::<0>());
+                    add(from, to, weight);
                 }
             }
         }
@@ -220,7 +225,7 @@ pub fn collect_call_graph(
             .then(a.from.cmp(&b.from))
             .then(a.to.cmp(&b.to))
     });
-    out
+    Ok(out)
 }
 
 /// `--print-symbol-order`: the symbols defined in each ordered section, in
