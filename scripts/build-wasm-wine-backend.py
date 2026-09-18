@@ -48,7 +48,7 @@ def main():
         '-I'+str(build/'include'), '-std=c++17', '-O2', '-DNDEBUG', '-fno-exceptions', '-fno-rtti', '-static',
         '-o', str(worker), *libs, *system], check=True)
     identity = subprocess.check_output(['wine', str(worker), '--version'], env=env, text=True).strip()
-    assert identity == f'bald-lto-worker protocol 1 LLVM {version}', identity
+    assert identity == f'bald-lto-worker protocol 2 LLVM {version} native-resolutions-v1', identity
     backend = build/'backend'; backend.mkdir(exist_ok=True)
     for path in [worker, build/'bin/libLTO.dll']:
         imports = subprocess.check_output(['llvm-readobj', '--coff-imports', str(path)], text=True)
@@ -56,7 +56,7 @@ def main():
         assert all(not name.lower().startswith('lib') for name in names), names
         shutil.copy2(path, backend/path.name)
     shutil.copy2(source/'llvm/LICENSE.TXT', backend/'LLVM-NOTICES')
-    (backend/'backend.json').write_text(json.dumps({'version': 1, 'llvm_major': major,
+    (backend/'backend.json').write_text(json.dumps({'version': 1, 'worker_protocol': 2, 'llvm_major': major,
         'llvm_version': version, 'library': 'libLTO.dll', 'worker': worker.name}, indent=2)+'\n')
     print(f'{backend}: {identity}')
 

@@ -1,4 +1,3 @@
-use serde::Serialize;
 use std::{collections::BTreeMap, path::Path};
 /// Raw LLVM symbol attributes retain weak, common, visibility and COMDAT
 /// distinctions until the target's resolver interprets them.
@@ -40,14 +39,9 @@ pub struct Module<'a> {
     pub resolutions: Resolutions,
 }
 
-#[derive(Serialize)]
-#[serde(untagged)]
 pub enum Resolutions {
     Named(BTreeMap<String, u8>),
     Ordered(Vec<u8>),
-    // One base32hex digit per five-bit resolution, in InputFile symbol order.
-    // Unlike a JSON integer array, decoding needs no per-symbol JSON values.
-    Packed(String),
 }
 impl Resolutions {
     pub fn insert(&mut self, name: &str, bits: u8) {
@@ -56,15 +50,6 @@ impl Resolutions {
                 map.insert(name.to_owned(), bits);
             }
             Self::Ordered(values) => values.push(bits),
-            Self::Packed(values) => {
-                // Keep invalid input invalid for the worker's normal diagnostic.
-                values.push(
-                    b"0123456789ABCDEFGHIJKLMNOPQRSTUV"
-                        .get(usize::from(bits))
-                        .copied()
-                        .unwrap_or(b'?') as char,
-                );
-            }
         }
     }
 }

@@ -34,7 +34,6 @@ pub struct Lto<'a> {
     worker: Option<Option<std::path::PathBuf>>,
     io_ranges: bool,
     ordered_symbols: bool,
-    packed_symbols: bool,
     in_process: bool,
     memory64: Option<bool>,
     inputs: Vec<(&'a [u8], Metadata<'a>)>,
@@ -61,7 +60,6 @@ impl<'a> Lto<'a> {
             worker: None,
             io_ranges: false,
             ordered_symbols: false,
-            packed_symbols: false,
             in_process: false,
             memory64: None,
             inputs: vec![],
@@ -123,7 +121,6 @@ impl<'a> Lto<'a> {
                 self.worker = Some(Some(backend.executable));
                 self.io_ranges = backend.io_ranges;
                 self.ordered_symbols = backend.ordered_symbols;
-                self.packed_symbols = backend.packed_symbols;
                 self.in_process = backend.in_process;
             }
             self.library = Some(path);
@@ -354,11 +351,7 @@ impl<'a> Lto<'a> {
             for (i, (bytes, metadata)) in self.inputs.iter().enumerate() {
                 use bald_llvm_lto::worker::Resolutions;
                 let mut resolutions = if self.ordered_symbols && metadata.worker_symbols_ordered {
-                    if self.packed_symbols {
-                        Resolutions::Packed(String::with_capacity(metadata.symbols.len()))
-                    } else {
-                        Resolutions::Ordered(Vec::with_capacity(metadata.symbols.len()))
-                    }
+                    Resolutions::Ordered(Vec::with_capacity(metadata.symbols.len()))
                 } else {
                     Resolutions::Named(std::collections::BTreeMap::new())
                 };

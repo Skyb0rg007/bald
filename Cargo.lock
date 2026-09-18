@@ -1976,7 +1976,7 @@ dependencies = [
  "bald-llvm-lto-types",
  "bald-llvm-lto-worker",
  "bald-llvm-wasm-metadata",
- "serde_json",
+ "bald-lto-protocol",
  "tempfile",
 ]
 
@@ -1996,9 +1996,6 @@ dependencies = [
 [[package]]
 name = "bald-llvm-lto-types"
 version = "0.1.0"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "bald-llvm-lto-worker"
@@ -2007,8 +2004,8 @@ dependencies = [
  "anyhow",
  "bald-llvm-lto-types",
  "bald-llvm-wasm-metadata",
+ "bald-lto-protocol",
  "bald-sha256",
- "serde",
  "serde_json",
  "tempfile",
 ]
@@ -2037,6 +2034,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+]
+
+[[package]]
+name = "bald-lto-protocol"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-llvm-lto-types",
 ]
 
 [[package]]

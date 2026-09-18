@@ -85,7 +85,7 @@ impl Reader {
         };
         // SAFETY: optional synchronous ABI; the owning library remains live.
         let run_configured = unsafe {
-            let symbol = library.symbol(c"bald_lto_run_configured_v2".as_ptr());
+            let symbol = library.symbol(c"bald_lto_run_configured_v3".as_ptr());
             (!symbol.is_null()).then(|| std::mem::transmute::<*mut c_void, RunConfigured>(symbol))
         };
         Ok(Self {

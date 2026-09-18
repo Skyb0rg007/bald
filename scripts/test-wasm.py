@@ -2546,7 +2546,7 @@ counter:
         executable=isolated/'bald-wasm'
         os.link(BINARY,executable)
         wrong=isolated/'bald-lto-worker'
-        wrong.write_text('#!/bin/sh\nprintf "bald-lto-worker protocol 1 LLVM 99.0.0\\n"\n')
+        wrong.write_text('#!/bin/sh\nprintf "bald-lto-worker protocol 2 LLVM 99.0.0\\n"\n')
         wrong.chmod(0o755)
         matching=self.dir/'matching';matching.mkdir()
         installed=matching/('bald-lto-worker-'+major)

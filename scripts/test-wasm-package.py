@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import sys
 from wasm_package import clean_runtime_environment
+from lto_protocol import encode, ranges as read_ranges
 
 
 def main():
@@ -113,12 +114,12 @@ def main():
             data = obj.read_bytes()
             bundle = root/'inputs.bundle'
             bundle.write_bytes(b'prefix'+data+b'suffix')
-            request_file = root/'worker-request.json'
-            base = {'protocol':1, 'output':str(root/'worker-native'),
+            request_file = root/'worker-request.bin'
+            base = { 'output':str(root/'worker-native'),
                     'modules':[{'path':str(bundle), 'identifier':'original.bc',
                                 'offset':6, 'size':len(data),
                                 'symbols':{'helper':7, 'unused':5}}]}
-            request_file.write_text(json.dumps(base))
+            request_file.write_bytes(encode(base))
             subprocess.run([str(worker), str(request_file)], env=env, check=True)
             generated = {p:p.read_bytes() for p in root.glob('worker-native.*.o')}
             assert generated
@@ -126,44 +127,32 @@ def main():
                 # Source definition order is helper, unused. Count and bit checks
                 # reject invalid positional requests before publishing objects.
                 ordered = {**base, 'modules':[{**base['modules'][0], 'symbols':[7,5]}]}
-                request_file.write_text(json.dumps(ordered))
+                request_file.write_bytes(encode(ordered))
                 subprocess.run([str(worker), str(request_file)], env=env, check=True)
                 assert all(p.read_bytes() == data for p,data in generated.items())
-                for values in [[7], [7,5,0], [7,-1], [7,32], [7,'bad']]:
+                for values in [[7], [7,5,0], [7,255], [7,32]]:
                     request = {**base, 'modules':[{**base['modules'][0], 'symbols':values}]}
-                    request_file.write_text(json.dumps(request))
+                    request_file.write_bytes(encode(request))
                     result = subprocess.run([str(worker), str(request_file)], env=env,
                                             text=True, capture_output=True)
                     assert result.returncode != 0 and 'resolution' in result.stderr, result.stderr
                     assert all(p.read_bytes() == data for p,data in generated.items())
-            if definition.get('packed_symbols'):
-                packed = {**base, 'modules':[{**base['modules'][0], 'symbols':'75'}]}
-                request_file.write_text(json.dumps(packed))
-                subprocess.run([str(worker), str(request_file)], env=env, check=True)
-                assert all(p.read_bytes() == data for p,data in generated.items())
-                for values in ['', '7', '750', '7W', '7/', '7a', '7\0', '7雪']:
-                    request = {**base, 'modules':[{**base['modules'][0], 'symbols':values}]}
-                    request_file.write_text(json.dumps(request))
-                    result = subprocess.run([str(worker), str(request_file)], env=env,
-                                            text=True, capture_output=True)
-                    assert result.returncode != 0 and 'resolution' in result.stderr, result.stderr
-                    assert all(p.read_bytes() == data for p,data in generated.items())
-            request_file.write_text(json.dumps({**base, 'io_ranges':True}))
+            request_file.write_bytes(encode({**base, 'io_ranges':True}))
             subprocess.run([str(worker), str(request_file)], env=env, check=True)
             blob = (root/'worker-native.bundle').read_bytes()
-            ranges = json.loads((root/'worker-native.json').read_text())
+            ranges = read_ranges((root/'worker-native.ranges').read_bytes())
             assert [blob[offset:offset+size] for offset,size in ranges] == [
                 generated[p] for p in sorted(generated, key=lambda p:int(p.name.split('.')[-2]))]
-            for changes in [{'offset':-1}, {'size':-1}, {'offset':'bad'},
+            for changes in [{'offset':2**64-1}, {'size':2**64-1},
                             {'offset':len(data)+13}, {'size':len(data)+13}]:
                 request = {**base, 'modules':[{**base['modules'][0], **changes}]}
-                request_file.write_text(json.dumps(request))
+                request_file.write_bytes(encode(request))
                 result = subprocess.run([str(worker), str(request_file)], env=env,
                                         text=True, capture_output=True)
                 assert result.returncode != 0 and 'input range' in result.stderr, result.stderr
                 assert all(p.read_bytes() == data for p,data in generated.items())
             try:
-                for omitted in ['io_ranges', 'ordered_symbols', 'packed_symbols', 'wasm_metadata', 'in_process']:
+                for omitted in ['io_ranges', 'ordered_symbols', 'wasm_metadata', 'in_process']:
                     manifest.write_text(json.dumps({k:v for k,v in definition.items() if k != omitted}))
                     subprocess.run([str(binary), '--no-entry', str(obj), '-o', str(out)], env=env, check=True)
             finally:
@@ -210,8 +199,6 @@ def main():
             malformed += [({'io_ranges': 'yes'}, 'invalid worker io_ranges')]
         if 'ordered_symbols' in definition:
             malformed += [({'ordered_symbols': 'yes'}, 'invalid worker ordered_symbols')]
-        if 'packed_symbols' in definition:
-            malformed += [({'packed_symbols': 'yes'}, 'invalid worker packed_symbols')]
         if 'wasm_metadata' in definition:
             malformed += [({'wasm_metadata': 'missing-reader'}, 'wasm_metadata not found'),
                           ({'wasm_metadata': '../outside.so'}, 'relative path'),

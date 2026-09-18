@@ -39,23 +39,39 @@ mod metadata_tests {
         let directory = tempfile::tempdir().unwrap();
         if reader.can_run_configured() {
             use bald_llvm_lto::worker::{Module, Options, Request, Resolutions};
-            assert!(reader.run_configured(b"[]", &[]).is_err());
-            assert!(reader
-                .run_configured(br#"{"protocol":1,"modules":[{}]}"#, &[])
-                .unwrap_err()
-                .to_string()
-                .contains("input count"));
+            let encode = |modules: &[Module<'_>]| {
+                let records: Vec<_> = modules
+                    .iter()
+                    .map(|m| bald_lto_protocol::Module {
+                        path: Default::default(),
+                        identifier: Cow::Borrowed(m.identifier),
+                        symbols: &m.resolutions,
+                        range: None,
+                    })
+                    .collect();
+                bald_lto_protocol::encode(
+                    &bald_lto_protocol::Config {
+                        opt: 2,
+                        cgo: 2,
+                        threads: 2,
+                        partitions: 1,
+                        ..Default::default()
+                    },
+                    &records,
+                )
+                .unwrap()
+            };
             let invalid = [Module {
                 identifier: "bad.o",
                 bytes: b"not bitcode",
                 resolutions: Resolutions::Ordered(vec![]),
             }];
             assert!(reader
-                .run_configured(
-                    br#"{"protocol":1,"modules":[{"identifier":"bad.o","symbols":[]}]}"#,
-                    &invalid
-                )
-                .is_err());
+                .run_configured(&encode(&invalid), &[])
+                .unwrap_err()
+                .to_string()
+                .contains("input count"));
+            assert!(reader.run_configured(&encode(&invalid), &invalid).is_err());
             let source = directory.path().join("configured.c");
             let object = source.with_extension("o");
             std::fs::write(&source, "int result(void) { return 42; }").unwrap();
@@ -108,19 +124,18 @@ mod metadata_tests {
                     // no leaked compiler graph, reparsed global flags or escaped buffers.
                     assert_eq!(run(&modules, Some(&reader)), isolated);
                     assert_eq!(run(&modules, Some(&reader)), isolated);
-                    if backend.packed_symbols {
-                        modules[0].resolutions =
-                            Resolutions::Packed("7".repeat(metadata.symbols.len()));
-                        assert_eq!(run(&modules, None), isolated);
-                        assert_eq!(run(&modules, Some(&reader)), isolated);
-                        for symbols in ["", "77", "W", "/", "a", "\0", "雪"] {
-                            let request = serde_json::to_vec(&serde_json::json!({
-                                "protocol":1,
-                                "modules":[{"identifier":"configured.o","symbols":symbols}]
-                            }))
-                            .unwrap();
-                            assert!(reader.run_configured(&request, &modules).is_err());
-                        }
+                    let request = encode(&modules);
+                    for end in 0..request.len() {
+                        assert!(reader.run_configured(&request[..end], &modules).is_err());
+                    }
+                    for bits in [32, 255] {
+                        let mut malformed = request.clone();
+                        *malformed.last_mut().unwrap() = bits;
+                        assert!(reader.run_configured(&malformed, &modules).is_err());
+                    }
+                    for values in [vec![], vec![7, 7]] {
+                        modules[0].resolutions = Resolutions::Ordered(values);
+                        assert!(reader.run_configured(&encode(&modules), &modules).is_err());
                     }
                 }
             }

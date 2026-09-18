@@ -119,7 +119,7 @@ def main():
             subprocess.run(command, check=True)
         shutil.copy2(library, backend/library_name)
         bundle_runtime(library, worker, backend, search, readobj)
-        manifest = {'version': 1, 'llvm_major': major, 'llvm_version': version,
+        manifest = {'version': 1, 'worker_protocol': 2, 'llvm_major': major, 'llvm_version': version,
                     'library': library_name, 'worker': worker.name,
                     'worker_sha256': hashlib.sha256(worker.read_bytes()).hexdigest()}
         if build_metadata:
@@ -129,7 +129,6 @@ def main():
         if not args.worker:
             manifest['io_ranges'] = True
             manifest['ordered_symbols'] = True
-            manifest['packed_symbols'] = True
         (backend/'backend.json').write_text(json.dumps(manifest, indent=2)+'\n')
         if (ROOT/'LICENSE').is_file():
             shutil.copy2(ROOT/'LICENSE', notices/'LICENSE')
@@ -146,7 +145,7 @@ def main():
         # Do not rely on a pre-existing LLVM search path when validating.
         env = clean_runtime_environment()
         identity = subprocess.check_output([str(worker), '--version'], env=env, text=True).strip()
-        if not identity.startswith(f'bald-lto-worker protocol 1 LLVM {major}.'):
+        if not identity.startswith(f'bald-lto-worker protocol 2 LLVM {major}.'):
             raise RuntimeError(f'Invalid packaged worker identity: {identity}')
         clang = args.clang or str(Path(run(args.llvm_config, '--bindir'))/('clang'+suffix))
         # Exercise discovery and both LTO modes before publishing the package.
