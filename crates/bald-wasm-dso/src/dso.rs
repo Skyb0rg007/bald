@@ -2,9 +2,10 @@
 //! as linkable object chunks. The runtime loader owns those definitions.
 use crate::binary::Reader;
 use anyhow::{Context, Result, bail, ensure};
+use bald_wasm_sections::Sections;
 use std::collections::BTreeMap;
 use wasm_encoder::{Encode, reencode::Reencode};
-use wasmparser::{ExternalKind, Parser, Payload, TypeRef};
+use wasmparser::{BinaryReader, ExternalKind, TypeRef};
 
 pub struct Export {
     pub kind: ExternalKind,
@@ -59,28 +60,14 @@ impl Library {
         let mut memories = 0usize;
         let mut defined_functions = 0usize;
         let mut code_bodies = 0usize;
-        let mut last_section = 0usize;
-        for payload in Parser::new(0).parse_all(bytes) {
-            let payload = payload?;
-            // The parser bounds section bytes; order and uniqueness are module
-            // rules that the full validator previously supplied for this reader.
-            if let Some((id, _)) = payload.as_section().filter(|(id, _)| *id != 0) {
-                let rank = [0, 1, 2, 3, 4, 5, 13, 6, 7, 8, 9, 12, 10, 11]
-                    .iter()
-                    .position(|section| *section == id)
-                    .context("unsupported shared-library section")?;
-                ensure!(
-                    rank > last_section,
-                    "duplicate or out-of-order shared-library section"
-                );
-                last_section = rank;
-            }
-            match payload {
-                Payload::TypeSection(reader) => {
-                    let range = reader.range();
-                    types.read(&bytes[range.start as usize..range.end as usize])?;
-                }
-                Payload::ImportSection(reader) => {
+        for section in Sections::new(bytes)? {
+            let section = section?;
+            ensure!(section.id <= 13, "unsupported shared-library section");
+            let reader = BinaryReader::new(section.data, section.offset as u64);
+            match section.id {
+                1 => types.read(section.data)?,
+                2 => {
+                    let reader = wasmparser::ImportSectionReader::new(reader)?;
                     for import in reader.into_imports() {
                         match import?.ty {
                             TypeRef::Func(ty) => functions.push(ty),
@@ -95,44 +82,50 @@ impl Library {
                         }
                     }
                 }
-                Payload::FunctionSection(reader) => {
+                3 => {
+                    let reader = wasmparser::FunctionSectionReader::new(reader)?;
                     for ty in reader {
                         functions.push(ty?);
                         defined_functions += 1;
                     }
                 }
-                Payload::GlobalSection(reader) => {
+                6 => {
+                    let reader = wasmparser::GlobalSectionReader::new(reader)?;
                     for g in reader {
                         globals.push(global_type(g?.ty)?);
                     }
                 }
-                Payload::TagSection(reader) => {
+                13 => {
+                    let reader = wasmparser::TagSectionReader::new(reader)?;
                     for t in reader {
                         tags.push(t?.func_type_idx);
                     }
                 }
-                Payload::MemorySection(reader) => {
+                5 => {
+                    let reader = wasmparser::MemorySectionReader::new(reader)?;
                     for m in reader {
                         memory64 |= m?.memory64;
                         memories += 1;
                     }
                 }
-                Payload::TableSection(reader) => {
+                4 => {
+                    let reader = wasmparser::TableSectionReader::new(reader)?;
                     for table in reader {
                         table?;
                         tables += 1;
                     }
                 }
-                Payload::CodeSectionEntry(_) => code_bodies += 1,
-                Payload::ExportSection(reader) => {
+                10 => code_bodies = section.count.unwrap() as usize,
+                7 => {
+                    let reader = wasmparser::ExportSectionReader::new(reader)?;
                     for e in reader {
                         exports.push(e?);
                     }
                 }
-                Payload::CustomSection(reader) if reader.name() == "dylink.0" => {
+                0 if section.custom.is_some_and(|s| s.name == "dylink.0") => {
                     ensure!(!found, "duplicate dylink.0 section");
                     found = true;
-                    let mut r = Reader::new(reader.data());
+                    let mut r = Reader::new(section.custom.unwrap().data);
                     let mut seen = std::collections::BTreeSet::new();
                     while !r.done() {
                         let kind = r.byte()?;

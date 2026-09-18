@@ -4094,9 +4094,9 @@ dependencies = [
  "anyhow",
  "bald-llvm-lto",
  "bald-wasm-binary",
+ "bald-wasm-sections",
  "hashbrown 0.15.5",
  "rayon",
- "wasmparser",
 ]
 
 [[package]]
@@ -4198,6 +4198,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
+ "bald-wasm-sections",
  "bald-wasm-types",
  "wasm-encoder",
  "wasmparser",
@@ -4610,6 +4611,15 @@ version = "0.1.0"
 dependencies = [
  "bald-wasm-binary",
  "bald-wasm-shared",
+]
+
+[[package]]
+name = "bald-wasm-sections"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "wasmparser",
 ]
 
 [[package]]

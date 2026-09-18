@@ -1,9 +1,8 @@
 //! Read only linking symbols until archive reachability selects a member.
 use crate::binary::Reader;
 use anyhow::{Context, Result, ensure};
-mod frames;
 pub mod pending;
-use wasmparser::Payload;
+use bald_wasm_sections::Sections;
 
 pub struct Lazy<'a> {
     pub name: &'a str,
@@ -42,13 +41,13 @@ impl<'a> Lazy<'a> {
     pub fn new(name: &'a str, bytes: &'a [u8]) -> Result<Self> {
         let mut definitions = Vec::new();
         let mut found = false;
-        for payload in frames::payloads(bytes) {
-            if let Payload::CustomSection(s) = payload.with_context(|| name.to_owned())? {
-                if s.name() != "linking" {
+        for payload in Sections::new(bytes).with_context(|| name.to_owned())? {
+            if let Some(s) = payload.with_context(|| name.to_owned())?.custom {
+                if s.name != "linking" {
                     continue;
                 }
                 found = true;
-                let mut reader = Reader::new(s.data());
+                let mut reader = Reader::new(s.data);
                 ensure!(reader.u32()? == 2, "unsupported linking metadata version");
                 while !reader.done() {
                     let id = reader.byte()?;

@@ -1,0 +1,15 @@
+[package]
+name = "bald-wasm-sections"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+
+[dev-dependencies]
+wasmparser = { version = "0.258.0", default-features = false, features = ["features", "simd"] }
+
+[[bench]]
+name = "framing"
+harness = false

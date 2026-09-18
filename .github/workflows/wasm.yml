@@ -28,7 +28,7 @@ jobs:
         run: python3 scripts/build-lto-worker.py
       - name: Parser contracts
         run: |
-          cargo test --profile ci-test --locked -p bald-wasm -p bald-wasm-dso -p bald-wasm-parse -p bald-wasm-types
+          cargo test --profile ci-test --locked -p bald-wasm -p bald-wasm-dso -p bald-wasm-sections -p bald-wasm-archive -p bald-wasm-parse -p bald-wasm-types
           python3 scripts/test-wasm-link-contract.py target/ci-test/bald-wasm
           python3 scripts/test-wasm-package-hosts.py
           python3 scripts/test-wasm-sdk-source.py
