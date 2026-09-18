@@ -211,15 +211,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
             (0, "__wasm_init_tls") if opts.shared_memory => {
                 ensure!(
-                    function_signature_is(
-                        &objects,
-                        *r,
-                        &[if memory64 {
-                            wasmparser::ValType::I64
-                        } else {
-                            wasmparser::ValType::I32
-                        }]
-                    )?,
+                    function_signature_is(&objects, *r, &[if memory64 { 0x7e } else { 0x7f }])?,
                     "invalid __wasm_init_tls signature"
                 );
             }

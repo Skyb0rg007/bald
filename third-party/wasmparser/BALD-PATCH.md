@@ -6,6 +6,11 @@ Based on wasmparser 0.258.0, upstream commit
 Upstream licenses and public APIs are preserved. Both the root and cargo-fuzz
 workspaces select this copy with `[patch.crates-io]`.
 
+Production linking now disables the `validate` feature. Recursive types and
+their subtype checks use Bald crates; this fork remains for DSO interface
+readers and development-only differential oracles. The validation optimizations
+below are therefore no longer on the production linking path.
+
 ## Changes
 
 - Numeric unary/binary operations, comparisons, conversions and ordinary loads

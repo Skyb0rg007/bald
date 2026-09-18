@@ -13,6 +13,7 @@ cargo-fuzz = true
 # lockfile. The ordinary validation gate checks it with `--locked`.
 
 [dependencies]
+bald-wasm-types = { path = "../crates/bald-wasm-types" }
 bald-wasm-instructions = { path = "../crates/bald-wasm-instructions" }
 hashbrown = "0.15"
 bald-wasm-const-expr = { path = "../crates/bald-wasm-const-expr" }
@@ -21,7 +22,7 @@ wasm-encoder = { version = "0.258.0", default-features = false, features = ["was
 bald-wasm-value-types = { path = "../crates/bald-wasm-value-types" }
 bald-wasm-binary = { path = "../crates/bald-wasm-binary" }
 bald-wasm-sections = { path = "../crates/bald-wasm-sections" }
-wasmparser = { version = "0.258.0", default-features = false, features = ["features", "simd"] }
+wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }
 libfuzzer-sys = "0.4"
 bald-binary-read = { path = "../crates/bald-binary-read" }
 bald-binary-write = { path = "../crates/bald-binary-write" }
@@ -171,6 +172,13 @@ bench = false
 [[bin]]
 name = "wasm_instructions"
 path = "fuzz_targets/wasm_instructions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wasm_recursive_types"
+path = "fuzz_targets/wasm_recursive_types.rs"
 test = false
 doc = false
 bench = false

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic element or instruction pipeline benchmark; reuses the GC object fixtures."""
+"""Synthetic element, instruction or recursive-type pipeline benchmark; reuses the GC object fixtures."""
 import argparse
 import hashlib
 import importlib.util
@@ -13,6 +13,22 @@ from pathlib import Path
 
 
 def objects(gc, fixture, count, workload):
+    if workload == 'types':
+        for name in ['struct-types', 'recursive-types', 'subtypes']:
+            types = []
+            for i in range(count):
+                if name == 'struct-types':
+                    types.append(gc.STRUCT)
+                elif name == 'recursive-types':
+                    types.append(b'\x4e\x02\x5f\x01' + gc.ref(2*i+1) + b'\x00\x5f\x01' + gc.ref(2*i) + b'\x00')
+                else:
+                    parent = b'\x00' if i % 32 == 0 else b'\x01' + gc.leb(i-1)
+                    types.append(b'\x50' + parent + gc.STRUCT)
+            index = count * (2 if name == 'recursive-types' else 1)
+            types.append(gc.func(results=[gc.I32]))
+            body = gc.Body().op(b'\x41\x2a').end()
+            yield name, fixture.object(name, types, [('result', index, body)])
+        return
     if workload == 'instructions':
         patterns = {
             'scalar-body': b'\x41\x01\x41\x02\x6a\x1a',
@@ -46,7 +62,7 @@ def main():
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--count', type=int, default=100_000)
     parser.add_argument('--samples', type=int, default=31)
-    parser.add_argument('--workload', choices=['elements', 'instructions'], default='elements')
+    parser.add_argument('--workload', choices=['elements', 'instructions', 'types'], default='elements')
     args = parser.parse_args()
     args.directory.mkdir(parents=True, exist_ok=True)
     # This fixture module takes its linker argument from argv on import.

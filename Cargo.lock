@@ -4604,6 +4604,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-rec-types"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-value-types",
+]
+
+[[package]]
 name = "bald-wasm-reports"
 version = "0.1.0"
 dependencies = [
@@ -4682,7 +4691,6 @@ dependencies = [
  "bald-wasm-variants",
  "hashbrown 0.15.5",
  "rayon",
- "wasmparser",
 ]
 
 [[package]]
@@ -4719,12 +4727,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-type-check"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-rec-types",
+ "bald-wasm-value-types",
+]
+
+[[package]]
 name = "bald-wasm-types"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
  "bald-wasm-const-expr",
+ "bald-wasm-rec-types",
+ "bald-wasm-type-check",
  "bald-wasm-value-types",
  "hashbrown 0.15.5",
  "wasm-encoder",

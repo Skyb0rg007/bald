@@ -353,11 +353,7 @@ pub fn add_export(exports: &mut BTreeMap<String, Ref>, name: String, target: Ref
     Ok(())
 }
 
-pub fn function_signature_is(
-    objects: &[Object<'_>],
-    r: Ref,
-    params: &[wasmparser::ValType],
-) -> Result<bool> {
+pub fn function_signature_is(objects: &[Object<'_>], r: Ref, params: &[u32]) -> Result<bool> {
     let ty = objects[r.0]
         .type_info
         .function(function_type_index(objects, r)?)?;

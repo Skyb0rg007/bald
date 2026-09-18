@@ -23,7 +23,3 @@ bald-arithmetic = { path = "../bald-arithmetic" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-pool = { path = "../bald-pool" }
 bald-env = { path = "../bald-env" }
-# Use the parser's existing randomized hashbrown backend for validation.
-# Its std feature selects SipHash; the encoder's std feature forwards it.
-# Error traits are available through core without either feature.
-wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }
