@@ -6,6 +6,8 @@ available through `bald --wasm`, `bald -m wasm32`, and `bald -m wasm64`, on any 
 that builds bald.
 The backend is experimental. The parity record describes the implemented LLVM
 object/linker features and the acceptance tests used to validate them.
+The [validation boundary audit](VALIDATION.md) separates required linking checks
+from full program verification and records the work needed to separate those paths.
 
 ## Use
 
