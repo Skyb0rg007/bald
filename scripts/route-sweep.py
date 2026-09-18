@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from route_contract import validate
 
 import bench_env
 from script_support import positive_int, sha256_file as sha256
@@ -236,12 +237,9 @@ def main() -> int:
                         f"{sorted(expected_lifecycles)!r}"
                     )
                 actual_workers[width].add(workers)
+                validate(record, args.record_dir)
                 phases = record.get("phases", [])
-                terminal_names = (
-                    {"write", "lto-cleanup"}
-                    if int(record.get("version", 0)) >= 7
-                    else {"write"}
-                )
+                terminal_names = {"write", "lto-cleanup"}
                 if not phases or phases[-1].get("name") not in terminal_names:
                     raise RuntimeError(f"record for {workload_id} is incomplete")
                 elapsed = int(phases[-1]["total_wall_ns"])

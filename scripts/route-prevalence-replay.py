@@ -5,7 +5,7 @@ The input populations contain one directory per project and a ``capture``
 subdirectory written by ``route-capture-compiler.py``.  Compile-only records
 are counted but not replayed.  Unique link commands are run once through the
 exact supplied Bald binary, their temporary outputs are verified as ELF and
-unlinked immediately, and one path-free schema-v6-or-newer route record is
+unlinked immediately, and one path-free current route record is
 retained.
 """
 
@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from route_contract import validate
 from typing import Any
 
 import bench_env
@@ -149,8 +150,8 @@ def load_capture(path: Path) -> dict[str, Any]:
         value = json.load(source)
     if not isinstance(value, dict):
         raise ValueError("capture is not a JSON object")
-    if value.get("schema") != CAPTURE_SCHEMA or value.get("version") != 1:
-        raise ValueError("unexpected capture schema or version")
+    if value.get("schema") != CAPTURE_SCHEMA:
+        raise ValueError("unexpected capture schema")
     return value
 
 
@@ -291,16 +292,10 @@ def replay_one(
             }
         with route_paths[0].open(encoding="utf-8") as source:
             route = json.load(source)
-        if (
-            route.get("schema") != ROUTE_SCHEMA
-            or route.get("version") not in {6, 7}
-        ):
-            return {
-                **base,
-                "status": "failed",
-                "reason": "unexpected route schema or version",
-                "replay_wall_ns": elapsed_ns,
-            }
+        try:
+            validate(route, route_paths[0])
+        except ValueError as error:
+            return {**base, "status": "failed", "reason": str(error), "replay_wall_ns": elapsed_ns}
         if route.get("route", {}).get("thread_source") != "automatic":
             return {
                 **base,
@@ -347,7 +342,7 @@ def main() -> int:
 
     manifest: dict[str, Any] = {
         "schema": "bald.route-prevalence-census",
-        "version": 1,
+
         "created_unix_ns": time.time_ns(),
         "host": {
             "platform": platform.platform(),

@@ -8,6 +8,7 @@ import importlib.util
 import json
 import tempfile
 from pathlib import Path
+from route_contract import MEASUREMENT
 
 
 def load(name: str, filename: str):
@@ -27,7 +28,7 @@ ANALYZE = load("route_prevalence_analyze", "route-prevalence-analyze.py")
 def route_record(*, inputs: int, direct: int, estimated: int, workers: int) -> dict:
     return {
         "schema": "bald.workload-shape",
-        "version": 5,
+        "measurement": MEASUREMENT,
         "route": {
             "thread_source": "automatic",
             "requested_threads": None,
@@ -62,7 +63,7 @@ def route_record(*, inputs: int, direct: int, estimated: int, workers: int) -> d
         "extraction": {"archive_members_selected": 0},
         "live": {"objects": inputs},
         "result": {"output_bytes": 4096},
-        "phases": [{"name": "write", "total_wall_ns": 1_000_000}],
+        "phases": [{"name": "write", "total_wall_ns": 1_000_000, "child_cpu_ns": 0, "child_minor_faults": 0}],
     }
 
 
@@ -119,7 +120,6 @@ def main() -> None:
             )
         manifest = {
             "schema": "bald.route-prevalence-census",
-            "version": 1,
             "bald": {},
             "pgo_profile": {},
             "counts": {"success": 3},

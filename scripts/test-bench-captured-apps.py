@@ -55,7 +55,7 @@ def add_capture(
         json.dumps(
             {
                 "schema": "bald.compiler-capture",
-                "version": 1,
+
                 "recorded_unix_ns": recorded_unix_ns,
                 "compiler": "/usr/bin/cc",
                 "cwd": str(capture_dir),

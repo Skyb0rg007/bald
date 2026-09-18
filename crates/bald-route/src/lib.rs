@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "bald.workload-shape";
-const SCHEMA_VERSION: u32 = 7;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PoolLifecycle {
@@ -432,7 +431,7 @@ impl WorkloadRecord {
         let mut out = String::with_capacity(3072);
         write!(
             out,
-            "{{\"schema\":\"{SCHEMA}\",\"version\":{SCHEMA_VERSION},\"recorded_unix_ns\":{recorded_unix_ns},\"pid\":{pid},\"platform\":{{\"os\":\"{}\",\"arch\":\"{}\",\"available_cpus\":{},\"logical_per_core\":{},\"performance_cores\":{}}},",
+            "{{\"schema\":\"{SCHEMA}\",\"recorded_unix_ns\":{recorded_unix_ns},\"pid\":{pid},\"platform\":{{\"os\":\"{}\",\"arch\":\"{}\",\"available_cpus\":{},\"logical_per_core\":{},\"performance_cores\":{}}},",
             std::env::consts::OS,
             std::env::consts::ARCH,
             self.available_cpus,

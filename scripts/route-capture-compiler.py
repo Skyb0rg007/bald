@@ -194,7 +194,7 @@ def main() -> int:
         )
     record = {
         "schema": "bald.compiler-capture",
-        "version": 1,
+
         "recorded_unix_ns": recorded_ns,
         "pid": os.getpid(),
         "cwd": os.getcwd(),

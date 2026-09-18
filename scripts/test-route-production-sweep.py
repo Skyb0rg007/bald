@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from route_contract import MEASUREMENT
 
 
 SCRIPT = Path(__file__).with_name("route-production-sweep.py")
@@ -35,25 +36,20 @@ else:
     lifecycle = "fresh" if adaptive else "precreated"
     bootstrap_workers = 4
     workers = 16 if adaptive else 8
-speculative_workers = 8 if adaptive else None
-schema5 = os.environ.get("FAKE_SCHEMA5") == "1"
 
 record = {
     "schema": "bald.workload-shape",
-    "version": 5 if schema5 else 4,
+    "measurement": MEASUREMENT,
     "workload_id": os.environ["BALD_ROUTE_WORKLOAD_ID"],
     "route": {
         "pool_lifecycle": lifecycle,
         "bootstrap_workers": bootstrap_workers,
         "workers": workers,
     },
-    "phases": [{"name": "write", "total_wall_ns": 100 + workers}],
+    "phases": [{"name": "write", "total_wall_ns": 100 + workers, "child_cpu_ns": 0, "child_minor_faults": 0}],
 }
-if schema5:
-    record["route"]["intermediate_workers"] = 8 if adaptive else None
-    record["route"]["refinement_phase"] = "expanded" if adaptive else None
-else:
-    record["route"]["speculative_workers"] = speculative_workers
+record["route"]["intermediate_workers"] = 8 if adaptive else None
+record["route"]["refinement_phase"] = "extraction" if adaptive else None
 record_dir = Path(os.environ["BALD_ROUTE_DIR"])
 record_dir.mkdir(parents=True, exist_ok=True)
 path = record_dir / f"route-{time.time_ns()}-{os.getpid()}.json"
@@ -65,7 +61,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="bald-production-sweep-test-") as text:
         root = Path(text)
         linker = root / "fake-linker.py"
-        linker.write_text(FAKE_LINKER, encoding="utf-8")
+        linker.write_text(FAKE_LINKER.replace("import json", "import json\nMEASUREMENT = " + repr(MEASUREMENT), 1), encoding="utf-8")
         linker.chmod(0o755)
         records = root / "records"
         summary = root / "summary.json"
@@ -103,7 +99,7 @@ def main() -> None:
         assert result["automatic_paired_control"]["control"] == "single-8"
         assert result["actions"]["single-8"]["route"] == ["single", 8, 8]
         assert result["actions"]["automatic"]["route"] == ["precreated", 4, 8]
-        assert result["actions"]["automatic"]["speculative_workers"] is None
+        assert result["actions"]["automatic"]["intermediate_workers"] is None
         assert len(list(records.glob("route-*.json"))) == 2
 
         adaptive_records = root / "adaptive-records"
@@ -148,48 +144,9 @@ def main() -> None:
             4,
             16,
         ]
-        assert adaptive_result["actions"]["automatic"]["speculative_workers"] == 8
+        assert adaptive_result["actions"]["automatic"]["intermediate_workers"] == 8
         assert len(list(adaptive_records.glob("route-*.json"))) == 2
 
-        v5_records = root / "v5-records"
-        v5_summary = root / "v5-summary.json"
-        environment["FAKE_SCHEMA5"] = "1"
-        v5 = subprocess.run(
-            [
-                sys.executable,
-                str(SCRIPT),
-                "--record-dir",
-                str(v5_records),
-                "--summary",
-                str(v5_summary),
-                "--runs",
-                "1",
-                "--seed",
-                "9",
-                "--single-workers",
-                "16",
-                "--paired-single",
-                "16",
-                "--verify",
-                "exists",
-                "--",
-                str(linker),
-            ],
-            env=environment,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=False,
-        )
-        if v5.returncode != 0:
-            raise RuntimeError(f"v5 production sweep failed:\n{v5.stdout}{v5.stderr}")
-        v5_result = json.loads(v5_summary.read_text(encoding="utf-8"))
-        v5_automatic = v5_result["actions"]["automatic"]
-        assert v5_automatic["schema_version"] == 5
-        assert v5_automatic["speculative_workers"] is None
-        assert v5_automatic["intermediate_workers"] == 8
-        assert v5_automatic["refinement_phase"] == "expanded"
-        assert len(list(v5_records.glob("route-*.json"))) == 2
     print("route-production-sweep: OK")
 
 

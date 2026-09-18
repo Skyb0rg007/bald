@@ -9,6 +9,7 @@ import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
+from route_contract import validate
 from typing import Any
 from script_support import sha256_file
 
@@ -77,11 +78,7 @@ def total_wall_ns(record: dict[str, Any]) -> int:
     if not isinstance(phases, list) or not phases:
         raise ValueError("route record has no phases")
     terminal = phases[-1]
-    terminal_names = (
-        {"write", "lto-cleanup"}
-        if int(record.get("version", 0)) >= 7
-        else {"write"}
-    )
+    terminal_names = {"write", "lto-cleanup"}
     if terminal.get("name") not in terminal_names:
         raise ValueError("route record has no terminal write phase")
     return int(terminal["total_wall_ns"])
@@ -96,9 +93,9 @@ def analyze(manifest_path: Path) -> dict[str, Any]:
         manifest = json.load(source)
     if (
         manifest.get("schema") != "bald.route-prevalence-census"
-        or manifest.get("version") != 1
+
     ):
-        raise ValueError("unexpected census manifest schema or version")
+        raise ValueError("unexpected census manifest schema")
     root = manifest_path.parent
 
     rows: list[dict[str, Any]] = []
@@ -112,11 +109,7 @@ def analyze(manifest_path: Path) -> dict[str, Any]:
             raise ValueError(f"route checksum mismatch: {route_path}")
         with route_path.open(encoding="utf-8") as source:
             record = json.load(source)
-        if (
-            record.get("schema") != "bald.workload-shape"
-            or record.get("version") not in {5, 6, 7}
-        ):
-            raise ValueError(f"unexpected route schema: {route_path}")
+        validate(record, route_path)
         population = str(entry["population"])
         project = f"{population}/{entry['project']}"
         elapsed = total_wall_ns(record)
@@ -240,7 +233,7 @@ def analyze(manifest_path: Path) -> dict[str, Any]:
 
     return {
         "schema": "bald.route-prevalence-report",
-        "version": 1,
+
         "manifest": str(manifest_path),
         "manifest_sha256": sha256_file(manifest_path),
         "bald": manifest.get("bald"),

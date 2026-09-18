@@ -14,67 +14,7 @@ from pathlib import Path
 from script_support import sha256_file as sha256
 
 
-SCHEMA = "bald.workload-shape"
-VERSIONS = {1, 2, 3, 4, 5, 6, 7}
-
-
-def validate_route(record: dict, path: Path) -> None:
-    version = record["version"]
-    route = record.get("route", {})
-    if not isinstance(route.get("workers"), int) or route["workers"] <= 0:
-        raise ValueError(f"{path}: missing positive route.workers")
-    if version == 4:
-        if "speculative_workers" not in route:
-            raise ValueError(f"{path}: schema v4 lacks speculative_workers")
-        speculative = route["speculative_workers"]
-        if speculative is not None and (
-            not isinstance(speculative, int) or speculative <= 0
-        ):
-            raise ValueError(f"{path}: invalid speculative_workers")
-    if version >= 5:
-        if "speculative_workers" in route:
-            raise ValueError(f"{path}: schema v5+ retains speculative_workers")
-        if "intermediate_workers" not in route or "refinement_phase" not in route:
-            raise ValueError(f"{path}: schema v5+ lacks refinement fields")
-        intermediate = route["intermediate_workers"]
-        phase = route["refinement_phase"]
-        if intermediate is not None and (
-            not isinstance(intermediate, int) or intermediate <= 0
-        ):
-            raise ValueError(f"{path}: invalid intermediate_workers")
-        if phase not in (None, "extraction"):
-            raise ValueError(f"{path}: invalid refinement_phase")
-        if (intermediate is None) != (phase is None):
-            raise ValueError(f"{path}: inconsistent refinement fields")
-    if version == 6:
-        if record.get("measurement", {}) != {
-            "cpu_scope": "process-tree",
-            "minor_fault_scope": "process-tree",
-        }:
-            raise ValueError(f"{path}: schema v6 has invalid measurement scope")
-    if version >= 7:
-        if record.get("measurement", {}) != {
-            "wall_scope": "main-entry-through-output-completion-and-plugin-cleanup",
-            "cpu_scope": "link-process-and-reaped-descendants-plus-prefork-coordinator-through-prefork-snapshot",
-            "minor_fault_scope": "link-process-and-reaped-descendants-plus-prefork-coordinator-through-prefork-snapshot",
-            "excluded_work": [
-                "route-observation-probes",
-                "route-record-serialization",
-                "success-notification",
-                "post-notify-teardown",
-            ],
-            "excluded_resources": [
-                "fork-coordinator-after-prefork-snapshot",
-                "unreaped-descendants",
-            ],
-        }:
-            raise ValueError(f"{path}: schema v7 has invalid measurement scope")
-    if version >= 6:
-        if any(
-            "child_cpu_ns" not in sample or "child_minor_faults" not in sample
-            for sample in record.get("phases", [])
-        ):
-            raise ValueError(f"{path}: schema v6 lacks child resource counters")
+from route_contract import validate as validate_route
 
 
 def main() -> int:
@@ -103,21 +43,11 @@ def main() -> int:
             delete=False,
         ) as temporary:
             temporary_name = Path(temporary.name)
-        batch_version = None
         with gzip.open(temporary_name, "wt", encoding="utf-8", compresslevel=9) as packed:
             for path in paths:
                 with path.open(encoding="utf-8") as source:
                     record = json.load(source)
-                version = record.get("version")
-                if record.get("schema") != SCHEMA or version not in VERSIONS:
-                    raise ValueError(f"{path}: unknown schema or version")
                 validate_route(record, path)
-                if batch_version is None:
-                    batch_version = version
-                elif version != batch_version:
-                    raise ValueError(
-                        f"{path}: schema version {version} mixed with {batch_version}"
-                    )
                 json.dump(record, packed, separators=(",", ":"), sort_keys=True)
                 packed.write("\n")
         # A pre-check alone has a race: os.replace would overwrite a file

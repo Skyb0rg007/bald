@@ -18,8 +18,7 @@ from pathlib import Path
 from typing import Iterator
 
 
-SCHEMA = "bald.workload-shape"
-VERSIONS = {1, 2, 3, 4, 5, 6, 7}
+from route_contract import validate
 VARIABLE_GROUPS = {"pid", "recorded_unix_ns", "workload_id", "route", "phases"}
 
 
@@ -72,83 +71,10 @@ def records(path: Path) -> Iterator[dict]:
                     raise ValueError(f"{path}:{line_number}: {error}") from error
 
 
-def validate(record: dict, source: Path) -> None:
-    version = record.get("version")
-    if record.get("schema") != SCHEMA or version not in VERSIONS:
-        raise ValueError(
-            f"{source}: expected {SCHEMA!r} version in {sorted(VERSIONS)}, got "
-            f"{record.get('schema')!r} version {version!r}"
-        )
-    route = record.get("route", {})
-    if not isinstance(route.get("workers"), int) or route["workers"] <= 0:
-        raise ValueError(f"{source}: missing positive route.workers")
-    if version == 4:
-        if "speculative_workers" not in route:
-            raise ValueError(f"{source}: schema v4 route lacks speculative_workers")
-        speculative = route["speculative_workers"]
-        if speculative is not None and (
-            not isinstance(speculative, int) or speculative <= 0
-        ):
-            raise ValueError(
-                f"{source}: route.speculative_workers must be null or positive"
-            )
-    if version >= 5:
-        if "speculative_workers" in route:
-            raise ValueError(f"{source}: schema v5+ route retains speculative_workers")
-        if "intermediate_workers" not in route or "refinement_phase" not in route:
-            raise ValueError(f"{source}: schema v5+ route lacks refinement fields")
-        intermediate = route["intermediate_workers"]
-        phase = route["refinement_phase"]
-        if intermediate is not None and (
-            not isinstance(intermediate, int) or intermediate <= 0
-        ):
-            raise ValueError(
-                f"{source}: route.intermediate_workers must be null or positive"
-            )
-        if phase not in (None, "extraction"):
-            raise ValueError(f"{source}: invalid route.refinement_phase {phase!r}")
-        if (intermediate is None) != (phase is None):
-            raise ValueError(
-                f"{source}: intermediate workers and refinement phase must agree"
-            )
-    if version == 6:
-        if record.get("measurement", {}) != {
-            "cpu_scope": "process-tree",
-            "minor_fault_scope": "process-tree",
-        }:
-            raise ValueError(f"{source}: schema v6 has invalid measurement scope")
-    if version >= 7:
-        if record.get("measurement", {}) != {
-            "wall_scope": "main-entry-through-output-completion-and-plugin-cleanup",
-            "cpu_scope": "link-process-and-reaped-descendants-plus-prefork-coordinator-through-prefork-snapshot",
-            "minor_fault_scope": "link-process-and-reaped-descendants-plus-prefork-coordinator-through-prefork-snapshot",
-            "excluded_work": [
-                "route-observation-probes",
-                "route-record-serialization",
-                "success-notification",
-                "post-notify-teardown",
-            ],
-            "excluded_resources": [
-                "fork-coordinator-after-prefork-snapshot",
-                "unreaped-descendants",
-            ],
-        }:
-            raise ValueError(f"{source}: schema v7 has invalid measurement scope")
-    if version >= 6:
-        if any(
-            "child_cpu_ns" not in sample or "child_minor_faults" not in sample
-            for sample in record.get("phases", [])
-        ):
-            raise ValueError(f"{source}: schema v6 lacks child resource counters")
-
 
 def elapsed_ns(record: dict, objective: str) -> int:
     phases = record.get("phases")
-    terminal_names = (
-        {"write", "lto-cleanup"}
-        if int(record.get("version", 0)) >= 7
-        else {"write"}
-    )
+    terminal_names = {"write", "lto-cleanup"}
     if not phases or phases[-1].get("name") not in terminal_names:
         raise ValueError("record has no terminal write phase")
     elapsed = int(phases[-1]["total_wall_ns"])
@@ -208,7 +134,6 @@ def analyze_one(path: Path, objective: str) -> dict:
     expand_cpu_by_width: dict[int, list[int]] = {}
     bootstrap_by_width: dict[int, set[int]] = {}
     lifecycle_by_width: dict[int, set[str]] = {}
-    speculative_by_width: dict[int, set[int | None]] = {}
     intermediate_by_width: dict[int, set[int | None]] = {}
     refinement_by_width: dict[int, set[str | None]] = {}
     shape = None
@@ -284,10 +209,9 @@ def analyze_one(path: Path, objective: str) -> dict:
         if expand is not None:
             expand_wall_by_width.setdefault(width, []).append(int(expand["wall_ns"]))
             expand_cpu_by_width.setdefault(width, []).append(int(expand["cpu_ns"]))
-        if record["version"] >= 2:
-            bootstrap_by_width.setdefault(width, set()).add(
-                int(record["route"]["bootstrap_workers"])
-            )
+        bootstrap_by_width.setdefault(width, set()).add(
+            int(record["route"]["bootstrap_workers"])
+        )
         route_pool_present = any(
             phase.get("name") == "route-pool" for phase in record.get("phases", [])
         )
@@ -295,9 +219,6 @@ def analyze_one(path: Path, objective: str) -> dict:
             "pool_lifecycle", "fresh" if route_pool_present else "single"
         )
         lifecycle_by_width.setdefault(width, set()).add(lifecycle)
-        speculative_by_width.setdefault(width, set()).add(
-            record["route"].get("speculative_workers")
-        )
         intermediate_by_width.setdefault(width, set()).add(
             record["route"].get("intermediate_workers")
         )
@@ -376,12 +297,6 @@ def analyze_one(path: Path, objective: str) -> dict:
                 f"{path}: route {width} used pool lifecycles "
                 f"{sorted(lifecycle_values)}"
             )
-    for width, speculative_values in speculative_by_width.items():
-        if len(speculative_values) != 1:
-            raise ValueError(
-                f"{path}: route {width} used speculative widths "
-                f"{list(speculative_values)}"
-            )
     for width, intermediate_values in intermediate_by_width.items():
         if len(intermediate_values) != 1:
             raise ValueError(
@@ -396,7 +311,6 @@ def analyze_one(path: Path, objective: str) -> dict:
             )
     all_bootstrap = set().union(*bootstrap_by_width.values()) if bootstrap_by_width else set()
     all_lifecycles = set().union(*lifecycle_by_width.values())
-    all_speculative = set().union(*speculative_by_width.values())
     all_intermediate = set().union(*intermediate_by_width.values())
     all_refinement = set().union(*refinement_by_width.values())
     best_width = min(widths, key=lambda width: (widths[width]["median_ns"], width))
@@ -408,15 +322,11 @@ def analyze_one(path: Path, objective: str) -> dict:
     return {
         "label": label(path),
         "source": str(path.resolve()),
-        "schema_version": shape["version"],
         "bootstrap_workers": next(iter(all_bootstrap))
         if len(all_bootstrap) == 1
         else None,
         "pool_lifecycle": next(iter(all_lifecycles))
         if len(all_lifecycles) == 1
-        else None,
-        "speculative_workers": next(iter(all_speculative))
-        if len(all_speculative) == 1
         else None,
         "intermediate_workers": next(iter(all_intermediate))
         if len(all_intermediate) == 1
@@ -461,17 +371,15 @@ def print_report(report: dict) -> None:
     for workload in report["workloads"]:
         features = workload["features"]
         print(f"\n== {workload['label']} ({workload['records']} records) ==")
-        if workload["schema_version"] == 1:
-            print("pool: schema v1; bootstrap width was not recorded separately")
-        elif workload["bootstrap_workers"] is None:
+        if workload["bootstrap_workers"] is None:
             print(
-                f"pool: schema v{workload['schema_version']}; bootstrap width "
+                "pool: bootstrap width "
                 f"varies with the route; "
                 f"lifecycle={workload['pool_lifecycle'] or 'varies'}"
             )
         else:
             print(
-                f"pool: schema v{workload['schema_version']}; fixed bootstrap "
+                "pool: fixed bootstrap "
                 f"{workload['bootstrap_workers']} workers; "
                 f"lifecycle={workload['pool_lifecycle'] or 'varies'}"
             )
@@ -534,7 +442,7 @@ def main() -> int:
         raise ValueError("input labels are not unique; rename the batches")
     report = {
         "schema": "bald.routing-analysis",
-        "version": 1,
+
         "objective": args.objective,
         "workloads": workloads,
         "fixed_widths": fixed_widths(workloads),
