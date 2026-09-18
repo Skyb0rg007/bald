@@ -373,7 +373,7 @@ optimization.
 
 The packager requires a shared LLVM SDK. The Wine source builder instead embeds
 the helper in libLTO itself, sharing one runtime with static Windows LLVM builds.
-Rebuild backend packages when upgrading: manifest version 2 names `library` and
+Rebuild backend packages with the linker: the manifest names `library` and
 `helper`, and the compiler ABI is `bald_lto_run_configured`.
 
 The package pins its own LLVM components; that does not guarantee compatibility
@@ -674,7 +674,7 @@ backend concurrency independently of linker workers. `--lto-obj-path=PATH`
 saves generated native objects for inspection and reuse; additional objects
 use numbered suffixes. `--disable-verify` disables LLVM's internal IR verifier.
 
-Packages with the optional LLVM metadata reader also use LLVM's runtime-symbol
+The LLVM metadata reader uses LLVM's runtime-symbol
 list to select bitcode library helpers before LTO. Native helpers remain lazy,
 and an earlier native archive provider is never skipped in favor of bitcode.
 Speculation is bounded: helper inputs up to 64 KiB are cheap enough to select;
@@ -688,8 +688,8 @@ helpers stay lazy, including those outside an intrinsic hint chain.
 This avoids recompiling the program when code generation introduces a runtime
 call. Native arrivals only invalidate LTO when they can affect a bitcode
 definition's visibility or resolution; satisfying an IR declaration is not
-enough. Necessary later LTO rounds remain supported. Older readers without the
-runtime-list extension retain post-codegen extraction as a fallback.
+enough. Necessary later LTO rounds remain supported. Helper capabilities are
+required together; Bald does not support older helper interfaces.
 
 Packages record the helper library's SHA-256 and check its version through the
 C interface. Links verify the digest when present. This checks package

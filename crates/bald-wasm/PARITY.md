@@ -78,11 +78,10 @@ data merging, imported-memory/PIC BSS initialization, wrapping, retained relocat
 link maps and tracing, diagnostics/dynamic signature policy, and advanced LTO controls.
 Reproduction archives and response quoting were also included in the final option audit.
 
-Advanced LTO features require the matching `bald-lto-worker` described in the
+All LTO links require the matching shared LLVM helper described in the
 [README](README.md#llvm-resolution-worker). It uses LLVM's resolution API while
-bald retains input selection and final linking. Without the worker, wrapped LTO
-uses a functional but less optimized libLTO fallback. This dependency is explicit;
-accepting a flag without executing its behavior is not used to claim parity.
+bald retains input selection and final linking. A missing helper fails the link;
+there is no fallback that reduces optimization.
 
 Advanced-worker coverage also includes mixed native/IR definition ordering,
 unused-IR internalization, constructors and named exports, empty modules, and

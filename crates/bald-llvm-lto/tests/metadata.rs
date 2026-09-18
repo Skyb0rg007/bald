@@ -5,7 +5,7 @@ mod metadata_tests {
     use std::{borrow::Cow, path::Path};
     use std::{collections::BTreeMap, process::Command};
     #[test]
-    fn resolution_fields_match_legacy_reader() {
+    fn resolution_fields_match_liblto_reader() {
         let Some(backend) = std::env::var_os("BALD_TEST_WASM_METADATA_BACKEND") else {
             eprintln!("set BALD_TEST_WASM_METADATA_BACKEND and BALD_TEST_CLANG for LLVM differential tests");
             return;
@@ -14,9 +14,9 @@ mod metadata_tests {
         let backend = bald_llvm_lto::worker::Backend::discover(Some(Path::new(&backend)), false)
             .unwrap()
             .unwrap();
-        let legacy = bald_llvm_lto::Session::open(&backend.library).unwrap();
-        let reader = Reader::open(&backend.helper, &legacy.version().unwrap()).unwrap();
-        if reader.has_runtime_libcalls() {
+        let liblto = bald_llvm_lto::Session::open(&backend.library).unwrap();
+        let reader = Reader::open(&backend.helper, &liblto.version().unwrap()).unwrap();
+        {
             for triple in [
                 b"wasm32-unknown-emscripten".as_slice(),
                 b"wasm64-unknown-emscripten",
@@ -31,7 +31,7 @@ mod metadata_tests {
         let directory = tempfile::tempdir().unwrap();
         {
             let compiler =
-                worker::Compiler::open(&backend.helper, &legacy.version().unwrap()).unwrap();
+                worker::Compiler::open(&backend.helper, &liblto.version().unwrap()).unwrap();
             use bald_llvm_lto::worker::{Module, Options, Request, Resolutions};
             let encode = |modules: &[Module<'_>]| {
                 let records: Vec<_> = modules
@@ -134,7 +134,7 @@ mod metadata_tests {
         {
             use bald_llvm_lto::worker::{Module, Options, Request, Resolutions};
             let compiler =
-                worker::Compiler::open(&backend.helper, &legacy.version().unwrap()).unwrap();
+                worker::Compiler::open(&backend.helper, &liblto.version().unwrap()).unwrap();
             let source = directory.path().join("repeated.c");
             let object = source.with_extension("bc");
             std::fs::write(
@@ -249,8 +249,8 @@ mod metadata_tests {
                     }
                     assert!(command.status().unwrap().success());
                     let bytes = std::fs::read(object).unwrap();
-                    let old = legacy.metadata(&bytes).unwrap();
-                    if reader.has_input_runtime_libcalls() {
+                    let old = liblto.metadata(&bytes).unwrap();
+                    {
                         let hints = reader.runtime_libcalls(&old.triple, &[&bytes]).unwrap();
                         for required in [
                             "memcpy", "memmove", "memset", "__divti3", "sin", "sinf", "fma",
@@ -270,17 +270,14 @@ mod metadata_tests {
                     let new = reader.read(&bytes).unwrap();
                     assert_eq!(new.is_none(), mismatch, "producer routing");
                     if let Some(metadata) = &new {
-                        assert_eq!(
-                            metadata.worker_symbols_ordered,
-                            reader.has_ordered_symbols()
-                        );
+                        assert!(metadata.worker_symbols_ordered);
                         assert!(metadata
                             .symbols
                             .iter()
                             .all(|(name, _)| matches!(name, Cow::Borrowed(_))));
                     }
                     let new = new
-                        .unwrap_or_else(|| legacy.metadata(&bytes).unwrap().map_names(Cow::Owned));
+                        .unwrap_or_else(|| liblto.metadata(&bytes).unwrap().map_names(Cow::Owned));
                     assert_eq!(new.triple, old.triple);
                     assert_eq!(
                         fields(&new),
@@ -297,7 +294,7 @@ mod metadata_tests {
                     let again = reader
                         .read(&bytes)
                         .unwrap()
-                        .unwrap_or_else(|| legacy.metadata(&bytes).unwrap().map_names(Cow::Owned));
+                        .unwrap_or_else(|| liblto.metadata(&bytes).unwrap().map_names(Cow::Owned));
                     assert_eq!(fields(&again), fields(&old));
                 }
             }

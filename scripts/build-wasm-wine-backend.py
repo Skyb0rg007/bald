@@ -53,7 +53,7 @@ def main():
     library = build/'bin/libLTO.dll'
     shutil.copy2(library, backend/library.name)
     shutil.copy2(source/'llvm/LICENSE.TXT', backend/'LLVM-NOTICES')
-    (backend/'backend.json').write_text(json.dumps({'version': 2, 'llvm_major': major,
+    (backend/'backend.json').write_text(json.dumps({'llvm_major': major,
         'llvm_version': version, 'library': library.name, 'helper': library.name}, indent=2)+'\n')
     print(f'{backend}: LLVM {version} combined libLTO/helper')
 

@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, path::Path};
 /// Raw LLVM symbol attributes retain weak, common, visibility and COMDAT
 /// distinctions until the target's resolver interprets them.
 pub struct ModuleMetadata<Name = Vec<u8>> {
-    /// The versioned reader guarantees LLVM InputFile's exact symbol order.
+    /// The helper reader guarantees LLVM InputFile's exact symbol order.
     pub worker_symbols_ordered: bool,
     pub triple: Vec<u8>,
     pub linker_options: Vec<u8>,

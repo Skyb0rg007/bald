@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 
 const MAGIC: &[u8; 8] = b"BALDHCB\0";
-/// v2 header: [0..8] magic, [8..12] entry len, [12..16] GsymMeta size,
+/// Cache header: [0..8] magic, [8..12] entry len, [12..16] GsymMeta size,
 /// [16..24] entry count, [24..32] total file len, [32..40] args hash
 /// (0 = null path disabled), [40..48] output size, [48..56] output
 /// mtime_ns, [56..64] output ino, [64..72] output dev, [72..80] notes

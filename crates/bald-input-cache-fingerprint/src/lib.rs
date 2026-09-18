@@ -6,7 +6,7 @@ use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};
 
 pub use bald_input_fingerprint::*;
 
-/// Patch blob v2: header (u32 nsec, u32 njobs, u64 masked_shdr_hash,
+/// Patch blob: header (u32 nsec, u32 njobs, u64 masked_shdr_hash,
 /// u64 strtab_hash, u8 incremental, u8 flags+arch, pad to 32), then flags u8[nsec]
 /// (bit0 eligible) pad8, sizes u32[nsec] pad8, sechash u64[nsec],
 /// winhash u64[nsec], rela_off u32[nsec] pad8 (blob-relative, 0 = no

@@ -101,7 +101,7 @@ def main():
         subprocess.run(command, check=True)
         shutil.copy2(library, backend/library_name)
         bundle_runtime(library, helper, backend, search, readobj)
-        manifest = {'version': 2, 'llvm_major': major, 'llvm_version': version,
+        manifest = {'llvm_major': major, 'llvm_version': version,
                     'library': library_name, 'helper': helper.name,
                     'helper_sha256': hashlib.sha256(helper.read_bytes()).hexdigest()}
         (backend/'backend.json').write_text(json.dumps(manifest, indent=2)+'\n')

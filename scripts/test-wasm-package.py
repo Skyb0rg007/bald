@@ -118,15 +118,13 @@ def main():
                 assert out.read_bytes() == b'previous output'
             finally:
                 worker.write_bytes(original_worker)
-            # Existing/manual backends without a digest retain the live version
-            # probe and must remain loadable.
+            # Manual backends without a digest still check the loaded LLVM version.
             try:
                 manifest.write_text(json.dumps({k: v for k, v in definition.items() if k != 'helper_sha256'}))
                 subprocess.run(command, env=env, check=True)
             finally:
                 manifest.write_bytes(original_manifest)
-        malformed = [({'version': 99}, 'manifest version'),
-                                  ({'llvm_major': 99}, 'expects LLVM 99'),
+        malformed = [({'llvm_major': 99}, 'expects LLVM 99'),
                                   ({'helper': 'missing-helper'}, 'helper not found'),
                                   ({'library': '../outside.so'}, 'relative path')]
         if 'helper_sha256' in definition:
@@ -146,7 +144,7 @@ def main():
         subprocess.run([str(outside), '--no-entry', '--export=result',
                         '--lto-backend='+str(backend), str(obj), str(native),
                         '-o', str(root/'explicit.wasm')], env=env, check=True)
-        manifest.write_text(json.dumps({**definition, 'version': 99}))
+        manifest.write_text(json.dumps({**definition, 'helper': 'missing-helper'}))
         try:
             subprocess.run([str(binary), '--no-entry', '--export=result',
                             '--lto-library='+str(backend/definition['library']),

@@ -8,7 +8,7 @@ use bald_pe_incremental_debug as advanced;
 use bald_pe_write_plan::{GuidHash, coff_content_digest};
 use bald_pe_write_prepare::Prepared;
 use std::collections::BTreeMap;
-const MAGIC: &[u8; 8] = b"BPEPAT05";
+const MAGIC: &[u8; 8] = b"BPEPATCH";
 fn hash(bytes: &[u8]) -> u128 {
     twox_hash::XxHash3_128::oneshot_with_seed(0, bytes)
 }
@@ -656,7 +656,7 @@ pub fn prepare_pdb(
             plan.snapshot.splice(at..at + len, bytes);
         }
         if !plan.pdb_patches.is_empty() && !update.repacked {
-            // Page-local updates were computed against the legacy edits above;
+            // Page-local updates were computed against the module edits above;
             // those disjoint module edits must also reach the original PDB.
             update.writes.extend(writes);
         }

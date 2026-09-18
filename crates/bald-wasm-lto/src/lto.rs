@@ -30,9 +30,6 @@ pub struct Resolution<'a> {
 pub struct Lto<'a> {
     session: Option<Session>,
     metadata_reader: Option<bald_llvm_lto::wasm_metadata::Reader>,
-    library: Option<std::path::PathBuf>,
-    worker: Option<std::path::PathBuf>,
-    ordered_symbols: bool,
     compiler: Option<bald_llvm_lto::worker::Compiler>,
     memory64: Option<bool>,
     inputs: Vec<(&'a [u8], Metadata<'a>)>,
@@ -55,9 +52,6 @@ impl<'a> Lto<'a> {
         Self {
             session: None,
             metadata_reader: None,
-            library: None,
-            worker: None,
-            ordered_symbols: false,
             compiler: None,
             memory64: None,
             inputs: vec![],
@@ -72,16 +66,16 @@ impl<'a> Lto<'a> {
     }
     fn session(&mut self, opts: &crate::Options) -> Result<&Session> {
         if self.session.is_none() {
-            let legacy_override = opts.lto_library.is_some()
+            let explicit_override = opts.lto_library.is_some()
                 || opts.lto_worker.helper.is_some()
                 || std::env::var_os("BALD_LTO_WORKER").is_some();
             ensure!(
-                opts.lto_backend.is_none() || !legacy_override,
+                opts.lto_backend.is_none() || !explicit_override,
                 "--lto-backend cannot be combined with --lto-library, --lto-worker or BALD_LTO_WORKER"
             );
             let backend = bald_llvm_lto::worker::Backend::discover(
                 opts.lto_backend.as_deref(),
-                legacy_override,
+                explicit_override,
             )?;
             let path = if let Some(backend) = &backend {
                 backend.library.clone()
@@ -102,26 +96,23 @@ impl<'a> Lto<'a> {
                 args.push(format!("-O{level}"));
             }
             self.session = Some(Session::open_with_options(&path, &args)?);
-            if let Some(backend) = backend {
-                backend.validate(&self.session.as_ref().unwrap().version()?)?;
-                self.metadata_reader = Some(bald_llvm_lto::wasm_metadata::Reader::open(
-                    &backend.helper,
-                    &self.session.as_ref().unwrap().version()?,
-                )?);
-                self.compiler = Some(bald_llvm_lto::worker::Compiler::open(
-                    &backend.helper,
-                    &self.session.as_ref().unwrap().version()?,
-                )?);
+            let version = self.session.as_ref().unwrap().version()?;
+            let helper = if let Some(backend) = backend {
+                backend.validate(&version)?;
                 if opts.verbose {
                     eprintln!(
                         "bald-wasm: using LTO backend {}",
                         backend.manifest.display()
                     );
                 }
-                self.worker = Some(backend.helper);
-                self.ordered_symbols = true;
-            }
-            self.library = Some(path);
+                backend.helper
+            } else {
+                opts.lto_worker.helper(&path, &version)?
+            };
+            self.metadata_reader = Some(bald_llvm_lto::wasm_metadata::Reader::open(
+                &helper, &version,
+            )?);
+            self.compiler = Some(bald_llvm_lto::worker::Compiler::open(&helper, &version)?);
         }
         Ok(self.session.as_ref().unwrap())
     }
@@ -275,7 +266,6 @@ impl<'a> Lto<'a> {
         skipped: &[String],
         diagnostics: &bald_args_diagnostics::Diagnostics,
     ) -> Result<Vec<Vec<u8>>> {
-        let session = self.session.as_ref().unwrap();
         let mut backend = opts.llvm_args.clone();
         if let Some(level) = opts.lto_optimization {
             backend.push(format!("-O{level}"));
@@ -285,21 +275,8 @@ impl<'a> Lto<'a> {
             cache_dir: opts.lto_cache.as_deref(),
             backend: &backend,
         };
-        if self.worker.is_none() {
-            self.worker = Some(
-                opts.lto_worker
-                    .helper(self.library.as_ref().unwrap(), &session.version()?)?,
-            );
-        }
-        let worker = self.worker.as_ref().unwrap();
         self.winning_bitcode.clear();
         let output = {
-            if self.compiler.is_none() {
-                self.compiler = Some(bald_llvm_lto::worker::Compiler::open(
-                    worker,
-                    &session.version()?,
-                )?);
-            }
             // Lookup-only tables: symbol/input traversal, not hash iteration,
             // determines winners and the worker's resolution order.
             let mut selected = hashbrown::HashMap::<&[u8], (usize, bool)>::new();
@@ -345,7 +322,7 @@ impl<'a> Lto<'a> {
             let mut worker_modules = Vec::new();
             for (i, (bytes, metadata)) in self.inputs.iter().enumerate() {
                 use bald_llvm_lto::worker::Resolutions;
-                let mut resolutions = if self.ordered_symbols && metadata.worker_symbols_ordered {
+                let mut resolutions = if metadata.worker_symbols_ordered {
                     Resolutions::Ordered(Vec::with_capacity(metadata.symbols.len()))
                 } else {
                     Resolutions::Named(std::collections::BTreeMap::new())
