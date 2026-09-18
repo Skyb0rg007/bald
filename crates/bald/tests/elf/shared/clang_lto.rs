@@ -162,3 +162,92 @@ fn clang_lto_claims_zero_symbol_bitcode() {
         assert_eq!(run(&exe).status.code(), Some(0));
     }
 }
+
+#[test]
+fn hidden_and_localized_lto_definitions_can_specialize() {
+    if !elf_x86_64_host() || !clang_llvmgold_available() {
+        return;
+    }
+    let t = TestDir::new();
+    let bdir = bald_as_ld(&t);
+    let command = |args: &[&str], inputs: &[&Path], output: &Path| {
+        let mut c = Command::new("clang");
+        c.args(args).args(inputs).arg("-o").arg(output);
+        let result = c.output().unwrap();
+        assert!(
+            result.status.success(),
+            "{c:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    let source = t.path("private.c");
+    let object = t.path("private.o");
+    let native_source = t.path("native.c");
+    let native = t.path("native.o");
+    std::fs::write(
+        &native_source,
+        "int secret(int); int native_answer(void){return secret(8);}",
+    )
+    .unwrap();
+    command(&["-O2", "-fPIC", "-c"], &[&native_source], &native);
+    let script = t.path("exports.map");
+    std::fs::write(&script, "{ global: answer; native_answer; local: *; };").unwrap();
+    for hidden in [true, false] {
+        std::fs::write(&source, format!(
+            "__attribute__((noinline{})) int secret(int x){{return x*x;}} int answer(void){{return secret(7);}}",
+            if hidden { ",visibility(\"hidden\")" } else { "" }
+        )).unwrap();
+        command(&["-O2", "-flto", "-fPIC", "-c"], &[&source], &object);
+        let linker = format!("-fuse-ld={}", bdir.join("ld").display());
+        let version = format!("-Wl,--version-script={}", script.display());
+        for native_root in [false, true] {
+            let library = t.path("private.so");
+            let mut flags = vec![
+                "-O2",
+                "-flto",
+                "-shared",
+                "-nostdlib",
+                &linker,
+                "-Wl,--no-fork",
+            ];
+            if !hidden {
+                flags.push(&version);
+            }
+            let mut inputs = vec![object.as_path()];
+            if native_root {
+                inputs.push(&native);
+            }
+            command(&flags, &inputs, &library);
+            let asm = Command::new("objdump")
+                .arg("-d")
+                .arg(&library)
+                .output()
+                .unwrap();
+            assert!(asm.status.success());
+            let asm = String::from_utf8(asm.stdout).unwrap();
+            if native_root {
+                assert!(asm.contains("imul"), "{asm}");
+            } else {
+                assert!(!asm.contains("imul") && asm.contains("$0x31"), "{asm}");
+            }
+            let caller = t.path("check.c");
+            std::fs::write(&caller, if native_root {
+                "int answer(void),native_answer(void); int main(void){return answer()!=49 || native_answer()!=64;}"
+            } else { "int answer(void); int main(void){return answer()!=49;}" }).unwrap();
+            let executable = t.path("check");
+            command(&[], &[&caller, &library], &executable);
+            assert_eq!(run(&executable).status.code(), Some(0));
+        }
+        if hidden {
+            let partial = t.path("partial.o");
+            command(
+                &["-O2", "-flto", "-nostdlib", "-r", &linker, "-Wl,--no-fork"],
+                &[&object],
+                &partial,
+            );
+            let symbols = Command::new("nm").arg(&partial).output().unwrap();
+            assert!(symbols.status.success());
+            assert!(String::from_utf8_lossy(&symbols.stdout).contains(" secret"));
+        }
+    }
+}

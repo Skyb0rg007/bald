@@ -93,6 +93,7 @@ pub struct SymbolOptions<'a> {
     pub defsym_aliases: &'a [(String, String)],
     pub exclude_libs: &'a [String],
     pub exports_all: bool,
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
 }
 
@@ -323,8 +324,8 @@ fn build_resolutions(
     regular_definitions: &FxHashSet<&[u8]>,
     dynamic_definitions: &FxHashSet<&[u8]>,
     regular_references: &FxHashSet<&[u8]>,
-    exports_all: bool,
-    dynamic_list: Option<&bald_version_script::DynamicList>,
+    symbols: SymbolOptions<'_>,
+    preserve_all: bool,
 ) -> Vec<(usize, Vec<c_int>)> {
     // First strong IR definition in command-line order, otherwise first weak.
     let mut prevailing: FxHashMap<&[u8], (usize, usize)> = Default::default();
@@ -350,8 +351,10 @@ fn build_resolutions(
         regular_definitions,
         dynamic_definitions,
         regular_references,
-        exports_all,
-        dynamic_list,
+        exports_all: symbols.exports_all,
+        dynamic_list: symbols.dynamic_list,
+        version_script: symbols.version_script,
+        preserve_all,
     };
     claimed
         .iter()
@@ -620,8 +623,8 @@ pub fn run<'link: 'options, 'options>(
         &regular_defs,
         &dynamic_defs,
         &regular_refs,
-        options.symbols.exports_all,
-        options.symbols.dynamic_list,
+        options.symbols,
+        options.plugin.kind.is_relocatable(),
     );
     let GeneratedInputs {
         objects,
@@ -667,6 +670,8 @@ struct LtoResolutionContext<'a> {
     dynamic_definitions: &'a FxHashSet<&'a [u8]>,
     regular_references: &'a FxHashSet<&'a [u8]>,
     exports_all: bool,
+    preserve_all: bool,
+    version_script: Option<&'a bald_version_script::VersionScript>,
     dynamic_list: Option<&'a bald_version_script::DynamicList>,
 }
 
@@ -678,6 +683,8 @@ fn resolve_one(s: &PluginSym, ci: usize, si: usize, context: &LtoResolutionConte
         regular_references,
         exports_all,
         dynamic_list,
+        version_script,
+        preserve_all,
     } = context;
     let name = s.name.as_slice();
     let reg = regular_definitions.contains(name);
@@ -698,22 +705,16 @@ fn resolve_one(s: &PluginSym, ci: usize, si: usize, context: &LtoResolutionConte
             if reg {
                 LDPR_PREEMPTED_REG
             } else if prevailing.get(name) == Some(&(ci, si)) {
-                // The prevailing IR copy. If a regular object references it, or
-                // the link exports its symbols, it is a root the plugin must
-                // keep visible. Otherwise it is referenced only by other IR:
-                // mark it IR-only so the plugin owns it and may dead-strip it
-                // when optimization makes it unreachable.
-                // A definition that shadows one a linked shared library
-                // exports becomes dynamic on its own — the executable's copy
-                // has to be the one the library's references reach — so it is
-                // a root even though nothing in this link names it. Left
-                // IR-only, the plugin deletes it and the export disappears
-                // with it, which is the same failure as an unclaimed
-                // dynamic-list symbol one level up.
-                if *exports_all
+                // Native references and partial links need the original symbol.
+                // Dynamic roots apply only to symbols the output can export.
+                let exportable = !matches!(s.visibility, 1 | 2)
+                    && version_script.is_none_or(|script| script.classify(name).is_some());
+                if *preserve_all
                     || regular_references.contains(name)
-                    || dynamic_definitions.contains(name)
-                    || dynamic_list.is_some_and(|list| list.matches(name, false))
+                    || (exportable
+                        && (*exports_all
+                            || dynamic_definitions.contains(name)
+                            || dynamic_list.is_some_and(|list| list.matches(name, false))))
                 {
                     LDPR_PREVAILING_DEF
                 } else {
@@ -856,6 +857,8 @@ mod tests {
             dynamic_definitions: &dynamic_defs,
             regular_references: &empty_set,
             exports_all: false,
+            preserve_all: false,
+            version_script: None,
             dynamic_list: None,
         };
         assert_eq!(resolve_one(&symbol, 0, 0, &context), LDPR_RESOLVED_DYN);

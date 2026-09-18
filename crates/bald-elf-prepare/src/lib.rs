@@ -126,6 +126,7 @@ pub fn prepare_link_expanded<'link>(
                 wrap: &args.elf.dynamic.wrap,
                 defsym_aliases: &args.elf.dynamic.defsym_aliases,
                 exclude_libs: &args.elf.dynamic.exclude_libs,
+                version_script: args.elf.dynamic.version_script.as_ref(),
                 exports_all: args.elf.output_kind.is_shared()
                     || args.elf.linking.export_dynamic
                     || args.elf.output_kind.is_relocatable(),
