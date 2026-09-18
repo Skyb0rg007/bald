@@ -4096,6 +4096,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "miniz_oxide",
  "rustc-hash",
 ]
 

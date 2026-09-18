@@ -1,4 +1,7 @@
 //! Read LLVM temporal traces without decoding unrelated counter profiles.
+mod name_hash;
+mod raw;
+
 use anyhow::{Context, Result, bail, ensure};
 use bald_binary_read::{read_u16_le, read_u64_le};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -6,6 +9,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub fn read(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     if bytes.starts_with(&0x8169666f72706cffu64.to_le_bytes()) {
         indexed(bytes)
+    } else if raw::has_format(bytes) {
+        raw::read(bytes)
     } else {
         text(bytes)
     }

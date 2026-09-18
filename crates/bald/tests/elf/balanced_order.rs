@@ -333,3 +333,119 @@ assert s['table_end']-s['table_begin'] == 32
         );
     }
 }
+
+#[test]
+fn raw_temporal_profiles_match_llvm_profdata_order() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "raw-target.s",
+        r#"
+.section .text.hot_a,"ax"
+.globl hot_a
+hot_a: ret
+.section .text.hot_b,"ax"
+.globl hot_b
+hot_b: ret
+.text
+.globl _start
+_start: call hot_a
+call hot_b
+xor %edi,%edi
+mov $60,%eax
+syscall
+"#,
+        &[],
+    );
+    let src = t.path("collect.c");
+    std::fs::write(
+        &src,
+        r#"
+__attribute__((noinline)) void hot_a(void) { __asm__ volatile("" ::: "memory"); }
+__attribute__((noinline)) void hot_b(void) { __asm__ volatile("" ::: "memory"); }
+int main(int argc, char **argv) {
+    void (*volatile first)(void) = argc > 1 ? hot_b : hot_a;
+    first();
+    hot_a(); hot_b();
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let collector = t.path("collector");
+    let raw = t.path("input.profraw");
+    let merged = t.path("input.profdata");
+    let order = t.path("raw-order.txt");
+    for compressed in [true, false] {
+        let mut cc = Command::new("clang");
+        cc.args([
+            "-fprofile-generate",
+            "-mllvm",
+            "-pgo-temporal-instrumentation",
+        ]);
+        if !compressed {
+            cc.args(["-mllvm", "-enable-name-compression=false"]);
+        }
+        let out = cc.arg(&src).arg("-o").arg(&collector).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for reverse in [false, true] {
+            let mut run = Command::new(&collector);
+            run.env("LLVM_PROFILE_FILE", &raw);
+            if reverse {
+                run.arg("reverse");
+            }
+            assert!(run.status().unwrap().success());
+            for concatenated in [false, true] {
+                if concatenated {
+                    let mut bytes = std::fs::read(&raw).unwrap();
+                    bytes.extend_from_within(..);
+                    std::fs::write(&raw, bytes).unwrap();
+                }
+                let merge = Command::new("llvm-profdata")
+                    .arg("merge")
+                    .arg(&raw)
+                    .arg("-o")
+                    .arg(&merged)
+                    .output()
+                    .unwrap();
+                assert!(
+                    merge.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&merge.stderr)
+                );
+                let mut orders = Vec::new();
+                for profile in [&raw, &merged] {
+                    let exe = t.link_ok(&[
+                        "--no-fork",
+                        "--bp-startup-sort=function",
+                        "--irpgo-profile",
+                        profile.to_str().unwrap(),
+                        "--print-symbol-order",
+                        order.to_str().unwrap(),
+                    ]);
+                    assert_eq!(
+                        bald_test_support::elf_core::run(&exe).status.code(),
+                        Some(0)
+                    );
+                    orders.push(std::fs::read_to_string(&order).unwrap());
+                }
+                assert_eq!(
+                    orders[0], orders[1],
+                    "compressed={compressed}, reverse={reverse}, concatenated={concatenated}"
+                );
+                let expected = if reverse {
+                    "hot_b\nhot_a\n"
+                } else {
+                    "hot_a\nhot_b\n"
+                };
+                assert_eq!(orders[0], expected);
+            }
+        }
+    }
+}
