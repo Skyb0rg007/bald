@@ -13,7 +13,6 @@ use bald_wasm_output::output::Linked;
 pub struct Finish<'ctx, 'a> {
     pub active: Vec<bool>,
     pub archive_pool: Option<bald_wasm_inputs::inputs::ArchivePool>,
-    pub code_offset: u32,
     pub ctors_id: u32,
     pub data_end: u64,
     pub data_relocs_id: u32,
@@ -53,7 +52,6 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
     let Finish {
         active,
         archive_pool,
-        code_offset,
         ctors_id,
         data_end,
         data_relocs_id,
@@ -88,8 +86,6 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         weak_start,
         wrapper_ids,
     } = input;
-    let mut validation = None;
-    let mut prepared = None;
     if opts.keep_metadata("name") {
         let collect_names = || {
             let mut literal = HashSet::new();
@@ -233,94 +229,11 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             ];
             (maps, literal)
         };
-        if let Some(pool) = archive_pool.as_deref().filter(|pool| {
-            staged.is_none() && code_offset >= 256 * 1024 && pool.current_num_threads() > 2
-        }) {
-            // Types and code are immutable now. Include name collection, not
-            // just rendering, in the work overlapped with body validation.
-            let (checked, tail) = pool.join(
-                || {
-                    if code_offset >= 2 * 1024 * 1024 {
-                        let (checked, file) = pool.join(
-                            || crate::validate::with_pool(&output, pool),
-                            || crate::output::Prepared::new(&opts.output, &output),
-                        );
-                        // Delay I/O errors until normal publication, after all
-                        // validation and fatal-warning checks have completed.
-                        prepared = Some(file);
-                        checked
-                    } else {
-                        crate::validate::with_pool(&output, pool)
-                    }
-                },
-                || {
-                    let (maps, literal) = collect_names();
-                    let mut tail = Vec::new();
-                    crate::metadata::names(&mut tail, opts, &maps, &literal, Some(pool));
-                    tail
-                },
-            );
-            validation = Some((output.len(), checked));
-            output.extend(tail);
-        } else {
-            let (maps, literal) = collect_names();
-            let mut mangled_bytes = 0usize;
-            let overlap = staged.is_none()
-                && opts.demangle
-                && output.len() >= 128 * 1024
-                && maps
-                    .iter()
-                    .filter(|(kind, _)| matches!(kind, 1 | 7))
-                    .any(|(kind, names)| {
-                        names.iter().enumerate().any(|(index, symbol)| {
-                            let Some(symbol) = symbol else { return false };
-                            if symbol.starts_with("_Z") && !literal.contains(&(*kind, index as u32))
-                            {
-                                mangled_bytes = mangled_bytes.saturating_add(symbol.len());
-                            }
-                            mangled_bytes >= 64 * 1024
-                        })
-                    });
-            if let Some(pool) = archive_pool
-                .as_deref()
-                .filter(|pool| overlap && pool.current_num_threads() >= 2)
-            {
-                // Only custom metadata is appended from this point. Validate the
-                // immutable core while the same bounded pool renders its names.
-                let (checked, tail) = pool.join(
-                    || crate::validate::with_pool(&output, pool),
-                    || {
-                        let mut tail = Vec::new();
-                        crate::metadata::names(&mut tail, opts, &maps, &literal, Some(pool));
-                        tail
-                    },
-                );
-                validation = Some((output.len(), checked));
-                output.extend(tail);
-            } else {
-                crate::metadata::names(&mut output, opts, &maps, &literal, archive_pool.as_deref());
-            }
-        }
+        let (maps, literal) = collect_names();
+        crate::metadata::names(&mut output, opts, &maps, &literal, archive_pool.as_deref());
     }
-    timer.phase(if validation.is_some() {
-        "wasm-names-and-validation"
-    } else {
-        "wasm-names"
-    });
+    timer.phase("wasm-names");
     crate::metadata::append(&mut output, objects, &active, features, opts);
-    if validation.is_none()
-        && code_offset >= 64 * 1024
-        && let Some(pool) = archive_pool
-            .as_deref()
-            .filter(|pool| pool.current_num_threads() > 1)
-    {
-        // Reuse workers already started by input or archive processing. The
-        // validator still checks its job sizes before distributing bodies.
-        // Keep the immutable output on its existing pool for substantial-code
-        // validation. Return any error through the normal publication path.
-        validation = Some((output.len(), crate::validate::with_pool(&output, pool)));
-        timer.phase("wasm-core-validation");
-    }
     if opts.print_map || opts.map.is_some() {
         let segment_index = crate::segments::AddressIndex::new(&output_segments);
         let rows = symbols
@@ -360,8 +273,6 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
     }
     Ok(Linked {
         bytes: output,
-        validation,
         staged,
-        prepared,
     })
 }

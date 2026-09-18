@@ -1179,7 +1179,6 @@ dependencies = [
  "bald-wasm-reports",
  "bald-wasm-resolution",
  "bald-wasm-select",
- "bald-wasm-validate",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",
  "tempfile",
@@ -1358,7 +1357,6 @@ dependencies = [
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-tables",
- "bald-wasm-validate",
  "bald-wasm-values",
  "hashbrown 0.15.5",
 ]
@@ -1528,7 +1526,6 @@ dependencies = [
  "bald-wasm-lto",
  "bald-wasm-object",
  "bald-wasm-options",
- "bald-wasm-validate",
  "hashbrown 0.15.5",
 ]
 
@@ -1609,12 +1606,8 @@ name = "bald-wasm-output"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-input-cache-state",
- "bald-input-load",
- "bald-input-storage",
  "bald-output-io",
  "bald-wasm-segments",
- "bald-wasm-validate",
  "tempfile",
 ]
 
@@ -1799,27 +1792,6 @@ dependencies = [
  "bald-wasm-binary",
  "hashbrown 0.15.5",
  "wasm-encoder",
- "wasmparser",
-]
-
-[[package]]
-name = "bald-wasm-validate"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bald-env",
- "bald-pool",
- "bald-wasm-binary",
- "bald-wasm-validate-body",
- "rayon",
- "wasmparser",
-]
-
-[[package]]
-name = "bald-wasm-validate-body"
-version = "0.1.0"
-dependencies = [
- "bald-wasm-binary",
  "wasmparser",
 ]
 

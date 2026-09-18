@@ -47,11 +47,6 @@ impl Library {
             .and_then(|n| n.to_str())
             .context("invalid shared-library filename")?
             .to_owned();
-        wasmparser::Validator::new_with_features(
-            wasmparser::WasmFeatures::default() | wasmparser::WasmFeatures::LEGACY_EXCEPTIONS,
-        )
-        .validate_all(bytes)
-        .with_context(|| format!("validating shared library {name}"))?;
         let mut types = crate::types::InputTypes::default();
         let mut functions = vec![];
         let mut globals = vec![];
@@ -60,8 +55,27 @@ impl Library {
         let mut flags = BTreeMap::new();
         let mut memory64 = false;
         let mut found = false;
+        let mut tables = 0usize;
+        let mut memories = 0usize;
+        let mut defined_functions = 0usize;
+        let mut code_bodies = 0usize;
+        let mut last_section = 0usize;
         for payload in Parser::new(0).parse_all(bytes) {
-            match payload? {
+            let payload = payload?;
+            // The parser bounds section bytes; order and uniqueness are module
+            // rules that the full validator previously supplied for this reader.
+            if let Some((id, _)) = payload.as_section().filter(|(id, _)| *id != 0) {
+                let rank = [0, 1, 2, 3, 4, 5, 13, 6, 7, 8, 9, 12, 10, 11]
+                    .iter()
+                    .position(|section| *section == id)
+                    .context("unsupported shared-library section")?;
+                ensure!(
+                    rank > last_section,
+                    "duplicate or out-of-order shared-library section"
+                );
+                last_section = rank;
+            }
+            match payload {
                 Payload::TypeSection(reader) => {
                     let range = reader.range();
                     types.read(&bytes[range.start as usize..range.end as usize])?;
@@ -72,8 +86,11 @@ impl Library {
                             TypeRef::Func(ty) => functions.push(ty),
                             TypeRef::Global(ty) => globals.push(global_type(ty)?),
                             TypeRef::Tag(ty) => tags.push(ty.func_type_idx),
-                            TypeRef::Memory(ty) => memory64 |= ty.memory64,
-                            TypeRef::Table(_) => {}
+                            TypeRef::Memory(ty) => {
+                                memories += 1;
+                                memory64 |= ty.memory64;
+                            }
+                            TypeRef::Table(_) => tables += 1,
                             _ => bail!("unsupported shared-library import type"),
                         }
                     }
@@ -81,6 +98,7 @@ impl Library {
                 Payload::FunctionSection(reader) => {
                     for ty in reader {
                         functions.push(ty?);
+                        defined_functions += 1;
                     }
                 }
                 Payload::GlobalSection(reader) => {
@@ -96,8 +114,16 @@ impl Library {
                 Payload::MemorySection(reader) => {
                     for m in reader {
                         memory64 |= m?.memory64;
+                        memories += 1;
                     }
                 }
+                Payload::TableSection(reader) => {
+                    for table in reader {
+                        table?;
+                        tables += 1;
+                    }
+                }
+                Payload::CodeSectionEntry(_) => code_bodies += 1,
                 Payload::ExportSection(reader) => {
                     for e in reader {
                         exports.push(e?);
@@ -148,6 +174,30 @@ impl Library {
                 _ => {}
             }
         }
+        ensure!(
+            defined_functions == code_bodies,
+            "shared-library function/code count mismatch"
+        );
+        for &ty in &functions {
+            types
+                .function(ty)
+                .context("invalid shared-library function type")?;
+        }
+        for &ty in &tags {
+            ensure!(
+                types
+                    .function(ty)
+                    .context("invalid shared-library tag type")?
+                    .results()
+                    .is_empty(),
+                "shared-library tag type must not return values"
+            );
+        }
+        for &ty in &globals {
+            crate::types::validate_value(ty, types.len())
+                .context("invalid shared-library global type")?;
+        }
+        let mut export_names = std::collections::BTreeSet::new();
         let mut result = Self {
             name,
             memory64,
@@ -155,6 +205,11 @@ impl Library {
             types,
         };
         for export in exports {
+            ensure!(
+                export_names.insert(export.name),
+                "duplicate shared-library export {}",
+                export.name
+            );
             let mut item = Export {
                 kind: export.kind,
                 type_index: 0,
@@ -162,10 +217,36 @@ impl Library {
                 flags: flags.get(export.name).copied().unwrap_or(0),
             };
             match export.kind {
-                ExternalKind::Func => item.type_index = functions[export.index as usize],
-                ExternalKind::Global => item.ty = globals[export.index as usize],
-                ExternalKind::Tag => item.type_index = tags[export.index as usize],
-                _ => continue,
+                ExternalKind::FuncExact => bail!("exact function exports are unsupported"),
+                ExternalKind::Func => {
+                    item.type_index = *functions
+                        .get(export.index as usize)
+                        .context("invalid shared-library function export index")?
+                }
+                ExternalKind::Global => {
+                    item.ty = *globals
+                        .get(export.index as usize)
+                        .context("invalid shared-library global export index")?
+                }
+                ExternalKind::Tag => {
+                    item.type_index = *tags
+                        .get(export.index as usize)
+                        .context("invalid shared-library tag export index")?
+                }
+                ExternalKind::Table => {
+                    ensure!(
+                        (export.index as usize) < tables,
+                        "invalid shared-library table export index"
+                    );
+                    continue;
+                }
+                ExternalKind::Memory => {
+                    ensure!(
+                        (export.index as usize) < memories,
+                        "invalid shared-library memory export index"
+                    );
+                    continue;
+                }
             }
             result.exports.insert(export.name.into(), item);
         }

@@ -17,7 +17,6 @@ bald-wasm-load = { path = "../bald-wasm-load" }
 bald-wasm-select = { path = "../bald-wasm-select" }
 bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-wasm-wrap = { path = "../bald-wasm-wrap" }
-bald-wasm-validate = { path = "../bald-wasm-validate" }
 bald-wasm-reports = { path = "../bald-wasm-reports" }
 bald-wasm-partial = { path = "../bald-wasm-partial" }
 bald-wasm-parse = { path = "../bald-wasm-parse" }

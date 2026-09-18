@@ -57,12 +57,7 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
     let Some((opts, diagnostics)) = bald_wasm_args::parse(args, process_lifetime)? else {
         return Ok(());
     };
-    let link::Linked {
-        mut bytes,
-        validation,
-        staged,
-        prepared,
-    } = link::link(&opts, &diagnostics)?;
+    let link::Linked { mut bytes, staged } = link::link(&opts, &diagnostics)?;
     if opts.lto_worker.index_only {
         return Ok(());
     }
@@ -75,25 +70,8 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
         diagnostics.warnings()
     );
     if let Some(staged) = staged {
-        debug_assert!(opts.build_id.is_none() && validation.is_none() && !opts.relocatable);
-        return staged.finish(&bytes, opts.threads, &opts.output);
-    }
-    // Validation catches malformed instruction streams as well as linker mistakes.
-    // Keep this enabled until the backend's object validation is comprehensive.
-    if opts.relocatable {
-        crate::parse::parse("<relocatable output>".into(), &bytes)
-            .context("validating relocatable output metadata")?;
-    }
-    let validated = if let Some((core_end, validation)) = validation {
-        // The core remains immutable: metadata and build IDs only append custom
-        // sections. Complete validation without rescanning the checked prefix.
-        validate::after_core(&bytes, core_end, validation)
-    } else {
-        validate::validate(&bytes, opts.threads)
-    };
-    validated.context("linked WebAssembly module failed validation")?;
-    if let Some(prepared) = prepared {
-        return prepared?.finish(&bytes, &opts.output);
+        debug_assert!(opts.build_id.is_none() && !opts.relocatable);
+        return staged.finish(&bytes, &opts.output);
     }
     // Atomic publication also preserves an existing output on any earlier failure.
     let parent = opts
@@ -110,12 +88,11 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
 
 use bald_wasm_features::features;
 
+#[cfg(feature = "fuzzing")]
 use bald_wasm_parse::parse;
 
 use bald_wasm_partial::partial;
 
 use bald_wasm_reports::reports;
-
-use bald_wasm_validate::validate;
 
 use bald_wasm_wrap::wrap;

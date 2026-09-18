@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 bald-wasm-inputs = { path = "../bald-wasm-inputs" }
-bald-wasm-validate = { path = "../bald-wasm-validate" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-lto = { path = "../bald-wasm-lto" }
 bald-wasm-dso = { path = "../bald-wasm-dso" }

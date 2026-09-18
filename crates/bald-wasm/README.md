@@ -6,8 +6,8 @@ available through `bald --wasm`, `bald -m wasm32`, and `bald -m wasm64`, on any 
 that builds bald.
 The backend is experimental. The parity record describes the implemented LLVM
 object/linker features and the acceptance tests used to validate them.
-The [validation boundary audit](VALIDATION.md) separates required linking checks
-from full program verification and records the work needed to separate those paths.
+The [validation boundary](VALIDATION.md) separates required linking checks
+from optional full program verification.
 
 ## Use
 
@@ -53,26 +53,21 @@ Other global imports follow the function import policy.
 
 Archive expansion uses bald's existing local worker-pool sizing and archive
 fan-out policy. `--threads=N` / `--no-threads` override `RAYON_NUM_THREADS`.
-Archive workers are created only for archive inputs; Wasm resolution and layout
-remain serial. Output validation uses the caller and one scoped helper for up to
-128 KiB of function bodies, or a two-worker pool for larger workloads, when both
-function ranges contain at least 32 KiB of code. Small or highly uneven outputs,
-one-thread requests, and worker creation failures use serial validation. Structural
-checks precede function checks, and errors retain original function order. These
-flags control linker workers, not WebAssembly application threads.
+Workers also support large object emission. Wasm resolution and layout remain
+serial. These flags control linker workers, not WebAssembly application threads.
 For an explicit worker budget, the one-shot CLI includes its calling thread in
-the archive/name/validation pool rather than handing every region to another
+the archive/emission/name pool rather than handing every region to another
 thread. That pool lives until process exit. Reusable `run` calls keep scoped
 pools and normal per-call cleanup; automatic worker sizing/placement is unchanged.
 Large C++ function/global name maps reuse the existing archive pool for
 demangling, with deterministic index-order serialization. Small maps and literal
 debug names keep their serial path; no extra pool is created for names.
-When substantial code and C++ name work coincide, a pool of at least two workers
-overlaps core validation with name rendering. The checked core remains immutable
-while custom metadata and build IDs are appended. The final check parses that
-appended metadata; unexpected standard sections receive full validation, and
-core failures retain the original structural-diagnostic precedence. Function
-bodies, custom-section framing and UTF-8 names are still checked before publication.
+## Linking checks
+
+Linking checks input bounds, linking metadata, symbols, cross-object types,
+features, relocation widths/values and the indices it remaps. It does not
+type-check copied functions or shared-library bodies. Tests use external runtime
+validation to check generated output. See [VALIDATION.md](VALIDATION.md).
 
 ## Relocatable output
 
@@ -91,8 +86,7 @@ Partial output keeps the linking symbol table even with `--strip-all`. Garbage
 collection, relocation compression, and final memory/table layout options are
 rejected in this mode; apply them at the final link. Undefined references remain
 undefined rather than becoming runtime imports simply because they passed
-through a partial link. Both object metadata and the emitted Wasm instruction
-stream are validated before atomic publication.
+through a partial link. Input linking metadata is checked before atomic publication.
 
 ## Shared libraries and dynamic executables
 
@@ -239,7 +233,7 @@ link, matching LLD's partial-object behavior.
   compiler's matching `--lto-library=PATH`; SDKs do not always ship libLTO.
 - Relocated DWARF and other custom sections, generated function names, merged
   producer/target-feature metadata, `--strip-debug` and `--strip-all`.
-- Output validation and atomic publication; errors preserve existing output.
+- Atomic publication; link errors preserve existing output.
 
 The acceptance scripts execute real C WASI libc allocation/stdio, Rust WASI
 standard-library and core-module allocator programs, and Emscripten C, `EM_JS`,
@@ -513,8 +507,9 @@ Initializers support function/typed-null references, immutable global references
 struct/array construction, scalar and SIMD constants, extended integer constant
 arithmetic, i31 construction, and extern/any conversions. Their type and symbol
 operands are remapped without requiring relocation records inside expressions;
-invalid indices or non-constant instructions are rejected. Full output validation
-checks expression result types and global mutability before publication.
+invalid indices or non-constant instructions are rejected. Linking checks the
+indices and encodings needed for remapping. External validators check expression
+typing, constant-expression mutability and function bodies.
 
 When remapped segment indices need more bytes, the linker grows the operands
 and updates subsequent relocation positions and function-offset references,
@@ -537,7 +532,7 @@ BALD_WASM_TEST_MEMORY64=1 NODE=/path/to/node python3 scripts/test-wasm-gc.py tar
 These fixtures deliberately shift type indices, share recursive types between
 objects, exercise direct/partial/compressed output, and check malformed-input
 diagnostics and preservation of existing output. LLVM 22 does not accept these
-GC objects; the runtime assertions and independent output validator establish
+GC objects; the runtime assertions and explicit verification runs establish
 this extension's contract rather than a claim of LLVM compatibility.
 
 ## Shared implementation
@@ -657,8 +652,7 @@ policies support `--features=LIST`, `--extra-features=LIST`, and
 `--lto-O0` through `--lto-O3` control LLVM optimization. `--thinlto-jobs=N` sets
 backend concurrency independently of linker workers. `--lto-obj-path=PATH`
 saves generated native objects for inspection and reuse; additional objects
-use numbered suffixes. `--disable-verify` disables LLVM's internal IR verifier,
-while linker output validation remains enabled.
+use numbered suffixes. `--disable-verify` disables LLVM's internal IR verifier.
 
 Packages with the optional LLVM metadata reader also use LLVM's runtime-symbol
 list to select bitcode library helpers before LTO. Native helpers remain lazy,

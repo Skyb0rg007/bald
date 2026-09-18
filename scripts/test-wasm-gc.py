@@ -5,7 +5,7 @@ DWARF regressions also require clang and llvm-dwarfdump (CLANG/LLVM_DWARFDUMP).
 
 These binary fixtures use standard linking metadata and padded type relocations.
 LLVM's object reader does not yet accept GC types, so assertions use executable
-results and the linker's independent wasmparser validation, not LLD parity.
+results and Node's independent validation, not LLD parity.
 """
 import os
 from pathlib import Path
@@ -484,13 +484,20 @@ class GcTests(unittest.TestCase):
             obj = self.object('bad-expression', [STRUCT, func(results=[I32])], [('result', 1, Body().op(b'\x41\x2a').end())], elements=[b'\x05' + ref(0) + b'\x01' + expr])
             self.assertIn(message, self.link([obj], '--export=result', ok=False))
         output = self.dir / 'out.wasm'
-        output.write_bytes(b'keep existing output')
+        # Operand/result types and constant-expression mutability are full
+        # program verification; reference indices above remain linker checks.
         obj = self.object('wrong-expression-type', [STRUCT, func(results=[I32])], [('result', 1, Body().op(b'\x41\x2a').end())], elements=[b'\x05' + ref(0) + b'\x01\x41\x2a\x0b'])
-        self.link([obj], '--export=result', ok=False)
-        self.assertEqual(output.read_bytes(), b'keep existing output')
+        self.link([obj], '--export=result')
+        valid = subprocess.check_output([NODE, *NODE_FLAGS, '-e',
+            'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',
+            str(output)], text=True).strip()
+        self.assertEqual(valid, 'false')
         obj = self.object('mutable-expression', [STRUCT, func(results=[I32])], [('result', 1, Body().op(b'\x41\x2a').end())], global_imports=[('seed', I32 + b'\x01')], elements=[b'\x05' + ref(0) + b'\x01\x23\x00\xfb\x00\x00\x0b'])
-        self.link([obj], '--export=result', '--allow-undefined', ok=False)
-        self.assertEqual(output.read_bytes(), b'keep existing output')
+        self.link([obj], '--export=result', '--allow-undefined')
+        valid = subprocess.check_output([NODE, *NODE_FLAGS, '-e',
+            'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',
+            str(output)], text=True).strip()
+        self.assertEqual(valid, 'false')
 
     def test_passive_elements_imports_wrapping_and_mismatch(self):
         body = Body().op(b'\x41\x00\x41\x01\xfb\x0a').index(6, 1).data_index(0).op(b'\x41\x00\xfb\x0b').index(6, 1).op(b'\xd4\x14').index(6, 0).end()

@@ -89,7 +89,8 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             }
             continue;
         }
-        let library = crate::dso::Library::parse(path, bytes);
+        let library = crate::dso::Library::parse(path, bytes)
+            .with_context(|| format!("reading {}", path.display()));
         if !matches!(&library, Ok(None)) {
             parse_native_inputs(
                 &mut eager,
@@ -315,7 +316,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         &mut archive_pool,
     )?;
     // One large object has no input-level parsing parallelism, but its code
-    // still benefits from the shared emission and validation worker budget.
+    // still benefits from the shared emission worker budget.
     // Price actual code bytes so a large data-only input stays on its cheap path.
     if archive_pool.is_none() && bald_pool::threads(environment, opts.threads) > 1 {
         let code_bytes: usize = objects
@@ -323,7 +324,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             .flat_map(|object| &object.code)
             .map(|code| code.bytes.len())
             .sum();
-        if code_bytes as u64 >= crate::validate::WIDE_MIN_BYTES {
+        if code_bytes as u64 >= 1024 * 1024 {
             archive_pool = Some(ArchivePool::new(opts, environment, code_bytes)?);
         }
     }

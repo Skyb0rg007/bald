@@ -748,7 +748,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 })
             }));
         // Large literal-data links otherwise allocate/copy the payload twice.
-        // Keep code-heavy links on their existing validation/name pipeline;
+        // Keep code-heavy links on their existing name pipeline;
         // consumers needing a contiguous mutable module keep that path too.
         let stream = code_offset < 256 * 1024
             && !opts.emit_relocs
@@ -855,7 +855,6 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     bald_wasm_finish::finish::finish(bald_wasm_finish::finish::Finish {
         active,
         archive_pool,
-        code_offset,
         ctors_id,
         data_end,
         data_relocs_id,

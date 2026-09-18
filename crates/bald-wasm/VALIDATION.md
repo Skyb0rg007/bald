@@ -1,12 +1,11 @@
 # Wasm linker validation boundary
 
-Audit date: 2026-09-18. This records the intended division of responsibility and
-migration requirements; the runtime still performs full validation today.
+Implemented 2026-09-18. Linking performs the mandatory checks below.
 
 The normal linker must safely consume its input, implement the linking ABI,
 and preserve validity when transforming valid supported objects. It need not
 prove that every copied function is a valid WebAssembly program. Full program
-validation belongs in an explicit verification mode and in development checks.
+validation belongs in external validators, runtimes and development checks.
 Accepting malformed bytecode is not a promise that it will execute successfully.
 
 The [object linking conventions](https://github.com/WebAssembly/tool-conventions/blob/main/Linking.md#overview)
@@ -55,72 +54,56 @@ when only its interface is consumed. Unknown/malformed instructions still need
 rejection if an enabled transformation must decode them; do not conflate that
 with type-checking every function on every link.
 
-The following current passes should move behind explicit verification, once
-remaining dependencies are removed:
+Full final-output validation, overlapped body validation, staged-output
+validation, whole shared-library validation and reparsing our own relocatable
+output solely as a self-check have been removed. The two first-party function
+validation crates and their output-publication plumbing have been deleted.
 
-- Full final-output validation in `bald-wasm/src/lib.rs`.
-- Overlapped body validation in `bald-wasm-finish`, and validation inside staged
-  publication in `bald-wasm-output`. Changing only the facade would leave these
-  costs active on other output paths.
-- Whole shared-library `Validator::validate_all` in `bald-wasm-dso`. Replace its
-  interface checks before removing the body work.
-- Reparsing our own relocatable output solely as a self-check. Keep input
-  metadata checks on every invocation; put output round trips in verification
-  and partial-link interoperability tests.
+The `validate` Cargo feature remains necessary for focused recursive-type
+validation in `InputTypes::read`. A parser replacement need not implement
+a general function validator.
 
-This does not imply that the `validate` Cargo feature or our parser dependency
-can disappear immediately. Recursive-type validation and the optional verifier
-still use it. A parser replacement should not implement a new general function
-validator merely to retain today's default pass.
+## Independent checks and development coverage
 
-## Dependencies found in the audit
+The shared-library reader now checks export indices in every namespace, duplicate
+export names, section order/uniqueness, function/code counts, function/tag type
+indices and global reference types before retaining interface entries. The full
+validator is no longer a prerequisite for safe table indexing. Unknown exact
+function exports remain unsupported.
 
-1. **Shared-library export indices currently rely on the full validator.**
-   `bald-wasm-dso/src/dso.rs` directly indexes `functions`, `globals` and `tags`
-   using export indices. Removing the earlier validator alone introduces panic
-   paths. Use checked lookups and explicit diagnostics. Also preserve duplicate
-   export detection and function/tag/reference-type validity for the interfaces
-   we consume; the export map would otherwise overwrite duplicates silently.
-2. **Modern type validation is separate from output body validation.**
-   `InputTypes::read` validates a module containing only the type section. Keep
-   this while linking recursive groups and comparing cross-object types. The
-   independent GC/type tests cover invalid references and non-function types.
-3. **Several tests intentionally require extra validation.**
-   The name/validation pipeline, stripped-output pipeline and plain-name
-   collection tests in `scripts/test-wasm.py` corrupt an instruction to create
-   stack underflow and require a final validation error. Move that expectation
-   to explicit verification tests; retain their publication, thread-count and
-   output-equivalence coverage. Update phase-trace expectations too.
-4. **Current fuzz entry points are predominantly parser checks.**
-   `bald_wasm::fuzz_input` exercises object/archive/shared-library readers. Keep
-   those crash checks and separately validate successful links of valid generated
-   inputs. Do not require successful links of arbitrary invalid instruction
-   bytes to pass a runtime validator after changing the default contract.
-5. **Full validation is an independent implementation oracle.**
-   Keep upstream wasmparser in CI/fuzzing/verification rather than replacing it
-   with the same new implementation being tested. Existing application runtime,
-   differential, GC and direct/partial/compressed-link tests remain necessary.
+`InputTypes::read` still validates recursive type sections. GC relocation and
+passive-segment scans remain on the default path. These are linking operations,
+not generic function verification. Operand-stack and initializer expression type
+errors are checked by Node in tests; invalid indices and unsupported encodings
+remain linker diagnostics.
 
-## Evidence and migration gate
+CI runs the ordinary differential suite and the main binary suite, plus GC tests
+for both memory widths. The dedicated link-contract suite exercises
+ordinary/partial/shared/PIE/stripped/build-ID/compressed output and shared-library
+interfaces against Node's validator. Data-staging tests compare buffered and
+staged output and ensure fatal warnings preserve existing files and remove
+temporary files.
+
+`wasm_input` fuzzing runs in the formats/CLI CI shard, with valid and malformed
+shared-library export seeds. The fork's differential oracle against checksummed
+upstream and application runtime checks remain independent correctness checks.
+No replacement general-purpose function validator was introduced.
+
+## Evidence
 
 The [69-case audit](../../scripts/results/wasm-2026-09-18/validation-boundary/README.md)
-compares Bald's input parser, the production linker and LLD 22. All six ordinary
-malformed-function cases are accepted by our input parser and LLD, then rejected
-by Bald's final validator. Node rejects all six corresponding wasm32 LLD outputs.
+compares Bald's input parser, the production linker and LLD 22. In the pre-change audit, all six ordinary
+malformed-function cases were accepted by our input parser and LLD, then rejected
+by Bald's formerly mandatory final validator. Node rejects all six corresponding wasm32 LLD outputs.
 The same linker outcome holds for wasm64, without a runtime-validation claim.
 The cases cover underflow, wrong result type, bad local index, bad branch depth,
 unknown opcode and missing function end. These are outside the metadata and
 relocation checks needed for the ordinary copying path.
 
-Before changing defaults, implement the shared-interface guards above, route
-full verification consistently across ordinary/staged/partial/shared output,
-and exercise mandatory diagnostics with verification disabled. Preserve the
-current full-check behavior in verification mode. Run malformed-input/fuzz,
-recursive-type, signature/feature, direct/partial/compressed, DSO and application
-runtime suites. Benchmark the resulting normal path directly; sampled validation
-CPU percentages do not predict an equal wall-time saving.
-
-The audit establishes the boundary and concrete dependencies, not a proof that
-no other implicit validator assumptions exist. The migration's unchecked-index
-review and verifier-disabled regression runs are required before switching the
-default. No need to rewrite a complete validator to make that transition.
+Implementation checks (2026-09-18): 25 Rust contract tests, five link-contract
+tests, 46 GC tests per memory width, 2,694 malformed-input cases, and Emscripten
+partial/shared-library runtime tests passed. The 186-test integration run had nine
+skips and one transient executable-not-found error during a concurrent rebuild;
+that WASI test passed when rerun after the build. A 31-second fuzz smoke test
+completed 216,916 executions without a failure. Strict Clippy, the Windows cross
+check, the fuzz workspace check, and the 342-crate size check passed.

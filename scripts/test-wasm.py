@@ -1906,9 +1906,8 @@ process.exitCode = wasi.start(instance);'''
         self.assertIn(str(bad), result.stderr)
         self.assertEqual(output.read_bytes(), b'previous output')
 
-    def test_name_validation_pipeline_checks_bodies_and_preserves_output(self):
-        # Large live C++ name work and code exercise the overlapped route.
-        # A valid opcode with invalid stack use must still fail final validation.
+    def test_large_names_preserve_function_bodies(self):
+        # Linking preserves bodies; the runtime checks their operand stacks.
         identifiers = ['pipeline_' + 'x' * 180 + str(i) for i in range(512)]
         symbols = ['_Z' + str(len(name)) + name + 'v' for name in identifiers]
         assembly = '.text\n' + ''.join(
@@ -1933,17 +1932,17 @@ process.exitCode = wasi.start(instance);'''
                 if expected is None: expected = output.read_bytes()
                 self.assertEqual(output.read_bytes(), expected)
                 if threads >= 2:
-                    self.assertIn('wasm-names-and-validation',
+                    self.assertIn('wasm-names',
                                   [e.get('name') for e in json.loads(trace.read_text())['traceEvents']])
             position = original.index(b'\x01' * 300 + b'\x41\x2a\x0b')
             damaged = bytearray(original); damaged[position] = 0x1a  # drop from an empty stack
             obj.write_bytes(damaged); run(AR, 'rcs', archive, obj)
             for threads in [1, 2, 4, 8]:
                 output.write_bytes(b'previous output')
-                result = run(BINARY, *flags, '--threads='+str(threads), '-o', output, ok=False)
-                self.assertGreater(result.returncode, 0)
-                self.assertIn('linked WebAssembly module failed validation', result.stderr)
-                self.assertEqual(output.read_bytes(), b'previous output')
+                run(BINARY, *flags, '--threads='+str(threads), '-o', output)
+                self.assertEqual(run(NODE, *self.node_flags, '-e',
+                    'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',
+                    output).stdout.strip(), 'false')
 
     def test_large_data_staging_preserves_bytes_and_failed_output(self):
         self.check_data_staging_size(4 * 1024 * 1024 + 17)
@@ -1960,7 +1959,6 @@ process.exitCode = wasi.start(instance);'''
         for wide in [False, True]:
             self.node_flags = MEMORY64_NODE_FLAGS if wide else []
             obj = self.obj('staged-data', source, *(['--target=wasm64'] if wide else []))
-            original = obj.read_bytes()
             flags = ['--no-entry', '--export=result', *(['-mwasm64'] if wide else []), obj]
             output = self.dir/'staged-data.wasm'
             for strip in [[], ['--strip-all']]:
@@ -1972,21 +1970,18 @@ process.exitCode = wasi.start(instance);'''
                     run(BINARY, *flags, *strip, '--threads='+str(threads), '-o', output)
                     self.assertEqual(output.read_bytes(), expected)
                     self.assertEqual(self.execute(output, 'e.result()'), 42)
-            position = original.index(b'\x01' * 16)
-            damaged = bytearray(original); damaged[position] = 0x1a
-            obj.write_bytes(damaged)
             entries = set(self.dir.iterdir())
             for threads in [1, 8]:
                 output.write_bytes(b'previous output')
-                result = run(BINARY, *flags, '--threads='+str(threads), '-o', output, ok=False)
+                result = run(BINARY, *flags, '--threads='+str(threads),
+                             '-z', 'unknown-staging-test', '--fatal-warnings', '-o', output, ok=False)
                 self.assertGreater(result.returncode, 0)
-                self.assertIn('linked WebAssembly module failed validation', result.stderr)
+                self.assertIn('--fatal-warnings', result.stderr)
                 self.assertEqual(output.read_bytes(), b'previous output')
                 self.assertEqual(set(self.dir.iterdir()), entries)
 
-    def test_code_validation_overlaps_plain_name_collection(self):
-        # Plain names do not qualify for the C++ rendering overlap. Large code
-        # still validates while its name maps are collected on the shared pool.
+    def test_large_code_and_plain_names_preserve_function_bodies(self):
+        # Name collection must preserve large bodies across worker counts.
         names = ['plain_pipeline_' + str(i) for i in range(64)]
         assembly = '.text\n' + ''.join(
             f'.globl {name}\n.type {name},@function\n{name}:\n'
@@ -2010,17 +2005,17 @@ process.exitCode = wasi.start(instance);'''
                 if expected is None: expected = output.read_bytes()
                 self.assertEqual(output.read_bytes(), expected)
                 if threads > 2:
-                    self.assertIn('wasm-names-and-validation',
+                    self.assertIn('wasm-names',
                                   [e.get('name') for e in json.loads(trace.read_text())['traceEvents']])
             position = original.index(b'\x01' * 5000 + b'\x41\x2a\x0b')
             damaged = bytearray(original); damaged[position] = 0x1a
             obj.write_bytes(damaged); run(AR, 'rcs', archive, obj)
             for threads in [1, 2, 4, 8]:
                 output.write_bytes(b'previous output')
-                result = run(BINARY, *flags, '--threads='+str(threads), '-o', output, ok=False)
-                self.assertGreater(result.returncode, 0)
-                self.assertIn('linked WebAssembly module failed validation', result.stderr)
-                self.assertEqual(output.read_bytes(), b'previous output')
+                run(BINARY, *flags, '--threads='+str(threads), '-o', output)
+                self.assertEqual(run(NODE, *self.node_flags, '-e',
+                    'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',
+                    output).stdout.strip(), 'false')
 
     def test_bitcode_archive_metadata_checked_across_index_formats(self):
         import struct
