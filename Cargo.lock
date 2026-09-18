@@ -4535,13 +4535,13 @@ dependencies = [
  "bald-input-storage",
  "bald-wasm-binary",
  "bald-wasm-code-relocs",
+ "bald-wasm-const-expr",
  "bald-wasm-input-relocs",
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-tables",
  "bald-wasm-types",
  "hashbrown 0.15.5",
- "wasmparser",
 ]
 
 [[package]]

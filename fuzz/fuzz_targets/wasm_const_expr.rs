@@ -1,8 +1,11 @@
 #![no_main]
 #[path = "../../crates/bald-wasm-const-expr/tests/support/mod.rs"]
 mod previous;
+#[path = "../../crates/bald-wasm-const-expr/tests/support/global.rs"]
+mod previous_global;
 use libfuzzer_sys::fuzz_target;
 fuzz_target!(|bytes: &[u8]| {
+    previous_global::compare(bytes);
     for passive in [false, true] {
         previous::differential::compare(bytes, passive);
     }
@@ -12,5 +15,6 @@ fuzz_target!(|bytes: &[u8]| {
         prefixed.extend_from_slice(rest);
         prefixed.push(0x0b);
         previous::differential::compare(&prefixed, true);
+        previous_global::compare(&prefixed);
     }
 });

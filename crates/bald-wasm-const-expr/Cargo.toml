@@ -16,3 +16,7 @@ wasm-encoder = { version = "0.258.0", default-features = false, features = ["was
 [[bench]]
 name = "expressions"
 harness = false
+
+[[bench]]
+name = "globals"
+harness = false

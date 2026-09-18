@@ -70,9 +70,10 @@ still use wasmparser.
 Packed scalar/reference/global types use the allocation-free
 [bald-wasm-value-types](../bald-wasm-value-types/README.md) codec. Recursive groups
 and their type checks still use wasmparser.
-Element initializer decoding and remapping use
+Global and element initializer decoding use
 [`bald-wasm-const-expr`](../bald-wasm-const-expr/README.md), which records
-references once and reuses Bald’s binary and packed-type codecs. It checks
+references once and reuses Bald’s binary and packed-type codecs. Globals retain
+their original bytes and operand offsets for relocation patching. It checks
 encodings and references needed for linking, without operand-stack validation.
 
 Linking checks input bounds, linking metadata, symbols, cross-object types,

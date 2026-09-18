@@ -100,10 +100,32 @@ impl<'a> Reader<'a> {
             .map_err(|e| anyhow::anyhow!("invalid i32 LEB128: {e:?}"))?;
         value.try_into().context("i32 LEB128 overflow")
     }
+    /// Signed 33-bit heap operands have a five-byte encoding limit.
+    #[inline]
+    pub fn i33(&mut self) -> Result<i64> {
+        if let Some(&byte) = self.bytes.get(self.pos)
+            && byte < 0x80
+        {
+            self.pos += 1;
+            return Ok((i64::from(byte) << 57) >> 57);
+        }
+        self.i33_multibyte()
+    }
+    fn i33_multibyte(&mut self) -> Result<i64> {
+        let end = self.bytes.len().min(self.pos.saturating_add(5));
+        let value = bald_binary_read::read_sleb128(&self.bytes[..end], &mut self.pos)
+            .map_err(|e| anyhow::anyhow!("invalid i33 LEB128: {e:?}"))?;
+        ensure!(
+            (-(1i64 << 32)..=i64::from(u32::MAX)).contains(&value),
+            "i33 LEB128 overflow"
+        );
+        Ok(value)
+    }
     pub fn u64(&mut self) -> Result<u64> {
         bald_binary_read::read_uleb128(self.bytes, &mut self.pos)
             .map_err(|e| anyhow::anyhow!("invalid u64 LEB128: {e:?}"))
     }
+    #[inline]
     pub fn i64(&mut self) -> Result<i64> {
         bald_binary_read::read_sleb128(self.bytes, &mut self.pos)
             .map_err(|e| anyhow::anyhow!("invalid i64 LEB128: {e:?}"))

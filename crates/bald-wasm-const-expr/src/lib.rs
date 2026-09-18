@@ -1,7 +1,9 @@
-//! Decode supported element initializers once, then rewrite recorded operands.
+//! Shared global/element instruction decoding and element operand rewriting.
 //! This checks encodings and references needed by linking, not operand stacks.
 #![forbid(unsafe_code)]
 mod decode;
+pub mod global;
+mod instruction;
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::binary::{Reader, sint64, uint};
 

@@ -134,12 +134,7 @@ pub struct Comdat<'a> {
     pub name: &'a str,
     pub entries: Vec<(u8, u32)>,
 }
-pub struct GlobalRef {
-    pub start: usize,
-    pub end: usize,
-    pub kind: u8,
-    pub index: u32,
-}
+pub use bald_wasm_types::elements::global::GlobalRef;
 pub struct Custom<'a> {
     pub name: String,
     pub section: usize,

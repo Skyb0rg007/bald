@@ -237,72 +237,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                 for _ in 0..s.u32()? {
                     let ty = crate::types::read_global(&mut s)?;
                     let start = s.pos;
-                    let mut references = Vec::new();
-                    loop {
-                        match s.byte()? {
-                            0x0b => break,
-                            0x41 => {
-                                s.i32()?;
-                            }
-                            0x42 => {
-                                let mut reader = wasmparser::BinaryReader::new(&bytes[s.pos..], 0);
-                                reader.read_var_i64()?;
-                                s.take(reader.original_position().try_into()?)?;
-                            }
-                            0x43 => {
-                                s.take(4)?;
-                            }
-                            0x44 => {
-                                s.take(8)?;
-                            }
-                            op @ (0x23 | 0xd2) => {
-                                let operand = s.pos;
-                                let index = s.u32()?;
-                                references.push(GlobalRef {
-                                    start: operand - start,
-                                    end: s.pos - start,
-                                    kind: if op == 0x23 { 2 } else { 0 },
-                                    index,
-                                });
-                            }
-                            0xd0 => {
-                                let operand = s.pos;
-                                let mut reader = wasmparser::BinaryReader::new(&bytes[s.pos..], 0);
-                                let heap = reader.read_var_s33()?;
-                                s.take(reader.original_position() as usize)?;
-                                if heap >= 0 {
-                                    references.push(GlobalRef {
-                                        start: operand - start,
-                                        end: s.pos - start,
-                                        kind: 6,
-                                        index: heap as u32,
-                                    });
-                                }
-                            }
-                            0xfb => {
-                                let op = s.u32()?;
-                                ensure!(
-                                    matches!(op, 0 | 1 | 6 | 7 | 8 | 26 | 27 | 28),
-                                    "unsupported GC constant instruction {op}"
-                                );
-                                if matches!(op, 0 | 1 | 6 | 7 | 8) {
-                                    let operand = s.pos;
-                                    let index = s.u32()?;
-                                    references.push(GlobalRef {
-                                        start: operand - start,
-                                        end: s.pos - start,
-                                        kind: 6,
-                                        index,
-                                    });
-                                    if op == 8 {
-                                        s.u32()?;
-                                    }
-                                }
-                            }
-                            0x6a..=0x6c | 0x7c..=0x7e => {}
-                            op => bail!("unsupported global initializer opcode {op:#x}"),
-                        }
-                    }
+                    let references = bald_wasm_const_expr::global::read(&mut s)?;
                     o.global_types.push(ty);
                     o.global_refs.push(references);
                     o.defined_globals.push(Chunk {
