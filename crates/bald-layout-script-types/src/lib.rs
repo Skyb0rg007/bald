@@ -133,6 +133,8 @@ pub struct ScriptSecPlan {
     /// `SUBALIGN(n)`: the alignment forced on every input section in it.
     pub subalign: Option<u64>,
     pub items: Vec<ScriptItem>,
+    /// Unsorted wildcard/orphan runs that profile ordering may permute.
+    pub order_groups: Vec<std::ops::Range<usize>>,
 }
 
 /// What replaying a section's body produced.

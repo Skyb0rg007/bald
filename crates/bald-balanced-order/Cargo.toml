@@ -14,3 +14,6 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+bald-layout-bin-order = { path = "../bald-layout-bin-order" }
+bald-layout-bin-script = { path = "../bald-layout-bin-script" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }

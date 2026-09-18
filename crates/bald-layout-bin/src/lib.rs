@@ -164,10 +164,6 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     }
     if opts.balanced_order.enabled() && !relocatable {
         anyhow::ensure!(
-            !scripted,
-            "balanced section ordering with a linker script is not supported"
-        );
-        anyhow::ensure!(
             opts.symbol_order.is_empty(),
             "balanced section ordering cannot be combined with a symbol-ordering file"
         );
@@ -175,7 +171,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
             opts.section_order == bald_args_elf::SectionOrder::Input,
             "balanced section ordering cannot be combined with reverse or shuffled section ordering"
         );
-        let order = bald_balanced_order::order(bald_balanced_order::Input {
+        let mut order = bald_balanced_order::order(bald_balanced_order::Input {
             files,
             resolution,
             placements: &placements,
@@ -183,6 +179,15 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
             options: opts.balanced_order,
             diagnostics,
         })?;
+        bald_balanced_order::place(
+            &mut order,
+            files,
+            deletions,
+            &mut placements,
+            &mut outsecs.secs,
+            &mut script_plans,
+            &link_order_inputs,
+        )?;
         if let Some(path) = opts.print_symbol_order {
             bald_layout_bin_order::write_symbol_order(
                 path,
@@ -192,13 +197,6 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
                 resolution,
             )?;
         }
-        bald_layout_bin_order::place_first(
-            &order,
-            files,
-            deletions,
-            &mut placements,
-            &mut outsecs.secs,
-        );
     }
     ordering::apply_section_order(
         diagnostics,

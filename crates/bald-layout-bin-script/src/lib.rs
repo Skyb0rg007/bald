@@ -474,6 +474,7 @@ pub fn apply_script_order(
             })
             .sum();
         let mut items: Vec<ScriptItem> = Vec::with_capacity(claimed + 1);
+        let mut order_groups = Vec::new();
         if let Some(f) = &os.fill {
             items.push(fill_item(&f.bytes));
         }
@@ -508,6 +509,7 @@ pub fn apply_script_order(
                 }),
                 SecCommand::Fill(f) => items.push(fill_item(&f.bytes)),
                 SecCommand::Input(spec) => {
+                    let begin = items.len();
                     for c in &contribs[spec_range(spec.rank)] {
                         sec_align = sec_align.max(subalign.unwrap_or(c.align).max(1));
                         items.push(ScriptItem::Input {
@@ -515,6 +517,9 @@ pub fn apply_script_order(
                             align: c.align,
                             advance: c.advance,
                         });
+                    }
+                    if sc.sort_kind(spec.rank) == bald_script_sections::SortKind::None {
+                        order_groups.push(begin..items.len());
                     }
                 }
             }
@@ -524,11 +529,20 @@ pub fn apply_script_order(
         // again under ONLY_IF_RW, as ld's own script writes it — fill one
         // output section, in the order they appear.
         match plans.iter_mut().find(|p| p.out_sec == idx) {
-            Some(p) => p.items.append(&mut items),
+            Some(p) => {
+                let base = p.items.len();
+                p.order_groups.extend(
+                    order_groups
+                        .into_iter()
+                        .map(|r| base + r.start..base + r.end),
+                );
+                p.items.append(&mut items);
+            }
             None => plans.push(ScriptSecPlan {
                 out_sec: idx,
                 subalign,
                 items,
+                order_groups,
             }),
         }
     }
@@ -539,6 +553,7 @@ pub fn apply_script_order(
     for plan in &mut plans {
         let osec_i = plan.out_sec;
         let subalign = plan.subalign;
+        let begin = plan.items.len();
         for c in &contribs[orphan_range(osec_i)] {
             plan.items.push(ScriptItem::Input {
                 section: c.section,
@@ -548,6 +563,7 @@ pub fn apply_script_order(
             let osec = &mut outsecs.secs[osec_i.index()];
             osec.align = osec.align.max(subalign.unwrap_or(c.align).max(1));
         }
+        plan.order_groups.push(begin..plan.items.len());
     }
     order_link_order_items(files, link_order_inputs, &mut plans)?;
     Ok(plans)
@@ -652,6 +668,32 @@ fn fill_item(bytes: &[u8]) -> ScriptItem {
 
 /// The page size every target's COMMONPAGESIZE reports.
 const PAGE_SIZE_DEFAULT: u64 = 0x1000;
+
+/// Apply profile ranks only inside an unsorted input specification. Other
+/// commands and explicit SORT rules are barriers, as are fixed input sections.
+pub fn order_profile_inputs(
+    files: &[FileRef],
+    link_order_inputs: &[InputSectionId],
+    plans: &mut [ScriptSecPlan],
+    ranks: &FxHashMap<InputSectionId, usize>,
+    movable: impl Fn(InputSectionId) -> bool,
+) -> Result<()> {
+    for plan in plans.iter_mut() {
+        for range in &plan.order_groups {
+            for run in plan.items[range.clone()].split_mut(
+                |item| !matches!(item, ScriptItem::Input { section, .. } if movable(*section)),
+            ) {
+                run.sort_by_key(|item| match item {
+                    ScriptItem::Input { section, .. } => {
+                        ranks.get(section).copied().unwrap_or(usize::MAX)
+                    }
+                    _ => unreachable!("non-input items split ordering runs"),
+                });
+            }
+        }
+    }
+    order_link_order_items(files, link_order_inputs, plans)
+}
 
 #[cfg(test)]
 mod tests {

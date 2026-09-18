@@ -1,7 +1,10 @@
 //! Build compression and startup utility graphs for input-section ordering.
+mod placement;
+pub use placement::place;
+
 use anyhow::{Result, ensure};
 use bald_balanced_order_types::{BalancedOrder, Compression};
-use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHT_PROGBITS, STT_SECTION};
+use bald_elf::{SHF_EXECINSTR, STT_SECTION};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::Placement;
@@ -80,15 +83,7 @@ pub fn order(input: Input<'_, '_>) -> Result<Vec<InputSectionId>> {
             else {
                 continue;
             };
-            if header.sh_type != SHT_PROGBITS
-                || header.sh_flags & SHF_ALLOC == 0
-                || header.sh_flags & (SHF_MERGE | SHF_LINK_ORDER) != 0
-                || header.sh_size == 0
-                || matches!(
-                    input.outsecs[out.index()].name.as_ref(),
-                    b".init" | b".fini" | b".ctors" | b".dtors" | b".eh_frame"
-                )
-            {
+            if !placement::movable(file, section.index(), &input.outsecs[out.index()]) {
                 continue;
             }
             let index = *sections.entry(id).or_insert_with(|| {

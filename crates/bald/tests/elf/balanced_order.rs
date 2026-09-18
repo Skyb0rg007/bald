@@ -208,3 +208,128 @@ fn changed_compression_inputs_are_reordered_on_warm_relink() {
         assert!(String::from_utf8_lossy(&rejected.stderr).contains("cannot be combined"));
     }
 }
+
+#[test]
+fn scripted_profiles_respect_wildcards_commands_sorts_and_link_order() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "scripted.s",
+        r#"
+.text
+.globl _start
+_start: call a_hot
+call b_hot
+xor %edi,%edi
+mov $60,%eax
+syscall
+.section .init,"ax"
+.globl init_piece
+init_piece: ret
+.section .work.a.cold,"ax"
+.globl a_cold
+a_cold: ret
+.section .work.a.hot,"ax"
+.p2align 4
+.globl a_hot
+a_hot: ret
+.section .work.b.cold,"ax"
+.globl b_cold
+b_cold: ret
+.section .work.b.hot,"ax"
+.p2align 3
+.globl b_hot
+b_hot: ret
+.section .work.sorted.b,"ax"
+.globl sort_b
+sort_b: ret
+.section .work.sorted.a,"ax"
+.globl sort_a
+sort_a: ret
+.section .table.a.cold,"ao",@progbits,.work.a.cold
+.quad a_cold
+.section .table.a.hot,"ao",@progbits,.work.a.hot
+.quad a_hot
+.section .table.b.cold,"ao",@progbits,.work.b.cold
+.quad b_cold
+.section .table.b.hot,"ao",@progbits,.work.b.hot
+.quad b_hot
+"#,
+        &[],
+    );
+    let profile = t.path("scripted.profile");
+    std::fs::write(
+        &profile,
+        ":ir\n:temporal_prof_traces\n1\n1\n1\nb_hot,b_cold,a_hot,a_cold,sort_b,sort_a\n",
+    )
+    .unwrap();
+    let body = r#"
+.optimized : {
+    begin = .;
+    *(.init .work.a.*)
+    marker = .; BYTE(0xcc)
+    FILL(0xabababab) . = ALIGN(32); boundary = .;
+    *(.work.b.*)
+    after_b = .; QUAD(a_hot)
+    *(SORT_BY_NAME(.work.sorted.*))
+    end = .;
+}
+.table : { table_begin = .; *(.table.*) table_end = .; }
+"#;
+    let script = t.path("order.ld");
+    let report = t.path("script-order.txt");
+    for insert in [false, true] {
+        let text = if insert {
+            format!("SECTIONS {{ {body} }} INSERT AFTER .text;")
+        } else {
+            format!("SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} {body} }}")
+        };
+        std::fs::write(&script, text).unwrap();
+        let exe = t.link_ok(&[
+            "--no-fork",
+            "--bp-startup-sort=function",
+            "--print-symbol-order",
+            report.to_str().unwrap(),
+            "--irpgo-profile",
+            profile.to_str().unwrap(),
+            "-T",
+            script.to_str().unwrap(),
+        ]);
+        assert_eq!(run(&exe).status.code(), Some(0));
+        assert_eq!(
+            std::fs::read_to_string(&report)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            ["a_hot", "a_cold", "b_hot", "b_cold", "sort_a", "sort_b"]
+        );
+        let check = Command::new("python3").arg("-c").arg(r#"
+import struct, subprocess, sys
+p = sys.argv[1]
+s = {line.split()[2]:int(line.split()[0],16) for line in subprocess.check_output(['nm','-n',p],text=True).splitlines() if len(line.split())==3}
+assert s['begin'] == s['init_piece'] < s['a_hot'] < s['a_cold'] < s['marker'] < s['boundary']
+assert s['boundary'] == s['b_hot'] < s['b_cold'] < s['after_b'] < s['sort_a'] < s['sort_b'] < s['end']
+assert s['boundary'] % 32 == 0
+b = open(p,'rb').read()
+off = struct.unpack_from('<Q',b,40)[0]
+n = struct.unpack_from('<H',b,60)[0]
+headers = [struct.unpack_from('<IIQQQQIIQQ',b,off+i*64) for i in range(n)]
+def data(addr,size):
+    h = next(h for h in headers if h[3] <= addr and addr+size <= h[3]+h[5] and h[1]!=8)
+    at = h[4]+addr-h[3]
+    return b[at:at+size]
+assert data(s['marker'],1) == b'\xcc'
+assert data(s['marker']+1,s['boundary']-s['marker']-1) == b'\xab'*(s['boundary']-s['marker']-1)
+assert struct.unpack('<Q',data(s['after_b'],8))[0] == s['a_hot']
+assert list(struct.unpack('<4Q',data(s['table_begin'],32))) == [s[x] for x in ['a_hot','a_cold','b_hot','b_cold']]
+assert s['table_end']-s['table_begin'] == 32
+"#).arg(&exe).output().unwrap();
+        assert!(
+            check.status.success(),
+            "insert={insert}: {}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+}
