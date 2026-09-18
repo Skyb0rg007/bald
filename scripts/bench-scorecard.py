@@ -932,9 +932,6 @@ def sample_summary(samples: list[Sample]) -> dict:
         "cpu_median_ms": med(samples, "cpu_ms"),
         "user_median_ms": med(samples, "user_ms"),
         "sys_median_ms": med(samples, "sys_ms"),
-        # Compatibility name retained for schema-v2 consumers.  It remains the
-        # sampled aggregate RSS metric and is not cgroup-unique memory.
-        "peak_median_mib": med(samples, "peak_mib"),
         "aggregate_rss_peak_median_mib": med(samples, "peak_mib"),
         "cgroup_memory_start_median_mib": (
             statistics.median(cgroup_starts)
@@ -981,12 +978,6 @@ def benchmark_cell(runner: Runner, wl: Workload, rounds: int,
         **{linker: sample_summary(rows[linker]) for linker in LINKERS},
         "comparisons": comparisons,
     }
-    # Retain the version-3 Wild fields for existing report consumers.
-    result.update({
-        "speedup_wild_over_bald": comparisons["wild"]["speedup_over_bald"],
-        "speedup_ci95": comparisons["wild"]["ci95"],
-        "speedup_estimand": comparisons["wild"]["estimand"],
-    })
     return result
 
 
@@ -1035,8 +1026,6 @@ def aggregate_speedup(rows: list[dict], population: str, competitor: str) -> dic
         ),
         "ci_scope": "paired run noise conditional on this fixed workload set",
     }
-    if competitor == "wild":
-        result["geomean_wild_over_bald"] = point
     return result
 
 
@@ -1255,7 +1244,7 @@ def main() -> int:
     provenance["load_average_end"] = list(os.getloadavg())
     provenance["host_controls_end"] = host_controls()
     print(f"  load_average_end: {provenance['load_average_end']}")
-    report = {"schema": "bald.performance-scorecard", "version": 8,
+    report = {"schema": "bald.performance-scorecard",
               "provenance": provenance, "standings": standings,
               "population_summaries": population_summaries,
               "default_policy": default_policy,

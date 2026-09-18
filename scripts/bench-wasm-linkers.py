@@ -3,7 +3,7 @@
 
 No flag guessing: each case supplies exact per-linker arguments and runtime
 checks. Unsupported commands and invalid outputs are recorded, never timed as
-wins. Reuses wasm_measure's alternating whole-process measurements. Compile or
+wins. Reuses wasm_measure's balanced direct-execution measurements. Compile or
 capture inputs separately; see results/wasm-2026-09-13/wild-coverage.md.
 """
 import argparse
@@ -101,8 +101,6 @@ def main():
     p.add_argument('--sample-warmups', type=int, default=0,
                    help='untimed fresh-output links of the same arm before each elapsed sample')
     p.add_argument('--preflight-only', action='store_true')
-    p.add_argument('--scorecard', action='store_true',
-                   help='ELF direct-exec timing, balanced multi-arm orders, controlled environment and host provenance')
     p.add_argument('--order-key', default='wasm-scorecard')
     p.add_argument('--trace-inputs', action='store_true', help='fingerprint resolved inputs via untimed strace')
     p.add_argument('--case', action='append')
@@ -136,13 +134,12 @@ def main():
     for helper in ('bench_exec.py', 'bench_stats.py', 'bench_env.py', 'bench_manifest.py'):
         path = Path(__file__).with_name(helper).resolve()
         fingerprints[str(path)] = digest(path)
-    if a.scorecard:
-        fingerprint_tools = [sys.executable] + ([] if a.preflight_only else ['perf', '/usr/bin/time'])
-        for tool in fingerprint_tools:
-            path = shutil.which(tool)
-            if path is None:
-                p.error(f'missing measurement tool: {tool}')
-            fingerprints[path] = digest(path)
+    fingerprint_tools = [sys.executable] + ([] if a.preflight_only else ['perf', '/usr/bin/time'])
+    for tool in fingerprint_tools:
+        path = shutil.which(tool)
+        if path is None:
+            p.error(f'missing measurement tool: {tool}')
+        fingerprints[path] = digest(path)
     verify_files(fingerprints)
     cpu_info = Path('/proc/cpuinfo').read_text() if Path('/proc/cpuinfo').exists() else ''
     cpu_model = next((line.partition(':')[2].strip() for line in cpu_info.splitlines()
@@ -152,10 +149,10 @@ def main():
               'warmups': 2, 'affinity': sorted(os.sched_getaffinity(0)),
               'elapsed_sample_warmups': a.sample_warmups,
               'host': list(platform.uname()), 'fingerprints': fingerprints, 'cases': [],
-              'measurement_contract': 'direct-exec-v1' if a.scorecard else 'subprocess-v1',
-              'order_key': a.order_key if a.scorecard else None,
+              'measurement_contract': 'direct-exec',
+              'order_key': a.order_key,
               'resource_scope': 'GNU time waited-child CPU (0.01s resolution) and maximum individual-process RSS; not cgroup aggregate',
-              'host_controls_before': bench_manifest.linux_host_controls() if a.scorecard else None}
+              'host_controls_before': bench_manifest.linux_host_controls()}
     def save():
         pending = directory/'results.pending.json'
         pending.write_text(json.dumps(report, indent=2)+'\n')
@@ -164,14 +161,13 @@ def main():
     for case in cases:
         for threads in a.threads:
             output = directory/'out.wasm'
-            env = bench_env.controlled_environment() if a.scorecard else os.environ.copy()
+            env = bench_env.controlled_environment()
             for key in ('RAYON_NUM_THREADS', 'BALD_THREADS', 'BALD_LTO_WORKER',
                         'BALD_LTO_BACKEND', 'BALD_REAL_LINKER', 'LD_PRELOAD'):
                 env.pop(key, None)
-            if a.scorecard:
-                for key in ('EM_LLVM_ROOT', 'EMCC_CFLAGS', 'EMCC_CORES', 'BINARYEN_CORES'):
-                    env.pop(key, None)
-                env['BALD_CACHE'] = '0'
+            for key in ('EM_LLVM_ROOT', 'EMCC_CFLAGS', 'EMCC_CORES', 'BINARYEN_CORES'):
+                env.pop(key, None)
+            env['BALD_CACHE'] = '0'
             env.update(manifest.get('environment', {}))
             env = bench_env.thread_environment(env, threads)
             commands = {name: expand([*arm['command'], *case['arguments'][name],
@@ -183,7 +179,7 @@ def main():
                    'environment': {k: env.get(k) for k in
                                    ('RAYON_NUM_THREADS', 'BALD_THREADS', 'LC_ALL')},
                    'arm_environment': {k: arms[k].get('environment', {}) for k in commands},
-                   'environment_fingerprints': {k: bench_manifest.environment_fingerprint(v) for k, v in environments.items()} if a.scorecard else {},
+                   'environment_fingerprints': {k: bench_manifest.environment_fingerprint(v) for k, v in environments.items()},
                    'metadata': case.get('metadata', {}), 'preflight': {}, 'results': {}}
             report['cases'].append(row)
             for name, command in commands.items():
@@ -220,8 +216,7 @@ def main():
                         warmup(valid[name], output, measured_env, a.sample_warmups)
                 row['results'] = measure(valid, output, a.samples, measured_env,
                                          rss_samples=a.rss_samples, prepare=prepare,
-                                         order_key=f'{a.order_key}:{case["name"]}:{threads}' if a.scorecard else None,
-                                         direct_exec=a.scorecard)
+                                         order_key=f'{a.order_key}:{case["name"]}:{threads}')
                 for name, result in row['results'].items():
                     if result['output_sha256'] != row['preflight'][name]['output_sha256']:
                         raise RuntimeError(f'{name}: measured output differs from validated output')
@@ -231,8 +226,7 @@ def main():
             print(case['name'], threads, {k: (round(row['results'][k]['median_elapsed_seconds']*1000, 3)
                   if k in row['results'] else v['status']) for k, v in row['preflight'].items()}, flush=True)
     verify_files(fingerprints)
-    if a.scorecard:
-        report['host_controls_after'] = bench_manifest.linux_host_controls()
+    report['host_controls_after'] = bench_manifest.linux_host_controls()
     report['status'] = 'completed'
     save()
 

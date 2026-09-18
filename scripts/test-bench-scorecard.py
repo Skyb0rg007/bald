@@ -223,7 +223,7 @@ def main() -> None:
     assert math.isclose(cell["comparisons"]["wild"]["speedup_over_bald"], 2.0)
     assert math.isclose(cell["comparisons"]["reld"]["speedup_over_bald"], 3.0)
     assert math.isclose(cell["comparisons"]["mold"]["speedup_over_bald"], 4.0)
-    assert math.isclose(cell["speedup_wild_over_bald"], 2.0)
+    assert math.isclose(cell["comparisons"]["wild"]["speedup_over_bald"], 2.0)
     reld_aggregate = scorecard.aggregate_speedup([cell], "test", "reld")
     assert math.isclose(reld_aggregate["geomean_over_bald"], 3.0)
     fixed_cell = scorecard.benchmark_cell(

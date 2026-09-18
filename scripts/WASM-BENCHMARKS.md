@@ -205,9 +205,9 @@ The scorecard reuses ELF's `bench_exec`, `bench_stats`, `bench_env` and
 confidence intervals, strata, coverage exceptions and regression failures.
 `primary/` and `confirmation/` contain raw records and traces. Keep the complete
 campaign directory with the corpus and executable identities when publishing.
-The older harness retains its legacy subprocess boundary unless `--scorecard`
-is selected. **Do not compare new direct-exec results numerically with the old
-subprocess-timed campaign as if the measurement boundary were identical.**
+All Wasm link measurements use direct execution with balanced arm orders.
+Historical subprocess-timed campaigns have a different measurement boundary
+and must not be compared numerically as if it were identical.
 
 CI runs unit tests and the fixed smoke test. The standard performance campaign
 belongs on an isolated machine and includes all required SDK/application cases.

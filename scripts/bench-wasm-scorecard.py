@@ -254,7 +254,7 @@ def main():
         command = [sys.executable, str(Path(__file__).with_name('bench-wasm-linkers.py')),
                    '--manifest', str(path), '--directory', str(a.directory/stage), '--readobj', str(a.readobj.resolve()),
                    '--threads', *map(str, a.threads), '--samples', str(samples), '--rss-samples', str(a.rss_samples),
-                   '--scorecard', '--trace-inputs', '--order-key', a.seed+':'+stage]
+                   '--trace-inputs', '--order-key', a.seed+':'+stage]
         if a.preflight_only:
             command.append('--preflight-only')
         with (a.directory/(stage+'.log')).open('w') as log:

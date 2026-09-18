@@ -1106,13 +1106,6 @@ def main() -> int:
     strata = summary["strata"]
     report = {
         "schema": "bald.captured-app-benchmark",
-        "version": 6,
-        # Retain the singular field for consumers of version 1 reports.
-        "capture_root": (
-            str(args.capture_root[0].resolve())
-            if len(args.capture_root) == 1
-            else None
-        ),
         "capture_roots": [str(root.resolve()) for root in args.capture_root],
         "linker_a": {"name": args.name_a, "directory": str(args.linker_a.resolve()),
                      "sha256": sha256(args.linker_a / "ld")},

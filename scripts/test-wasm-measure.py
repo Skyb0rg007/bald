@@ -52,10 +52,9 @@ class Measurement(unittest.TestCase):
                     seen.append(command[0])
                 output.write_bytes(b'constant')
                 return 2.0, 0, True, ''
-            with patch.object(wasm_measure.subprocess, 'run', side_effect=run), \
-                 patch.object(wasm_measure.bench_exec, 'run', side_effect=direct):
+            with patch.object(wasm_measure.bench_exec, 'run', side_effect=direct):
                 rows = wasm_measure.measure({k: [k] for k in ['A','B','C']}, output, 6, {},
-                                            rss_samples=6, order_key='fixture', direct_exec=True)
+                                            rss_samples=6, order_key='fixture')
             orders = rows['A']['sample_orders']['elapsed_seconds']
             for arm in rows:
                 for position in range(3):
@@ -67,15 +66,25 @@ class Measurement(unittest.TestCase):
                 self.assertEqual(rows[arm]['total_counter_running_percent'], [100.] * 6)
             self.assertEqual(seen, [arm for order in orders for arm in order])
 
+    def test_single_arm_uses_direct_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'out.wasm'
+            def direct(command, **kwargs):
+                if command[0] == 'perf':
+                    Path(command[command.index('-o') + 1]).write_text(
+                        '100,,instructions:u,1,100\n150,,instructions,1,100\n')
+                output.write_bytes(b'constant')
+                return 2.0, 0, True, ''
+            with patch.object(wasm_measure.bench_exec, 'run', side_effect=direct):
+                rows = wasm_measure.measure({'bald': ['bald']}, output, 2, {})
+            self.assertEqual(rows['bald']['sample_orders']['elapsed_seconds'], [['bald'], ['bald']])
+            self.assertEqual(rows['bald']['median_elapsed_seconds'], .002)
+
     def test_undrained_descendants_fail_even_with_successful_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)/'out.wasm'
-            def run(command, **kwargs):
-                Path(command[command.index('-o')+1]).write_text('100,,instructions:u,1,100\n')
-                output.write_bytes(b'constant')
-            with patch.object(wasm_measure.subprocess, 'run', side_effect=run), \
-                 patch.object(wasm_measure.bench_exec, 'run', return_value=(1, 0, False, 'orphan')):
+            with patch.object(wasm_measure.bench_exec, 'run', return_value=(1, 0, False, 'orphan')):
                 with self.assertRaisesRegex(RuntimeError, 'did not drain'):
-                    wasm_measure.measure({'A':['A'],'B':['B']}, output, 2, {}, direct_exec=True)
+                    wasm_measure.measure({'A':['A'],'B':['B']}, output, 2, {})
 
 if __name__ == '__main__': unittest.main()
