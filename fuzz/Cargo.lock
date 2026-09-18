@@ -419,8 +419,10 @@ dependencies = [
  "bald-version-script",
  "bald-wasm",
  "bald-wasm-binary",
+ "bald-wasm-const-expr",
  "bald-wasm-sections",
  "bald-wasm-value-types",
+ "hashbrown 0.15.5",
  "libfuzzer-sys",
  "wasm-encoder",
  "wasmparser",
@@ -1278,6 +1280,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-const-expr"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-value-types",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
 name = "bald-wasm-data-order"
 version = "0.1.0"
 dependencies = [
@@ -1805,6 +1817,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
+ "bald-wasm-const-expr",
  "bald-wasm-value-types",
  "hashbrown 0.15.5",
  "wasm-encoder",

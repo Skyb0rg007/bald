@@ -13,3 +13,4 @@ hashbrown.workspace = true
 wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }
 wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
 bald-wasm-value-types = { path = "../bald-wasm-value-types" }
+bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }

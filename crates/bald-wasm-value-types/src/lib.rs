@@ -13,25 +13,33 @@ pub fn read_value(reader: &mut Reader<'_>) -> Result<u32> {
     match opcode {
         // Scalars and nullable abstract reference abbreviations are canonical.
         0x7b..=0x7f | 0x69..=0x74 => Ok(u32::from(opcode)),
-        0x63 | 0x64 => {
-            let first = *reader.bytes.get(reader.pos).context("missing heap type")?;
-            if matches!(first, 0x69..=0x74) {
-                reader.pos += 1;
-                if opcode == 0x63 {
-                    // ref null <abstract> canonicalizes to the one-byte form.
-                    Ok(u32::from(first))
-                } else {
-                    Ok(u32::from(opcode) | (u32::from(first - 64) << 9))
-                }
-            } else if first < 0x40 {
-                reader.pos += 1;
-                Ok(u32::from(opcode) | ((u32::from(first) + 64) << 9))
-            } else {
-                read_long_heap(reader, opcode, first)
-            }
-        }
+        0x63 | 0x64 => read_reference(reader, opcode),
         0x62 | 0x65 | 0x68 | 0x75 => unsupported(),
         _ => bail!("invalid value type {opcode:#x}"),
+    }
+}
+
+/// Read a supported heap operand without constructing a temporary reference type.
+pub fn read_heap(reader: &mut Reader<'_>) -> Result<i64> {
+    Ok(i64::from(read_reference(reader, 0x64)? >> 9) - 64)
+}
+
+#[inline]
+fn read_reference(reader: &mut Reader<'_>, opcode: u8) -> Result<u32> {
+    let first = *reader.bytes.get(reader.pos).context("missing heap type")?;
+    if matches!(first, 0x69..=0x74) {
+        reader.pos += 1;
+        if opcode == 0x63 {
+            // ref null <abstract> canonicalizes to the one-byte form.
+            Ok(u32::from(first))
+        } else {
+            Ok(u32::from(opcode) | (u32::from(first - 64) << 9))
+        }
+    } else if first < 0x40 {
+        reader.pos += 1;
+        Ok(u32::from(opcode) | ((u32::from(first) + 64) << 9))
+    } else {
+        read_long_heap(reader, opcode, first)
     }
 }
 

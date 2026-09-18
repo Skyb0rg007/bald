@@ -4175,6 +4175,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-const-expr"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-value-types",
+ "hashbrown 0.15.5",
+ "wasm-encoder",
+ "wasmparser",
+]
+
+[[package]]
 name = "bald-wasm-data-order"
 version = "0.1.0"
 dependencies = [
@@ -4703,6 +4715,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
+ "bald-wasm-const-expr",
  "bald-wasm-value-types",
  "hashbrown 0.15.5",
  "wasm-encoder",
