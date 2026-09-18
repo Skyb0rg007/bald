@@ -651,7 +651,7 @@ fn run_lto<'link>(
     let worker = compilation.worker(request.options.lto_worker.as_deref(), |path| {
         bald_input_load::record_file_probe(input_context, path)
     })?;
-    let generated = if let Some(worker) = worker {
+    let objects = {
         let mut native = std::collections::BTreeSet::new();
         for object in &state.objects {
             for symbol in &object.symbols {
@@ -670,16 +670,33 @@ fn run_lto<'link>(
                 native.insert(std::str::from_utf8(name.bytes)?.to_owned());
             }
         }
-        Some(compilation.compile_worker(&worker, &native.into_iter().collect::<Vec<_>>(), true)?)
-    } else {
-        None
-    };
-    let objects = match generated {
-        Some(objects) => objects,
-        None => {
-            let preserve = lto_preserve_set(state, request, &lto)?;
-            compilation.compile(preserve.iter(), true)?
+        let preserve = lto_preserve_set(state, request, &lto)?;
+        let visible = preserve
+            .iter()
+            .map(|name| Ok(std::str::from_utf8(name)?.to_owned()))
+            .collect::<Result<Vec<_>>>()?;
+        let visible_names: rustc_hash::FxHashSet<_> =
+            visible.iter().map(String::as_bytes).collect();
+        let mut interposable = Vec::new();
+        for module in &state.bitcode {
+            for (name, flags) in &module.metadata(&lto)?.symbols {
+                if (request.options.flat_namespace || matches!(flags & 0x700, 0x200 | 0x300))
+                    && !matches!(flags & 0x3800, 0x800 | 0x1000)
+                    && visible_names.contains(name.as_slice())
+                {
+                    interposable.push(std::str::from_utf8(name)?.to_owned());
+                }
+            }
         }
+        compilation.compile_worker(
+            &worker,
+            bald_llvm_lto::NativeSymbols {
+                definitions: &native.into_iter().collect::<Vec<_>>(),
+                visible: &visible,
+                interposable: &interposable,
+            },
+            true,
+        )?
     };
     let multiple = objects.len() > 1;
     for (i, object) in objects.into_iter().enumerate() {
@@ -861,20 +878,33 @@ fn lto_preserve_set(
     ) {
         preserve.push(intern_lto_name(&mut names, root)?);
     }
-    if request.shared {
-        for module in &state.bitcode {
-            let mut capacity_exceeded = false;
-            module.visit_symbols(lto, |kind, name| {
-                if kind == bald_llvm_lto::ModuleSymbolKind::Defined {
-                    if let Some(name) = names.try_intern(name) {
-                        preserve.push(name);
-                    } else {
-                        capacity_exceeded = true;
-                    }
-                }
-            })?;
-            if capacity_exceeded {
-                anyhow::bail!("Mach-O LTO symbol-name count exceeds u32");
+    // Backend libcalls may extract native members after this compilation.
+    for member in &state.archive_members {
+        for name in member.symbols().undefined {
+            preserve.push(intern_lto_name(&mut names, name.bytes)?);
+        }
+    }
+    for module in &state.bitcode {
+        for (name, flags) in &module.metadata(lto)?.symbols {
+            if matches!(flags & 0x700, 0x400 | 0x500) {
+                continue;
+            }
+            let exported = request
+                .options
+                .exported_symbols
+                .as_ref()
+                .map_or(request.shared || request.options.bundle, |patterns| {
+                    bald_macho_core::matches_symbol_pattern(name, patterns)
+                })
+                && !request
+                    .options
+                    .unexported_symbols
+                    .as_ref()
+                    .is_some_and(|patterns| {
+                        bald_macho_core::matches_symbol_pattern(name, patterns)
+                    });
+            if request.relocatable || (exported && !matches!(flags & 0x3800, 0x800 | 0x1000)) {
+                preserve.push(intern_lto_name(&mut names, name)?);
             }
         }
     }

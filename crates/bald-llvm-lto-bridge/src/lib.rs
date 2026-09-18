@@ -43,23 +43,10 @@ type Run = unsafe extern "C" fn(
     Emit,
     Option<SelectFn>,
 ) -> u32;
-type Full = unsafe extern "C" fn(
-    u32,
-    u32,
-    bool,
-    *const Bytes,
-    usize,
-    *const Bytes,
-    usize,
-    *mut c_void,
-    Emit,
-) -> u32;
-
 pub struct Compiler {
     _library: DynamicLibrary,
     path: PathBuf,
     run: Run,
-    full: Full,
 }
 impl Compiler {
     pub fn open(path: &Path, version: &str) -> Result<Self> {
@@ -76,7 +63,6 @@ impl Compiler {
         );
         Ok(Self {
             run: library::symbol!(&library, "bald_lto_run_configured", Run),
-            full: library::symbol!(&library, "bald_lto_full", Full),
             _library: library,
             path: path.to_owned(),
         })
@@ -112,36 +98,6 @@ impl Compiler {
             )
         };
         output.finish(status)
-    }
-    /// Fresh legacy full-LTO generator, with settings applied on every call.
-    pub fn full(
-        &self,
-        modules: &[&[u8]],
-        preserve: &[&[u8]],
-        model: u32,
-        opt: u32,
-        disable_verify: bool,
-    ) -> Result<Vec<u8>> {
-        let inputs: Vec<_> = modules.iter().map(|m| Bytes::from(*m)).collect();
-        let names: Vec<_> = preserve.iter().map(|m| Bytes::from(*m)).collect();
-        let mut output = Output::default();
-        // SAFETY: the library and every buffer remain live through the callback and return.
-        let status = unsafe {
-            (self.full)(
-                model,
-                opt,
-                disable_verify,
-                inputs.as_ptr(),
-                inputs.len(),
-                names.as_ptr(),
-                names.len(),
-                (&mut output as *mut Output).cast(),
-                emit,
-            )
-        };
-        let mut objects = output.finish(status)?;
-        ensure!(objects.len() == 1, "full LTO must produce one object");
-        objects.pop().context("missing full LTO object")
     }
 }
 #[derive(Default)]

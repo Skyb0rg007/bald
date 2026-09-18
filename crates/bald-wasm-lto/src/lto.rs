@@ -31,7 +31,7 @@ pub struct Lto<'a> {
     session: Option<Session>,
     metadata_reader: Option<bald_llvm_lto::wasm_metadata::Reader>,
     library: Option<std::path::PathBuf>,
-    worker: Option<Option<std::path::PathBuf>>,
+    worker: Option<std::path::PathBuf>,
     ordered_symbols: bool,
     compiler: Option<bald_llvm_lto::worker::Compiler>,
     memory64: Option<bool>,
@@ -118,7 +118,7 @@ impl<'a> Lto<'a> {
                         backend.manifest.display()
                     );
                 }
-                self.worker = Some(Some(backend.helper));
+                self.worker = Some(backend.helper);
                 self.ordered_symbols = true;
             }
             self.library = Some(path);
@@ -275,12 +275,6 @@ impl<'a> Lto<'a> {
         skipped: &[String],
         diagnostics: &bald_args_diagnostics::Diagnostics,
     ) -> Result<Vec<Vec<u8>>> {
-        let preserve: Vec<_> = self
-            .inputs
-            .iter()
-            .flat_map(|(_, m)| m.symbols.iter().map(|(name, _)| name.as_ref()))
-            .collect();
-        let modules: Vec<_> = self.inputs.iter().map(|(bytes, _)| *bytes).collect();
         let session = self.session.as_ref().unwrap();
         let mut backend = opts.llvm_args.clone();
         if let Some(level) = opts.lto_optimization {
@@ -291,18 +285,15 @@ impl<'a> Lto<'a> {
             cache_dir: opts.lto_cache.as_deref(),
             backend: &backend,
         };
-        let resolution_required =
-            opts.lto_worker.required() || opts.allow_multiple_definition || opts.no_inhibit_exec;
-        if self.worker.is_none() && (resolution_required || !opts.wrap.is_empty()) {
-            self.worker = Some(opts.lto_worker.helper(
-                self.library.as_ref().unwrap(),
-                &session.version()?,
-                resolution_required,
-            )?);
+        if self.worker.is_none() {
+            self.worker = Some(
+                opts.lto_worker
+                    .helper(self.library.as_ref().unwrap(), &session.version()?)?,
+            );
         }
-        let worker = self.worker.as_ref().and_then(|w| w.as_ref());
+        let worker = self.worker.as_ref().unwrap();
         self.winning_bitcode.clear();
-        let output = if let Some(worker) = worker {
+        let output = {
             if self.compiler.is_none() {
                 self.compiler = Some(bald_llvm_lto::worker::Compiler::open(
                     worker,
@@ -434,18 +425,6 @@ impl<'a> Lto<'a> {
                     llvm_args: &opts.llvm_args,
                 },
             )?
-        } else if !opts.wrap.is_empty() {
-            session.compile_interposable(
-                &modules,
-                preserve,
-                options,
-                opts.pic() || opts.relocatable,
-            )?
-        } else if opts.pic() || opts.relocatable {
-            // Partial objects can feed a later shared link; PIC also links statically.
-            session.compile(&modules, preserve, options)?
-        } else {
-            session.compile_wasm(&modules, preserve, options)?
         };
         if let Some(path) = &opts.lto_object {
             for (index, bytes) in output.iter().enumerate() {

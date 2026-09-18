@@ -389,10 +389,14 @@ fn link_inner<'link>(
             }
             if let Some(generated) = lto.compile(
                 &objects,
-                if pe_args.export_all_symbols {
-                    &pe_args.excluded_libraries
-                } else {
-                    &[]
+                bald_pe_driver_lto::roots::Roots {
+                    entry: &entry,
+                    exports: &explicit_exports,
+                    export_all: pe_args.export_all_symbols,
+                    filter: bald_pe_write_plan::AutoExportFilter {
+                        symbols: &pe_args.excluded_symbols,
+                        libraries: &pe_args.excluded_libraries,
+                    },
                 },
             )? {
                 // A new extraction round can change the number of generated

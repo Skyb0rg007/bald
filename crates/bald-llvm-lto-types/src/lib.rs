@@ -53,3 +53,12 @@ impl Resolutions {
         }
     }
 }
+
+/// Native definitions that can compete with IR, externally required names,
+/// and definitions whose binding can be replaced at runtime.
+#[derive(Clone, Copy, Default)]
+pub struct NativeSymbols<'a> {
+    pub definitions: &'a [String],
+    pub visible: &'a [String],
+    pub interposable: &'a [String],
+}

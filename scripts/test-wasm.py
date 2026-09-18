@@ -1565,6 +1565,45 @@ helper:
                     self.compare([partial,late],['--export=result','--export=indirect','--export=later'],
                         '[e.result(),e.indirect(),e.later()]',[42,42,2])
 
+    def test_lto_wrap_preserves_unrelated_optimization(self):
+        for mode in ['full', 'thin']:
+            flags = ['-flto='+mode]
+            calc = self.obj('calc', 'int calc(void){return 42;} int target(void){return 1;}', *flags)
+            caller = self.obj('caller', 'int calc(void),target(void); int answer(void){return calc();} int wrapped(void){return target();}', *flags)
+            wrapper = self.obj('wrapper', 'int __wrap_target(void){return 99;}', *flags)
+            out = self.link([calc, caller, wrapper], '--wrap=target', '--export=answer', '--export=wrapped')
+            self.assertEqual(self.execute(out, '[e.answer(),e.wrapped()]'), [42, 99])
+            # Inspect the exported body: no call to calc may survive wrapping.
+            raw = out.read_bytes()
+            pos = 8
+            def leb():
+                nonlocal pos
+                value = shift = 0
+                while True:
+                    byte = raw[pos]; pos += 1
+                    value |= (byte & 127) << shift
+                    if byte < 128: return value
+                    shift += 7
+            answer = None
+            bodies = []
+            while pos < len(raw):
+                section = raw[pos]; pos += 1
+                size = leb(); end = pos + size
+                if section == 7:
+                    for _ in range(leb()):
+                        size = leb(); name = raw[pos:pos+size]; pos += size
+                        kind = raw[pos]; pos += 1
+                        index = leb()
+                        if name == b'answer':
+                            self.assertEqual(kind, 0)
+                            answer = index
+                elif section == 10:
+                    for _ in range(leb()):
+                        size = leb(); bodies.append(raw[pos:pos+size]); pos += size
+                pos = end
+            self.assertIsNotNone(answer)
+            self.assertEqual(bodies[answer], b'\x00\x41\x2a\x0b')
+
     def test_lto_escaped_symbol_names_and_wrapping(self):
         for width in [32,64]:
             self.node_flags = MEMORY64_NODE_FLAGS if width == 64 else []

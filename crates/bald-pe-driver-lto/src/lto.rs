@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 type Key = (usize, usize);
 struct Input<'a> {
     bitcode: bald_llvm_lto::NativeInput<'a>,
+    name: String,
     summary: &'a [u8],
     empty: &'a [u8],
     machine: u16,
-    preserve: Vec<usize>,
     has_strong_definitions: bool,
     compiled: bool,
 }
@@ -24,6 +24,7 @@ pub struct Lto<'ctx, 'link> {
     worker: Option<PathBuf>,
     generated_data: rustc_hash::FxHashSet<usize>,
     selected_native: Vec<usize>,
+    visible: std::collections::BTreeSet<String>,
     comdats: crate::comdat::Selection,
     session: Option<Session>,
     inputs: FxHashMap<Key, Input<'link>>,
@@ -53,6 +54,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             worker,
             generated_data: Default::default(),
             selected_native: Vec::new(),
+            visible: Default::default(),
             comdats: Default::default(),
             session: None,
             inputs: FxHashMap::default(),
@@ -131,7 +133,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 Some("aarch64") => coff::IMAGE_FILE_MACHINE_ARM64,
                 _ => bail!("{name}: unsupported PE LLVM target `{triple}`"),
             };
-            let (summary, preserve) = summary(machine, metadata)?;
+            let (summary, _) = summary(machine, metadata)?;
             let has_strong_definitions = metadata.symbols.iter().any(|(_, attributes)| {
                 attributes & 0x3800 != 0x800
                     && attributes & 0x700 == 0x100
@@ -148,10 +150,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 key,
                 Input {
                     bitcode,
+                    name: name.to_owned(),
                     summary,
                     empty,
                     machine,
-                    preserve,
                     has_strong_definitions,
                     compiled: false,
                 },
@@ -173,7 +175,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn compile(
         &mut self,
         objects: &[ParsedCoff<'link>],
-        excluded_libraries: &[String],
+        roots: crate::roots::Roots<'_>,
     ) -> Result<Option<Vec<&'link [u8]>>> {
         if self.session.is_none() {
             return Ok(None);
@@ -186,7 +188,11 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             };
             let filter = bald_pe_write_plan::AutoExportFilter {
                 symbols: &[],
-                libraries: excluded_libraries,
+                libraries: if roots.export_all {
+                    roots.filter.libraries
+                } else {
+                    &[]
+                },
             };
             ensure!(
                 filter.allows(&object.name, b""),
@@ -222,7 +228,49 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             .iter()
             .map(|o| o.data.as_ptr() as usize)
             .collect();
-        if !added && (self.selected.is_empty() || self.selected_native == native_addresses) {
+        if self.selected.is_empty() {
+            return Ok(None);
+        }
+        let previous_visible = self.visible.len();
+        self.visible.extend(roots.collect(objects)?);
+        for object in objects {
+            let address = object.data.as_ptr() as usize;
+            if self.summaries.contains_key(&address) {
+                continue;
+            }
+            let generated = self.generated_data.contains(&address);
+            for symbol in &object.symbols {
+                if matches!(
+                    symbol.storage_class,
+                    coff::IMAGE_SYM_CLASS_EXTERNAL | coff::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                ) && (!generated || symbol.section_number == 0)
+                {
+                    self.visible
+                        .insert(std::str::from_utf8(object.symbol_name(symbol))?.to_owned());
+                }
+            }
+        }
+        if roots.export_all {
+            for key in &self.selected {
+                let input = &self.inputs[key];
+                for (name, flags) in &input
+                    .bitcode
+                    .metadata(self.session.as_ref().unwrap())?
+                    .symbols
+                {
+                    if !matches!(flags & 0x700, 0x400 | 0x500)
+                        && flags & 0x3800 != 0x800
+                        && roots.filter.allows(&input.name, name)
+                    {
+                        self.visible.insert(std::str::from_utf8(name)?.to_owned());
+                    }
+                }
+            }
+        }
+        if !added
+            && self.selected_native == native_addresses
+            && previous_visible == self.visible.len()
+        {
             return Ok(None);
         }
         self.selected_native = native_addresses;
@@ -237,20 +285,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             .iter()
             .map(|key| &self.inputs[key].bitcode)
             .collect();
-        // Keep externally visible definitions: native objects, directives,
-        // exports and later runtime-library extraction can all reference them.
         let session = self.session.as_ref().unwrap();
-        let mut preserve = Vec::new();
-        for key in &self.selected {
-            let input = &self.inputs[key];
-            let metadata = input.bitcode.metadata(session)?;
-            preserve.extend(
-                input
-                    .preserve
-                    .iter()
-                    .map(|&index| metadata.symbols[index].0.as_slice()),
-            );
-        }
         let options = bald_llvm_lto::CompileOptions {
             threads: rayon::current_num_threads(),
             cache_dir: self.cache.as_deref(),
@@ -260,7 +295,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         let worker = compilation.worker(self.worker.as_deref(), |path| {
             bald_input_load::record_file_probe(self.context, path)
         })?;
-        let generated = if let Some(worker) = worker {
+        let generated = {
             let mut native = std::collections::BTreeSet::new();
             for object in objects {
                 let address = object.data.as_ptr() as usize;
@@ -277,18 +312,16 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             }
             let mut select =
                 |probes: &[bald_llvm_lto::Probe<'_>]| self.comdats.select(&native_objects, probes);
-            Some(compilation.compile_selected(
+            compilation.compile_selected(
                 &worker,
-                &native.into_iter().collect::<Vec<_>>(),
+                bald_llvm_lto::NativeSymbols {
+                    definitions: &native.into_iter().collect::<Vec<_>>(),
+                    visible: &self.visible.iter().cloned().collect::<Vec<_>>(),
+                    interposable: &[],
+                },
                 false,
                 &mut select,
-            )?)
-        } else {
-            None
-        };
-        let generated = match generated {
-            Some(objects) => objects,
-            None => compilation.compile(preserve, false)?,
+            )?
         };
         ensure!(
             generated.iter().all(|object| coff::is_coff(object)),

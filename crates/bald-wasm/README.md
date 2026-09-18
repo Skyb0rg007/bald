@@ -348,16 +348,19 @@ package selection; they cannot be combined with explicit `--lto-backend`.
 backend. ELF, Mach-O and PE keep their existing compiler-supplied LTO interfaces.
 
 The shared helper reads resolution fields through LLVM's IR symbol-table API.
-Missing or mismatched producer tables use the legacy reader. The helper must
+Missing or mismatched producer tables use the libLTO metadata reader. The helper must
 match the selected libLTO version and share its LLVM runtime.
 
 Native and Wasm LTO call the helper synchronously through a C interface, borrowing
 bitcode and returning object bytes directly. There is no subprocess route or
 `--no-in-process` mode. LLVM fatal errors terminate the linker; final output is
-still published atomically. Full-LTO fallback generators receive their options
-on every call, including repeated archive-extraction rounds.
+still published atomically. All LTO links require the matching helper; missing
+helpers fail instead of disabling interprocedural optimization. Per-request
+settings apply on every call, including repeated archive-extraction rounds.
 
-Native COMDAT links require the matching shared helper. Ordinary
+Native links pass actual export/entry/directive roots and native references to
+LLVM; unneeded IR definitions can be internalized. Mach-O runtime-interposable
+definitions retain their binding semantics. Ordinary
 `any` groups retain combined LTO directly. Size/content-dependent collisions,
 or groups colliding with native definitions, first generate selection objects
 for the participating inputs. Bald's existing COFF resolver selects whole groups

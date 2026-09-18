@@ -1,25 +1,30 @@
 use std::{collections::BTreeMap, ffi::OsString, path::Path, time::SystemTime};
 
-/// Ignore LLVM's pruning timestamp; retain object bytes and write times so tests
-/// distinguish cache hits from a backend rerun that replaces identical output.
+/// Ignore pruning timestamps; retain bytes and write times to distinguish hits
+/// from a backend rerun. Native helpers namespace entries by compiler/options.
 pub fn cache_snapshot(path: &Path) -> BTreeMap<OsString, (SystemTime, Vec<u8>)> {
-    std::fs::read_dir(path)
-        .unwrap()
-        .map(Result::unwrap)
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("llvmcache-")
-        })
-        .map(|entry| {
-            (
+    let mut result = BTreeMap::new();
+    for entry in std::fs::read_dir(path).unwrap().map(Result::unwrap) {
+        if entry.file_type().unwrap().is_dir() {
+            for (name, value) in cache_snapshot(&entry.path()) {
+                result.insert(
+                    Path::new(&entry.file_name()).join(name).into_os_string(),
+                    value,
+                );
+            }
+        } else if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("llvmcache-")
+        {
+            result.insert(
                 entry.file_name(),
                 (
                     entry.metadata().unwrap().modified().unwrap(),
                     std::fs::read(entry.path()).unwrap(),
                 ),
-            )
-        })
-        .collect()
+            );
+        }
+    }
+    result
 }

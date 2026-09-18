@@ -130,9 +130,9 @@ mod metadata_tests {
                 }
             }
         }
-        // The old self-spawn existed because settings reached only the first
-        // legacy generator. Alternate per-generator levels within one process.
+        // Alternate per-request optimization levels within one process.
         {
+            use bald_llvm_lto::worker::{Module, Options, Request, Resolutions};
             let compiler =
                 worker::Compiler::open(&backend.helper, &legacy.version().unwrap()).unwrap();
             let source = directory.path().join("repeated.c");
@@ -157,11 +157,36 @@ mod metadata_tests {
                 .status()
                 .unwrap()
                 .success());
-            let bytes = std::fs::read(object).unwrap();
+            let bytes = std::fs::read(&object).unwrap();
+            let metadata = reader.read(&bytes).unwrap().unwrap();
+            let modules = [Module {
+                identifier: "repeated.bc",
+                bytes: &bytes,
+                resolutions: Resolutions::Ordered(
+                    metadata
+                        .symbols
+                        .iter()
+                        .map(|(name, _)| if name.as_ref() == b"result" { 7 } else { 5 })
+                        .collect(),
+                ),
+            }];
+            let options = Options::default();
             let compile = |level| {
-                compiler
-                    .full(&[&bytes], &[b"result"], 0, level, false)
-                    .unwrap()
+                worker::compile(
+                    &compiler,
+                    Request {
+                        options: &options,
+                        modules: &modules,
+                        skipped: &[],
+                        output: &object,
+                        optimize: level,
+                        threads: 2,
+                        pic: false,
+                        cache: None,
+                        llvm_args: &[],
+                    },
+                )
+                .unwrap()
             };
             let optimized = compile(2);
             let unoptimized = compile(0);

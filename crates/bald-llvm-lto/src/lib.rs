@@ -7,11 +7,8 @@
 //! bitcode module to a code generator, say which symbols must survive, and get
 //! back native objects to link normally.
 //!
-//! ThinLTO inputs use LLVM's parallel, cached ThinLTO pipeline. By default, mixed inputs
-//! compile through separate full/ThinLTO generators with native symbol resolution
-//! across that boundary; incompatible module flags are never merged.
-//! An optional version-matched C++ worker coordinates prevailing definitions
-//! across those pipelines without isolating each module when definitions overlap.
+//! Full and ThinLTO inputs use the version-matched C++ helper, which coordinates
+//! prevailing definitions across both optimization pipelines.
 //!
 //! The library is loaded dynamically on Unix and Windows. The driver supplies
 //! its path, using `-lto_library` for Mach-O or `--lto-library` for PE. Use the
@@ -37,7 +34,6 @@ pub fn is_bitcode(d: &[u8]) -> bool {
 
 use bald_dynamic_library::library;
 use bald_llvm_lto_core::*;
-mod mixed;
 mod native;
 pub use bald_llvm_lto_worker::worker;
 pub use bald_llvm_wasm_metadata::wasm_metadata;
@@ -67,8 +63,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// Prepare a native link whose worker selection and legacy compilation
-    /// share module analysis. Parsing remains lazy until a path needs it.
+    /// Prepare the selected native bitcode inputs for resolution LTO.
     pub fn native_link<'session, 'input>(
         &'session self,
         inputs: &'input [&'input NativeInput<'input>],
@@ -83,7 +78,7 @@ impl Session {
         &self,
         helper: &Path,
         modules: &[&[u8]],
-        native_definitions: &[String],
+        native_symbols: NativeSymbols<'_>,
         options: CompileOptions<'_>,
         pic: bool,
         select: Option<&'a mut Select<'a>>,
@@ -131,7 +126,7 @@ impl Session {
                 cache: options.cache_dir,
                 llvm_args: &backend,
             },
-            native_definitions,
+            native_symbols,
             select,
         )
     }
@@ -142,45 +137,6 @@ impl Session {
             lib: Lib::open(path)
                 .with_context(|| format!("loading the LTO library {}", path.display()))?,
         })
-    }
-
-    fn compile_full<'session, 'name>(
-        &'session self,
-        data: &[&[u8]],
-        modules: impl IntoIterator<Item = Module<'session>>,
-        preserve: impl IntoIterator<Item = &'name [u8]>,
-        model: u32,
-        options: CompileOptions<'_>,
-    ) -> Result<Vec<u8>> {
-        if !options.backend.is_empty() {
-            drop(modules);
-            let helper = if let Some(compiler) = self.helper.borrow().as_ref() {
-                compiler.path().to_owned()
-            } else {
-                worker::Options::default()
-                    .helper(self.lib.path(), &self.version()?, true)?
-                    .unwrap()
-            };
-            let compiler = self.helper(&helper)?;
-            let opt = options
-                .backend
-                .iter()
-                .filter_map(|a| a.strip_prefix("-O"))
-                .filter_map(|n| n.parse::<u32>().ok())
-                .next_back()
-                .unwrap_or(2);
-            return compiler.full(
-                data,
-                &preserve.into_iter().collect::<Vec<_>>(),
-                model,
-                opt,
-                options
-                    .backend
-                    .iter()
-                    .any(|a| a == "-disable-llvm-verifier"),
-            );
-        }
-        compile_full(&self.lib, modules, preserve, model)
     }
 
     fn helper(&self, path: &Path) -> Result<std::cell::Ref<'_, worker::Compiler>> {
@@ -214,8 +170,10 @@ impl Session {
         let count = i32::try_from(pointers.len())?;
         *configured = Some(values);
         // SAFETY: LLVM parses the options here. Keep their storage for every
-        // subsequent generator, including legacy libraries that borrow argv.
-        unsafe { (self.lib.thin().debug)(pointers.as_ptr(), count) };
+        // subsequent generator, including libraries that borrow argv.
+        type SetOptions = unsafe extern "C" fn(*const *const c_char, i32);
+        let set = library::symbol!(self.lib.handle(), "lto_set_debug_options", SetOptions);
+        unsafe { set(pointers.as_ptr(), count) };
         Ok(())
     }
 
@@ -253,144 +211,10 @@ impl Session {
         Ok(session)
     }
 
-    /// Compile bitcode modules into position-independent native objects.
-    ///
-    /// `preserve` names the symbols that must survive: anything a non-bitcode
-    /// object refers to, the entry point, and — for a dylib — everything it
-    /// exports. Without them libLTO is free to internalise a definition and
-    /// drop it, and the link then fails on a symbol the bitcode plainly defined.
-    pub fn compile<'name>(
-        &self,
-        modules: &[&[u8]],
-        preserve: impl IntoIterator<Item = &'name [u8]>,
-        options: CompileOptions<'_>,
-    ) -> Result<Vec<Vec<u8>>> {
-        self.compile_model(
-            modules,
-            preserve,
-            LTO_CODEGEN_PIC_MODEL_DYNAMIC,
-            options,
-            false,
-        )
-    }
-
-    /// Compile a static WebAssembly link using LLVM's static relocation model.
-    pub fn compile_wasm<'name>(
-        &self,
-        modules: &[&[u8]],
-        preserve: impl IntoIterator<Item = &'name [u8]>,
-        options: CompileOptions<'_>,
-    ) -> Result<Vec<Vec<u8>>> {
-        self.compile_model(modules, preserve, 0, options, false)
-    }
-
-    /// Preserve link-time interposition through the C API, which lacks LLVM
-    /// LTO's per-symbol canInline resolution. Backend optimization still runs;
-    /// cross-function IR optimization must not remove calls before wrapping.
-    pub fn compile_interposable<'name>(
-        &self,
-        modules: &[&[u8]],
-        preserve: impl IntoIterator<Item = &'name [u8]>,
-        options: CompileOptions<'_>,
-        pic: bool,
-    ) -> Result<Vec<Vec<u8>>> {
-        self.compile_model(
-            modules,
-            preserve,
-            if pic {
-                LTO_CODEGEN_PIC_MODEL_DYNAMIC
-            } else {
-                0
-            },
-            options,
-            true,
-        )
-    }
-
-    fn compile_model<'name>(
-        &self,
-        modules: &[&[u8]],
-        preserve: impl IntoIterator<Item = &'name [u8]>,
-        model: u32,
-        options: CompileOptions<'_>,
-        codegen_only: bool,
-    ) -> Result<Vec<Vec<u8>>> {
-        self.configure(options)?;
-        let mut prepared = native::ParsedModules::new(modules.len(), false);
-        for data in modules {
-            prepared.push(self, data)?;
-        }
-        self.compile_parsed(modules, preserve, model, options, codegen_only, prepared)
-    }
-
-    fn compile_parsed<'name>(
-        &self,
-        modules: &[&[u8]],
-        preserve: impl IntoIterator<Item = &'name [u8]>,
-        model: u32,
-        options: CompileOptions<'_>,
-        codegen_only: bool,
-        prepared: native::ParsedModules<'_>,
-    ) -> Result<Vec<Vec<u8>>> {
-        let native::ParsedModules {
-            parsed,
-            cross_references,
-            definitions,
-        } = prepared;
-        let parsed: Vec<_> = parsed
-            .into_iter()
-            .zip(modules)
-            .map(|(module, data)| {
-                Ok(match module {
-                    native::ParsedModule::Thin => None,
-                    native::ParsedModule::Full(Some(module)) => Some(module),
-                    native::ParsedModule::Full(None) => Some(Module::parse(&self.lib, data)?),
-                })
-            })
-            .collect::<Result<_>>()?;
-        if !parsed.is_empty() && parsed.iter().all(Option::is_none) {
-            drop(definitions);
-            return thin::compile(
-                &self.lib,
-                modules,
-                preserve,
-                &cross_references,
-                model,
-                options,
-                codegen_only,
-            );
-        }
-        if codegen_only {
-            let mut codegen = Codegen::new(&self.lib)?;
-            codegen.set_pic(model)?;
-            for (module, data) in parsed.into_iter().zip(modules) {
-                codegen.add_module(match module {
-                    Some(module) => module,
-                    None => Module::parse(&self.lib, data)?,
-                })?;
-            }
-            for name in preserve {
-                codegen.preserve(name);
-            }
-            return Ok(vec![codegen.compile(true)?]);
-        }
-        if parsed.iter().any(Option::is_none) {
-            return mixed::compile(self, modules, parsed, preserve, model, options, definitions);
-        }
-        drop(definitions);
-        Ok(vec![self.compile_full(
-            modules,
-            parsed.into_iter().flatten(),
-            preserve,
-            model,
-            options,
-        )?])
-    }
-
     /// Copy the metadata needed for format-specific symbol resolution.
     pub fn metadata(&self, data: &[u8]) -> Result<ModuleMetadata> {
         Ok(Module::parse_metadata(&self.lib, data)?.metadata())
     }
 }
 
-pub use bald_llvm_lto_types::{CompileOptions, ModuleMetadata};
+pub use bald_llvm_lto_types::{CompileOptions, ModuleMetadata, NativeSymbols};

@@ -158,7 +158,10 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             let mut select = |probes: &[bald_llvm_lto::Probe<'_>]| selection.select(&[], probes);
             let objects = session.native_link(&refs, options).compile_selected(
                 &helper,
-                &[],
+                bald_llvm_lto::NativeSymbols {
+                    visible: &["group".into(), "tag".into()],
+                    ..Default::default()
+                },
                 false,
                 &mut select,
             );

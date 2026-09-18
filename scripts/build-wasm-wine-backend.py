@@ -31,7 +31,7 @@ def main():
     # Static Windows LLVM archives cannot share globals across two DLLs. Add
     # the bridge to libLTO itself, so compiler and metadata use one runtime.
     inject = build/'bald-helper.cmake'
-    sources = [str(ROOT/'crates/bald-llvm-lto/worker'/name) for name in ['main.cpp', 'full.cpp', 'metadata.cpp']]
+    sources = [str(ROOT/'crates/bald-llvm-lto/worker'/name) for name in ['main.cpp', 'metadata.cpp']]
     inject.write_text('function(bald_attach)\n  target_sources(LTO PRIVATE '+
                       ' '.join('"'+s+'"' for s in sources)+')\nendfunction()\n'+
                       'cmake_language(DEFER CALL bald_attach)\n')

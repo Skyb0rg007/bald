@@ -7,3 +7,4 @@ use bald_pe_driver_relink::relink;
 pub type ParsedCoff<'a> = Arc<coff::CoffObject<'a>>;
 pub mod comdat;
 pub mod lto;
+pub mod roots;
