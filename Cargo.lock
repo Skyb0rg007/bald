@@ -272,6 +272,20 @@ name = "bald-arithmetic"
 version = "0.1.0"
 
 [[package]]
+name = "bald-bb-jumps"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-branch-chain",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-output-apply-types",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-bench"
 version = "0.1.0"
 dependencies = [
@@ -1245,6 +1259,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-bb-jumps",
  "bald-branch-chain",
  "bald-dynamic",
  "bald-eh-frame",
@@ -2754,6 +2769,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
+ "bald-layout-types",
  "bald-output-apply-util",
 ]
 

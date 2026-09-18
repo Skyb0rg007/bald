@@ -14,7 +14,10 @@ pub(super) fn rewrite(
     resolution: &Resolution,
     layout: &mut Layout,
 ) -> Result<()> {
-    if layout.relocations.emit_relocs.is_empty() || layout.relocations.branch_routes.is_empty() {
+    if layout.relocations.emit_relocs.is_empty()
+        || (layout.relocations.branch_routes.is_empty()
+            && layout.relocations.x86_jump_flips.is_empty())
+    {
         return Ok(());
     }
     let view = RelocationLayout::from_layout(layout);
@@ -25,8 +28,32 @@ pub(super) fn rewrite(
                 continue;
             };
             let base = view.outsecs[out.index()].addr + placement.offset;
-            for rela in file.relas_for(si)? {
-                let x86 = view.arch == Arch::X86_64 && rela.rtype() == R_X86_64_PLT32;
+            let id = bald_input_types::InputSectionId::from_usize_unchecked(fi, si);
+            for original in file.relas_for(si)? {
+                if view
+                    .deletions
+                    .section(id)
+                    .is_some_and(|d| d.erased(original.r_offset))
+                {
+                    continue;
+                }
+                let flip = view
+                    .x86_jump_flips
+                    .get(&id)
+                    .filter(|f| f.offset == original.r_offset);
+                let rewritten;
+                let rela = if let Some(flip) = flip {
+                    rewritten = bald_elf_abi::Rela {
+                        r_offset: original.r_offset,
+                        r_info: flip.target_info,
+                        r_addend: flip.target_addend,
+                    };
+                    &rewritten
+                } else {
+                    original
+                };
+                let x86 =
+                    view.arch == Arch::X86_64 && (rela.rtype() == R_X86_64_PLT32 || flip.is_some());
                 let arm = view.arch == Arch::Aarch64
                     && matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26);
                 if !x86 && !arm {
@@ -34,11 +61,12 @@ pub(super) fn rewrite(
                 }
                 let sym = rela.sym() as usize;
                 let Some((value, addend)) =
-                    super::target(files, resolution, &view, fi, sym, rela.r_addend)
+                    super::resolved_target(files, resolution, &view, fi, sym, rela.r_addend)
                 else {
                     continue;
                 };
-                let section = file.symbols[sym].sym_type() == STT_SECTION;
+                let section = file.symbols[sym].sym_type() == STT_SECTION
+                    || (x86 && rela.rtype() != R_X86_64_PLT32);
                 let key = if x86 && !section {
                     value
                 } else {
@@ -46,8 +74,15 @@ pub(super) fn rewrite(
                         .wrapping_add_signed(addend)
                         .wrapping_add(if x86 { 4 } else { 0 })
                 };
-                let Some(&destination) = layout.relocations.branch_routes.get(&key) else {
-                    continue;
+                let destination = match layout
+                    .relocations
+                    .branch_routes
+                    .get(&key)
+                    .filter(|_| !x86 || rela.rtype() == R_X86_64_PLT32)
+                {
+                    Some(&destination) => destination,
+                    None if flip.is_some() => key,
+                    None => continue,
                 };
                 let extra = if x86 {
                     if section { -4 } else { addend }

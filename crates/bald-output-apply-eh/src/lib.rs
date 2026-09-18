@@ -114,6 +114,7 @@ pub struct EhLayout<'a, 'link> {
     pub eh_sec: Option<OutputSectionId>,
     pub eh_hdr_sec: Option<OutputSectionId>,
     pub eh: &'a EhFrames,
+    pub deletions: &'a bald_layout_types::Deletions,
     pub values: &'a [&'link [SymbolValue]],
 }
 
@@ -261,7 +262,45 @@ pub fn write_eh_frame<'link>(
                 frag_addr + 8,
             )
             .with_context(|| format!("{}: bad FDE", obj.name))?;
-            fde_table.push((pc, frag_addr));
+            let mut empty_fde = false;
+            // x86 basic-block relaxation removes only a tail jump. Its FDE
+            // range is a constant (unlike RISC-V label-difference relocations).
+            if layout.arch == Arch::X86_64 && !layout.deletions.is_empty() {
+                for rela in bald_eh_frame::relas_for_frag(obj, frag)? {
+                    if rela.r_offset != u64::from(frag.in_off) + 8 {
+                        continue;
+                    }
+                    let symbol = &obj.symbols[rela.sym() as usize];
+                    let Some(section) = obj.sym_real_section(rela.sym() as usize) else {
+                        continue;
+                    };
+                    let id = bald_input_types::InputSectionId::new(frag.section.file(), section);
+                    if layout.deletions.section(id).is_none() {
+                        continue;
+                    }
+                    let width = match pc_enc & 0x0f {
+                        0 | 4 | 12 => 8,
+                        3 | 11 => 4,
+                        2 | 10 => 2,
+                        _ => bail!("unsupported FDE range encoding for basic-block relaxation"),
+                    };
+                    let start = symbol.st_value.wrapping_add_signed(rela.r_addend);
+                    let range = out
+                        .get_mut(dst_off + 8 + width..dst_off + 8 + 2 * width)
+                        .context("truncated FDE range")?;
+                    let mut raw = [0u8; 8];
+                    raw[..width].copy_from_slice(range);
+                    let size = layout
+                        .deletions
+                        .remap_size(id, start, u64::from_le_bytes(raw));
+                    range.copy_from_slice(&size.to_le_bytes()[..width]);
+                    empty_fde = size == 0;
+                    break;
+                }
+            }
+            if !empty_fde {
+                fde_table.push((pc, frag_addr));
+            }
 
             if recording {
                 fde_slots[frag.section.file().index()]

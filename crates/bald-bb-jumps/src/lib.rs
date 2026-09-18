@@ -1,0 +1,197 @@
+//! Delete x86-64 tail jumps to the following input section.
+use anyhow::Result;
+use bald_elf::{R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE};
+use bald_input_types::{FileRef, InputSectionId};
+use bald_layout_types::{Deletions, Layout, SectionDels, X86JumpFlip};
+use bald_output_apply_types::RelocationLayout;
+use bald_resolve_types::Resolution;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub struct Plan {
+    pub deletions: Deletions,
+    pub flips: FxHashMap<InputSectionId, X86JumpFlip>,
+}
+
+pub fn plan(
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &Layout,
+    folds: &[bald_input_types::SectionFold],
+) -> Result<Plan> {
+    let view = RelocationLayout::from_layout(layout);
+    let aliases: FxHashMap<_, _> = folds
+        .iter()
+        .map(|fold| (fold.removed(), fold.representative()))
+        .collect();
+    let canonical = |id| aliases.get(&id).copied().unwrap_or(id);
+    let mut sections = Vec::new();
+    let mut last_symbol = FxHashMap::<InputSectionId, u64>::default();
+    let mut references = FxHashSet::default();
+    for (fi, file) in files.iter().enumerate() {
+        for (index, symbol) in file.symbols.iter().enumerate() {
+            if let Some(section) = file.sym_real_section(index)
+                && symbol.st_value < file.sections[section.index()].sh_size
+            {
+                let id = canonical(InputSectionId::from_usize_unchecked(fi, section.index()));
+                let offset = symbol.st_value;
+                last_symbol
+                    .entry(id)
+                    .and_modify(|old| *old = (*old).max(offset))
+                    .or_insert(offset);
+            }
+        }
+        for si in 0..file.sections.len() {
+            for rela in file.relas_for(si)? {
+                let bias = match rela.rtype() {
+                    R_X86_64_PC32 | R_X86_64_PLT32 => 4,
+                    bald_elf::R_X86_64_64 | bald_elf::R_X86_64_32 | bald_elf::R_X86_64_32S => 0,
+                    _ => continue,
+                };
+                let index = rela.sym() as usize;
+                if index >= file.symbols.len() {
+                    continue;
+                }
+                let (target_file, target_symbol) = if index < file.first_global {
+                    (fi, index)
+                } else {
+                    let global = resolution.file_globals[fi][index - file.first_global];
+                    let bald_resolve_types::Definition::Section(origin) =
+                        resolution.globals[global.index()].def
+                    else {
+                        continue;
+                    };
+                    (origin.file.index(), origin.sym.index())
+                };
+                let object = &files[target_file];
+                if let Some(section) = object.sym_real_section(target_symbol) {
+                    let offset = object.symbols[target_symbol]
+                        .st_value
+                        .wrapping_add_signed(rela.r_addend)
+                        .wrapping_add(bias);
+                    references.insert((
+                        canonical(InputSectionId::from_usize_unchecked(
+                            target_file,
+                            section.index(),
+                        )),
+                        offset,
+                    ));
+                }
+            }
+        }
+    }
+    for (fi, file) in files.iter().enumerate() {
+        for (si, section) in file.sections.iter().enumerate() {
+            let id = InputSectionId::from_usize_unchecked(fi, si);
+            if section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR
+                || layout.sections.icf_folded.contains(&id)
+            {
+                continue;
+            }
+            let placement = &view.placements[fi][si];
+            let Some(out) = placement.out_sec.output_section() else {
+                continue;
+            };
+            if view.outsecs[out.index()].flags & SHF_WRITE != 0 {
+                continue;
+            }
+            sections.push((out, placement.offset, id));
+        }
+    }
+    sections.sort_unstable();
+    let mut plan = Plan {
+        deletions: Deletions::default(),
+        flips: FxHashMap::default(),
+    };
+    for pair in sections.windows(2) {
+        let (out, _, id) = pair[0];
+        let (next_out, next_offset, _) = pair[1];
+        if out != next_out {
+            continue;
+        }
+        let file = &files[id.file().index()];
+        let bytes = file.section_bytes(id.section().index())?;
+        let Some(start) = bytes.len().checked_sub(5) else {
+            continue;
+        };
+        if bytes[start] != 0xe9 || start > u32::MAX as usize {
+            continue;
+        }
+        if last_symbol
+            .get(&id)
+            .is_some_and(|&offset| offset > start as u64)
+            || (start as u64 + 1..bytes.len() as u64)
+                .any(|offset| references.contains(&(id, offset)))
+        {
+            continue;
+        }
+        let end = pair[0].1 + bytes.len() as u64 - view.deletions.total(id);
+        if next_offset != end && !layout.script.script_writes.is_empty() {
+            continue;
+        }
+        let relas = file.relas_for(id.section().index())?;
+        let direct = |kind| matches!(kind, R_X86_64_PC32 | R_X86_64_PLT32);
+        let Some(jump) = relas
+            .iter()
+            .find(|r| r.r_offset == (start + 1) as u64 && direct(r.rtype()))
+        else {
+            continue;
+        };
+        let next_addr = view.outsecs[out.index()].addr + next_offset;
+        let target = |sym, addend| {
+            bald_branch_chain::resolved_target(
+                files,
+                resolution,
+                &view,
+                id.file().index(),
+                sym,
+                addend,
+            )
+            .map(|(value, addend)| value.wrapping_add_signed(addend).wrapping_add(4))
+        };
+        if target(jump.sym() as usize, jump.r_addend) != Some(next_addr) {
+            let Some(cond_start) = start.checked_sub(6) else {
+                continue;
+            };
+            if bytes[cond_start] != 0x0f || bytes[cond_start + 1] & 0xf0 != 0x80 {
+                continue;
+            }
+            let Some(cond) = relas
+                .iter()
+                .find(|r| r.r_offset == (cond_start + 2) as u64 && direct(r.rtype()))
+            else {
+                continue;
+            };
+            if target(cond.sym() as usize, cond.r_addend) != Some(next_addr) {
+                continue;
+            }
+            // An independently named entry into the removed jump must keep
+            // its original taken destination after the condition is inverted.
+            let tail = start as u64;
+            if last_symbol
+                .get(&id)
+                .is_some_and(|&offset| offset >= start as u64)
+                || (tail..tail + 5).any(|address| references.contains(&(id, address)))
+            {
+                continue;
+            }
+            plan.flips.insert(
+                id,
+                X86JumpFlip {
+                    offset: cond.r_offset,
+                    target_info: jump.r_info,
+                    target_addend: jump.r_addend,
+                },
+            );
+        }
+        plan.deletions
+            .insert(id, SectionDels::new(vec![(start as u32, 5)]));
+    }
+    // Folded aliases retain their representative's byte geometry even when
+    // deleting a whole jump block makes several placements share one address.
+    for fold in folds {
+        if let Some(dels) = plan.deletions.section(fold.representative()).cloned() {
+            plan.deletions.insert(fold.removed(), dels);
+        }
+    }
+    Ok(plan)
+}

@@ -257,6 +257,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             veneers: Vec::new(),
             veneer_route: FxHashMap::default(),
             branch_routes: FxHashMap::default(),
+            x86_jump_flips: FxHashMap::default(),
         },
         image: ImageLayout {
             segments,

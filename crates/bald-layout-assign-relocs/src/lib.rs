@@ -188,7 +188,43 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             } else {
                                 match plain {
                                     Some(tp) => {
-                                        (section_sym[tp.out_sec.output_index()], tp.offset as i64)
+                                        let input = InputSectionId::new(
+                                            bald_input_types::FileId::from_usize_unchecked(fi),
+                                            obj.sym_real_section(si).unwrap(),
+                                        );
+                                        let bias = if obj.e_machine == bald_elf::EM_X86_64 {
+                                            let offset = rela.r_offset as usize;
+                                            let bytes = obj.section_bytes(shndx)?;
+                                            let branch = rela.rtype() == bald_elf::R_X86_64_PLT32
+                                                || (rela.rtype() == bald_elf::R_X86_64_PC32
+                                                    && obj.sections[shndx].sh_flags
+                                                        & bald_elf::SHF_EXECINSTR
+                                                        != 0
+                                                    && offset > 0
+                                                    && (matches!(
+                                                        bytes.get(offset - 1),
+                                                        Some(0xe8 | 0xe9)
+                                                    ) || (offset > 1
+                                                        && bytes.get(offset - 2) == Some(&0x0f)
+                                                        && bytes
+                                                            .get(offset - 1)
+                                                            .is_some_and(|b| b & 0xf0 == 0x80))));
+                                            if branch { 4 } else { 0 }
+                                        } else {
+                                            0
+                                        };
+                                        let addend = deletions.remap_addend(
+                                            input,
+                                            local.st_value,
+                                            rela.r_addend,
+                                            bias,
+                                        );
+                                        (
+                                            section_sym[tp.out_sec.output_index()],
+                                            (tp.offset as i64)
+                                                .wrapping_add(addend)
+                                                .wrapping_sub(rela.r_addend),
+                                        )
                                     }
                                     None => (0, 0),
                                 }

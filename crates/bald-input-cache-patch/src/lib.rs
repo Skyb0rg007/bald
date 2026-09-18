@@ -521,6 +521,15 @@ pub fn build_patch_file(
         symsize_commits.append(&mut size_field_writes);
     }
     if defer_eh {
+        // Instruction deletion also rewrites constant FDE ranges. Such bodies
+        // need the layout pass; restoring only pointer relocations is unsafe.
+        if pb
+            .jobs
+            .iter()
+            .any(|(section, &(_, size))| size < u64::from(pb.sizes[section.index()]))
+        {
+            return None;
+        }
         let eh_shndx = pb.eh_shndx?;
         let i = eh_shndx.index();
         let hash_fields = pb.hash_field_offsets(eh_shndx)?;

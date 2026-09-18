@@ -236,6 +236,7 @@ struct BuildInputs<'a, 'link> {
 struct RetryOptions {
     arch: Arch,
     relax: bool,
+    optimize_bb_jumps: bool,
     aarch64_branch_range: i64,
 }
 
@@ -263,6 +264,8 @@ where
         retry: RetryOptions {
             arch: inputs.options.target.arch,
             relax: inputs.options.target.relax,
+            optimize_bb_jumps: inputs.options.target.optimize_bb_jumps
+                && !inputs.options.image.relocatable,
             aarch64_branch_range: inputs.options.target.aarch64_branch_range,
         },
     }
@@ -290,8 +293,8 @@ pub fn compute<'link>(
     let files = inputs.files;
     let mut layout = compute_impl(diagnostics, cache, inputs, resolution, pre)
         .with_kind(ErrorKind::MalformedInput)?;
-    if branch_to_branch {
-        bald_branch_chain::optimize(files, resolution, &mut layout)
+    if branch_to_branch || !layout.relocations.x86_jump_flips.is_empty() {
+        bald_branch_chain::optimize(files, resolution, &mut layout, branch_to_branch)
             .with_kind(ErrorKind::MalformedInput)?;
     }
     Ok(layout)
@@ -358,6 +361,9 @@ fn compute_inner<'link>(
         pre,
         relr_size_hint,
     )?;
+    if retry.arch == Arch::X86_64 && retry.optimize_bb_jumps {
+        return relax_basic_blocks(diagnostics, cache, plan, resolution, layout, relr_size_hint);
+    }
     if retry.arch == Arch::Riscv64 {
         return match retry.relax {
             true => relax_layout(
@@ -458,6 +464,44 @@ fn compute_inner<'link>(
         range,
     )?;
     Ok(layout)
+}
+
+fn relax_basic_blocks<'link>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
+    plan: &LayoutPlan<'_, 'link>,
+    resolution: &mut Resolution<'link>,
+    mut layout: Layout<'link>,
+    relr_size_hint: u64,
+) -> Result<Layout<'link>> {
+    let mut cycle = RelaxationCycle::new(layout.relocations.deletions.clone());
+    loop {
+        let next = bald_bb_jumps::plan(
+            plan.build_inputs.files,
+            resolution,
+            &layout,
+            plan.build_inputs.folds,
+        )?;
+        if next.deletions == layout.relocations.deletions {
+            layout.relocations.x86_jump_flips = next.flips;
+            return Ok(layout);
+        }
+        anyhow::ensure!(
+            !cycle.repeats(&next.deletions),
+            "basic-block relaxation does not converge"
+        );
+        layout = build(
+            diagnostics,
+            cache,
+            &plan.build_inputs,
+            &plan.build_options,
+            resolution,
+            None,
+            next.deletions,
+            None,
+            relr_size_hint,
+        )?;
+    }
 }
 
 /// riscv64: relax the layout by deleting now-unnecessary instruction bytes,

@@ -26,6 +26,7 @@ pub struct TargetOptions {
     pub relax: bool,
     pub relax_gp: bool,
     pub branch_to_branch: bool,
+    pub optimize_bb_jumps: bool,
 }
 
 /// Whole-image and program-header policy.

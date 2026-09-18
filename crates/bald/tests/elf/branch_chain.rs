@@ -249,3 +249,272 @@ ret
     let exe = t.link_ok(&["--no-fork"]);
     assert_eq!(run(&exe).status.code(), Some(7));
 }
+
+#[test]
+fn basic_block_fallthrough_deletes_jumps_and_inverts_conditions() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "blocks.s",
+        r#"
+.section .text.choose,"ax"
+.globl choose
+.type choose,@function
+choose:
+.cfi_startproc
+test %edi,%edi
+jne yes
+jmp no
+.cfi_endproc
+.size choose, .-choose
+.section .text.yes,"ax"
+.globl yes
+.type yes,@function
+yes:
+.cfi_startproc
+mov $42,%eax
+ret
+.cfi_endproc
+.size yes, .-yes
+.section .text.no,"ax"
+.globl no
+.type no,@function
+no:
+.cfi_startproc
+mov $7,%eax
+jmp done
+.cfi_endproc
+.size no, .-no
+.Lno_end:
+.section .data.end,"aw"
+.globl end_pointer
+end_pointer: .quad .Lno_end
+.section .text.done,"ax"
+.globl done
+done: ret
+.section .text._start,"ax"
+.globl _start
+_start:
+xor %edi,%edi
+call choose
+cmp $7,%eax
+jne fail
+mov $1,%edi
+call choose
+cmp $42,%eax
+jne fail
+xor %edi,%edi
+jmp exit
+fail: mov $1,%edi
+exit: mov $60,%eax
+syscall
+"#,
+        &[],
+    );
+    let plain = t.path("plain");
+    t.link_ok(&["--no-branch-to-branch", "-o", plain.to_str().unwrap()]);
+    let optimized = t.link_ok(&[
+        "--no-branch-to-branch",
+        "--optimize-bb-jumps",
+        "--emit-relocs",
+    ]);
+    assert_eq!(run(&plain).status.code(), Some(0));
+    assert_eq!(run(&optimized).status.code(), Some(0));
+    let disassembly = dump(&optimized);
+    let body = disassembly
+        .split("<choose>:")
+        .nth(1)
+        .unwrap()
+        .split("\n\n")
+        .next()
+        .unwrap();
+    assert!(body.contains("je\t") && !body.contains("jmp"), "{body}");
+    let check = Command::new("python3")
+        .arg("-c")
+        .arg(
+            r#"
+import struct, sys
+b = open(sys.argv[1], 'rb').read()
+u64 = lambda p: struct.unpack_from('<Q', b, p)[0]
+u32 = lambda p: struct.unpack_from('<I', b, p)[0]
+shoff, shnum = u64(40), struct.unpack_from('<H', b, 60)[0]
+s = [struct.unpack_from('<IIQQQQIIQQ', b, shoff + i*64) for i in range(shnum)]
+st = next(x for x in s if x[1] == 2)
+strings = s[st[6]]
+names = b[strings[4]:strings[4]+strings[5]]
+syms = {}
+for p in range(st[4], st[4]+st[5], 24):
+    name = names[u32(p):].split(b'\0')[0]
+    syms[name] = (u64(p+8), u64(p+16))
+assert syms[b'choose'][1] == 8, syms[b'choose']
+assert syms[b'no'][1] == 5, syms[b'no']
+ptr = syms[b'end_pointer'][0]
+data = next(x for x in s if x[3] <= ptr < x[3]+x[5] and x[2] & 2)
+assert u64(data[4]+ptr-data[3]) == syms[b'no'][0]+5
+shstr = s[struct.unpack_from('<H', b, 62)[0]]
+section_names = b[shstr[4]:shstr[4]+shstr[5]]
+eh = next(x for x in s if section_names[x[0]:].split(b'\0')[0] == b'.eh_frame')
+p = eh[4]
+found = {}
+while p < eh[4]+eh[5]:
+    length = u32(p)
+    if not length: break
+    if u32(p+4):
+        start = eh[3]+p+8-eh[4]+struct.unpack_from('<i', b, p+8)[0]
+        found[start] = u32(p+12)
+    p += 4+length
+assert found[syms[b'choose'][0]] == 8, found
+assert found[syms[b'no'][0]] == 5, found
+
+for r in s:
+    if r[1] != 4: continue
+    target, symbols = s[r[7]], s[r[6]]
+    for p in range(r[4], r[4]+r[5], 24):
+        place, info, addend = struct.unpack_from('<QQq', b, p)
+        if info & 0xffffffff not in (2,4): continue
+        expected = u64(symbols[4]+(info>>32)*24+8) + addend - place
+        actual = u32(target[4]+place-target[3])
+        assert actual == expected & 0xffffffff, (hex(place),hex(actual),hex(expected))
+"#,
+        )
+        .arg(&optimized)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let frames = Command::new("llvm-readelf")
+        .args(["--unwind"])
+        .arg(&optimized)
+        .output()
+        .unwrap();
+    assert!(
+        frames.status.success(),
+        "{}",
+        String::from_utf8_lossy(&frames.stderr)
+    );
+}
+
+#[test]
+fn compiler_basic_blocks_preserve_exception_unwinding() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let source = t.path("exceptions.cpp");
+    std::fs::write(
+        &source,
+        r#"
+volatile int input;
+__attribute__((noinline)) int choose(int x) {
+    if (x == 7) throw 42;
+    if (x > 3) return x * 5;
+    return x + 2;
+}
+int main() {
+    for (int i=0; i<10; ++i) {
+        input = i;
+        try { int r = choose(input); if (r != (i > 3 ? i*5 : i+2)) return 1; }
+        catch (int x) { if (i != 7 || x != 42) return 2; }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let exe = t.path("exceptions");
+    let out = Command::new("clang++")
+        .args(["-O2", "-g", "-fbasic-block-sections=all"])
+        .arg(format!("--ld-path={}", env!("CARGO_BIN_EXE_bald")))
+        .arg("-Wl,--optimize-bb-jumps,--no-fork")
+        .arg(&source)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(run(&exe).status.code(), Some(0));
+}
+
+#[test]
+fn empty_folded_jump_blocks_keep_aliases_and_converge() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "folded.s",
+        r#"
+.section .text.a,"ax"
+.globl a
+.type a,@function
+a: jmp finish
+.size a,.-a
+.section .text.b,"ax"
+.globl b
+.type b,@function
+b: jmp finish
+.size b,.-b
+.section .text.finish,"ax"
+.globl finish
+finish: mov $42,%edi
+mov $60,%eax
+syscall
+.section .text._start,"ax"
+.globl _start
+_start: call a
+"#,
+        &[],
+    );
+    let out = t.link_ok(&["--icf=all", "--optimize-bb-jumps", "--emit-relocs"]);
+    assert_eq!(run(&out).status.code(), Some(42));
+    let nm = Command::new("nm").args(["-S"]).arg(&out).output().unwrap();
+    let text = String::from_utf8(nm.stdout).unwrap();
+    let address = |name: &str| {
+        text.lines()
+            .find(|l| l.split_whitespace().last() == Some(name))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+    };
+    assert_eq!(address("a"), address("b"));
+    assert_eq!(address("a"), address("finish"));
+}
+
+#[test]
+fn basic_blocks_do_not_fall_through_script_data() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "gap.s",
+        r#"
+.section .text.start,"ax"
+.globl _start
+_start: mov $42,%edi
+jmp done
+.section .text.done,"ax"
+.globl done
+done: mov $60,%eax
+syscall
+"#,
+        &[],
+    );
+    let script = t.path("gap.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { . = 0x400000; .text : { *(.text.start) BYTE(0xcc) *(.text.done) } }",
+    )
+    .unwrap();
+    let out = t.link_ok(&["--optimize-bb-jumps", "-T", script.to_str().unwrap()]);
+    assert_eq!(run(&out).status.code(), Some(42));
+}

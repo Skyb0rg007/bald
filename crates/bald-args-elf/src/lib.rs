@@ -504,6 +504,7 @@ pub struct OptimizationArgs {
     pub relax: bool,
     pub relax_gp: bool,
     pub branch_to_branch: bool,
+    pub optimize_bb_jumps: bool,
     /// `--oformat binary`: write the loadable image itself — no ELF headers,
     /// sections laid out by load address — which is what a flash programmer
     /// takes and what `objcopy -O binary` produces from an ELF.

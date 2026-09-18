@@ -113,13 +113,14 @@ impl Placement {
     }
 }
 
-/// riscv64 linker relaxation removes instruction bytes from sections (an
+/// Instruction relaxation removes bytes from sections (a RISC-V
 /// `auipc+jalr` call collapses to `jal`, a `lui+addi` pair to a
 /// gp-relative `addi`, and R_RISCV_ALIGN padding shrinks to the minimum).
 /// This records, per input section, the byte ranges deleted — sorted, non
 /// overlapping — so every symbol value, relocation offset, and copied byte
 /// downstream maps through the same view. Empty for every non-relaxed
-/// section (and every x86-64/aarch64 link), where all maps are the identity.
+/// section, where all maps are the identity. x86-64 basic-block relaxation
+/// uses the same ranges for deleted tail jumps.
 /// A section's deletions: sorted `(start offset, byte count)` ranges, plus a
 /// prefix sum `cum` where `cum[k]` is the total bytes deleted by `dels[..k]`.
 /// The prefix sum lets `remap` binary-search instead of scanning every deletion
@@ -179,7 +180,13 @@ impl SectionDels {
     /// it emits describes the image.
     #[inline]
     pub fn erased(&self, off: u64) -> bool {
-        self.deleted_at(off) || self.rebased(off).is_some()
+        let index = self
+            .dels
+            .partition_point(|&(start, _)| u64::from(start) <= off);
+        (index > 0 && {
+            let (start, size) = self.dels[index - 1];
+            off < u64::from(start) + u64::from(size)
+        }) || self.rebased(off).is_some()
     }
 
     /// The base register the low part at input offset `off` now reads from,
@@ -351,6 +358,33 @@ pub struct Deletions {
 }
 
 impl Deletions {
+    /// Length of an input range after instruction deletion.
+    #[inline]
+    pub fn remap_size(&self, section: InputSectionId, start: u64, size: u64) -> u64 {
+        let Some(end) = start.checked_add(size) else {
+            return size;
+        };
+        self.remap(section, end)
+            .saturating_sub(self.remap(section, start))
+    }
+
+    /// Remap a section-symbol reference, keeping the relocation's PC bias.
+    #[inline]
+    pub fn remap_addend(&self, section: InputSectionId, base: u64, addend: i64, bias: i64) -> i64 {
+        if self.is_empty() {
+            return addend;
+        }
+        let Some(offset) = addend
+            .checked_add(bias)
+            .and_then(|a| base.checked_add_signed(a))
+        else {
+            return addend;
+        };
+        self.remap(section, offset)
+            .wrapping_sub(self.remap(section, base))
+            .wrapping_sub(bias as u64) as i64
+    }
+
     pub fn insert(&mut self, section: InputSectionId, deletions: SectionDels) {
         self.map.insert(section, deletions);
     }
@@ -364,7 +398,7 @@ impl Deletions {
     /// it runs once per section symbol in layout.
     #[inline]
     pub fn remap(&self, section: InputSectionId, off: u64) -> u64 {
-        // No relaxation (every x86-64/aarch64 link): identity, no map lookup.
+        // No relaxation: identity, no map lookup.
         if self.map.is_empty() {
             return off;
         }

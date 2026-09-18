@@ -129,6 +129,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         relax: args.elf.optimization.relax,
         relax_gp: args.elf.optimization.relax_gp,
         branch_to_branch: args.elf.optimization.branch_to_branch,
+        optimize_bb_jumps: args.elf.optimization.optimize_bb_jumps,
     };
     let image = ImageOptions {
         entry: &args.common.entry,

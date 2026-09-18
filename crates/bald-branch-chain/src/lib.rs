@@ -36,6 +36,13 @@ pub fn collect(
             let base = layout.outsecs[output.index()].addr + placement.offset;
             let bytes = file.section_bytes(si)?;
             for rela in file.relas_for(si)? {
+                if layout
+                    .deletions
+                    .section(InputSectionId::from_usize_unchecked(fi, si))
+                    .is_some_and(|d| d.erased(rela.r_offset))
+                {
+                    continue;
+                }
                 let off = rela.r_offset as usize;
                 let start = match layout.arch {
                     Arch::X86_64
@@ -57,7 +64,7 @@ pub fn collect(
                     }
                     _ => continue,
                 };
-                let Some((target, addend)) = target(
+                let Some((target, addend)) = resolved_target(
                     files,
                     resolution,
                     layout,
@@ -82,13 +89,16 @@ pub fn optimize(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &mut bald_layout_types::Layout,
+    enabled: bool,
 ) -> Result<()> {
-    layout.relocations.branch_routes =
-        collect(files, resolution, &RelocationLayout::from_layout(layout))?;
+    if enabled {
+        layout.relocations.branch_routes =
+            collect(files, resolution, &RelocationLayout::from_layout(layout))?;
+    }
     retained::rewrite(files, resolution, layout)
 }
 
-fn target(
+pub fn resolved_target(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &RelocationLayout<'_, '_>,
@@ -98,6 +108,17 @@ fn target(
 ) -> Option<(u64, i64)> {
     let file = &files[fi];
     let mut target = layout.values[fi].get(sym)?.get()?;
+    if layout.arch == Arch::X86_64
+        && file.symbols[sym].sym_type() == bald_elf::STT_SECTION
+        && let Some(section) = file.sym_real_section(sym)
+    {
+        addend = layout.deletions.remap_addend(
+            InputSectionId::from_usize_unchecked(fi, section.index()),
+            file.symbols[sym].st_value,
+            addend,
+            4,
+        );
+    }
     if let Some(dynamic) = layout.dynamic.as_ref().filter(|d| d.shared) {
         let id = InputSymbolId::new(
             InputSectionId::from_usize_unchecked(fi, 0).file(),

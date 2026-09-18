@@ -796,6 +796,14 @@ pub struct DynamicState {
     pub gnu_unique: bool,
 }
 
+/// Conditional branch whose following unconditional jump became fallthrough.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct X86JumpFlip {
+    pub offset: u64,
+    pub target_info: u64,
+    pub target_addend: i64,
+}
+
 pub struct RelocationLayout {
     /// `--emit-relocs`: the relocation sections to write.
     pub emit_relocs: Vec<OutputRelocationSection>,
@@ -807,7 +815,7 @@ pub struct RelocationLayout {
     /// `GF_BASE_REL` incorporates the import/copy/PLT and preemption decisions,
     /// so dynamic counting and emission need one dense load per target.
     pub global_flags: Vec<u8>,
-    /// riscv64 relaxation deletions, applied when copying section bytes and
+    /// Instruction deletions, applied when copying section bytes and
     /// when mapping symbol values / relocation offsets. Empty otherwise.
     pub deletions: Deletions,
     /// AArch64 range-extension thunks.
@@ -816,6 +824,7 @@ pub struct RelocationLayout {
     pub veneer_route: FxHashMap<u64, u64>,
     /// Final destinations of immutable unconditional branch chains.
     pub branch_routes: FxHashMap<u64, u64>,
+    pub x86_jump_flips: FxHashMap<InputSectionId, X86JumpFlip>,
 }
 
 pub struct ImageLayout {

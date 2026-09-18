@@ -19,6 +19,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
+        "--optimize-bb-jumps" => state.optimization.optimize_bb_jumps = true,
+        "--no-optimize-bb-jumps" => state.optimization.optimize_bb_jumps = false,
         "--branch-to-branch" => state.optimization.branch_to_branch = true,
         "--no-branch-to-branch" => state.optimization.branch_to_branch = false,
         // Call-graph ordering: hot callers and callees onto the same

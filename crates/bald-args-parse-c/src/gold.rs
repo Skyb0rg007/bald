@@ -158,15 +158,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // `--fortran-common`: an archive member defining a common symbol
         // is extracted to upgrade it, which is bald's extraction rule.
         // `--ignore-function-address-equality`: permission for an
-        // optimization bald does not perform. `--no-optimize-bb-jumps`,
-        // `--no-relax-gp`: optimizations bald does not perform either.
+        // optimization bald does not perform.
         // `--mmap-output-file`: bald always writes through a mapping.
         // `--fat-lto-objects`: a fat object's IR is what bald's plugin
         // claims. `--no-dependent-libraries`: bald does not add
         // libraries an object asks for (see the warning below).
         "--fortran-common"
         | "--ignore-function-address-equality"
-        | "--no-optimize-bb-jumps"
         | "--mmap-output-file"
         | "--fat-lto-objects"
         | "--no-warn-ifunc-textrel" => {}
@@ -178,10 +176,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--rsp-quoting=posix" => {}
         // ---- refused by name, with the reason
-        "--optimize-bb-jumps" => bail!(
-            "--optimize-bb-jumps is not implemented: it rewrites jumps between \
-                 basic-block sections, which changes the instructions in the output"
-        ),
         "--no-mmap-output-file" => bail!(
             "--no-mmap-output-file is not implemented: bald writes every output \
                  through a mapping, and the copy path it asks for does not exist"

@@ -238,7 +238,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             } else {
                                 global.value.resolved_value()
                             },
-                            st_size: symbol.st_size,
+                            st_size: placed.map_or(symbol.st_size, |(section, _)| {
+                                self.deletions.remap_size(
+                                    bald_input_types::InputSectionId::new(reference.file, section),
+                                    symbol.st_value,
+                                    symbol.st_size,
+                                )
+                            }),
                         },
                         name: global.name,
                         origin: Some(reference),
@@ -427,7 +433,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         } else {
                             value
                         },
-                        st_size: symbol.st_size,
+                        st_size: self.deletions.remap_size(
+                            bald_input_types::InputSectionId::from_usize_unchecked(
+                                reference.file.index(),
+                                shndx as usize,
+                            ),
+                            symbol.st_value,
+                            symbol.st_size,
+                        ),
                     },
                     name: global.name,
                 }));
@@ -704,7 +717,16 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
                 } else {
                     values[index].resolved_value()
                 },
-                st_size: symbol.st_size,
+                st_size: placed.map_or(symbol.st_size, |(section, _)| {
+                    context.deletions.remap_size(
+                        bald_input_types::InputSectionId::new(
+                            FileId::from_usize_unchecked(file_index),
+                            section,
+                        ),
+                        symbol.st_value,
+                        symbol.st_size,
+                    )
+                }),
             },
             object.sym_name(symbol),
         ));

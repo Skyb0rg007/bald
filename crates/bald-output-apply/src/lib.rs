@@ -111,6 +111,8 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
     };
 
     let mut merge_state = MergeState::new();
+    let section_deletions = layout.deletions.section(job.section);
+    let jump_flip = layout.x86_jump_flips.get(&job.section);
     let mut i = 0;
     // Four things were tried in this loop and none paid. Recorded with their
     // measurements so the next person spends the time elsewhere.
@@ -182,13 +184,30 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
     //    anywhere by more than 0.29%. The table is at `FRAG_BUCKET_SHIFT`.
     //    Closed — the constant is already right.
     while i < relas.len() {
-        let rela = if MERGE_FIRST {
+        let mut rela = if MERGE_FIRST {
             // SAFETY: the loop condition proves `i < relas.len()`.
             unsafe { relas.get_unchecked(i) }
         } else {
             &relas[i]
         };
         i += 1;
+        if section_deletions.is_some_and(|d| d.erased(rela.r_offset)) {
+            continue;
+        }
+        let rewritten;
+        if let Some(flip) = jump_flip.filter(|f| f.offset == rela.r_offset) {
+            rewritten = bald_elf_abi::Rela {
+                r_offset: rela.r_offset,
+                r_info: flip.target_info,
+                r_addend: flip.target_addend,
+            };
+            rela = &rewritten;
+            let opcode = usize::try_from(flip.offset)?
+                .checked_sub(1)
+                .ok_or_else(|| anyhow::anyhow!("invalid branch flip offset"))?;
+            *dst.get_mut(opcode)
+                .ok_or_else(|| anyhow::anyhow!("branch flip outside section"))? ^= 1;
+        }
         let off = rela.r_offset as usize;
         let rtype = rela.rtype();
         // R_X86_64_NONE and R_386_NONE are both zero.
@@ -213,6 +232,28 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
         let (value, is_merge) =
             merge::symbol_value::<MERGE_FIRST>(obj, values, merge_sym, sym_idx)?;
         let mut a = rela.r_addend;
+        if !A64
+            && !X86
+            && !is_merge
+            && !layout.deletions.is_empty()
+            && obj.symbols[sym_idx].sym_type() == bald_elf::STT_SECTION
+            && let Some(section) = obj.sym_real_section(sym_idx)
+        {
+            let branch = rtype == bald_elf::R_X86_64_PLT32
+                || (rtype == bald_elf::R_X86_64_PC32
+                    && obj.sections[shndx].sh_flags & bald_elf::SHF_EXECINSTR != 0
+                    && off > 0
+                    && (matches!(src.get(off - 1), Some(0xe8 | 0xe9))
+                        || (off > 1
+                            && src.get(off - 2) == Some(&0x0f)
+                            && src.get(off - 1).is_some_and(|b| b & 0xf0 == 0x80))));
+            a = layout.deletions.remap_addend(
+                bald_input_types::InputSectionId::new(job.section.file(), section),
+                obj.symbols[sym_idx].st_value,
+                a,
+                if branch { 4 } else { 0 },
+            );
+        }
         let mut s = value as i64;
         // Section-symbol references into SHF_MERGE sections: the addend
         // selects a fragment whose output position is independent of its
