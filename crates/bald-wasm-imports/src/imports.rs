@@ -148,7 +148,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             );
             let compatible = match s.kind {
                 0 => {
-                    export.kind == wasmparser::ExternalKind::Func
+                    export.kind == bald_wasm_dso::dso::ExternalKind::Func
                         && (!opts.check_shared_signatures
                             || library.types.equivalent(
                                 export.type_index,
@@ -157,11 +157,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                             ))
                 }
                 1 => {
-                    export.kind == wasmparser::ExternalKind::Global
+                    export.kind == bald_wasm_dso::dso::ExternalKind::Global
                         && export.ty == u32::from(pointer_type)
                 }
                 2 => {
-                    export.kind == wasmparser::ExternalKind::Global
+                    export.kind == bald_wasm_dso::dso::ExternalKind::Global
                         && crate::types::same_value(
                             export.ty,
                             &library.types,
@@ -170,7 +170,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         )
                 }
                 4 => {
-                    export.kind == wasmparser::ExternalKind::Tag
+                    export.kind == bald_wasm_dso::dso::ExternalKind::Tag
                         && library.types.equivalent(
                             export.type_index,
                             &o.type_info,

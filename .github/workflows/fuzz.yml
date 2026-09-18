@@ -28,7 +28,7 @@ jobs:
           - shard: object-inputs
             targets: parse_object scan_member parse_archive shared_object cache_decoders codecs
           - shard: formats-and-cli
-            targets: macho_input coff_input wasm_input wasm_sections wasm_values wasm_const_expr wasm_instructions wasm_recursive_types arguments response_file linker_script
+            targets: macho_input coff_input wasm_input wasm_sections wasm_values wasm_const_expr wasm_instructions wasm_recursive_types wasm_dso arguments response_file linker_script
     env:
       FUZZ_SECONDS: ${{ inputs.seconds || 60 }}
     steps:

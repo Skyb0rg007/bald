@@ -41,6 +41,6 @@ codegen-units = 16
 # linker pools a longer ready window between Bald's short parallel phases.
 # See third-party/rayon-core/BALD-PATCH.md.
 [patch.crates-io]
-# Remaining interface readers and test oracles; see third-party/wasmparser/BALD-PATCH.md.
+# Development-only differential oracles; see third-party/wasmparser/BALD-PATCH.md.
 wasmparser = { path = "third-party/wasmparser" }
 rayon-core = { path = "third-party/rayon-core" }

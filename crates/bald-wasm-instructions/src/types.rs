@@ -34,7 +34,7 @@ fn read_heap(reader: &mut Reader<'_>) -> Result<Option<(u32, bool)>> {
         }
     }
 }
-impl<F: FnMut(Operand) -> Result<()>> Scan<'_, F> {
+impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool> Scan<'_, F, INTERFACE> {
     // Locals historically parse a broader grammar than Bald's packed object
     // types. Reuse that codec for scalars and ordinary abbreviations.
     pub(super) fn value(&mut self, local: bool) -> Result<()> {
@@ -56,7 +56,13 @@ impl<F: FnMut(Operand) -> Result<()>> Scan<'_, F> {
             }
             0x63 | 0x64 => {
                 self.reader.pos += 1;
-                self.heap(local, false)?;
+                if INTERFACE {
+                    if let Some((index, _)) = read_heap(&mut self.reader)? {
+                        ensure!(index < 1 << 20, "reference type index too large");
+                    }
+                } else {
+                    self.heap(local, false)?;
+                }
             }
             _ => bail!("invalid value type"),
         }
@@ -67,12 +73,12 @@ impl<F: FnMut(Operand) -> Result<()>> Scan<'_, F> {
         if let Some((index, exact)) = read_heap(&mut self.reader)? {
             if exact {
                 ensure!(
-                    local && index < 1 << 20,
+                    INTERFACE || (local && index < 1 << 20),
                     "unsupported type-bearing instruction in GC object"
                 );
             } else {
                 ensure!(
-                    !unhandled,
+                    INTERFACE || !unhandled,
                     "unsupported type-bearing instruction in GC object"
                 );
                 (self.emit)(Operand {
@@ -93,6 +99,9 @@ impl<F: FnMut(Operand) -> Result<()>> Scan<'_, F> {
                 ensure!(index < 1 << 20, "cast type index too large");
                 expected += 1;
             }
+        }
+        if INTERFACE {
+            return Ok(());
         }
         // Preserve the old two-s33 relocation walk even for shared/exact heap
         // prefixes, whose grammar spans more bytes than a single signed LEB.

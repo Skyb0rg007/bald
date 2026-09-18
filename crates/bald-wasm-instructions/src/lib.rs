@@ -22,11 +22,11 @@ pub struct Operand {
     pub index: u32,
 }
 
-struct Scan<'a, F> {
+struct Scan<'a, F, const INTERFACE: bool = false> {
     reader: Reader<'a>,
     emit: F,
 }
-impl<F: FnMut(Operand) -> Result<()>> Scan<'_, F> {
+impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool> Scan<'_, F, INTERFACE> {
     fn index(&mut self, kind: Kind) -> Result<()> {
         let start = self.reader.pos;
         let index = self.reader.u32()?;
@@ -84,7 +84,7 @@ impl<F: FnMut(Operand) -> Result<()>> Scan<'_, F> {
 /// Callback offsets refer to `bytes`, including the local declaration prefix.
 /// As in the previous scanner, this does not require a final end instruction.
 pub fn scan(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()> {
-    let mut s = Scan {
+    let mut s = Scan::<_, false> {
         reader: Reader::new(bytes),
         emit,
     };
@@ -92,6 +92,41 @@ pub fn scan(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()>
         s.reader.u32()?;
         s.value(true)?;
     }
+    operators(&mut s)
+}
+
+/// Skip one DSO initializer using the same instruction grammar as the body
+/// scanner, without relocation policy or operand-stack validation.
+pub fn skip_expression(reader: &mut Reader<'_>) -> Result<()> {
+    let mut s = Scan::<_, true> {
+        reader: Reader {
+            bytes: reader.bytes,
+            pos: reader.pos,
+        },
+        emit: |_| Ok(()),
+    };
+    operators(&mut s)?;
+    reader.pos = s.reader.pos;
+    Ok(())
+}
+
+/// Skip the broader value-type grammar used by opaque DSO table/import types.
+pub fn skip_value(reader: &mut Reader<'_>) -> Result<()> {
+    let mut s = Scan::<_, true> {
+        reader: Reader {
+            bytes: reader.bytes,
+            pos: reader.pos,
+        },
+        emit: |_| Ok(()),
+    };
+    s.value(true)?;
+    reader.pos = s.reader.pos;
+    Ok(())
+}
+
+fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool>(
+    s: &mut Scan<'_, F, INTERFACE>,
+) -> Result<()> {
     let mut parents = Vec::new();
     let mut frame = Some(0);
     while !s.reader.done() {
@@ -99,7 +134,8 @@ pub fn scan(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()>
             frame.is_some(),
             "operators remaining after end of function body"
         );
-        match s.reader.byte()? {
+        let opcode = s.reader.byte()?;
+        match opcode {
             0x00 | 0x01 | 0x0a | 0x0f | 0x1a | 0x1b | 0x45..=0xc4 | 0xd1 | 0xd3 | 0xd4 => {}
             op @ (0x02..=0x04 | 0x06) => {
                 s.block()?;
@@ -124,6 +160,13 @@ pub fn scan(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()>
             }
             0x0b => {
                 frame = parents.pop();
+                if INTERFACE {
+                    ensure!(
+                        frame.is_none(),
+                        "control frames remain at end of expression"
+                    );
+                    return Ok(());
+                }
             }
             0x08
             | 0x09
@@ -188,9 +231,23 @@ pub fn scan(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()>
             0xfc => s.bulk()?,
             0xfd => s.simd()?,
             0xfe => s.atomic()?,
+            0xe0 | 0xe1 | 0xe6 if INTERFACE => {
+                s.skip_indices(if opcode == 0xe0 { 1 } else { 2 })?
+            }
+            0xe3..=0xe5 if INTERFACE => {
+                s.skip_indices(if opcode == 0xe4 { 2 } else { 1 })?;
+                let n = s.reader.u32()?;
+                ensure!(n <= 10_000, "too many resume handlers");
+                for _ in 0..n {
+                    let kind = s.reader.byte()?;
+                    ensure!(kind <= 1, "invalid resume handler");
+                    s.skip_indices(if kind == 0 { 2 } else { 1 })?;
+                }
+            }
             0xe0 | 0xe1 | 0xe3..=0xe6 => bail!("unsupported type-bearing instruction in GC object"),
             _ => bail!("unsupported or malformed instruction"),
         }
     }
+    ensure!(!INTERFACE, "unterminated initializer");
     Ok(())
 }

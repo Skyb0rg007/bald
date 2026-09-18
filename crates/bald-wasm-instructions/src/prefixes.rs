@@ -1,5 +1,5 @@
 use super::*;
-impl<F: FnMut(Operand) -> Result<()>> Scan<'_, F> {
+impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool> Scan<'_, F, INTERFACE> {
     pub(super) fn gc(&mut self) -> Result<()> {
         match self.reader.u32()? {
             0 | 1 | 6 | 7 | 11..=14 | 16 => self.index(Kind::Type)?,
@@ -23,12 +23,15 @@ impl<F: FnMut(Operand) -> Result<()>> Scan<'_, F> {
             op @ (24 | 25 | 37 | 38) => {
                 ensure!(self.reader.byte()? <= 3, "invalid cast flags");
                 self.reader.u32()?;
-                if op >= 37 {
+                if op >= 37 && !INTERFACE {
                     self.heap(false, true)?;
                     self.heap(false, true)?;
                 } else {
                     self.cast_heaps()?;
                 }
+            }
+            32..=34 if INTERFACE => {
+                self.reader.u32()?;
             }
             15 | 26..=30 => {}
             35..=36 => self.heap(false, true)?,
@@ -64,6 +67,10 @@ impl<F: FnMut(Operand) -> Result<()>> Scan<'_, F> {
             0x4f..=0x5b => {
                 ensure!(self.reader.u32()? <= 1, "invalid atomic ordering");
                 self.reader.u32()?;
+            }
+            op @ 0x5c..=0x71 if INTERFACE => {
+                ensure!(self.reader.u32()? <= 1, "invalid atomic ordering");
+                self.skip_indices(if op <= 0x66 { 2 } else { 1 })?;
             }
             0x72 => {}
             _ => bail!("unsupported type-bearing or malformed atomic instruction"),

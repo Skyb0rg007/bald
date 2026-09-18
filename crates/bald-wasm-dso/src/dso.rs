@@ -1,11 +1,12 @@
 //! Read the public interface of a shared module without treating its code/data
 //! as linkable object chunks. The runtime loader owns those definitions.
 use crate::binary::Reader;
+pub use crate::interface::ExternalKind;
+use crate::interface::{self, Import};
 use anyhow::{Context, Result, bail, ensure};
+use bald_wasm_instructions::skip_expression;
 use bald_wasm_sections::Sections;
 use std::collections::BTreeMap;
-use wasm_encoder::{Encode, reencode::Reencode};
-use wasmparser::{BinaryReader, ExternalKind, TypeRef};
 
 pub struct Export {
     pub kind: ExternalKind,
@@ -18,17 +19,6 @@ pub struct Library {
     pub memory64: bool,
     pub exports: BTreeMap<String, Export>,
     pub types: crate::types::InputTypes,
-}
-fn global_type(ty: wasmparser::GlobalType) -> Result<u32> {
-    ensure!(
-        !ty.shared,
-        "shared globals in library interfaces are unsupported"
-    );
-    let mut bytes = Vec::new();
-    wasm_encoder::reencode::RoundtripReencoder
-        .val_type(ty.content_type)?
-        .encode(&mut bytes);
-    Ok(crate::types::read_value(&mut Reader::new(&bytes))? | (u32::from(ty.mutable) << 8))
 }
 impl Library {
     pub fn parse(path: &std::path::Path, bytes: &[u8]) -> Result<Option<Self>> {
@@ -63,63 +53,62 @@ impl Library {
         for section in Sections::new(bytes)? {
             let section = section?;
             ensure!(section.id <= 13, "unsupported shared-library section");
-            let reader = BinaryReader::new(section.data, section.offset as u64);
+            let mut reader = Reader::new(section.data);
             match section.id {
                 1 => types.read(section.data)?,
-                2 => {
-                    let reader = wasmparser::ImportSectionReader::new(reader)?;
-                    for import in reader.into_imports() {
-                        match import?.ty {
-                            TypeRef::Func(ty) => functions.push(ty),
-                            TypeRef::Global(ty) => globals.push(global_type(ty)?),
-                            TypeRef::Tag(ty) => tags.push(ty.func_type_idx),
-                            TypeRef::Memory(ty) => {
-                                memories += 1;
-                                memory64 |= ty.memory64;
-                            }
-                            TypeRef::Table(_) => tables += 1,
-                            _ => bail!("unsupported shared-library import type"),
+                2 => interface::imports(&mut reader, |import| {
+                    match import {
+                        Import::Func(ty) => functions.push(ty),
+                        Import::Global(bytes) => {
+                            globals.push(crate::types::read_global(&mut Reader::new(bytes))?)
                         }
+                        Import::Tag(ty) => tags.push(ty),
+                        Import::Memory(wide) => {
+                            memories += 1;
+                            memory64 |= wide;
+                        }
+                        Import::Table => tables += 1,
+                        Import::Exact => bail!("unsupported shared-library import type"),
                     }
-                }
+                    Ok(())
+                })?,
                 3 => {
-                    let reader = wasmparser::FunctionSectionReader::new(reader)?;
-                    for ty in reader {
-                        functions.push(ty?);
+                    for _ in 0..reader.u32()? {
+                        functions.push(reader.u32()?);
                         defined_functions += 1;
                     }
                 }
                 6 => {
-                    let reader = wasmparser::GlobalSectionReader::new(reader)?;
-                    for g in reader {
-                        globals.push(global_type(g?.ty)?);
+                    for _ in 0..reader.u32()? {
+                        globals.push(crate::types::read_global(&mut reader)?);
+                        skip_expression(&mut reader)?;
                     }
                 }
                 13 => {
-                    let reader = wasmparser::TagSectionReader::new(reader)?;
-                    for t in reader {
-                        tags.push(t?.func_type_idx);
+                    for _ in 0..reader.u32()? {
+                        tags.push(interface::tag(&mut reader)?);
                     }
                 }
                 5 => {
-                    let reader = wasmparser::MemorySectionReader::new(reader)?;
-                    for m in reader {
-                        memory64 |= m?.memory64;
+                    for _ in 0..reader.u32()? {
+                        memory64 |= interface::memory(&mut reader)?;
                         memories += 1;
                     }
                 }
                 4 => {
-                    let reader = wasmparser::TableSectionReader::new(reader)?;
-                    for table in reader {
-                        table?;
+                    for _ in 0..reader.u32()? {
+                        interface::table(&mut reader, true)?;
                         tables += 1;
                     }
                 }
                 10 => code_bodies = section.count.unwrap() as usize,
                 7 => {
-                    let reader = wasmparser::ExportSectionReader::new(reader)?;
-                    for e in reader {
-                        exports.push(e?);
+                    for _ in 0..reader.u32()? {
+                        exports.push(interface::Export {
+                            name: interface::name(&mut reader)?,
+                            kind: ExternalKind::read(&mut reader)?,
+                            index: reader.u32()?,
+                        });
                     }
                 }
                 0 if section.custom.is_some_and(|s| s.name == "dylink.0") => {
@@ -165,6 +154,9 @@ impl Library {
                     ensure!(seen.contains(&1), "missing dynamic allocation metadata");
                 }
                 _ => {}
+            }
+            if matches!(section.id, 2..=7 | 13) {
+                reader.finish()?;
             }
         }
         ensure!(

@@ -420,6 +420,7 @@ dependencies = [
  "bald-wasm",
  "bald-wasm-binary",
  "bald-wasm-const-expr",
+ "bald-wasm-dso",
  "bald-wasm-instructions",
  "bald-wasm-sections",
  "bald-wasm-types",
@@ -1313,10 +1314,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
+ "bald-wasm-instructions",
  "bald-wasm-sections",
  "bald-wasm-types",
- "wasm-encoder",
- "wasmparser",
 ]
 
 [[package]]
@@ -1494,7 +1494,6 @@ dependencies = [
  "bald-wasm-values",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",
- "wasmparser",
 ]
 
 [[package]]

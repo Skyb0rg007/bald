@@ -13,6 +13,7 @@ cargo-fuzz = true
 # lockfile. The ordinary validation gate checks it with `--locked`.
 
 [dependencies]
+bald-wasm-dso = { path = "../crates/bald-wasm-dso" }
 bald-wasm-types = { path = "../crates/bald-wasm-types" }
 bald-wasm-instructions = { path = "../crates/bald-wasm-instructions" }
 hashbrown = "0.15"
@@ -179,6 +180,13 @@ bench = false
 [[bin]]
 name = "wasm_recursive_types"
 path = "fuzz_targets/wasm_recursive_types.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wasm_dso"
+path = "fuzz_targets/wasm_dso.rs"
 test = false
 doc = false
 bench = false
