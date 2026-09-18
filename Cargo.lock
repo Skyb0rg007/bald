@@ -1981,6 +1981,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-llvm-lto-bridge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic-library",
+ "bald-llvm-lto-types",
+]
+
+[[package]]
 name = "bald-llvm-lto-core"
 version = "0.1.0"
 dependencies = [
@@ -2002,12 +2011,11 @@ name = "bald-llvm-lto-worker"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
- "bald-llvm-wasm-metadata",
  "bald-lto-protocol",
  "bald-sha256",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -2041,7 +2049,6 @@ name = "bald-lto-protocol"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-binary-read",
  "bald-llvm-lto-types",
 ]
 

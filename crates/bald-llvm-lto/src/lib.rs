@@ -34,12 +34,10 @@ pub fn is_bitcode(d: &[u8]) -> bool {
 
 use bald_dynamic_library::library;
 use bald_llvm_lto_core::*;
-mod full_worker;
 mod mixed;
 mod native;
 pub use bald_llvm_lto_worker::worker;
 pub use bald_llvm_wasm_metadata::wasm_metadata;
-pub use full_worker::maybe_run_worker;
 pub use native::{NativeInput, NativeLink};
 /// What a bitcode module defines and what it still needs.
 ///
@@ -61,6 +59,7 @@ pub enum ModuleSymbolKind {
 /// session also makes archive scanning pay for `dlopen`/`dlsym` only once.
 pub struct Session {
     lib: Lib,
+    helper: std::cell::RefCell<Option<worker::Compiler>>,
     compiler_options: std::cell::RefCell<Option<Vec<CString>>>,
 }
 
@@ -79,12 +78,14 @@ impl Session {
     /// unsupported native IR feature. Compiler errors remain errors.
     fn compile_native(
         &self,
-        executable: &Path,
+        helper: &Path,
         modules: &[&[u8]],
         native_definitions: &[String],
         options: CompileOptions<'_>,
         pic: bool,
     ) -> Result<Option<Vec<Vec<u8>>>> {
+        self.configure(options)?;
+        let compiler = self.helper(helper)?;
         let identifiers: Vec<_> = (0..modules.len())
             .map(|i| format!("bald-module-{i}"))
             .collect();
@@ -114,7 +115,7 @@ impl Session {
             })
             .collect();
         match worker::compile_native(
-            executable,
+            &compiler,
             worker::Request {
                 options: &worker::Options::default(),
                 modules: &modules,
@@ -125,8 +126,6 @@ impl Session {
                 pic,
                 cache: options.cache_dir,
                 llvm_args: &backend,
-                io_ranges: true,
-                in_process: None,
             },
             native_definitions,
         ) {
@@ -137,6 +136,7 @@ impl Session {
     }
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {
+            helper: Default::default(),
             compiler_options: std::cell::RefCell::new(None),
             lib: Lib::open(path)
                 .with_context(|| format!("loading the LTO library {}", path.display()))?,
@@ -152,13 +152,48 @@ impl Session {
         options: CompileOptions<'_>,
     ) -> Result<Vec<u8>> {
         if !options.backend.is_empty() {
-            // LLVM's legacy C API applies some settings only to the first
-            // full-LTO generator in a process. Isolate configured generators
-            // so archive extraction rounds and mixed links honor them too.
             drop(modules);
-            return full_worker::compile(self.lib.path(), data, preserve, model, options);
+            let helper = if let Some(compiler) = self.helper.borrow().as_ref() {
+                compiler.path().to_owned()
+            } else {
+                worker::Options::default()
+                    .helper(self.lib.path(), &self.version()?, true)?
+                    .unwrap()
+            };
+            let compiler = self.helper(&helper)?;
+            let opt = options
+                .backend
+                .iter()
+                .filter_map(|a| a.strip_prefix("-O"))
+                .filter_map(|n| n.parse::<u32>().ok())
+                .next_back()
+                .unwrap_or(2);
+            return compiler.full(
+                data,
+                &preserve.into_iter().collect::<Vec<_>>(),
+                model,
+                opt,
+                options
+                    .backend
+                    .iter()
+                    .any(|a| a == "-disable-llvm-verifier"),
+            );
         }
         compile_full(&self.lib, modules, preserve, model)
+    }
+
+    fn helper(&self, path: &Path) -> Result<std::cell::Ref<'_, worker::Compiler>> {
+        if self
+            .helper
+            .borrow()
+            .as_ref()
+            .is_none_or(|h| h.path() != path)
+        {
+            *self.helper.borrow_mut() = Some(worker::Compiler::open(path, &self.version()?)?);
+        }
+        Ok(std::cell::Ref::map(self.helper.borrow(), |h| {
+            h.as_ref().unwrap()
+        }))
     }
 
     fn configure(&self, options: CompileOptions<'_>) -> Result<()> {

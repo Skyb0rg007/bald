@@ -29,17 +29,12 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='new installation directory')
     parser.add_argument('--llvm-config', default='llvm-config')
     parser.add_argument('--llvm-license', type=Path, help='LLVM distribution license/notices file')
-    parser.add_argument('--cxx', help='compiler override for the worker')
-    parser.add_argument('--worker', type=Path, help='package an already-built matching worker')
-    parser.add_argument('--in-process', action=argparse.BooleanOptionalAction, default=None,
-                        help='run matching LLVM inside the linker (default for shared SDKs); --no-in-process keeps subprocess isolation')
+    parser.add_argument('--cxx', help='compiler override for the shared helper')
     parser.add_argument('--binaries-dir', type=Path, help='package prebuilt bald and bald-wasm binaries from this directory')
     parser.add_argument('--clang', help='matching SDK Clang for preflight fixtures (defaults to llvm-config bindir)')
     parser.add_argument('--profile', choices=['release', 'ci-test'], default='release')
     parser.add_argument('--jobs', type=int, default=2)
     args = parser.parse_args()
-    if args.worker and (args.cxx or not args.worker.is_file()):
-        parser.error('--worker requires an existing executable and cannot be combined with --cxx')
     if sys.platform not in ('linux', 'darwin', 'win32'):
         parser.error('supported package hosts are Linux, macOS and Windows')
     suffix = '.exe' if os.name == 'nt' else ''
@@ -54,12 +49,6 @@ def main():
             parser.error(f'required build tool not found: {tool}')
     version = run(args.llvm_config, '--version')
     major = int(version.split('.')[0])
-    # Share the selected LLVM runtime. Static SDK archives need not be PIC;
-    # do not add another complete LLVM copy just to accelerate metadata reads.
-    build_metadata = not args.worker and run(args.llvm_config, '--shared-mode', 'lto', 'all-targets') == 'shared'
-    if args.in_process and not build_metadata:
-        parser.error('--in-process requires a shared SDK and a freshly built worker')
-    args.in_process = build_metadata and args.in_process is not False
     libdir = Path(run(args.llvm_config, '--libdir'))
     sdk_bin = Path(run(args.llvm_config, '--bindir'))
     library_name = {'linux': 'libLTO.so', 'darwin': 'libLTO.dylib', 'win32': 'LTO.dll'}[sys.platform]
@@ -103,32 +92,18 @@ def main():
             shutil.copy2(bindir/'bald-wasm.exe', bindir/'wasm-ld.exe')
         else:
             (bindir/'wasm-ld').symlink_to('bald-wasm')
-        worker = backend/f'bald-lto-worker-{major}{suffix}'
-        metadata_name = {'linux': 'libbald-wasm-metadata.so', 'darwin': 'libbald-wasm-metadata.dylib', 'win32': 'bald-wasm-metadata.dll'}[sys.platform]
-        if args.worker:
-            shutil.copy2(args.worker, worker)
-        else:
-            command = [sys.executable, str(ROOT/'scripts/build-lto-worker.py'),
-                       '--llvm-config', args.llvm_config, '--output', str(worker)]
-            if build_metadata:
-                command.extend(['--metadata-output', str(backend/metadata_name)])
-            if args.in_process:
-                command.append('--in-process')
-            if args.cxx:
-                command.extend(['--cxx', args.cxx])
-            subprocess.run(command, check=True)
+        helper_name = {'linux': f'libbald-lto-{major}.so', 'darwin': f'libbald-lto-{major}.dylib', 'win32': f'bald-lto-{major}.dll'}[sys.platform]
+        helper = backend/helper_name
+        command = [sys.executable, str(ROOT/'scripts/build-lto-worker.py'),
+                   '--llvm-config', args.llvm_config, '--output', str(helper)]
+        if args.cxx:
+            command.extend(['--cxx', args.cxx])
+        subprocess.run(command, check=True)
         shutil.copy2(library, backend/library_name)
-        bundle_runtime(library, worker, backend, search, readobj)
-        manifest = {'version': 1, 'worker_protocol': 2, 'llvm_major': major, 'llvm_version': version,
-                    'library': library_name, 'worker': worker.name,
-                    'worker_sha256': hashlib.sha256(worker.read_bytes()).hexdigest()}
-        if build_metadata:
-            manifest['wasm_metadata'] = metadata_name
-        if args.in_process:
-            manifest['in_process'] = True
-        if not args.worker:
-            manifest['io_ranges'] = True
-            manifest['ordered_symbols'] = True
+        bundle_runtime(library, helper, backend, search, readobj)
+        manifest = {'version': 2, 'llvm_major': major, 'llvm_version': version,
+                    'library': library_name, 'helper': helper.name,
+                    'helper_sha256': hashlib.sha256(helper.read_bytes()).hexdigest()}
         (backend/'backend.json').write_text(json.dumps(manifest, indent=2)+'\n')
         if (ROOT/'LICENSE').is_file():
             shutil.copy2(ROOT/'LICENSE', notices/'LICENSE')
@@ -144,9 +119,7 @@ def main():
         shutil.copy2(ROOT/'crates/bald-wasm/README.md', notices/'WebAssembly.md')
         # Do not rely on a pre-existing LLVM search path when validating.
         env = clean_runtime_environment()
-        identity = subprocess.check_output([str(worker), '--version'], env=env, text=True).strip()
-        if not identity.startswith(f'bald-lto-worker protocol 2 LLVM {major}.'):
-            raise RuntimeError(f'Invalid packaged worker identity: {identity}')
+        identity = f'LLVM {version} shared helper'
         clang = args.clang or str(Path(run(args.llvm_config, '--bindir'))/('clang'+suffix))
         # Exercise discovery and both LTO modes before publishing the package.
         # The selected SDK is needed to build the fixture, not to run bald.
@@ -178,7 +151,7 @@ def main():
             'packaging_libc': platform.libc_ver(), 'packaging_os': platform.platform(),
             'compatibility': {'host': sys.platform, 'machine': platform.machine(),
                               'macos_deployment_target': None if args.binaries_dir else os.environ.get('MACOSX_DEPLOYMENT_TARGET')},
-            'profile': 'prebuilt' if args.binaries_dir else args.profile, 'worker': identity,
+            'profile': 'prebuilt' if args.binaries_dir else args.profile, 'helper': identity,
             'system_dependencies': sorted(system),
             'sha256': {str(p.relative_to(stage)): hashlib.sha256(p.read_bytes()).hexdigest()
                        for p in sorted(stage.rglob('*')) if p.is_file()},

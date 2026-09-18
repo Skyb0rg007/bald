@@ -281,7 +281,7 @@ warning policies and `--no-shlib-sigcheck`. `--reproduce=FILE` records consumed
 inputs and a replay response file in a tar archive, including on link failure.
 Response quoting reuses the shared `--rsp-quoting=posix|windows` parser.
 
-## LLVM resolution worker
+## LLVM shared helper
 
 For a native toolchain installation with LTO ready to use, build a package against
 the LLVM development SDK used by that toolchain:
@@ -292,8 +292,8 @@ python3 scripts/package-wasm-toolchain.py --llvm-config /path/to/llvm-config \
 ```
 
 This builds `bin/bald`, `bin/bald-wasm` and a `bin/wasm-ld` alias. The installation
-includes the worker, `libLTO`, its required LLVM shared libraries, and (for shared
-LLVM SDKs) a small Wasm metadata adapter under
+includes the shared helper (including Wasm metadata access), `libLTO`, and its
+required LLVM shared libraries under
 `lib/bald/wasm-lto`. It includes LLVM notices and a `package.json` with file hashes,
 LLVM version, build libc and non-LLVM system dependency names. The build requires
 Cargo, LLVM development files and Python; Linux additionally uses `ldd` and
@@ -319,7 +319,7 @@ including LLVM's versioned shared-library aliases. Pass that prefix's
 `bin/llvm-config` to the packager, `--clang /path/to/sdk/clang` for its
 preflight compiler, `--cxx /path/to/host/clang++` for building the worker, and
 `--llvm-license /path/to/llvm/LICENSE.TXT` for the source distribution's notices.
-The standalone worker records the selected SDK's library directory in its runtime
+The shared helper records the selected SDK's library directory in its runtime
 search path. Packaging replaces that path with installation-relative lookup.
 `LLVM_DYLIB_COMPONENTS="LTO;WebAssembly"` limits a WebAssembly-only runtime to
 the LTO and target components it needs; the worker builder requests those
@@ -347,29 +347,20 @@ package selection; they cannot be combined with explicit `--lto-backend`.
 `--verbose` reports the selected manifest. Compiled-object links do not load the
 backend. ELF, Mach-O and PE keep their existing compiler-supplied LTO interfaces.
 
-Newly built shared-LLVM packages include the optional `wasm_metadata` library in the manifest.
-It reads resolution fields through LLVM's existing IR symbol-table API, also used
-by the LTO worker. LLVM still handles bitcode parsing. Missing or mismatched
-producer tables use the legacy reader, avoiding duplicate upgrade work. This avoids
-rebuilding legacy module state just to enumerate symbols. The adapter must match
-the selected libLTO version. Older manifests, static LLVM SDKs, and packages built
-with a prebuilt `--worker` retain the legacy reader. A declared but missing or incompatible
-adapter is an installation error, not a silent fallback. Rebuild the backend
-package to enable the faster reader; replacing only the Rust executable is not
-sufficient. Pinned source-tarball SDK builds preserve the exact LLVM revision and
-WASI SDK version suffix so matching compiler-produced symbol tables do not need
-unnecessary upgrades. Rebuild older WASI backend SDKs to restore that identity.
-Use the installed `llvm-config`: this LLVM revision creates its shared-library
-compatibility aliases during installation, not in the build tree.
+The shared helper reads resolution fields through LLVM's IR symbol-table API.
+Missing or mismatched producer tables use the legacy reader. The helper must
+match the selected libLTO version and share its LLVM runtime.
 
-Fresh shared-LLVM packages also run the same LTO worker implementation in-process
-by default. LLVM borrows selected input buffers for the duration of compilation
-and returns native objects directly, avoiding temporary input/output files and
-worker startup. Cache policy and optimization settings are unchanged. LLVM fatal
-errors now terminate the linker process rather than a separate worker; the final
-output is still published atomically. Pass `--no-in-process` to the packager to
-retain subprocess isolation. Older backends, prebuilt workers, static SDKs and
-explicit legacy worker overrides retain the subprocess route.
+Native and Wasm LTO call the helper synchronously through a C interface, borrowing
+bitcode and returning object bytes directly. There is no subprocess route or
+`--no-in-process` mode. LLVM fatal errors terminate the linker; final output is
+still published atomically. Full-LTO fallback generators receive their options
+on every call, including repeated archive-extraction rounds.
+
+The packager requires a shared LLVM SDK. The Wine source builder instead embeds
+the helper in libLTO itself, sharing one runtime with static Windows LLVM builds.
+Rebuild backend packages when upgrading: manifest version 2 names `library` and
+`helper`, and the compiler ABI is `bald_lto_run_configured_v4`.
 
 The package pins its own LLVM components; that does not guarantee compatibility
 with bitcode from every compiler. Package acceptance is validated with the
@@ -437,15 +428,15 @@ python3 scripts/build-lto-worker.py --llvm-config llvm-config \
   --install-dir target/release
 ```
 
-The installer publishes `bald-lto-worker-<LLVM major>` only after compilation and
+The installer publishes `libbald-lto-<LLVM major>.so` (or `.dylib` / `bald-lto-<major>.dll`) only after compilation and
 version validation succeed; failed builds preserve the installed worker. Its
 compiler defaults to `clang++` from the selected LLVM SDK.
 
 Automatic discovery checks beside libLTO, its sibling `bin` directory, beside
 bald, and on PATH. It recognizes versioned and unversioned worker names and
 continues past incompatible installations. Set `BALD_LTO_WORKER` or pass
-`--lto-worker=PATH` to select a worker explicitly; these overrides require a
-matching LLVM major and worker protocol and also enable the worker for ordinary LTO.
+`--lto-worker=PATH` to select the shared library explicitly; these overrides require a
+matching LLVM version and helper ABI and also enable the worker for ordinary LTO.
 The worker enables `--lto-CGO0..3`, `--lto-partitions=N`,
 `--save-temps`, `--thinlto-cache-policy`, `--lto-debug-pass-manager`, and distributed
 ThinLTO's `--thinlto-emit-index-files`, `--thinlto-emit-imports-files`,
@@ -686,11 +677,9 @@ definition's visibility or resolution; satisfying an IR declaration is not
 enough. Necessary later LTO rounds remain supported. Older readers without the
 runtime-list extension retain post-codegen extraction as a fallback.
 
-New packages record the worker executable's SHA-256 after validating its LLVM
-version. Links verify those bytes using the existing SHA implementation instead
-of launching a second LLVM process for `--version`. A missing digest retains the
-legacy probe; a changed worker is an error. This checks package consistency, not
-the authenticity of a package's origin.
+Packages record the helper library's SHA-256 and check its version through the
+C interface. Links verify the digest when present. This checks package
+consistency, not the authenticity of its origin.
 
 ### Manual acceptance workflow
 
@@ -873,9 +862,9 @@ errors additionally name the offending input. See [the robustness record](../../
 
 ### Additional host and runtime acceptance
 
-Use `--binaries-dir /path/to/prebuilt/bin --worker /path/to/prebuilt/worker`
-with `package-wasm-toolchain.py` to package artifacts built in an older Linux
-userspace. The reader SDK must match that worker. Prebuilt inputs still undergo
+Use `--binaries-dir /path/to/prebuilt/bin` with `package-wasm-toolchain.py`
+to package linker binaries built in an older Linux userspace. Build the shared
+helper against the same baseline and matching shared LLVM SDK. Inputs still undergo
 backend identity and ordinary full/ThinLTO preflight checks. Their build OS/libc
 are left unknown in the manifest; the packaging host is recorded separately.
 

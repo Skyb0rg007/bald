@@ -15,11 +15,7 @@ mod metadata_tests {
             .unwrap()
             .unwrap();
         let legacy = bald_llvm_lto::Session::open(&backend.library).unwrap();
-        let reader = Reader::open(
-            backend.wasm_metadata.as_ref().unwrap(),
-            &legacy.version().unwrap(),
-        )
-        .unwrap();
+        let reader = Reader::open(&backend.helper, &legacy.version().unwrap()).unwrap();
         if reader.has_runtime_libcalls() {
             for triple in [
                 b"wasm32-unknown-emscripten".as_slice(),
@@ -31,22 +27,18 @@ mod metadata_tests {
                 assert!(symbols.iter().all(|name| !name.is_empty()));
             }
         }
-        assert!(Reader::open(
-            backend.wasm_metadata.as_ref().unwrap(),
-            "LLVM version 0.0.0"
-        )
-        .is_err());
+        assert!(Reader::open(&backend.helper, "LLVM version 0.0.0").is_err());
         let directory = tempfile::tempdir().unwrap();
-        if reader.can_run_configured() {
+        {
+            let compiler =
+                worker::Compiler::open(&backend.helper, &legacy.version().unwrap()).unwrap();
             use bald_llvm_lto::worker::{Module, Options, Request, Resolutions};
             let encode = |modules: &[Module<'_>]| {
                 let records: Vec<_> = modules
                     .iter()
                     .map(|m| bald_lto_protocol::Module {
-                        path: Default::default(),
                         identifier: Cow::Borrowed(m.identifier),
                         symbols: &m.resolutions,
-                        range: None,
                     })
                     .collect();
                 bald_lto_protocol::encode(
@@ -66,12 +58,12 @@ mod metadata_tests {
                 bytes: b"not bitcode",
                 resolutions: Resolutions::Ordered(vec![]),
             }];
-            assert!(reader
-                .run_configured(&encode(&invalid), &[])
+            assert!(compiler
+                .run(&encode(&invalid), &[])
                 .unwrap_err()
                 .to_string()
                 .contains("input count"));
-            assert!(reader.run_configured(&encode(&invalid), &invalid).is_err());
+            assert!(compiler.run(&encode(&invalid), &invalid).is_err());
             let source = directory.path().join("configured.c");
             let object = source.with_extension("o");
             std::fs::write(&source, "int result(void) { return 42; }").unwrap();
@@ -100,9 +92,9 @@ mod metadata_tests {
                     }];
                     let opts = Options::default();
                     let cache = directory.path().join(format!("cache-{width}-{mode}"));
-                    let run = |modules: &[Module<'_>], embedded| {
+                    let run = |modules: &[Module<'_>]| {
                         bald_llvm_lto::worker::compile(
-                            &backend.executable,
+                            &compiler,
                             Request {
                                 options: &opts,
                                 modules,
@@ -113,32 +105,69 @@ mod metadata_tests {
                                 pic: false,
                                 cache: (mode == "thin").then_some(cache.as_path()),
                                 llvm_args: &[],
-                                io_ranges: true,
-                                in_process: embedded,
                             },
                         )
                         .unwrap()
                     };
-                    let isolated = run(&modules, None);
+                    let first = run(&modules);
                     // Repeated full/ThinLTO calls share this exact LLVM instance:
                     // no leaked compiler graph, reparsed global flags or escaped buffers.
-                    assert_eq!(run(&modules, Some(&reader)), isolated);
-                    assert_eq!(run(&modules, Some(&reader)), isolated);
+                    assert_eq!(run(&modules), first);
+                    assert_eq!(run(&modules), first);
                     let request = encode(&modules);
                     for end in 0..request.len() {
-                        assert!(reader.run_configured(&request[..end], &modules).is_err());
+                        assert!(compiler.run(&request[..end], &modules).is_err());
                     }
                     for bits in [32, 255] {
                         let mut malformed = request.clone();
                         *malformed.last_mut().unwrap() = bits;
-                        assert!(reader.run_configured(&malformed, &modules).is_err());
+                        assert!(compiler.run(&malformed, &modules).is_err());
                     }
                     for values in [vec![], vec![7, 7]] {
                         modules[0].resolutions = Resolutions::Ordered(values);
-                        assert!(reader.run_configured(&encode(&modules), &modules).is_err());
+                        assert!(compiler.run(&encode(&modules), &modules).is_err());
                     }
                 }
             }
+        }
+        // The old self-spawn existed because settings reached only the first
+        // legacy generator. Alternate per-generator levels within one process.
+        {
+            let compiler =
+                worker::Compiler::open(&backend.helper, &legacy.version().unwrap()).unwrap();
+            let source = directory.path().join("repeated.c");
+            let object = source.with_extension("bc");
+            std::fs::write(
+                &source,
+                "int helper(int x){return x+1;} int result(void){return helper(41);}",
+            )
+            .unwrap();
+            assert!(Command::new(&clang)
+                .args([
+                    "--target=wasm32",
+                    "-flto",
+                    "-O0",
+                    "-Xclang",
+                    "-disable-O0-optnone",
+                    "-c"
+                ])
+                .arg(&source)
+                .arg("-o")
+                .arg(&object)
+                .status()
+                .unwrap()
+                .success());
+            let bytes = std::fs::read(object).unwrap();
+            let compile = |level| {
+                compiler
+                    .full(&[&bytes], &[b"result"], 0, level, false)
+                    .unwrap()
+            };
+            let optimized = compile(2);
+            let unoptimized = compile(0);
+            assert_ne!(optimized, unoptimized);
+            assert_eq!(compile(2), optimized);
+            assert_eq!(compile(0), unoptimized);
         }
         let source = directory.path().join("symbols.c");
         std::fs::write(

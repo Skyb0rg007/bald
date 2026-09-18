@@ -9,8 +9,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
-import shlex
 import shutil
 import subprocess
 
@@ -29,8 +27,16 @@ def main():
     source, build = a.source.resolve(), a.directory.resolve()
     env = {**os.environ, 'WINEPREFIX': str(a.prefix.resolve()), 'WINEDEBUG': '-all'}
     cc, cxx = 'x86_64-w64-mingw32-gcc-posix', 'x86_64-w64-mingw32-g++-posix'
+    build.mkdir(parents=True, exist_ok=True)
+    # Static Windows LLVM archives cannot share globals across two DLLs. Add
+    # the bridge to libLTO itself, so compiler and metadata use one runtime.
+    inject = build/'bald-helper.cmake'
+    sources = [str(ROOT/'crates/bald-llvm-lto/worker'/name) for name in ['main.cpp', 'full.cpp', 'metadata.cpp']]
+    inject.write_text('function(bald_attach)\n  target_sources(LTO PRIVATE '+
+                      ' '.join('"'+s+'"' for s in sources)+')\nendfunction()\n'+
+                      'cmake_language(DEFER CALL bald_attach)\n')
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(source/'llvm'), '-B', str(build),
-        '-DCMAKE_SYSTEM_NAME=Windows', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER='+cc,
+        '-DCMAKE_PROJECT_INCLUDE='+str(inject), '-DCMAKE_SYSTEM_NAME=Windows', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER='+cc,
         '-DCMAKE_CXX_COMPILER='+cxx, '-DLLVM_NATIVE_TOOL_DIR='+str(a.host_tools.resolve()),
         '-DLLVM_TARGETS_TO_BUILD=WebAssembly', '-DLLVM_BUILD_LLVM_DYLIB=OFF', '-DLLVM_LINK_LLVM_DYLIB=OFF',
         '-DLLVM_ENABLE_ZLIB=OFF', '-DLLVM_ENABLE_ZSTD=OFF', '-DLLVM_ENABLE_LIBXML2=OFF',
@@ -41,24 +47,16 @@ def main():
     def config(*args):
         return subprocess.check_output(['wine', str(build/'bin/llvm-config.exe'), *args], env=env, text=True).strip()
     version = config('--version'); major = int(version.split('.')[0])
-    libs = [str(build/'lib'/name) for name in config('--libnames', '--link-static', 'lto', 'all-targets').split()]
-    system = shlex.split(config('--system-libs', '--link-static', 'lto', 'all-targets'))
-    worker = build/'bin'/f'bald-lto-worker-{major}.exe'
-    subprocess.run([cxx, str(ROOT/'crates/bald-llvm-lto/worker/main.cpp'), '-I'+str(source/'llvm/include'),
-        '-I'+str(build/'include'), '-std=c++17', '-O2', '-DNDEBUG', '-fno-exceptions', '-fno-rtti', '-static',
-        '-o', str(worker), *libs, *system], check=True)
-    identity = subprocess.check_output(['wine', str(worker), '--version'], env=env, text=True).strip()
-    assert identity == f'bald-lto-worker protocol 2 LLVM {version} native-resolutions-v1', identity
     backend = build/'backend'; backend.mkdir(exist_ok=True)
-    for path in [worker, build/'bin/libLTO.dll']:
-        imports = subprocess.check_output(['llvm-readobj', '--coff-imports', str(path)], text=True)
-        names = re.findall(r'^\s*Name: (.+\.dll)\s*$', imports, re.MULTILINE | re.IGNORECASE)
-        assert all(not name.lower().startswith('lib') for name in names), names
-        shutil.copy2(path, backend/path.name)
+    for obsolete in backend.glob('bald-lto-worker*.exe'):
+        obsolete.unlink()
+    library = build/'bin/libLTO.dll'
+    shutil.copy2(library, backend/library.name)
     shutil.copy2(source/'llvm/LICENSE.TXT', backend/'LLVM-NOTICES')
-    (backend/'backend.json').write_text(json.dumps({'version': 1, 'worker_protocol': 2, 'llvm_major': major,
-        'llvm_version': version, 'library': 'libLTO.dll', 'worker': worker.name}, indent=2)+'\n')
-    print(f'{backend}: {identity}')
+    (backend/'backend.json').write_text(json.dumps({'version': 2, 'llvm_major': major,
+        'llvm_version': version, 'library': library.name, 'helper': library.name}, indent=2)+'\n')
+    print(f'{backend}: LLVM {version} combined libLTO/helper')
+
 
 
 if __name__ == '__main__': main()

@@ -157,7 +157,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         explicit: Option<&Path>,
         probe: impl FnMut(&Path) -> Result<()>,
     ) -> Result<Option<std::path::PathBuf>> {
-        if explicit.is_none() {
+        if explicit.is_none() && self.options.backend.is_empty() {
             if self.modules.len() < 2 {
                 return Ok(None);
             }
@@ -169,14 +169,13 @@ impl<'session, 'input> NativeLink<'session, 'input> {
             }
         }
         worker::Options {
-            executable: explicit.map(Path::to_owned),
+            helper: explicit.map(Path::to_owned),
             ..Default::default()
         }
         .discover(
             self.session.lib.path(),
             &self.session.version()?,
-            explicit.is_some(),
-            true,
+            explicit.is_some() || !self.options.backend.is_empty(),
             probe,
         )
     }
@@ -185,17 +184,12 @@ impl<'session, 'input> NativeLink<'session, 'input> {
     /// available in case it requests legacy compilation for unsupported IR.
     pub fn compile_worker(
         &mut self,
-        executable: &Path,
+        helper: &Path,
         native_definitions: &[String],
         pic: bool,
     ) -> Result<Option<Vec<Vec<u8>>>> {
-        self.session.compile_native(
-            executable,
-            &self.modules,
-            native_definitions,
-            self.options,
-            pic,
-        )
+        self.session
+            .compile_native(helper, &self.modules, native_definitions, self.options, pic)
     }
 
     /// Consume the analysis using Mach-O's PIC or COFF's default model.

@@ -20,7 +20,7 @@ def main():
     p.add_argument('--prefix', type=Path, required=True)
     backend = p.add_mutually_exclusive_group(required=True)
     backend.add_argument('--lto-library', type=Path)
-    backend.add_argument('--backend', type=Path, help='packaged Windows backend directory, including its worker')
+    backend.add_argument('--backend', type=Path, help='packaged Windows backend directory, including its shared helper')
     p.add_argument('--clang', required=True)
     p.add_argument('--ar', required=True)
     p.add_argument('--node', default='node')
@@ -38,15 +38,15 @@ def main():
         return subprocess.run(list(map(str, command)), env=env, check=True, **kwargs)
     definition = json.loads((a.backend/'backend.json').read_text()) if a.backend else None
     input_library = a.backend/definition['library'] if a.backend else a.lto_library
-    report = {'backend': 'packaged worker' if a.backend else 'libLTO', 'scope': 'Windows executable under Wine; host-generated objects and host Node',
+    report = {'backend': 'packaged shared helper' if a.backend else 'libLTO', 'scope': 'Windows executable under Wine; host-generated objects and host Node',
               'wine': subprocess.check_output([wine, '--version'], text=True).strip(),
               'clang': subprocess.check_output([a.clang, '--version'], text=True).strip(),
               'linker_sha256': hashlib.sha256(a.linker.read_bytes()).hexdigest(),
               'library_sha256': hashlib.sha256(input_library.read_bytes()).hexdigest(), 'cases': []}
     if a.backend:
-        worker = a.backend/definition['worker']
-        report['worker_sha256'] = hashlib.sha256(worker.read_bytes()).hexdigest()
-        report['worker_identity'] = subprocess.check_output([wine, str(worker), '--version'], env=env, text=True).strip()
+        worker = a.backend/definition['helper']
+        report['helper_sha256'] = hashlib.sha256(worker.read_bytes()).hexdigest()
+        report['helper_llvm_version'] = definition['llvm_version']
     a.report.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='bald wine acceptance ') as temporary:
         root = Path(temporary)
@@ -99,7 +99,7 @@ def main():
                     print(f'PASS: Wine wasm{width} {mode} {form}', flush=True)
         out.write_bytes(b'previous output')
         if a.backend:
-            worker = backend_dir/definition['worker']
+            worker = backend_dir/definition['helper']
             saved_worker = worker.with_suffix('.disabled'); worker.rename(saved_worker)
             failure = subprocess.run([*base, *controls, '--no-entry', windows(helper), '-o', windows(out)], env=env, capture_output=True)
             assert failure.returncode != 0 and out.read_bytes() == b'previous output'

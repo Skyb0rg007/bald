@@ -38,16 +38,15 @@ def main():
         assert hashlib.sha256((package/name).read_bytes()).hexdigest() == digest, name
     manifest = json.loads((package/'lib/bald/wasm-lto/backend.json').read_text())
     backend = package/'lib/bald/wasm-lto'
-    worker = backend/manifest['worker']
+    worker = backend/manifest['helper']
     runtime = {}
-    for path in [package/'bin/bald', package/'bin/bald-wasm', worker, backend/manifest['library'],
-                 *([backend/manifest['wasm_metadata']] if 'wasm_metadata' in manifest else [])]:
+    for path in [package/'bin/bald', package/'bin/bald-wasm', worker, backend/manifest['library']]:
         runtime.update(dependencies(path))
     runtime = {name: path for name, path in runtime.items()
                if not name.startswith(('libLLVM', 'libLTO'))}
     assert set(runtime) == set(metadata['system_dependencies']), 'runtime dependency manifest is stale'
     interpreters = sorted({run('patchelf', '--print-interpreter', path)
-                           for path in [package/'bin/bald', package/'bin/bald-wasm', worker]})
+                           for path in [package/'bin/bald', package/'bin/bald-wasm']})
     def runtime_file(name, fallback):
         if args.runtime_lib_dir is None:
             return Path(fallback)

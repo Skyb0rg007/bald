@@ -22,22 +22,12 @@ struct InputBytes {
 }
 type RuntimeLibcallsFor =
     unsafe extern "C" fn(*const c_char, usize, *const InputBytes, usize, *mut c_void, Emit);
-type RunConfigured = unsafe extern "C" fn(
-    *const c_char,
-    usize,
-    *const InputBytes,
-    usize,
-    *mut c_void,
-    unsafe extern "C" fn(*mut c_void, u32, *const c_char, usize),
-) -> u32;
-
 pub struct Reader {
     _library: DynamicLibrary,
     read: Read,
     runtime_libcalls: Option<RuntimeLibcalls>,
     runtime_libcalls_for: Option<RuntimeLibcallsFor>,
     ordered: Option<Read>,
-    run_configured: Option<RunConfigured>,
 }
 
 impl Reader {
@@ -83,88 +73,13 @@ impl Reader {
             (!symbol.is_null())
                 .then(|| std::mem::transmute::<*mut c_void, RuntimeLibcallsFor>(symbol))
         };
-        // SAFETY: optional synchronous ABI; the owning library remains live.
-        let run_configured = unsafe {
-            let symbol = library.symbol(c"bald_lto_run_configured_v3".as_ptr());
-            (!symbol.is_null()).then(|| std::mem::transmute::<*mut c_void, RunConfigured>(symbol))
-        };
         Ok(Self {
             _library: library,
             read,
             runtime_libcalls,
             runtime_libcalls_for,
             ordered,
-            run_configured,
         })
-    }
-
-    /// The caller must configure this same LLVM through Session before use.
-    pub fn run_configured(
-        &self,
-        request: &[u8],
-        modules: &[bald_llvm_lto_types::Module<'_>],
-    ) -> Result<Vec<Vec<u8>>> {
-        let run = self
-            .run_configured
-            .expect("checked embedded worker capability");
-        #[derive(Default)]
-        struct Output {
-            objects: Vec<Vec<u8>>,
-            error: Vec<u8>,
-        }
-        unsafe extern "C" fn emit(
-            context: *mut c_void,
-            kind: u32,
-            data: *const c_char,
-            len: usize,
-        ) {
-            // SAFETY: synchronous callback with a unique live Vec and readable
-            // diagnostic bytes owned by LLVM for the duration of this call.
-            let output = unsafe { &mut *context.cast::<Output>() };
-            let bytes = if len == 0 {
-                &[]
-            } else {
-                unsafe { std::slice::from_raw_parts(data.cast(), len) }
-            };
-            match kind {
-                0 => output.objects.push(bytes.to_vec()),
-                1 => output.error.extend_from_slice(bytes),
-                _ => output
-                    .error
-                    .extend_from_slice(b"invalid embedded worker callback kind"),
-            }
-        }
-        let mut output = Output::default();
-        let inputs: Vec<_> = modules
-            .iter()
-            .map(|m| InputBytes {
-                data: m.bytes.as_ptr().cast(),
-                size: m.bytes.len(),
-            })
-            .collect();
-        // SAFETY: request, callback context and the library outlive the call;
-        // compiler objects are destroyed or made unreachable before it returns
-        // (the latter only with the explicit one-shot process lifetime option).
-        let status = unsafe {
-            run(
-                request.as_ptr().cast(),
-                request.len(),
-                inputs.as_ptr(),
-                inputs.len(),
-                (&mut output as *mut Output).cast(),
-                emit,
-            )
-        };
-        ensure!(
-            status == 0 && output.error.is_empty(),
-            "LLVM worker failed: {}",
-            String::from_utf8_lossy(&output.error)
-        );
-        Ok(output.objects)
-    }
-
-    pub fn can_run_configured(&self) -> bool {
-        self.run_configured.is_some()
     }
 
     /// Older readers leave the existing post-codegen extraction path in charge.

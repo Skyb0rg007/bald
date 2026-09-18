@@ -241,7 +241,7 @@ pub fn parse(
                 ensure!(level <= 3, "LTO optimization level must be 0 through 3");
                 opts.lto_optimization = Some(level);
             }
-            "--lto-worker" => opts.lto_worker.executable = Some(value()?.into()),
+            "--lto-worker" => opts.lto_worker.helper = Some(value()?.into()),
             "--lto-CGO" => {
                 let n = value()?.parse()?;
                 ensure!(n <= 3, "LTO code-generation level must be 0 through 3");

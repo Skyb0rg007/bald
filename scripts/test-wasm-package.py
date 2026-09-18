@@ -10,7 +10,6 @@ import subprocess
 import tempfile
 import sys
 from wasm_package import clean_runtime_environment
-from lto_protocol import encode, ranges as read_ranges
 
 
 def main():
@@ -36,7 +35,7 @@ def main():
         backend = relocated/'lib/bald/wasm-lto'
         manifest = backend/'backend.json'
         definition = json.loads(manifest.read_text())
-        worker = backend/definition['worker']
+        worker = backend/definition['helper']
         empty = root/'empty-path'
         empty.mkdir()
         env['PATH'] = str(empty)
@@ -108,56 +107,7 @@ def main():
         binary = relocated/'bin'/('bald-wasm'+suffix)
         out = root/'protected.wasm'
         original_manifest = manifest.read_bytes()
-        if definition.get('io_ranges'):
-            # Exercise nonzero offsets, malformed ranges and old per-file
-            # requests directly against the same packaged worker.
-            data = obj.read_bytes()
-            bundle = root/'inputs.bundle'
-            bundle.write_bytes(b'prefix'+data+b'suffix')
-            request_file = root/'worker-request.bin'
-            base = { 'output':str(root/'worker-native'),
-                    'modules':[{'path':str(bundle), 'identifier':'original.bc',
-                                'offset':6, 'size':len(data),
-                                'symbols':{'helper':7, 'unused':5}}]}
-            request_file.write_bytes(encode(base))
-            subprocess.run([str(worker), str(request_file)], env=env, check=True)
-            generated = {p:p.read_bytes() for p in root.glob('worker-native.*.o')}
-            assert generated
-            if definition.get('ordered_symbols'):
-                # Source definition order is helper, unused. Count and bit checks
-                # reject invalid positional requests before publishing objects.
-                ordered = {**base, 'modules':[{**base['modules'][0], 'symbols':[7,5]}]}
-                request_file.write_bytes(encode(ordered))
-                subprocess.run([str(worker), str(request_file)], env=env, check=True)
-                assert all(p.read_bytes() == data for p,data in generated.items())
-                for values in [[7], [7,5,0], [7,255], [7,32]]:
-                    request = {**base, 'modules':[{**base['modules'][0], 'symbols':values}]}
-                    request_file.write_bytes(encode(request))
-                    result = subprocess.run([str(worker), str(request_file)], env=env,
-                                            text=True, capture_output=True)
-                    assert result.returncode != 0 and 'resolution' in result.stderr, result.stderr
-                    assert all(p.read_bytes() == data for p,data in generated.items())
-            request_file.write_bytes(encode({**base, 'io_ranges':True}))
-            subprocess.run([str(worker), str(request_file)], env=env, check=True)
-            blob = (root/'worker-native.bundle').read_bytes()
-            ranges = read_ranges((root/'worker-native.ranges').read_bytes())
-            assert [blob[offset:offset+size] for offset,size in ranges] == [
-                generated[p] for p in sorted(generated, key=lambda p:int(p.name.split('.')[-2]))]
-            for changes in [{'offset':2**64-1}, {'size':2**64-1},
-                            {'offset':len(data)+13}, {'size':len(data)+13}]:
-                request = {**base, 'modules':[{**base['modules'][0], **changes}]}
-                request_file.write_bytes(encode(request))
-                result = subprocess.run([str(worker), str(request_file)], env=env,
-                                        text=True, capture_output=True)
-                assert result.returncode != 0 and 'input range' in result.stderr, result.stderr
-                assert all(p.read_bytes() == data for p,data in generated.items())
-            try:
-                for omitted in ['io_ranges', 'ordered_symbols', 'wasm_metadata', 'in_process']:
-                    manifest.write_text(json.dumps({k:v for k,v in definition.items() if k != omitted}))
-                    subprocess.run([str(binary), '--no-entry', str(obj), '-o', str(out)], env=env, check=True)
-            finally:
-                manifest.write_bytes(original_manifest)
-        if 'worker_sha256' in definition:
+        if 'helper_sha256' in definition:
             command = [str(binary), '--no-entry', str(obj), '-o', str(out)]
             original_worker = worker.read_bytes()
             try:
@@ -171,38 +121,18 @@ def main():
             # Existing/manual backends without a digest retain the live version
             # probe and must remain loadable.
             try:
-                manifest.write_text(json.dumps({k: v for k, v in definition.items() if k != 'worker_sha256'}))
+                manifest.write_text(json.dumps({k: v for k, v in definition.items() if k != 'helper_sha256'}))
                 subprocess.run(command, env=env, check=True)
-            finally:
-                manifest.write_bytes(original_manifest)
-        if 'wasm_metadata' in definition:
-            command = [str(binary), '--no-entry', str(obj), '-o', str(out)]
-            subprocess.run(command, env=env, check=True)
-            expected = out.read_bytes()
-            try:
-                # A genuinely old manifest keeps the legacy reader, whereas a
-                # broken declared reader must fail in the checks below.
-                manifest.write_text(json.dumps({k: v for k, v in definition.items() if k != 'wasm_metadata'}))
-                subprocess.run(command, env=env, check=True)
-                assert out.read_bytes() == expected
             finally:
                 manifest.write_bytes(original_manifest)
         malformed = [({'version': 99}, 'manifest version'),
                                   ({'llvm_major': 99}, 'expects LLVM 99'),
-                                  ({'worker': 'missing-worker'}, 'worker not found'),
+                                  ({'helper': 'missing-helper'}, 'helper not found'),
                                   ({'library': '../outside.so'}, 'relative path')]
-        if 'worker_sha256' in definition:
-            malformed += [({'worker_sha256': '0'*64}, 'SHA256 mismatch'),
-                          ({'worker_sha256': 'invalid'}, 'invalid worker SHA256'),
-                          ({'worker_sha256': 42}, 'invalid worker SHA256')]
-        if 'io_ranges' in definition:
-            malformed += [({'io_ranges': 'yes'}, 'invalid worker io_ranges')]
-        if 'ordered_symbols' in definition:
-            malformed += [({'ordered_symbols': 'yes'}, 'invalid worker ordered_symbols')]
-        if 'wasm_metadata' in definition:
-            malformed += [({'wasm_metadata': 'missing-reader'}, 'wasm_metadata not found'),
-                          ({'wasm_metadata': '../outside.so'}, 'relative path'),
-                          ({'wasm_metadata': definition['library']}, 'bald_wasm_metadata_version_v1')]
+        if 'helper_sha256' in definition:
+            malformed += [({'helper_sha256': '0'*64}, 'SHA256 mismatch'),
+                          ({'helper_sha256': 'invalid'}, 'invalid worker SHA256'),
+                          ({'helper_sha256': 42}, 'invalid worker SHA256')]
         for changes, expected in malformed:
             manifest.write_text(json.dumps({**definition, **changes}))
             out.write_bytes(b'previous output')

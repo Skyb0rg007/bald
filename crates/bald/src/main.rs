@@ -52,11 +52,6 @@ fn main() {
 }
 
 fn run() -> std::result::Result<(), CliFailure> {
-    match bald_llvm_lto::maybe_run_worker() {
-        Ok(true) => return Ok(()),
-        Ok(false) => {}
-        Err(error) => return Err(CliFailure::categorized(ErrorKind::Environment, error, 1)),
-    }
     if let Err(error) = bald_gcc_lto_route::maybe_run_gcc_make_wrapper() {
         let exit_code = error.exit_code();
         return Err(CliFailure::categorized(

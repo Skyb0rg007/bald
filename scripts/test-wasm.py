@@ -24,6 +24,9 @@ for tool in [BINARY, CLANG, LLD, AR, NODE]:
         raise SystemExit(f'Required test tool not found: {tool}')
 
 
+LTO_HELPER = Path(os.environ.get('BALD_LTO_WORKER', str(Path(BINARY).with_name(
+    'bald-lto.dll' if os.name == 'nt' else 'libbald-lto.dylib' if sys.platform == 'darwin' else 'libbald-lto.so'))))
+
 def run(*args, ok=True):
     command = [str(a) for a in args]
     if command[0] == BINARY:
@@ -2482,7 +2485,7 @@ counter:
                 self.assertIn('bad-native.o', errors[0])
 
     def test_advanced_lto_module_local_alias_targets(self):
-        worker=Path(BINARY).with_name('bald-lto-worker')
+        worker=LTO_HELPER
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')
         for mode in ['full', 'thin']:
             a=self.obj('local_function', 'static int dummy(void){return 20;} int first(void) __attribute__((weak,alias("dummy"),visibility("hidden")));', '-flto='+mode)
@@ -2499,7 +2502,7 @@ counter:
                     self.assertEqual(self.execute(out,'e.result()'),42)
 
     def test_advanced_lto_internalization_and_empty_modules(self):
-        worker=Path(BINARY).with_name('bald-lto-worker')
+        worker=LTO_HELPER
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')
         for mode in ['full','thin']:
             ir=self.obj('internalize_ir','int needed(int x){return x*2;} int ir_result(void){return needed(20)+2;} int unused_unique(void){return 99;}','-flto='+mode)
@@ -2521,7 +2524,7 @@ counter:
                 self.assertEqual(self.execute(out,'WebAssembly.Module.exports(m).filter(x=>x.kind==="function").length'),0)
 
     def test_advanced_lto_shared_memory64_and_partial(self):
-        worker=Path(BINARY).with_name('bald-lto-worker')
+        worker=LTO_HELPER
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')
         for mode in ['full','thin']:
             for wide in [False,True]:
@@ -2536,20 +2539,17 @@ counter:
                         out=self.link(inputs,'--shared','-Bsymbolic','--export-all',*controls,linker=linker)
                         self.assertEqual(self.shared_execute(out,'a.result()',memory64=wide),42)
 
-    @unittest.skipUnless(os.name == 'posix', 'executable discovery fixture uses POSIX scripts')
+    @unittest.skipUnless(os.name == 'posix', 'shared-library discovery fixture uses POSIX paths')
     def test_advanced_lto_worker_discovery_and_install_failure(self):
-        worker=Path(BINARY).with_name('bald-lto-worker')
+        worker=LTO_HELPER
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')
-        identity=run(worker,'--version').stdout
-        major=identity.split('LLVM ')[1].split('.')[0]
         isolated=self.dir/'isolated';isolated.mkdir()
         executable=isolated/'bald-wasm'
         os.link(BINARY,executable)
-        wrong=isolated/'bald-lto-worker'
-        wrong.write_text('#!/bin/sh\nprintf "bald-lto-worker protocol 2 LLVM 99.0.0\\n"\n')
-        wrong.chmod(0o755)
+        wrong=isolated/'libbald-lto.so'
+        wrong.write_bytes(b'invalid shared library')
         matching=self.dir/'matching';matching.mkdir()
-        installed=matching/('bald-lto-worker-'+major)
+        installed=matching/'libbald-lto.so'
         os.link(worker,installed)
         obj=self.obj('worker_discovery','int result(void){return 42;}','-flto=thin')
         out=self.dir/'discovery.wasm'
@@ -2562,17 +2562,17 @@ counter:
         previous=out.read_bytes()
         result=subprocess.run([*command,'--lto-worker='+str(wrong)],env=env,capture_output=True,text=True)
         self.assertNotEqual(result.returncode,0)
-        self.assertIn('does not match libLTO',result.stderr)
+        self.assertIn('cannot load',result.stderr)
         self.assertEqual(out.read_bytes(),previous)
         script=Path(__file__).resolve().with_name('build-lto-worker.py')
         previous=installed.stat().st_ino
         failed=run(sys.executable,script,'--cxx','/bin/false','--output',installed,ok=False)
         self.assertNotEqual(failed.returncode,0)
         self.assertEqual(installed.stat().st_ino,previous)
-        self.assertEqual(run(installed,'--version').stdout,identity)
+        self.assertEqual(installed.read_bytes(),worker.read_bytes())
 
     def test_advanced_lto_mixed_definition_order(self):
-        worker=Path(BINARY).with_name('bald-lto-worker')
+        worker=LTO_HELPER
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')
         for mode in ['full','thin']:
             for native_weak,ir_weak in [(False,False),(True,True),(True,False),(False,True)]:
@@ -2593,7 +2593,7 @@ counter:
                         self.assertEqual(actual,expected,(mode,native_weak,ir_weak,inputs,flag))
 
     def test_lto_duplicate_resolution_controls(self):
-        if not Path(BINARY).with_name('bald-lto-worker').is_file():self.skipTest('requires LLVM resolution worker')
+        if not LTO_HELPER.is_file():self.skipTest('requires LLVM resolution worker')
         for mode in ['full','thin']:
             a=self.obj('lto_duplicate_a','int result(void){return 21;}','-flto='+mode)
             b=self.obj('lto_duplicate_b','int result(void){return 42;}','-flto='+mode)
@@ -2680,7 +2680,7 @@ counter:
             self.assertLess(sizes[1]+12000,sizes[0])
 
     def test_distributed_thinlto_path_mapping_and_lazy_inputs(self):
-        worker=Path(BINARY).with_name('bald-lto-worker')
+        worker=LTO_HELPER
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')
         a=self.obj('index_main','int result(void){return 42;}','-flto=thin')
         unused=self.obj('index_unused','int unused(void){return 9;}','-flto=thin')
@@ -2701,7 +2701,7 @@ counter:
             self.assertEqual(listing.read_text().splitlines(),[str(native/(a.stem+'.native'))])
 
     def test_resolution_lto_controls(self):
-        worker = Path(BINARY).with_name('bald-lto-worker')
+        worker = LTO_HELPER
         if not worker.is_file():
             self.skipTest('build scripts/build-lto-worker.py to test LLVM resolution controls')
         for mode in ['full','thin']:
@@ -2727,7 +2727,7 @@ counter:
                         self.assertEqual(self.execute(out,'e.result(20)'),42)
 
     def test_distributed_thinlto_and_cache_policy(self):
-        worker=Path(BINARY).with_name('bald-lto-worker')
+        worker=LTO_HELPER
         if not worker.is_file():
             self.skipTest('build scripts/build-lto-worker.py to test distributed ThinLTO')
         a=self.obj('distributed_a','extern int twice(int); int result(int x){return twice(x)+2;}','-flto=thin')

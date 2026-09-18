@@ -32,9 +32,8 @@ pub struct Lto<'a> {
     metadata_reader: Option<bald_llvm_lto::wasm_metadata::Reader>,
     library: Option<std::path::PathBuf>,
     worker: Option<Option<std::path::PathBuf>>,
-    io_ranges: bool,
     ordered_symbols: bool,
-    in_process: bool,
+    compiler: Option<bald_llvm_lto::worker::Compiler>,
     memory64: Option<bool>,
     inputs: Vec<(&'a [u8], Metadata<'a>)>,
     names: Vec<String>,
@@ -58,9 +57,8 @@ impl<'a> Lto<'a> {
             metadata_reader: None,
             library: None,
             worker: None,
-            io_ranges: false,
             ordered_symbols: false,
-            in_process: false,
+            compiler: None,
             memory64: None,
             inputs: vec![],
             names: vec![],
@@ -75,7 +73,7 @@ impl<'a> Lto<'a> {
     fn session(&mut self, opts: &crate::Options) -> Result<&Session> {
         if self.session.is_none() {
             let legacy_override = opts.lto_library.is_some()
-                || opts.lto_worker.executable.is_some()
+                || opts.lto_worker.helper.is_some()
                 || std::env::var_os("BALD_LTO_WORKER").is_some();
             ensure!(
                 opts.lto_backend.is_none() || !legacy_override,
@@ -106,22 +104,22 @@ impl<'a> Lto<'a> {
             self.session = Some(Session::open_with_options(&path, &args)?);
             if let Some(backend) = backend {
                 backend.validate(&self.session.as_ref().unwrap().version()?)?;
-                if let Some(path) = &backend.wasm_metadata {
-                    self.metadata_reader = Some(bald_llvm_lto::wasm_metadata::Reader::open(
-                        path,
-                        &self.session.as_ref().unwrap().version()?,
-                    )?);
-                }
+                self.metadata_reader = Some(bald_llvm_lto::wasm_metadata::Reader::open(
+                    &backend.helper,
+                    &self.session.as_ref().unwrap().version()?,
+                )?);
+                self.compiler = Some(bald_llvm_lto::worker::Compiler::open(
+                    &backend.helper,
+                    &self.session.as_ref().unwrap().version()?,
+                )?);
                 if opts.verbose {
                     eprintln!(
                         "bald-wasm: using LTO backend {}",
                         backend.manifest.display()
                     );
                 }
-                self.worker = Some(Some(backend.executable));
-                self.io_ranges = backend.io_ranges;
-                self.ordered_symbols = backend.ordered_symbols;
-                self.in_process = backend.in_process;
+                self.worker = Some(Some(backend.helper));
+                self.ordered_symbols = true;
             }
             self.library = Some(path);
         }
@@ -296,7 +294,7 @@ impl<'a> Lto<'a> {
         let resolution_required =
             opts.lto_worker.required() || opts.allow_multiple_definition || opts.no_inhibit_exec;
         if self.worker.is_none() && (resolution_required || !opts.wrap.is_empty()) {
-            self.worker = Some(opts.lto_worker.executable(
+            self.worker = Some(opts.lto_worker.helper(
                 self.library.as_ref().unwrap(),
                 &session.version()?,
                 resolution_required,
@@ -305,6 +303,12 @@ impl<'a> Lto<'a> {
         let worker = self.worker.as_ref().and_then(|w| w.as_ref());
         self.winning_bitcode.clear();
         let output = if let Some(worker) = worker {
+            if self.compiler.is_none() {
+                self.compiler = Some(bald_llvm_lto::worker::Compiler::open(
+                    worker,
+                    &session.version()?,
+                )?);
+            }
             // Lookup-only tables: symbol/input traversal, not hash iteration,
             // determines winners and the worker's resolution order.
             let mut selected = hashbrown::HashMap::<&[u8], (usize, bool)>::new();
@@ -417,7 +421,7 @@ impl<'a> Lto<'a> {
                 });
             }
             bald_llvm_lto::worker::compile(
-                worker,
+                self.compiler.as_ref().unwrap(),
                 bald_llvm_lto::worker::Request {
                     options: &opts.lto_worker,
                     modules: &worker_modules,
@@ -428,8 +432,6 @@ impl<'a> Lto<'a> {
                     pic: opts.pic() || opts.relocatable,
                     cache: options.cache_dir,
                     llvm_args: &opts.llvm_args,
-                    io_ranges: self.io_ranges,
-                    in_process: self.metadata_reader.as_ref().filter(|_| self.in_process),
                 },
             )?
         } else if !opts.wrap.is_empty() {
