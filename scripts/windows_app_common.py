@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 
-SCHEMA = "bald.windows-application-link.v1"
+SCHEMA = "bald.windows-application-link"
 
 
 def sha256(path: Path) -> str:

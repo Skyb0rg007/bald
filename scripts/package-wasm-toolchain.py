@@ -145,7 +145,7 @@ def main():
                 else:
                     system[name] = str(resolved)
         package = {
-            'version': 1, 'llvm_version': version, 'host': run(args.llvm_config, '--host-target'),
+            'llvm_version': version, 'host': run(args.llvm_config, '--host-target'),
             'build_libc': None if args.binaries_dir else platform.libc_ver(),
             'build_os': None if args.binaries_dir else platform.platform(),
             'packaging_libc': platform.libc_ver(), 'packaging_os': platform.platform(),

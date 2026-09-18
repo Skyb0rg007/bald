@@ -70,30 +70,21 @@ def measure(commands, output, samples, env, rss_samples=0, prepare=None,
 
 
 def regressions(before, after, instruction_ratio=1.03, size_ratio=1.0):
-    """Guard total CPU work, retaining the user-only rule for historical records.
-
-    Kernel I/O is real linker work: moving zero detection out of write(2) must
-    not look like a work regression when total instructions decrease. Never mix
-    the old user-only measurements with the new inclusive measurements.
-    """
+    """Guard inclusive CPU work and output size using complete counters."""
     failures = []
     if before.keys() != after.keys():
         return ['case sets differ; missing cases must not silently pass']
     for name in before:
         old, new = before[name], after[name]
-        inclusive = 'median_total_instructions' in old
-        if inclusive != ('median_total_instructions' in new):
-            failures.append(f'{name}: instruction event sets differ')
+        if any('median_total_instructions' not in row for row in (old, new)):
+            failures.append(f'{name}: inclusive instruction measurements are required')
             continue
-        fields = ['counter_running_percent']
-        if inclusive:
-            fields.append('total_counter_running_percent')
+        fields = ['counter_running_percent', 'total_counter_running_percent']
         for field in fields:
             counters = old.get(field, []) + new.get(field, [])
             if not old.get(field) or not new.get(field) or any(not math.isfinite(x) or x < 99 for x in counters):
                 failures.append(f'{name}: {field} counters were multiplexed or incomplete')
-        instruction_key = 'median_total_instructions' if inclusive else 'median_instructions'
-        for key, limit in [(instruction_key, instruction_ratio), ('output_bytes', size_ratio)]:
+        for key, limit in [('median_total_instructions', instruction_ratio), ('output_bytes', size_ratio)]:
             if new[key] > old[key] * limit:
                 failures.append(f'{name}: {key} {old[key]} -> {new[key]} exceeds ratio {limit}')
     return failures

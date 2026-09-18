@@ -29,6 +29,8 @@ def report(bald=1, competitor=2):
     def values(wall):
         return {'elapsed_seconds': [wall]*6, 'median_elapsed_seconds': wall,
                 'instructions': [100]*6, 'median_instructions': 100,
+                'total_instructions': [100]*6, 'median_total_instructions': 100,
+                'total_counter_running_percent': [100]*6,
                 'counter_running_percent': [100]*6, 'output_bytes': 20, 'output_sha256': 'output'}
     return {'status': 'completed', 'samples_per_metric': 6, 'fingerprints': {'linker': 'same'},
             'cases': [{'name': 'test', 'threads': 16, 'metadata': {'family': 'archive'},
@@ -133,11 +135,11 @@ class Scorecard(unittest.TestCase):
 
     def test_baseline_guards_apply_even_when_wall_time_wins(self):
         primary = report()
-        primary['cases'][0]['results']['bald']['median_instructions'] = 104
-        primary['cases'][0]['results']['bald']['instructions'] = [104]*6
+        primary['cases'][0]['results']['bald']['median_total_instructions'] = 104
+        primary['cases'][0]['results']['bald']['total_instructions'] = [104]*6
         result = self.summarize(primary, baseline='lld')
         self.assertEqual(result['status'], 'failed')
-        self.assertTrue(any('median_instructions' in x for x in result['failures']))
+        self.assertTrue(any('median_total_instructions' in x for x in result['failures']))
 
     def test_total_instruction_guard_keeps_both_ratios_and_rejects_mixed_passes(self):
         def inclusive():
@@ -154,8 +156,10 @@ class Scorecard(unittest.TestCase):
         self.assertEqual(comparison['instruction_ratio'], 5)
         self.assertEqual(comparison['total_instruction_ratio'], .3)
         self.assertEqual(comparison['instruction_guard_event'], 'instructions')
-        with self.assertRaisesRegex(ValueError, 'instruction events differ'):
-            self.summarize(inclusive(), confirmation=report(), baseline='lld')
+        incomplete = report()
+        del incomplete['cases'][0]['results']['bald']['total_instructions']
+        with self.assertRaisesRegex(ValueError, 'incomplete total instruction records'):
+            self.summarize(inclusive(), confirmation=incomplete, baseline='lld')
         damaged = inclusive()
         damaged['cases'][0]['results']['bald']['total_counter_running_percent'] = []
         with self.assertRaisesRegex(ValueError, 'incomplete total counters'):

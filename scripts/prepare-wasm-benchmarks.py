@@ -209,7 +209,7 @@ def main():
         add('core-rust-collections', [], 8128, flags=args, family='collections', language='Rust')
         for path in folder.iterdir():
             if path.is_file(): inputs[str(path)] = digest(path)
-    manifest = {'schema': 'bald.wasm-benchmark-corpus.v1',
+    manifest = {'schema': 'bald.wasm-benchmark-corpus',
                 'scope': 'Core generated C/C++ and optional captured Rust std links; exact per-arm arguments, semantic runtime equivalence, warm inputs, fresh outputs. Output layout/size can differ across linkers. Population is unclassified for PGO until declared by the campaign owner.',
                 'arms': arms, 'environment': {'LC_ALL': 'C'}, 'input_sha256': inputs, 'cases': cases}
     (d/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')

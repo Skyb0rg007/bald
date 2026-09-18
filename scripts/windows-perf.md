@@ -199,9 +199,7 @@ timestamps cannot substitute stale code for the reported revision.
 Each report is retained under
 `bald-results/chromium-link/comparison-<UTC>/comparison.json`. The harness runs the runtime/debug probes outside timing for each output before
 replacing it, and matches those checks to its DLL/PDB hashes. This also covers
-linkers whose output identities vary across identical replays. `--validate-report PATH` can attach
-those checks to retained final outputs without repeating the links; it cannot
-retroactively validate earlier nonidentical artifacts that were already replaced.
+linkers whose output identities vary across identical replays. `--validate-report PATH` rechecks each retained sample against its original native validation.
 
 After each sample's validation, the harness copies its DLL, PDB and import
 library into a content-addressed archive and verifies their hashes before the
@@ -216,10 +214,8 @@ requires room for every remaining artifact to differ; it does not assume that
 deduplication will make the measured rounds fit. No compression or cache eviction
 is performed by the harness. Reports include arithmetic means, ranges and sample
 standard deviations as well as medians and paired intervals.
-`--archive-report PATH` audits a new all-sample archive or resumes final-output
-archiving for legacy reports; it refuses unvalidated reports, replaced inputs
-and conflicting retained files. Legacy reports do not acquire all-sample
-retention retroactively.
+`--archive-report PATH` audits every retained sample and refuses unvalidated
+reports, replaced artifacts and conflicting retained files.
 `--validate-report PATH` can recheck a completed archive even after the original
 build-tree outputs have changed. Archiving runs outside all link timers.
 

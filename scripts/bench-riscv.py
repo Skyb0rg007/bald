@@ -101,7 +101,7 @@ def main():
     parser.add_argument('--confirmation-samples', type=int, default=24)
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text())
-    assert manifest['schema']=='bald.riscv.performance.v1' and manifest['threads']==[1,8,16]
+    assert manifest['schema']=='bald.riscv.performance' and manifest['threads']==[1,8,16]
     require_cases(manifest['cases'])
     threads_grid = args.threads if args.threads is not None else manifest['threads']
     if not threads_grid or min(threads_grid) < 0 or len(set(threads_grid)) != len(threads_grid):

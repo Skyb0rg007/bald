@@ -59,7 +59,7 @@ def validation_context(repo: Path, build: Path, inputs: str, response: Path, evi
     probes = repo / "scripts" / "results" / "windows-2026-09-05"
     debugger = Path(r"C:\bald-tools\llvm-22.1.8\bin")
     return {
-        "schema": 2, "input_inventory_sha256": inputs,
+        "schema": "bald.chromium-iteration", "input_inventory_sha256": inputs,
         "command_sha256": benchmark.sha256(evidence / "chrome-link-command.txt"),
         "response_sha256": benchmark.sha256(response),
         "chromium_revision": benchmark.git(build, "rev-parse", "HEAD"),

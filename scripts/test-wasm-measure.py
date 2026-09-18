@@ -19,15 +19,16 @@ class Gates(unittest.TestCase):
         self.assertTrue(regressions({'x': old}, {'x': {**shifted, 'median_total_instructions': 1031}}))
         for counters in ([], [98.0], [float('nan')]):
             self.assertTrue(regressions({'x': old}, {'x': {**shifted, 'total_counter_running_percent': counters}}))
-        legacy = {k: v for k, v in old.items() if 'total' not in k}
-        self.assertTrue(regressions({'x': legacy}, {'x': old}))
-        self.assertTrue(regressions({'x': old}, {'x': legacy}))
+        incomplete = {k: v for k, v in old.items() if 'total' not in k}
+        self.assertTrue(regressions({'x': incomplete}, {'x': old}))
+        self.assertTrue(regressions({'x': old}, {'x': incomplete}))
 
     def test_failure_modes(self):
-        old = {'counter_running_percent': [100.0], 'median_instructions': 100, 'output_bytes': 50}
+        old = {'counter_running_percent': [100.0], 'median_instructions': 100,
+               'total_counter_running_percent': [100.0], 'median_total_instructions': 150, 'output_bytes': 50}
         self.assertFalse(regressions({'x': old}, {'x': old}))
         self.assertTrue(regressions({'x': old}, {}))
-        self.assertTrue(regressions({'x': old}, {'x': {**old, 'median_instructions': 104}}))
+        self.assertTrue(regressions({'x': old}, {'x': {**old, 'median_total_instructions': 155}}))
         self.assertTrue(regressions({'x': old}, {'x': {**old, 'output_bytes': 51}}))
         self.assertTrue(regressions({'x': old}, {'x': {**old, 'counter_running_percent': [98.0]}}))
         self.assertFalse(regressions({'x': old}, {'x': {**old, 'elapsed_seconds': [9999]}}))

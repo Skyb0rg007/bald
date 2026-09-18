@@ -145,7 +145,7 @@ int main() {
     cppmain = compile_source(directory, 'cpp.cc', cpp, ['-g'], CXX)
     add('cpp-static', driver_arguments(CXX, [cppmain], ['-static']), 'cpp', libraries='system-libstdc++')
     add('cpp-pie', driver_arguments(CXX, [cppmain], ['-pie']), 'cpp', libraries='system-libstdc++')
-    manifest = dict(schema='bald.riscv.performance.v1', cases=cases, threads=[1, 8, 16],
+    manifest = dict(schema='bald.riscv.performance', cases=cases, threads=[1, 8, 16],
                     runtime=['qemu-riscv64-static', '-L', '/usr/riscv64-linux-gnu'],
                     tools={name:run([name,'--version']).stdout.splitlines()[0] for name in (CC,CXX,'riscv64-linux-gnu-ar','qemu-riscv64-static')},
                     generated_files={str(p):bench_manifest.sha256(p) for p in sorted(directory.rglob('*')) if p.is_file()})

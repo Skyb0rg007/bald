@@ -9,7 +9,7 @@ is executed (or loaded for the DSO) before its sample is accepted.
 The default sizes are intentionally large enough that linking, rather than a
 compiler driver's setup or LTO backend, is visible on a many-core workstation.
 Generated sources and objects live outside the repository under
-``/home/user/reference/bench/linker-showcase-v1`` by default.
+``/home/user/reference/bench/linker-showcase`` by default.
 """
 
 from __future__ import annotations
@@ -29,9 +29,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CORPUS = Path("/home/user/reference/bench/linker-showcase-v1")
+DEFAULT_CORPUS = Path("/home/user/reference/bench/linker-showcase")
 DEFAULT_RESULT = Path("/tmp/bald-linker-showcase.json")
-GENERATOR_VERSION = 2
 CPP_UNITS = 4096
 CPP_ROUTINES = 24
 DSO_UNITS = 8192
@@ -591,7 +590,7 @@ def main() -> int:
         sys.stdout.reconfigure(line_buffering=True)
 
     manifest = {
-        "generator_version": GENERATOR_VERSION,
+        "generator_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "cpp_units": CPP_UNITS,
         "cpp_routines": CPP_ROUTINES,
         "dso_units": DSO_UNITS,
@@ -608,13 +607,8 @@ def main() -> int:
     if manifest_path.is_file():
         previous = json.loads(manifest_path.read_text())
         conflicts = {key: (previous[key], value) for key, value in manifest.items()
-                     if key in previous and previous[key] != value}
-        # Version 2 is an additive workload over the unchanged version-1
-        # fixtures. Reuse those expensive generated objects in place; any
-        # other disagreement still requires a new corpus root.
-        if conflicts == {"generator_version": (1, GENERATOR_VERSION)}:
-            print(f"==> upgrading additive showcase manifest in {args.corpus}")
-        elif conflicts:
+                     if key != "generator_sha256" and key in previous and previous[key] != value}
+        if conflicts:
             raise SystemExit(
                 f"{args.corpus} was generated with conflicting parameters {conflicts}; "
                 "use a new --corpus")
@@ -673,7 +667,6 @@ def main() -> int:
 
     report = {
         "schema": "bald.linker-heavy-showcase",
-        "version": 4,
         "provenance": {
             "timestamp_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "host": platform.node(),

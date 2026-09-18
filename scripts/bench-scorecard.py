@@ -349,51 +349,6 @@ def prepare() -> dict[str, str]:
         "mold_source_sha256": mold_source_after,
     }
 
-_FILE_DIGESTS: dict[Path, str] = {}
-
-
-def input_fingerprint(wl: Workload) -> str:
-    """Compatibility hash of argv and directly named files through rsp files.
-
-    This deliberately does not claim to resolve libraries or linker scripts;
-    ``resolved_input_manifest`` is the authoritative provenance record.
-    Absolute paths remain in the hash and file digests are cached across rows.
-    """
-    h = hashlib.sha256()
-
-    def digest_file(path: Path) -> str:
-        path = path.resolve()
-        if path not in _FILE_DIGESTS:
-            _FILE_DIGESTS[path] = sha256(path)
-        return _FILE_DIGESTS[path]
-
-    def add_arg(arg: str, cwd: Path) -> None:
-        h.update(arg.encode(errors="surrogateescape") + b"\0")
-        if arg.startswith("@"):
-            rsp = Path(arg[1:])
-            if not rsp.is_absolute():
-                rsp = cwd / rsp
-            if rsp.is_file():
-                h.update(digest_file(rsp).encode())
-                for nested in shlex.split(rsp.read_text(errors="replace")):
-                    add_arg(nested, cwd)
-            return
-        candidate = Path(arg)
-        if not candidate.is_absolute():
-            candidate = cwd / candidate
-        if candidate.is_file():
-            h.update(digest_file(candidate).encode())
-
-    if wl.run_with is not None:
-        args = rwargs.argv(str(wl.run_with), [], "/OUTPUT")[:-2]
-        h.update(digest_file(wl.run_with).encode())
-    else:
-        args = list(wl.args)
-    for arg in args:
-        add_arg(arg, wl.cwd)
-    return h.hexdigest()
-
-
 def git_identity(repo: Path) -> str:
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
                             capture_output=True, text=True, check=True).stdout.strip()
@@ -685,7 +640,7 @@ def resolved_input_manifest(wl: Workload) -> dict:
         for path in (out, cache, trace):
             path.unlink(missing_ok=True)
     combined = hashlib.sha256()
-    combined.update(b"bald.scorecard-input-arms.v1\0")
+    combined.update(b"bald.scorecard-input-arms\0")
     for linker in LINKERS:
         combined.update(linker.encode() + b"\0")
         combined.update(arms[linker]["sha256"].encode() + b"\0")
@@ -1148,9 +1103,6 @@ def main() -> int:
         "input_fingerprints": {
             name: manifest["sha256"]
             for name, manifest in resolved_manifests.items()
-        },
-        "direct_argv_input_fingerprints": {
-            wl.name: input_fingerprint(wl) for wl in matrix
         },
         "resolved_input_manifests": resolved_manifests,
     }

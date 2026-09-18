@@ -75,7 +75,7 @@ def source_tree_fingerprint(
         capture_output=True,
     ).stdout.split(b"\0")
     digest = hashlib.sha256()
-    digest.update(b"bald.benchmark-source-tree.v1\0")
+    digest.update(b"bald.benchmark-source-tree\0")
     for raw_name in sorted(name for name in names if name):
         relative = os.fsdecode(raw_name)
         if is_excluded(Path(relative)):
@@ -300,7 +300,7 @@ def linux_host_controls(cgroup: Path | None = None) -> dict[str, object]:
 def environment_fingerprint(environment: dict[str, str]) -> str:
     """Hash an effective environment without disclosing arbitrary values."""
     digest = hashlib.sha256()
-    digest.update(b"bald.benchmark-environment.v1\0")
+    digest.update(b"bald.benchmark-environment\0")
     for name, value in sorted(environment.items()):
         digest.update(name.encode(errors="surrogateescape") + b"=")
         digest.update(value.encode(errors="surrogateescape") + b"\0")
@@ -311,7 +311,7 @@ def manifest_fingerprint(
     *, cwd: Path, argv: Sequence[str], identities: dict[str, dict[str, int | str]]
 ) -> str:
     digest = hashlib.sha256()
-    digest.update(b"bald.resolved-input-manifest.v1\0")
+    digest.update(b"bald.resolved-input-manifest\0")
     digest.update(str(cwd.resolve()).encode(errors="surrogateescape") + b"\0")
     for argument in argv:
         digest.update(argument.encode(errors="surrogateescape") + b"\0")

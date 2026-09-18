@@ -33,7 +33,7 @@ class IterationTests(unittest.TestCase):
             self.assertEqual(verify.call_count, 1)
             iteration.check_inputs(manifest, state, fresh=True)
             self.assertEqual(verify.call_count, 2)
-            source.write_bytes(b'changed!')
+            source.write_bytes(b'changed input bytes')
             with self.assertRaisesRegex(ValueError, 'Captured input changed'):
                 iteration.check_inputs(manifest, state)
             with self.assertRaises(ValueError):
@@ -46,7 +46,7 @@ class IterationTests(unittest.TestCase):
         manifest = {'schema': common.SCHEMA, 'prepared': True, 'inputs': inputs,
                     'input_content_sha256': common.content_identity(inputs)}
         state = self.root / 'inputs.json'
-        with patch.object(common, 'verify_inputs', side_effect=lambda _: source.write_bytes(b'changed!')):
+        with patch.object(common, 'verify_inputs', side_effect=lambda _: source.write_bytes(b'changed input bytes')):
             with self.assertRaisesRegex(ValueError, 'changed during verification'):
                 iteration.check_inputs(manifest, state)
         self.assertFalse(state.exists())

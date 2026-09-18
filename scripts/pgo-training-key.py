@@ -153,15 +153,12 @@ def main() -> None:
     parser.add_argument("--w10-rsp", type=Path, required=True)
     parser.add_argument("--musl-root", type=Path, required=True)
     parser.add_argument("--recipe", type=Path, required=True)
-    compiler = parser.add_mutually_exclusive_group(required=True)
-    compiler.add_argument("--compiler-version")
-    # Compatibility spelling retained for the Rust linkers.
-    compiler.add_argument("--rustc-version", dest="compiler_version")
+    parser.add_argument("--compiler-version", required=True)
     args = parser.parse_args()
 
     digest = hashlib.sha256()
     seen: set[Path] = set()
-    digest.update(b"bald.external-linker-pgo-training-key.v3\0")
+    digest.update(b"bald.external-linker-pgo-training-key\0")
     digest.update(args.linker_name.encode() + b"\0")
     digest.update(args.compiler_version.encode() + b"\0")
     update_file(digest, Path(__file__), seen)

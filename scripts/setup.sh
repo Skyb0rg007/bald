@@ -31,7 +31,7 @@ log() { echo "==> $*"; }
 #                    link a real CRT program (tests/pe.rs end-to-end test)
 #   wine64 / wine    runs the linked PE executables under the same test
 #   musl-tools       musl-gcc + libc.a for the static-archive benchmark
-#                    workload (scripts/bench-vs-all.sh Workload 2)
+#                    workload (scripts/bench-scorecard.py)
 #   g++-aarch64-linux-gnu / g++-riscv64-linux-gnu
 #                    build the cross-architecture ELF runtime tests
 #   qemu-user-static  executes those AArch64/RISC-V binaries in the suite

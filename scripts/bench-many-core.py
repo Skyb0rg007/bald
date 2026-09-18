@@ -196,7 +196,7 @@ def inspect_reports(directory, backend, manifest, configs, samples, confirmation
                if not Path(path).is_file() or bench_manifest.sha256(Path(path), fresh=True) != digest]
     if changed:
         raise ValueError(f'inputs/tools changed during campaign: {changed}')
-    return dict(schema='bald.many-core.v1', status='failed' if failures else 'completed', failures=failures, backend=backend, configurations=configs, workloads=len(names),
+    return dict(schema='bald.many-core', status='failed' if failures else 'completed', failures=failures, backend=backend, configurations=configs, workloads=len(names),
                 cells_per_pass=len(names)*len(configs), samples=samples, confirmation_samples=confirmation_samples,
                 comparisons=comparisons, aggregates=aggregates, verified_input_files=len(identities),
                 bald_output_sha256=output_hashes)

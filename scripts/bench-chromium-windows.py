@@ -178,13 +178,13 @@ def matches_validation(sample: dict, validation: dict) -> bool:
 
 def retained_path(report: dict, arm: str, output: dict) -> Path:
     archive = report.get("artifact_archive", {})
-    if isinstance(archive, dict) and (archive.get("complete") or archive.get("scope") == "all_samples"):
+    if isinstance(archive, dict) and archive.get("scope") == "all_samples":
         for item in archive["files"]:
             if (item["arm"] == arm and item["source_path"] == output["path"]
                     and item["sha256"] == output["sha256"]):
                 return Path(item["path"])
         raise RuntimeError(f"Completed archive is missing a measured {arm} artifact")
-    return Path(output["path"])
+    raise RuntimeError("Comparison requires retained artifacts for every sample")
 
 
 def retain_sample_outputs(report: dict, sample: dict, directory: Path) -> None:
@@ -194,7 +194,7 @@ def retain_sample_outputs(report: dict, sample: dict, directory: Path) -> None:
     archive = report.setdefault("artifact_archive", {
         "scope": "all_samples", "complete": False, "files": []})
     if archive.get("scope") != "all_samples" or archive["complete"]:
-        raise RuntimeError("Cannot append to a final or legacy archive")
+        raise RuntimeError("Cannot append to a completed or invalid sample archive")
     for output in sample["outputs"]:
         source = Path(output["path"])
         destination = directory / sample["arm"] / output["sha256"] / source.name
@@ -296,56 +296,17 @@ def finish_report(repo: Path, evidence: Path, output_json: Path) -> None:
 
 
 def archive_final_outputs(output_json: Path) -> None:
-    """Retain independent final DLL/PDB/import-library copies for every arm.
-
-    Hard links are insufficient: a later diagnostic linker may truncate the
-    shared output in place. Copy, hash, and atomically publish each artifact.
-    An interrupted archive can resume from copies that already match; it never
-    overwrites a different completed artifact or alters the measured outputs.
-    """
+    """Verify and finalize the archive containing every measured artifact."""
     report = json.loads(read_text(output_json))
     if not report.get("complete") or not report.get("all_samples_match_validated_dll_pdb"):
         raise RuntimeError("Only a fully validated comparison can be archived")
-    if report.get("artifact_archive", {}).get("scope") == "all_samples":
-        report["complete"] = False
-        report["artifact_archive"]["complete"] = False
-        save(output_json, report)
-        verify_sample_archive(report)
-        report["complete"] = True
-        report["artifact_archive"].update(complete=True, archived_utc=datetime.now(UTC).isoformat())
-        save(output_json, report)
-        return
-    arms = list(report["tools"])
-    if not set(arms) <= {"bald", "rad", "rad-large-pages", "lld"}:
-        raise ValueError("Unknown archive arm")
-    archive = {"complete": False, "files": []}
-    report["artifact_archive"] = archive
+    report["complete"] = False
+    report["artifact_archive"]["complete"] = False
     save(output_json, report)
-    for arm in arms:
-        sample = next(s for s in reversed(report["samples"]) if s["arm"] == arm)
-        if not matches_validation(sample, sample["validation"]):
-            raise RuntimeError(f"No matching native validation for {arm} artifacts")
-        directory = output_json.parent / "artifacts" / arm
-        directory.mkdir(parents=True, exist_ok=True)
-        for output in sample["outputs"]:
-            source = Path(output["path"])
-            destination = directory / source.name
-            if not destination.exists():
-                temporary = destination.with_name(destination.name + ".partial")
-                shutil.copyfile(source, temporary)
-                if sha256(temporary) != output["sha256"]:
-                    raise RuntimeError(f"Measured {arm} artifact has been replaced before archiving")
-                temporary.replace(destination)
-            elif sha256(destination) != output["sha256"]:
-                raise RuntimeError(f"Archived {arm} artifact does not match the measured output")
-            archive["files"].append({"arm": arm, "source_path": output["path"],
-                                     "path": str(destination), "bytes": destination.stat().st_size,
-                                     "sha256": output["sha256"]})
-            save(output_json, report)
-    archive["complete"] = True
-    archive["archived_utc"] = datetime.now(UTC).isoformat()
+    verify_sample_archive(report)
+    report["complete"] = True
+    report["artifact_archive"].update(complete=True, archived_utc=datetime.now(UTC).isoformat())
     save(output_json, report)
-    print(f"Final DLL/PDB/import libraries retained in {output_json.parent / 'artifacts'}", flush=True)
 
 
 def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
@@ -357,28 +318,14 @@ def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
         raise RuntimeError("Measurement rounds have not completed")
     report["complete"] = False
     save(output_json, report)
-    if report.get("artifact_archive", {}).get("scope") == "all_samples":
-        verify_sample_archive(report)
-    final = {arm: next(s for s in reversed(samples) if s["arm"] == arm) for arm in arms}
-    for arm, sample in final.items():
-        if sample["exit_code"] or not sample["outputs"]:
-            raise RuntimeError(f"No successful final output for {arm}")
-        for output in sample["outputs"]:
-            if sha256(retained_path(report, arm, output)) != output["sha256"]:
-                raise RuntimeError(f"Measured {arm} artifact has been replaced")
-    missing = [arm for arm in arms if "validation" not in final[arm]]
-    validation = run_probes(repo, evidence, Path(samples[-1]["outputs"][0]["path"]).parent,
-                            missing, output_json.parent, "final") if missing else {}
-    for arm in arms:
-        validation[arm] = final[arm].get("validation", validation.get(arm))
-        if not matches_validation(final[arm], validation[arm]):
-            raise RuntimeError(f"Validation used different {arm} artifacts")
-        for sample in (s for s in samples if s["arm"] == arm):
-            if matches_validation(sample, validation[arm]):
-                sample["validation"] = validation[arm]
-            sample["matches_validated_dll_pdb"] = (
-                "validation" in sample and matches_validation(sample, sample["validation"]))
-    report["validation"] = validation
+    verify_sample_archive(report)
+    for sample in samples:
+        sample["matches_validated_dll_pdb"] = (
+            "validation" in sample and matches_validation(sample, sample["validation"]))
+    report["validation"] = {
+        arm: next(s for s in reversed(samples) if s["arm"] == arm).get("validation")
+        for arm in arms
+    }
     report["all_samples_match_validated_dll_pdb"] = all(
         sample["matches_validated_dll_pdb"] for sample in samples
     )
@@ -386,7 +333,7 @@ def validate_report(repo: Path, evidence: Path, output_json: Path) -> None:
     report["validated_utc"] = datetime.now(UTC).isoformat()
     save(output_json, report)
     if not report["all_samples_match_validated_dll_pdb"]:
-        raise RuntimeError("Earlier nonidentical outputs were not validated before replacement; timings remain diagnostic")
+        raise RuntimeError("Sample outputs lack matching native validation; timings remain diagnostic")
     print("Native runtime, typed locals, source and stack validation passed for every measured artifact", flush=True)
 
 
@@ -432,9 +379,9 @@ def main() -> None:
                         help="Archive volume/directory; a fresh run-specific subdirectory is created")
     finalize = parser.add_mutually_exclusive_group()
     finalize.add_argument("--validate-report", type=Path,
-                        help="Validate retained final outputs and attach hash-matched native checks")
+                        help="Recheck retained sample outputs and their native validation")
     finalize.add_argument("--archive-report", type=Path,
-                        help="Archive or resume archiving final outputs from a completed comparison")
+                        help="Audit all retained sample outputs from a completed comparison")
     finalize.add_argument("--finish-report", type=Path,
                         help="Finish an interrupted archive only when every scheduled sample was already measured and validated")
     args = parser.parse_args()

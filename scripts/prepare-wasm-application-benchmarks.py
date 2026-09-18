@@ -79,7 +79,7 @@ def main():
     for path in [a.capture_report, a.arms, Path(__file__), checker, a.node,
                  a.sdk/'upstream/emscripten/emcc.py', a.sdk/'upstream/emscripten/emscripten-version.txt']:
         fingerprints[str(path.resolve())] = hashlib.sha256(path.read_bytes()).hexdigest()
-    result = {'schema': 'bald.wasm-benchmark-corpus.v1', 'arms': arms, 'environment': {'LC_ALL': 'C'},
+    result = {'schema': 'bald.wasm-benchmark-corpus', 'arms': arms, 'environment': {'LC_ALL': 'C'},
               'scope': 'Captured native Emscripten application final links; exact compiler arguments with explicit per-arm compatibility flags; post-link and Node runtime on copies outside timing; no application compilation in measurement.',
               'input_sha256': fingerprints,
               'cases': [convert(c, arms, a.sdk.resolve(), a.node.absolute(), checker.resolve()) for c in cases]}

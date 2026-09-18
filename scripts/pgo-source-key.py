@@ -9,8 +9,8 @@ import subprocess
 from pathlib import Path
 
 
-SCHEMA = b"bald.pgo-source-key.v1\0"
-TOOLCHAIN_SCHEMA = b"bald.pgo-toolchain-key.v1\0"
+SCHEMA = b"bald.pgo-source-key\0"
+TOOLCHAIN_SCHEMA = b"bald.pgo-toolchain-key\0"
 ROOT_FILES = (
     "Cargo.toml",
     "Cargo.lock",

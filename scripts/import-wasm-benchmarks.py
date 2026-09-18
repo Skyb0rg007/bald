@@ -26,7 +26,7 @@ def adapt(source, arms, mappings, metadata):
                              if origin in case['arguments']}
         case['metadata'] = {**case.get('metadata', {}), **metadata.get(case['name'], {})}
         cases.append(case)
-    return {**source, 'arms': arms, 'cases': cases, 'schema': 'bald.wasm-benchmark-corpus.v1'}
+    return {**source, 'arms': arms, 'cases': cases, 'schema': 'bald.wasm-benchmark-corpus'}
 
 
 def main():

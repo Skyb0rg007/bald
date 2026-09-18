@@ -173,7 +173,7 @@ def run(args):
     directory = state / 'runs' / datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S-%f')
     directory.mkdir(parents=True, exist_ok=False)
     report_path = directory / 'iteration.json'
-    report = {'schema': 'bald.windows-application-iteration.v1', 'complete': False,
+    report = {'schema': 'bald.windows-application-iteration', 'complete': False,
               'performance_claim_allowed': False, 'cache': 'as-is; diagnostic only',
               'head': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip(),
               'samples': [], 'started_utc': datetime.now(timezone.utc).isoformat()}

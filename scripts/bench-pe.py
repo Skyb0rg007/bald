@@ -412,10 +412,10 @@ def prepare_workload(
     mode = "pdb" if debug_info else "nodebug"
     cache_root = work_root / "bald-pe-workloads"
     cache_root.mkdir(parents=True, exist_ok=True)
-    cache = cache_root / f"coff-v1-{objects}-{mode}-{compiler_hash[:12]}"
+    cache = cache_root / f"coff-{objects}-{mode}-{compiler_hash[:12]}"
     marker = cache / "workload.json"
     expected = {
-        "schema": 1,
+        "schema": "bald.pe-benchmark",
         "objects": objects,
         "debug_info": debug_info,
         "compiler": str(clang),
@@ -756,7 +756,7 @@ def main() -> int:
             for arm in arms
         }
         report = {
-            "schema": 1,
+            "schema": "bald.pe-benchmark",
             "started_utc": started.isoformat(),
             "finished_utc": finished.isoformat(),
             "workload": {

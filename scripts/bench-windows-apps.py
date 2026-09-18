@@ -175,7 +175,7 @@ def main():
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     report_path = directory / 'comparison.json'
-    report = {'schema': 'bald.windows-application-comparison.v1', 'head': head, 'dirty': dirty,
+    report = {'schema': 'bald.windows-application-comparison', 'head': head, 'dirty': dirty,
               'diagnostic': args.diagnostic, 'rounds': rounds, 'complete': False, 'workloads': {},
               'started_utc': datetime.now(timezone.utc).isoformat(), 'directory': str(directory),
               'allocator_environment': {'BALD_LARGE_PAGES': os.environ.get('BALD_LARGE_PAGES')},

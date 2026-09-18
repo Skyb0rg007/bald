@@ -54,7 +54,7 @@ TRAINING_KEY=$(uv run --managed-python --script "$(dirname "$0")/pgo-training-ke
     --w10-rsp "$W10_RSP" \
     --musl-root "$MUSL_ROOT" \
     --recipe "$0" \
-    --rustc-version "$RUSTC_VERSION")
+    --compiler-version "$RUSTC_VERSION")
 if [ -x "$USE_TARGET/release/reld" ] \
     && [ -f "$PROFILE" ] \
     && [ -f "$STAMP" ] \

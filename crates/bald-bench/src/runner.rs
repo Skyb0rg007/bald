@@ -333,7 +333,7 @@ fn run(options: &Options, plan: &Plan) -> Result<i32> {
         .write(true)
         .create_new(true)
         .open(&report_path)?;
-    let mut report = json!({"schema":"bald-bench-v1","status":"incomplete","mode":if options.screen {"screen"} else {"confirm"},
+    let mut report = json!({"schema":"bald-bench","status":"incomplete","mode":if options.screen {"screen"} else {"confirm"},
         "timing_boundary":"release-to-exit-observed",
         "plan":plan,"max_seconds":options.seconds,"acceptance_eligible":false,"blocks":[],
         "started":SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64(),"host_before":host()});
