@@ -150,3 +150,127 @@ fn selected_definitions_optimize_without_losing_native_roots() {
     let out = link(&[directive], &[]);
     constant(&out, "answer", 42);
 }
+
+#[test]
+fn macho_lto_preserves_only_selected_archive_members_and_recompiles_late_roots() {
+    let Some(helper) = std::env::var_os("BALD_TEST_LTO_WORKER") else {
+        return;
+    };
+    let bin = PathBuf::from(run(Command::new("llvm-config").arg("--bindir")).trim());
+    let lib = PathBuf::from(run(Command::new("llvm-config").arg("--libdir")).trim()).join(
+        if cfg!(target_os = "macos") {
+            "libLTO.dylib"
+        } else {
+            "libLTO.so"
+        },
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let path = |s: &str| tmp.path().join(s);
+    let compile = |name: &str, source: &str, mode: &str| {
+        let src = path(name).with_extension("c");
+        let obj = path(name).with_extension("o");
+        std::fs::write(&src, source).unwrap();
+        run(Command::new(bin.join("clang"))
+            .args([
+                "-target",
+                "x86_64-apple-macos11",
+                "-O2",
+                "-fno-stack-protector",
+                mode,
+                "-c",
+            ])
+            .arg(src)
+            .arg("-o")
+            .arg(&obj));
+        obj
+    };
+    let unused = compile(
+        "unused",
+        "int secret(int); int unused(int x){return secret(x);}",
+        "-fno-lto",
+    );
+    let late = compile(
+        "late",
+        "int secret(int), extra(int); int choice(void){return 99;} void *memcpy(void *d,const void*s,unsigned long n){return (char*)d+secret((int)n)+extra((int)n);}",
+        "-fno-lto",
+    );
+    for (name, member) in [("unused.a", unused), ("late.a", late)] {
+        run(Command::new(bin.join("llvm-ar"))
+            .arg("rcs")
+            .arg(path(name))
+            .arg(member));
+    }
+    for mode in ["-flto=full", "-flto=thin"] {
+        let extra = compile("extra", "int extra(int x){return x+23;}", mode);
+        run(Command::new(bin.join("llvm-ar"))
+            .arg("rcs")
+            .arg(path("extra.a"))
+            .arg(extra));
+        let ir = compile(
+            "ir",
+            "__attribute__((noinline)) int secret(int x){return x*x;} __attribute__((weak)) int choice(void){return 7;} int answer(void){return secret(7)+choice();} void trigger(void*d,const void*s,unsigned long n){__builtin_memcpy(d,s,n);}",
+            mode,
+        );
+        for late in [false, true] {
+            let output = path(if late { "late.dylib" } else { "unused.dylib" });
+            let exports = path("exports.txt");
+            std::fs::write(
+                &exports,
+                if late {
+                    "_answer\n_trigger\n"
+                } else {
+                    "_answer\n"
+                },
+            )
+            .unwrap();
+            let mut link = Command::new(env!("CARGO_BIN_EXE_bald"));
+            link.env("BALD_LTO_WORKER", &helper)
+                .args([
+                    "--no-fork",
+                    "-dylib",
+                    "-arch",
+                    "x86_64",
+                    "-platform_version",
+                    "macos",
+                    "11.0",
+                    "11.0",
+                    "-lto_library",
+                ])
+                .arg(&lib)
+                .arg(&ir)
+                .arg(path("extra.a"))
+                .arg(path(if late { "late.a" } else { "unused.a" }))
+                .arg("-o")
+                .arg(&output);
+            link.arg("-exported_symbols_list").arg(exports);
+            run(&mut link);
+            let asm = run(Command::new(bin.join("llvm-objdump"))
+                .arg("-d")
+                .arg(&output));
+            if late {
+                assert!(
+                    asm.contains("imull"),
+                    "{mode}: lost parameterized late native root: {asm}"
+                );
+                assert!(
+                    asm.contains("$0x63") || asm.contains("$99"),
+                    "{mode}: native choice lost: {asm}"
+                );
+                assert!(
+                    !asm.contains("$0x38") && !asm.contains("$56"),
+                    "{mode}: stale optimized answer: {asm}"
+                );
+            } else {
+                assert!(
+                    !asm.contains("imull"),
+                    "{mode}: unused archive suppressed specialization: {asm}"
+                );
+                assert!(
+                    asm.contains("$0x38") || asm.contains("$56"),
+                    "{mode}: answer did not fold: {asm}"
+                );
+                assert!(!asm.contains("_unused"), "unused member extracted: {asm}");
+            }
+        }
+    }
+}

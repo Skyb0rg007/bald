@@ -79,23 +79,12 @@ fn macho_archive_symbols<'a>(
 fn extract_archive_members<'link>(
     objects: &mut Vec<macho_input::MachoObject<'link>>,
     members: Vec<ArchiveMember<'link>>,
-    // -why_load: name the symbol that pulled each member in. The reason is
-    // only knowable HERE — by the time the member is an ordinary object,
-    // nothing records why it joined.
     why_load: bool,
     demangle: bool,
-    // Symbols named directly by linker options. They are roots even though no
-    // relocation names them: the linker itself is the thing that needs them.
-    //
-    // Without this, `main` living in a static library — gtest_main, Catch2's
-    // main, and every project whose test harness ships one, {fmt}'s among
-    // them — is never pulled in, and the link dies with "entry symbol not
-    // found" while the definition sits unexamined in an archive on the
-    // command line.
     link_roots: &[&[u8]],
-) -> Result<()> {
+) -> Result<Vec<ArchiveMember<'link>>> {
     if members.is_empty() {
-        return Ok(());
+        return Ok(members);
     }
     let pulled = {
         // Every name below is a view into an input mapping retained for the
@@ -133,11 +122,15 @@ fn extract_archive_members<'link>(
         })?
     };
     // Materialize selected members in parallel, retaining archive order.
-    let selected: Vec<_> = members
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, member)| pulled.contains(&i).then_some(member))
-        .collect();
+    let mut selected = Vec::new();
+    let mut remaining = Vec::new();
+    for (i, member) in members.into_iter().enumerate() {
+        if pulled.contains(&i) {
+            selected.push(member);
+        } else {
+            remaining.push(member);
+        }
+    }
     if selected
         .iter()
         .all(|member| matches!(member, ArchiveMember::Parsed(_)))
@@ -150,7 +143,7 @@ fn extract_archive_members<'link>(
             selected.into_par_iter().map(ArchiveMember::materialize),
         )?);
     }
-    Ok(())
+    Ok(remaining)
 }
 
 enum ArchiveMember<'link> {
@@ -636,87 +629,110 @@ fn run_lto<'link>(
     mmap_input(input_context, &library)?;
     let lto = bald_llvm_lto::Session::open(&library)?;
 
-    select_bitcode_archive_members(state, roots, &lto)?;
-    if state.bitcode.is_empty() {
-        return Ok(());
-    }
-
-    let options = bald_llvm_lto::CompileOptions {
-        threads: rayon::current_num_threads(),
-        cache_dir: request.options.lto_cache.as_deref(),
-        backend: request.llvm_options,
-    };
-    let bitcode: Vec<_> = state.bitcode.iter().collect();
-    let mut compilation = lto.native_link(&bitcode, options);
-    let worker = compilation.worker(request.options.lto_worker.as_deref(), |path| {
-        bald_input_load::record_file_probe(input_context, path)
-    })?;
-    let objects = {
-        let mut native = std::collections::BTreeSet::new();
-        for object in &state.objects {
-            for symbol in &object.symbols {
-                if !symbol.is_stab()
-                    && symbol.is_ext()
-                    && (!symbol.is_undef() || symbol.is_common())
-                {
-                    native.insert(std::str::from_utf8(object.sym_name(symbol))?.to_owned());
+    loop {
+        select_bitcode_archive_members(state, roots, &lto)?;
+        let native_count = state.objects.len();
+        if state.bitcode.is_empty() {
+            state.archive_members = extract_archive_members(
+                &mut state.objects,
+                std::mem::take(&mut state.archive_members),
+                request.why_load,
+                request.options.demangle,
+                roots,
+            )?;
+            if state.objects.len() == native_count {
+                return Ok(());
+            }
+            continue;
+        }
+        let bitcode_count = state.bitcode.len();
+        let options = bald_llvm_lto::CompileOptions {
+            threads: rayon::current_num_threads(),
+            cache_dir: request.options.lto_cache.as_deref(),
+            backend: request.llvm_options,
+        };
+        let bitcode: Vec<_> = state.bitcode.iter().collect();
+        let mut compilation = lto.native_link(&bitcode, options);
+        let worker = compilation.worker(request.options.lto_worker.as_deref(), |path| {
+            bald_input_load::record_file_probe(input_context, path)
+        })?;
+        let objects = {
+            let mut native = std::collections::BTreeSet::new();
+            for object in &state.objects {
+                for symbol in &object.symbols {
+                    if !symbol.is_stab()
+                        && symbol.is_ext()
+                        && (!symbol.is_undef() || symbol.is_common())
+                    {
+                        native.insert(std::str::from_utf8(object.sym_name(symbol))?.to_owned());
+                    }
                 }
             }
-        }
-        // Archive extraction follows code generation. Possible later native
-        // definitions must remain interposable even before their member is live.
-        for member in &state.archive_members {
-            for name in member.symbols().defined {
-                native.insert(std::str::from_utf8(name.bytes)?.to_owned());
-            }
-        }
-        let preserve = lto_preserve_set(state, request, &lto)?;
-        let visible = preserve
-            .iter()
-            .map(|name| Ok(std::str::from_utf8(name)?.to_owned()))
-            .collect::<Result<Vec<_>>>()?;
-        let visible_names: rustc_hash::FxHashSet<_> =
-            visible.iter().map(String::as_bytes).collect();
-        let mut interposable = Vec::new();
-        for module in &state.bitcode {
-            for (name, flags) in &module.metadata(&lto)?.symbols {
-                if (request.options.flat_namespace || matches!(flags & 0x700, 0x200 | 0x300))
-                    && !matches!(flags & 0x3800, 0x800 | 0x1000)
-                    && visible_names.contains(name.as_slice())
-                {
-                    interposable.push(std::str::from_utf8(name)?.to_owned());
+            let preserve = lto_preserve_set(state, request, roots, &lto)?;
+            let visible = preserve
+                .iter()
+                .map(|name| Ok(std::str::from_utf8(name)?.to_owned()))
+                .collect::<Result<Vec<_>>>()?;
+            let visible_names: rustc_hash::FxHashSet<_> =
+                visible.iter().map(String::as_bytes).collect();
+            let mut interposable = Vec::new();
+            for module in &state.bitcode {
+                for (name, flags) in &module.metadata(&lto)?.symbols {
+                    if (request.options.flat_namespace || matches!(flags & 0x700, 0x200 | 0x300))
+                        && !matches!(flags & 0x3800, 0x800 | 0x1000)
+                        && visible_names.contains(name.as_slice())
+                    {
+                        interposable.push(std::str::from_utf8(name)?.to_owned());
+                    }
                 }
             }
-        }
-        compilation.compile_worker(
-            &worker,
-            bald_llvm_lto::NativeSymbols {
-                definitions: &native.into_iter().collect::<Vec<_>>(),
-                visible: &visible,
-                interposable: &interposable,
-            },
-            true,
-        )?
-    };
-    let multiple = objects.len() > 1;
-    for (i, object) in objects.into_iter().enumerate() {
-        let generated = input_context.storage().retain(object).as_slice();
-        let path = request.options.object_path_lto.as_ref().map(|path| {
-            if multiple || path.is_dir() {
-                path.join(format!("{i}.o"))
-            } else {
-                path.clone()
+            compilation.compile_worker(
+                &worker,
+                bald_llvm_lto::NativeSymbols {
+                    definitions: &native.into_iter().collect::<Vec<_>>(),
+                    visible: &visible,
+                    interposable: &interposable,
+                },
+                true,
+            )?
+        };
+        let multiple = objects.len() > 1;
+        for (i, object) in objects.into_iter().enumerate() {
+            let generated = input_context.storage().retain(object).as_slice();
+            let path = request.options.object_path_lto.as_ref().map(|path| {
+                if multiple || path.is_dir() {
+                    path.join(format!("{i}.o"))
+                } else {
+                    path.clone()
+                }
+            });
+            let name = path
+                .as_ref()
+                .map_or_else(|| format!("<lto:{i}>"), |p| p.display().to_string());
+            if let Some(path) = path {
+                state.lto_objects.push((path, generated));
             }
-        });
-        let name = path
-            .as_ref()
-            .map_or_else(|| format!("<lto:{i}>"), |p| p.display().to_string());
-        if let Some(path) = path {
-            state.lto_objects.push((path, generated));
+            state.objects.push(
+                macho_input::parse_bytes(name, generated)
+                    .map_err(bald_error::Error::into_anyhow)?,
+            );
         }
-        state.objects.push(
-            macho_input::parse_bytes(name, generated).map_err(bald_error::Error::into_anyhow)?,
-        );
+        let generated_end = state.objects.len();
+        state.archive_members = extract_archive_members(
+            &mut state.objects,
+            std::mem::take(&mut state.archive_members),
+            request.why_load,
+            request.options.demangle,
+            roots,
+        )?;
+        select_bitcode_archive_members(state, roots, &lto)?;
+        if state.objects.len() == generated_end && state.bitcode.len() == bitcode_count {
+            break;
+        }
+        // Newly selected native references/definitions must participate in
+        // optimization. Keep those inputs, replace only the generated objects.
+        state.objects.drain(native_count..generated_end);
+        state.lto_objects.clear();
     }
     phase("lto");
     Ok(())
@@ -795,12 +811,14 @@ fn select_bitcode_archive_members(
             break;
         }
     }
-    for ((_, input), selected) in std::mem::take(&mut state.bitcode_members)
+    for ((name, input), selected) in std::mem::take(&mut state.bitcode_members)
         .into_iter()
         .zip(selected)
     {
         if selected {
             state.bitcode.push(input);
+        } else {
+            state.bitcode_members.push((name, input));
         }
     }
     Ok(())
@@ -856,6 +874,7 @@ fn intern_lto_name(names: &mut NameTable, name: &[u8]) -> Result<NameId> {
 fn lto_preserve_set(
     state: &LoadedState<'_>,
     request: &LoadRequest<'_, '_>,
+    roots: &[&[u8]],
     lto: &bald_llvm_lto::Session,
 ) -> Result<LtoPreserveSet> {
     let mut names = NameTable::default();
@@ -867,22 +886,8 @@ fn lto_preserve_set(
             }
         }
     }
-    // Keep entry definitions in selected modules even for non-executable
-    // outputs, without making them archive extraction roots for those links.
-    let prefixed_entry = format!("_{}", request.entry);
-    for root in archive_link_roots(
-        Some(&prefixed_entry),
-        request.entry,
-        request.init,
-        &request.options.aliases,
-    ) {
+    for &root in roots {
         preserve.push(intern_lto_name(&mut names, root)?);
-    }
-    // Backend libcalls may extract native members after this compilation.
-    for member in &state.archive_members {
-        for name in member.symbols().undefined {
-            preserve.push(intern_lto_name(&mut names, name.bytes)?);
-        }
     }
     for module in &state.bitcode {
         for (name, flags) in &module.metadata(lto)?.symbols {
