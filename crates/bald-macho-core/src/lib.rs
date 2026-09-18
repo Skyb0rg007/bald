@@ -493,10 +493,6 @@ pub fn check_i32(v: i64) -> Result<()> {
     }
 }
 
-pub fn put_load_dylib(out: &mut [u8], off: &mut usize, name: &str) {
-    put_load_dylib_kind(out, off, name, false, (0x1_0000, 0x1_0000))
-}
-
 /// As `put_load_dylib`, but `weak` emits LC_LOAD_WEAK_DYLIB — the dependency
 /// may be missing at runtime and dyld binds its symbols to zero instead of
 /// refusing to load the image.

@@ -7,7 +7,6 @@ edition.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bytemuck.workspace = true
-memmap2.workspace = true
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-binary-read = { path = "../bald-binary-read" }
@@ -25,7 +24,6 @@ bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-load = { path = "../bald-input-load" }
-bald-input-materialize = { path = "../bald-input-materialize" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 

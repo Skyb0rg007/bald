@@ -555,16 +555,6 @@ impl Session {
         )
     }
 
-    /// Use the target's default relocation model for PE/COFF code generation.
-    pub fn compile_coff<'name>(
-        &self,
-        modules: &[&[u8]],
-        preserve: impl IntoIterator<Item = &'name [u8]>,
-        options: CompileOptions<'_>,
-    ) -> Result<Vec<Vec<u8>>> {
-        self.compile_model(modules, preserve, 3, options, false)
-    }
-
     /// Compile a static WebAssembly link using LLVM's static relocation model.
     pub fn compile_wasm<'name>(
         &self,

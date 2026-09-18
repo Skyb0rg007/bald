@@ -773,7 +773,6 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-elf32",
  "bald-input-load",
- "bald-input-materialize",
  "bald-input-name",
  "bald-input-parse",
  "bald-input-scan",
@@ -784,7 +783,6 @@ dependencies = [
  "bald-script-types",
  "bytemuck",
  "getrandom",
- "memmap2",
  "rayon",
  "windows-sys",
 ]
@@ -1713,9 +1711,6 @@ name = "bald-lto"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-elf",
- "bald-elf-abi",
- "bytemuck",
  "libc",
 ]
 
@@ -2818,7 +2813,6 @@ dependencies = [
  "bald-cache-codec",
  "bald-coff",
  "bald-coff-archive",
- "bald-input-types",
  "bald-output-io",
  "bald-parallel-write",
  "bald-pe-export",

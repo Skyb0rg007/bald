@@ -312,10 +312,6 @@ fn option_key(key: &str) -> &str {
     }
 }
 
-pub fn run(args: &[&str]) -> Result<()> {
-    run_with_lifetime(args, false)
-}
-
 /// Link once in a command-line process that will exit after this call.
 /// Completed LLVM graphs and caller-participating worker pools may be reclaimed
 /// by process exit. Reusable hosts

@@ -87,11 +87,6 @@ pub struct ValidatedRange {
 
 impl ValidatedRange {
     #[inline]
-    pub const fn start(self) -> usize {
-        self.start
-    }
-
-    #[inline]
     pub const fn end(self) -> usize {
         self.end
     }

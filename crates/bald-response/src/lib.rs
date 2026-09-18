@@ -118,14 +118,6 @@ impl Arguments {
         self.expanded.iter().map(|&span| self.text(span))
     }
 
-    pub fn len(&self) -> usize {
-        self.expanded.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.expanded.is_empty()
-    }
-
     /// Exercise response-token decoding without filesystem I/O.
     ///
     /// This is compiled only for the external cargo-fuzz package; ordinary

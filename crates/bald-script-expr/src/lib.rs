@@ -442,11 +442,6 @@ impl AssignId {
     pub const fn from_u32(value: u32) -> Self {
         Self(value)
     }
-
-    #[inline]
-    pub const fn get(self) -> u32 {
-        self.0
-    }
 }
 
 const _: [(); 4] = [(); std::mem::size_of::<AssignId>()];
@@ -460,11 +455,6 @@ impl DataCommandId {
     #[inline]
     pub const fn from_u32(value: u32) -> Self {
         Self(value)
-    }
-
-    #[inline]
-    pub const fn get(self) -> u32 {
-        self.0
     }
 }
 

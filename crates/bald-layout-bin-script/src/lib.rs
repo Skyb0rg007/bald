@@ -61,11 +61,6 @@ impl ContribRank {
             None => None,
         }
     }
-
-    #[inline]
-    pub const fn is_orphan(self) -> bool {
-        self.spec().is_none()
-    }
 }
 
 #[repr(transparent)]

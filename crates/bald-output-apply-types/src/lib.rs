@@ -20,11 +20,6 @@ pub struct OutputRange {
 }
 
 impl OutputRange {
-    #[inline(always)]
-    pub fn new(start: usize, len: usize) -> Option<Self> {
-        start.checked_add(len).map(|_| Self { start, len })
-    }
-
     /// Construct a range whose ordering and output bounds were proven by an
     /// earlier phase.
     ///

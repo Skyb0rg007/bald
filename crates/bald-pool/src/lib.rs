@@ -106,18 +106,6 @@ pub fn automatic_post_workers(inputs: usize, bytes: Option<u64>) -> Option<usize
     })
 }
 
-/// Whether a complete pre-estimate policy decision must precede archive rescue.
-///
-/// Archive rescue must leave both moderate decisions untouched. The byte-light
-/// route appears in `automatic_post_workers`; the byte-large single-pool action
-/// does not, so the complete moderate range is checked explicitly.
-pub fn declines_archive_rescue(inputs: usize, bytes: Option<u64>) -> bool {
-    PRODUCTION.declines_archive_rescue(Workload {
-        command_inputs: inputs,
-        estimated_bytes: bytes,
-    })
-}
-
 fn automatic_route_for_capacity(
     inputs: usize,
     bytes: Option<u64>,

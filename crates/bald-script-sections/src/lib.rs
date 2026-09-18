@@ -744,14 +744,6 @@ impl Sections {
         out
     }
 
-    /// Is the section matched by this spec rank kept against `--gc-sections`?
-    pub fn keeps(&self, rank: InputSpecId) -> bool {
-        self.spec_flags
-            .get(rank.index())
-            .map(|f| f.0)
-            .unwrap_or(false)
-    }
-
     /// `INSERT AFTER|BEFORE`, when the script only adds to the layout.
     pub fn insert(&self) -> Option<&Insert> {
         self.insert.as_ref()

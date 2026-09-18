@@ -140,42 +140,6 @@ pub struct SectionPlan<'a> {
     pub traditional_import: Option<TraditionalImportPlan>,
 }
 
-pub fn plan<'a>(objects: &'a [CoffObject<'a>]) -> Result<SectionPlan<'a>> {
-    plan_with_gc(objects, None)
-}
-
-pub fn plan_with_gc<'a>(
-    objects: &'a [CoffObject<'a>],
-    gc: Option<GcOptions<'_>>,
-) -> Result<SectionPlan<'a>> {
-    plan_with_optimizations(objects, gc, IcfOptions::default())
-}
-
-pub fn plan_with_optimizations<'a>(
-    objects: &'a [CoffObject<'a>],
-    gc: Option<GcOptions<'_>>,
-    icf: IcfOptions<'_>,
-) -> Result<SectionPlan<'a>> {
-    plan_with_security(objects, gc, icf, false)
-}
-
-pub fn plan_with_security<'a>(
-    objects: &'a [CoffObject<'a>],
-    gc: Option<GcOptions<'_>>,
-    icf: IcfOptions<'_>,
-    guard_cf: bool,
-) -> Result<SectionPlan<'a>> {
-    plan_with_security_timed(
-        objects,
-        gc,
-        icf,
-        guard_cf,
-        false,
-        CallGraphOptions::default(),
-        &mut |_| {},
-    )
-}
-
 pub fn plan_with_security_timed<'a>(
     objects: &'a [CoffObject<'a>],
     gc: Option<GcOptions<'_>>,

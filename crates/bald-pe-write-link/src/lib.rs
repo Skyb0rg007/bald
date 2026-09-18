@@ -19,22 +19,6 @@ use bald_pe_write_headers::{
 use bald_pe_write_plan::{LinkOutput, PeOptions};
 use bald_pe_write_prepare::{ExportOptions, PrepareOptions, SyntheticOptions, prepare_timed};
 
-pub fn link<'a>(
-    objects: &'a [CoffObject<'a>],
-    imports: &[ShortImport],
-    opts: &PeOptions,
-) -> Result<Vec<u8>> {
-    Ok(link_output(objects, imports, opts, None, None, None)?.image)
-}
-
-pub fn link_with_pdb<'a>(
-    objects: &'a [CoffObject<'a>],
-    imports: &[ShortImport],
-    opts: &PeOptions,
-) -> Result<LinkOutput> {
-    link_output(objects, imports, opts, None, None, None)
-}
-
 pub fn link_with_pdb_timed<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],

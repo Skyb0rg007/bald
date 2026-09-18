@@ -109,10 +109,7 @@ pub struct Dyn32 {
 pub const EHDR32_SIZE: u64 = 52;
 pub const PHDR32_SIZE: u64 = 32;
 pub const SHDR32_SIZE: u64 = 40;
-pub const SYM32_SIZE: u64 = 16;
 pub const REL32_SIZE: u64 = 8;
-pub const RELA32_SIZE: u64 = 12;
-pub const DYN32_SIZE: u64 = 8;
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C, packed)]

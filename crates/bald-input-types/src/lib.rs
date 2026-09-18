@@ -5,7 +5,7 @@ use bald_elf::{
     SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL, STB_WEAK,
 };
 use bald_elf_abi::{Rela, Shdr, Sym};
-use bald_input_name::{NameHashKeys, c_str, c_str_hash, c_str_hash2};
+use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 
 // Keep these foundational IDs defined at their call site. Nearly every ELF
 // hot path inlines their accessors, and an exported macro gives those methods
@@ -144,11 +144,6 @@ impl InputSymbolId {
     }
 
     #[inline]
-    pub const fn from_u32(file: u32, sym: u32) -> Self {
-        Self::new(FileId::from_u32(file), SymbolId::from_u32(sym))
-    }
-
-    #[inline]
     pub const fn from_usize_unchecked(file: usize, sym: usize) -> Self {
         Self::new(
             FileId::from_usize_unchecked(file),
@@ -231,14 +226,6 @@ impl SectionRelocationId {
             section,
             relocation,
         }
-    }
-
-    #[inline]
-    pub const fn from_u32(section: u32, relocation: u32) -> Self {
-        Self::new(
-            SectionId::from_u32(section),
-            RelocationId::from_u32(relocation),
-        )
     }
 
     #[inline]
@@ -695,25 +682,6 @@ impl<'link> ObjectFile<'link> {
         name_at(self.strtab, sym.st_name)
     }
 
-    /// Symbol name and its deterministic routing sample (see `c_str_hash`).
-    #[inline]
-    pub fn sym_name_hashed(&self, sym: &Sym) -> (&'link [u8], u64) {
-        c_str_hash(self.strtab, sym.st_name)
-    }
-
-    /// Name + routing sample of `symbols[sym_idx]`, served from the parse-time
-    /// per-global cache (`gsym_meta`) — no strtab scan. Falls back to the
-    /// direct producer for locals (rare callers) or a missing cache.
-    #[inline]
-    pub fn sym_name_hashed_at(
-        &self,
-        name_hash_keys: &NameHashKeys,
-        sym_idx: usize,
-    ) -> (&'link [u8], u64) {
-        let (name, h, _) = self.sym_name_hashed2_at(name_hash_keys, sym_idx);
-        (name, h)
-    }
-
     /// The per-global name metadata, indexed from `first_global`.
     ///
     /// Exposed so a caller that only needs to REJECT a symbol can read the
@@ -922,13 +890,4 @@ pub struct MemberUnit<'link> {
 }
 
 impl<'link> RawInput<'link> {
-    /// Object-like units (candidates for LTO claiming) expose their bytes.
-    pub fn object_bytes(&self) -> Option<(&str, &'link [u8])> {
-        match self {
-            RawInput::Object(obj) => Some((obj.name, obj.data)),
-            RawInput::Lto(u) => Some((u.name, u.data)),
-            RawInput::Member(u) => Some((u.name, u.data)),
-            RawInput::Dso(_) => None,
-        }
-    }
 }

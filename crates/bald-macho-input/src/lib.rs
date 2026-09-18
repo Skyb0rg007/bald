@@ -351,16 +351,6 @@ fn parse_dotted(v: &str) -> Option<u32> {
     Some((major << 16) | (minor << 8) | patch)
 }
 
-pub fn parse_dylib(path: &Path, cputype: i32) -> bald_error::Result<MachoDylib> {
-    parse_dylib_impl(path, cputype).with_kind(ErrorKind::MalformedInput)
-}
-
-fn parse_dylib_impl(path: &Path, cputype: i32) -> Result<MachoDylib> {
-    let whole = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let name = path.display().to_string();
-    parse_dylib_bytes_impl(&name, &whole, cputype)
-}
-
 pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> bald_error::Result<MachoDylib> {
     parse_dylib_bytes_impl(name, whole, cputype).with_kind(ErrorKind::MalformedInput)
 }
@@ -886,41 +876,6 @@ pub fn is_tbd(data: &[u8]) -> bool {
     s.trim_start().starts_with("--- !tapi-tbd")
 }
 
-/// Parse a TAPI text stub (.tbd v2–v4) into the same shape as a binary
-/// dylib: install name + exported symbol list. macOS SDKs ship these instead
-/// of dylib binaries. `arch` (e.g. "x86_64", "arm64") filters export entries
-/// to the target; None takes the union.
-///
-/// A .tbd may hold several YAML documents: the first is the library itself,
-/// the rest are inlined re-exported libraries whose symbols the parent
-/// provides — so symbols from every document count (ld64 semantics).
-/// Parse a TAPI text stub, keeping only exports `keep` accepts.
-///
-/// libSystem.tbd carries ~10 400 symbols and a link references a few dozen.
-/// Materialising the rest cost ~1.2 ms per link — the largest single phase
-/// once input I/O was accounted for — and the cost scales with symbol count,
-/// so the filter is applied HERE rather than after collecting: a rejected
-/// symbol never allocates. `keep` returning true for everything reproduces
-/// the old behaviour exactly.
-pub fn parse_tbd(
-    path: &Path,
-    arch: Option<&str>,
-    keep: &dyn Fn(&[u8]) -> bool,
-) -> bald_error::Result<MachoDylib> {
-    parse_tbd_impl(path, arch, keep).with_kind(ErrorKind::MalformedInput)
-}
-
-fn parse_tbd_impl(
-    path: &Path,
-    arch: Option<&str>,
-    keep: &dyn Fn(&[u8]) -> bool,
-) -> Result<MachoDylib> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text_impl::<true>(&text, arch, keep)
-        .with_context(|| format!("{}: cannot parse text stub", path.display()))
-}
-
 pub fn parse_tbd_bytes(
     path: &Path,
     data: &[u8],
@@ -938,17 +893,6 @@ fn parse_tbd_bytes_impl(
 ) -> Result<MachoDylib> {
     let text = std::str::from_utf8(data).with_context(|| format!("reading {}", path.display()))?;
     parse_tbd_text_impl::<true>(text, arch, keep)
-        .with_context(|| format!("{}: cannot parse text stub", path.display()))
-}
-
-pub fn parse_tbd_metadata(path: &Path, arch: Option<&str>) -> bald_error::Result<MachoDylib> {
-    parse_tbd_metadata_impl(path, arch).with_kind(ErrorKind::MalformedInput)
-}
-
-fn parse_tbd_metadata_impl(path: &Path, arch: Option<&str>) -> Result<MachoDylib> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text_impl::<false>(&text, arch, &|_| false)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 

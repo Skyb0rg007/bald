@@ -13,7 +13,6 @@ use bytemuck::{Pod, Zeroable};
 
 pub const MH_MAGIC_64: u32 = 0xfeed_facf;
 
-pub const CPU_ARCH_ABI64: i32 = 0x0100_0000;
 pub const CPU_TYPE_X86_64: i32 = 0x0100_0007; // CPU_ARCH_ABI64 | 7
 pub const CPU_TYPE_ARM64: i32 = 0x0100_000c; // CPU_ARCH_ABI64 | 12
 /// arm64e: arm64 with pointer authentication. A distinct cpusubtype rather
@@ -78,9 +77,7 @@ pub const LC_DYLD_INFO: u32 = 0x22;
 pub const LC_DYLD_INFO_ONLY: u32 = 0x22 | LC_REQ_DYLD;
 pub const LC_BUILD_VERSION: u32 = 0x32;
 pub const LC_FUNCTION_STARTS: u32 = 0x26;
-pub const LC_DATA_IN_CODE: u32 = 0x29;
 pub const LC_CODE_SIGNATURE: u32 = 0x1d;
-pub const LC_SOURCE_VERSION: u32 = 0x2a;
 pub const LC_DYLD_CHAINED_FIXUPS: u32 = 0x34 | LC_REQ_DYLD;
 pub const LC_DYLD_EXPORTS_TRIE: u32 = 0x33 | LC_REQ_DYLD;
 
@@ -94,10 +91,6 @@ pub const VM_PROT_READ: i32 = 0x1;
 pub const VM_PROT_WRITE: i32 = 0x2;
 pub const VM_PROT_EXECUTE: i32 = 0x4;
 
-// --- Platforms (LC_BUILD_VERSION) ------------------------------------------
-
-pub const PLATFORM_MACOS: u32 = 1;
-
 // --- Section types and attributes (section_64.flags) -----------------------
 
 pub const SECTION_TYPE: u32 = 0x0000_00ff;
@@ -106,9 +99,7 @@ pub const S_ZEROFILL: u32 = 0x1;
 pub const S_CSTRING_LITERALS: u32 = 0x2;
 pub const S_LITERAL_POINTERS: u32 = 0x5;
 pub const S_NON_LAZY_SYMBOL_POINTERS: u32 = 0x6;
-pub const S_LAZY_SYMBOL_POINTERS: u32 = 0x7;
 pub const S_SYMBOL_STUBS: u32 = 0x8;
-pub const S_MOD_INIT_FUNC_POINTERS: u32 = 0x9;
 /// `__TEXT,__init_offsets`: initialisers as 32-bit offsets from the mach
 /// header rather than pointers. What ld64 emits today for both
 /// `__attribute__((constructor))` and `-init` — being offsets rather than
@@ -165,7 +156,6 @@ pub const ARM64_RELOC_AUTHENTICATED_POINTER: u8 = 11;
 /// and lldb read them to find debug info in the original objects.
 pub const N_GSYM: u8 = 0x20;
 pub const N_FUN: u8 = 0x24;
-pub const N_STSYM: u8 = 0x26;
 /// Brackets one function in a debug map: `N_BNSYM` before its `N_FUN` pair
 /// and `N_ENSYM` after, both carrying the function's address. ld64 emits them
 /// and its own reader needs them — a debug map without the brackets crashed
@@ -222,28 +212,22 @@ pub const UUID_CMD_SIZE: u32 = 24;
 // --- Rebase opcodes (LC_DYLD_INFO rebase stream) ---------------------------
 
 pub const REBASE_TYPE_POINTER: u8 = 1;
-pub const REBASE_OPCODE_MASK: u8 = 0xf0;
-pub const REBASE_IMMEDIATE_MASK: u8 = 0x0f;
 pub const REBASE_OPCODE_DONE: u8 = 0x00;
 pub const REBASE_OPCODE_SET_TYPE_IMM: u8 = 0x10;
 pub const REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: u8 = 0x20;
-pub const REBASE_OPCODE_ADD_ADDR_ULEB: u8 = 0x30;
 pub const REBASE_OPCODE_DO_REBASE_IMM_TIMES: u8 = 0x50;
-pub const REBASE_OPCODE_DO_REBASE_ULEB_TIMES: u8 = 0x60;
 
 // --- Bind opcodes (LC_DYLD_INFO bind stream) -------------------------------
 
 pub const BIND_TYPE_POINTER: u8 = 1;
 pub const BIND_SPECIAL_DYLIB_FLAT_LOOKUP: i8 = -2;
 pub const BIND_OPCODE_DONE: u8 = 0x00;
-pub const BIND_OPCODE_SET_DYLIB_ORDINAL_IMM: u8 = 0x10;
 pub const BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB: u8 = 0x20;
 pub const BIND_OPCODE_SET_DYLIB_SPECIAL_IMM: u8 = 0x30;
 pub const BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM: u8 = 0x40;
 pub const BIND_OPCODE_SET_TYPE_IMM: u8 = 0x50;
 pub const BIND_OPCODE_SET_ADDEND_SLEB: u8 = 0x60;
 pub const BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: u8 = 0x70;
-pub const BIND_OPCODE_ADD_ADDR_ULEB: u8 = 0x80;
 pub const BIND_OPCODE_DO_BIND: u8 = 0x90;
 
 // --- Code signing ----------------------------------------------------------
@@ -274,7 +258,6 @@ pub const UNWIND_MODE_DWARF: u32 = 0x0300_0000;
 pub const UNWIND_DWARF_OFFSET_MASK: u32 = 0x00ff_ffff;
 
 pub const UNWIND_SECOND_LEVEL_REGULAR: u32 = 2;
-pub const UNWIND_SECOND_LEVEL_COMPRESSED: u32 = 3;
 
 // --- Export trie flags -----------------------------------------------------
 

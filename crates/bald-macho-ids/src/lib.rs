@@ -109,11 +109,6 @@ impl OutputSymbolId {
     pub const fn raw(self) -> u32 {
         self.0.get() - 1
     }
-
-    #[inline]
-    pub const fn index(self) -> usize {
-        self.raw() as usize
-    }
 }
 
 const _: [(); 4] = [(); std::mem::size_of::<Option<OutputSymbolId>>()];

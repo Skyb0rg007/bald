@@ -10,14 +10,13 @@ use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
-use bald_input_materialize::materialize_raw;
 #[cfg(test)]
 use bald_input_name::{NameHashContext, c_str_hash, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_parse::{parse_object, parse_object_or_lto};
 use bald_input_scan::is_bitcode;
 use bald_input_scan::scan_member_retained;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{ExpandedInputs, LoadedFile, LtoUnit, MemberUnit, RawInput};
+use bald_input_types::{ExpandedInputs, LtoUnit, MemberUnit, RawInput};
 
 use bald_input_archive as archive;
 use bald_input_cache_format::Key;
@@ -64,21 +63,6 @@ pub fn expand_inputs_with_stats<'arg: 'link, 'link>(
     static_mode: bool,
 ) -> bald_error::Result<ExpandedInputs<'link>> {
     expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, false, true)
-        .with_kind(ErrorKind::MalformedInput)
-}
-
-/// Expansion variant for links whose sampled inputs are predominantly
-/// larger than the arena-read cutoff. It trades the optimistic probe for one
-/// size lookup and supplies that size to mmap, avoiding both the probe read
-/// and memmap2's otherwise-internal fstat.
-pub fn expand_inputs_known_lengths<'arg: 'link, 'link>(
-    input_context: &InputContext<'link>,
-    inputs: &[Input<'arg>],
-    lib_dirs: &[PathBuf],
-    static_mode: bool,
-) -> bald_error::Result<Vec<RawInput<'link>>> {
-    expand_inputs_mode(input_context, inputs, lib_dirs, static_mode, true, false)
-        .map(|expanded| expanded.units)
         .with_kind(ErrorKind::MalformedInput)
 }
 
@@ -248,30 +232,6 @@ impl<'link> RawGroup<'link> {
             RawGroup::One(_, bytes) | RawGroup::Many(_, bytes) => *bytes,
         }
     }
-}
-
-/// Resolve -l names against the search path, mmap every input, expand
-/// archives into their members, and parse everything in parallel.
-pub fn load_all<'arg: 'link, 'link>(
-    input_context: &InputContext<'link>,
-    inputs: &[Input<'arg>],
-    lib_dirs: &[PathBuf],
-    static_mode: bool,
-) -> bald_error::Result<Vec<LoadedFile<'link>>> {
-    load_all_inner(input_context, inputs, lib_dirs, static_mode)
-        .with_kind(ErrorKind::MalformedInput)
-}
-
-fn load_all_inner<'arg: 'link, 'link>(
-    input_context: &InputContext<'link>,
-    inputs: &[Input<'arg>],
-    lib_dirs: &[PathBuf],
-    static_mode: bool,
-) -> Result<Vec<LoadedFile<'link>>> {
-    materialize_raw(
-        input_context.storage(),
-        expand_inputs(input_context, inputs, lib_dirs, static_mode)?,
-    )
 }
 
 fn retain_string(storage: &LinkStorage, value: String) -> &str {

@@ -42,6 +42,7 @@ name = "bald-archive-extract"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ragged-table",
  "rustc-hash",
 ]
 
@@ -202,6 +203,14 @@ name = "bald-binary-write"
 version = "0.1.0"
 
 [[package]]
+name = "bald-bumpalloc"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
 name = "bald-cache-codec"
 version = "0.1.0"
 dependencies = [
@@ -245,6 +254,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
+ "bald-input-name",
  "bald-input-storage",
  "bytemuck",
  "rustc-hash",
@@ -514,6 +524,7 @@ dependencies = [
  "anyhow",
  "bald-sha256",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
  "windows-sys",
@@ -662,9 +673,11 @@ name = "bald-pool"
 version = "0.1.0"
 dependencies = [
  "bald-env",
+ "bald-input-storage",
  "bald-pool-policy",
  "bald-pool-topology",
  "bald-process-lifetime",
+ "crossbeam-utils",
  "rayon",
 ]
 
@@ -815,15 +828,18 @@ dependencies = [
  "bald-arithmetic",
  "bald-binary-read",
  "bald-binary-write",
+ "bald-bumpalloc",
  "bald-env",
  "bald-input-archive",
  "bald-input-cache-state",
  "bald-input-load",
+ "bald-input-name",
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-name-table",
  "bald-output-io",
  "bald-pool",
+ "bald-process-lifetime",
  "bald-ragged-table",
  "bald-reproduce",
  "bald-response",
@@ -831,6 +847,7 @@ dependencies = [
  "cpp_demangle",
  "getrandom",
  "hashbrown 0.15.5",
+ "rayon",
  "sha1",
  "tempfile",
  "twox-hash",
@@ -1207,6 +1224,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]

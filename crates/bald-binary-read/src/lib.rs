@@ -84,11 +84,6 @@ impl<'a, const N: usize> FixedRecord<'a, N> {
     }
 
     #[inline(always)]
-    pub fn copied(self) -> [u8; N] {
-        *self.bytes
-    }
-
-    #[inline(always)]
     pub const fn u8<const OFFSET: usize>(self) -> u8 {
         self.bytes[OFFSET]
     }
@@ -96,11 +91,6 @@ impl<'a, const N: usize> FixedRecord<'a, N> {
     #[inline(always)]
     pub const fn u16_le<const OFFSET: usize>(self) -> u16 {
         u16::from_le_bytes([self.bytes[OFFSET], self.bytes[OFFSET + 1]])
-    }
-
-    #[inline(always)]
-    pub const fn i16_le<const OFFSET: usize>(self) -> i16 {
-        i16::from_le_bytes([self.bytes[OFFSET], self.bytes[OFFSET + 1]])
     }
 
     #[inline(always)]

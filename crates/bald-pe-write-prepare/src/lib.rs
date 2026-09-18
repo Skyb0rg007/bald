@@ -114,14 +114,6 @@ impl IdataSection {
     }
 }
 
-pub fn prepare<'a>(
-    objects: &'a [CoffObject<'a>],
-    source_imports: &[ShortImport],
-    opts: PrepareOptions<'_>,
-) -> Result<Prepared<'a>> {
-    prepare_timed(objects, source_imports, opts, &mut |_| {})
-}
-
 pub fn prepare_timed<'a>(
     objects: &'a [CoffObject<'a>],
     source_imports: &[ShortImport],

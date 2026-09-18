@@ -723,11 +723,6 @@ pub fn type_server_search_paths(
         .map_or_else(Vec::new, |d| d.search_paths(module, output_dir)))
 }
 
-/// GUID location in a checked MSF info stream, for a metadata-preserving relink.
-pub fn info_guid_offset(bytes: &[u8]) -> Option<usize> {
-    msf::Reader::new(bytes).ok()?.info_guid_offset()
-}
-
 /// Parser entry point used by the coverage-guided fuzz workspace.
 #[doc(hidden)]
 pub fn fuzz_decoders(data: &[u8]) {

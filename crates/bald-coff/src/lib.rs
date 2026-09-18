@@ -36,7 +36,6 @@ pub const IMAGE_SCN_LNK_REMOVE: u32 = 0x0000_0800;
 pub const IMAGE_SCN_LNK_INFO: u32 = 0x0000_0200;
 pub const IMAGE_SCN_LNK_NRELOC_OVFL: u32 = 0x0100_0000;
 pub const IMAGE_SCN_ALIGN_MASK: u32 = 0x00F0_0000;
-pub const IMAGE_SCN_ALIGN_1BYTES: u32 = 0x0010_0000;
 pub const IMAGE_SCN_MEM_DISCARDABLE: u32 = 0x0200_0000;
 pub const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
 pub const IMAGE_SCN_MEM_READ: u32 = 0x4000_0000;
@@ -53,15 +52,11 @@ pub fn align_of_characteristics(ch: u32) -> u64 {
 // --- Symbol storage classes -----------------------------------------------
 pub const IMAGE_SYM_CLASS_EXTERNAL: u8 = 2;
 pub const IMAGE_SYM_CLASS_STATIC: u8 = 3;
-pub const IMAGE_SYM_CLASS_LABEL: u8 = 6;
-pub const IMAGE_SYM_CLASS_FUNCTION: u8 = 101;
-pub const IMAGE_SYM_CLASS_FILE: u8 = 103;
 pub const IMAGE_SYM_CLASS_WEAK_EXTERNAL: u8 = 105;
 
 // --- Special section numbers (normalized to i32 for bigobj) ---------------
 pub const IMAGE_SYM_UNDEFINED: i32 = 0;
 pub const IMAGE_SYM_ABSOLUTE: i32 = -1;
-pub const IMAGE_SYM_DEBUG: i32 = -2;
 
 // --- COMDAT selection (in the aux section-definition record) ---------------
 pub const IMAGE_COMDAT_SELECT_NODUPLICATES: u8 = 1;
@@ -98,7 +93,6 @@ pub const IMAGE_REL_ARM64_SECREL: u16 = 0x0008;
 pub const IMAGE_REL_ARM64_SECREL_LOW12A: u16 = 0x0009;
 pub const IMAGE_REL_ARM64_SECREL_HIGH12A: u16 = 0x000A;
 pub const IMAGE_REL_ARM64_SECREL_LOW12L: u16 = 0x000B;
-pub const IMAGE_REL_ARM64_TOKEN: u16 = 0x000C;
 pub const IMAGE_REL_ARM64_SECTION: u16 = 0x000D;
 pub const IMAGE_REL_ARM64_ADDR64: u16 = 0x000E; // 64-bit VA
 pub const IMAGE_REL_ARM64_BRANCH19: u16 = 0x000F; // B.cond
@@ -314,11 +308,6 @@ impl Symbol {
                 self.name_raw[7],
             ]) as usize
         })
-    }
-
-    /// Is this an undefined (external, section 0) reference?
-    pub fn is_undefined(&self) -> bool {
-        self.section_number == IMAGE_SYM_UNDEFINED && self.storage_class == IMAGE_SYM_CLASS_EXTERNAL
     }
 
     /// Common-block size for an undefined external whose value is non-zero

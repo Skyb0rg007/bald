@@ -6,22 +6,6 @@ use anyhow::Result;
 use bald_input_materialize::PreParsed;
 use bald_input_types::{FileId, GsymMeta, LazySym, LoadedFile, ObjectFile, RawInput};
 
-/// Archive member extraction as a reachability fixpoint (mold's model).
-///
-/// Eager files are live. A lazy file becomes live when a strong undefined
-/// reference has no live definition and this member is the first provider, or
-/// when it upgrades a live tentative COMMON definition to a real definition.
-/// Weak undefined references never extract members, but bind to a member that
-/// was extracted for another reason.
-pub fn select_live<'link>(
-    storage: &'link bald_input_storage::LinkStorage,
-    files: &[LoadedFile<'link>],
-    undefined: &[String],
-    wrap: &[String],
-) -> Result<Vec<bool>> {
-    select_live_pipelined(storage, files, undefined, wrap, None, None, None)
-}
-
 /// A symbol-level view shared by materialized inputs and pre-plugin raw input.
 pub(crate) enum ExtractionView<'a, 'link> {
     Object(&'a ObjectFile<'link>),

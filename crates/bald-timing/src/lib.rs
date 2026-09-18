@@ -119,11 +119,6 @@ pub fn own_usage() -> Usage {
     usage(USAGE_SELF)
 }
 
-/// CPU seconds consumed by the current process.
-pub fn process_cpu_secs() -> f64 {
-    usage(USAGE_SELF).cpu_secs
-}
-
 fn resource_usage() -> ResourceUsage {
     ResourceUsage {
         own: usage(USAGE_SELF),

@@ -158,25 +158,6 @@ pub struct MaterializedInputs<'link> {
     pub dso_indices: Vec<usize>,
 }
 
-pub fn materialize<'link>(
-    storage: &'link LinkStorage,
-    loaded: Vec<LoadedFile<'link>>,
-    live: &[bool],
-) -> Result<(Vec<FileRef<'link>>, Vec<bald_dynamic::SharedObject<'link>>)> {
-    materialize_pre(storage, loaded, live, None)
-}
-
-pub fn materialize_pre<'link>(
-    storage: &'link LinkStorage,
-    loaded: Vec<LoadedFile<'link>>,
-    live: &[bool],
-    pre: Option<&PreParsed<'link>>,
-) -> Result<(Vec<FileRef<'link>>, Vec<bald_dynamic::SharedObject<'link>>)> {
-    let MaterializedInputs { files, dsos, .. } =
-        materialize_pre_indexed(storage, loaded, live, pre)?;
-    Ok((files, dsos))
-}
-
 /// `materialize_pre` plus the original loaded-file index of every returned
 /// object and DSO. The extraction pipeline uses object indices to attach
 /// per-member analyses prepared beside parsing; dynamic layout uses both

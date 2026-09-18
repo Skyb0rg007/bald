@@ -22,24 +22,6 @@ impl<'a, const N: usize> Field<'a, N> {
             bytes: output.get_mut(offset..end)?.try_into().ok()?,
         })
     }
-
-    /// Bind an already isolated field only when its width is exact.
-    #[inline(always)]
-    pub fn from_bytes(bytes: &'a mut [u8]) -> Option<Self> {
-        Some(Self {
-            bytes: bytes.try_into().ok()?,
-        })
-    }
-
-    #[inline(always)]
-    pub const fn bytes(&self) -> &[u8; N] {
-        self.bytes
-    }
-
-    #[inline(always)]
-    pub fn write_bytes(&mut self, bytes: [u8; N]) {
-        *self.bytes = bytes;
-    }
 }
 
 macro_rules! field_accessors {
@@ -126,16 +108,6 @@ impl<'a> LeField<'a> {
     #[inline(always)]
     pub fn write_signed(&mut self, value: i64) {
         self.write(value.cast_unsigned());
-    }
-
-    #[inline(always)]
-    pub const fn width(&self) -> usize {
-        match self {
-            Self::U8(_) => 1,
-            Self::U16(_) => 2,
-            Self::U32(_) => 4,
-            Self::U64(_) => 8,
-        }
     }
 }
 

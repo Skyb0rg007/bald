@@ -213,12 +213,6 @@ impl<const OFFSETS: usize> PreDedupN<'_, OFFSETS> {
     pub fn fragments(&self, input: usize) -> &[MergeFrag] {
         self.frag_tables[self.frag_table_of[input].index()]
     }
-
-    #[inline]
-    pub fn fragments_mut(&mut self, input: usize) -> &mut [MergeFrag] {
-        let table = self.frag_table_of[input].index();
-        self.frag_tables[table]
-    }
 }
 
 #[repr(transparent)]

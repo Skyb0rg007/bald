@@ -134,13 +134,6 @@ pub enum Bsymbolic {
     NonWeakFunctions,
 }
 
-impl Bsymbolic {
-    /// Whether a weak definition keeps its interposable binding.
-    pub fn exempts_weak(self) -> bool {
-        matches!(self, Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions)
-    }
-}
-
 /// Loader symbol-hash tables requested by `--hash-style`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum HashStyle {

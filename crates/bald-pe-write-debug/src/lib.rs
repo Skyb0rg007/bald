@@ -29,50 +29,6 @@ fn relocation_field<'a, const N: usize>(
         .with_context(|| format!("{object_name}: debug {name} field is out of bounds"))
 }
 
-pub fn collect_pdb_modules<'a>(
-    objects: &'a [CoffObject<'a>],
-    placements: &[Vec<Placement>],
-    defs: &bald_pe_write_plan::names::NameMap<'_, Def>,
-    local_rva: &[Vec<u64>],
-    outsecs: &[OutSec],
-    out_to_pe_section: &[u16],
-) -> Result<Vec<pdb::Module<'a>>> {
-    collect_pdb_modules_with_comdats(
-        objects,
-        placements,
-        defs,
-        local_rva,
-        outsecs,
-        out_to_pe_section,
-        None,
-    )
-}
-
-pub fn collect_pdb_modules_with_comdats<'a>(
-    objects: &'a [CoffObject<'a>],
-    placements: &[Vec<Placement>],
-    defs: &bald_pe_write_plan::names::NameMap<'_, Def>,
-    local_rva: &[Vec<u64>],
-    outsecs: &[OutSec],
-    out_to_pe_section: &[u16],
-    comdats: Option<&[Vec<Option<Comdat<'a>>>]>,
-) -> Result<Vec<pdb::Module<'a>>> {
-    collect_pdb_modules_with_metadata(
-        objects,
-        placements,
-        defs,
-        local_rva,
-        outsecs,
-        out_to_pe_section,
-        ModuleMetadata {
-            record_patches: false,
-            patch_inputs: None,
-            comdats,
-            public_sources: None,
-        },
-    )
-}
-
 pub struct ModuleMetadata<'a, 'data> {
     pub record_patches: bool,
     pub patch_inputs: Option<&'a rustc_hash::FxHashSet<String>>,
