@@ -762,7 +762,7 @@ try {
                 Copy-Item -LiteralPath $releaseBald -Destination $baseline
             }
             $metadata = [ordered]@{
-                schema = 1
+                schema = 'bald.windows-baseline'
                 commit = $commit
                 executable = $baseline
                 sha256 = (Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -828,7 +828,7 @@ try {
                     }
                 }
                 $mainMetadata = [ordered]@{
-                    schema = 1
+                    schema = 'bald.windows-baseline'
                     commit = $mainCommit
                     ref = 'origin/main'
                     executable = $mainBald

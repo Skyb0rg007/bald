@@ -161,39 +161,30 @@ use LLVM's parallel per-module compilation and respect `--threads=N`.
 Persistent object caching is enabled with `--lto-cache-dir PATH` on PE or
 `-cache_path_lto PATH` on Mach-O. Changed modules and their affected dependents
 recompile; unaffected objects are reused. Mixed full-LTO/ThinLTO inputs use
-separate compiler pipelines, so their LLVM module flags need not match. Public
-definitions survive across the compiler boundary, including references introduced
-by code generation. With the default libLTO interface, when both modes define the same symbol, inputs compile
-separately in link order so native strong/weak resolution selects the winner;
-this limits optimization across those inputs. PE retains externally visible
-definitions for native references and subsequent library discovery. On Mach-O,
-`-object_path_lto PATH` retains the native debug object, or a directory of
-numbered objects when LTO produces several. Unchanged links can reuse the output.
-MSVC `/GL` objects are not LLVM bitcode.
+separate compiler pipelines with coordinated prevailing definitions, so their
+LLVM module flags need not match. Native references, exports, interposition and
+selected archive members determine which definitions must survive optimization.
+COMDAT groups use native selection rules before final combined optimization;
+Mach-O repeats LTO when code generation selects additional archive members.
+On Mach-O, `-object_path_lto PATH` retains the native debug object, or a directory
+of numbered objects when LTO produces several. Unchanged links can reuse the
+output. MSVC `/GL` objects are not LLVM bitcode.
 
-Mach-O and PE automatically use a matching LLVM C++ resolution worker for
-mixed full/ThinLTO links with shared definitions. Build it using
+Mach-O and PE LTO require the matching LLVM shared helper. Build it using
 `python3 scripts/build-lto-worker.py --llvm-config /path/to/llvm-config` and
 select the matching compiler's libLTO. Bald searches beside libLTO, in its
-adjacent `bin` directory, beside bald, and on `PATH`; `--lto-worker PATH` remains
-available for an explicit toolchain override. The worker coordinates prevailing
-definitions across full and ThinLTO, restoring optimization within each pipeline
-when shared definitions would otherwise force separate compilation of every
-input. Native collisions, weak definitions and common symbols remain
-interposable until native resolution; public definitions remain available for
-exports and later archive extraction. Links without a compatible worker, and
-IR using COMDAT selection modes other than `ANY`, use the existing libLTO
-compiler automatically.
-ThinLTO cache entries include the worker implementation and backend arguments,
-and installing, removing or replacing a worker invalidates unchanged-link reuse. Wasm uses the same
-worker with its existing format-specific symbol resolutions.
+adjacent `bin` directory, beside bald, and on `PATH`; `--lto-worker PATH` provides
+an explicit toolchain override. Missing or incompatible helpers produce an error.
+The helper runs synchronously in process and shares the LLVM runtime with
+libLTO. Wasm uses the same helper with format-specific symbol resolutions.
+ThinLTO cache entries include the helper implementation and backend arguments;
+changing the helper invalidates unchanged-link reuse.
 
 Mach-O and PE honor `-mllvm OPTION` backend arguments and `--lto-O0` through
 `--lto-O3` (`-lto-O0` through `-lto-O3` on Mach-O, `/OPT:LLDLTO=N` on PE).
 PE also accepts `/mllvm:OPTION`. Configured ThinLTO links use separate cache
-namespaces for different backend arguments. Full-LTO links with explicit backend
-options run each compiler invocation in a fresh worker process because the legacy
-LLVM C API applies some settings only to the first generator in a process.
+namespaces for different backend arguments. Full-LTO links apply their options
+through the shared helper under the matching LLVM session.
 ELF continues to use `--plugin-opt` for compiler-plugin options.
 
 `--subsystem console|windows` selects the subsystem. `--pdb` writes a

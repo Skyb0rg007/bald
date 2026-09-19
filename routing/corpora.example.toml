@@ -1,8 +1,6 @@
 # Copy this manifest beside the external dataset and fill one entry per
 # upstream project. Do not put checked-out sources or compiled artifacts here.
 
-manifest_version = 1
-
 [[corpus]]
 id = "example-project-release"
 upstream = "https://example.invalid/project.git"
