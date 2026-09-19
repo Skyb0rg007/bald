@@ -27,8 +27,9 @@ pub static LARGE_PAGE_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::A
 #[cfg(windows)]
 pub static LARGE_PAGE_MIB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Reserve large pages at the requested address, or let Windows choose when zero.
 #[cfg(windows)]
-pub fn allocate_large_pages(base: *const std::ffi::c_void, size: usize) -> *mut std::ffi::c_void {
+pub fn allocate_large_pages(base: usize, size: usize) -> *mut std::ffi::c_void {
     use windows_sys::Win32::{
         Foundation::{ERROR_NOT_ENOUGH_MEMORY, GetLastError, SetLastError},
         System::Memory::{MEM_COMMIT, MEM_LARGE_PAGES, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc},
@@ -42,7 +43,7 @@ pub fn allocate_large_pages(base: *const std::ffi::c_void, size: usize) -> *mut 
     let start = std::time::Instant::now();
     let address = unsafe {
         VirtualAlloc(
-            base,
+            std::ptr::with_exposed_provenance(base),
             size,
             MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES,
             PAGE_READWRITE,
@@ -156,7 +157,7 @@ pub fn try_large_pages(size: usize, minimum: usize) -> *mut u8 {
     let Some(rounded) = size.checked_add(minimum - 1).map(|n| n & !(minimum - 1)) else {
         return std::ptr::null_mut();
     };
-    allocate_large_pages(std::ptr::null(), rounded).cast()
+    allocate_large_pages(0, rounded).cast()
 }
 
 /// Large Windows buffers have independent page reservations. This avoids NT

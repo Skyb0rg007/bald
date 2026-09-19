@@ -304,7 +304,7 @@ fn commit_chunk(base: usize) -> bool {
     if sparse && !LARGE_FAILED.load(Ordering::Relaxed) {
         let minimum = large_page_minimum();
         if minimum != 0 && CHUNK.is_multiple_of(minimum) {
-            address = allocate_large_pages(base as *const _, CHUNK);
+            address = allocate_large_pages(base, CHUNK);
         }
         if address.is_null() {
             // A foreign mapping can occupy an unclaimed hole. Do not touch
@@ -751,7 +751,7 @@ mod tests {
             std::ptr::write_bytes(old, 0xa5, layout.size());
         }
         LARGE_PAGES_SLOW.store(true, Ordering::Relaxed);
-        assert!(allocate_large_pages(std::ptr::null(), CHUNK).is_null());
+        assert!(allocate_large_pages(0, CHUNK).is_null());
         // Old allocations remain readable/reallocatable after new allocations
         // switch to ordinary pages; deallocation still follows ownership.
         let resized = unsafe { Bump.realloc(old, layout, SYS_BIG / 2) };
