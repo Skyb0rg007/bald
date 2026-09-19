@@ -2,7 +2,6 @@ use crate::Options;
 use anyhow::{Context, Result, ensure};
 use hashbrown::HashMap;
 
-pub type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
 

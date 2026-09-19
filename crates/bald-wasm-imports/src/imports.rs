@@ -3,7 +3,6 @@ use anyhow::{Result, ensure};
 use hashbrown::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
 use crate::definitions::Definitions;

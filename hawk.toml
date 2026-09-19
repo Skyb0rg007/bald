@@ -1,0 +1,36 @@
+# Analyze all shipped tools, including the benchmark driver.
+[[production]]
+package = "bald"
+bin = "bald"
+reason = "Native linker entry point"
+
+[[production]]
+package = "bald-wasm"
+bin = "bald-wasm"
+reason = "WebAssembly linker entry point"
+
+[[production]]
+package = "bald-bench"
+bin = "bald-bench"
+reason = "Benchmark command-line tool"
+
+# Cover both ordinary builds and feature-gated fuzz entry points.
+[[feature-profile]]
+name = "default"
+
+[[feature-profile]]
+name = "all"
+all-features = true
+
+# Packages containing fenced documentation; the current fences are text-only.
+[[doctest]]
+package = "bald-pool"
+
+[[doctest]]
+package = "bald-layout-merge-types"
+
+[[doctest]]
+package = "bald-macho-chained"
+
+[[doctest]]
+package = "bald-macho-chain-encoding"

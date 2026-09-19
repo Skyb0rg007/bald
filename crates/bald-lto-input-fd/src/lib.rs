@@ -1,6 +1,8 @@
 #![cfg(unix)]
 use anyhow::{Result, bail};
-use std::ffi::{CString, c_void};
+use std::ffi::c_void;
+#[cfg(target_os = "linux")]
+use std::ffi::CString;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 /// An unnamed writable fd to stage a claimed file's bytes in.
@@ -68,14 +70,14 @@ pub fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
 #[cfg(all(unix, not(target_os = "linux")))]
 pub fn anon_fd() -> Result<OwnedFd> {
     let mut tmpl: Vec<u8> = b"/tmp/bald-lto-input.XXXXXX\0".to_vec();
-    let raw = unsafe { libc::mkstemp(tmpl.as_mut_ptr() as *mut c_char) };
+    let raw = unsafe { libc::mkstemp(tmpl.as_mut_ptr().cast()) };
     if raw < 0 {
         return Err(std::io::Error::last_os_error().into());
     }
     let fd: OwnedFd = unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) };
     // Unlink immediately: the open fd keeps the bytes alive, and nothing is
     // left behind to clean up on any exit path.
-    unsafe { libc::unlink(tmpl.as_ptr() as *const c_char) };
+    unsafe { libc::unlink(tmpl.as_ptr().cast()) };
     let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
     if flags < 0
         || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0

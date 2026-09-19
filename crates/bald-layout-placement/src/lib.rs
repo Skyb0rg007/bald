@@ -433,9 +433,6 @@ impl Deletions {
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
-    pub fn deletion_count(&self) -> usize {
-        self.map.values().map(|section| section.dels.len()).sum()
-    }
     /// Whether a deletion begins exactly at `off` — used to tell whether a
     /// call's `jalr` was removed (i.e. the call relaxed to `jal`).
     pub fn deleted_at(&self, section: InputSectionId, off: u64) -> bool {
