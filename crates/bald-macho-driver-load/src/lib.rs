@@ -627,7 +627,8 @@ fn run_lto<'link>(
             )
         })?;
     mmap_input(input_context, &library)?;
-    let lto = bald_llvm_lto::Session::open(&library)?;
+    let lto = bald_llvm_lto::Session::open_with_options(&library, request.llvm_options)?;
+    mmap_input(input_context, lto.runtime().image())?;
 
     loop {
         select_bitcode_archive_members(state, roots, &lto)?;
@@ -653,7 +654,7 @@ fn run_lto<'link>(
         };
         let bitcode: Vec<_> = state.bitcode.iter().collect();
         let mut compilation = lto.native_link(&bitcode, options);
-        let worker = compilation.worker(request.options.lto_worker.as_deref(), |path| {
+        let worker = compilation.adapter(request.options.lto_adapter.as_deref(), |path| {
             bald_input_load::record_file_probe(input_context, path)
         })?;
         let objects = {
@@ -686,7 +687,7 @@ fn run_lto<'link>(
                     }
                 }
             }
-            compilation.compile_worker(
+            compilation.compile_adapter(
                 &worker,
                 bald_llvm_lto_types::NativeSymbols {
                     definitions: &native.into_iter().collect::<Vec<_>>(),

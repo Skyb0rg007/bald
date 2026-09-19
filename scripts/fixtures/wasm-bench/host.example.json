@@ -12,10 +12,9 @@
       "command": ["/opt/bald/bin/bald-wasm", "--lto-backend=/opt/bald/lib/bald/wasm-lto"],
       "fingerprint_files": [
         "/opt/bald/lib/bald/wasm-lto/backend.json",
-        "/opt/bald/lib/bald/wasm-lto/bald-lto-worker-22",
+        "/opt/bald/lib/bald/wasm-lto/libbald-lto.so",
         "/opt/bald/lib/bald/wasm-lto/libLLVM.so.22.0git",
-        "/opt/bald/lib/bald/wasm-lto/libLTO.so",
-        "/opt/bald/lib/bald/wasm-lto/libbald-wasm-metadata.so"
+        "/opt/bald/lib/bald/wasm-lto/libLTO.so"
       ]
     },
     "lld": {"command": ["/opt/emsdk/upstream/bin/wasm-ld"]},

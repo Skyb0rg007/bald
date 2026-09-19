@@ -171,20 +171,27 @@ of numbered objects when LTO produces several. Unchanged links can reuse the
 output. MSVC `/GL` objects are not LLVM bitcode.
 
 Mach-O and PE LTO require the matching LLVM shared helper. Build it using
-`python3 scripts/build-lto-worker.py --llvm-config /path/to/llvm-config` and
+`python3 scripts/build-lto-adapter.py --llvm-config /path/to/llvm-config` and
 select the matching compiler's libLTO. Bald searches beside libLTO, in its
-adjacent `bin` directory, beside bald, and on `PATH`; `--lto-worker PATH` provides
+adjacent `bin` directory, beside bald, and on `PATH`; `--lto-adapter PATH` provides
 an explicit toolchain override. Missing or incompatible helpers produce an error.
 The helper runs synchronously in process and shares the LLVM runtime with
 libLTO. Wasm uses the same helper with format-specific symbol resolutions.
-ThinLTO cache entries include the helper implementation and backend arguments;
-changing the helper invalidates unchanged-link reuse.
+Native and Wasm ThinLTO caches include fingerprints of the helper and loaded
+LLVM runtime, plus backend arguments and code-generation settings. Changing
+either library invalidates reuse. Runtime identity is checked by address, so
+matching version strings alone do not permit mixing LLVM runtimes.
 
 Mach-O and PE honor `-mllvm OPTION` backend arguments and `--lto-O0` through
 `--lto-O3` (`-lto-O0` through `-lto-O3` on Mach-O, `/OPT:LLDLTO=N` on PE).
 PE also accepts `/mllvm:OPTION`. Configured ThinLTO links use separate cache
 namespaces for different backend arguments. Full-LTO links apply their options
 through the shared helper under the matching LLVM session.
+Sessions sharing an LLVM runtime must use the same process-global backend
+arguments. Conflicting arguments return an error. Optimization level and thread
+count remain per-link settings. Entry into LLVM is serialized across sessions;
+LLVM still uses its own parallel code-generation threads within each link.
+Loaded LLVM libraries stay resident for the process lifetime.
 ELF continues to use `--plugin-opt` for compiler-plugin options.
 
 `--subsystem console|windows` selects the subsystem. `--pdb` writes a

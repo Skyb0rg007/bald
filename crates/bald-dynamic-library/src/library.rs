@@ -116,3 +116,47 @@ mod tests {
         assert!(message.contains("file too short"), "{message}");
     }
 }
+
+/// Locate the loaded image containing an address without guessing dependency paths.
+// Loader address queries do not dereference the supplied pointer.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn image_path(address: *const c_void) -> Result<std::path::PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
+        // dladdr inspects the address; it does not dereference user memory.
+        anyhow::ensure!(
+            unsafe { libc::dladdr(address, &mut info) } != 0 && !info.dli_fname.is_null(),
+            "cannot identify loaded LLVM image"
+        );
+        let bytes = unsafe { CStr::from_ptr(info.dli_fname) }.to_bytes();
+        Ok(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes)).canonicalize()?)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::System::LibraryLoader::*;
+        let mut module = std::ptr::null_mut();
+        // FROM_ADDRESS interprets lpModuleName as an address, not a string.
+        anyhow::ensure!(
+            unsafe {
+                GetModuleHandleExW(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                        | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    address.cast(),
+                    &mut module,
+                )
+            } != 0,
+            "cannot identify loaded LLVM image"
+        );
+        let mut name = vec![0u16; 32768];
+        let len =
+            unsafe { GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32) } as usize;
+        anyhow::ensure!(
+            len != 0 && len < name.len(),
+            "cannot read loaded LLVM image path"
+        );
+        Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(&name[..len])).canonicalize()?)
+    }
+}

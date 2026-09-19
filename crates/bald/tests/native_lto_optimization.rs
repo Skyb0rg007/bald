@@ -64,7 +64,7 @@ fn selected_definitions_optimize_without_losing_native_roots() {
         run(Command::new(env!("CARGO_BIN_EXE_bald"))
             .args(["--no-fork", "-shared", "/nodefaultlib", "--lto-library"])
             .arg(&lib)
-            .arg("--lto-worker")
+            .arg("--lto-adapter")
             .arg(&helper)
             .args(inputs)
             .args(flags)
@@ -220,7 +220,7 @@ fn macho_lto_preserves_only_selected_archive_members_and_recompiles_late_roots()
             )
             .unwrap();
             let mut link = Command::new(env!("CARGO_BIN_EXE_bald"));
-            link.env("BALD_LTO_WORKER", &helper)
+            link.env("BALD_LTO_ADAPTER", &helper)
                 .args([
                     "--no-fork",
                     "-dylib",

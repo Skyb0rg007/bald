@@ -1,0 +1,124 @@
+use super::*;
+fn names() -> Vec<String> {
+    [
+        "sin", "sinf", "sinl", "cos", "cosf", "memcpy", "memmove", "memset", "fma", "fmaf",
+        "fmuladd", "__divti3", "unknownf",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+fn id(name: &[u8]) -> u32 {
+    match name {
+        b"llvm.sin" | b"llvm.sin.f64" => 1,
+        b"llvm.cos" | b"llvm.cos.f32" => 2,
+        b"llvm.memcpy" => 3,
+        b"llvm.memmove" => 4,
+        b"llvm.memset" => 5,
+        b"llvm.fma" => 6,
+        b"llvm.fmuladd" => 7,
+        _ => 0,
+    }
+}
+#[test]
+fn filters_unused_intrinsics_but_keeps_generated_and_unknown_helpers() {
+    let result = select(names(), Some(&[b"llvm.sin.f64".to_vec()]), id);
+    assert_eq!(
+        result,
+        names()
+            .into_iter()
+            .filter(|s| !s.starts_with("cos"))
+            .collect::<Vec<_>>()
+    );
+    let result = select(names(), Some(&[]), id);
+    assert_eq!(
+        result,
+        names()
+            .into_iter()
+            .filter(|s| !s.starts_with("sin") && !s.starts_with("cos"))
+            .collect::<Vec<_>>()
+    );
+}
+#[test]
+fn no_inputs_and_constrained_math_keep_the_complete_list() {
+    assert_eq!(
+        select(names(), None, |_| panic!("no lookup needed")),
+        names()
+    );
+    assert_eq!(
+        select(
+            names(),
+            Some(&[b"llvm.experimental.constrained.sqrt.f64".to_vec()]),
+            |_| panic!("no lookup needed")
+        ),
+        names()
+    );
+}
+unsafe extern "C" fn libcalls(_: *const c_char, _: usize, context: *mut c_void, emit: Emit) {
+    // LLVM 18 includes empty runtime table entries.
+    unsafe { emit(context, 1, std::ptr::null(), 0, 0) };
+    for name in names() {
+        unsafe { emit(context, 1, name.as_ptr().cast(), name.len(), 0) };
+    }
+}
+thread_local! { static RECONSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+unsafe extern "C" fn bitcode(_: *const c_char, _: usize, context: *mut c_void, emit: Emit) -> u32 {
+    RECONSTRUCTIONS.with(|count| count.set(count.get() + 1));
+    let name = b"llvm.sin.f64";
+    unsafe { emit(context, 1, name.as_ptr().cast(), name.len(), 0) };
+    1
+}
+unsafe extern "C" fn intrinsic(data: *const c_char, size: usize) -> u32 {
+    id(unsafe { std::slice::from_raw_parts(data.cast(), size) })
+}
+#[test]
+fn rust_names_combine_inputs_and_preserve_conservative_errors() {
+    use crate::bitstream::tests::runtime_input;
+    let runtime = Runtime {
+        libcalls,
+        bitcode_symbols: bitcode,
+        intrinsic,
+    };
+    let producer = b"LLVM";
+    let sin = runtime_input(b"llvm.sin.f64", producer);
+    let cos = runtime_input(b"llvm.cos.f32", producer);
+    let ordinary = runtime_input(b"ordinary", producer);
+    let run = |inputs: &[&[u8]]| runtime.symbols(b"wasm32", inputs, producer).unwrap();
+    RECONSTRUCTIONS.with(|count| count.set(0));
+    assert_eq!(run(&[]), names());
+    assert_eq!(run(&[&sin, &cos]), names());
+    assert_eq!(run(&[&sin, b"bad"]), names());
+    assert_eq!(run(&[b"bad", &sin]), names());
+    assert_eq!(
+        run(&[&sin]),
+        select(names(), Some(&[b"llvm.sin.f64".to_vec()]), id)
+    );
+    assert_eq!(run(&[&ordinary]), select(names(), Some(&[]), id));
+    let constrained = runtime_input(b"llvm.experimental.constrained.sqrt.f64", producer);
+    assert_eq!(run(&[&constrained]), names());
+    RECONSTRUCTIONS.with(|count| assert_eq!(count.get(), 0));
+    let old = runtime_input(b"old_intrinsic", b"older LLVM");
+    assert_eq!(run(&[&old]), run(&[&sin]));
+    // Valid bitcode with no serialized table also uses LLVM reconstruction.
+    assert_eq!(run(&[b"BC\xc0\xde"]), run(&[&sin]));
+    RECONSTRUCTIONS.with(|count| assert_eq!(count.get(), 2));
+}
+
+#[test]
+fn failed_llvm_reconstruction_keeps_all_runtime_candidates() {
+    unsafe extern "C" fn fail(_: *const c_char, _: usize, _: *mut c_void, _: Emit) -> u32 {
+        0
+    }
+    let runtime = Runtime {
+        libcalls,
+        bitcode_symbols: fail,
+        intrinsic,
+    };
+    let sin = crate::bitstream::tests::runtime_input(b"llvm.sin.f64", b"LLVM");
+    assert_eq!(
+        runtime
+            .symbols(b"wasm32", &[&sin, b"BC\xc0\xde"], b"LLVM")
+            .unwrap(),
+        names()
+    );
+}

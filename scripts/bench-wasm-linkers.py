@@ -162,7 +162,7 @@ def main():
         for threads in a.threads:
             output = directory/'out.wasm'
             env = bench_env.controlled_environment()
-            for key in ('RAYON_NUM_THREADS', 'BALD_THREADS', 'BALD_LTO_WORKER',
+            for key in ('RAYON_NUM_THREADS', 'BALD_THREADS', 'BALD_LTO_ADAPTER',
                         'BALD_LTO_BACKEND', 'BALD_REAL_LINKER', 'LD_PRELOAD'):
                 env.pop(key, None)
             for key in ('EM_LLVM_ROOT', 'EMCC_CFLAGS', 'EMCC_CORES', 'BINARYEN_CORES'):

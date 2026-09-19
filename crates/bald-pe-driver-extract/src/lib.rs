@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn symbol_views_preserve_resolution_kinds_and_directives() {
         let metadata = ModuleMetadata {
-            worker_symbols_ordered: false,
+            adapter_symbols_ordered: false,
             triple: b"x86_64-pc-windows-msvc".to_vec(),
             linker_options: b" /DEFAULTLIB:runtime /INCLUDE:root".to_vec(),
             symbols: vec![

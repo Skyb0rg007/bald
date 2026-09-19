@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::Path};
 /// distinctions until the target's resolver interprets them.
 pub struct ModuleMetadata<Name = Vec<u8>> {
     /// The helper reader guarantees LLVM InputFile's exact symbol order.
-    pub worker_symbols_ordered: bool,
+    pub adapter_symbols_ordered: bool,
     pub triple: Vec<u8>,
     pub linker_options: Vec<u8>,
     pub symbols: Vec<(Name, u32)>,
@@ -12,7 +12,7 @@ pub struct ModuleMetadata<Name = Vec<u8>> {
 impl<Name> ModuleMetadata<Name> {
     pub fn map_names<T>(self, mut convert: impl FnMut(Name) -> T) -> ModuleMetadata<T> {
         ModuleMetadata {
-            worker_symbols_ordered: self.worker_symbols_ordered,
+            adapter_symbols_ordered: self.adapter_symbols_ordered,
             triple: self.triple,
             linker_options: self.linker_options,
             symbols: self

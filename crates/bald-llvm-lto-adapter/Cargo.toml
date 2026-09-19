@@ -1,0 +1,19 @@
+[package]
+name = "bald-llvm-lto-adapter"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
+bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
+bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+bald-sha256 = { path = "../bald-sha256" }
+anyhow = { workspace = true }
+serde_json = "1"
+bald-lto-request = { path = "../bald-lto-request" }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

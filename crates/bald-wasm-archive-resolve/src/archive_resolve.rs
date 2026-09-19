@@ -590,12 +590,12 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     &skipped,
                     diagnostics,
                 )?;
-                timer.phase("wasm-lto-worker");
+                timer.phase("wasm-lto-adapter");
                 // Generated definitions can retire or disappear on later rounds.
                 // Rebuild from authoritative native/IR state after the first LTO;
                 // never retain speculative roots or pre-codegen references here.
                 incremental_needed = false;
-                if opts.lto_worker.index_only {
+                if opts.lto_adapter.index_only {
                     return Ok(None);
                 }
                 for (index, bytes) in generated.into_iter().enumerate() {

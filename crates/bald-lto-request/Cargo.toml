@@ -1,0 +1,11 @@
+[package]
+name = "bald-lto-request"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+
+[lints]
+workspace = true

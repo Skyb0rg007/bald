@@ -94,7 +94,7 @@ def main():
             (bindir/'wasm-ld').symlink_to('bald-wasm')
         helper_name = {'linux': f'libbald-lto-{major}.so', 'darwin': f'libbald-lto-{major}.dylib', 'win32': f'bald-lto-{major}.dll'}[sys.platform]
         helper = backend/helper_name
-        command = [sys.executable, str(ROOT/'scripts/build-lto-worker.py'),
+        command = [sys.executable, str(ROOT/'scripts/build-lto-adapter.py'),
                    '--llvm-config', args.llvm_config, '--output', str(helper)]
         if args.cxx:
             command.extend(['--cxx', args.cxx])

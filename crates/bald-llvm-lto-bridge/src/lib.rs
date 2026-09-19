@@ -1,9 +1,18 @@
 //! Synchronous C interface to the matching LLVM shared helper.
-use anyhow::{Context, Result, ensure};
+mod abi;
+mod comdat;
+mod inputs;
+mod native;
+mod orchestration;
+mod outputs;
+mod resolution;
+use anyhow::{Result, ensure};
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_llvm_lto_types::Module;
 use std::{
+    collections::{BTreeMap, BTreeSet},
     ffi::{CStr, c_char, c_void},
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -25,31 +34,24 @@ pub struct Probe<'a> {
     pub bytes: &'a [u8],
 }
 pub type Select<'a> = dyn FnMut(&[Probe<'_>]) -> Result<Vec<(usize, Vec<u8>)>> + 'a;
-#[repr(C)]
-struct ProbeBytes {
-    module: usize,
-    bytes: Bytes,
-}
-type Reject = unsafe extern "C" fn(*mut c_void, usize, *const c_char, usize);
-type SelectFn =
-    unsafe extern "C" fn(*mut c_void, *const ProbeBytes, usize, *mut c_void, Reject) -> u32;
+type EmitObject = unsafe extern "C" fn(*mut c_void, u32, *const c_char, usize);
 type Emit = unsafe extern "C" fn(*mut c_void, u32, *const c_char, usize);
-type Run = unsafe extern "C" fn(
-    *const c_char,
-    usize,
-    *const Bytes,
-    usize,
-    *mut c_void,
-    Emit,
-    Option<SelectFn>,
-) -> u32;
 pub struct Compiler {
     _library: DynamicLibrary,
     path: PathBuf,
-    run: Run,
+    runtime_image: PathBuf,
+    fingerprints: std::cell::OnceCell<[[u8; 32]; 2]>,
+    create: abi::Create,
+    destroy: abi::Destroy,
+    inspect: abi::Inspect,
+    discard: abi::Discard,
+    run: abi::Run,
+    skip_index: abi::SkipIndex,
 }
 impl Compiler {
-    pub fn open(path: &Path, version: &str) -> Result<Self> {
+    pub fn open(path: &Path, runtime: &bald_llvm_lto_core::runtime::Runtime) -> Result<Self> {
+        let _operation = bald_llvm_lto_core::runtime::operation()?;
+        let version = runtime.version();
         let library = DynamicLibrary::open(path)?;
         type Version = unsafe extern "C" fn() -> *const c_char;
         let get = bald_dynamic_library::symbol!(&library, "bald_lto_version", Version);
@@ -61,11 +63,32 @@ impl Compiler {
             version == format!("LLVM version {actual}"),
             "LLVM helper {actual} does not match libLTO ({version})"
         );
+        runtime.check_helper(&library)?;
+        bald_llvm_lto_core::runtime::keep_loaded(path)?;
         Ok(Self {
-            run: bald_dynamic_library::symbol!(&library, "bald_lto_run_configured", Run),
+            runtime_image: runtime.image().to_owned(),
+            fingerprints: Default::default(),
+            create: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_create", abi::Create),
+            destroy: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_destroy", abi::Destroy),
+            inspect: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_inspect", abi::Inspect),
+            discard: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_discard", abi::Discard),
+            skip_index: bald_dynamic_library::symbol!(&library, "bald_lto_skip_index", abi::SkipIndex),
+            run: bald_dynamic_library::symbol!(&library, "bald_lto_run_configured", abi::Run),
             _library: library,
             path: path.to_owned(),
         })
+    }
+    /// Compute expensive library fingerprints once per compiler, and only when
+    /// caching is enabled. Archive-selection rounds reuse the same compiler.
+    pub fn cache_fingerprints(&self) -> Result<[[u8; 32]; 2]> {
+        if let Some(value) = self.fingerprints.get() {
+            return Ok(*value);
+        }
+        let helper = bald_sha256::sha256(&std::fs::read(&self.path)?);
+        let runtime = bald_sha256::sha256(&std::fs::read(&self.runtime_image)?);
+        let value = [helper, runtime];
+        let _ = self.fingerprints.set(value);
+        Ok(value)
     }
     pub fn path(&self) -> &Path {
         &self.path
@@ -80,34 +103,27 @@ impl Compiler {
         modules: &[Module<'_>],
         select: Option<&'a mut Select<'a>>,
     ) -> Result<Vec<Vec<u8>>> {
-        let inputs: Vec<_> = modules.iter().map(|m| Bytes::from(m.bytes)).collect();
-        let mut output = Output {
-            select,
-            ..Output::default()
-        };
-        // SAFETY: all borrowed buffers and callback state outlive this synchronous call.
-        let status = unsafe {
-            (self.run)(
-                request.as_ptr().cast(),
-                request.len(),
-                inputs.as_ptr(),
-                inputs.len(),
-                (&mut output as *mut Output).cast(),
-                emit,
-                Some(select_groups),
-            )
-        };
-        output.finish(status)
+        let _operation = bald_llvm_lto_core::runtime::operation()?;
+        let request = bald_lto_request::decode::decode(request)?;
+        ensure!(
+            request.modules.len() == modules.len(),
+            "LTO input count does not match module count"
+        );
+        orchestration::compile(self, &request, modules, select)
     }
 }
 #[derive(Default)]
-struct Output<'a> {
-    select: Option<&'a mut Select<'a>>,
+struct Output {
     objects: Vec<Vec<u8>>,
+    tasks: BTreeMap<u32, Vec<u8>>,
+    files: Vec<native::File<'static>>,
     error: Vec<u8>,
+    indexed: BTreeSet<Vec<u8>>,
+    linked: Option<std::fs::File>,
 }
 unsafe extern "C" fn emit(context: *mut c_void, kind: u32, data: *const c_char, len: usize) {
-    // SAFETY: C++ calls synchronously with a unique Output and readable bytes.
+    // SAFETY: C++ serializes callbacks, joins its workers before returning,
+    // and supplies a unique Output and readable bytes for each call.
     let output = unsafe { &mut *context.cast::<Output>() };
     let bytes = if len == 0 {
         &[]
@@ -117,62 +133,56 @@ unsafe extern "C" fn emit(context: *mut c_void, kind: u32, data: *const c_char, 
     match kind {
         0 => output.objects.push(bytes.to_vec()),
         1 => output.error.extend_from_slice(bytes),
+        2 => {
+            output.indexed.insert(bytes.to_vec());
+        }
+        3..=6 => {
+            let _ = std::io::stderr().lock().write_all(&[bytes, b"\n"].concat());
+            if kind == 3 {
+                output.error.extend_from_slice(bytes);
+            }
+        }
+        7 => {
+            let result = output
+                .linked
+                .as_mut()
+                .ok_or_else(|| std::io::Error::other("missing linked-object file"))
+                .and_then(|file| file.write_all(bytes));
+            if let Err(error) = result {
+                output.error.extend_from_slice(error.to_string().as_bytes());
+            }
+        }
         _ => output
             .error
             .extend_from_slice(b"invalid LLVM callback kind"),
     }
 }
-impl Output<'_> {
-    fn finish(self, status: u32) -> Result<Vec<Vec<u8>>> {
+unsafe extern "C" fn emit_object(context: *mut c_void, task: u32, data: *const c_char, len: usize) {
+    // SAFETY: LLVM serializes all callbacks using the same mutex, retains the
+    // bytes through this call, and joins workers before returning to Rust.
+    let output = unsafe { &mut *context.cast::<Output>() };
+    if len == 0 {
+        return;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data.cast(), len) };
+    // Tasks may complete out of order; cached and freshly compiled objects use
+    // the same task IDs. Preserve LLVM's task order when returning the result.
+    output.tasks.insert(task, bytes.to_vec());
+}
+impl Output {
+    fn context(&mut self) -> *mut c_void {
+        (self as *mut Self).cast()
+    }
+    fn check(&self, status: u32) -> Result<()> {
         ensure!(
             status == 0 && self.error.is_empty(),
             "LLVM helper failed: {}",
             String::from_utf8_lossy(&self.error)
         );
-        Ok(self.objects)
+        Ok(())
     }
 }
 
-unsafe extern "C" fn select_groups(
-    context: *mut c_void,
-    objects: *const ProbeBytes,
-    count: usize,
-    sink: *mut c_void,
-    reject: Reject,
-) -> u32 {
-    // SAFETY: the helper retains every probe buffer for this synchronous callback.
-    let output = unsafe { &mut *context.cast::<Output>() };
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-        let select = output
-            .select
-            .as_mut()
-            .context("native COMDAT selection requires the object-format selector")?;
-        let objects = if count == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(objects, count) }
-        };
-        let probes: Vec<_> = objects
-            .iter()
-            .map(|o| Probe {
-                module: o.module,
-                bytes: unsafe { std::slice::from_raw_parts(o.bytes.data.cast(), o.bytes.size) },
-            })
-            .collect();
-        for (module, key) in select(&probes)? {
-            unsafe { reject(sink, module, key.as_ptr().cast(), key.len()) };
-        }
-        Ok(())
-    }));
-    match result {
-        Ok(Ok(())) => 0,
-        other => {
-            let message = match other {
-                Ok(Err(e)) => format!("{e:#}"),
-                _ => "COMDAT selector panicked".into(),
-            };
-            output.error.extend_from_slice(message.as_bytes());
-            1
-        }
-    }
-}
+#[cfg(test)]
+#[path = "../tests/support/collection.rs"]
+mod collection_tests;

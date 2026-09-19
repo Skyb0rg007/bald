@@ -24,7 +24,7 @@ for tool in [BINARY, CLANG, LLD, AR, NODE]:
         raise SystemExit(f'Required test tool not found: {tool}')
 
 
-LTO_HELPER = Path(os.environ.get('BALD_LTO_WORKER', str(Path(BINARY).with_name(
+LTO_HELPER = Path(os.environ.get('BALD_LTO_ADAPTER', str(Path(BINARY).with_name(
     'bald-lto.dll' if os.name == 'nt' else 'libbald-lto.dylib' if sys.platform == 'darwin' else 'libbald-lto.so'))))
 
 def run(*args, ok=True):
@@ -2383,7 +2383,7 @@ counter:
                             self.assertNotIn(providers[1].name, rows)
                         if linker == BINARY:
                             events = json.loads(trace.read_text())['traceEvents']
-                            self.assertEqual(sum(e['name'] == 'wasm-lto-worker' for e in events), 1)
+                            self.assertEqual(sum(e['name'] == 'wasm-lto-adapter' for e in events), 1)
 
     def test_lto_archive_duplicate_member_names(self):
         for width in (32, 64):
@@ -2442,7 +2442,7 @@ counter:
                     self.assertEqual(self.execute(out,'e.result(1)'),42)
                     if linker == BINARY:
                         self.assertNotIn('hint_tan.o', why.read_text())
-                        self.assertEqual(sum(e['name']=='wasm-lto-worker' for e in json.loads(trace.read_text())['traceEvents']),1)
+                        self.assertEqual(sum(e['name']=='wasm-lto-adapter' for e in json.loads(trace.read_text())['traceEvents']),1)
 
     def test_lto_intrinsic_runtime_hints(self):
         for width in (32, 64):
@@ -2475,7 +2475,7 @@ counter:
                         if linker == BINARY:
                             self.assertNotIn(unused.name, rows)
                             events = json.loads(trace.read_text())['traceEvents']
-                            self.assertEqual(sum(e['name'] == 'wasm-lto-worker' for e in events), 1)
+                            self.assertEqual(sum(e['name'] == 'wasm-lto-adapter' for e in events), 1)
 
     def test_bitcode_archive_metadata_order_and_fallback(self):
         for width in [32,64]:
@@ -2533,7 +2533,7 @@ counter:
                     archive=self.dir/(mode+'.a')
                     run(AR,'rcs',archive,a,b)
                     inputs=[archive]
-                for linker,flags in [(BINARY,[]), (BINARY,['--lto-worker='+str(worker)]), (LLD,[])]:
+                for linker,flags in [(BINARY,[]), (BINARY,['--lto-adapter='+str(worker)]), (LLD,[])]:
                     out=self.link([caller,*inputs],'--export=result',*flags,linker=linker)
                     self.assertEqual(self.execute(out,'e.result()'),42)
 
@@ -2543,7 +2543,7 @@ counter:
         for mode in ['full','thin']:
             ir=self.obj('internalize_ir','int needed(int x){return x*2;} int ir_result(void){return needed(20)+2;} int unused_unique(void){return 99;}','-flto='+mode)
             native=self.obj('internalize_native','extern int needed(int),ir_result(void); int result(void){return needed(20)+ir_result()-40;}')
-            out=self.link([ir,native],'--export=result','--save-temps','--lto-worker='+str(worker))
+            out=self.link([ir,native],'--export=result','--save-temps','--lto-adapter='+str(worker))
             self.assertEqual(self.execute(out,'e.result()'),42)
             optimized=list(self.dir.glob('*.opt.bc'))
             self.assertTrue(optimized)
@@ -2551,11 +2551,11 @@ counter:
                 text=run('llvm-dis',path,'-o','-').stdout
                 self.assertNotRegex(text,r'define[^\n]*@unused_unique')
             attributes=self.obj('attributes_ir', 'static int x; __attribute__((constructor)) static void init(void){x=42;} __attribute__((export_name("answer"))) int answer_impl(void){return x;}', '-flto='+mode)
-            out=self.link([attributes],'--export=__wasm_call_ctors','--lto-worker='+str(worker))
+            out=self.link([attributes],'--export=__wasm_call_ctors','--lto-adapter='+str(worker))
             self.assertEqual(self.execute(out,'(e.__wasm_call_ctors(),e.answer())'),42)
             for wide in [False,True]:
                 dead=self.obj('empty_ir','int unused(void){return 42;}','-flto='+mode,*(['--target=wasm64'] if wide else []))
-                out=self.link([dead],'--lto-worker='+str(worker),*(['-mwasm64'] if wide else []))
+                out=self.link([dead],'--lto-adapter='+str(worker),*(['-mwasm64'] if wide else []))
                 self.node_flags=MEMORY64_NODE_FLAGS if wide else []
                 self.assertEqual(self.execute(out,'WebAssembly.Module.exports(m).filter(x=>x.kind==="function").length'),0)
 
@@ -2570,13 +2570,13 @@ counter:
                 for partial in [False,True]:
                     for linker in [BINARY,LLD]:
                         controls=['--lto-CGO3','--lto-partitions=2','--thinlto-jobs=2',
-                            *(['-mwasm64'] if wide else []),*(['--lto-worker='+str(worker)] if linker==BINARY else [])]
+                            *(['-mwasm64'] if wide else []),*(['--lto-adapter='+str(worker)] if linker==BINARY else [])]
                         inputs=[self.partial([a,b],*controls,linker=linker)] if partial else [a,b]
                         out=self.link(inputs,'--shared','-Bsymbolic','--export-all',*controls,linker=linker)
                         self.assertEqual(self.shared_execute(out,'a.result()',memory64=wide),42)
 
     @unittest.skipUnless(os.name == 'posix', 'shared-library discovery fixture uses POSIX paths')
-    def test_advanced_lto_worker_discovery_and_install_failure(self):
+    def test_advanced_lto_adapter_discovery_and_install_failure(self):
         worker=LTO_HELPER
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')
         isolated=self.dir/'isolated';isolated.mkdir()
@@ -2590,17 +2590,17 @@ counter:
         obj=self.obj('worker_discovery','int result(void){return 42;}','-flto=thin')
         out=self.dir/'discovery.wasm'
         env=dict(os.environ,PATH=str(matching)+os.pathsep+os.environ['PATH'])
-        env.pop('BALD_LTO_WORKER',None)
+        env.pop('BALD_LTO_ADAPTER',None)
         command=[str(executable),'--no-entry','--export=result','--lto-CGO2',str(obj),'-o',str(out)]
         result=subprocess.run(command,env=env,capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(self.execute(out,'e.result()'),42)
         previous=out.read_bytes()
-        result=subprocess.run([*command,'--lto-worker='+str(wrong)],env=env,capture_output=True,text=True)
+        result=subprocess.run([*command,'--lto-adapter='+str(wrong)],env=env,capture_output=True,text=True)
         self.assertNotEqual(result.returncode,0)
         self.assertIn('cannot load',result.stderr)
         self.assertEqual(out.read_bytes(),previous)
-        script=Path(__file__).resolve().with_name('build-lto-worker.py')
+        script=Path(__file__).resolve().with_name('build-lto-adapter.py')
         previous=installed.stat().st_ino
         failed=run(sys.executable,script,'--cxx','/bin/false','--output',installed,ok=False)
         self.assertNotEqual(failed.returncode,0)
@@ -2625,7 +2625,7 @@ counter:
                         if 'LLD 18.' not in run(LLD,'--version').stdout:
                             reference=self.execute(self.link(inputs,'--export=result',flag,linker=LLD),'e.result()')
                             self.assertEqual(reference,expected)
-                        actual=self.execute(self.link(inputs,'--export=result',flag,'--lto-worker='+str(worker)),'e.result()')
+                        actual=self.execute(self.link(inputs,'--export=result',flag,'--lto-adapter='+str(worker)),'e.result()')
                         self.assertEqual(actual,expected,(mode,native_weak,ir_weak,inputs,flag))
 
     def test_lto_duplicate_resolution_controls(self):
@@ -2739,7 +2739,7 @@ counter:
     def test_resolution_lto_controls(self):
         worker = LTO_HELPER
         if not worker.is_file():
-            self.skipTest('build scripts/build-lto-worker.py to test LLVM resolution controls')
+            self.skipTest('build scripts/build-lto-adapter.py to test LLVM resolution controls')
         for mode in ['full','thin']:
             a=self.obj('worker_a','extern int twice(int); int result(int x){return twice(x)+2;}', '-flto='+mode)
             b=self.obj('worker_b','int twice(int x){return x*2;}', '-flto='+mode)
@@ -2765,7 +2765,7 @@ counter:
     def test_distributed_thinlto_and_cache_policy(self):
         worker=LTO_HELPER
         if not worker.is_file():
-            self.skipTest('build scripts/build-lto-worker.py to test distributed ThinLTO')
+            self.skipTest('build scripts/build-lto-adapter.py to test distributed ThinLTO')
         a=self.obj('distributed_a','extern int twice(int); int result(int x){return twice(x)+2;}','-flto=thin')
         b=self.obj('distributed_b','int twice(int x){return x*2;}','-flto=thin')
         for linker in [BINARY,LLD]:

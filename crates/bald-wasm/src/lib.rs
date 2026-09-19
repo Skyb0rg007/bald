@@ -56,7 +56,7 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
         return Ok(());
     };
     let bald_wasm_output::output::Linked { mut bytes, staged } = link::link(&opts, &diagnostics)?;
-    if opts.lto_worker.index_only {
+    if opts.lto_adapter.index_only {
         return Ok(());
     }
     if let Some(build_id) = &opts.build_id {

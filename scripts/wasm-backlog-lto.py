@@ -51,11 +51,11 @@ for mode in ('full','thin'):
         subprocess.run(['node','-e','WebAssembly.instantiate(require("fs").readFileSync(process.argv[1]),{}).then(({instance})=>{if(instance.exports.result()!==42)process.exit(1)}).catch(()=>process.exit(1))',str(output)],check=True)
         hashes[state]=hashlib.sha256(output.read_bytes()).hexdigest()
         trace=json.loads((d/f'{mode}-{state}-phases.json').read_text())
-        worker_events=[e for e in trace['traceEvents'] if e.get('name')=='wasm-lto-worker']
+        worker_events=[e for e in trace['traceEvents'] if e.get('name')=='wasm-lto-adapter']
         assert all('child cpu ms' in e['args'] for e in worker_events), trace
         assert sum(e['args']['child cpu ms'] for e in worker_events)>0, trace
         if a.retirement:
-            assert sum(e.get('name')=='wasm-lto-worker' for e in trace['traceEvents']) >= 2, trace
+            assert sum(e.get('name')=='wasm-lto-adapter' for e in trace['traceEvents']) >= 2, trace
         cache_before={x.name:hashlib.sha256(x.read_bytes()).hexdigest() for x in cache.glob('*') if x.is_file() and x.suffix!='.timestamp'}
         cache_times_before={x.name:x.stat().st_mtime_ns for x in cache.glob('llvmcache-*')}
         result=measure({'bald':command},output,a.samples,env,rss_samples=a.samples,prepare=prepare)

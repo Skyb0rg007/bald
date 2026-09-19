@@ -660,12 +660,25 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-llvm-lto-adapter",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
- "bald-llvm-lto-worker",
  "bald-llvm-wasm-metadata",
  "tempfile",
+]
+
+[[package]]
+name = "bald-llvm-lto-adapter"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-llvm-lto-bridge",
+ "bald-llvm-lto-core",
+ "bald-llvm-lto-types",
+ "bald-lto-request",
+ "bald-sha256",
+ "serde_json",
 ]
 
 [[package]]
@@ -674,7 +687,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-llvm-lto-core",
  "bald-llvm-lto-types",
+ "bald-lto-request",
+ "bald-sha256",
 ]
 
 [[package]]
@@ -691,28 +707,17 @@ name = "bald-llvm-lto-types"
 version = "0.1.0"
 
 [[package]]
-name = "bald-llvm-lto-worker"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bald-llvm-lto-bridge",
- "bald-llvm-lto-types",
- "bald-lto-protocol",
- "bald-sha256",
- "serde_json",
-]
-
-[[package]]
 name = "bald-llvm-wasm-metadata"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-llvm-lto-core",
  "bald-llvm-lto-types",
 ]
 
 [[package]]
-name = "bald-lto-protocol"
+name = "bald-lto-request"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1581,9 +1586,9 @@ dependencies = [
  "bald-archive-extract",
  "bald-args-diagnostics",
  "bald-llvm-lto",
+ "bald-llvm-lto-adapter",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
- "bald-llvm-lto-worker",
  "bald-llvm-wasm-metadata",
  "bald-wasm-names",
  "bald-wasm-options",
@@ -1647,7 +1652,7 @@ dependencies = [
 name = "bald-wasm-options"
 version = "0.1.0"
 dependencies = [
- "bald-llvm-lto-worker",
+ "bald-llvm-lto-adapter",
  "bald-wasm-binary",
 ]
 

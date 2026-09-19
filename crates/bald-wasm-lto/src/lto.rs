@@ -69,13 +69,13 @@ impl<'a> Lto<'a> {
     fn session(&mut self, opts: &crate::Options) -> Result<&Session> {
         if self.session.is_none() {
             let explicit_override = opts.lto_library.is_some()
-                || opts.lto_worker.helper.is_some()
-                || std::env::var_os("BALD_LTO_WORKER").is_some();
+                || opts.lto_adapter.helper.is_some()
+                || std::env::var_os("BALD_LTO_ADAPTER").is_some();
             ensure!(
                 opts.lto_backend.is_none() || !explicit_override,
-                "--lto-backend cannot be combined with --lto-library, --lto-worker or BALD_LTO_WORKER"
+                "--lto-backend cannot be combined with --lto-library, --lto-adapter or BALD_LTO_ADAPTER"
             );
-            let backend = bald_llvm_lto_worker::worker::Backend::discover(
+            let backend = bald_llvm_lto_adapter::adapter::Backend::discover(
                 opts.lto_backend.as_deref(),
                 explicit_override,
             )?;
@@ -84,7 +84,7 @@ impl<'a> Lto<'a> {
             } else if let Some(path) = &opts.lto_library {
                 path.clone()
             } else {
-                bald_llvm_lto_worker::discovery::find(
+                bald_llvm_lto_adapter::discovery::find(
                     &std::env::var_os("PATH").unwrap_or_default(),
                     &["LTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"],
                     |path| path.is_file(),
@@ -98,9 +98,9 @@ impl<'a> Lto<'a> {
                 args.push(format!("-O{level}"));
             }
             self.session = Some(Session::open_with_options(&path, &args)?);
-            let version = self.session.as_ref().unwrap().version()?;
+            let runtime = self.session.as_ref().unwrap().runtime();
             let helper = if let Some(backend) = backend {
-                backend.validate(&version)?;
+                backend.validate(runtime)?;
                 if opts.verbose {
                     eprintln!(
                         "bald-wasm: using LTO backend {}",
@@ -109,12 +109,12 @@ impl<'a> Lto<'a> {
                 }
                 backend.helper
             } else {
-                opts.lto_worker.helper(&path, &version)?
+                opts.lto_adapter.helper(&path, runtime)?
             };
             self.metadata_reader = Some(bald_llvm_wasm_metadata::wasm_metadata::Reader::open(
-                &helper, &version,
+                &helper, runtime,
             )?);
-            self.compiler = Some(bald_llvm_lto_bridge::Compiler::open(&helper, &version)?);
+            self.compiler = Some(bald_llvm_lto_bridge::Compiler::open(&helper, runtime)?);
         }
         Ok(self.session.as_ref().unwrap())
     }
@@ -324,7 +324,7 @@ impl<'a> Lto<'a> {
             let mut worker_modules = Vec::new();
             for (i, (bytes, metadata)) in self.inputs.iter().enumerate() {
                 use bald_llvm_lto_types::Resolutions;
-                let mut resolutions = if metadata.worker_symbols_ordered {
+                let mut resolutions = if metadata.adapter_symbols_ordered {
                     Resolutions::Ordered(Vec::with_capacity(metadata.symbols.len()))
                 } else {
                     Resolutions::Named(std::collections::BTreeMap::new())
@@ -390,10 +390,10 @@ impl<'a> Lto<'a> {
                     resolutions,
                 });
             }
-            bald_llvm_lto_worker::worker::compile(
+            bald_llvm_lto_adapter::adapter::compile(
                 self.compiler.as_ref().unwrap(),
-                bald_llvm_lto_worker::worker::Request {
-                    options: &opts.lto_worker,
+                bald_llvm_lto_adapter::adapter::Request {
+                    options: &opts.lto_adapter,
                     modules: &worker_modules,
                     skipped,
                     output: &opts.output,
@@ -428,7 +428,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lto_workers_reuse_pool_width_unless_explicitly_overridden() {
+    fn lto_adapters_reuse_pool_width_unless_explicitly_overridden() {
         let mut opts = crate::Options::default();
         assert_eq!(worker_threads(&opts, 4), 4);
         assert_eq!(worker_threads(&opts, 1), 1);
@@ -456,7 +456,7 @@ mod tests {
             "module",
             &[],
             bald_llvm_lto_types::ModuleMetadata {
-                worker_symbols_ordered: false,
+                adapter_symbols_ordered: false,
                 triple: b"wasm32-unknown-unknown".to_vec(),
                 linker_options: vec![],
                 symbols: vec![
@@ -504,7 +504,7 @@ mod tests {
                 "module",
                 b"",
                 bald_llvm_lto_types::ModuleMetadata {
-                    worker_symbols_ordered: false,
+                    adapter_symbols_ordered: false,
                     triple: b"wasm32".to_vec(),
                     linker_options: vec![],
                     symbols,

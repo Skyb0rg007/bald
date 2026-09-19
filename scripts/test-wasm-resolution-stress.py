@@ -27,7 +27,7 @@ def main():
     if a.seeds < 1: p.error('--seeds must be positive')
     d = a.directory.resolve(); d.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, 'RAYON_NUM_THREADS': '2'}
-    env.pop('BALD_LTO_WORKER', None)
+    env.pop('BALD_LTO_ADAPTER', None)
     linkers = [a.reference.absolute(), *(x.resolve() for x in a.linker)]
     report = {'status': 'running', 'seeds': a.seeds, 'runs': [], 'negative_controls': [], 'sources': {}, 'archive_orders': [],
               'clang': run([a.clang.resolve(), '--version'], env, d/'clang.log'),

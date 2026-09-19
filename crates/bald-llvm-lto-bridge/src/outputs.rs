@@ -1,0 +1,71 @@
+//! Companion files for full-LTO inputs and skipped distributed ThinLTO inputs.
+use anyhow::{Context, Result};
+use bald_lto_request::{EMIT_IMPORTS, EMIT_INDEXES, decode::Request};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub fn finish(
+    request: &Request<'_>,
+    indexed: &BTreeSet<Vec<u8>>,
+    skip_index: impl FnOnce() -> Result<Vec<u8>>,
+) -> Result<()> {
+    if request.settings[0] & EMIT_INDEXES == 0 {
+        return Ok(());
+    }
+    let imports = request.settings[0] & EMIT_IMPORTS != 0;
+    for module in &request.modules {
+        if !indexed.contains(module.identifier) {
+            companions(module.identifier, &[], imports)?;
+        }
+    }
+    let skipped = request.skipped_paths();
+    if !skipped.is_empty() {
+        let marker = skip_index()?;
+        for name in skipped {
+            let path = path(&name)?;
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("creating {}", parent.display()))?;
+            }
+            companions(&name, &marker, imports)?;
+        }
+    }
+    Ok(())
+}
+fn companions(name: &[u8], index: &[u8], imports: bool) -> Result<()> {
+    write(&path(&[name, b".thinlto.bc"].concat())?, index)?;
+    if imports {
+        write(&path(&[name, b".imports"].concat())?, &[])?;
+    }
+    Ok(())
+}
+fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))
+}
+fn path(bytes: &[u8]) -> Result<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(std::ffi::OsStr::from_bytes(bytes).into())
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(std::str::from_utf8(bytes)
+            .context("LTO output path is not UTF-8")?
+            .into())
+    }
+}
+
+/// Open before invoking LLVM so file errors cannot start compilation.
+pub fn linked_file(name: &[u8]) -> Result<Option<fs::File>> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let path = path(name)?;
+    fs::File::create(&path)
+        .with_context(|| format!("creating {}", path.display()))
+        .map(Some)
+}

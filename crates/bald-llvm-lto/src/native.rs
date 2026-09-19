@@ -74,17 +74,17 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         }
     }
 
-    /// Record every discovery probe so installing a worker defeats null reuse.
-    pub fn worker(
+    /// Record every discovery probe so installing an adapter defeats null reuse.
+    pub fn adapter(
         &mut self,
         explicit: Option<&Path>,
         probe: impl FnMut(&Path) -> Result<()>,
     ) -> Result<std::path::PathBuf> {
-        worker::Options {
+        adapter::Options {
             helper: explicit.map(Path::to_owned),
             ..Default::default()
         }
-        .discover(self.session.lib.path(), &self.session.version()?, probe)
+        .discover(self.session.lib.path(), self.session.runtime(), probe)
     }
 
     /// The helper preserves native COMDAT choices until object-format linking.
@@ -104,7 +104,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
             Some(select),
         )
     }
-    pub fn compile_worker(
+    pub fn compile_adapter(
         &mut self,
         helper: &Path,
         native_symbols: NativeSymbols<'_>,

@@ -1,5 +1,7 @@
+pub mod runtime;
 use anyhow::{bail, Result};
 use bald_llvm_lto_types::ModuleMetadata;
+use runtime::Runtime;
 use std::{
     ffi::{c_char, c_void, CStr},
     path::Path,
@@ -22,6 +24,7 @@ use bald_dynamic_library::library;
 use library::DynamicLibrary;
 
 pub struct Lib {
+    runtime: Runtime,
     path: std::path::PathBuf,
     _handle: DynamicLibrary,
     module_create_local: ModuleCreateLocal,
@@ -35,6 +38,12 @@ pub struct Lib {
 }
 
 impl Lib {
+    pub fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+    pub fn configure(&self, args: &[String]) -> Result<()> {
+        self.runtime.configure(&self._handle, &self.path, args)
+    }
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -42,8 +51,10 @@ impl Lib {
         &self._handle
     }
     pub fn open(path: &Path) -> Result<Self> {
+        let _operation = runtime::operation()?;
         let handle = DynamicLibrary::open(path)?;
         Ok(Self {
+            runtime: Runtime::read(&handle)?,
             module_create_local: bald_dynamic_library::symbol!(
                 &handle,
                 "lto_module_create_in_local_context",
@@ -86,6 +97,7 @@ impl Lib {
 }
 
 pub struct Module<'session> {
+    _operation: std::sync::MutexGuard<'static, ()>,
     raw: LtoModule,
     lib: &'session Lib,
 }
@@ -96,12 +108,17 @@ impl<'session> Module<'session> {
     pub fn parse_metadata(lib: &'session Lib, data: &[u8]) -> Result<Self> {
         // SAFETY: the buffer and empty C path remain valid throughout the call.
         // The returned module owns its LLVM context until module_dispose.
+        let operation = runtime::operation()?;
         let raw =
             unsafe { (lib.module_create_local)(data.as_ptr().cast(), data.len(), c"".as_ptr()) };
         if raw.is_null() {
             bail!("libLTO could not read a bitcode module: {}", lib.err());
         }
-        Ok(Self { raw, lib })
+        Ok(Self {
+            raw,
+            lib,
+            _operation: operation,
+        })
     }
 
     pub fn metadata(&self) -> ModuleMetadata {
@@ -124,7 +141,7 @@ impl<'session> Module<'session> {
             })
             .collect();
         ModuleMetadata {
-            worker_symbols_ordered: false,
+            adapter_symbols_ordered: false,
             triple: string(module.lib.module_target),
             linker_options: string(module.lib.module_linkeropts),
             symbols,

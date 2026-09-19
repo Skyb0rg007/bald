@@ -1,0 +1,121 @@
+use bald_llvm_lto_types::Resolutions;
+use bald_lto_request::{
+    Config, Module,
+    decode::{Symbols, decode},
+    encode,
+};
+use std::collections::BTreeMap;
+fn request(symbols: &Resolutions) -> Vec<u8> {
+    encode(
+        &Config {
+            opt: 2,
+            cgo: 3,
+            partitions: 1,
+            ..Default::default()
+        },
+        &[Module {
+            identifier: "module".into(),
+            symbols,
+        }],
+    )
+    .unwrap()
+}
+#[test]
+fn roundtrip_named_and_ordered() {
+    let ordered = request(&Resolutions::Ordered((0..32).collect()));
+    let q = decode(&ordered).unwrap();
+    assert_eq!(q.settings, [0, 2, 3, 0, 1]);
+    assert_eq!(q.modules[0].identifier, b"module");
+    assert!(
+        matches!(&q.modules[0].symbols, Symbols::Ordered(bits) if *bits == (0..32).collect::<Vec<u8>>())
+    );
+    let named = request(&Resolutions::Named(BTreeMap::from([("answer".into(), 7)])));
+    let q = decode(&named).unwrap();
+    assert!(
+        matches!(&q.modules[0].symbols, Symbols::Named(names) if names[b"answer".as_slice()] == 7)
+    );
+}
+#[test]
+fn rejects_every_truncation_and_trailing_data() {
+    let mut wire = request(&Resolutions::Ordered(vec![7, 15]));
+    for len in 0..wire.len() {
+        assert!(decode(&wire[..len]).is_err(), "length {len}");
+    }
+    wire.push(0);
+    assert!(decode(&wire).is_err());
+}
+#[test]
+fn rejects_invalid_settings_counts_tags_and_bits() {
+    let wire = request(&Resolutions::Ordered(vec![7]));
+    // Flags, opt, cgo, zero partitions, impossible module count, tag, bits.
+    for (offset, value) in [
+        (8, 1),
+        (12, 4),
+        (16, 4),
+        (24, 0),
+        (76, 255),
+        (90, 2),
+        (95, 32),
+    ] {
+        let mut bad = wire.clone();
+        bad[offset] = value;
+        assert!(decode(&bad).is_err(), "offset {offset}");
+    }
+}
+#[test]
+fn rejects_duplicate_names_and_native_names_without_flag() {
+    let mut wire = request(&Resolutions::Named(BTreeMap::from([
+        ("a".into(), 7),
+        ("b".into(), 7),
+    ])));
+    // Module header ends at 95; two records are each length + name + bits.
+    wire[105] = b'a';
+    assert!(
+        decode(&wire)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("duplicate LTO resolution name")
+    );
+    let names = vec!["x".to_owned()];
+    let mut wire = encode(
+        &Config {
+            partitions: 1,
+            native: Some(&names),
+            ..Default::default()
+        },
+        &[],
+    )
+    .unwrap();
+    wire[9] = 0;
+    assert!(
+        decode(&wire)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("unexpected native resolutions")
+    );
+}
+
+#[test]
+fn maps_skipped_paths_in_prefix_then_suffix_order() {
+    let skipped = vec!["old/a.o".into(), "else/b.o".into(), "old/c.bc".into()];
+    let wire = encode(
+        &Config {
+            partitions: 1,
+            skipped: &skipped,
+            strings: ["", "", "", "", "old/", "out/", "", ".o;.bc"],
+            ..Default::default()
+        },
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        decode(&wire).unwrap().skipped_paths(),
+        [
+            b"out/a.bc".to_vec(),
+            b"else/b.bc".to_vec(),
+            b"out/c.bc".to_vec()
+        ]
+    );
+}

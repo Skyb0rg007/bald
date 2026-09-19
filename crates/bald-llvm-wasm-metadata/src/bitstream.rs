@@ -1,0 +1,349 @@
+//! Extract only top-level LLVM bitcode tables; module bodies remain opaque.
+use anyhow::{bail, ensure, Context, Result};
+use std::collections::BTreeMap;
+type Abbreviations = Vec<Vec<Op>>;
+type BlockInfo = BTreeMap<u64, Abbreviations>;
+
+pub struct Tables<'a> {
+    pub symbols: &'a [u8],
+    pub strings: &'a [u8],
+    pub modules: usize,
+}
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    bit: usize,
+}
+impl<'a> Cursor<'a> {
+    fn bits(&mut self, width: usize) -> Result<u64> {
+        ensure!(width <= 64, "invalid bitstream field width");
+        let end = self
+            .bit
+            .checked_add(width)
+            .context("bitstream offset overflow")?;
+        ensure!(end <= self.bytes.len() * 8, "truncated bitstream");
+        let mut value = 0;
+        for shift in 0..width {
+            value |= u64::from((self.bytes[self.bit / 8] >> (self.bit % 8)) & 1) << shift;
+            self.bit += 1;
+        }
+        Ok(value)
+    }
+    fn vbr(&mut self, width: usize) -> Result<u64> {
+        ensure!((2..=32).contains(&width), "invalid VBR width");
+        let mut value = 0u64;
+        let mut shift = 0;
+        loop {
+            let chunk = self.bits(width)?;
+            let payload = chunk & ((1 << (width - 1)) - 1);
+            ensure!(shift < 64 && payload <= (u64::MAX >> shift), "VBR overflow");
+            value |= payload << shift;
+            if chunk >> (width - 1) == 0 {
+                return Ok(value);
+            }
+            shift += width - 1;
+        }
+    }
+    fn align(&mut self) -> Result<()> {
+        self.bit = self
+            .bit
+            .checked_add(31)
+            .context("bitstream offset overflow")?
+            & !31;
+        ensure!(
+            self.bit <= self.bytes.len() * 8,
+            "truncated bitstream padding"
+        );
+        Ok(())
+    }
+    fn block(&mut self) -> Result<(usize, &'a [u8])> {
+        let width = self.vbr(4)? as usize;
+        ensure!(
+            (2..=32).contains(&width),
+            "invalid block abbreviation width"
+        );
+        self.align()?;
+        let words = self.bits(32)? as usize;
+        let start = self.bit / 8;
+        let end = start
+            .checked_add(words.checked_mul(4).context("block size overflow")?)
+            .context("block offset overflow")?;
+        let bytes = self
+            .bytes
+            .get(start..end)
+            .context("truncated bitcode block")?;
+        self.bit = end * 8;
+        Ok((width, bytes))
+    }
+}
+#[derive(Clone, Copy)]
+enum Op {
+    Literal(u64),
+    Fixed(usize),
+    Vbr(usize),
+    Array,
+    Char6,
+    Blob,
+}
+fn scalar(cursor: &mut Cursor<'_>, op: Op) -> Result<u64> {
+    match op {
+        Op::Literal(value) => Ok(value),
+        Op::Fixed(width) => cursor.bits(width),
+        Op::Vbr(width) => cursor.vbr(width),
+        Op::Char6 => {
+            let value = cursor.bits(6)?;
+            Ok(match value {
+                0..=25 => u64::from(b'a') + value,
+                26..=51 => u64::from(b'A') + value - 26,
+                52..=61 => u64::from(b'0') + value - 52,
+                62 => u64::from(b'.'),
+                _ => u64::from(b'_'),
+            })
+        }
+        _ => bail!("invalid aggregate abbreviation operand"),
+    }
+}
+fn abbreviation(cursor: &mut Cursor<'_>) -> Result<Vec<Op>> {
+    let count = cursor.vbr(5)?;
+    ensure!(
+        count > 0 && count <= (cursor.bytes.len() * 8 - cursor.bit) as u64,
+        "invalid abbreviation length"
+    );
+    let mut ops = Vec::new();
+    for _ in 0..count {
+        let op = if cursor.bits(1)? != 0 {
+            Op::Literal(cursor.vbr(8)?)
+        } else {
+            match cursor.bits(3)? {
+                1 => {
+                    let width = cursor.vbr(5)?;
+                    ensure!(width <= 64, "invalid fixed width");
+                    Op::Fixed(width as usize)
+                }
+                2 => {
+                    let width = cursor.vbr(5)?;
+                    ensure!(width == 0 || (2..=32).contains(&width), "invalid VBR width");
+                    if width == 0 {
+                        Op::Literal(0)
+                    } else {
+                        Op::Vbr(width as usize)
+                    }
+                }
+                3 => Op::Array,
+                4 => Op::Char6,
+                5 => Op::Blob,
+                _ => bail!("invalid abbreviation encoding"),
+            }
+        };
+        ops.push(op);
+    }
+    Ok(ops)
+}
+fn record<'a>(cursor: &mut Cursor<'a>, ops: &[Op]) -> Result<(u64, &'a [u8], Option<u64>)> {
+    let code = scalar(cursor, *ops.first().context("empty abbreviation")?)?;
+    let mut blob = &[][..];
+    let mut first = None;
+    let mut i = 1;
+    while i < ops.len() {
+        match ops[i] {
+            Op::Array => {
+                ensure!(i + 2 == ops.len(), "invalid array abbreviation");
+                let count = cursor.vbr(6)?;
+                // Bound work even for zero-width or literal array encodings.
+                ensure!(
+                    count <= cursor.bytes.len() as u64 * 8,
+                    "oversized bitstream array"
+                );
+                for _ in 0..count {
+                    let value = scalar(cursor, ops[i + 1])?;
+                    first.get_or_insert(value);
+                }
+                i += 1;
+            }
+            Op::Blob => {
+                ensure!(i + 1 == ops.len(), "invalid blob abbreviation");
+                let len = usize::try_from(cursor.vbr(6)?).context("blob size overflow")?;
+                cursor.align()?;
+                let start = cursor.bit / 8;
+                let end = start.checked_add(len).context("blob offset overflow")?;
+                blob = cursor
+                    .bytes
+                    .get(start..end)
+                    .context("truncated bitstream blob")?;
+                cursor.bit = end * 8;
+                cursor.align()?;
+            }
+            op => {
+                let value = scalar(cursor, op)?;
+                first.get_or_insert(value);
+            }
+        }
+        i += 1;
+    }
+    Ok((code, blob, first))
+}
+fn unabridged(cursor: &mut Cursor<'_>) -> Result<(u64, Option<u64>)> {
+    let code = cursor.vbr(6)?;
+    let count = cursor.vbr(6)?;
+    ensure!(
+        count <= (cursor.bytes.len() * 8 - cursor.bit) as u64 / 6,
+        "truncated record"
+    );
+    let mut first = None;
+    for _ in 0..count {
+        first.get_or_insert(cursor.vbr(6)?);
+    }
+    Ok((code, first))
+}
+fn blob_block<'a>(width: usize, bytes: &'a [u8], inherited: &[Vec<Op>]) -> Result<&'a [u8]> {
+    let mut cursor = Cursor { bytes, bit: 0 };
+    let mut abbreviations = inherited.to_vec();
+    let mut blob = &[][..];
+    loop {
+        match cursor.bits(width)? {
+            0 => {
+                cursor.align()?;
+                ensure!(cursor.bit == bytes.len() * 8, "invalid block end");
+                return Ok(blob);
+            }
+            1 => {
+                cursor.vbr(8)?;
+                cursor.block()?;
+            }
+            2 => abbreviations.push(abbreviation(&mut cursor)?),
+            3 => {
+                if unabridged(&mut cursor)?.0 == 1 {
+                    blob = &[];
+                }
+            }
+            id => {
+                let ops = abbreviations
+                    .get((id - 4) as usize)
+                    .context("unknown abbreviation")?;
+                let (code, data, _) = record(&mut cursor, ops)?;
+                if code == 1 {
+                    blob = data;
+                }
+            }
+        }
+    }
+}
+
+// BLOCKINFO definitions belong to the selected block ID, not to this block's
+// local abbreviation list. Each subsequent block starts with that ID's entries.
+fn block_info(width: usize, bytes: &[u8], inherited: &[Vec<Op>]) -> Result<BlockInfo> {
+    let mut cursor = Cursor { bytes, bit: 0 };
+    let mut info = BlockInfo::new();
+    let mut selected = None;
+    loop {
+        let id = cursor.bits(width)?;
+        let (code, first) = match id {
+            0 => {
+                cursor.align()?;
+                ensure!(cursor.bit == bytes.len() * 8, "invalid BLOCKINFO end");
+                return Ok(info);
+            }
+            1 => {
+                cursor.vbr(8)?;
+                cursor.block()?;
+                continue;
+            }
+            2 => {
+                let block = selected.context("BLOCKINFO abbreviation without SETBID")?;
+                info.entry(block)
+                    .or_default()
+                    .push(abbreviation(&mut cursor)?);
+                continue;
+            }
+            3 => unabridged(&mut cursor)?,
+            _ => {
+                let ops = inherited
+                    .get((id - 4) as usize)
+                    .context("unknown BLOCKINFO abbreviation")?;
+                let (code, _, first) = record(&mut cursor, ops)?;
+                (code, first)
+            }
+        };
+        match code {
+            1 => selected = Some(first.context("BLOCKINFO SETBID without block ID")?),
+            2 | 3 => ensure!(selected.is_some(), "BLOCKINFO name without SETBID"),
+            _ => {}
+        }
+    }
+}
+
+pub fn extract(mut bytes: &[u8]) -> Result<Tables<'_>> {
+    // Darwin bitcode wrapper: magic, version, payload offset, payload size, CPU.
+    if bytes.starts_with(&[0xde, 0xc0, 0x17, 0x0b]) {
+        ensure!(bytes.len() >= 16, "truncated bitcode wrapper");
+        let word = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        // Like LLVM, use the offset/size fields regardless of wrapper version.
+        let start = word(8);
+        ensure!(start >= 16, "invalid bitcode wrapper offset");
+        bytes = bytes
+            .get(start..start.checked_add(word(12)).context("wrapper overflow")?)
+            .context("truncated wrapped bitcode")?;
+    }
+    ensure!(
+        bytes.starts_with(b"BC\xc0\xde"),
+        "invalid bitcode signature"
+    );
+    ensure!(bytes.len() <= usize::MAX / 8, "bitcode too large");
+    let mut cursor = Cursor { bytes, bit: 32 };
+    let mut tables = Tables {
+        symbols: &[],
+        strings: &[],
+        modules: 0,
+    };
+    let mut identification = false;
+    let mut info = BlockInfo::new();
+    let mut top_abbreviations = Vec::new();
+    // Match LLVM's tolerance for short archive padding at the end.
+    while cursor.bit / 8 + 8 < bytes.len() {
+        let code = cursor.bits(2)?;
+        ensure!(
+            !identification || code == 1,
+            "missing module after identification"
+        );
+        match code {
+            1 => {
+                let id = cursor.vbr(8)?;
+                ensure!(
+                    !identification || id == 8,
+                    "missing module after identification"
+                );
+                identification = id == 13;
+                let (width, block) = cursor.block()?;
+                match id {
+                    0 => info = block_info(width, block, info.get(&0).map_or(&[], Vec::as_slice))?,
+                    8 => tables.modules += 1,
+                    23 => {
+                        let blob =
+                            blob_block(width, block, info.get(&id).map_or(&[], Vec::as_slice))?;
+                        if !tables.symbols.is_empty() && tables.strings.is_empty() {
+                            tables.strings = blob;
+                        }
+                    }
+                    25 => {
+                        let blob =
+                            blob_block(width, block, info.get(&id).map_or(&[], Vec::as_slice))?;
+                        if tables.symbols.is_empty() {
+                            tables.symbols = blob;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            2 => top_abbreviations.push(abbreviation(&mut cursor)?),
+            3 => {
+                unabridged(&mut cursor)?;
+            }
+            _ => bail!("invalid top-level bitcode entry"),
+        }
+    }
+    ensure!(!identification, "missing module after identification");
+    Ok(tables)
+}
+
+#[cfg(test)]
+#[path = "../tests/support/bitstream.rs"]
+pub(crate) mod tests;

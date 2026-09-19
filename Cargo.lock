@@ -2121,12 +2121,26 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-llvm-lto-adapter",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
- "bald-llvm-lto-worker",
  "bald-llvm-wasm-metadata",
- "bald-lto-protocol",
+ "bald-lto-request",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-llvm-lto-adapter"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-llvm-lto-bridge",
+ "bald-llvm-lto-core",
+ "bald-llvm-lto-types",
+ "bald-lto-request",
+ "bald-sha256",
+ "serde_json",
  "tempfile",
 ]
 
@@ -2136,7 +2150,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-llvm-lto-core",
  "bald-llvm-lto-types",
+ "bald-lto-request",
+ "bald-sha256",
+ "tempfile",
 ]
 
 [[package]]
@@ -2153,23 +2171,12 @@ name = "bald-llvm-lto-types"
 version = "0.1.0"
 
 [[package]]
-name = "bald-llvm-lto-worker"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bald-llvm-lto-bridge",
- "bald-llvm-lto-types",
- "bald-lto-protocol",
- "bald-sha256",
- "serde_json",
-]
-
-[[package]]
 name = "bald-llvm-wasm-metadata"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-llvm-lto-core",
  "bald-llvm-lto-types",
 ]
 
@@ -2191,7 +2198,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-lto-protocol"
+name = "bald-lto-request"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -3521,9 +3528,9 @@ dependencies = [
  "bald-error",
  "bald-input-load",
  "bald-llvm-lto",
+ "bald-llvm-lto-adapter",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
- "bald-llvm-lto-worker",
  "bald-pe-comdat",
  "bald-pe-driver-relink",
  "bald-pe-write-plan",
@@ -4716,9 +4723,9 @@ dependencies = [
  "bald-archive-extract",
  "bald-args-diagnostics",
  "bald-llvm-lto",
+ "bald-llvm-lto-adapter",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
- "bald-llvm-lto-worker",
  "bald-llvm-wasm-metadata",
  "bald-wasm-names",
  "bald-wasm-options",
@@ -4782,7 +4789,7 @@ dependencies = [
 name = "bald-wasm-options"
 version = "0.1.0"
 dependencies = [
- "bald-llvm-lto-worker",
+ "bald-llvm-lto-adapter",
  "bald-wasm-binary",
 ]
 

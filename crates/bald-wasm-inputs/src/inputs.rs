@@ -67,7 +67,7 @@ impl ArchivePool {
                 .then(|| bald_input_storage::CompactArenaSeed::reserve(storage.clone(), capacity))
                 .flatten()
         });
-        let process = opts.lto_worker.process_lifetime && rayon::current_thread_index().is_none();
+        let process = opts.lto_adapter.process_lifetime && rayon::current_thread_index().is_none();
         let pool = bald_pool::build_seeded(builder, seed, process, bald_pool::StartupWait::Park)?;
         if process {
             Ok(Self::Process(bald_process_lifetime::ProcessLifetime::new(

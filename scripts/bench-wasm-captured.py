@@ -49,7 +49,7 @@ def main():
                 trace = Path(temporary)/(name+'-phases.json')
                 subprocess.run(command+['--time-trace='+str(trace)], check=True, env=env)
                 phases[name] = json.loads(trace.read_text())
-                count = sum(e.get('name') == 'wasm-lto-worker' for e in phases[name]['traceEvents'])
+                count = sum(e.get('name') == 'wasm-lto-adapter' for e in phases[name]['traceEvents'])
                 assert count >= a.min_worker_phases, (name, count)
         def snapshot():
             return {name: {x.name: {'sha256': hashlib.sha256(x.read_bytes()).hexdigest(),

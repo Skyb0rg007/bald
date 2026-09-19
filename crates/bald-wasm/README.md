@@ -342,7 +342,7 @@ clang --target=wasm32 -nostdlib -flto=thin \
 and advanced WebAssembly LTO. A broken installed backend fails rather than
 silently selecting another SDK. Toolchain maintainers can pass
 `--lto-backend=/path/to/backend-directory` to select a pair explicitly. Existing
-`--lto-library`, `--lto-worker` and `BALD_LTO_WORKER` overrides bypass automatic
+`--lto-library`, `--lto-adapter` and `BALD_LTO_ADAPTER` overrides bypass automatic
 package selection; they cannot be combined with explicit `--lto-backend`.
 `--verbose` reports the selected manifest. Compiled-object links do not load the
 backend. ELF, Mach-O and PE keep their existing compiler-supplied LTO interfaces.
@@ -439,7 +439,7 @@ LLVM development SDK. It invokes LLVM's LTO API, not another linker. Input
 selection, symbol resolution and final linking remain in bald.
 
 ```sh
-python3 scripts/build-lto-worker.py --llvm-config llvm-config \
+python3 scripts/build-lto-adapter.py --llvm-config llvm-config \
   --install-dir target/release
 ```
 
@@ -449,8 +449,8 @@ compiler defaults to `clang++` from the selected LLVM SDK.
 
 Automatic discovery checks beside libLTO, its sibling `bin` directory, beside
 bald, and on PATH. It recognizes versioned and unversioned worker names and
-continues past incompatible installations. Set `BALD_LTO_WORKER` or pass
-`--lto-worker=PATH` to select the shared library explicitly; these overrides require a
+continues past incompatible installations. Set `BALD_LTO_ADAPTER` or pass
+`--lto-adapter=PATH` to select the shared library explicitly; these overrides require a
 matching LLVM version and helper ABI and also enable the worker for ordinary LTO.
 The worker enables `--lto-CGO0..3`, `--lto-partitions=N`,
 `--save-temps`, `--thinlto-cache-policy`, `--lto-debug-pass-manager`, and distributed

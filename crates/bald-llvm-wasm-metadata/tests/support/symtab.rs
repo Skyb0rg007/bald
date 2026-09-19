@@ -1,0 +1,76 @@
+use super::*;
+fn put(data: &mut [u8], at: usize, value: u32) {
+    data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+fn fixture() -> (Vec<u8>, Vec<u8>) {
+    let mut table = vec![0; 76 + 24 + 5 * 24];
+    // Two modules; include a local and a format-specific symbol to skip.
+    for (at, value) in [
+        (0, 3),
+        (4, 0),
+        (8, 4),
+        (12, 76),
+        (16, 2),
+        (28, 100),
+        (32, 5),
+        (44, 4),
+        (48, 6),
+        (76, 0),
+        (80, 2),
+        (88, 2),
+        (92, 5),
+    ] {
+        put(&mut table, at, value);
+    }
+    for (i, flags) in [1024, 0, 1024 | 8 | 16 | 1, 1024 | 32 | 2, 1024 | 2048]
+        .into_iter()
+        .enumerate()
+    {
+        put(&mut table, 100 + i * 24, 10 + i as u32);
+        put(&mut table, 104 + i * 24, 1);
+        put(&mut table, 120 + i * 24, flags);
+    }
+    (table, b"LLVMwasm32abcde".to_vec())
+}
+#[test]
+fn preserves_module_order_flags_and_borrowed_names() {
+    let (table, strings) = fixture();
+    let metadata = read(&table, &strings, b"LLVM", 2).unwrap().unwrap();
+    assert_eq!(metadata.triple, b"wasm32");
+    assert_eq!(
+        metadata.symbols,
+        vec![
+            (Cow::Borrowed(b"a".as_slice()), 0x1900),
+            (Cow::Borrowed(b"c".as_slice()), 0x500),
+            (Cow::Borrowed(b"d".as_slice()), 0x2200)
+        ]
+    );
+    assert!(metadata
+        .symbols
+        .iter()
+        .all(|(name, _)| matches!(name, Cow::Borrowed(_))));
+}
+#[test]
+fn incompatible_tables_fall_back() {
+    let (mut table, strings) = fixture();
+    assert!(read(&table, &strings, b"other", 2).unwrap().is_none());
+    assert!(read(&table, &strings, b"LLVM", 1).unwrap().is_none());
+    put(&mut table, 0, 99);
+    assert!(read(&table, &strings, b"LLVM", 2).unwrap().is_none());
+    assert!(read(&[], &[], b"LLVM", 0).unwrap().is_none());
+}
+#[test]
+fn malformed_ranges_and_truncation_never_panic() {
+    let (table, strings) = fixture();
+    for length in 0..table.len() {
+        assert!(!matches!(
+            read(&table[..length], &strings, b"LLVM", 2),
+            Ok(Some(_))
+        ));
+    }
+    for at in [12, 28, 32, 44, 48, 76, 80, 100, 104] {
+        let mut corrupt = table.clone();
+        put(&mut corrupt, at, u32::MAX);
+        assert!(read(&corrupt, &strings, b"LLVM", 2).is_err(), "offset {at}");
+    }
+}

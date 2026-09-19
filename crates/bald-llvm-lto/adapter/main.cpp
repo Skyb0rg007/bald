@@ -1,0 +1,178 @@
+// Version-matched LLVM shared helper. Symbol selection and final object
+// linking belong to bald; this library exposes LLVM's resolution LTO API.
+#include "llvm/Config/llvm-config.h"
+#include "llvm/CodeGen/CommandFlags.h"
+#include "llvm/TargetParser/Triple.h"
+#include "llvm/Bitcode/BitcodeWriter.h"
+#include "llvm/IR/ModuleSummaryIndex.h"
+#include <map>
+#include "llvm/IR/DiagnosticPrinter.h"
+#include "llvm/LTO/LTO.h"
+#include "llvm/LTO/legacy/LTOCodeGenerator.h"
+#include "llvm/Support/CachePruning.h"
+#include "llvm/Support/Caching.h"
+#include "llvm/Support/CommandLine.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/TargetSelect.h"
+#include "llvm/Support/Threading.h"
+#include "llvm/Support/raw_ostream.h"
+#include <mutex>
+#include <optional>
+#include <type_traits>
+using namespace llvm;
+
+static codegen::RegisterCodeGenFlags codeGenFlags;
+
+static Error fail(const Twine &message) {
+  return createStringError(inconvertibleErrorCode(), message);
+}
+#include "request.h"
+// The libLTO entry point returns this exact LLVM-owned static string.
+BALD_EXPORT const char *bald_lto_runtime_identity() {
+  return LTOCodeGenerator::getVersionString();
+}
+
+// Newer LLVM releases return Expected<bool>; older supported SDKs return bool.
+template <class T> static Error pruningError(T result) {
+  if constexpr (std::is_same_v<T, bool>) return Error::success();
+  else return result.takeError();
+}
+#include "native.h"
+#include "selection.h"
+#include "abi.h"
+// LLVM requires a raw_pwrite_stream. Retain only the current task's bytes;
+// Rust owns the completed object collection and deterministic task ordering.
+class ObjectStream : public CachedFileStream {
+  SmallVector<char, 0> bytes;
+  std::function<void(StringRef)> complete;
+public:
+  ObjectStream(std::function<void(StringRef)> complete)
+      : CachedFileStream(nullptr), complete(std::move(complete)) {
+    OS = std::make_unique<raw_svector_ostream>(bytes);
+  }
+  ~ObjectStream() override {
+    OS.reset();
+    complete(StringRef(bytes.data(), bytes.size()));
+  }
+};
+// Forward LLVM's sequential linked-object list writes to the Rust-owned file.
+// LLVM requires this concrete stream type but only uses sequential writes.
+// A negative descriptor disables native file ownership; Rust owns all I/O.
+class LinkedStream : public raw_fd_ostream {
+  std::function<void(StringRef)> write;
+  uint64_t position = 0;
+  void write_impl(const char *data, size_t size) override {
+    write(StringRef(data, size)); position += size;
+  }
+  uint64_t current_pos() const override { return position; }
+public:
+  LinkedStream(std::function<void(StringRef)> write)
+      : raw_fd_ostream(-1, false, true), write(std::move(write)) {}
+};
+static Error run(const wire::Request &request, Inputs &inputs, void *context, Emit emit, EmitObject emitObject) {
+  lto::Config config;
+  config.Options = codegen::InitTargetOptionsFromCodeGenFlags(Triple());
+  config.CPU = codegen::getCPUStr();
+  config.MAttrs = codegen::getMAttrs();
+  config.OptLevel = request.opt;
+  config.CGOptLevel = static_cast<CodeGenOptLevel>(request.cgo);
+  config.PTO.LoopVectorization = config.OptLevel > 1;
+  config.PTO.SLPVectorization = config.OptLevel > 1;
+  if (request.has(wire::Pic)) config.RelocModel = Reloc::PIC_;
+  // Native targets need their default model (notably x64 COFF's image base).
+  else if (!request.has(wire::Native)) config.RelocModel = Reloc::Static;
+  config.DisableVerify = request.has(wire::DisableVerify);
+  config.DebugPassManager = request.has(wire::DebugPassManager);
+  config.Options.FunctionSections = true;
+  config.Options.DataSections = true;
+  std::mutex diagnostics;
+  config.DiagHandler = [&](const DiagnosticInfo &d) {
+    std::lock_guard<std::mutex> lock(diagnostics);
+    std::string text;
+    raw_string_ostream stream(text);
+    DiagnosticPrinterRawOStream printer(stream);
+    d.print(printer);
+    emit(context, 3 + uint32_t(d.getSeverity()), text.data(), text.size());
+  };
+  std::string temps = request.temps.str();
+  if (!temps.empty()) if (auto e = config.addSaveTemps(temps + ".", true)) return e;
+  bool indexOnly = request.has(wire::IndexOnly);
+  bool imports = request.has(wire::EmitImports);
+  std::unique_ptr<LinkedStream> linked;
+  if (!request.linked_objects.empty())
+    linked = std::make_unique<LinkedStream>([&](StringRef bytes) {
+      std::lock_guard<std::mutex> lock(diagnostics);
+      emit(context, 7, bytes.data(), bytes.size());
+    });
+  unsigned threads = request.threads;
+  auto onIndex = [&](const std::string &name) {
+    // LLVM may call from worker threads. Serialize callbacks into Rust; all
+    // index notifications finish before generator.run returns.
+    std::lock_guard<std::mutex> lock(diagnostics);
+    if (request.has(wire::EmitIndexes)) emit(context, 2, name.data(), name.size());
+  };
+  auto backend = indexOnly
+      ? lto::createWriteIndexesThinBackend(
+#if LLVM_VERSION_MAJOR >= 20
+          hardware_concurrency(threads),
+#endif
+          request.old_prefix.str(), request.new_prefix.str(),
+          request.native_prefix.str(), imports, linked.get(), onIndex)
+      : lto::createInProcessThinBackend(hardware_concurrency(threads), onIndex,
+          request.has(wire::EmitIndexes), imports);
+  unsigned partitions = request.partitions;
+  auto &files = inputs.files;
+  auto ownedGenerator = std::make_unique<lto::LTO>(std::move(config), backend, partitions);
+  auto &generator = *ownedGenerator;
+  // Rust has matched and validated resolutions against this exact input set.
+  for (size_t i=0; i<files.size(); ++i) {
+    std::vector<lto::SymbolResolution> resolutions;
+    for (uint8_t bits : request.resolutions[i]) resolutions.push_back(resolution(bits));
+    if (auto e = generator.add(std::move(files[i]), resolutions)) return e;
+  }
+  auto object = [&](unsigned task, StringRef bytes) {
+    std::lock_guard<std::mutex> lock(diagnostics);
+    emitObject(context, task, bytes.data(), bytes.size());
+  };
+  auto add = [&](unsigned task, const Twine &) -> Expected<std::unique_ptr<CachedFileStream>> {
+    return std::make_unique<ObjectStream>([&, task](StringRef bytes) { object(task, bytes); });
+  };
+  auto cachePath = request.cache.str();
+  auto policy = parseCachePruningPolicy(request.cache_policy.str());
+  if (!policy) return policy.takeError();
+  FileCache cache;
+  if (!cachePath.empty()) {
+    auto c = localCache("bald ThinLTO", "bald-cache", cachePath,
+      [&](unsigned task, const Twine &, std::unique_ptr<MemoryBuffer> buffer) {
+        object(task, buffer->getBuffer());
+    });
+    if (!c) return c.takeError();
+    cache = std::move(*c);
+  }
+  if (auto e = generator.run(add, cache)) return e;
+  if (!cachePath.empty())
+    if (auto e = pruningError(pruneCache(cachePath, *policy))) return e;
+  // As with Bald's ProcessLifetime owners, a one-shot CLI can let exit reclaim
+  // the completed graph. It is unreachable afterward: all streams, callbacks,
+  // cache writes and diagnostics have finished. Reusable embedded callers keep
+  // normal destruction, including the repeated-call library tests.
+  if (request.has(wire::ProcessLifetime)) (void)ownedGenerator.release();
+  return Error::success();
+}
+BALD_EXPORT const char *bald_lto_version() { return LLVM_VERSION_STRING; }
+// Consumes the InputFiles; Rust destroys the handle afterward, even on failure.
+BALD_EXPORT uint32_t bald_lto_run_configured(
+    const RunRequest *request, Inputs *inputs, void *context, Emit emit, EmitObject emitObject) {
+  return report(run(wire::adapt(*request), *inputs, context, emit, emitObject), context, emit);
+}
+
+// Rust owns paths and files; LLVM only serializes the distributed skip marker.
+BALD_EXPORT void bald_lto_skip_index(void *context, Emit emit) {
+  SmallVector<char, 0> bytes;
+  raw_svector_ostream stream(bytes);
+  ModuleSummaryIndex index(false);
+  index.setSkipModuleByDistributedBackend();
+  writeIndexToFile(index, stream);
+  emit(context, 0, bytes.data(), bytes.size());
+}

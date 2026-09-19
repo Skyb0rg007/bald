@@ -201,7 +201,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
                 std::fs::write(&output, b"previous output").unwrap();
                 let result = link(bald, objects, &output, true)
                     .arg(format!("--lto-library={}", lib.display()))
-                    .arg(format!("--lto-worker={}", helper.display()))
+                    .arg(format!("--lto-adapter={}", helper.display()))
                     .output()
                     .unwrap();
                 assert_eq!(
@@ -226,7 +226,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
                 let output = root.path().join("auto.dll");
                 success(
                     link(&installed, &bitcode, &output, true)
-                        .env_remove("BALD_LTO_WORKER")
+                        .env_remove("BALD_LTO_ADAPTER")
                         .arg(format!("--lto-library={}", lib.display())),
                 );
                 assert_eq!(exported_word(&output, "tag", &readobj), 101);
@@ -265,7 +265,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
         success(
             link(bald, &inputs, &output, true)
                 .arg(format!("--lto-library={}", lib.display()))
-                .arg(format!("--lto-worker={}", helper.display())),
+                .arg(format!("--lto-adapter={}", helper.display())),
         );
         assert_eq!(exported_word(&output, "tag", &readobj), 3);
         if !function {
@@ -292,7 +292,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             link(bald, &inputs, &output, true)
                 .arg("/export:answer")
                 .arg(format!("--lto-library={}", lib.display()))
-                .arg(format!("--lto-worker={}", helper.display())),
+                .arg(format!("--lto-adapter={}", helper.display())),
         );
         assert_eq!(
             exported_bytes(&output, "answer", &readobj, 6),
@@ -325,7 +325,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
                 link(bald, &inputs, &output, true)
                     .arg("/export:answer")
                     .arg(format!("--lto-library={}", lib.display()))
-                    .arg(format!("--lto-worker={}", helper.display()))
+                    .arg(format!("--lto-adapter={}", helper.display()))
                     .arg(format!(
                         "--lto-cache-dir={}",
                         root.path().join(format!("cache-{mode}")).display()
@@ -364,7 +364,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             link(bald, &inputs, &output, true)
                 .arg("/export:answer")
                 .arg(format!("--lto-library={}", lib.display()))
-                .arg(format!("--lto-worker={}", helper.display())),
+                .arg(format!("--lto-adapter={}", helper.display())),
         );
         assert_eq!(exported_word(&output, "tag", &readobj), 13);
         assert_eq!(
@@ -382,7 +382,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             link(bald, &duplicate, &output, true)
                 .arg("/export:answer")
                 .arg(format!("--lto-library={}", lib.display()))
-                .arg(format!("--lto-worker={}", helper.display())),
+                .arg(format!("--lto-adapter={}", helper.display())),
         );
         assert_eq!(
             exported_word(&output, "tag", &readobj),
@@ -428,7 +428,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             link(bald, &late, &output, true)
                 .args(["/export:answer", "/export:trigger"])
                 .arg(format!("--lto-library={}", lib.display()))
-                .arg(format!("--lto-worker={}", helper.display())),
+                .arg(format!("--lto-adapter={}", helper.display())),
         );
         assert_eq!(
             exported_word(&output, "tag", &readobj),
@@ -457,7 +457,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
         let single = vec![inputs[0].clone(), ir_object];
         success(
             link(&installed, &single, &output, true)
-                .env_remove("BALD_LTO_WORKER")
+                .env_remove("BALD_LTO_ADAPTER")
                 .arg(format!("--lto-library={}", lib.display())),
         );
         assert_eq!(
@@ -495,7 +495,7 @@ fn native_lto_comdat_rules_match_emitted_coff() {
         let failure = link(bald, &inputs, &output, true)
             .args(["/export:answer", "/export:lostalias"])
             .arg(format!("--lto-library={}", lib.display()))
-            .arg(format!("--lto-worker={}", helper.display()))
+            .arg(format!("--lto-adapter={}", helper.display()))
             .output()
             .unwrap();
         assert!(

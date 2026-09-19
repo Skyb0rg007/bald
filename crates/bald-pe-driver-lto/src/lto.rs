@@ -74,7 +74,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         Ok(bytes)
     }
     fn find_library(&self) -> Result<PathBuf> {
-        let found = bald_llvm_lto_worker::discovery::find(
+        let found = bald_llvm_lto_adapter::discovery::find(
             &std::env::var_os("PATH").unwrap_or_default(),
             &[
                 "LTO.dll",
@@ -107,7 +107,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             };
             // The compiler library affects generated code and is a real cache dependency.
             mmap_input(self.context, &library)?;
-            self.session = Some(Session::open(&library)?);
+            let session = Session::open_with_options(&library, &self.backend)?;
+            mmap_input(self.context, session.runtime().image())?;
+            self.session = Some(session);
         }
         Ok(self.session.as_ref().unwrap())
     }
@@ -294,7 +296,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             backend: &self.backend,
         };
         let mut compilation = session.native_link(&modules, options);
-        let worker = compilation.worker(self.worker.as_deref(), |path| {
+        let worker = compilation.adapter(self.worker.as_deref(), |path| {
             bald_input_load::record_file_probe(self.context, path)
         })?;
         let generated = {

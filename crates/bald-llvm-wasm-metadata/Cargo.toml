@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 anyhow = { workspace = true }

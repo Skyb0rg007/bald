@@ -7,8 +7,8 @@
 //! bitcode module to a code generator, say which symbols must survive, and get
 //! back native objects to link normally.
 //!
-//! Full and ThinLTO inputs use the version-matched C++ helper, which coordinates
-//! prevailing definitions across both optimization pipelines.
+//! Rust coordinates prevailing definitions and COMDAT probes for full and
+//! ThinLTO; the matching C++ helper owns LLVM inputs and runs code generation.
 //!
 //! The library is loaded dynamically on Unix and Windows. The driver supplies
 //! its path, using `-lto_library` for Mach-O or `--lto-library` for PE. Use the
@@ -16,7 +16,6 @@
 
 use anyhow::{Context, Result};
 use bald_llvm_lto_bridge::Select;
-use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
 
 /// LLVM bitcode, either bare or inside a Darwin wrapper.
@@ -31,9 +30,9 @@ pub fn is_bitcode(d: &[u8]) -> bool {
 
 use bald_llvm_lto_core::*;
 pub mod native;
-use bald_llvm_lto_worker::worker;
-use native::NativeInput;
-use native::NativeLink;
+use bald_llvm_lto_adapter::adapter;
+
+use native::{NativeInput, NativeLink};
 /// What a bitcode module defines and what it still needs.
 ///
 /// An archive member is pulled in only when it defines something the link is
@@ -55,7 +54,6 @@ pub enum ModuleSymbolKind {
 pub struct Session {
     lib: Lib,
     helper: std::cell::RefCell<Option<bald_llvm_lto_bridge::Compiler>>,
-    compiler_options: std::cell::RefCell<Option<Vec<CString>>>,
 }
 
 impl Session {
@@ -109,10 +107,10 @@ impl Session {
                 }
             })
             .collect();
-        worker::compile_native(
+        adapter::compile_native(
             &compiler,
-            worker::Request {
-                options: &worker::Options::default(),
+            adapter::Request {
+                options: &adapter::Options::default(),
                 modules: &modules,
                 skipped: &[],
                 output: Path::new("bald-lto"),
@@ -127,12 +125,10 @@ impl Session {
         )
     }
     pub fn open(path: &Path) -> Result<Self> {
-        Ok(Self {
-            helper: Default::default(),
-            compiler_options: std::cell::RefCell::new(None),
-            lib: Lib::open(path)
-                .with_context(|| format!("loading the LTO library {}", path.display()))?,
-        })
+        Self::open_with_options(path, &[])
+    }
+    pub fn runtime(&self) -> &bald_llvm_lto_core::runtime::Runtime {
+        self.lib.runtime()
     }
 
     fn helper(&self, path: &Path) -> Result<std::cell::Ref<'_, bald_llvm_lto_bridge::Compiler>> {
@@ -142,7 +138,7 @@ impl Session {
             .as_ref()
             .is_none_or(|h| h.path() != path)
         {
-            *self.helper.borrow_mut() = Some(bald_llvm_lto_bridge::Compiler::open(path, &self.version()?)?);
+            *self.helper.borrow_mut() = Some(bald_llvm_lto_bridge::Compiler::open(path, self.runtime())?);
         }
         Ok(std::cell::Ref::map(self.helper.borrow(), |h| {
             h.as_ref().unwrap()
@@ -150,61 +146,22 @@ impl Session {
     }
 
     fn configure(&self, options: CompileOptions<'_>) -> Result<()> {
-        let mut values = vec![CString::new(format!(
-            "-threads={}",
-            options.threads.max(1)
-        ))?];
-        for value in options.backend {
-            values.push(CString::new(value.as_bytes())?);
-        }
-        let mut configured = self.compiler_options.borrow_mut();
-        if let Some(previous) = configured.as_ref() {
-            anyhow::ensure!(previous == &values, "LLVM options changed within a session");
-            return Ok(());
-        }
-        let pointers: Vec<_> = values.iter().map(|value| value.as_ptr()).collect();
-        let count = i32::try_from(pointers.len())?;
-        *configured = Some(values);
-        // SAFETY: LLVM parses the options here. Keep their storage for every
-        // subsequent generator, including libraries that borrow argv.
-        type SetOptions = unsafe extern "C" fn(*const *const c_char, i32);
-        let set = bald_dynamic_library::symbol!(self.lib.handle(), "lto_set_debug_options", SetOptions);
-        unsafe { set(pointers.as_ptr(), count) };
-        Ok(())
+        self.lib.configure(options.backend)
     }
-
-    /// Version of the loaded library, used to match a resolution worker.
     pub fn version(&self) -> Result<String> {
-        type Version = unsafe extern "C" fn() -> *const c_char;
-        let get = bald_dynamic_library::symbol!(self.lib.handle(), "lto_get_version", Version);
-        // SAFETY: the loaded library owns the static terminated version string.
-        let p = unsafe { get() };
-        anyhow::ensure!(!p.is_null(), "libLTO returned a null version");
-        Ok(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+        Ok(self.runtime().version().to_owned())
     }
 
-    /// Load LLVM and configure backend options before parsing any modules.
-    /// LLVM's process-global option parser must be configured only once.
+    /// Sessions sharing an LLVM runtime must agree on process-global backend
+    /// options. Per-link optimization levels and scheduling remain independent.
     pub fn open_with_options(path: &Path, options: &[String]) -> Result<Self> {
-        let session = Self::open(path)?;
-        if !options.is_empty() {
-            type SetOptions = unsafe extern "C" fn(*const *const c_char, i32);
-            let set_options =
-                bald_dynamic_library::symbol!(session.lib.handle(), "lto_set_debug_options", SetOptions);
-            let strings: Vec<_> = options
-                .iter()
-                .map(|s| CString::new(s.as_str()))
-                .collect::<std::result::Result<_, _>>()?;
-            let pointers: Vec<_> = strings.iter().map(|s| s.as_ptr()).collect();
-            let count = pointers
-                .len()
-                .try_into()
-                .context("too many LLVM backend options")?;
-            // SAFETY: the typed function belongs to the live library; all strings
-            // and the pointer array remain alive throughout this synchronous call.
-            unsafe { set_options(pointers.as_ptr(), count) };
-        }
-        Ok(session)
+        let lib = Lib::open(path)
+            .with_context(|| format!("loading the LTO library {}", path.display()))?;
+        lib.configure(options)?;
+        Ok(Self {
+            lib,
+            helper: Default::default(),
+        })
     }
 
     /// Copy the metadata needed for format-specific symbol resolution.

@@ -27,7 +27,7 @@ def main():
     parser.add_argument('--bald', default='target/release/bald-wasm')
     parser.add_argument('--lld', default='wasm-ld')
     parser.add_argument('--lto', choices=['full','thin'], help='compile bitcode and measure LTO, including worker descendants')
-    parser.add_argument('--lto-worker', type=Path, help='force the bald LLVM resolution worker for LTO')
+    parser.add_argument('--lto-adapter', type=Path, help='force the bald LLVM resolution worker for LTO')
     parser.add_argument('--objects', type=int, nargs='+', default=[16, 128, 512])
     parser.add_argument('--dependency', action='store_true', help='link against a shared-library dependency')
     parser.add_argument('--shared-library', action='store_true')
@@ -42,8 +42,8 @@ def main():
     parser.add_argument('--samples', type=int, default=5)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    if args.lto_worker and not args.lto:
-        parser.error('--lto-worker requires --lto')
+    if args.lto_adapter and not args.lto:
+        parser.error('--lto-adapter requires --lto')
     if args.samples < 1 or any(n < 1 for n in args.objects):
         parser.error('object and sample counts must be positive')
     if args.symbolic and not args.shared_library:
@@ -65,7 +65,7 @@ def main():
     if args.symbolic:
         base_flags.extend(['-Bsymbolic', '--no-export-dynamic'])
     bald = Path(args.bald).resolve()
-    bald_flags = ['--lto-worker='+str(args.lto_worker.resolve())] if args.lto_worker else []
+    bald_flags = ['--lto-adapter='+str(args.lto_adapter.resolve())] if args.lto_adapter else []
     flags = ['--compress-relocations'] if args.compress_relocations else []
     flags.extend('--rpath='+path for path in args.rpath)
     if args.shared_memory:
@@ -87,8 +87,8 @@ def main():
         'scope': 'process and descendants; bald includes output validation; fresh output; warm input cache; no persistent ThinLTO cache',
         'lto': args.lto,
         'bald_extra_flags': bald_flags,
-        'lto_worker_sha256': hashlib.sha256(args.lto_worker.read_bytes()).hexdigest() if args.lto_worker else None,
-        'lto_worker_version': run([args.lto_worker,'--version']).stdout.strip() if args.lto_worker else None,
+        'lto_adapter_sha256': hashlib.sha256(args.lto_adapter.read_bytes()).hexdigest() if args.lto_adapter else None,
+        'lto_adapter_version': run([args.lto_adapter,'--version']).stdout.strip() if args.lto_adapter else None,
         'build': 'bald-wasm standalone release profile (ThinLTO); comparison LLD identified below',
         'memory64': args.memory64,
         'relocatable': args.relocatable,

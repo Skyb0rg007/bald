@@ -29,7 +29,7 @@ def main():
     wine = shutil.which('wine')
     assert wine, 'Wine is required'
     env = {**os.environ, 'WINEPREFIX': str(a.prefix.resolve()), 'WINEDEBUG': '-all', 'RAYON_NUM_THREADS': '2'}
-    env.pop('BALD_LTO_WORKER', None)
+    env.pop('BALD_LTO_ADAPTER', None)
     # Wine's standard Z: mapping exposes the host filesystem. Query winepath
     # rather than assuming a drive mapping in the supplied prefix.
     def windows(path):

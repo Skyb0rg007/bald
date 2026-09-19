@@ -103,7 +103,7 @@ pub fn parse(
     process_lifetime: bool,
 ) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
     let mut opts = Options::default();
-    opts.lto_worker.process_lifetime = process_lifetime;
+    opts.lto_adapter.process_lifetime = process_lifetime;
     let original_args = args;
     let mut args = args.iter().copied();
     let mut search = Vec::<PathBuf>::new();
@@ -241,24 +241,24 @@ pub fn parse(
                 ensure!(level <= 3, "LTO optimization level must be 0 through 3");
                 opts.lto_optimization = Some(level);
             }
-            "--lto-worker" => opts.lto_worker.helper = Some(value()?.into()),
+            "--lto-adapter" => opts.lto_adapter.helper = Some(value()?.into()),
             "--lto-CGO" => {
                 let n = value()?.parse()?;
                 ensure!(n <= 3, "LTO code-generation level must be 0 through 3");
-                opts.lto_worker.codegen_level = Some(n);
+                opts.lto_adapter.codegen_level = Some(n);
             }
             "--lto-partitions" => {
                 let n = value()?.parse()?;
                 ensure!(n > 0, "LTO partitions must be positive");
-                opts.lto_worker.partitions = Some(n);
+                opts.lto_adapter.partitions = Some(n);
             }
-            "--save-temps" => opts.lto_worker.save_temps = true,
-            "--thinlto-cache-policy" => opts.lto_worker.cache_policy = Some(value()?.into()),
-            "--thinlto-emit-index-files" => opts.lto_worker.emit_indexes = true,
-            "--thinlto-emit-imports-files" => opts.lto_worker.emit_imports = true,
+            "--save-temps" => opts.lto_adapter.save_temps = true,
+            "--thinlto-cache-policy" => opts.lto_adapter.cache_policy = Some(value()?.into()),
+            "--thinlto-emit-index-files" => opts.lto_adapter.emit_indexes = true,
+            "--thinlto-emit-imports-files" => opts.lto_adapter.emit_imports = true,
             "--thinlto-index-only" => {
-                opts.lto_worker.index_only = true;
-                opts.lto_worker.linked_objects = inline.map(Into::into);
+                opts.lto_adapter.index_only = true;
+                opts.lto_adapter.linked_objects = inline.map(Into::into);
             }
             "--thinlto-prefix-replace" => {
                 let s = value()?;
@@ -266,7 +266,7 @@ pub fn parse(
                     (2..=3).contains(&s.split(';').count()),
                     "ThinLTO prefix replacement requires OLD;NEW[;NATIVE]"
                 );
-                opts.lto_worker.prefix_replace = Some(s.into());
+                opts.lto_adapter.prefix_replace = Some(s.into());
             }
             "--thinlto-object-suffix-replace" => {
                 let s = value()?;
@@ -274,9 +274,9 @@ pub fn parse(
                     s.split(';').count() == 2,
                     "ThinLTO suffix replacement requires OLD;NEW"
                 );
-                opts.lto_worker.suffix_replace = Some(s.into());
+                opts.lto_adapter.suffix_replace = Some(s.into());
             }
-            "--lto-debug-pass-manager" => opts.lto_worker.debug_pass_manager = true,
+            "--lto-debug-pass-manager" => opts.lto_adapter.debug_pass_manager = true,
             "--disable-verify" => opts.llvm_args.push("-disable-llvm-verifier".into()),
             "--lto-obj-path" => opts.lto_object = Some(value()?.into()),
             "--thinlto-jobs" => {
@@ -299,7 +299,7 @@ pub fn parse(
             }
             "--help" | "-h" => {
                 println!(
-                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --[no-]stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-backend=DIR  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\n  --start-lib  --end-lib  --[no-]allow-multiple-definition\n  --soname=NAME  --[no-]demangle  --keep-section=NAME\n  --[no-]merge-data-segments  --page-size=1|65536\n  --build-id[=fast|sha1|uuid|0xHEX|none]\n  --features=LIST  --extra-features=LIST  --[no-]check-features\n  --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify\n  --wrap=NAME  --emit-relocs  --Map=FILE  --print-map\n  --time  --time-trace[=FILE]\n  --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections\n  --error-limit=N  --color-diagnostics=auto|always|never\n  --noinhibit-exec  --no-shlib-sigcheck  --reproduce=FILE\n  --rsp-quoting=posix|windows  --verbose\n  --lto-worker=PATH  --lto-CGO0..3  --lto-partitions=N  --save-temps\n  --thinlto-cache-policy=POLICY  --thinlto-emit-index-files\n  --thinlto-emit-imports-files  --thinlto-index-only[=FILE]\n  --thinlto-prefix-replace=OLD;NEW[;NATIVE]\n  --thinlto-object-suffix-replace=OLD;NEW  --lto-debug-pass-manager\nShared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory."
+                    "bald --wasm [options] objects...\nwasm32/wasm64 linker\n  --shared  --pie  -Bsymbolic\n  --rpath=PATH  -Bstatic  -Bdynamic\n  -r, --relocatable\n  -m wasm32|wasm64\n  -o FILE  --no-entry  --entry=NAME  --export=NAME  --export-all\n  --export-if-defined=NAME  --export-dynamic  -u NAME\n  --warn-unresolved-symbols  --error-unresolved-symbols\n  --fatal-warnings  --no-fatal-warnings  --no-warnings\n  --allow-undefined  --import-undefined  --allow-undefined-file=FILE\n  --unresolved-symbols=report-all|ignore-all|import-dynamic\n  --[no-]gc-sections  -L DIR  -l NAME\n  --whole-archive  --no-whole-archive  -z stack-size=BYTES\n  --[no-]stack-first  --global-base=BYTES  --initial-heap=BYTES\n  --shared-memory\n  --initial-memory=BYTES  --max-memory=BYTES  --no-growable-memory\n  --import-memory[=MODULE,NAME]  --export-memory[=NAME]\n  --import-table  --export-table  --growable-table  --table-base=N\n  --threads=N  --no-threads\n  --lto-backend=DIR  --lto-library=PATH  --thinlto-cache-dir=DIR  -mllvm OPTION\n  --strip-debug  --strip-all  --compress-relocations\n  --start-lib  --end-lib  --[no-]allow-multiple-definition\n  --soname=NAME  --[no-]demangle  --keep-section=NAME\n  --[no-]merge-data-segments  --page-size=1|65536\n  --build-id[=fast|sha1|uuid|0xHEX|none]\n  --features=LIST  --extra-features=LIST  --[no-]check-features\n  --lto-O0..3  --thinlto-jobs=N  --lto-obj-path=PATH  --disable-verify\n  --wrap=NAME  --emit-relocs  --Map=FILE  --print-map\n  --time  --time-trace[=FILE]\n  --trace  --trace-symbol=NAME  --why-extract=FILE  --print-gc-sections\n  --error-limit=N  --color-diagnostics=auto|always|never\n  --noinhibit-exec  --no-shlib-sigcheck  --reproduce=FILE\n  --rsp-quoting=posix|windows  --verbose\n  --lto-adapter=PATH  --lto-CGO0..3  --lto-partitions=N  --save-temps\n  --thinlto-cache-policy=POLICY  --thinlto-emit-index-files\n  --thinlto-emit-imports-files  --thinlto-index-only[=FILE]\n  --thinlto-prefix-replace=OLD;NEW[;NATIVE]\n  --thinlto-object-suffix-replace=OLD;NEW  --lto-debug-pass-manager\nShared-library inputs require --shared or --pie; dynamic TLS requires --shared-memory."
                 );
                 return Ok(None);
             }
@@ -460,7 +460,7 @@ pub fn parse(
             _ if arg.starts_with("--lto-CGO") => {
                 let n = arg[9..].parse()?;
                 ensure!(n <= 3, "LTO code-generation level must be 0 through 3");
-                opts.lto_worker.codegen_level = Some(n);
+                opts.lto_adapter.codegen_level = Some(n);
             }
             _ if arg.starts_with("--lto-O") => {
                 let level = arg[7..]
@@ -499,19 +499,19 @@ pub fn parse(
         opts.export_memory = None;
     }
     ensure!(
-        !(opts.lto_worker.emit_indexes
-            && !opts.lto_worker.index_only
-            && (opts.lto_worker.prefix_replace.is_some()
-                || opts.lto_worker.suffix_replace.is_some())),
+        !(opts.lto_adapter.emit_indexes
+            && !opts.lto_adapter.index_only
+            && (opts.lto_adapter.prefix_replace.is_some()
+                || opts.lto_adapter.suffix_replace.is_some())),
         "ThinLTO path replacement requires --thinlto-index-only"
     );
     ensure!(
         !(opts
-            .lto_worker
+            .lto_adapter
             .prefix_replace
             .as_ref()
             .is_some_and(|s| s.split(';').count() == 3)
-            && opts.lto_worker.linked_objects.is_none()),
+            && opts.lto_adapter.linked_objects.is_none()),
         "ThinLTO native prefix requires --thinlto-index-only=FILE"
     );
     opts.allow_multiple_definition |= allow_muldefs;

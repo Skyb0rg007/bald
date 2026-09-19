@@ -4,7 +4,7 @@ mod metadata_tests {
 
     use bald_llvm_lto_types::ModuleMetadata;
 
-    use bald_llvm_lto_worker::worker;
+    use bald_llvm_lto_adapter::adapter;
     use std::{borrow::Cow, path::Path};
     use std::{collections::BTreeMap, process::Command};
     #[test]
@@ -13,11 +13,11 @@ mod metadata_tests {
         let backend = std::env::var_os("BALD_TEST_WASM_METADATA_BACKEND")
             .expect("packaged SDK required: set BALD_TEST_WASM_METADATA_BACKEND");
         let clang = std::env::var_os("BALD_TEST_CLANG").expect("matching Clang required");
-        let backend = bald_llvm_lto_worker::worker::Backend::discover(Some(Path::new(&backend)), false)
+        let backend = bald_llvm_lto_adapter::adapter::Backend::discover(Some(Path::new(&backend)), false)
             .unwrap()
             .unwrap();
         let liblto = bald_llvm_lto::Session::open(&backend.library).unwrap();
-        let reader = Reader::open(&backend.helper, &liblto.version().unwrap()).unwrap();
+        let reader = Reader::open(&backend.helper, liblto.runtime()).unwrap();
         {
             for triple in [
                 b"wasm32-unknown-emscripten".as_slice(),
@@ -29,25 +29,49 @@ mod metadata_tests {
                 assert!(symbols.iter().all(|name| !name.is_empty()));
             }
         }
-        assert!(Reader::open(&backend.helper, "LLVM version 0.0.0").is_err());
         let directory = tempfile::tempdir().unwrap();
+        // Constrained floating-point operations disable speculative filtering.
+        let constrained = directory.path().join("constrained.ll");
+        std::fs::write(&constrained, r#"
+            target triple = "wasm32-unknown-emscripten"
+            declare double @llvm.experimental.constrained.fadd.f64(double, double, metadata, metadata)
+            define double @strict_add(double %x, double %y) {
+                %r = call double @llvm.experimental.constrained.fadd.f64(double %x, double %y, metadata !"round.dynamic", metadata !"fpexcept.strict")
+                ret double %r
+            }
+        "#).unwrap();
+        let constrained_bc = constrained.with_extension("bc");
+        assert!(Command::new(&clang)
+            .args(["--target=wasm32", "-emit-llvm", "-c"])
+            .arg(&constrained)
+            .arg("-o")
+            .arg(&constrained_bc)
+            .status()
+            .unwrap()
+            .success());
+        let constrained_bytes = std::fs::read(&constrained_bc).unwrap();
+        assert_eq!(
+            reader
+                .runtime_libcalls(b"wasm32-unknown-emscripten", &[&constrained_bytes])
+                .unwrap(),
+            reader
+                .runtime_libcalls(b"wasm32-unknown-emscripten", &[])
+                .unwrap()
+        );
         {
-            let compiler =
-                bald_llvm_lto_bridge::Compiler::open(&backend.helper, &liblto.version().unwrap()).unwrap();
-            use bald_llvm_lto_types::Module;
-            use bald_llvm_lto_worker::worker::Options;
-            use bald_llvm_lto_worker::worker::Request;
-            use bald_llvm_lto_types::Resolutions;
+            let compiler = bald_llvm_lto_bridge::Compiler::open(&backend.helper, liblto.runtime()).unwrap();
+            use bald_llvm_lto_adapter::adapter::{Options, Request};
+use bald_llvm_lto_types::{Module, Resolutions};
             let encode = |modules: &[Module<'_>]| {
                 let records: Vec<_> = modules
                     .iter()
-                    .map(|m| bald_lto_protocol::Module {
+                    .map(|m| bald_lto_request::Module {
                         identifier: Cow::Borrowed(m.identifier),
                         symbols: &m.resolutions,
                     })
                     .collect();
-                bald_lto_protocol::encode(
-                    &bald_lto_protocol::Config {
+                bald_lto_request::encode(
+                    &bald_lto_request::Config {
                         opt: 2,
                         cgo: 2,
                         threads: 2,
@@ -98,7 +122,7 @@ mod metadata_tests {
                     let opts = Options::default();
                     let cache = directory.path().join(format!("cache-{width}-{mode}"));
                     let run = |modules: &[Module<'_>]| {
-                        bald_llvm_lto_worker::worker::compile(
+                        bald_llvm_lto_adapter::adapter::compile(
                             &compiler,
                             Request {
                                 options: &opts,
@@ -115,10 +139,90 @@ mod metadata_tests {
                         .unwrap()
                     };
                     let first = run(&modules);
+                    let cache_objects = || {
+                        let mut objects = Vec::new();
+                        if cache.is_dir() {
+                            for namespace in std::fs::read_dir(&cache).unwrap() {
+                                let namespace = namespace.unwrap().path();
+                                assert!(namespace.is_dir());
+                                assert!(namespace
+                                    .file_name()
+                                    .unwrap()
+                                    .to_str()
+                                    .unwrap()
+                                    .starts_with("bald-"));
+                                for entry in std::fs::read_dir(namespace).unwrap() {
+                                    let path = entry.unwrap().path();
+                                    if path
+                                        .file_name()
+                                        .unwrap()
+                                        .to_str()
+                                        .unwrap()
+                                        .starts_with("llvmcache-")
+                                    {
+                                        objects.push((
+                                            path.clone(),
+                                            std::fs::metadata(path).unwrap().modified().unwrap(),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        objects.sort();
+                        objects
+                    };
+                    let initial_cache = cache_objects();
+
                     // Repeated full/ThinLTO calls share this exact LLVM instance:
                     // no leaked compiler graph, reparsed global flags or escaped buffers.
                     assert_eq!(run(&modules), first);
                     assert_eq!(run(&modules), first);
+                    if mode == "thin" {
+                        assert!(!initial_cache.is_empty(), "missing ThinLTO cache objects");
+                        assert_eq!(
+                            initial_cache,
+                            cache_objects(),
+                            "warm compilation rewrote cache objects"
+                        );
+                        let list = directory.path().join(format!("linked-{width}.txt"));
+                        let identifier = object.to_str().unwrap().to_owned();
+                        let index_modules = [Module {
+                            identifier: &identifier,
+                            bytes: &bytes,
+                            resolutions: Resolutions::Ordered(vec![7; metadata.symbols.len()]),
+                        }];
+                        let options = Options {
+                            index_only: true,
+                            linked_objects: Some(list.clone()),
+                            ..Default::default()
+                        };
+                        let index_run = |options: &Options| {
+                            adapter::compile(
+                                &compiler,
+                                Request {
+                                    options,
+                                    modules: &index_modules,
+                                    skipped: &[],
+                                    output: &output,
+                                    optimize: 2,
+                                    threads: 2,
+                                    pic: false,
+                                    cache: None,
+                                    llvm_args: &[],
+                                },
+                            )
+                        };
+                        assert!(index_run(&options).unwrap().is_empty());
+                        assert_eq!(
+                            std::fs::read(&list).unwrap(),
+                            format!("{identifier}\n").as_bytes()
+                        );
+                        let invalid = Options {
+                            linked_objects: Some(directory.path().to_owned()),
+                            ..options
+                        };
+                        assert!(index_run(&invalid).is_err());
+                    }
                     let request = encode(&modules);
                     for end in 0..request.len() {
                         assert!(compiler.run(&request[..end], &modules).is_err());
@@ -137,12 +241,9 @@ mod metadata_tests {
         }
         // Alternate per-request optimization levels within one process.
         {
-            use bald_llvm_lto_types::Module;
-            use bald_llvm_lto_worker::worker::Options;
-            use bald_llvm_lto_worker::worker::Request;
-            use bald_llvm_lto_types::Resolutions;
-            let compiler =
-                bald_llvm_lto_bridge::Compiler::open(&backend.helper, &liblto.version().unwrap()).unwrap();
+            use bald_llvm_lto_adapter::adapter::{Options, Request};
+use bald_llvm_lto_types::{Module, Resolutions};
+            let compiler = bald_llvm_lto_bridge::Compiler::open(&backend.helper, liblto.runtime()).unwrap();
             let source = directory.path().join("repeated.c");
             let object = source.with_extension("bc");
             std::fs::write(
@@ -180,7 +281,7 @@ mod metadata_tests {
             }];
             let options = Options::default();
             let compile = |level| {
-                worker::compile(
+                adapter::compile(
                     &compiler,
                     Request {
                         options: &options,
@@ -274,11 +375,27 @@ mod metadata_tests {
                             "unreadable hints retain conservative speculation"
                         );
                     }
-                    assert!(!old.worker_symbols_ordered);
+                    assert!(!old.adapter_symbols_ordered);
                     let new = reader.read(&bytes).unwrap();
                     assert_eq!(new.is_none(), mismatch, "producer routing");
+                    // The Rust block reader handles wrappers and concatenation.
+                    let mut wrapped = Vec::new();
+                    for word in [0x0b17c0deu32, 0, 20, bytes.len() as u32, 0] {
+                        wrapped.extend_from_slice(&word.to_le_bytes());
+                    }
+                    wrapped.extend_from_slice(&bytes);
+                    wrapped.extend_from_slice(&[0xff; 16]);
+                    let wrapped_metadata = reader.read(&wrapped).unwrap();
+                    assert_eq!(wrapped_metadata.is_none(), mismatch);
+                    if let (Some(raw), Some(wrapped)) = (&new, wrapped_metadata) {
+                        assert_eq!(fields(raw), fields(&wrapped));
+                    }
+                    let mut concatenated = bytes.clone();
+                    concatenated.extend_from_slice(&bytes[4..]);
+                    assert!(reader.read(&concatenated).unwrap().is_none());
+
                     if let Some(metadata) = &new {
-                        assert!(metadata.worker_symbols_ordered);
+                        assert!(metadata.adapter_symbols_ordered);
                         assert!(metadata
                             .symbols
                             .iter()

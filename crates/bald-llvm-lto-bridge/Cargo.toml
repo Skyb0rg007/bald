@@ -4,9 +4,15 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-sha256 = { path = "../bald-sha256" }
+bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
 anyhow.workspace = true
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+bald-lto-request = { path = "../bald-lto-request" }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

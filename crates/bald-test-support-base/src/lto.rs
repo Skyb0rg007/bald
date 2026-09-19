@@ -31,7 +31,7 @@ pub fn cache_snapshot(path: &Path) -> BTreeMap<OsString, (SystemTime, Vec<u8>)> 
 
 /// Require the helper built with the test lane's llvm-config toolchain.
 pub fn native_helper(binary: &Path) -> std::path::PathBuf {
-    let path = std::env::var_os("BALD_TEST_LTO_WORKER")
+    let path = std::env::var_os("BALD_TEST_LTO_ADAPTER")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             binary.with_file_name(if cfg!(windows) {
@@ -44,7 +44,7 @@ pub fn native_helper(binary: &Path) -> std::path::PathBuf {
         });
     assert!(
         path.is_file(),
-        "missing native LTO helper {}: run scripts/build-lto-worker.py with the matching llvm-config and --output, or set BALD_TEST_LTO_WORKER",
+        "missing native LTO helper {}: run scripts/build-lto-adapter.py with the matching llvm-config and --output, or set BALD_TEST_LTO_ADAPTER",
         path.display()
     );
     path

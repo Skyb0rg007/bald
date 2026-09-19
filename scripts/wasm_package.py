@@ -101,5 +101,5 @@ def bundle_runtime(library, worker, backend, search=(), readobj='llvm-readobj'):
 
 def clean_runtime_environment():
     excluded = {'LD_LIBRARY_PATH', 'LD_PRELOAD', 'DYLD_LIBRARY_PATH',
-                'DYLD_FALLBACK_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'BALD_LTO_WORKER'}
+                'DYLD_FALLBACK_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'BALD_LTO_ADAPTER'}
     return {k:v for k,v in os.environ.items() if k not in excluded}

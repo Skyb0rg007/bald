@@ -484,7 +484,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                     },
                 )),
                 std::env::var_os("PATH"),
-                std::env::var_os("BALD_LTO_WORKER"),
+                std::env::var_os("BALD_LTO_ADAPTER"),
                 std::env::current_exe().ok().map(|p| p.into_os_string()),
                 std::env::current_dir().ok().map(|p| p.into_os_string()),
                 (input_format == InputFormat::Coff && !parsed.pe.ignore_env)
@@ -855,7 +855,7 @@ fn link<'arg: 'link, 'link>(
             };
         }
         InputFormat::Elf => {
-            if !args.common.llvm_options.is_empty() || args.macho.lto_worker.is_some() {
+            if !args.common.llvm_options.is_empty() || args.macho.lto_adapter.is_some() {
                 return Err(bald_error::message(
                     ErrorKind::UnsupportedFeature,
                     "use --plugin-opt for ELF LTO backend options",

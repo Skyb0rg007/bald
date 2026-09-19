@@ -6,15 +6,15 @@ pub(super) fn handle<'a>(
     argv: &mut impl Iterator<Item = &'a str>,
     state: &mut ParseState<'_>,
 ) -> Result<bool> {
-    let worker = if arg == "--lto-worker" {
+    let worker = if arg == "--lto-adapter" {
         Some(bald_args_values::required_value(argv, arg)?)
     } else {
-        arg.strip_prefix("--lto-worker=")
+        arg.strip_prefix("--lto-adapter=")
     };
     if let Some(path) = worker {
         ensure!(!path.is_empty(), "{arg}: worker path is empty");
-        state.macho.lto_worker = Some(path.into());
-        state.pe.lto_worker = Some(path.into());
+        state.macho.lto_adapter = Some(path.into());
+        state.pe.lto_adapter = Some(path.into());
         return Ok(true);
     }
     let backend = if arg == "-mllvm" || arg == "--mllvm" {

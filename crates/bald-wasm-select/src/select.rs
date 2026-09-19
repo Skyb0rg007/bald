@@ -791,7 +791,7 @@ mod tests {
                     );
                 }
                 assert_eq!(rayon::current_thread_index(), None);
-                opts.lto_worker.process_lifetime = true;
+                opts.lto_adapter.process_lifetime = true;
                 let caller = std::thread::current().id();
                 let pool = ArchivePool::new(&opts, environment, bytes).unwrap();
                 assert!(matches!(pool, ArchivePool::Process(_)));
@@ -824,7 +824,7 @@ mod tests {
                     assert_eq!(workers, bald_pool::threads(environment, None).clamp(1, 8));
                 }
                 drop(expected);
-                opts.lto_worker.process_lifetime = true;
+                opts.lto_adapter.process_lifetime = true;
                 let caller = std::thread::current().id();
                 let pool = ArchivePool::new(&opts, environment, bytes).unwrap();
                 assert!(matches!(pool, ArchivePool::Process(_)));

@@ -72,7 +72,7 @@ def main():
     linkers = {f'{i}-{path.name}': path.resolve() for i, path in enumerate(a.linker)}
     env = {**os.environ, 'EMCC_CORES': '2', 'BINARYEN_CORES': '2', 'RAYON_NUM_THREADS': '2', 'EMCC_SKIP_SANITY_CHECK': '1'}
     # Reference links must not inherit a user's alternative LLVM root.
-    for key in ('EM_LLVM_ROOT', 'BALD_LTO_WORKER', 'BALD_REAL_LINKER'):
+    for key in ('EM_LLVM_ROOT', 'BALD_LTO_ADAPTER', 'BALD_REAL_LINKER'):
         env.pop(key, None)
     node = next((sdk/'node').glob('*/bin/node'))
     sdk_version = run([sdk/'upstream/emscripten/emcc', '--version'], env, d/'sdk-version.log')

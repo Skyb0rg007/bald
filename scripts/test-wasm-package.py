@@ -147,7 +147,7 @@ def main():
         try:
             subprocess.run([str(binary), '--no-entry', '--export=result',
                             '--lto-library='+str(backend/definition['library']),
-                            '--lto-worker='+str(worker), str(obj), str(native),
+                            '--lto-adapter='+str(worker), str(obj), str(native),
                             '-o', str(root/'override.wasm')], env=env, check=True)
         finally:
             manifest.write_bytes(original_manifest)
@@ -167,14 +167,14 @@ def main():
         # Explicit low-level selection can override an installed backend. A bad
         # override must fail rather than fall back to the valid installation.
         for override in ['--lto-library='+str(root/'missing.so'),
-                         '--lto-worker='+str(root/'missing-worker'),
+                         '--lto-adapter='+str(root/'missing-worker'),
                          '--lto-backend='+str(root/'missing-backend')]:
             result = subprocess.run([str(binary), '--no-entry', override, str(obj), '-o', str(out)],
                                     env=env, text=True, capture_output=True)
             assert result.returncode != 0, override
             assert out.read_bytes() == b'previous output'
         result = subprocess.run([str(binary), '--no-entry', '--lto-backend='+str(backend),
-                                 '--lto-worker='+str(worker), str(obj), '-o', str(out)],
+                                 '--lto-adapter='+str(worker), str(obj), '-o', str(out)],
                                 env=env, text=True, capture_output=True)
         assert result.returncode != 0 and 'cannot be combined' in result.stderr, result.stderr
         # Packaging over an installation must fail before building or changing

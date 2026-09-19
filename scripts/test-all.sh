@@ -67,7 +67,7 @@ cargo build --release --locked -p bald || exit 1
 echo
 
 echo "== required native LTO helper =="
-python3 scripts/build-lto-worker.py || exit 1
+python3 scripts/build-lto-adapter.py || exit 1
 echo
 
 echo "== test suite =="
