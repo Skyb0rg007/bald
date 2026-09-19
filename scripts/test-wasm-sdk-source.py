@@ -49,7 +49,7 @@ class SourceExtraction(unittest.TestCase):
             self.assertFalse(unpublished.exists())
             self.assertEqual(list(root.glob('.llvm-source-*')), [])
 
-    def test_guid_reuse_sdk_identity_rejects_a_changed_patch_or_option(self):
+    def test_default_guid_reuse_sdk_identity_rejects_a_changed_patch_or_toolchain(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root/'source.tar.gz').write_bytes(b'checked source')
@@ -59,8 +59,9 @@ class SourceExtraction(unittest.TestCase):
             patch = root/'reuse.patch'; patch.write_text('patch identity')
             key = hashlib.sha256(patch.read_bytes()).hexdigest()
             (root/'source/.bald-source-patch').write_text(key+'\n')
-            argv = ['build-sdk', '--directory', str(root), '--thinlto-guid-reuse']
-            toolchains = {'emscripten-4.0.14': (builder['REVISION'], hashlib.sha256(b'checked source').hexdigest())}
+            argv = ['build-sdk', '--directory', str(root)]
+            toolchains = {name: (revision, hashlib.sha256(b'checked source').hexdigest())
+                          for name, (revision, _) in builder['TOOLCHAINS'].items()}
             with mock.patch.dict(builder['main'].__globals__, TOOLCHAINS=toolchains, GUID_REUSE_PATCH=patch), \
                  mock.patch('sys.argv', argv), mock.patch('subprocess.run') as run:
                 builder['main']()
@@ -68,7 +69,20 @@ class SourceExtraction(unittest.TestCase):
                 self.assertEqual(stamp['source_patch_sha256'], key)
                 run.reset_mock(); builder['main']()
                 self.assertEqual(run.call_count, 1)
-                with mock.patch('sys.argv', argv[:-1]):
+                recipe = root/'recipe.py'
+                recipe.write_bytes(Path(builder['__file__']).read_bytes())
+                with mock.patch.dict(builder['main'].__globals__, __file__=str(recipe)):
+                    recipe.write_bytes(recipe.read_bytes()+b'\n# changed recipe\n')
+                    with self.assertRaisesRegex(RuntimeError, 'SDK identity differs'):
+                        builder['main']()
+                (root/'install/bald-sdk.json').unlink()
+                with mock.patch('subprocess.run', side_effect=subprocess.CalledProcessError(1, 'cmake')):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        builder['main']()
+                self.assertFalse((root/'install/bald-sdk.json').exists())
+                builder['main']()
+
+                with mock.patch('sys.argv', [*argv, '--toolchain', 'wasi-sdk-33']):
                     with self.assertRaisesRegex(RuntimeError, 'SDK identity differs'):
                         builder['main']()
                 patch.write_text('changed patch')
@@ -83,6 +97,8 @@ class SourceExtraction(unittest.TestCase):
                 source = root/'source/llvm'
                 source.mkdir(parents=True)
                 (source/'LICENSE.TXT').write_text('LLVM license')
+                if toolchain == 'emscripten-4.0.14':
+                    (source.parent/'.bald-source-patch').write_text(hashlib.sha256(builder['GUID_REUSE_PATCH'].read_bytes()).hexdigest()+'\n')
                 (root/'install').mkdir()
                 toolchains = {toolchain: (revision, hashlib.sha256(b'checked source').hexdigest())}
                 with mock.patch.dict(builder['main'].__globals__, TOOLCHAINS=toolchains), \
@@ -94,7 +110,7 @@ class SourceExtraction(unittest.TestCase):
                 self.assertIn('-DLLVM_FORCE_VC_REVISION='+revision, configure)
                 stamp = json.loads((root/'install/bald-sdk.json').read_text())
                 self.assertEqual(stamp['revision'], revision)
-                self.assertEqual(stamp['recipe'], 6)
+                self.assertEqual(stamp['recipe_sha256'], hashlib.sha256(Path(builder['__file__']).read_bytes()).hexdigest())
                 if toolchain == 'wasi-sdk-33':
                     self.assertIn('-DLLVM_VERSION_SUFFIX=-wasi-sdk', configure)
                     self.assertEqual(stamp['version_suffix'], '-wasi-sdk')
@@ -103,7 +119,7 @@ class SourceExtraction(unittest.TestCase):
                     self.assertIsNone(stamp['version_suffix'])
                 self.assertEqual(stamp['host_lto'], 'off')
                 self.assertIsNone(stamp['profile_sha256'])
-                stamp['recipe'] = 4
+                stamp['recipe_sha256'] = '0'*64
                 (root/'install/bald-sdk.json').write_text(json.dumps(stamp))
                 with mock.patch('sys.argv', ['build-sdk', '--directory', str(root), '--toolchain', toolchain]):
                     with self.assertRaisesRegex(RuntimeError, 'SDK identity differs'):
@@ -116,6 +132,7 @@ class SourceExtraction(unittest.TestCase):
                 (root/'source.tar.gz').write_bytes(b'checked source')
                 (root/'source/llvm').mkdir(parents=True)
                 (root/'source/llvm/LICENSE.TXT').write_text('LLVM license')
+                (root/'source/.bald-source-patch').write_text(hashlib.sha256(builder['GUID_REUSE_PATCH'].read_bytes()).hexdigest()+'\n')
                 (root/'install').mkdir()
                 profile = root/'training.profdata'
                 profile.write_bytes(b'merged profile')
@@ -152,7 +169,7 @@ class SourceExtraction(unittest.TestCase):
             empty = root/'empty.profdata'; empty.touch()
             for options in [['--pgo-profile', str(root/'missing')], ['--pgo-profile', str(empty)],
                             ['--instrument', '--pgo-profile', str(empty)],
-                            ['--thinlto-guid-reuse', '--toolchain', 'wasi-sdk-33']]:
+                            ['--thinlto-guid-reuse']]:
                 with self.subTest(options=options), mock.patch('subprocess.run') as run, \
                      mock.patch('sys.argv', ['build-sdk', '--directory', str(root), *options]):
                     with self.assertRaises(SystemExit): builder['main']()

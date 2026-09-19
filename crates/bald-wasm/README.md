@@ -424,14 +424,15 @@ optimization level. They remain opt-in; measure latency and memory before choosi
 a production build. The SDK stamp records the selected settings and profile hash,
 and rejects reuse under a different configuration.
 
-The pinned Emscripten SDK also accepts `--thinlto-guid-reuse`. This optional LLVM
-patch reuses symbol GUIDs across ThinLTO's summary passes and existing global
-resolution entries. It preserves LLVM's hashing and mangling rules, invalidates
-the value when its IR name changes, and keeps differing IR-name spellings on
-their original path. Values live only within the current LTO link; there is no
-new persistent cache or skipped input validation. Pass the same option when
-training and using PGO. The source tree and installed SDK record the patch hash
-and reject patched/pristine reuse. Other SDKs and the default build are unchanged.
+The pinned Emscripten SDK always applies the ThinLTO GUID-reuse patch. It reuses
+symbol GUIDs across summary passes and existing global resolution entries while
+preserving LLVM's hashing and mangling rules. Renaming an IR value invalidates
+its cached GUID; differing IR-name spellings use the original calculation.
+Values live only within the current LTO link. Training and profile-use builds
+apply the same patch automatically. The source and installed SDK record its
+hash and reject mismatched reuse. The WASI SDK keeps its own unpatched revision.
+The SDK identity also fingerprints the build script, so changing the recipe
+requires a new installation directory.
 
 Advanced LTO controls use a small worker compiled against the compiler's matching
 LLVM development SDK. It invokes LLVM's LTO API, not another linker. Input

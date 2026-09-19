@@ -60,8 +60,6 @@ def main():
     p.add_argument('--jobs', type=int, default=2)
     p.add_argument('--cc', default='clang')
     p.add_argument('--cxx', default='clang++')
-    p.add_argument('--thinlto-guid-reuse', action='store_true',
-                   help='reuse ThinLTO symbol GUIDs within the link (Emscripten SDK only); train PGO with the same option')
     p.add_argument('--host-lto', choices=['off', 'thin'], default='off',
                    help='optimize LLVM itself with ThinLTO; does not change application LTO options')
     p.add_argument('--linker', help='host linker identifier or absolute path passed to LLVM_USE_LINKER (for example /usr/bin/ld.lld-18)')
@@ -69,9 +67,7 @@ def main():
     profile.add_argument('--instrument', action='store_true', help='build LLVM with IR PGO instrumentation for training')
     profile.add_argument('--pgo-profile', type=Path, help='build LLVM using a merged profile from the same sources/compiler')
     a = p.parse_args()
-    if a.thinlto_guid_reuse and a.toolchain != 'emscripten-4.0.14':
-        p.error('--thinlto-guid-reuse currently supports emscripten-4.0.14 only')
-    patch = GUID_REUSE_PATCH if a.thinlto_guid_reuse else None
+    patch = GUID_REUSE_PATCH if a.toolchain == 'emscripten-4.0.14' else None
     revision, source_sha256 = TOOLCHAINS[a.toolchain]
     # WASI's suffix is part of LLVM's serialized symbol-table producer identity,
     # not just branding. Omitting it forces LLVM to rebuild otherwise current
@@ -88,8 +84,9 @@ def main():
     install = d/'install'; stamp = install/'bald-sdk.json'
     windows = os.name == 'nt'
     suffix = '.exe' if windows else ''
+    recipe_sha256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     identity = {'revision': revision, 'source_sha256': source_sha256,
-                'host': platform.system(), 'machine': platform.machine(), 'recipe': 6,
+                'host': platform.system(), 'machine': platform.machine(), 'recipe_sha256': recipe_sha256,
                 'version_suffix': version_suffix,
                 'host_lto': a.host_lto, 'linker': a.linker, 'instrumented': a.instrument,
                 'profile_sha256': profile_sha256, 'cc': a.cc, 'cxx': a.cxx}
@@ -144,6 +141,8 @@ def main():
         raise RuntimeError('PGO profile changed during the build; SDK identity not published')
     if patch and hashlib.sha256(patch.read_bytes()).hexdigest() != identity['source_patch_sha256']:
         raise RuntimeError('LLVM source patch changed during the build; SDK identity not published')
+    if hashlib.sha256(Path(__file__).read_bytes()).hexdigest() != recipe_sha256:
+        raise RuntimeError('SDK recipe changed during the build; identity not published')
     stamp.write_text(json.dumps(identity, indent=2)+'\n')
 
 if __name__ == '__main__': main()

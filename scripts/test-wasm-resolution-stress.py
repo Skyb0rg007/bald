@@ -36,7 +36,7 @@ def main():
     report['script_sha256'] = digest(Path(__file__).resolve())
     manifest = a.backend.resolve()/'backend.json'
     identity = json.loads(manifest.read_text())
-    report['backend'] = {'manifest': identity, 'sha256': {k: digest(manifest.parent/identity[k]) for k in ('library', 'worker')}}
+    report['backend'] = {'manifest': identity, 'sha256': {k: digest(manifest.parent/identity[k]) for k in ('library', 'helper')}}
     js = d/'run.js'
     js.write_text("const fs=require('fs');const m=new WebAssembly.Module(fs.readFileSync(process.argv[2]));const i=new WebAssembly.Instance(m,{});const r=i.exports.result();if(r!==Number(process.argv[3]))throw Error(`${r} != ${process.argv[3]}`);console.log(r);\n")
     def save(): (d/'results.json').write_text(json.dumps(report, indent=2)+'\n')

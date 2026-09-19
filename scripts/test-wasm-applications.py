@@ -92,7 +92,7 @@ def main():
         manifest = backend if backend.is_file() else backend/'backend.json'
         identity = json.loads(manifest.read_text())
         report['wasi_lto_backend'] = {'manifest': identity, 'path': str(manifest),
-            'sha256': {key: digest(manifest.parent/identity[key]) for key in ('library', 'worker')}}
+            'sha256': {key: digest(manifest.parent/identity[key]) for key in ('library', 'helper')}}
     report['node'] = run([node, '--version'], env, d/'node-version.log')
     (d/'acceptance.json').write_text(json.dumps(report, indent=2)+'\n')
     wasi_js = d/'wasi.js'
