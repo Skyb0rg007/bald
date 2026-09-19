@@ -32,9 +32,7 @@ fn exported(path: &Path, name: &str, bin: &Path) -> u64 {
 }
 #[test]
 fn selected_definitions_optimize_without_losing_native_roots() {
-    let Some(helper) = std::env::var_os("BALD_TEST_LTO_WORKER") else {
-        return;
-    };
+    let helper = bald_test_support::lto::native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
     let bin = PathBuf::from(run(Command::new("llvm-config").arg("--bindir")).trim());
     let lib = PathBuf::from(run(Command::new("llvm-config").arg("--libdir")).trim()).join(
         if cfg!(target_os = "macos") {
@@ -153,9 +151,7 @@ fn selected_definitions_optimize_without_losing_native_roots() {
 
 #[test]
 fn macho_lto_preserves_only_selected_archive_members_and_recompiles_late_roots() {
-    let Some(helper) = std::env::var_os("BALD_TEST_LTO_WORKER") else {
-        return;
-    };
+    let helper = bald_test_support::lto::native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
     let bin = PathBuf::from(run(Command::new("llvm-config").arg("--bindir")).trim());
     let lib = PathBuf::from(run(Command::new("llvm-config").arg("--libdir")).trim()).join(
         if cfg!(target_os = "macos") {

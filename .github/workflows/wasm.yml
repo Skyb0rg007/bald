@@ -143,7 +143,7 @@ jobs:
         run: |
           BALD_TEST_WASM_METADATA_BACKEND="$RUNNER_TEMP/wasm-package/lib/bald/wasm-lto" \
             BALD_TEST_CLANG="$RUNNER_TEMP/emsdk/upstream/bin/clang" \
-            cargo test --locked -p bald-llvm-lto --lib wasm_metadata
+            cargo test --profile ci-test --locked -p bald-llvm-lto --test metadata -- --ignored
           for linker in bald bald-wasm; do
             for mode in full thin; do
               python3 scripts/test-wasm-emscripten.py --sdk "$RUNNER_TEMP/emsdk" \

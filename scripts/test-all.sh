@@ -66,6 +66,10 @@ echo "== production release build =="
 cargo build --release --locked -p bald || exit 1
 echo
 
+echo "== required native LTO helper =="
+python3 scripts/build-lto-worker.py || exit 1
+echo
+
 echo "== test suite =="
 # NO `|| true` here. With `set -o pipefail` the pipeline reports cargo's
 # failure even when grep matched, so `|| true` ran `true` — and PIPESTATUS is

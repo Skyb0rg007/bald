@@ -45,6 +45,8 @@ jobs:
           cargo check --manifest-path third-party/wasmparser/Cargo.toml --locked --no-default-features
           uv run --managed-python --script scripts/test-wasmparser-fork.py --directory "$RUNNER_TEMP/wasmparser-oracle" --modules 2000
           uv run --managed-python --script scripts/test-wasmparser-fork.py --directory "$RUNNER_TEMP/wasmparser-rollback" --modules 200 --try-op
+      - name: Native LTO test toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang llvm-dev lld
       - name: Validation suite
         run: scripts/test-all.sh
 

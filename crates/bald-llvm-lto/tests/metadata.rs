@@ -5,11 +5,10 @@ mod metadata_tests {
     use std::{borrow::Cow, path::Path};
     use std::{collections::BTreeMap, process::Command};
     #[test]
+    #[ignore = "requires packaged SDK and matching Clang; run --test metadata -- --ignored"]
     fn resolution_fields_match_liblto_reader() {
-        let Some(backend) = std::env::var_os("BALD_TEST_WASM_METADATA_BACKEND") else {
-            eprintln!("set BALD_TEST_WASM_METADATA_BACKEND and BALD_TEST_CLANG for LLVM differential tests");
-            return;
-        };
+        let backend = std::env::var_os("BALD_TEST_WASM_METADATA_BACKEND")
+            .expect("packaged SDK required: set BALD_TEST_WASM_METADATA_BACKEND");
         let clang = std::env::var_os("BALD_TEST_CLANG").expect("matching Clang required");
         let backend = bald_llvm_lto::worker::Backend::discover(Some(Path::new(&backend)), false)
             .unwrap()

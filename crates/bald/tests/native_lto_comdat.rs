@@ -56,10 +56,7 @@ fn link(binary: &Path, objects: &[PathBuf], output: &Path, bald: bool) -> Comman
 
 #[test]
 fn native_lto_comdat_rules_match_emitted_coff() {
-    let Some(helper) = std::env::var_os("BALD_TEST_LTO_WORKER").map(PathBuf::from) else {
-        eprintln!("set BALD_TEST_LTO_WORKER to the LLVM shared helper");
-        return;
-    };
+    let helper = bald_test_support::lto::native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
     let config = |arg| {
         String::from_utf8(success(Command::new("llvm-config").arg(arg)).stdout)
             .unwrap()
