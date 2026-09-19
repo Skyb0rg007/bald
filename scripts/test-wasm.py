@@ -2381,9 +2381,7 @@ counter:
                         self.assertIn(providers[0].name, rows)
                         if len(providers) > 1:
                             self.assertNotIn(providers[1].name, rows)
-                        if linker == BINARY and os.environ.get('BALD_TEST_LTO_PRESELECT') == '1':
-                            # Opt-in for packages with the optional reader extension;
-                            # older backends must retain the correct fallback.
+                        if linker == BINARY:
                             events = json.loads(trace.read_text())['traceEvents']
                             self.assertEqual(sum(e['name'] == 'wasm-lto-worker' for e in events), 1)
 
@@ -2442,7 +2440,7 @@ counter:
                         *(['-mwasm64'] if width == 64 else []),
                         *(['--time-trace='+str(trace),'--why-extract='+str(why)] if linker == BINARY else []), linker=linker)
                     self.assertEqual(self.execute(out,'e.result(1)'),42)
-                    if linker == BINARY and os.environ.get('BALD_TEST_LTO_INTRINSIC_CLOSURE') == '1':
+                    if linker == BINARY:
                         self.assertNotIn('hint_tan.o', why.read_text())
                         self.assertEqual(sum(e['name']=='wasm-lto-worker' for e in json.loads(trace.read_text())['traceEvents']),1)
 
@@ -2474,9 +2472,8 @@ counter:
                         self.assertIn(providers[0].name, rows)
                         if len(providers) > 1:
                             self.assertNotIn(providers[1].name, rows)
-                        if linker == BINARY and os.environ.get('BALD_TEST_LTO_INTRINSIC_HINTS') == '1':
+                        if linker == BINARY:
                             self.assertNotIn(unused.name, rows)
-                        if linker == BINARY and os.environ.get('BALD_TEST_LTO_INTRINSIC_HINTS') == '1':
                             events = json.loads(trace.read_text())['traceEvents']
                             self.assertEqual(sum(e['name'] == 'wasm-lto-worker' for e in events), 1)
 
