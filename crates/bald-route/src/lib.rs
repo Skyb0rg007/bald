@@ -21,7 +21,6 @@ const SCHEMA: &str = "bald.workload-shape";
 pub enum PoolLifecycle {
     Single,
     Fresh,
-    Prewarmed,
     Precreated,
 }
 
@@ -30,7 +29,6 @@ impl PoolLifecycle {
         match self {
             Self::Single => "single",
             Self::Fresh => "fresh",
-            Self::Prewarmed => "prewarmed",
             Self::Precreated => "precreated",
         }
     }

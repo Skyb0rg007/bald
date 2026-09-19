@@ -476,10 +476,6 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         route::PoolLifecycle::Precreated => {
             Some(build_primed_route_pool(plan.post_workers, runtime.riscv64)?)
         }
-        route::PoolLifecycle::Prewarmed => {
-            drop(build_primed_route_pool(plan.post_workers, runtime.riscv64)?);
-            None
-        }
         route::PoolLifecycle::Fresh => None,
         route::PoolLifecycle::Single => {
             anyhow::bail!("two-stage execution cannot start with a single-pool lifecycle")

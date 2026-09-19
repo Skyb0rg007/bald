@@ -100,13 +100,13 @@ acceptance gate before opening holdout timing, and validate every output.
 
 ## Recording workload shapes
 
-Set `BALD_ROUTE_DIR` to write one schema-v7 JSON record for each successful
+Set `BALD_ROUTE_DIR` to write one current-contract JSON record for each successful
 full ELF link. Recording is off when the variable is absent or empty and is
 not required by automatic routing. Records omit paths, command lines, symbol
 names, section names, host names, and file contents. The optional
 `BALD_ROUTE_WORKLOAD_ID` is the only free-form identifier.
 
-The current contract is [`schema-v7.md`](schema-v7.md).
+The current contract is [`schema.md`](schema.md).
 
 For a direct linker invocation, sweep worker widths in interleaved order and
 execute every output:

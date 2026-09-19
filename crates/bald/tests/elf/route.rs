@@ -48,7 +48,7 @@ fn workload_shape_record_is_opt_in_atomic_and_path_free() {
     let body = std::fs::read_to_string(&entries[0]).expect("read workload record");
     assert!(body.ends_with("}\n"));
     assert!(body.contains("\"schema\":\"bald.workload-shape\""));
-    assert!(body.contains("\"version\":7"));
+    assert!(!body.contains("\"version\":"));
     assert!(body.contains(
         "\"measurement\":{\"wall_scope\":\"main-entry-through-output-completion-and-plugin-cleanup\",\"cpu_scope\":\"link-process-and-reaped-descendants-plus-prefork-coordinator-through-prefork-snapshot\",\"minor_fault_scope\":\"link-process-and-reaped-descendants-plus-prefork-coordinator-through-prefork-snapshot\",\"excluded_work\":[\"route-observation-probes\",\"route-record-serialization\",\"success-notification\",\"post-notify-teardown\"],\"excluded_resources\":[\"fork-coordinator-after-prefork-snapshot\",\"unreaped-descendants\"]}"
     ));
@@ -164,7 +164,7 @@ fn automatic_route_keeps_moderate_leaf_at_eight_after_expansion() {
         .expect("adaptive record entry")
         .path();
     let body = std::fs::read_to_string(record).expect("read adaptive workload record");
-    assert!(body.contains("\"version\":7"));
+    assert!(!body.contains("\"version\":"));
     assert!(body.contains(
         "\"pool_lifecycle\":\"precreated\",\"bootstrap_workers\":4,\"intermediate_workers\":null,\"workers\":8,\"refinement_phase\":null"
     ));
