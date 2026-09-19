@@ -35,10 +35,10 @@
 set -e
 cd "$(dirname "$0")/.."
 
-PGO_SELECT_HOST=$(rustc -vV | sed -n 's/^host: //p')
-if [ "$PGO_SELECT_HOST" != x86_64-unknown-linux-gnu ]; then
+. "$PWD/scripts/pgo-profile-paths.sh"
+if [ "$PGO_HOST" != x86_64-unknown-linux-gnu ]; then
     echo "pgo-select: the maintained acceptance gate is x86-64 Linux only" >&2
-    echo "  host: ${PGO_SELECT_HOST:-<unknown>}" >&2
+    echo "  host: ${PGO_HOST:-<unknown>}" >&2
     echo "use scripts/pgo-train.sh with a host-native corpus and comparison" >&2
     exit 2
 fi
@@ -53,26 +53,21 @@ WORK=$(mktemp -d)
 INCUMBENT="$WORK/incumbent.profdata"
 INCUMBENT_KEY="$WORK/incumbent.source-key"
 INCUMBENT_TOOLCHAIN="$WORK/incumbent.toolchain-key"
-cp pgo/bald.profdata "$INCUMBENT"
-cp pgo/bald.source-key "$INCUMBENT_KEY"
-[ ! -f pgo/bald.toolchain-key ] || cp pgo/bald.toolchain-key "$INCUMBENT_TOOLCHAIN"
+cp "$PGO_PROFILE" "$INCUMBENT"
+cp "$PGO_SOURCE_KEY_FILE" "$INCUMBENT_KEY"
+cp "$PGO_TOOLCHAIN_KEY_FILE" "$INCUMBENT_TOOLCHAIN"
 CURRENT_SOURCE_KEY=$(./scripts/pgo-source-key.py)
 CURRENT_TOOLCHAIN_KEY=$(./scripts/pgo-source-key.py --toolchain)
 INCUMBENT_FRESH=0
 [ "$(cat "$INCUMBENT_KEY")" = "$CURRENT_SOURCE_KEY" ] && INCUMBENT_FRESH=1
 INCUMBENT_TOOLCHAIN_FRESH=0
-[ ! -f "$INCUMBENT_TOOLCHAIN" ] \
-    || [ "$(cat "$INCUMBENT_TOOLCHAIN")" != "$CURRENT_TOOLCHAIN_KEY" ] \
+[ "$(cat "$INCUMBENT_TOOLCHAIN")" != "$CURRENT_TOOLCHAIN_KEY" ] \
     || INCUMBENT_TOOLCHAIN_FRESH=1
 
 install_profile() {
-    cp "$1" pgo/bald.profdata
-    cp "$2" pgo/bald.source-key
-    if [ -n "${3:-}" ] && [ -f "$3" ]; then
-        cp "$3" pgo/bald.toolchain-key
-    else
-        rm -f pgo/bald.toolchain-key
-    fi
+    cp "$1" "$PGO_PROFILE"
+    cp "$2" "$PGO_SOURCE_KEY_FILE"
+    cp "$3" "$PGO_TOOLCHAIN_KEY_FILE"
 }
 
 SUCCESS=0
@@ -134,12 +129,12 @@ while [ "$i" -le "$CANDIDATES" ]; do
         # Keep an old record only when its normalized symbol and LLVM function
         # hash both match; changed functions retain this run's fresh counters.
         ./scripts/pgo_retain_unchanged.py \
-            "$INCUMBENT" pgo/bald.profdata "$WORK/retained-$i.profdata"
-        cp "$WORK/retained-$i.profdata" pgo/bald.profdata
+            "$INCUMBENT" "$PGO_PROFILE" "$WORK/retained-$i.profdata"
+        cp "$WORK/retained-$i.profdata" "$PGO_PROFILE"
     fi
-    cp pgo/bald.profdata "$WORK/candidate-$i.profdata"
-    cp pgo/bald.source-key "$WORK/candidate-$i.source-key"
-    cp pgo/bald.toolchain-key "$WORK/candidate-$i.toolchain-key"
+    cp "$PGO_PROFILE" "$WORK/candidate-$i.profdata"
+    cp "$PGO_SOURCE_KEY_FILE" "$WORK/candidate-$i.source-key"
+    cp "$PGO_TOOLCHAIN_KEY_FILE" "$WORK/candidate-$i.toolchain-key"
     printf 'candidate %s  ' "$i"
     THIS=$(score)
     echo "worst row ${THIS}%"
@@ -174,8 +169,8 @@ case "$BEST_PROFILE" in
     "$INCUMBENT") echo "kept the incumbent profile (worst row ${BEST}%)" ;;
     *) echo "adopted $(basename "$BEST_PROFILE") (worst row ${BEST}%)" ;;
 esac
-echo "profile $(sha256sum pgo/bald.profdata | cut -d' ' -f1)"
-echo "source  $(cat pgo/bald.source-key)"
+echo "profile $(sha256sum "$PGO_PROFILE" | cut -d' ' -f1)"
+echo "source  $(cat "$PGO_SOURCE_KEY_FILE")"
 echo "binary  $(sha256sum target/release/bald | cut -d' ' -f1)"
 SUCCESS=1
 trap - HUP INT TERM

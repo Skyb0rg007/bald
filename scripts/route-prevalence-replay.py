@@ -369,7 +369,7 @@ def main() -> int:
         "entries": [],
     }
     repository = Path(__file__).resolve().parent.parent
-    profile = repository / "pgo" / "bald.profdata"
+    profile = repository / "pgo" / "bald.x86_64-unknown-linux-gnu.profdata"
     if profile.is_file():
         manifest["pgo_profile"] = {
             "path": str(profile),

@@ -94,9 +94,10 @@ if [ "$BALD" = "$PWD/target/release/bald" ]; then
         echo "perf-gate: clobbered the PGO binary. Run scripts/build-pgo.sh and retry." >&2
         exit 1
     fi
-    profile_hash=$(sha256sum pgo/bald.profdata | awk '{print $1}')
+    . "$PWD/scripts/pgo-profile-paths.sh"
+    profile_hash=$(sha256sum "$PGO_PROFILE" | awk '{print $1}')
     if [ "$(cat "$BALD.pgo-stamp")" != "$profile_hash" ]; then
-        echo "perf-gate: $BALD PGO stamp does not match pgo/bald.profdata" >&2
+        echo "perf-gate: $BALD PGO stamp does not match $PGO_PROFILE" >&2
         echo "perf-gate: run scripts/build-pgo.sh and retry." >&2
         exit 1
     fi
