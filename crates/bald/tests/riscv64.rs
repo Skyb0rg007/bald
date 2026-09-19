@@ -1772,7 +1772,7 @@ SECTIONS {
             "the initially unreachable section must be replanned"
         );
         assert_eq!(
-            Command::new(&qemu).arg(&image).status().unwrap().code(),
+            Command::new(qemu).arg(&image).status().unwrap().code(),
             Some(21)
         );
         let bytes = std::fs::read(&image).unwrap();

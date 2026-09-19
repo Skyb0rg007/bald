@@ -105,6 +105,7 @@ name = "bald-args-elf"
 version = "0.1.0"
 dependencies = [
  "bald-args-common",
+ "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-script-sections",
  "bald-version-script",
@@ -156,7 +157,9 @@ dependencies = [
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
+ "bald-balanced-order-types",
  "bald-call-graph-types",
+ "bald-temporal-profile",
 ]
 
 [[package]]
@@ -197,6 +200,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-macho",
  "bald-args-pe",
+ "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-script-sections",
  "bald-version-script",
@@ -225,6 +229,10 @@ dependencies = [
 
 [[package]]
 name = "bald-arithmetic"
+version = "0.1.0"
+
+[[package]]
+name = "bald-balanced-order-types"
 version = "0.1.0"
 
 [[package]]
@@ -670,10 +678,6 @@ dependencies = [
  "anyhow",
  "bald-dynamic-library",
  "bald-llvm-lto-types",
- "bald-llvm-lto-worker",
- "bald-llvm-wasm-metadata",
- "bald-sha256",
- "tempfile",
 ]
 
 [[package]]
@@ -1150,6 +1154,16 @@ dependencies = [
 [[package]]
 name = "bald-sha256"
 version = "0.1.0"
+
+[[package]]
+name = "bald-temporal-profile"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "miniz_oxide",
+ "rustc-hash",
+]
 
 [[package]]
 name = "bald-timing"
