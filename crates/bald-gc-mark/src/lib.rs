@@ -4,7 +4,12 @@ use rayon::prelude::*;
 use std::sync::atomic::Ordering;
 
 use bald_elf::SHF_ALLOC;
-use bald_gc_pre::{GcEdge, GcEdgeTarget, GcFileEdges, GcPre, dense_idx, script_keep_roots};
+use bald_gc_edges::GcEdge;
+use bald_gc_edges::GcEdgeTarget;
+use bald_gc_edges::GcFileEdges;
+use bald_gc_pre::GcPre;
+use bald_gc_pre::dense_idx;
+use bald_gc_pre::script_keep_roots;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
@@ -379,7 +384,7 @@ fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSection
 pub fn gc_early<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
-    mid: &bald_resolve_run::ResolveMid<'link>,
+    mid: &bald_resolve_shards::ResolveMid<'link>,
     pre: GcPre<'link>,
     entry: &str,
 ) -> GcEarly<'link> {

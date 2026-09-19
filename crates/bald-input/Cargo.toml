@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-ar = { path = "../bald-ar" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bytemuck.workspace = true
@@ -34,3 +35,6 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Memory",
 ] }
+
+[lints]
+workspace = true

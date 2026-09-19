@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-output-bytes = { path = "../bald-output-bytes" }
+bald-output-policy = { path = "../bald-output-policy" }
 bald-output-content-tables = { path = "../bald-output-content-tables" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
@@ -25,3 +28,6 @@ bald-output-patch = { path = "../bald-output-patch" }
 bald-output-synthetic = { path = "../bald-output-synthetic" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+
+[lints]
+workspace = true

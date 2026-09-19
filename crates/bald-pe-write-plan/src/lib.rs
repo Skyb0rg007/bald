@@ -5,15 +5,16 @@
 //! relocations, CodeView/PDB debugging information, and MinGW-compatible
 //! import-library side outputs.
 
-mod export_filter;
-pub use bald_pe_names::names;
-pub use export_filter::AutoExportFilter;
+pub mod export_filter;
+use bald_pe_names::names;
 
 use bald_pe_import as import;
 use bald_pe_write_types::{ExportSymbol, OutputSectionId};
 
 use anyhow::{Context, Result, bail};
-use bald_coff::{CoffObject, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
+use bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
 use bald_coff_archive::{IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, ShortImport};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -299,7 +300,7 @@ pub fn codeview_guid(objects: &[CoffObject], imports: &[ShortImport]) -> [u8; 16
 }
 
 pub fn coff_content_digest(object: &CoffObject<'_>) -> [u8; 16] {
-    if bald_coff::is_bigobj(object.data) {
+    if bald_coff_archive::is_bigobj(object.data) {
         let header_identity = u64::from_le_bytes(object.data[..8].try_into().unwrap());
         return twox_hash::XxHash3_128::oneshot_with_seed(header_identity, &object.data[12..])
             .to_le_bytes();
@@ -376,7 +377,8 @@ fn avalanche(mut value: u64) -> u64 {
 
 #[cfg(test)]
 mod guid_hash_tests {
-    use bald_coff::{CoffObject, IMAGE_FILE_MACHINE_AMD64};
+    use bald_coff::CoffObject;
+    use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
 
     use super::{GuidHash, coff_content_digest};
 
@@ -408,7 +410,7 @@ mod guid_hash_tests {
             initial,
             coff_content_digest(&CoffObject::parse("big", &bytes).unwrap())
         );
-        bytes[6..8].copy_from_slice(&bald_coff::IMAGE_FILE_MACHINE_ARM64.to_le_bytes());
+        bytes[6..8].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_ARM64.to_le_bytes());
         assert_ne!(
             initial,
             coff_content_digest(&CoffObject::parse("big", &bytes).unwrap())
@@ -737,8 +739,6 @@ pub struct RelocTarget {
     pub out: Option<OutputSectionId>,
 }
 
-pub use bald_pe_comdat::{Comdat, comdat_info, select_comdats};
-
 /// PE uses the same deterministic growth ladder as ELF incremental links.
 pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
     let section = &object.sections[index];
@@ -751,7 +751,7 @@ pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
                     .strip_prefix(*prefix)
                     .is_some_and(|tail| tail.starts_with(b"$"))
         });
-    if eligible && section.characteristics & bald_coff::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 {
+    if eligible && section.characteristics & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 {
         bald_input_types::incremental_slot_of(section.size_of_raw_data as u64)
     } else {
         section.size_of_raw_data.max(section.virtual_size) as u64

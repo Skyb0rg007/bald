@@ -13,3 +13,6 @@ bald-args-macho = { path = "../bald-args-macho" }
 bald-args-pe = { path = "../bald-args-pe" }
 bald-args-values = { path = "../bald-args-values" }
 bald-elf = { path = "../bald-elf" }
+
+[lints]
+workspace = true

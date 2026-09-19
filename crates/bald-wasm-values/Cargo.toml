@@ -4,7 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 rayon.workspace = true
 hashbrown.workspace = true
 bald-ragged-table = { path = "../bald-ragged-table" }
+
+[lints]
+workspace = true

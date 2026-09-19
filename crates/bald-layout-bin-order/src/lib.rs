@@ -1,7 +1,5 @@
 //! Profile-guided and explicit input-section ordering.
 
-pub use bald_call_graph_sort as cgsort;
-
 use anyhow::{Context, Result, ensure};
 use bald_binary_read::FixedRecord;
 use rustc_hash::FxHashMap;
@@ -11,7 +9,8 @@ use bald_call_graph_types::NamedCallGraphEdge;
 use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{Deletions, Placement};
+use bald_layout_placement::Deletions;
+use bald_layout_placement::Placement;
 
 /// Move the sections in `wanted` to the front of their output sections, in
 /// the order given, leaving everything else where it was. Both

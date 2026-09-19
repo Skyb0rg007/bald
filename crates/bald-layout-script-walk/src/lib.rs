@@ -8,7 +8,7 @@ mod walker;
 use anyhow::Result;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::{PassInputs, PassResult};
-use bald_layout_types::Placement;
+use bald_layout_placement::Placement;
 
 pub fn one_pass(
     outsecs: &mut [OutputSection],

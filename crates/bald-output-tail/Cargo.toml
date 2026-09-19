@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
 bytemuck.workspace = true
 libc.workspace = true
@@ -14,3 +15,6 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-parallel-write = { path = "../bald-parallel-write" }
+
+[lints]
+workspace = true

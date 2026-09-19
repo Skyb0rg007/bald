@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
-pub use crate::definitions::Definitions;
+use crate::definitions::Definitions;
 
-use bald_wasm_inputs::inputs::*;
-use bald_wasm_select::select::*;
+use bald_wasm_inputs::inputs::ArchivePool;
+use bald_wasm_select::select::align;
 pub struct MemoryInputs<'ctx, 'a> {
     pub active: Vec<bool>,
     pub address_limit: u64,
@@ -56,7 +56,7 @@ pub struct Memory<'ctx, 'a> {
     pub maximum: Option<u64>,
     pub memory64: bool,
     pub passive_data: Vec<(usize, usize)>,
-    pub passive_elements: Vec<(usize, usize, &'ctx bald_wasm_types::elements::Element)>,
+    pub passive_elements: Vec<(usize, usize, &'ctx bald_wasm_const_expr::Element)>,
     pub passive_ids: hashbrown::HashMap<(usize, usize), u32>,
     pub resolution_cache: bald_wasm_values::values::ResolutionCache,
     pub retained_dwarf: Vec<bool>,

@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-pe-incremental = { path = "../bald-pe-incremental" }
+bald-pool-policy = { path = "../bald-pool-policy" }
 tempfile.workspace = true
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
@@ -22,3 +25,6 @@ bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
+
+[lints]
+workspace = true

@@ -12,3 +12,6 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-name = { path = "../bald-input-name" }
+
+[lints]
+workspace = true

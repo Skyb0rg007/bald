@@ -8,3 +8,6 @@ bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 anyhow.workspace = true
+
+[lints]
+workspace = true

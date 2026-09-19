@@ -2,9 +2,9 @@
 
 //! ELF end-to-end tests: relocatable.
 
-use bald_test_support::elf_core::*;
-use bald_test_support::elf_libc::*;
-use bald_test_support::elf_tools::readelf;
+use bald_test_support_base::elf_core::*;
+use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_tools::readelf;
 use std::{
     path::{Path, PathBuf},
     process::Command,

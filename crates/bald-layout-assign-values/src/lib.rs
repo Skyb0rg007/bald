@@ -12,9 +12,13 @@ use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, SymbolId, Symbo
 use bald_layout_assign_state::{PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::GlobalPrep;
 use bald_layout_assign_symbols::section_sym_value;
-use bald_layout_types::{
-    CopyRelocation, DROPPED, Deletions, EH_FRAME_SEC, GotTarget, IPLT_ENTRY_SIZE, MERGE_SEC,
-};
+use bald_layout_types::CopyRelocation;
+use bald_layout_placement::DROPPED;
+use bald_layout_placement::Deletions;
+use bald_layout_placement::EH_FRAME_SEC;
+use bald_layout_types::GotTarget;
+use bald_layout_types::IPLT_ENTRY_SIZE;
+use bald_layout_placement::MERGE_SEC;
 use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]

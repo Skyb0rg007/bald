@@ -14,7 +14,7 @@ use bald_output as output;
 use bald_output_io::{LayoutPrepopulate, OutputTransaction};
 use bald_process_lifetime::ProcessLifetime;
 use bald_resolve_comdat::dedup_comdats;
-use bald_resolve_run::resolve_phase1;
+use bald_resolve_shards::resolve_phase1;
 use bald_timing::Timer;
 
 pub fn finish_link_expanded<'link>(
@@ -56,7 +56,7 @@ pub fn finish_link_expanded<'link>(
     let automatic_sparse_candidate = layout_prepopulate.is_none()
         && cfg!(target_os = "linux")
         && !args.common.output.exists()
-        && bald_performance_policy::memory::PRODUCTION
+        && bald_output_policy::memory::PRODUCTION
             .sparse_prepopulate_candidate(files.len(), total_file_bytes);
     let sparse_workers = rayon::current_num_threads().div_ceil(2).min(4);
     // COMDAT dedup runs after archive extraction (only live files may own a
@@ -114,7 +114,7 @@ pub fn finish_link_expanded<'link>(
     let early_live_file_bytes =
         exact_early_liveness.then(|| live_file_section_bytes(&files, &discarded));
     let early_sparse_mib = early_live_file_bytes.and_then(|live| {
-        bald_performance_policy::memory::PRODUCTION.early_sparse_prepopulate_mib(
+        bald_output_policy::memory::PRODUCTION.early_sparse_prepopulate_mib(
             exact_early_liveness,
             files.len(),
             total_file_bytes,
@@ -296,7 +296,7 @@ pub fn finish_link_expanded<'link>(
     };
     let sparse_mib = price_sparse
         .then(|| {
-            bald_performance_policy::memory::PRODUCTION.late_sparse_prepopulate_mib(
+            bald_output_policy::memory::PRODUCTION.late_sparse_prepopulate_mib(
                 files.len(),
                 total_file_bytes,
                 live_file_bytes,
@@ -454,7 +454,7 @@ pub fn finish_link_expanded<'link>(
     // --oformat binary: the ELF that was just written is the source of the
     // image, not the deliverable.
     if args.elf.optimization.oformat_binary {
-        output::write_binary_image(&args.common.output, &layout.sections.outsecs)?;
+        bald_output_binary::write_binary_image(&args.common.output, &layout.sections.outsecs)?;
     }
     timer.phase("write");
     if args.elf.diagnostics.gdb_index || args.elf.diagnostics.separate_debug_file.is_some() {
@@ -529,7 +529,7 @@ fn validate_elf_id_counts(
             bald_error::unsupported("output-section capacity bound overflows u64")
         })?;
     }
-    if output_bound > bald_layout_types::PlacementTarget::OUTPUT_SECTION_CAPACITY {
+    if output_bound > bald_layout_placement::PlacementTarget::OUTPUT_SECTION_CAPACITY {
         return Err(bald_error::unsupported(
             "potential output-section count exceeds compact placement capacity",
         ));
@@ -555,7 +555,7 @@ mod capacity_tests {
         assert!(validate_elf_id_counts(u64::from(u32::MAX) / 2, 0, true).is_err());
         assert!(
             validate_elf_id_counts(
-                bald_layout_types::PlacementTarget::OUTPUT_SECTION_CAPACITY,
+                bald_layout_placement::PlacementTarget::OUTPUT_SECTION_CAPACITY,
                 0,
                 false
             )

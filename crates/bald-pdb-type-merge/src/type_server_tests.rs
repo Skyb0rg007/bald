@@ -2,10 +2,7 @@
 mod tests {
     use crate::type_server::*;
     use crate::*;
-    use crate::{
-        Module,
-        types::{self, Space},
-    };
+    use bald_pdb_model::*;
     use bald_codeview_types::*;
 
     fn record(kind: u16, payload: &[u8]) -> Vec<u8> {
@@ -28,17 +25,17 @@ mod tests {
         function.extend_from_slice(&FIRST.to_le_bytes());
         function.extend_from_slice(b"function\0");
         let ids = type_stream(&[record(0x1601, &function)], 6);
-        let mut info = crate::info_stream([0xab; 16], &[]).unwrap();
+        let mut info = bald_pdb_model::info_stream([0xab; 16], &[]).unwrap();
         put32(&mut info, 8, 7);
         msf::build_msf(&[vec![], info, types, vec![], ids]).unwrap()
     }
 
     fn type_stream(records: &[Vec<u8>], hash: u16) -> Vec<u8> {
-        let mut packed = types::Records::default();
+        let mut packed = bald_codeview_types::Records::default();
         for record in records {
             packed.push(record).unwrap();
         }
-        types::stream(packed, hash).unwrap().0
+        bald_codeview_types::stream(packed, hash).unwrap().0
     }
 
     fn dependency(name: &str, age: u32) -> Vec<u8> {
@@ -129,7 +126,7 @@ mod tests {
     fn converts_module_source_names_into_item_dependencies() {
         let mut streams = vec![
             vec![],
-            crate::info_stream([1; 16], &[("/names".into(), 5)]).unwrap(),
+            bald_pdb_model::info_stream([1; 16], &[("/names".into(), 5)]).unwrap(),
             type_stream(&[], 6),
             vec![],
             vec![],

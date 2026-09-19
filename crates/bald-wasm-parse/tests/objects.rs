@@ -1,5 +1,9 @@
 use bald_wasm_binary::binary::Reader;
-use bald_wasm_object::object::*;
+use bald_wasm_object::object::Comdat;
+use bald_wasm_const_expr::global::GlobalRef;
+use bald_wasm_object::object::Import;
+use bald_wasm_object::object::Reloc;
+use bald_wasm_object::object::Symbol;
 
 #[cfg(test)]
 mod tests {

@@ -1,10 +1,10 @@
 //! LLVM's signature variants are resolved in encounter order. Weak/strong
 //! replacement is evaluated against the primary variant, while recovery chooses
 //! the first defined variant. This differs from ordinary same-type resolution.
-use crate::{
-    link::{Ref, same_function_type},
-    object::Object,
-};
+
+use bald_wasm_binary::Ref;
+use crate::link::same_function_type;
+use crate::object::Object;
 use anyhow::{Result, ensure};
 use hashbrown::HashMap;
 use std::collections::BTreeMap;

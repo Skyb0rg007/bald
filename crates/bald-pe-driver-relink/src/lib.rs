@@ -4,7 +4,7 @@ use bald_pe_write_plan::IcfMode;
 pub mod relink;
 /// Format-neutral inputs the PE backend shares with the other drivers.
 pub struct LinkRequest<'view, 'arg> {
-    pub worker_route: Option<bald_pool::PeRoute>,
+    pub worker_route: Option<bald_pool_policy::PeRoute>,
     pub inputs: &'view [Input<'arg>],
     pub lib_dirs: &'view [std::path::PathBuf],
     pub output: &'view std::path::Path,

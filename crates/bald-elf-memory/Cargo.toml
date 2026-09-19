@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-policy = { path = "../bald-output-policy" }
 bald-args-common = { path = "../bald-args-common" }
 anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
@@ -14,3 +15,6 @@ bald-output-io = { path = "../bald-output-io" }
 bald-pool-policy = { path = "../bald-pool-policy" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 rayon.workspace = true
+
+[lints]
+workspace = true

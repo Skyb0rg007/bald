@@ -34,9 +34,9 @@ fn read_attr_u32(data: &[u8], off: usize) -> Result<u32> {
 }
 
 fn read_uleb(data: &[u8], pos: &mut usize, end: usize) -> Result<u64> {
-    use bald_binary_read::Leb128Error;
+    use bald_binary_read::leb128::Leb128Error;
 
-    bald_binary_read::read_uleb128(&data[..end.min(data.len())], pos).map_err(|error| {
+    bald_binary_read::leb128::read_uleb128(&data[..end.min(data.len())], pos).map_err(|error| {
         anyhow::anyhow!(match error {
             Leb128Error::Truncated => "truncated ULEB128 attribute value",
             Leb128Error::Overflow => "RISC-V attribute ULEB128 value overflows u64",

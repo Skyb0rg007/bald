@@ -7,7 +7,11 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::SHT_NOBITS;
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId};
-use bald_layout_bin_classify::{FileBin, PreClass, SecClass, classify_file, pack_file};
+use bald_layout_bin_classify::FileBin;
+use bald_layout_bin_classify::PreClass;
+use bald_layout_bin_chunks::SecClass;
+use bald_layout_bin_classify::classify_file;
+use bald_layout_bin_classify::pack_file;
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned, record_and_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
 use bald_layout_bin_names::{incremental_pad_eligible, incremental_slot};
@@ -15,7 +19,11 @@ use bald_layout_bin_script::{Contrib, apply_script_order};
 use bald_layout_bin_types::BinCore;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_placement::DROPPED;
+use bald_layout_placement::Deletions;
+use bald_layout_placement::EH_FRAME_SEC;
+use bald_layout_placement::MERGE_SEC;
+use bald_layout_placement::Placement;
 
 use crate::BinOptions;
 

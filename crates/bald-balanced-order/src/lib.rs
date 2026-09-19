@@ -1,13 +1,12 @@
 //! Build compression and startup utility graphs for input-section ordering.
-mod placement;
-pub use placement::place;
+pub mod placement;
 
 use anyhow::{Result, ensure};
 use bald_balanced_order_types::{BalancedOrder, Compression};
 use bald_elf::{SHF_EXECINSTR, STT_SECTION};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::Placement;
+use bald_layout_placement::Placement;
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
 

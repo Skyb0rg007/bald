@@ -6,3 +6,6 @@ edition.workspace = true
 [dependencies]
 bald-error = { path = "../bald-error" }
 bald-script-sections = { path = "../bald-script-sections" }
+
+[lints]
+workspace = true

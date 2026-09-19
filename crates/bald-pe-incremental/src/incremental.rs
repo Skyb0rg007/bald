@@ -28,7 +28,7 @@ struct Slot {
     windows: Vec<(usize, usize)>,
 }
 struct DebugSlot {
-    range: bald_pe_pdb::C13Patch,
+    range: bald_pdb_model::C13Patch,
     digest: [u8; 16],
 }
 fn shape(object: &CoffObject<'_>, slots: &[Slot], debug: &[DebugSlot]) -> Option<[u8; 16]> {
@@ -123,7 +123,7 @@ fn shape(object: &CoffObject<'_>, slots: &[Slot], debug: &[DebugSlot]) -> Option
                 .data
                 .get(at..at.checked_add(first.len() * symbol.aux_count as usize)?)?
                 .to_vec();
-            if symbol.storage_class == bald_coff::IMAGE_SYM_CLASS_STATIC
+            if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_STATIC
                 && symbol.value == 0
                 && symbol.sym_type == 0
                 && symbol.aux_count == 1
@@ -137,7 +137,7 @@ fn shape(object: &CoffObject<'_>, slots: &[Slot], debug: &[DebugSlot]) -> Option
                     .copy_from_slice(&(slot.capacity as u32).to_le_bytes());
                 aux.get_mut(8..12)?.fill(0);
             }
-            if symbol.storage_class == bald_coff::IMAGE_SYM_CLASS_STATIC
+            if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_STATIC
                 && symbol.value == 0
                 && symbol.sym_type == 0
                 && symbol.aux_count == 1
@@ -177,7 +177,7 @@ pub fn record(
     prepared: &Prepared<'_>,
     image: &[u8],
     protected: Option<usize>,
-    debug_ranges: &[Vec<bald_pe_pdb::C13Patch>],
+    debug_ranges: &[Vec<bald_pdb_model::C13Patch>],
     inputs: Option<&rustc_hash::FxHashSet<String>>,
     symbols: &crate::symbols::Symbols<'_>,
     imports_at: &crate::symbols::ImportAddresses,
@@ -215,7 +215,7 @@ pub fn record(
         let mut slots = Vec::new();
         for (si, sh) in object.sections.iter().enumerate() {
             let placement = prepared.placements[oi][si];
-            if matches!(prepared.comdats[oi][si], Some(bald_pe_write_plan::Comdat::Leader { selection, .. }) if selection != bald_coff::IMAGE_COMDAT_SELECT_ANY)
+            if matches!(prepared.comdats[oi][si], Some(bald_pe_comdat::Comdat::Leader { selection, .. }) if selection != bald_coff_types::IMAGE_COMDAT_SELECT_ANY)
             {
                 continue;
             }
@@ -232,7 +232,7 @@ pub fn record(
                 || placement.dropped
                 || placement.folded
                 || sh.size_of_raw_data == 0
-                || sh.characteristics & bald_coff::IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0
+                || sh.characteristics & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0
             {
                 continue;
             }
@@ -264,7 +264,7 @@ pub fn record(
                 len,
                 capacity: bald_pe_write_plan::incremental_slot(object, si) as usize,
                 fill: if prepared.outsecs[placement.out.index()].chars
-                    & bald_coff::IMAGE_SCN_CNT_CODE
+                    & bald_coff_types::IMAGE_SCN_CNT_CODE
                     == 0
                 {
                     0
@@ -431,7 +431,7 @@ pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]
         }
         let mut debug = Vec::with_capacity(nd);
         for _ in 0..nd {
-            let range = bald_pe_pdb::C13Patch {
+            let range = bald_pdb_model::C13Patch {
                 section: cur.num()?,
                 input: cur.num()?,
                 c13: cur.num()?,
@@ -628,7 +628,7 @@ pub fn prepare_pdb(
             .map(|(c, o)| c.module(o))
             .collect::<Option<_>>()?;
         let mut update =
-            bald_pe_pdb::incremental::prepare(old, plan.guid, &changes, page_size, phase)?;
+            bald_pdb_incremental::incremental::prepare(old, plan.guid, &changes, page_size, phase)?;
         let mut replacements = Vec::new();
         let mut new_states: BTreeMap<_, _> = update.states.into_iter().collect();
         let graph_changed = !new_states.is_empty();

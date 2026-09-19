@@ -2,10 +2,10 @@
 
 //! ELF PIE initializer, TLS, and symbol-versioning tests.
 
-use bald_test_support::elf_core::*;
-use bald_test_support::elf_libc::*;
-use bald_test_support::elf_tools::readelf;
-use bald_test_support::fs::make_file_link;
+use bald_test_support_base::elf_core::*;
+use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::fs::make_file_link;
 use std::{path::PathBuf, process::Command};
 
 #[test]

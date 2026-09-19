@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-output-dyn-tables = { path = "../bald-output-dyn-tables" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
@@ -20,3 +21,6 @@ bald-output-dyn-symbols = { path = "../bald-output-dyn-symbols" }
 bald-output-plt = { path = "../bald-output-plt" }
 bald-reloc = { path = "../bald-reloc" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
+
+[lints]
+workspace = true

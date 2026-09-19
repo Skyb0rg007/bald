@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 anyhow.workspace = true
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
@@ -21,3 +22,6 @@ bald-resolve-extract = { path = "../bald-resolve-extract" }
 bald-route = { path = "../bald-route" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
+
+[lints]
+workspace = true

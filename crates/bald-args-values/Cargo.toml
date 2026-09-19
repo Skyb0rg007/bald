@@ -9,3 +9,6 @@ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-state = { path = "../bald-args-state" }
 bald-elf = { path = "../bald-elf" }
+
+[lints]
+workspace = true

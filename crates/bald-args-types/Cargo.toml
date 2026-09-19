@@ -8,3 +8,6 @@ bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-macho = { path = "../bald-args-macho" }
 bald-args-pe = { path = "../bald-args-pe" }
+
+[lints]
+workspace = true

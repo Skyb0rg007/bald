@@ -14,3 +14,6 @@ bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

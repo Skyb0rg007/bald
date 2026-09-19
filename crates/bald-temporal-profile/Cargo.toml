@@ -8,3 +8,6 @@ anyhow.workspace = true
 rustc-hash.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 miniz_oxide.workspace = true
+
+[lints]
+workspace = true

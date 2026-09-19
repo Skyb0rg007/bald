@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-loh = { path = "../bald-macho-loh" }
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
@@ -18,3 +19,6 @@ bald-macho-unwind = { path = "../bald-macho-unwind" }
 bald-macho-unwind-write = { path = "../bald-macho-unwind-write" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-output-field = { path = "../bald-output-field" }
+
+[lints]
+workspace = true

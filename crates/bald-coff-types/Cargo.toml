@@ -8,3 +8,6 @@ bald-binary-read = { path = "../bald-binary-read" }
 bytemuck.workspace = true
 anyhow.workspace = true
 bald-id = { path = "../bald-id" }
+
+[lints]
+workspace = true

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-bytes = { path = "../bald-output-bytes" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 libc.workspace = true
@@ -17,3 +18,6 @@ bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+
+[lints]
+workspace = true

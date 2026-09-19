@@ -39,22 +39,22 @@ impl<'a> Reader<'a> {
     }
     pub fn uleb(&mut self) -> Result<u64> {
         self.bytes.read_uleb128().map_err(|error| match error {
-            bald_binary_read::Leb128Error::Truncated => short(),
-            bald_binary_read::Leb128Error::Overflow => {
+            bald_binary_read::leb128::Leb128Error::Truncated => short(),
+            bald_binary_read::leb128::Leb128Error::Overflow => {
                 anyhow::anyhow!("malformed DWARF: unsigned LEB128 exceeds u64")
             }
-            bald_binary_read::Leb128Error::TooLong => {
+            bald_binary_read::leb128::Leb128Error::TooLong => {
                 anyhow::anyhow!("malformed DWARF: unsigned LEB128 too long")
             }
         })
     }
     pub fn sleb(&mut self) -> Result<i64> {
         self.bytes.read_sleb128().map_err(|error| match error {
-            bald_binary_read::Leb128Error::Truncated => short(),
-            bald_binary_read::Leb128Error::Overflow => {
+            bald_binary_read::leb128::Leb128Error::Truncated => short(),
+            bald_binary_read::leb128::Leb128Error::Overflow => {
                 anyhow::anyhow!("malformed DWARF: signed LEB128 exceeds i64")
             }
-            bald_binary_read::Leb128Error::TooLong => {
+            bald_binary_read::leb128::Leb128Error::TooLong => {
                 anyhow::anyhow!("malformed DWARF: signed LEB128 too long")
             }
         })

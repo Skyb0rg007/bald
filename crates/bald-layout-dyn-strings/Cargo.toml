@@ -13,3 +13,6 @@ bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-version-script = { path = "../bald-version-script" }
 rustc-hash.workspace = true
+
+[lints]
+workspace = true

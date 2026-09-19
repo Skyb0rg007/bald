@@ -4,5 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-llvm-lto-worker = { path = "../bald-llvm-lto-worker" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
+
+[lints]
+workspace = true

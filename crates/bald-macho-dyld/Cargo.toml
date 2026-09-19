@@ -4,7 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
 bald-binary-write = { path = "../bald-binary-write" }
 bald-macho = { path = "../bald-macho" }
 bald-macho-chained = { path = "../bald-macho-chained" }
 bald-macho-ids = { path = "../bald-macho-ids" }
+
+[lints]
+workspace = true

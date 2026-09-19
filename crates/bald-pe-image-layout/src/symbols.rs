@@ -1,6 +1,7 @@
 use anyhow::{Result, bail};
-use bald_coff::{CoffObject, IMAGE_SYM_CLASS_EXTERNAL};
-use bald_pe_write_plan::names::NameMap;
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
 use rayon::prelude::*;

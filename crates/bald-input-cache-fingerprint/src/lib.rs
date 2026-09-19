@@ -4,7 +4,7 @@ use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
 use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};
 
-pub use bald_input_fingerprint::*;
+use bald_input_fingerprint::*;
 
 /// Patch blob: header (u32 nsec, u32 njobs, u64 masked_shdr_hash,
 /// u64 strtab_hash, u8 incremental, u8 flags+arch, pad to 32), then flags u8[nsec]

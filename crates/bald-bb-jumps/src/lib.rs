@@ -2,7 +2,10 @@
 use anyhow::Result;
 use bald_elf::{R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE};
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_types::{Deletions, Layout, SectionDels, X86JumpFlip};
+use bald_layout_placement::Deletions;
+use bald_layout_types::Layout;
+use bald_layout_placement::SectionDels;
+use bald_layout_types::X86JumpFlip;
 use bald_output_apply_types::RelocationLayout;
 use bald_resolve_types::Resolution;
 use rustc_hash::{FxHashMap, FxHashSet};

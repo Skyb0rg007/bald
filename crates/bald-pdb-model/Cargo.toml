@@ -8,3 +8,6 @@ anyhow.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+
+[lints]
+workspace = true

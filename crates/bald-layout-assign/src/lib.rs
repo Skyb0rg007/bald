@@ -14,7 +14,9 @@ use bald_layout_assign_symbols::{
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
-use bald_layout_types::{Deletions, Layout, SymChunk};
+use bald_layout_placement::Deletions;
+use bald_layout_types::Layout;
+use bald_layout_types::SymChunk;
 use bald_resolve_types::Resolution;
 
 #[derive(Clone, Copy)]

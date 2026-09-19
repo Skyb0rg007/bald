@@ -9,7 +9,8 @@ use bald_macho_core::{
     X86_THREAD_STATE64_COUNT, command_string_size, rpaths_size, seg_rank,
 };
 use bald_macho_ids::OutputSectionId;
-use bald_macho_input::{MachoDylib, MachoObject};
+use bald_macho_dylib::MachoDylib;
+use bald_macho_input::MachoObject;
 use std::path::Path;
 
 pub struct ImageLayout {

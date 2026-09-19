@@ -6,7 +6,8 @@ use bald_binary_read::{FixedRecord, FixedRecordTable};
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
 
-pub use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
+use bald_ar::ARCHIVE_MAGIC;
+use bald_ar::THIN_MAGIC;
 
 pub fn is_archive(data: &[u8]) -> bool {
     data.starts_with(ARCHIVE_MAGIC) || data.starts_with(THIN_MAGIC)

@@ -9,3 +9,6 @@ bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 anyhow.workspace = true
 bald-ragged-table = { path = "../bald-ragged-table" }
+
+[lints]
+workspace = true

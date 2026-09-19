@@ -9,7 +9,11 @@ use bald_elf_abi::Sym;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile, SectionId};
 use bald_layout_merge_types::{FragMap, OutputSection};
-use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_placement::DROPPED;
+use bald_layout_placement::Deletions;
+use bald_layout_placement::EH_FRAME_SEC;
+use bald_layout_placement::MERGE_SEC;
+use bald_layout_placement::Placement;
 use bald_parallel_write::UninitVec;
 
 pub type NamedSymbol<'link> = (Sym, &'link [u8]);

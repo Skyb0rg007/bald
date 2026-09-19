@@ -8,3 +8,6 @@ bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-names = { path = "../bald-wasm-names" }
 rayon.workspace = true
 hashbrown.workspace = true
+
+[lints]
+workspace = true

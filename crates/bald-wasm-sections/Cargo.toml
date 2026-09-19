@@ -13,3 +13,6 @@ wasmparser = { version = "0.258.0", default-features = false, features = ["featu
 [[bench]]
 name = "framing"
 harness = false
+
+[lints]
+workspace = true

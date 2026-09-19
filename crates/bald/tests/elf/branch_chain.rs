@@ -1,5 +1,5 @@
 #![cfg(not(windows))]
-use bald_test_support::elf_core::*;
+use bald_test_support_base::elf_core::*;
 use std::process::Command;
 
 fn dump(path: &std::path::Path) -> String {

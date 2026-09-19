@@ -359,11 +359,11 @@ fn read_encoded(d: &[u8], at: usize, enc: u8, sec_addr: u64) -> Option<u64> {
 }
 
 fn uleb(d: &[u8], i: &mut usize) -> Option<u64> {
-    bald_binary_read::read_uleb128(d, i).ok()
+    bald_binary_read::leb128::read_uleb128(d, i).ok()
 }
 
 fn sleb(d: &[u8], i: &mut usize) -> Option<i64> {
-    bald_binary_read::read_sleb128(d, i).ok()
+    bald_binary_read::leb128::read_sleb128(d, i).ok()
 }
 
 #[cfg(test)]

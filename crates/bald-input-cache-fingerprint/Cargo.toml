@@ -10,3 +10,6 @@ bald-elf = { path = "../bald-elf" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true

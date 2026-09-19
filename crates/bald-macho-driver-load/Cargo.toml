@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-ar = { path = "../bald-ar" }
+bald-archive-providers = { path = "../bald-archive-providers" }
+bald-macho-dylib = { path = "../bald-macho-dylib" }
+bald-macho-read = { path = "../bald-macho-read" }
+bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+bald-name-table = { path = "../bald-name-table" }
 bald-macho-driver-paths = { path = "../bald-macho-driver-paths" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
@@ -22,3 +28,6 @@ bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-macho-core = { path = "../bald-macho-core" }
+
+[lints]
+workspace = true

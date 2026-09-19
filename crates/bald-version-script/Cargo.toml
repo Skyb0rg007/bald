@@ -7,3 +7,6 @@ edition.workspace = true
 bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
 cpp_demangle.workspace = true
+
+[lints]
+workspace = true

@@ -114,7 +114,7 @@ pub struct EhLayout<'a, 'link> {
     pub eh_sec: Option<OutputSectionId>,
     pub eh_hdr_sec: Option<OutputSectionId>,
     pub eh: &'a EhFrames,
-    pub deletions: &'a bald_layout_types::Deletions,
+    pub deletions: &'a bald_layout_placement::Deletions,
     pub values: &'a [&'link [SymbolValue]],
 }
 

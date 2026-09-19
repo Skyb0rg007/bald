@@ -8,3 +8,6 @@ bald-name-table = { path = "../bald-name-table" }
 cpp_demangle.workspace = true
 hashbrown.workspace = true
 bald-macho-ids = { path = "../bald-macho-ids" }
+
+[lints]
+workspace = true

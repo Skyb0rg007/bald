@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tbd_tests {
-    use bald_macho_input::parse_tbd_text;
+    use bald_macho_dylib::parse_tbd_text;
 
     #[test]
     fn v4_multi_doc_with_arch_filter() {

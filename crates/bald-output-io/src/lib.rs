@@ -10,8 +10,6 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
 
-pub use bald_output_bytes::{SparseFileWriter, copy_bytes};
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct FileIdentity(u64, u64);
 

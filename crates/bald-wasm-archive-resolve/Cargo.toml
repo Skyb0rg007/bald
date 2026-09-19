@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-archive-providers = { path = "../bald-archive-providers" }
 bald-wasm-select = { path = "../bald-wasm-select" }
 bald-wasm-inputs = { path = "../bald-wasm-inputs" }
 bald-wasm-wrap = { path = "../bald-wasm-wrap" }
@@ -25,3 +26,6 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-pool = { path = "../bald-pool" }
 bald-env = { path = "../bald-env" }
 bald-timing = { path = "../bald-timing" }
+
+[lints]
+workspace = true

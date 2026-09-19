@@ -2,7 +2,7 @@
 //! keeps ordinary data layout and symbol resolution independent of deduplication.
 use crate::{Options, object::Object};
 use anyhow::{Context, Result, ensure};
-use bald_binary_read::NulStrings;
+use bald_binary_read::nul_strings::NulStrings;
 use bald_name_table::NameEntry;
 use hashbrown::HashMap;
 use hashbrown::HashTable;

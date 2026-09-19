@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
@@ -14,3 +15,6 @@ bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-name = { path = "../bald-input-name" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+
+[lints]
+workspace = true

@@ -1,7 +1,8 @@
 pub mod relocations;
 
 use anyhow::{Context, Result, ensure};
-pub use relocations::{Relocations, Relocs};
+use relocations::Relocations;
+use relocations::Relocs;
 
 pub const TRAP_BODY: &[u8] = &[0, 0, 0x0b];
 
@@ -134,7 +135,7 @@ pub struct Comdat<'a> {
     pub name: &'a str,
     pub entries: Vec<(u8, u32)>,
 }
-pub use bald_wasm_types::elements::global::GlobalRef;
+use bald_wasm_const_expr::global::GlobalRef;
 pub struct Custom<'a> {
     pub name: String,
     pub section: usize,

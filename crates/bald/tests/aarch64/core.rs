@@ -1,7 +1,9 @@
 //! AArch64 ELF core linking tests.
 
-use bald_test_support::aarch64::*;
-use bald_test_support::elf_tools::{read_at_va, readelf, sym_addr};
+use bald_test_support_elf::aarch64::*;
+use bald_test_support_base::elf_tools::read_at_va;
+use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::sym_addr;
 use std::{path::PathBuf, process::Command};
 
 #[test]

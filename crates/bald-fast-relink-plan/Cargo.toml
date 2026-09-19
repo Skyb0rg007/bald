@@ -5,3 +5,6 @@ edition.workspace = true
 
 [dependencies]
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+
+[lints]
+workspace = true

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
@@ -16,3 +17,6 @@ bald-macho-link-util = { path = "../bald-macho-link-util" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
 bald-output-field = { path = "../bald-output-field" }
+
+[lints]
+workspace = true

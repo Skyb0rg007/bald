@@ -6,10 +6,13 @@ use std::collections::BTreeMap;
 pub type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
-pub use crate::definitions::Definitions;
+use crate::definitions::Definitions;
 
-use bald_wasm_inputs::inputs::*;
-use bald_wasm_select::select::*;
+use bald_wasm_inputs::inputs::ArchivePool;
+use bald_wasm_inputs::inputs::PARSE_MIN_BYTES;
+use bald_wasm_select::select::definitions;
+use bald_wasm_select::select::record_definition;
+use bald_wasm_select::select::select_comdats;
 pub struct ResolvedInputs<'ctx, 'a> {
     pub archive_pool: Option<ArchivePool>,
     pub diagnostics: &'ctx bald_args_diagnostics::Diagnostics,
@@ -118,9 +121,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let mut extraction = if provider_names == names.symbol_count()
         && lazy.iter().all(|member| member.bitcode_metadata.is_none())
     {
-        bald_archive_extract::IdMemberOrder::new_unique(names.symbol_count(), &member_definitions)?
+        bald_archive_providers::IdMemberOrder::new_unique(names.symbol_count(), &member_definitions)?
     } else {
-        bald_archive_extract::IdMemberOrder::new(names.symbol_count(), &member_definitions)?
+        bald_archive_providers::IdMemberOrder::new(names.symbol_count(), &member_definitions)?
     };
     // Original input order is immutable across generated-object replacement.
     // Native/COMDAT winners are not: those must still be rebuilt on retirement.

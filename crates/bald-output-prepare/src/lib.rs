@@ -234,7 +234,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         .is_some_and(|map| map.len() >= mapped_len);
 
     #[cfg(target_os = "linux")]
-    if bald_performance_policy::output::PRODUCTION.late_fallocate(
+    if bald_output_policy::output::PRODUCTION.late_fallocate(
         reused,
         prepared_covers_output,
         total_size,
@@ -277,7 +277,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
 
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let populate = POPULATE_AVAILABLE
-        && bald_performance_policy::output::PRODUCTION.populate_output(total_size, streaming_write);
+        && bald_output_policy::output::PRODUCTION.populate_output(total_size, streaming_write);
     let handle = populate.then(|| {
         let base = map.as_mut_ptr() as usize;
         let len = mapped_len;

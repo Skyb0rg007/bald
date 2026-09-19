@@ -1,7 +1,7 @@
 //! Mach-O backend tests: debug symbols.
 
-use bald_test_support::fs::make_file_link;
-use bald_test_support::macho::*;
+use bald_test_support_base::fs::make_file_link;
+use bald_test_support_macho::macho::*;
 use std::{
     path::{Path, PathBuf},
     process::Command,

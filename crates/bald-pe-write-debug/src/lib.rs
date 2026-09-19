@@ -3,14 +3,24 @@
 mod gc;
 
 use anyhow::{Context, Result, bail};
-use bald_coff::{
-    CoffObject, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB,
-    IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ADDR32NB,
-    IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION, IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL,
-};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
+use bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
+use bald_coff_types::IMAGE_REL_AMD64_ADDR32NB;
+use bald_coff_types::IMAGE_REL_AMD64_SECREL;
+use bald_coff_types::IMAGE_REL_AMD64_SECTION;
+use bald_coff_types::IMAGE_REL_ARM64_ADDR32NB;
+use bald_coff_types::IMAGE_REL_ARM64_SECREL;
+use bald_coff_types::IMAGE_REL_ARM64_SECTION;
+use bald_coff_types::IMAGE_SCN_CNT_CODE;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_output_field::Field;
-use bald_pe_pdb as pdb;
-use bald_pe_write_plan::{Comdat, Def, NO_RVA, OutSec, Placement, comdat_info};
+use bald_pe_comdat::Comdat;
+use bald_pe_write_plan::Def;
+use bald_pe_write_plan::NO_RVA;
+use bald_pe_write_plan::OutSec;
+use bald_pe_write_plan::Placement;
+use bald_pe_comdat::comdat_info;
 use rayon::prelude::*;
 use std::ops::Range;
 
@@ -41,12 +51,12 @@ pub struct ModuleMetadata<'a, 'data> {
 pub fn collect_pdb_modules_with_metadata<'a>(
     objects: &'a [CoffObject<'a>],
     placements: &[Vec<Placement>],
-    defs: &bald_pe_write_plan::names::NameMap<'_, Def>,
+    defs: &bald_pe_names::names::NameMap<'_, Def>,
     local_rva: &[Vec<u64>],
     outsecs: &[OutSec],
     out_to_pe_section: &[u16],
     metadata: ModuleMetadata<'_, 'a>,
-) -> Result<Vec<pdb::Module<'a>>> {
+) -> Result<Vec<bald_pdb_model::Module<'a>>> {
     let relocation_context = DebugRelocationContext {
         placements,
         definitions: defs,
@@ -56,7 +66,7 @@ pub fn collect_pdb_modules_with_metadata<'a>(
     };
     // Indexed collection retains object order for stable PDB stream numbers
     // and deterministic error selection while each module is independent.
-    let modules: Vec<Result<pdb::Module<'a>>> = objects
+    let modules: Vec<Result<bald_pdb_model::Module<'a>>> = objects
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
@@ -82,12 +92,12 @@ pub fn collect_pdb_modules_with_metadata<'a>(
 fn collect_pdb_module<'a>(
     object: &'a CoffObject<'a>,
     object_index: usize,
-    defs: &bald_pe_write_plan::names::NameMap<'_, Def>,
+    defs: &bald_pe_names::names::NameMap<'_, Def>,
     context: &DebugRelocationContext<'_, '_>,
     record_patches: bool,
     comdats: Option<&[Option<Comdat<'a>>]>,
     public_sources: Option<&[usize]>,
-) -> Result<pdb::Module<'a>> {
+) -> Result<bald_pdb_model::Module<'a>> {
     let object_rvas = context.local_rvas.get(object_index).with_context(|| {
         format!(
             "{}: PDB symbol state is missing object {object_index}",
@@ -167,7 +177,7 @@ fn collect_pdb_module<'a>(
                     String::from_utf8_lossy(name)
                 )
             })?;
-        symbols.push(pdb::PublicSymbol {
+        symbols.push(bald_pdb_model::PublicSymbol {
             name,
             section,
             offset,
@@ -175,7 +185,7 @@ fn collect_pdb_module<'a>(
         });
     }
 
-    let mut module = pdb::Module {
+    let mut module = bald_pdb_model::Module {
         name: object.name.clone(),
         symbols,
         types: &[],
@@ -211,7 +221,7 @@ fn collect_pdb_module<'a>(
     }
     let mut debug = Vec::new();
     for (section_index, section) in object.sections.iter().enumerate() {
-        if bald_coff::is_codeview_type_section(object.section_name_at(section_index)) {
+        if bald_coff_types::is_codeview_type_section(object.section_name_at(section_index)) {
             if !module.types.is_empty() {
                 bail!("{}: multiple CodeView type sections", object.name);
             }
@@ -255,7 +265,7 @@ fn collect_pdb_module<'a>(
             (record_patches
                 && dead.is_empty()
                 && !matches!(comdats[section_index], Some(Comdat::Leader { selection, .. })
-                    if selection != bald_coff::IMAGE_COMDAT_SELECT_ANY))
+                    if selection != bald_coff_types::IMAGE_COMDAT_SELECT_ANY))
             .then_some(section_index),
         )
         .with_context(|| format!("{}: collecting CodeView symbols", object.name))?;
@@ -273,7 +283,7 @@ fn collect_pdb_module<'a>(
 
 struct DebugRelocationContext<'a, 'data> {
     placements: &'a [Vec<Placement>],
-    definitions: &'a bald_pe_write_plan::names::NameMap<'data, Def>,
+    definitions: &'a bald_pe_names::names::NameMap<'data, Def>,
     local_rvas: &'a [Vec<u64>],
     output_sections: &'a [OutSec],
     pe_section_numbers: &'a [u16],
@@ -454,14 +464,14 @@ fn direct_c13_ranges(kind: u32, data: &[u8]) -> Option<Vec<Range<usize>>> {
 }
 
 #[cfg(test)]
-fn append_c13_records(debug: &[u8], strings: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
+fn append_c13_records(debug: &[u8], strings: &[u8], module: &mut bald_pdb_model::Module<'_>) -> Result<()> {
     append_c13_records_with_patches(debug, strings, module, None)
 }
 
 fn append_c13_records_with_patches(
     debug: &[u8],
     strings: &[u8],
-    module: &mut pdb::Module<'_>,
+    module: &mut bald_pdb_model::Module<'_>,
     section: Option<usize>,
 ) -> Result<()> {
     if debug.get(..4) != Some(&4u32.to_le_bytes()) {
@@ -491,7 +501,7 @@ fn append_c13_records_with_patches(
             let ranges = direct_c13_ranges(kind, data);
             module
                 .c13_patches
-                .extend(ranges.into_iter().flatten().map(|range| pdb::C13Patch {
+                .extend(ranges.into_iter().flatten().map(|range| bald_pdb_model::C13Patch {
                     section,
                     input: input + range.start,
                     c13: record + 8 + range.start,
@@ -575,7 +585,7 @@ fn append_c13_records_with_patches(
     Ok(())
 }
 
-fn append_symbols(data: &[u8], strings: &[u8], module: &mut pdb::Module<'_>) -> Result<()> {
+fn append_symbols(data: &[u8], strings: &[u8], module: &mut bald_pdb_model::Module<'_>) -> Result<()> {
     let mut at = 0;
     while at < data.len() {
         let length = bald_binary_read::read_u16_le(data, at).context("truncated CodeView symbol")?
@@ -678,7 +688,7 @@ mod tests {
         ];
         let placements = vec![vec![Placement::default()]; 2];
         let out = placements[0][0].out;
-        let defs = bald_pe_write_plan::names::NameMap::from_groups(
+        let defs = bald_pe_names::names::NameMap::from_groups(
             &[vec![
                 (b"dup".as_slice(), Def::from_input(100, out, 1, 0)),
                 (b"keep".as_slice(), Def::from_input(101, out, 0, 1)),
@@ -741,8 +751,8 @@ mod tests {
         );
     }
 
-    fn empty_module() -> pdb::Module<'static> {
-        pdb::Module {
+    fn empty_module() -> bald_pdb_model::Module<'static> {
+        bald_pdb_model::Module {
             name: "object.o".to_string(),
             symbols: Vec::new(),
             types: &[],

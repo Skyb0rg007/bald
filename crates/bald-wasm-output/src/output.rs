@@ -18,7 +18,7 @@ impl Staged {
             .unwrap_or(Path::new("."));
         let mut file =
             tempfile::NamedTempFile::new_in(parent).context("creating WebAssembly output")?;
-        let mut sparse = bald_output_io::SparseFileWriter::new(file.as_file_mut())?;
+        let mut sparse = bald_output_bytes::SparseFileWriter::new(file.as_file_mut())?;
         let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut sparse);
         writer.write_all(prefix)?;
         crate::segments::write_data(&mut writer, segments, memory64)?;

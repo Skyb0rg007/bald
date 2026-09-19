@@ -11,3 +11,6 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-pool-topology = { path = "../bald-pool-topology" }
 bald-timing = { path = "../bald-timing" }
+
+[lints]
+workspace = true

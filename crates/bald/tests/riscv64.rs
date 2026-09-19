@@ -13,9 +13,12 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support::cross::{gcc_file, gnu_and_qemu};
-use bald_test_support::elf_tools::{read_at_va, readelf, sym_addr};
-use bald_test_support::fs::make_file_link;
+use bald_test_support_base::cross::gcc_file;
+use bald_test_support_base::cross::gnu_and_qemu;
+use bald_test_support_base::elf_tools::read_at_va;
+use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::sym_addr;
+use bald_test_support_base::fs::make_file_link;
 
 fn tools() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

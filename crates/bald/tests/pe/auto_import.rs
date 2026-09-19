@@ -1,4 +1,4 @@
-use bald_test_support::pe::*;
+use bald_test_support_pe::pe::*;
 use std::{
     path::Path,
     process::{Command, Output},

@@ -1,7 +1,7 @@
 //! LLVM-matched reader for the Wasm driver's resolution fields.
 //! No LLVM handles cross this boundary; reader and session remain thread-local.
 use anyhow::{ensure, Result};
-use bald_dynamic_library::library::{self, DynamicLibrary};
+use bald_dynamic_library::library::DynamicLibrary;
 use bald_llvm_lto_types::ModuleMetadata;
 use std::{
     borrow::Cow,
@@ -30,7 +30,7 @@ impl Reader {
     pub fn open(path: &Path, llvm_version: &str) -> Result<Self> {
         let library = DynamicLibrary::open(path)?;
         type Version = unsafe extern "C" fn() -> *const c_char;
-        let version = library::symbol!(&library, "bald_wasm_metadata_version", Version);
+        let version = bald_dynamic_library::symbol!(&library, "bald_wasm_metadata_version", Version);
         // SAFETY: this ABI returns a static NUL-terminated string
         // owned by the live library. Check null before reading it.
         let version = unsafe { version() };
@@ -40,8 +40,8 @@ impl Reader {
             llvm_version == format!("LLVM version {version}"),
             "Wasm metadata reader LLVM {version} does not match libLTO ({llvm_version})"
         );
-        let read = library::symbol!(&library, "bald_wasm_metadata", Read);
-        let runtime_libcalls_for = library::symbol!(
+        let read = bald_dynamic_library::symbol!(&library, "bald_wasm_metadata", Read);
+        let runtime_libcalls_for = bald_dynamic_library::symbol!(
             &library,
             "bald_wasm_runtime_libcalls_for",
             RuntimeLibcallsFor

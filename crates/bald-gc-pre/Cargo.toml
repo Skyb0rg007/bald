@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-cache-gc-codec = { path = "../bald-cache-gc-codec" }
 bald-gc-edges = { path = "../bald-gc-edges" }
 anyhow.workspace = true
 rayon.workspace = true
@@ -16,3 +17,6 @@ bald-input-cache-store = { path = "../bald-input-cache-store" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-script-sections = { path = "../bald-script-sections" }
+
+[lints]
+workspace = true

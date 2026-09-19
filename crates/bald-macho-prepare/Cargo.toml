@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 rustc-hash.workspace = true
@@ -15,3 +16,6 @@ bald-macho-icf = { path = "../bald-macho-icf" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-live = { path = "../bald-macho-live" }
 bald-macho-names = { path = "../bald-macho-names" }
+
+[lints]
+workspace = true

@@ -3,7 +3,10 @@ use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
 use bald_error::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
-use bald_input_format::{Detection, ElfArch, InputFormat, detect_with_elf_arch};
+use bald_input_format::Detection;
+use bald_elf::Arch as ElfArch;
+use bald_input_format::InputFormat;
+use bald_input_format::detect_with_elf_arch;
 use bald_output_io::OutputTransaction;
 use bald_pool as pool;
 use bald_process_lifetime::ProcessLifetime;
@@ -536,7 +539,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     );
     let output_transaction = OutputTransaction::default();
     let execution = bald_elf_driver::LinkExecution {
-        runtime: bald_elf_driver::LinkRuntime {
+        runtime: bald_elf_prepare::LinkRuntime {
             workers: worker_environment,
             route: &route_config,
             riscv64: riscv64_input,
@@ -747,7 +750,7 @@ fn link<'arg: 'link, 'link>(
     args: &Args<'arg>,
     timer: &mut Timer,
     input_format: InputFormat,
-    pe_route: Option<pool::PeRoute>,
+    pe_route: Option<bald_pool_policy::PeRoute>,
     execution: bald_elf_driver::LinkExecution<'_>,
     cache_commit: bald_input_cache_state::CacheCommit<'link>,
 ) -> bald_error::Result<()> {
@@ -811,7 +814,7 @@ fn link<'arg: 'link, 'link>(
             };
         }
         InputFormat::Coff => {
-            let request = bald_pe_driver::LinkRequest {
+            let request = bald_pe_driver_relink::LinkRequest {
                 worker_route: pe_route,
                 inputs: &args.common.inputs,
                 lib_dirs: &args.common.lib_dirs,
@@ -825,13 +828,13 @@ fn link<'arg: 'link, 'link>(
                 options: &args.pe,
                 gc_sections: args.elf.layout.gc_sections,
                 icf: match args.common.icf {
-                    bald_args_common::IcfArg::None => bald_pe_driver::IcfMode::None,
-                    bald_args_common::IcfArg::Safe => bald_pe_driver::IcfMode::Safe,
-                    bald_args_common::IcfArg::All => bald_pe_driver::IcfMode::All,
+                    bald_args_common::IcfArg::None => bald_pe_write_plan::IcfMode::None,
+                    bald_args_common::IcfArg::Safe => bald_pe_write_plan::IcfMode::Safe,
+                    bald_args_common::IcfArg::All => bald_pe_write_plan::IcfMode::All,
                 },
                 incremental: args.elf.linking.incremental,
             };
-            if let Some(result) = bald_pe_driver::try_relink(
+            if let Some(result) = bald_pe_driver_relink::relink::try_relink(
                 input_context,
                 cache_commit,
                 &request,

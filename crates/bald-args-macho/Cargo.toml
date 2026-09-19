@@ -3,3 +3,6 @@ name = "bald-args-macho"
 version.workspace = true
 edition.workspace = true
 
+
+[lints]
+workspace = true

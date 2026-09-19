@@ -12,3 +12,6 @@ hashbrown.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 bald-binary-write = { path = "../bald-binary-write" }
 bald-ragged-table = { path = "../bald-ragged-table" }
+
+[lints]
+workspace = true

@@ -1,5 +1,7 @@
 use anyhow::{Context, Result, bail};
-use bald_coff::{CoffObject, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SCN_CNT_CODE;
+use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
 use bald_pe_export as export;
 use bald_pe_pdb as pdb;
 use bald_pe_write_debug::{ModuleMetadata, collect_pdb_modules_with_metadata};
@@ -8,7 +10,8 @@ use bald_pe_write_types::ExportSymbol;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::symbols::{ImportAddresses, Symbols};
+use bald_pe_image_layout::symbols::ImportAddresses;
+use bald_pe_image_layout::symbols::Symbols;
 
 pub fn write_exports(
     file: &mut [u8],
@@ -106,13 +109,13 @@ pub fn import_directories(prepared: &Prepared<'_>, addresses: &ImportAddresses) 
     [0; 4]
 }
 
-pub fn type_sources<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<pdb::TypeSource<'a>>> {
+pub fn type_sources<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<bald_pdb_model::TypeSource<'a>>> {
     objects
         .par_iter()
         .map(|object| {
             let mut types = &[][..];
             for (index, section) in object.sections.iter().enumerate() {
-                if bald_coff::is_codeview_type_section(object.section_name_at(index)) {
+                if bald_coff_types::is_codeview_type_section(object.section_name_at(index)) {
                     anyhow::ensure!(
                         types.is_empty(),
                         "{}: multiple CodeView type sections",
@@ -121,7 +124,7 @@ pub fn type_sources<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<pdb::TypeSo
                     types = object.section_data(section);
                 }
             }
-            Ok(pdb::TypeSource {
+            Ok(bald_pdb_model::TypeSource {
                 name: &object.name,
                 types,
             })
@@ -131,7 +134,7 @@ pub fn type_sources<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<pdb::TypeSo
 
 pub struct PdbOutput {
     pub bytes: Option<Vec<u8>>,
-    pub patches: Vec<Vec<pdb::C13Patch>>,
+    pub patches: Vec<Vec<bald_pdb_model::C13Patch>>,
     pub states: Vec<Vec<u8>>,
 }
 
@@ -145,7 +148,7 @@ pub fn pdb(
     section_numbers: &[u16],
     image: &[u8],
     phase: &mut dyn FnMut(&str),
-    writer: Option<&mut pdb::OutputWriter<'_>>,
+    writer: Option<&mut bald_pdb_model::OutputWriter<'_>>,
     prepared_types: Option<pdb::PreparedTypes<'_>>,
 ) -> Result<PdbOutput> {
     let Some(debug) = &prepared.debug_plan else {
@@ -191,7 +194,7 @@ pub fn pdb(
     phase("pe-pdb-collect-modules");
     // Keep module/input-section order while each object's contribution scan
     // runs independently. The first contribution still identifies its module.
-    let grouped: Vec<Result<Vec<pdb::Contribution>>> = objects
+    let grouped: Vec<Result<Vec<bald_pdb_model::Contribution>>> = objects
         .par_iter()
         .enumerate()
         .map(|(module, object)| {
@@ -210,7 +213,7 @@ pub fn pdb(
                 if number == 0 {
                     continue;
                 }
-                contributions.push(pdb::Contribution {
+                contributions.push(bald_pdb_model::Contribution {
                     module: u16::try_from(module).context("PDB module index exceeds u16")?,
                     section: number,
                     offset: u32::try_from(placement.off)

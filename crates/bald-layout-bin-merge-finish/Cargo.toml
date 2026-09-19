@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-error = { path = "../bald-error" }
 bald-input-storage = { path = "../bald-input-storage" }
@@ -20,3 +21,6 @@ bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-ragged-table = { path = "../bald-ragged-table" }
 bald-script-sections = { path = "../bald-script-sections" }
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 //! Windows PE/COFF core and end-to-end runtime tests.
 
-use bald_test_support::pe::*;
+use bald_test_support_pe::pe::*;
 use std::{
     path::{Path, PathBuf},
     process::Command,

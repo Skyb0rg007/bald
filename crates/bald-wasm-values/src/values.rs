@@ -1,6 +1,8 @@
 //! Dense optional values keyed by stable input object/item coordinates.
-use crate::link::Ref;
-use bald_ragged_table::{DenseRange, RaggedTable};
+
+use bald_wasm_binary::Ref;
+use bald_ragged_table::dense::DenseRange;
+use bald_ragged_table::RaggedTable;
 use std::ops::Index;
 
 pub struct SymbolValues {
@@ -266,7 +268,7 @@ impl ResolutionCache {
             }))
         } else {
             Self::Wide(RaggedTable::from_fn(lengths, |_, _| {
-                std::cell::Cell::new(Ref::EMPTY)
+                std::cell::Cell::new(bald_wasm_binary::Ref::EMPTY)
             }))
         }
     }
@@ -497,7 +499,7 @@ mod alias_prefill_tests {
                 let lengths = [0, 17000, 9];
                 let mut cache = if wide {
                     ResolutionCache::Wide(RaggedTable::from_fn(lengths, |_, _| {
-                        std::cell::Cell::new(Ref::EMPTY)
+                        std::cell::Cell::new(bald_wasm_binary::Ref::EMPTY)
                     }))
                 } else {
                     ResolutionCache::new(lengths)

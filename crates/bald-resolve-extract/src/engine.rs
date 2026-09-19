@@ -9,7 +9,10 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
 use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};
 
-use crate::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
+use bald_resolve_extract_types::ExtractionInput;
+use bald_resolve_extract_types::ExtractionView;
+use bald_resolve_extract_types::WhyExtract;
+use bald_resolve_extract_types::WhyReferrer;
 
 const NO_DEF: u8 = 0;
 const WEAK_DEF: u8 = 1;

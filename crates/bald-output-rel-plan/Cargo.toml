@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bytemuck.workspace = true
@@ -14,3 +15,6 @@ bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-types = { path = "../bald-layout-types" }
+
+[lints]
+workspace = true

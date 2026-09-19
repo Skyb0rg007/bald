@@ -7,3 +7,6 @@ edition.workspace = true
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
+
+[lints]
+workspace = true

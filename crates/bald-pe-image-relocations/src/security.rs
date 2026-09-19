@@ -1,8 +1,15 @@
 //! Control-flow guard tables: reserve space before layout, resolve RVAs afterwards.
-use crate::symbols::{ImportAddresses, Symbols};
+use bald_pe_image_layout::symbols::ImportAddresses;
+use bald_pe_image_layout::symbols::Symbols;
 use anyhow::{Context, Result, ensure};
-use bald_coff::{CoffObject, IMAGE_SCN_MEM_EXECUTE, SymbolId};
-use bald_pe_write_plan::{Comdat, Def, NO_RVA, PeOptions, comdat_info};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SCN_MEM_EXECUTE;
+use bald_coff_types::SymbolId;
+use bald_pe_comdat::Comdat;
+use bald_pe_write_plan::Def;
+use bald_pe_write_plan::NO_RVA;
+use bald_pe_write_plan::PeOptions;
+use bald_pe_comdat::comdat_info;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use rayon::prelude::*;
@@ -100,7 +107,7 @@ pub fn reserve(
                             symbol.storage_class != 0,
                             "CFG metadata references an auxiliary symbol"
                         );
-                        entries[kind].push(Target::Input(oi, SymbolId::from_u32(index), true));
+                        entries[kind].push(Target::Input(oi, bald_coff_types::SymbolId::from_u32(index), true));
                         if kind == 1 {
                             let name = object
                                 .symbol_name(symbol)
@@ -148,7 +155,7 @@ pub fn reserve(
             let size = u64::try_from(table.entries.len())?
                 .checked_mul(4)
                 .context("CFG table size overflows u64")?;
-            let (index, offset) = crate::layout::reserve_rdata(prepared, size)?;
+            let (index, offset) = bald_pe_image_layout::layout::reserve_rdata(prepared, size)?;
             table.out = Some(index);
             table.offset = offset;
         }

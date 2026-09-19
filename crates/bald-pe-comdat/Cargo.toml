@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-coff-types = { path = "../bald-coff-types" }
 bald-pe-names = { path = "../bald-pe-names" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
@@ -12,3 +13,6 @@ rayon.workspace = true
 rustc-hash.workspace = true
 bald-coff = { path = "../bald-coff" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
+
+[lints]
+workspace = true

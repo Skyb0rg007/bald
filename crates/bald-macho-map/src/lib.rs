@@ -1,6 +1,7 @@
 use bald_macho_core::{Arch, MachoPlacements, OutSec};
 use bald_macho_ids::{AtomId, OutputSectionId};
-use bald_macho_input::{MachoDylib, MachoObject};
+use bald_macho_dylib::MachoDylib;
+use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable};
 use std::path::Path;
 

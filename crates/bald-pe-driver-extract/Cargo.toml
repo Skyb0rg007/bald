@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-archive-providers = { path = "../bald-archive-providers" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-name-table = { path = "../bald-name-table" }
@@ -16,3 +19,6 @@ bald-coff-archive = { path = "../bald-coff-archive" }
 bald-input-storage = { path = "../bald-input-storage" }
 rayon.workspace = true
 rustc-hash.workspace = true
+
+[lints]
+workspace = true

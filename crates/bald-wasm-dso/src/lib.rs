@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod dso;
-mod interface;
+pub mod interface;
 
 use bald_wasm_binary::binary;
 

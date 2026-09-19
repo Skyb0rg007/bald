@@ -10,3 +10,6 @@ fuzzing = []
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 libc.workspace = true
+
+[lints]
+workspace = true

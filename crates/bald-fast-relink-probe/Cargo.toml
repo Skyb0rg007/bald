@@ -8,3 +8,6 @@ bald-args-common = { path = "../bald-args-common" }
 bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+
+[lints]
+workspace = true

@@ -7,3 +7,6 @@ edition.workspace = true
 bald-error = { path = "../bald-error" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-script-types = { path = "../bald-script-types" }
+
+[lints]
+workspace = true

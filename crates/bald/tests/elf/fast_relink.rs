@@ -2,10 +2,10 @@
 
 //! ELF end-to-end tests: fast relink.
 
-use bald_test_support::elf_cache::*;
-use bald_test_support::elf_core::*;
-use bald_test_support::elf_dynamic::*;
-use bald_test_support::elf_libc::*;
+use bald_test_support_elf::elf_cache::*;
+use bald_test_support_base::elf_core::*;
+use bald_test_support_dynamic::elf_dynamic::*;
+use bald_test_support_base::elf_libc::*;
 use std::process::Command;
 
 #[test]

@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support::elf_tools::readelf;
+use bald_test_support_base::elf_tools::readelf;
 
 /// Can this host build and run 32-bit x86 programs? Both halves matter: a
 /// container may have the compiler's 32-bit support and a kernel without

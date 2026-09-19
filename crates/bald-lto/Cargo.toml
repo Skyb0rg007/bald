@@ -7,3 +7,6 @@ edition.workspace = true
 bald-lto-input-fd = { path = "../bald-lto-input-fd" }
 anyhow.workspace = true
 libc.workspace = true
+
+[lints]
+workspace = true

@@ -44,30 +44,30 @@ impl Lib {
     pub fn open(path: &Path) -> Result<Self> {
         let handle = DynamicLibrary::open(path)?;
         Ok(Self {
-            module_create_local: library::symbol!(
+            module_create_local: bald_dynamic_library::symbol!(
                 &handle,
                 "lto_module_create_in_local_context",
                 ModuleCreateLocal
             ),
-            module_get_num_symbols: library::symbol!(
+            module_get_num_symbols: bald_dynamic_library::symbol!(
                 &handle,
                 "lto_module_get_num_symbols",
                 ModuleGetNumSymbols
             ),
-            module_get_symbol_name: library::symbol!(
+            module_get_symbol_name: bald_dynamic_library::symbol!(
                 &handle,
                 "lto_module_get_symbol_name",
                 ModuleGetSymbolName
             ),
-            module_get_symbol_attribute: library::symbol!(
+            module_get_symbol_attribute: bald_dynamic_library::symbol!(
                 &handle,
                 "lto_module_get_symbol_attribute",
                 ModuleGetSymbolAttribute
             ),
-            module_dispose: library::symbol!(&handle, "lto_module_dispose", ModuleDispose),
-            module_target: library::symbol!(&handle, "lto_module_get_target_triple", ModuleString),
-            module_linkeropts: library::symbol!(&handle, "lto_module_get_linkeropts", ModuleString),
-            get_error_message: library::symbol!(&handle, "lto_get_error_message", GetErrorMessage),
+            module_dispose: bald_dynamic_library::symbol!(&handle, "lto_module_dispose", ModuleDispose),
+            module_target: bald_dynamic_library::symbol!(&handle, "lto_module_get_target_triple", ModuleString),
+            module_linkeropts: bald_dynamic_library::symbol!(&handle, "lto_module_get_linkeropts", ModuleString),
+            get_error_message: bald_dynamic_library::symbol!(&handle, "lto_get_error_message", GetErrorMessage),
             path: path.to_owned(),
             _handle: handle,
         })

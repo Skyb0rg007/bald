@@ -1,8 +1,9 @@
 use anyhow::{Context, Result};
 use bald_input_types as input;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::Placement;
-use bald_resolve_extract::{WhyExtract, WhyReferrer};
+use bald_layout_placement::Placement;
+use bald_resolve_extract_types::WhyExtract;
+use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]

@@ -49,7 +49,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub file_indices: &'a [usize],
     pub merge_pipeline: Option<&'a bald_layout_bin_merge_scan::MergePipeline<'link>>,
     pub bin_options: bald_layout_bin_core::BinOptions<'a>,
-    pub phase1: resolve_run::Phase1<'link>,
+    pub phase1: bald_resolve_shards::Phase1<'link>,
     pub discarded: Vec<Option<Vec<bool>>>,
     pub gc_work: GcWork<'link>,
 }
@@ -63,8 +63,8 @@ pub enum GcWork<'link> {
 }
 
 enum ResolveArm<'link> {
-    WithoutGc(resolve_run::ResolveMid<'link>),
-    GcAfterResolve(resolve_run::ResolveMid<'link>, bald_gc_pre::GcPre<'link>),
+    WithoutGc(bald_resolve_shards::ResolveMid<'link>),
+    GcAfterResolve(bald_resolve_shards::ResolveMid<'link>, bald_gc_pre::GcPre<'link>),
     GcOverlapped {
         resolution: resolve_types::Resolution<'link>,
         early: bald_gc_mark::GcEarly<'link>,
@@ -98,7 +98,7 @@ pub fn run<'link>(
         mut discarded,
         gc_work,
     } = request;
-    let empty_deletions = bald_layout_types::Deletions::default();
+    let empty_deletions = bald_layout_placement::Deletions::default();
     let overlap_gc = gc.enabled
         && resolve.defsyms.is_empty()
         && resolve.defsym_aliases.is_empty()
@@ -108,7 +108,7 @@ pub fn run<'link>(
         .script
         .map(|sections| sections.symbols())
         .unwrap_or_default();
-    let finish = |mid: resolve_run::ResolveMid<'link>| {
+    let finish = |mid: bald_resolve_shards::ResolveMid<'link>| {
         resolve_run::resolve_finish(
             diagnostics,
             mid,
@@ -132,7 +132,7 @@ pub fn run<'link>(
     };
     let (resolve_arm, pre_core) = rayon::join(
         || -> anyhow::Result<ResolveArm<'link>> {
-            let mid = resolve_run::resolve_mid(
+            let mid = bald_resolve_shards::resolve_mid(
                 input_context.storage(),
                 files,
                 &discarded,

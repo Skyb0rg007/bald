@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-types = { path = "../bald-wasm-types" }
 bald-wasm-inputs = { path = "../bald-wasm-inputs" }
 bald-wasm-tables = { path = "../bald-wasm-tables" }
 bald-wasm-segments = { path = "../bald-wasm-segments" }
@@ -20,3 +21,6 @@ anyhow.workspace = true
 hashbrown.workspace = true
 bald-ragged-table = { path = "../bald-ragged-table" }
 bald-timing = { path = "../bald-timing" }
+
+[lints]
+workspace = true

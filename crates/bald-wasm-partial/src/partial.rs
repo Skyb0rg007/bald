@@ -1,7 +1,11 @@
 //! LLVM relocatable output. Keep symbolic relocations for the next link while
 //! assigning fresh type, function, global, tag and segment indices.
 use crate::values::IndexedValues;
-use crate::{Options, binary::*, link::Ref, object::*};
+
+use crate::Options;
+use crate::binary::*;
+use bald_wasm_binary::Ref;
+use crate::object::*;
 use anyhow::{Context, Result, ensure};
 use hashbrown::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,7 +74,7 @@ pub fn link<'a>(
     opts: &Options,
     objects: &[Object<'a>],
     active: &[bool],
-    defs: &crate::link::Definitions<'a>,
+    defs: &bald_wasm_definitions::definitions::Definitions<'a>,
     roots: &[String],
 ) -> Result<Vec<u8>> {
     let live: Vec<_> = objects
@@ -86,13 +90,13 @@ pub fn link<'a>(
         "memory width mismatch in partial link"
     );
     let need_table = live.iter().any(|(_, o)| {
-        o.tables.iter().any(|t| t.name == crate::tables::INDIRECT)
+        o.tables.iter().any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
             || o.global_refs.iter().flatten().any(|r| r.kind == 0)
     });
     let table64 = live.iter().any(|(_, o)| {
         o.tables
             .iter()
-            .any(|t| t.name == crate::tables::INDIRECT && t.ty == 4)
+            .any(|t| t.name == bald_wasm_types::table_type::INDIRECT && t.ty == 4)
     });
     let ptr_type = if memory64 { 0x7e } else { 0x7f };
     let features = crate::features::collect(opts, objects, active)?;
@@ -188,7 +192,7 @@ pub fn link<'a>(
         &type_maps,
         need_table.then_some((
             true,
-            crate::tables::TableType {
+            bald_wasm_types::table_type::TableType {
                 element: 0x70,
                 wide: table64,
                 minimum: 0,
@@ -257,7 +261,7 @@ pub fn link<'a>(
         if s.kind != 2 {
             import.ty = type_maps[r.0][import.ty as usize];
         } else {
-            import.ty = crate::types::remap_value(global_type(object, s), &type_maps[r.0])?;
+            import.ty = bald_wasm_value_types::remap_value(global_type(object, s), &type_maps[r.0])?;
         }
         let key = (s.kind, import.module, import.name);
         let (index, ty) = *import_ids.entry(key).or_insert_with(|| {
@@ -526,7 +530,7 @@ pub fn link<'a>(
             }
             2 => {
                 p.push(3);
-                crate::types::write_global(&mut p, import.ty);
+                bald_wasm_value_types::write_global(&mut p, import.ty);
             }
             4 => {
                 p.extend([4, 0]);
@@ -573,8 +577,8 @@ pub fn link<'a>(
         uint(&mut p, globals.len() as u32);
         let mut rels = vec![];
         for &(oi, gi) in &globals {
-            let ty = crate::types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?;
-            crate::types::write_global(&mut p, ty);
+            let ty = bald_wasm_value_types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?;
+            bald_wasm_value_types::write_global(&mut p, ty);
             let (bytes, mut relocs) = patch(oi, &objects[oi].defined_globals[gi], Some(gi), false)?;
             for r in &mut relocs {
                 r.offset += p.len();
@@ -884,7 +888,7 @@ pub fn link<'a>(
             global_names[index as usize].get_or_insert(objects[r.0].symbols[r.1].name);
         }
         if let Some(index) = tables.indirect {
-            table_names[index as usize] = Some(crate::tables::INDIRECT);
+            table_names[index as usize] = Some(bald_wasm_types::table_type::INDIRECT);
         }
         let data_names = data_layout
             .groups

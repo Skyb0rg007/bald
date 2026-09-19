@@ -42,8 +42,12 @@ use bald_elf::{
 use bald_elf_abi::{Rela, Sym};
 use bald_input_types::{FileRef, InputSectionId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
-use bald_ragged_table::DenseRange;
+use bald_layout_placement::DROPPED;
+use bald_layout_placement::Deletions;
+use bald_layout_placement::EH_FRAME_SEC;
+use bald_layout_placement::MERGE_SEC;
+use bald_layout_placement::Placement;
+use bald_ragged_table::dense::DenseRange;
 use rustc_hash::FxHashMap;
 
 /// Is `relas[i]` immediately followed by an `R_RISCV_RELAX` at the same
@@ -323,7 +327,7 @@ struct SectionCache {
 
 struct CachedGpPlan {
     reaches: Vec<bool>,
-    deletions: Option<bald_layout_types::SectionDels>,
+    deletions: Option<bald_layout_placement::SectionDels>,
 }
 
 impl SectionCache {
@@ -367,7 +371,7 @@ impl SectionCache {
         cache
     }
 
-    fn reusable_plan(&self, reaches: &[bool]) -> Option<&Option<bald_layout_types::SectionDels>> {
+    fn reusable_plan(&self, reaches: &[bool]) -> Option<&Option<bald_layout_placement::SectionDels>> {
         self.previous_gp_plan
             .as_ref()
             .filter(|plan| plan.reaches == reaches)
@@ -690,7 +694,7 @@ impl<'a, 'link> Planner<'a, 'link> {
                         );
                         rebase.sort_unstable();
                         rebase.dedup();
-                        Some(bald_layout_types::SectionDels::with_rebase(dels, rebase))
+                        Some(bald_layout_placement::SectionDels::with_rebase(dels, rebase))
                     } else {
                         None
                     };
@@ -830,7 +834,7 @@ mod tests {
         assert!(cache.reusable_plan(&[true, false]).is_none());
         cache.previous_gp_plan = Some(CachedGpPlan {
             reaches: vec![true, false],
-            deletions: Some(bald_layout_types::SectionDels::new(vec![(8, 4)])),
+            deletions: Some(bald_layout_placement::SectionDels::new(vec![(8, 4)])),
         });
         assert_eq!(
             cache

@@ -1,6 +1,6 @@
 //! Windows ARM64 PE/COFF tests.
 
-use bald_test_support::pe::*;
+use bald_test_support_pe::pe::*;
 use std::process::Command;
 
 /// ARM64 (aarch64) PE: the same pipeline with the ARM64 relocations —
@@ -732,7 +732,7 @@ fn delayed_imports_preserve_arm64_integer_vector_and_indirect_result_arguments()
         "int sum(void){return 0;} int mixed(void){return 0;} int aggregate(void){return 0;}",
     );
     let library = t.path("delay-provider.lib");
-    let output = Command::new(bald_test_support::bald_executable())
+    let output = Command::new(bald_test_support_base::bald_executable())
         .args([
             "--no-fork",
             "/DLL",
@@ -778,7 +778,7 @@ int entry(void){
 }
 "#);
     let image = t.path("arm-delay.exe");
-    let output = Command::new(bald_test_support::bald_executable())
+    let output = Command::new(bald_test_support_base::bald_executable())
         .args([
             "--no-fork",
             "/ENTRY:entry",

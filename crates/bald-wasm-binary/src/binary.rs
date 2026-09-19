@@ -60,7 +60,7 @@ impl<'a> Reader<'a> {
         // The common decoder accepts ten-byte u64 encodings; Wasm's u32
         // fields allow at most five, even when a longer encoding fits u32.
         let end = self.bytes.len().min(self.pos.saturating_add(5));
-        let value = bald_binary_read::read_uleb128(&self.bytes[..end], &mut self.pos)
+        let value = bald_binary_read::leb128::read_uleb128(&self.bytes[..end], &mut self.pos)
             .map_err(|e| anyhow::anyhow!("invalid u32 LEB128: {e:?}"))?;
         value.try_into().context("u32 LEB128 overflow")
     }
@@ -96,7 +96,7 @@ impl<'a> Reader<'a> {
     }
     fn i32_general(&mut self) -> Result<i32> {
         let end = self.bytes.len().min(self.pos.saturating_add(5));
-        let value = bald_binary_read::read_sleb128(&self.bytes[..end], &mut self.pos)
+        let value = bald_binary_read::leb128::read_sleb128(&self.bytes[..end], &mut self.pos)
             .map_err(|e| anyhow::anyhow!("invalid i32 LEB128: {e:?}"))?;
         value.try_into().context("i32 LEB128 overflow")
     }
@@ -113,7 +113,7 @@ impl<'a> Reader<'a> {
     }
     fn i33_multibyte(&mut self) -> Result<i64> {
         let end = self.bytes.len().min(self.pos.saturating_add(5));
-        let value = bald_binary_read::read_sleb128(&self.bytes[..end], &mut self.pos)
+        let value = bald_binary_read::leb128::read_sleb128(&self.bytes[..end], &mut self.pos)
             .map_err(|e| anyhow::anyhow!("invalid i33 LEB128: {e:?}"))?;
         ensure!(
             (-(1i64 << 32)..=i64::from(u32::MAX)).contains(&value),
@@ -122,12 +122,12 @@ impl<'a> Reader<'a> {
         Ok(value)
     }
     pub fn u64(&mut self) -> Result<u64> {
-        bald_binary_read::read_uleb128(self.bytes, &mut self.pos)
+        bald_binary_read::leb128::read_uleb128(self.bytes, &mut self.pos)
             .map_err(|e| anyhow::anyhow!("invalid u64 LEB128: {e:?}"))
     }
     #[inline]
     pub fn i64(&mut self) -> Result<i64> {
-        bald_binary_read::read_sleb128(self.bytes, &mut self.pos)
+        bald_binary_read::leb128::read_sleb128(self.bytes, &mut self.pos)
             .map_err(|e| anyhow::anyhow!("invalid i64 LEB128: {e:?}"))
     }
     pub fn address(&mut self, memory64: bool) -> Result<u64> {

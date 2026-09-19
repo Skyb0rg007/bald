@@ -2,8 +2,7 @@
 
 use std::ops::{Index, IndexMut};
 
-mod dense;
-pub use dense::DenseRange;
+pub mod dense;
 
 /// A rectangular-in-ownership, ragged-in-shape table.
 ///

@@ -17,7 +17,10 @@ use rustc_hash::FxHashMap;
 
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
 use bald_layout_script_types::{EhFrameFragmentId, EhFrames, Frag, FragKind};
-use bald_layout_types::{DROPPED, EH_FRAME_SEC, GotTarget, Placement};
+use bald_layout_placement::DROPPED;
+use bald_layout_placement::EH_FRAME_SEC;
+use bald_layout_types::GotTarget;
+use bald_layout_placement::Placement;
 use bald_resolve_types::Resolution;
 
 // DW_EH_PE pointer encodings
@@ -56,23 +59,23 @@ impl<'a> Reader<'a> {
         Ok(v)
     }
     fn uleb(&mut self) -> Result<u64> {
-        bald_binary_read::read_uleb128(self.data, &mut self.pos).map_err(|error| match error {
-            bald_binary_read::Leb128Error::Truncated => anyhow::anyhow!("eh_frame: truncated"),
-            bald_binary_read::Leb128Error::Overflow => {
+        bald_binary_read::leb128::read_uleb128(self.data, &mut self.pos).map_err(|error| match error {
+            bald_binary_read::leb128::Leb128Error::Truncated => anyhow::anyhow!("eh_frame: truncated"),
+            bald_binary_read::leb128::Leb128Error::Overflow => {
                 anyhow::anyhow!("eh_frame: unsigned LEB128 exceeds u64")
             }
-            bald_binary_read::Leb128Error::TooLong => {
+            bald_binary_read::leb128::Leb128Error::TooLong => {
                 anyhow::anyhow!("eh_frame: unsigned LEB128 is too long")
             }
         })
     }
     fn sleb(&mut self) -> Result<i64> {
-        bald_binary_read::read_sleb128(self.data, &mut self.pos).map_err(|error| match error {
-            bald_binary_read::Leb128Error::Truncated => anyhow::anyhow!("eh_frame: truncated"),
-            bald_binary_read::Leb128Error::Overflow => {
+        bald_binary_read::leb128::read_sleb128(self.data, &mut self.pos).map_err(|error| match error {
+            bald_binary_read::leb128::Leb128Error::Truncated => anyhow::anyhow!("eh_frame: truncated"),
+            bald_binary_read::leb128::Leb128Error::Overflow => {
                 anyhow::anyhow!("eh_frame: signed LEB128 exceeds i64")
             }
-            bald_binary_read::Leb128Error::TooLong => {
+            bald_binary_read::leb128::Leb128Error::TooLong => {
                 anyhow::anyhow!("eh_frame: signed LEB128 is too long")
             }
         })

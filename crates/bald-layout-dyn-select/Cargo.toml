@@ -12,3 +12,6 @@ bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 rustc-hash.workspace = true
+
+[lints]
+workspace = true

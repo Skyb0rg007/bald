@@ -14,3 +14,6 @@ anyhow.workspace = true
 hashbrown.workspace = true
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-ragged-table = { path = "../bald-ragged-table" }
+
+[lints]
+workspace = true

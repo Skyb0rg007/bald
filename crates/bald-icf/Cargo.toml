@@ -15,3 +15,6 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true

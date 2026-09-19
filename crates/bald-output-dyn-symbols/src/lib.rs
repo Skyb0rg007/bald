@@ -12,10 +12,15 @@ use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;
 use bald_input_types::{DynamicSymbolId, FileRef, GlobalId};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
-use bald_layout_types::{
-    CopyAlias, CopyRelocation, DROPPED, DynStringOffset, EH_FRAME_SEC, GlobalSet, MERGE_SEC,
-    Placement, PltSlotId,
-};
+use bald_layout_types::CopyAlias;
+use bald_layout_types::CopyRelocation;
+use bald_layout_placement::DROPPED;
+use bald_layout_types::DynStringOffset;
+use bald_layout_placement::EH_FRAME_SEC;
+use bald_layout_types::GlobalSet;
+use bald_layout_placement::MERGE_SEC;
+use bald_layout_placement::Placement;
+use bald_layout_types::PltSlotId;
 use bald_resolve_types::Resolution;
 use rustc_hash::FxHashMap;
 

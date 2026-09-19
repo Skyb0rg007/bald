@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-binary = { path = "../bald-output-binary" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-output-policy = { path = "../bald-output-policy" }
+bald-resolve-shards = { path = "../bald-resolve-shards" }
 bald-elf-finish-resolution = { path = "../bald-elf-finish-resolution" }
 bald-resolve-comdat = { path = "../bald-resolve-comdat" }
 bald-resolve-run = { path = "../bald-resolve-run" }
@@ -36,3 +40,6 @@ bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
+
+[lints]
+workspace = true

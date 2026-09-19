@@ -10,3 +10,6 @@ rayon.workspace = true
 bald-input-load = { path = "../bald-input-load" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-input-storage = { path = "../bald-input-storage" }
+
+[lints]
+workspace = true

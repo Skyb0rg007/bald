@@ -10,3 +10,6 @@ anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 rayon.workspace = true
 rustc-hash.workspace = true
+
+[lints]
+workspace = true

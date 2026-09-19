@@ -47,7 +47,7 @@ pub fn apply<'a>(
     opts: &Options,
     objects: &mut Vec<Object<'a>>,
     active: &mut Vec<bool>,
-    defs: &mut crate::link::Definitions<'a>,
+    defs: &mut bald_wasm_definitions::definitions::Definitions<'a>,
     storage: &'a bald_input_storage::LinkStorage,
 ) -> Result<()> {
     for name in &opts.wrap {

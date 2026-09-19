@@ -3,7 +3,7 @@ use bald_elf::SHF_COMPRESSED;
 use bald_error::InternalErrorExt as _;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{FragMap, MergeFrag, OutputSection};
-use bald_output_io::copy_bytes;
+use bald_output_bytes::copy_bytes;
 use bald_parallel_write::SharedMut;
 use rayon::prelude::*;
 

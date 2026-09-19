@@ -1,6 +1,6 @@
 //! Windows PE/COFF archive and COMDAT tests.
 
-use bald_test_support::pe::*;
+use bald_test_support_pe::pe::*;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -51,7 +51,7 @@ fn defaultlib_primary_definition_replaces_a_previous_fallback() {
         for is_bald in [true, false] {
             let image = t.path("result.exe");
             let mut command = Command::new(if is_bald {
-                bald_test_support::bald_executable()
+                bald_test_support_base::bald_executable()
             } else {
                 PathBuf::from("lld-link")
             });
@@ -131,7 +131,7 @@ fn defaultlib_reconsiders_failed_lookups_even_when_later_members_define_them() {
         ));
         let mut success = None;
         for explicit in [true, false] {
-            let mut command = Command::new(bald_test_support::bald_executable());
+            let mut command = Command::new(bald_test_support_base::bald_executable());
             command
                 .env("LIB", "")
                 .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/OPT:NOREF"])
@@ -186,7 +186,7 @@ fn defaultlib_eager_objects_are_loaded_once_and_report_duplicates() {
             .unwrap()
             .success()
     );
-    let output = Command::new(bald_test_support::bald_executable())
+    let output = Command::new(bald_test_support_base::bald_executable())
         .env("LIB", "")
         .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE"])
         .arg(format!("/LIBPATH:{}", t.dir.path().display()))
@@ -235,7 +235,7 @@ fn repeated_archives_preserve_first_definitions_and_pdb_bytes() {
     let pdb = t.path("repeat.pdb");
     let mut reference = None;
     for order in [vec![0, 1], vec![0, 0, 1, 0, 1, 0]] {
-        let output = Command::new(bald_test_support::bald_executable())
+        let output = Command::new(bald_test_support_base::bald_executable())
             .args([
                 "/ENTRY:entry",
                 "/SUBSYSTEM:CONSOLE",
@@ -264,7 +264,7 @@ fn repeated_archives_preserve_first_definitions_and_pdb_bytes() {
         }
     }
     // Loading bytes once must not silently erase repeated eager objects.
-    let output = Command::new(bald_test_support::bald_executable())
+    let output = Command::new(bald_test_support_base::bald_executable())
         .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/NODEFAULTLIB"])
         .arg(format!("/OUT:{}", t.path("duplicate.exe").display()))
         .args([&main, &main, &libraries[0]])
@@ -292,7 +292,7 @@ fn defaultlib_reuses_an_explicit_archive_outside_the_search_path() {
         .unwrap();
     assert!(result.status.success());
     for linker in [
-        bald_test_support::bald_executable(),
+        bald_test_support_base::bald_executable(),
         PathBuf::from("lld-link"),
     ] {
         let image = t.path("default.exe");
@@ -344,7 +344,7 @@ fn bigobj_archive_and_wide_associative_comdat_sections_link() {
     );
     for input in [&obj, &library] {
         for linker in [
-            bald_test_support::bald_executable(),
+            bald_test_support_base::bald_executable(),
             PathBuf::from("lld-link"),
         ] {
             let image = t.path("big.exe");
@@ -1294,7 +1294,7 @@ fn infer_wide_crt_startup_before_archive_extraction() {
             }
             assert!(command.output().unwrap().status.success());
             let output = t.path("wide.exe");
-            let mut command = Command::new(bald_test_support::bald_executable());
+            let mut command = Command::new(bald_test_support_base::bald_executable());
             command
                 .args(["/nodefaultlib", "/opt:ref"])
                 .arg(format!("/subsystem:{subsystem}"))
@@ -1359,7 +1359,7 @@ fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
     let mut images = Vec::new();
     for threads in [1, 4] {
         let output = t.path(&format!("graph-{threads}.exe"));
-        let result = Command::new(bald_test_support::bald_executable())
+        let result = Command::new(bald_test_support_base::bald_executable())
             .env("RAYON_NUM_THREADS", threads.to_string())
             .args([
                 "--no-fork",
@@ -1425,7 +1425,7 @@ fn archive_prefetch_ignores_unused_malformed_members_but_rejects_selected_ones()
     std::fs::write(&library, bytes).unwrap();
     for threads in [1, 4] {
         for selected in [false, true] {
-            let mut command = Command::new(bald_test_support::bald_executable());
+            let mut command = Command::new(bald_test_support_base::bald_executable());
             command
                 .env("RAYON_NUM_THREADS", threads.to_string())
                 .args(["--no-fork", "/ENTRY:entry"])

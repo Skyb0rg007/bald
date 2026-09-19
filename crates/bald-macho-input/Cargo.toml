@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-name-table = { path = "../bald-name-table" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-macho-read = { path = "../bald-macho-read" }
 bytemuck.workspace = true
@@ -15,3 +16,6 @@ bald-macho-fat = { path = "../bald-macho-fat" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 memchr.workspace = true
 bald-macho-names = { path = "../bald-macho-names" }
+
+[lints]
+workspace = true

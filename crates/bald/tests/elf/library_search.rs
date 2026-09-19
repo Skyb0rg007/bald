@@ -1,4 +1,4 @@
-use bald_test_support::elf_tools::readelf;
+use bald_test_support_base::elf_tools::readelf;
 use std::{path::Path, process::Command};
 
 fn success(command: &mut Command) -> String {

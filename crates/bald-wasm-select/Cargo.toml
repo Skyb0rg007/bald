@@ -23,3 +23,6 @@ bald-arithmetic = { path = "../bald-arithmetic" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-pool = { path = "../bald-pool" }
 bald-env = { path = "../bald-env" }
+
+[lints]
+workspace = true

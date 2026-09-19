@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-balanced-partition = { path = "../bald-balanced-partition" }
@@ -17,3 +18,6 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 bald-layout-bin-order = { path = "../bald-layout-bin-order" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
+
+[lints]
+workspace = true

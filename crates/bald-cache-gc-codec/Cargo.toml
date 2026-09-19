@@ -6,3 +6,6 @@ edition.workspace = true
 [dependencies]
 bald-binary-read = { path = "../bald-binary-read" }
 bytemuck.workspace = true
+
+[lints]
+workspace = true

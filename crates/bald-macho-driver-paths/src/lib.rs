@@ -113,7 +113,6 @@ fn search_dirs(
 }
 
 use bald_macho as macho;
-use bald_macho_input as macho_input;
 /// The cputype whose slice we want out of any universal input.
 ///
 /// Only ever consulted for universal files: a thin input carries its own
@@ -155,7 +154,7 @@ pub fn macho_target_cputype(
         let Some(cputype) = bald_binary_read::read_u32_le(&hdr, 4) else {
             continue;
         };
-        if macho_input::is_macho(&hdr) && file_type == macho::MH_OBJECT {
+        if bald_macho_read::is_macho(&hdr) && file_type == macho::MH_OBJECT {
             let ct = cputype as i32;
             if Arch::from_cputype(ct).is_some() {
                 return ct;

@@ -1,5 +1,4 @@
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
-pub use bald_cache_gc_codec::{GcPreEncodePlan, GcPreParts};
 #[cfg(windows)]
 use bald_input_name::file_identity;
 #[cfg(unix)]
@@ -832,6 +831,7 @@ pub fn load<'link>(
 
 #[cfg(test)]
 mod wire_format_tests {
+    use bald_cache_gc_codec::GcPreParts;
     use super::*;
 
     #[test]

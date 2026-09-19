@@ -1,7 +1,18 @@
 //! MinGW v2 runtime fixups for references initially linked to an IAT slot.
-use crate::symbols::{ImportAddresses, Symbols};
+use bald_pe_image_layout::symbols::ImportAddresses;
+use bald_pe_image_layout::symbols::Symbols;
 use anyhow::{Context, Result, bail, ensure};
-use bald_coff::*;
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_REL_AMD64_ADDR32;
+use bald_coff_types::IMAGE_REL_AMD64_ADDR64;
+use bald_coff_types::IMAGE_REL_AMD64_REL32;
+use bald_coff_types::IMAGE_REL_AMD64_REL32_5;
+use bald_coff_types::IMAGE_REL_ARM64_ADDR32;
+use bald_coff_types::IMAGE_REL_ARM64_ADDR64;
+use bald_coff_types::IMAGE_REL_ARM64_REL32;
+use bald_coff_types::IMAGE_SCN_MEM_DISCARDABLE;
+use bald_coff_types::IMAGE_SYM_ABSOLUTE;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_write_plan::PeOptions;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
@@ -132,7 +143,7 @@ pub fn reserve<'a>(
         .checked_add(1)
         .and_then(|count| count.checked_mul(12))
         .context("runtime pseudo-relocation table is too large")?;
-    let (out, offset) = crate::layout::reserve_rdata(prepared, size)?;
+    let (out, offset) = bald_pe_image_layout::layout::reserve_rdata(prepared, size)?;
     prepared.runtime_pseudo_reloc = Some((out, offset, size));
     Ok(table)
 }

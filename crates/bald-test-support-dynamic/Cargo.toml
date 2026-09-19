@@ -5,3 +5,6 @@ edition.workspace = true
 
 [dependencies]
 bald-test-support-base = { path = "../bald-test-support-base" }
+
+[lints]
+workspace = true

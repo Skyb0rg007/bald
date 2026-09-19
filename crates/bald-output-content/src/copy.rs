@@ -9,7 +9,7 @@ use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, RelocationLayout};
-use bald_output_io::copy_bytes;
+use bald_output_bytes::copy_bytes;
 use bald_output_patch::DIGEST_CHUNK;
 use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
@@ -123,7 +123,7 @@ impl JobWriter<'_, '_> {
 fn copy_section_bytes(destination: &mut [u8], source: &[u8]) {
     let workers = rayon::current_num_threads();
     let Some(chunk) =
-        bald_performance_policy::output::PRODUCTION.large_section_copy_chunk(source.len(), workers)
+        bald_output_policy::output::PRODUCTION.large_section_copy_chunk(source.len(), workers)
     else {
         copy_bytes(destination, source);
         return;
@@ -400,7 +400,7 @@ pub(super) fn write_retained_merge(
 fn validate_jobs(
     jobs: &[Job],
     files: &[FileRef<'_>],
-    deletions: &bald_layout_types::Deletions,
+    deletions: &bald_layout_placement::Deletions,
     output_len: usize,
 ) -> Result<()> {
     let mut consumed = 0usize;
@@ -555,7 +555,7 @@ fn should_overlap_merge(
         .iter()
         .map(|group| group.writes().len())
         .sum::<usize>();
-    bald_performance_policy::output::PRODUCTION.overlap_merge(
+    bald_output_policy::output::PRODUCTION.overlap_merge(
         mode.reused,
         mode.prepared_covers_output,
         mode.retained_merge_bytes,
@@ -658,7 +658,7 @@ fn run_fresh(
             }
             Ok(())
         };
-        let largest = bald_performance_policy::output::PRODUCTION
+        let largest = bald_output_policy::output::PRODUCTION
             .consider_heavy_copy_file(writer.files.len())
             .then(|| {
                 writer
@@ -674,7 +674,7 @@ fn run_fresh(
         // not be the task that holds up completion once its faults are hidden.
         let max_files_per_job = if !prepared_covers_output
             && largest.is_some_and(|(_, object)| {
-                bald_performance_policy::output::PRODUCTION.fine_copy_grain(object.data.len())
+                bald_output_policy::output::PRODUCTION.fine_copy_grain(object.data.len())
             })
             && rayon::current_num_threads() > 1
         {
@@ -683,7 +683,7 @@ fn run_fresh(
             usize::MAX
         };
         let heavy = largest.filter(|(_, object)| {
-            bald_performance_policy::output::PRODUCTION.heavy_copy_file(object.data.len())
+            bald_output_policy::output::PRODUCTION.heavy_copy_file(object.data.len())
         });
         if let Some((heavy_index, &heavy_object)) = heavy {
             let (before, from_heavy) = writer.files.split_at(heavy_index);

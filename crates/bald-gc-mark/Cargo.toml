@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-gc-edges = { path = "../bald-gc-edges" }
+bald-resolve-shards = { path = "../bald-resolve-shards" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-version-script = { path = "../bald-version-script" }
 bytemuck.workspace = true
@@ -16,3 +18,6 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }
+
+[lints]
+workspace = true

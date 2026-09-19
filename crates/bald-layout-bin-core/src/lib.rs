@@ -10,7 +10,7 @@ use bald_input_types::FileRef;
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::Prescanned;
 use bald_layout_bin_types::BinCore;
-use bald_layout_types::Deletions;
+use bald_layout_placement::Deletions;
 
 #[derive(Clone, Copy)]
 pub struct BinOptions<'a> {

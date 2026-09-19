@@ -11,3 +11,6 @@ ruzstd.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-storage = { path = "../bald-input-storage" }
+
+[lints]
+workspace = true

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-codeview-types = { path = "../bald-codeview-types" }
 bald-pdb-type-merge = { path = "../bald-pdb-type-merge" }
 bald-pdb-incremental = { path = "../bald-pdb-incremental" }
 bald-pdb-sections = { path = "../bald-pdb-sections" }
@@ -17,3 +18,6 @@ rayon.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+
+[lints]
+workspace = true

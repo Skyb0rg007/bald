@@ -1,25 +1,31 @@
 //! Input-section placement and traditional import contribution planning.
 
 use bald_pe_section_icf::addrsig;
-mod call_graph;
+pub mod call_graph;
 use bald_pe_section_gc::gc;
 use bald_pe_section_icf::icf;
-pub use call_graph::CallGraphOptions;
+use call_graph::CallGraphOptions;
 mod merge;
-pub use gc::GcOptions;
+use gc::GcOptions;
 
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_coff::{
-    CoffObject, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA,
-    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL, align_of_characteristics,
-};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SCN_CNT_CODE;
+use bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA;
+use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_coff_types::align_of_characteristics;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_pe_write_plan::{
-    OutSec, Placement, TraditionalImportPlan, canonical, comdat_info, is_droppable, select_comdats,
-};
+use bald_pe_write_plan::OutSec;
+use bald_pe_write_plan::Placement;
+use bald_pe_write_plan::TraditionalImportPlan;
+use bald_pe_write_plan::canonical;
+use bald_pe_comdat::comdat_info;
+use bald_pe_write_plan::is_droppable;
+use bald_pe_comdat::select_comdats;
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 
 const LARGE_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
@@ -125,7 +131,7 @@ fn radix_pass(
 }
 
 pub struct SectionPlan<'a> {
-    pub comdats: Vec<Vec<Option<bald_pe_write_plan::Comdat<'a>>>>,
+    pub comdats: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
     pub outsecs: Vec<OutSec>,
     pub out_index: FxHashMap<&'a [u8], OutputSectionId>,
     pub placements: Vec<Vec<Placement>>,
@@ -240,7 +246,7 @@ pub fn plan_with_security_timed<'a>(
                         | IMAGE_SCN_CNT_INITIALIZED_DATA
                         | IMAGE_SCN_CNT_UNINITIALIZED_DATA);
                 let a = align_of_characteristics(sh.characteristics).max(
-                    if guard_cf && sh.characteristics & bald_coff::IMAGE_SCN_MEM_EXECUTE != 0 {
+                    if guard_cf && sh.characteristics & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0 {
                         16
                     } else {
                         1
@@ -460,7 +466,7 @@ pub fn plan_with_security_timed<'a>(
         let sh = &objects[object].sections[section];
         let os = &mut outsecs[out.index()];
         let align = align_of_characteristics(sh.characteristics).max(
-            if guard_cf && sh.characteristics & bald_coff::IMAGE_SCN_MEM_EXECUTE != 0 {
+            if guard_cf && sh.characteristics & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0 {
                 16
             } else {
                 1
@@ -609,7 +615,7 @@ pub fn plan_with_security_timed<'a>(
     Ok(plan)
 }
 
-pub use bald_pe_section_icf::IcfOptions;
+use bald_pe_section_icf::IcfOptions;
 
 #[cfg(test)]
 mod tests {

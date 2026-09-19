@@ -27,7 +27,7 @@ fn basename(name: &str) -> &str {
         .unwrap_or(name)
 }
 impl Plan {
-    pub fn new(modules: &[crate::TypeSource<'_>]) -> Result<Self> {
+    pub fn new(modules: &[bald_pdb_model::TypeSource<'_>]) -> Result<Self> {
         let mut plan = Self::default();
         if !modules.iter().any(|m| uses(m.types)) {
             return Ok(plan);

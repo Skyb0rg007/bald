@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 rayon.workspace = true
@@ -16,3 +17,6 @@ bald-layout-assign-state = { path = "../bald-layout-assign-state" }
 bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-script-sections = { path = "../bald-script-sections" }
+
+[lints]
+workspace = true

@@ -10,7 +10,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{GnuProperty, IfuncSections, Veneer};
 use bald_output_apply_util::write32;
 use bald_output_build::DebugBlob;
-use bald_output_io::copy_bytes;
+use bald_output_bytes::copy_bytes;
 
 #[derive(Clone, Copy)]
 pub struct IpltLayout<'a> {

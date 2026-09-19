@@ -1,7 +1,7 @@
-pub use crate::definitions::Definitions;
+use crate::definitions::Definitions;
 use crate::object::*;
 use anyhow::{Context, Result, ensure};
-pub use bald_wasm_binary::Ref;
+use bald_wasm_binary::Ref;
 pub fn resolve(objects: &[Object], defs: &Definitions<'_>, r: Ref) -> Ref {
     let s = &objects[r.0].symbols[r.1];
     if s.local() {

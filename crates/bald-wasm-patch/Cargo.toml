@@ -12,3 +12,6 @@ bald-wasm-options = { path = "../bald-wasm-options" }
 anyhow.workspace = true
 hashbrown.workspace = true
 bald-ragged-table = { path = "../bald-ragged-table" }
+
+[lints]
+workspace = true

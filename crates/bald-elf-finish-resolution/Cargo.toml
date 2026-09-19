@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-shards = { path = "../bald-resolve-shards" }
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-version-script = { path = "../bald-version-script" }
 bald-resolve-run = { path = "../bald-resolve-run" }
 bald-resolve-types = { path = "../bald-resolve-types" }
@@ -33,3 +35,6 @@ bald-output-io = { path = "../bald-output-io" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 rustc-hash.workspace = true
+
+[lints]
+workspace = true

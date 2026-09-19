@@ -3,3 +3,6 @@ name = "bald-pool-policy"
 version.workspace = true
 edition.workspace = true
 
+
+[lints]
+workspace = true

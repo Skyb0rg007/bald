@@ -23,3 +23,6 @@ bald-macho-link = { path = "../bald-macho-link" }
 bald-macho-rel = { path = "../bald-macho-rel" }
 bald-output-io = { path = "../bald-output-io" }
 bald-timing = { path = "../bald-timing" }
+
+[lints]
+workspace = true

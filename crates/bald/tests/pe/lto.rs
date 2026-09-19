@@ -1,4 +1,4 @@
-use bald_test_support::pe::*;
+use bald_test_support_pe::pe::*;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -414,7 +414,7 @@ fn native_definitions_override_weak_bitcode_and_library_discovery_works() {
 
 #[test]
 fn thinlto_cache_reuses_objects_across_parallel_and_edited_links() {
-    use bald_test_support::lto::cache_snapshot;
+    use bald_test_support_base::lto::cache_snapshot;
     let Some(library) = library() else {
         return;
     };
@@ -603,7 +603,7 @@ fn lto_backend_options_change_codegen_and_separate_thin_cache_entries() {
                 "backend settings require independent cache namespaces"
             );
             for directory in directories {
-                assert!(!bald_test_support::lto::cache_snapshot(&directory.path()).is_empty());
+                assert!(!bald_test_support_base::lto::cache_snapshot(&directory.path()).is_empty());
             }
         }
         std::fs::write(t.path("app.exe"), b"previous image").unwrap();

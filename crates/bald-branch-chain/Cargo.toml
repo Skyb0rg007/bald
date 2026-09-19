@@ -13,3 +13,6 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 bald-reloc = { path = "../bald-reloc" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
+
+[lints]
+workspace = true

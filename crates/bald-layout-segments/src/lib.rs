@@ -2,7 +2,9 @@ use anyhow::Result;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{Arch, PF_R, PF_X, SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{Segment, TCB_SIZE_AARCH64, TlsInfo};
+use bald_layout_placement::Segment;
+use bald_layout_placement::TCB_SIZE_AARCH64;
+use bald_layout_types::TlsInfo;
 #[expect(
     clippy::too_many_arguments,
     reason = "segment construction keeps independent layout policies explicit"

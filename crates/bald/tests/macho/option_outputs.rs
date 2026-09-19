@@ -1,4 +1,5 @@
-use bald_test_support::macho::{Md, have_arm64_clang};
+use bald_test_support_macho::macho::Md;
+use bald_test_support_macho::macho::have_arm64_clang;
 use std::process::Command;
 
 fn success(command: &mut Command) -> String {
@@ -269,7 +270,7 @@ fn binary_reexport_override_matches_apple_linker() {
         return;
     }
     let t = Md::new();
-    let sdk = bald_test_support::macho::sdk_path().expect("macOS SDK");
+    let sdk = bald_test_support_macho::macho::sdk_path().expect("macOS SDK");
     let nested = t.cc("nested.c", "int selected(void) { return 42; }");
     let umbrella = t.cc("umbrella.c", "int anchor(void) { return 0; }");
     let main = t.cc(

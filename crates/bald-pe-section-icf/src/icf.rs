@@ -4,10 +4,13 @@
 //! metadata are always compared before sections share a physical placement.
 use std::hash::{Hash, Hasher};
 
-use bald_coff::{CoffObject, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SCN_MEM_EXECUTE;
+use bald_coff_types::IMAGE_SCN_MEM_WRITE;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_icf_partition::{partition, refine_classes};
 use bald_parallel_write::UninitVec;
-use bald_pe_write_plan::Comdat;
+use bald_pe_comdat::Comdat;
 use bald_pe_write_types::InputSectionRef;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
@@ -184,7 +187,7 @@ pub fn fold<'a>(
             })
             .collect();
         let definitions =
-            bald_pe_write_plan::names::NameMap::from_groups(&definition_groups, |_, _| {});
+            bald_pe_names::names::NameMap::from_groups(&definition_groups, |_, _| {});
         drop(definition_groups);
         definitions
     };

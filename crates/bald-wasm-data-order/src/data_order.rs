@@ -1,5 +1,6 @@
 //! Preserve the data-name total order while caching its common byte prefix.
-use crate::link::Ref;
+
+use bald_wasm_binary::Ref;
 
 fn prefix(name: &str) -> u128 {
     if let Some(bytes) = name.as_bytes().first_chunk::<16>() {

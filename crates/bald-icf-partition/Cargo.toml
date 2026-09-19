@@ -7,3 +7,6 @@ edition.workspace = true
 bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
 rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 bald-wasm-parse = { path = "../bald-wasm-parse" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-names = { path = "../bald-wasm-names" }
@@ -14,3 +15,6 @@ bald-wasm-options = { path = "../bald-wasm-options" }
 anyhow.workspace = true
 hashbrown.workspace = true
 bald-input-storage = { path = "../bald-input-storage" }
+
+[lints]
+workspace = true

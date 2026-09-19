@@ -8,13 +8,13 @@ pub struct Lazy<'a> {
     pub name: &'a str,
     pub bytes: &'a [u8],
     pub definitions: Vec<&'a str>,
-    pub bitcode_metadata: Option<bald_llvm_lto::wasm_metadata::Metadata<'a>>,
+    pub bitcode_metadata: Option<bald_llvm_wasm_metadata::wasm_metadata::Metadata<'a>>,
 }
 impl<'a> Lazy<'a> {
     pub fn bitcode(
         name: &'a str,
         bytes: &'a [u8],
-        metadata: bald_llvm_lto::wasm_metadata::Metadata<'a>,
+        metadata: bald_llvm_wasm_metadata::wasm_metadata::Metadata<'a>,
     ) -> Result<Self> {
         for (name, flags) in &metadata.symbols {
             if !matches!(flags & 0x700, 0x400 | 0x500) {

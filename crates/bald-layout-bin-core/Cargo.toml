@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-bin-chunks = { path = "../bald-layout-bin-chunks" }
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 anyhow.workspace = true
@@ -24,3 +26,6 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-version-script = { path = "../bald-version-script" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+
+[lints]
+workspace = true

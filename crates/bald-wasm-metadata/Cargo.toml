@@ -10,3 +10,6 @@ bald-wasm-options = { path = "../bald-wasm-options" }
 rayon.workspace = true
 cpp_demangle.workspace = true
 hashbrown.workspace = true
+
+[lints]
+workspace = true

@@ -11,7 +11,5 @@ pub mod fast_relink;
 pub mod input;
 pub mod lto;
 pub mod macho;
-pub use bald_output_policy::memory;
 pub mod merge;
-pub use bald_output_policy::output;
 pub mod symbols;

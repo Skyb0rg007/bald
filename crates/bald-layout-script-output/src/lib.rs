@@ -8,7 +8,7 @@ use bald_elf_abi::Phdr;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{LayoutEnv, ObjSym, Region, evaluate_memory_regions};
 use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
-use bald_layout_types::ehdr_size;
+use bald_layout_placement::ehdr_size;
 use bald_script_expr::DataCommandId;
 use bald_script_sections::{Command, SecCommand, Sections};
 

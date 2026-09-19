@@ -7,6 +7,8 @@ edition.workspace = true
 fuzzing = []
 
 [dependencies]
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }
 bald-wasm-args = { path = "../bald-wasm-args" }
 bald-wasm-image = { path = "../bald-wasm-image" }
 bald-wasm-memory = { path = "../bald-wasm-memory" }
@@ -38,3 +40,6 @@ bald-reproduce = { path = "../bald-reproduce" }
 bald-output-io = { path = "../bald-output-io" }
 tempfile.workspace = true
 bald-timing = { path = "../bald-timing" }
+
+[lints]
+workspace = true

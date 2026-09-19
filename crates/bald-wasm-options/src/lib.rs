@@ -36,7 +36,7 @@ pub struct Options {
     pub runtime_paths: Vec<String>,
     pub lto_library: Option<PathBuf>,
     pub lto_backend: Option<PathBuf>,
-    pub lto_worker: bald_llvm_lto::worker::Options,
+    pub lto_worker: bald_llvm_lto_worker::worker::Options,
     pub lto_optimization: Option<u8>,
     pub lto_threads: Option<usize>,
     pub lto_object: Option<PathBuf>,

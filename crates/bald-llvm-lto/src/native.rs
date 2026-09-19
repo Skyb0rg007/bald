@@ -93,7 +93,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         helper: &Path,
         native_symbols: NativeSymbols<'_>,
         pic: bool,
-        select: &'a mut crate::Select<'a>,
+        select: &'a mut bald_llvm_lto_bridge::Select<'a>,
     ) -> Result<Vec<Vec<u8>>> {
         self.session.compile_native(
             helper,

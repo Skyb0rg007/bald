@@ -7,3 +7,6 @@ edition.workspace = true
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 anyhow.workspace = true
+
+[lints]
+workspace = true

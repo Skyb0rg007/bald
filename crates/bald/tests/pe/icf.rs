@@ -1,5 +1,6 @@
 //! ICF preserves graph semantics, physical relocation ownership, and debug aliases.
-use bald_test_support::{bald_executable, pe::*};
+use bald_test_support_base::bald_executable;
+use bald_test_support_pe::pe::*;
 use std::{collections::BTreeMap, path::Path, process::Command};
 
 #[path = "icf_safe.rs"]

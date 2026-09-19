@@ -11,10 +11,11 @@ use bald_input_cache_types::SectionCopyRecord;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{Deletions, Placement};
+use bald_layout_placement::Deletions;
+use bald_layout_placement::Placement;
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::{Job, JobSpan, OutputRange, RelocationLayout};
-use bald_output_io::copy_bytes;
+use bald_output_bytes::copy_bytes;
 use bald_parallel_write::{UninitVec, assume_init_prefix};
 use bald_resolve_types::Resolution;
 

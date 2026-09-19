@@ -8,3 +8,6 @@ anyhow.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-macho = { path = "../bald-macho" }
+
+[lints]
+workspace = true

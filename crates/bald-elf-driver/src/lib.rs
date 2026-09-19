@@ -20,7 +20,7 @@ use bald_output_io::OutputTransaction;
 #[cfg(test)]
 use bald_performance_policy::estimate::PRODUCTION as ESTIMATE_POLICY;
 #[cfg(test)]
-use bald_performance_policy::memory::PRODUCTION as MEMORY_POLICY;
+use bald_output_policy::memory::PRODUCTION as MEMORY_POLICY;
 use bald_pool as pool;
 use bald_pool_policy::AutomaticRoute;
 use bald_process_lifetime::ProcessLifetime;
@@ -646,7 +646,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
 #[cfg(test)]
 mod tests;
 
-pub use bald_elf_prepare::LinkRuntime;
+use bald_elf_prepare::LinkRuntime;
 use bald_elf_prepare::{PrepareLinkPlan, prepare_link_expanded};
 
 fn cached_elf_relink(

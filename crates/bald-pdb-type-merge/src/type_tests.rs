@@ -1,7 +1,31 @@
 #[cfg(test)]
 mod tests {
-    use crate::types::*;
-    use crate::*;
+    use bald_codeview_types::FIRST;
+
+    use bald_codeview_types::Record;
+    use bald_codeview_types::Records;
+    use bald_codeview_types::Reference;
+    use bald_codeview_types::Space;
+
+    use bald_codeview_types::Table;
+
+    use crate::types::merge;
+
+    use bald_codeview_types::parse_record;
+    use bald_codeview_types::record_crc;
+    use bald_codeview_types::record_iter;
+    use bald_codeview_types::records;
+
+    use bald_codeview_types::stream;
+
+    use bald_codeview_types::u16_at;
+    use bald_codeview_types::u32_at;
+
+    use bald_pdb_model::Module;
+
+    use bald_pdb_model::push32;
+    use bald_pdb_model::put16;
+    use bald_pdb_model::put32;
 
     #[test]
     fn scalar_readers_distinguish_offset_overflow_from_truncation() {

@@ -9,7 +9,8 @@ use bald_macho_commands::{
 use bald_macho_core::{Arch, Def, MachoPlacements, OutSec, OutputMode, SegOut};
 use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_ids::{OutputSectionId, OutputSymbolId, TlvpSlotId};
-use bald_macho_input::{MachoDylib, MachoObject};
+use bald_macho_dylib::MachoDylib;
+use bald_macho_input::MachoObject;
 use bald_macho_link_util::{find_uuid_field, image_digest};
 use bald_macho_map::{MapInputs, render_map};
 use bald_macho_names::{NameId, NameTable, ObjectNames};

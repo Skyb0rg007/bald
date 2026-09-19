@@ -23,7 +23,8 @@ use bald_input_cache_format::Key;
 use bald_input_cache_state as cache;
 use bald_input_elf32 as elf32;
 
-use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
+use bald_ar::ARCHIVE_MAGIC;
+use bald_ar::THIN_MAGIC;
 
 use bald_args_common::{Input, InputKind};
 use bald_elf::{

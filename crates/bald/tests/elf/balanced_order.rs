@@ -1,5 +1,5 @@
 #![cfg(not(windows))]
-use bald_test_support::elf_core::*;
+use bald_test_support_base::elf_core::*;
 use std::process::Command;
 
 #[test]
@@ -160,7 +160,7 @@ assert y < x/2, (x,y)
 
 #[test]
 fn changed_compression_inputs_are_reordered_on_warm_relink() {
-    use bald_test_support::elf_cache::relink_verdict;
+    use bald_test_support_elf::elf_cache::relink_verdict;
     if !elf_x86_64_host() {
         return;
     }
@@ -430,7 +430,7 @@ int main(int argc, char **argv) {
                         order.to_str().unwrap(),
                     ]);
                     assert_eq!(
-                        bald_test_support::elf_core::run(&exe).status.code(),
+                        bald_test_support_base::elf_core::run(&exe).status.code(),
                         Some(0)
                     );
                     orders.push(std::fs::read_to_string(&order).unwrap());

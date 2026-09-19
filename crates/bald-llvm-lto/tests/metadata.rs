@@ -1,7 +1,10 @@
 #[cfg(test)]
 mod metadata_tests {
-    use bald_llvm_lto::wasm_metadata::Reader;
-    use bald_llvm_lto::*;
+    use bald_llvm_wasm_metadata::wasm_metadata::Reader;
+
+    use bald_llvm_lto_types::ModuleMetadata;
+
+    use bald_llvm_lto_worker::worker;
     use std::{borrow::Cow, path::Path};
     use std::{collections::BTreeMap, process::Command};
     #[test]
@@ -10,7 +13,7 @@ mod metadata_tests {
         let backend = std::env::var_os("BALD_TEST_WASM_METADATA_BACKEND")
             .expect("packaged SDK required: set BALD_TEST_WASM_METADATA_BACKEND");
         let clang = std::env::var_os("BALD_TEST_CLANG").expect("matching Clang required");
-        let backend = bald_llvm_lto::worker::Backend::discover(Some(Path::new(&backend)), false)
+        let backend = bald_llvm_lto_worker::worker::Backend::discover(Some(Path::new(&backend)), false)
             .unwrap()
             .unwrap();
         let liblto = bald_llvm_lto::Session::open(&backend.library).unwrap();
@@ -30,8 +33,11 @@ mod metadata_tests {
         let directory = tempfile::tempdir().unwrap();
         {
             let compiler =
-                worker::Compiler::open(&backend.helper, &liblto.version().unwrap()).unwrap();
-            use bald_llvm_lto::worker::{Module, Options, Request, Resolutions};
+                bald_llvm_lto_bridge::Compiler::open(&backend.helper, &liblto.version().unwrap()).unwrap();
+            use bald_llvm_lto_types::Module;
+            use bald_llvm_lto_worker::worker::Options;
+            use bald_llvm_lto_worker::worker::Request;
+            use bald_llvm_lto_types::Resolutions;
             let encode = |modules: &[Module<'_>]| {
                 let records: Vec<_> = modules
                     .iter()
@@ -92,7 +98,7 @@ mod metadata_tests {
                     let opts = Options::default();
                     let cache = directory.path().join(format!("cache-{width}-{mode}"));
                     let run = |modules: &[Module<'_>]| {
-                        bald_llvm_lto::worker::compile(
+                        bald_llvm_lto_worker::worker::compile(
                             &compiler,
                             Request {
                                 options: &opts,
@@ -131,9 +137,12 @@ mod metadata_tests {
         }
         // Alternate per-request optimization levels within one process.
         {
-            use bald_llvm_lto::worker::{Module, Options, Request, Resolutions};
+            use bald_llvm_lto_types::Module;
+            use bald_llvm_lto_worker::worker::Options;
+            use bald_llvm_lto_worker::worker::Request;
+            use bald_llvm_lto_types::Resolutions;
             let compiler =
-                worker::Compiler::open(&backend.helper, &liblto.version().unwrap()).unwrap();
+                bald_llvm_lto_bridge::Compiler::open(&backend.helper, &liblto.version().unwrap()).unwrap();
             let source = directory.path().join("repeated.c");
             let object = source.with_extension("bc");
             std::fs::write(

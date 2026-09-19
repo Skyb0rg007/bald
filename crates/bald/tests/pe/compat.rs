@@ -1,5 +1,6 @@
 //! Replays Windows command-line and PDB options through the public driver.
-use bald_test_support::{bald_executable, pe::*};
+use bald_test_support_base::bald_executable;
+use bald_test_support_pe::pe::*;
 use std::process::Command;
 fn run(command: &mut Command) -> String {
     let output = command.output().unwrap();

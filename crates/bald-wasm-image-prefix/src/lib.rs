@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result};
 use bald_wasm_binary::binary::*;
-use bald_wasm_types::types;
 use std::collections::BTreeSet;
 pub struct Prefix<'ctx, 'a> {
     pub opts: &'ctx bald_wasm_options::Options,
@@ -190,7 +189,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             name(&mut p, import.module);
             name(&mut p, import.name);
             p.push(3);
-            types::write_global(&mut p, import.ty);
+            bald_wasm_value_types::write_global(&mut p, import.ty);
         }
         for (import, ty) in &tables.imports {
             name(&mut p, import.module);

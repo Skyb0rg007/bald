@@ -15,7 +15,7 @@ use bald_resolve_types::{
     start_stop_target, visibility_name,
 };
 
-pub use bald_resolve_shards::*;
+use bald_resolve_shards::*;
 
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
 #[derive(Clone, Copy)]

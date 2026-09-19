@@ -6,3 +6,6 @@ edition.workspace = true
 [dependencies]
 tempfile.workspace = true
 bald-test-support-base = { path = "../bald-test-support-base" }
+
+[lints]
+workspace = true

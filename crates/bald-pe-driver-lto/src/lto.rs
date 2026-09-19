@@ -2,13 +2,15 @@
 //! symbol-only views with objects from the shared LLVM code generator.
 use super::*;
 use anyhow::{bail, ensure};
-use bald_llvm_lto::{ModuleMetadata, Session, is_bitcode};
+use bald_llvm_lto_types::ModuleMetadata;
+use bald_llvm_lto::Session;
+use bald_llvm_lto::is_bitcode;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
 type Key = (usize, usize);
 struct Input<'a> {
-    bitcode: bald_llvm_lto::NativeInput<'a>,
+    bitcode: bald_llvm_lto::native::NativeInput<'a>,
     name: String,
     summary: &'a [u8],
     empty: &'a [u8],
@@ -72,7 +74,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         Ok(bytes)
     }
     fn find_library(&self) -> Result<PathBuf> {
-        let found = bald_llvm_lto::discovery::find(
+        let found = bald_llvm_lto_worker::discovery::find(
             &std::env::var_os("PATH").unwrap_or_default(),
             &[
                 "LTO.dll",
@@ -117,7 +119,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         }
         let key = (bytes.as_ptr() as usize, bytes.len());
         if !self.inputs.contains_key(&key) {
-            let bitcode = bald_llvm_lto::NativeInput::new(bytes);
+            let bitcode = bald_llvm_lto::native::NativeInput::new(bytes);
             let metadata = bitcode
                 .metadata(self.session()?)
                 .with_context(|| format!("{name}: reading LLVM bitcode"))?;
@@ -129,8 +131,8 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 "{name}: LLVM target `{triple}` is not PE/COFF"
             );
             let machine = match triple.split('-').next() {
-                Some("x86_64") => coff::IMAGE_FILE_MACHINE_AMD64,
-                Some("aarch64") => coff::IMAGE_FILE_MACHINE_ARM64,
+                Some("x86_64") => bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
+                Some("aarch64") => bald_coff_types::IMAGE_FILE_MACHINE_ARM64,
                 _ => bail!("{name}: unsupported PE LLVM target `{triple}`"),
             };
             let (summary, _) = summary(machine, metadata)?;
@@ -186,7 +188,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             let Some(key) = self.summaries.get(&(object.data.as_ptr() as usize)) else {
                 continue;
             };
-            let filter = bald_pe_write_plan::AutoExportFilter {
+            let filter = bald_pe_write_plan::export_filter::AutoExportFilter {
                 symbols: &[],
                 libraries: if roots.export_all {
                     roots.filter.libraries
@@ -218,7 +220,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 !self.summaries.contains_key(&address)
                     && !self.generated_data.contains(&address)
                     && object.symbols.iter().any(|symbol| {
-                        symbol.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL
+                        symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
                             && (symbol.section_number != 0 || symbol.value != 0)
                     })
             })
@@ -242,7 +244,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             for symbol in &object.symbols {
                 if matches!(
                     symbol.storage_class,
-                    coff::IMAGE_SYM_CLASS_EXTERNAL | coff::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                    bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
                 ) && (!generated || symbol.section_number == 0)
                 {
                     self.visible
@@ -286,7 +288,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             .map(|key| &self.inputs[key].bitcode)
             .collect();
         let session = self.session.as_ref().unwrap();
-        let options = bald_llvm_lto::CompileOptions {
+        let options = bald_llvm_lto_types::CompileOptions {
             threads: rayon::current_num_threads(),
             cache_dir: self.cache.as_deref(),
             backend: &self.backend,
@@ -303,7 +305,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     continue;
                 }
                 for symbol in &object.symbols {
-                    if symbol.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL
+                    if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
                         && (symbol.section_number != 0 || symbol.value != 0)
                     {
                         native.insert(std::str::from_utf8(object.symbol_name(symbol))?.to_owned());
@@ -311,10 +313,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 }
             }
             let mut select =
-                |probes: &[bald_llvm_lto::Probe<'_>]| self.comdats.select(&native_objects, probes);
+                |probes: &[bald_llvm_lto_bridge::Probe<'_>]| self.comdats.select(&native_objects, probes);
             compilation.compile_selected(
                 &worker,
-                bald_llvm_lto::NativeSymbols {
+                bald_llvm_lto_types::NativeSymbols {
                     definitions: &native.into_iter().collect::<Vec<_>>(),
                     visible: &self.visible.iter().cloned().collect::<Vec<_>>(),
                     interposable: &[],
@@ -397,7 +399,7 @@ fn summary_object(
         out.extend_from_slice(&value.to_le_bytes());
         out.extend_from_slice(&section.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&[coff::IMAGE_SYM_CLASS_EXTERNAL, 0]);
+        out.extend_from_slice(&[bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL, 0]);
     }
     let len = u32::try_from(strings.len())?;
     strings[..4].copy_from_slice(&len.to_le_bytes());

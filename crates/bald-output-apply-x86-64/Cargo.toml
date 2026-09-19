@@ -16,3 +16,6 @@ bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-reloc = { path = "../bald-reloc" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
+
+[lints]
+workspace = true

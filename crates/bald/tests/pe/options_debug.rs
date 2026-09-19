@@ -3,7 +3,7 @@
 mod auto_import;
 mod lto;
 
-use bald_test_support::pe::*;
+use bald_test_support_pe::pe::*;
 use std::{path::Path, process::Command};
 
 /// Handwritten MSVC PCH records exercise the actual format on every host:

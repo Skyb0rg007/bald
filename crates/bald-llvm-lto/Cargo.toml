@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
 bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
 bald-llvm-lto-worker = { path = "../bald-llvm-lto-worker" }
 bald-llvm-wasm-metadata = { path = "../bald-llvm-wasm-metadata" }
@@ -16,3 +17,6 @@ tempfile = { workspace = true }
 bald-lto-protocol = { path = "../bald-lto-protocol" }
 
 [target.'cfg(windows)'.dependencies]
+
+[lints]
+workspace = true

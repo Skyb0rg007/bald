@@ -4,9 +4,13 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
 bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+
+[lints]
+workspace = true

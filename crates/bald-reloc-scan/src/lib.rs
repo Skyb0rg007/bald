@@ -32,9 +32,13 @@ use bald_elf::{
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };
-use bald_layout_types::{
-    DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, ImportKind, MERGE_SEC, Placement,
-};
+use bald_layout_placement::DROPPED;
+use bald_layout_placement::EH_FRAME_SEC;
+use bald_layout_types::GotEntry;
+use bald_layout_types::GotTarget;
+use bald_layout_types::ImportKind;
+use bald_layout_placement::MERGE_SEC;
+use bald_layout_placement::Placement;
 use bald_resolve_types::Resolution;
 
 /// Build a `GotTarget` from a resolved global index or a local symbol.

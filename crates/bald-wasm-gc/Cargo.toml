@@ -23,3 +23,6 @@ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 hashbrown.workspace = true
 bald-input-storage = { path = "../bald-input-storage" }
 bald-timing = { path = "../bald-timing" }
+
+[lints]
+workspace = true

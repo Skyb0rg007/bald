@@ -8,10 +8,9 @@
 
 use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
-pub use bald_coff_archive::is_bigobj;
 use bald_error::{ErrorKind, ResultExt as _};
 
-pub use bald_coff_types::*;
+use bald_coff_types::*;
 
 /// A parsed COFF object: borrowed views over the mmapped file.
 pub struct CoffObject<'a> {
@@ -682,13 +681,11 @@ pub fn is_coff(data: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-use bald_coff_archive::{
-    ARCHIVE_MAGIC, Archive, IMPORT_NAME_EXPORTAS, IMPORT_NAME_UNDECORATE, IMPORT_TYPE_CODE,
-    parse_short_import,
-};
+use bald_ar::ARCHIVE_MAGIC;
 
 #[cfg(test)]
 mod tests {
+    use bald_coff_archive::{Archive, parse_short_import, IMPORT_TYPE_CODE, IMPORT_NAME_UNDECORATE, IMPORT_NAME_EXPORTAS};
     use super::*;
 
     fn put16(bytes: &mut [u8], offset: usize, value: u16) {

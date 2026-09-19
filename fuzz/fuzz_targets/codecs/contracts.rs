@@ -1,4 +1,7 @@
-use bald_binary_read::{Cursor, Leb128Error, read_sleb128, read_uleb128};
+use bald_binary_read::Cursor;
+use bald_binary_read::leb128::Leb128Error;
+use bald_binary_read::leb128::read_sleb128;
+use bald_binary_read::leb128::read_uleb128;
 
 // Model LEB as a base-128 integer in a wider type. This deliberately avoids
 // the production decoder's shifts, sign extension and tenth-byte masks.

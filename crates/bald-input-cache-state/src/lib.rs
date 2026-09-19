@@ -1,4 +1,5 @@
-use bald_input_cache_format::{CacheHeader, GcPreParts, Loaded, MergeScanSec, load};
+use bald_input_cache_format::{CacheHeader, Loaded, MergeScanSec, load};
+use bald_cache_gc_codec::GcPreParts;
 use bald_input_cache_io::{touch_modified, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
 use bald_input_types::{
@@ -8,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use bald_cache_metadata_types::*;
+use bald_cache_metadata_types::*;
 
 /// Immutable access to the cache loaded at link startup.
 #[repr(transparent)]

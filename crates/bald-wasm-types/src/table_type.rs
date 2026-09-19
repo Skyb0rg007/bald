@@ -10,7 +10,7 @@ pub struct TableType {
 }
 impl TableType {
     pub fn read(r: &mut Reader<'_>) -> Result<Self> {
-        let element = crate::types::read_value(r)?;
+        let element = bald_wasm_value_types::read_value(r)?;
         ensure!(
             !matches!(element, 0x7b..=0x7f),
             "unsupported table element type"
@@ -54,7 +54,7 @@ impl TableType {
         }
     }
     pub fn write(&self, out: &mut Vec<u8>) {
-        crate::types::write_value(out, self.element);
+        bald_wasm_value_types::write_value(out, self.element);
         uint(
             out,
             u32::from(self.maximum.is_some()) | (u32::from(self.wide) << 2),

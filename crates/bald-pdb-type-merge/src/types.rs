@@ -6,15 +6,14 @@
 
 use bald_pdb_type_parallel as parallel;
 mod precomp;
-pub use bald_codeview_reindex as reindex;
 
-use crate::Module;
+use bald_pdb_model::Module;
 use crate::type_server::{Dependency, Server};
 use anyhow::{Context, Result, ensure};
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
-pub use bald_codeview_types::*;
+use bald_codeview_types::*;
 
 #[cfg(test)]
 pub fn merge(modules: &[Module<'_>], output_dir: Option<&Path>) -> Result<Merged> {
@@ -28,7 +27,7 @@ pub fn merge_timed(
 ) -> Result<Merged> {
     let sources: Vec<_> = modules
         .iter()
-        .map(|module| crate::TypeSource {
+        .map(|module| bald_pdb_model::TypeSource {
             name: &module.name,
             types: module.types,
         })
@@ -37,7 +36,7 @@ pub fn merge_timed(
 }
 
 pub fn merge_sources_timed(
-    modules: &[crate::TypeSource<'_>],
+    modules: &[bald_pdb_model::TypeSource<'_>],
     output_dir: Option<&Path>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Merged> {
@@ -67,7 +66,7 @@ pub fn merge_sources_timed(
 }
 
 pub fn merge_sequential(
-    modules: &[crate::TypeSource<'_>],
+    modules: &[bald_pdb_model::TypeSource<'_>],
     output_dir: Option<&Path>,
 ) -> Result<Merged> {
     let mut tpi = Table::default();

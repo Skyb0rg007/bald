@@ -156,10 +156,10 @@ fn patch(
     request: &LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
 ) -> Option<bald_error::Result<()>> {
-    use bald_input_cache_fingerprint::probe_hash;
+    use bald_input_fingerprint::probe_hash;
     use bald_input_cache_format::{CacheHeader, DecodedCacheNotes};
     use bald_input_cache_io::{read_stable_patch_candidate, stat_file, write_at};
-    use bald_pe_write_link::incremental;
+    use bald_pe_incremental::incremental;
     use std::collections::BTreeMap;
     let loaded = context.cache_read().loaded()?;
     let args = bald_input_cache_state::args_identity(context.cache_read())?;

@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
+bald-macho-loh = { path = "../bald-macho-loh" }
 anyhow.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 bald-error = { path = "../bald-error" }
@@ -18,3 +20,6 @@ bald-macho-reloc = { path = "../bald-macho-reloc" }
 bald-sha256 = { path = "../bald-sha256" }
 rayon.workspace = true
 rustc-hash.workspace = true
+
+[lints]
+workspace = true

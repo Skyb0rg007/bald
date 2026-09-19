@@ -1,6 +1,8 @@
 //! Keep bitcode selection lazy and reuse bald's LLVM full/ThinLTO code generator.
 use anyhow::{Context, Result, ensure};
-use bald_llvm_lto::{CompileOptions, Session, wasm_metadata::Metadata};
+use bald_llvm_lto_types::CompileOptions;
+use bald_llvm_lto::Session;
+use bald_llvm_wasm_metadata::wasm_metadata::Metadata;
 use hashbrown::HashSet;
 use std::borrow::Cow;
 
@@ -29,8 +31,8 @@ pub struct Resolution<'a> {
 
 pub struct Lto<'a> {
     session: Option<Session>,
-    metadata_reader: Option<bald_llvm_lto::wasm_metadata::Reader>,
-    compiler: Option<bald_llvm_lto::worker::Compiler>,
+    metadata_reader: Option<bald_llvm_wasm_metadata::wasm_metadata::Reader>,
+    compiler: Option<bald_llvm_lto_bridge::Compiler>,
     memory64: Option<bool>,
     inputs: Vec<(&'a [u8], Metadata<'a>)>,
     names: Vec<String>,
@@ -73,7 +75,7 @@ impl<'a> Lto<'a> {
                 opts.lto_backend.is_none() || !explicit_override,
                 "--lto-backend cannot be combined with --lto-library, --lto-worker or BALD_LTO_WORKER"
             );
-            let backend = bald_llvm_lto::worker::Backend::discover(
+            let backend = bald_llvm_lto_worker::worker::Backend::discover(
                 opts.lto_backend.as_deref(),
                 explicit_override,
             )?;
@@ -82,7 +84,7 @@ impl<'a> Lto<'a> {
             } else if let Some(path) = &opts.lto_library {
                 path.clone()
             } else {
-                bald_llvm_lto::discovery::find(
+                bald_llvm_lto_worker::discovery::find(
                     &std::env::var_os("PATH").unwrap_or_default(),
                     &["LTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"],
                     |path| path.is_file(),
@@ -109,10 +111,10 @@ impl<'a> Lto<'a> {
             } else {
                 opts.lto_worker.helper(&path, &version)?
             };
-            self.metadata_reader = Some(bald_llvm_lto::wasm_metadata::Reader::open(
+            self.metadata_reader = Some(bald_llvm_wasm_metadata::wasm_metadata::Reader::open(
                 &helper, &version,
             )?);
-            self.compiler = Some(bald_llvm_lto::worker::Compiler::open(&helper, &version)?);
+            self.compiler = Some(bald_llvm_lto_bridge::Compiler::open(&helper, &version)?);
         }
         Ok(self.session.as_ref().unwrap())
     }
@@ -321,7 +323,7 @@ impl<'a> Lto<'a> {
             }
             let mut worker_modules = Vec::new();
             for (i, (bytes, metadata)) in self.inputs.iter().enumerate() {
-                use bald_llvm_lto::worker::Resolutions;
+                use bald_llvm_lto_types::Resolutions;
                 let mut resolutions = if metadata.worker_symbols_ordered {
                     Resolutions::Ordered(Vec::with_capacity(metadata.symbols.len()))
                 } else {
@@ -382,15 +384,15 @@ impl<'a> Lto<'a> {
                         | (u8::from(opts.export_dynamic && public) << 4);
                     resolutions.insert(name, bits);
                 }
-                worker_modules.push(bald_llvm_lto::worker::Module {
+                worker_modules.push(bald_llvm_lto_types::Module {
                     identifier: &self.names[i],
                     bytes,
                     resolutions,
                 });
             }
-            bald_llvm_lto::worker::compile(
+            bald_llvm_lto_worker::worker::compile(
                 self.compiler.as_ref().unwrap(),
-                bald_llvm_lto::worker::Request {
+                bald_llvm_lto_worker::worker::Request {
                     options: &opts.lto_worker,
                     modules: &worker_modules,
                     skipped,
@@ -453,7 +455,7 @@ mod tests {
         lto.add_metadata(
             "module",
             &[],
-            bald_llvm_lto::ModuleMetadata {
+            bald_llvm_lto_types::ModuleMetadata {
                 worker_symbols_ordered: false,
                 triple: b"wasm32-unknown-unknown".to_vec(),
                 linker_options: vec![],
@@ -501,7 +503,7 @@ mod tests {
             lto.add_metadata(
                 "module",
                 b"",
-                bald_llvm_lto::ModuleMetadata {
+                bald_llvm_lto_types::ModuleMetadata {
                     worker_symbols_ordered: false,
                     triple: b"wasm32".to_vec(),
                     linker_options: vec![],

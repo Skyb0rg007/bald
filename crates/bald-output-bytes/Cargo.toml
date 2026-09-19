@@ -9,3 +9,6 @@ edition.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+
+[lints]
+workspace = true

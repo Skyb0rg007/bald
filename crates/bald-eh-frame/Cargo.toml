@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-resolve-types = { path = "../bald-resolve-types" }
@@ -15,3 +16,6 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-types = { path = "../bald-layout-types" }
+
+[lints]
+workspace = true

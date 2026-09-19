@@ -1,13 +1,16 @@
 use anyhow::{Context, Result};
-use bald_pe_write_plan::names::NameMap;
+use bald_pe_names::names::NameMap;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_coff::{
-    CoffObject, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-    IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED,
-};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA;
+use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+use bald_coff_types::IMAGE_SCN_MEM_READ;
+use bald_coff_types::IMAGE_SCN_MEM_WRITE;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_coff_types::IMAGE_SYM_UNDEFINED;
 use bald_pe_write_plan::{OutSec, Placement};
 use bald_pe_write_sections::SectionPlan;
 use bald_pe_write_types::OutputSectionId;
@@ -103,7 +106,7 @@ fn collect_weak_aliases<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u
     for object in objects {
         for (index, symbol) in object.symbols.iter().enumerate() {
             let Some(fallback_index) =
-                object.weak_fallback_index(bald_coff::SymbolId::from_usize_unchecked(index))
+                object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
             else {
                 continue;
             };

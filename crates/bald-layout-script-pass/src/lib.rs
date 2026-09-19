@@ -23,7 +23,9 @@ use bald_layout_script_state::{
     ObjSym, PassInputs, ScriptLayoutInputs, SectionSnapshot, refresh_objsyms,
 };
 use bald_layout_script_types::ScriptSecPlan;
-use bald_layout_types::{Placement, ehdr_size, phdr_size};
+use bald_layout_placement::Placement;
+use bald_layout_placement::ehdr_size;
+use bald_layout_placement::phdr_size;
 use bald_script_expr::AssignId;
 
 #[derive(PartialEq, Eq)]

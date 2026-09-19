@@ -15,10 +15,7 @@
 //! compiler's matching library because LLVM bitcode compatibility is versioned.
 
 use anyhow::{Context, Result};
-pub use bald_llvm_lto_worker::{
-    discovery,
-    worker::{Probe, Select},
-};
+use bald_llvm_lto_bridge::Select;
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
 
@@ -32,12 +29,11 @@ pub fn is_bitcode(d: &[u8]) -> bool {
     d.starts_with(b"BC\xc0\xde") || d.starts_with(&0x0B17C0DEu32.to_le_bytes())
 }
 
-use bald_dynamic_library::library;
 use bald_llvm_lto_core::*;
-mod native;
-pub use bald_llvm_lto_worker::worker;
-pub use bald_llvm_wasm_metadata::wasm_metadata;
-pub use native::{NativeInput, NativeLink};
+pub mod native;
+use bald_llvm_lto_worker::worker;
+use native::NativeInput;
+use native::NativeLink;
 /// What a bitcode module defines and what it still needs.
 ///
 /// An archive member is pulled in only when it defines something the link is
@@ -58,7 +54,7 @@ pub enum ModuleSymbolKind {
 /// session also makes archive scanning pay for `dlopen`/`dlsym` only once.
 pub struct Session {
     lib: Lib,
-    helper: std::cell::RefCell<Option<worker::Compiler>>,
+    helper: std::cell::RefCell<Option<bald_llvm_lto_bridge::Compiler>>,
     compiler_options: std::cell::RefCell<Option<Vec<CString>>>,
 }
 
@@ -91,10 +87,10 @@ impl Session {
         let modules: Vec<_> = modules
             .iter()
             .zip(&identifiers)
-            .map(|(bytes, identifier)| worker::Module {
+            .map(|(bytes, identifier)| bald_llvm_lto_types::Module {
                 identifier,
                 bytes,
-                resolutions: worker::Resolutions::Named(Default::default()),
+                resolutions: bald_llvm_lto_types::Resolutions::Named(Default::default()),
             })
             .collect();
         let mut optimize = 2;
@@ -139,14 +135,14 @@ impl Session {
         })
     }
 
-    fn helper(&self, path: &Path) -> Result<std::cell::Ref<'_, worker::Compiler>> {
+    fn helper(&self, path: &Path) -> Result<std::cell::Ref<'_, bald_llvm_lto_bridge::Compiler>> {
         if self
             .helper
             .borrow()
             .as_ref()
             .is_none_or(|h| h.path() != path)
         {
-            *self.helper.borrow_mut() = Some(worker::Compiler::open(path, &self.version()?)?);
+            *self.helper.borrow_mut() = Some(bald_llvm_lto_bridge::Compiler::open(path, &self.version()?)?);
         }
         Ok(std::cell::Ref::map(self.helper.borrow(), |h| {
             h.as_ref().unwrap()
@@ -172,7 +168,7 @@ impl Session {
         // SAFETY: LLVM parses the options here. Keep their storage for every
         // subsequent generator, including libraries that borrow argv.
         type SetOptions = unsafe extern "C" fn(*const *const c_char, i32);
-        let set = library::symbol!(self.lib.handle(), "lto_set_debug_options", SetOptions);
+        let set = bald_dynamic_library::symbol!(self.lib.handle(), "lto_set_debug_options", SetOptions);
         unsafe { set(pointers.as_ptr(), count) };
         Ok(())
     }
@@ -180,7 +176,7 @@ impl Session {
     /// Version of the loaded library, used to match a resolution worker.
     pub fn version(&self) -> Result<String> {
         type Version = unsafe extern "C" fn() -> *const c_char;
-        let get = library::symbol!(self.lib.handle(), "lto_get_version", Version);
+        let get = bald_dynamic_library::symbol!(self.lib.handle(), "lto_get_version", Version);
         // SAFETY: the loaded library owns the static terminated version string.
         let p = unsafe { get() };
         anyhow::ensure!(!p.is_null(), "libLTO returned a null version");
@@ -194,7 +190,7 @@ impl Session {
         if !options.is_empty() {
             type SetOptions = unsafe extern "C" fn(*const *const c_char, i32);
             let set_options =
-                library::symbol!(session.lib.handle(), "lto_set_debug_options", SetOptions);
+                bald_dynamic_library::symbol!(session.lib.handle(), "lto_set_debug_options", SetOptions);
             let strings: Vec<_> = options
                 .iter()
                 .map(|s| CString::new(s.as_str()))
@@ -217,4 +213,6 @@ impl Session {
     }
 }
 
-pub use bald_llvm_lto_types::{CompileOptions, ModuleMetadata, NativeSymbols};
+use bald_llvm_lto_types::CompileOptions;
+use bald_llvm_lto_types::ModuleMetadata;
+use bald_llvm_lto_types::NativeSymbols;

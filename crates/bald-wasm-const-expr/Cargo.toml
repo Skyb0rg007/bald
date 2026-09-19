@@ -20,3 +20,6 @@ harness = false
 [[bench]]
 name = "globals"
 harness = false
+
+[lints]
+workspace = true

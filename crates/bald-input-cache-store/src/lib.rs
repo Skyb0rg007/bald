@@ -1,13 +1,21 @@
 use std::sync::atomic::Ordering;
 
-use bald_input_cache_fingerprint::{
-    Fingerprint, PatchBlobInputs, PatchBlobPlan, decode_patch_blob, eh_records, fingerprint,
-    probe_hash,
-};
-use bald_input_cache_format::{
-    CacheEntryRecord, CacheHeader, CacheNoteRecord, CacheOutputIdentity, GcPreParts, Key,
-    MergeScanSec, cache_notes_encoded_len, encode_cache_notes,
-};
+use bald_input_fingerprint::Fingerprint;
+use bald_input_cache_fingerprint::PatchBlobInputs;
+use bald_input_cache_fingerprint::PatchBlobPlan;
+use bald_input_cache_fingerprint::decode_patch_blob;
+use bald_input_fingerprint::eh_records;
+use bald_input_fingerprint::fingerprint;
+use bald_input_fingerprint::probe_hash;
+use bald_input_cache_format::CacheEntryRecord;
+use bald_input_cache_format::CacheHeader;
+use bald_input_cache_format::CacheNoteRecord;
+use bald_input_cache_format::CacheOutputIdentity;
+use bald_cache_gc_codec::GcPreParts;
+use bald_input_cache_format::Key;
+use bald_input_cache_format::MergeScanSec;
+use bald_input_cache_format::cache_notes_encoded_len;
+use bald_input_cache_format::encode_cache_notes;
 use bald_input_cache_io::{stat_path, write_at};
 use bald_input_cache_state::{
     CacheCommit, CacheRead, CacheRecorder, FinalizedCache, PendingCacheData, Record,

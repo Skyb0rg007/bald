@@ -6,7 +6,16 @@ fn one_rebase(offset: u64) -> Vec<Fixup> {
     }]
 }
 
-use bald_macho_chained::*;
+use bald_macho_chain_encoding::DYLD_CHAINED_IMPORT;
+use bald_macho_chain_encoding::DYLD_CHAINED_IMPORT_ADDEND;
+use bald_macho_chain_encoding::DYLD_CHAINED_IMPORT_ADDEND64;
+use bald_macho_chain_encoding::DYLD_CHAINED_PTR_START_NONE;
+use bald_macho_chain_encoding::Fixup;
+use bald_macho_chain_encoding::FixupKind;
+use bald_macho_chain_encoding::Import;
+use bald_macho_chain_encoding::ImportId;
+use bald_macho_chain_encoding::SegmentSpan;
+use bald_macho_chained::build;
 use bald_macho_ids::DylibOrdinal;
 
 fn hdr(b: &[u8]) -> (u32, u32, u32, u32, u32, u32, u32) {

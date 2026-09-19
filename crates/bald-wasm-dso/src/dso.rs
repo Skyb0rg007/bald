@@ -1,7 +1,7 @@
 //! Read the public interface of a shared module without treating its code/data
 //! as linkable object chunks. The runtime loader owns those definitions.
 use crate::binary::Reader;
-pub use crate::interface::ExternalKind;
+use crate::interface::ExternalKind;
 use crate::interface::{self, Import};
 use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_instructions::skip_expression;
@@ -60,7 +60,7 @@ impl Library {
                     match import {
                         Import::Func(ty) => functions.push(ty),
                         Import::Global(bytes) => {
-                            globals.push(crate::types::read_global(&mut Reader::new(bytes))?)
+                            globals.push(bald_wasm_value_types::read_global(&mut Reader::new(bytes))?)
                         }
                         Import::Tag(ty) => tags.push(ty),
                         Import::Memory(wide) => {
@@ -80,7 +80,7 @@ impl Library {
                 }
                 6 => {
                     for _ in 0..reader.u32()? {
-                        globals.push(crate::types::read_global(&mut reader)?);
+                        globals.push(bald_wasm_value_types::read_global(&mut reader)?);
                         skip_expression(&mut reader)?;
                     }
                 }
@@ -179,7 +179,7 @@ impl Library {
             );
         }
         for &ty in &globals {
-            crate::types::validate_value(ty, types.len())
+            bald_wasm_value_types::validate_value(ty, types.len())
                 .context("invalid shared-library global type")?;
         }
         let mut export_names = std::collections::BTreeSet::new();

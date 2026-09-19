@@ -26,7 +26,7 @@
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
-pub use bald_macho_chain_encoding::*;
+use bald_macho_chain_encoding::*;
 
 /// Write the chain into the image and build the __LINKEDIT blob.
 ///

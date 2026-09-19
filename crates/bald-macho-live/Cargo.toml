@@ -10,3 +10,6 @@ bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-ragged-table = { path = "../bald-ragged-table" }
+
+[lints]
+workspace = true

@@ -1,6 +1,5 @@
 //! Rewrite indexed operands and relocation padding in original coordinates.
-mod locations;
-pub use locations::Locations;
+pub mod locations;
 
 use crate::{
     binary::{Reader, sint, sint64, uint_bytes, uint64},

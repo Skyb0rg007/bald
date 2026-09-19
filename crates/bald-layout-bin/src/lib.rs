@@ -31,7 +31,8 @@ use bald_layout_bin_script::replay_script_section;
 use bald_layout_bin_types::{Bin, BinCore};
 use bald_layout_merge_types::{FragMap, MergeRoot};
 use bald_layout_script_types::ScriptItem;
-use bald_layout_types::{Deletions, GnuProperty, MetadataLayout, MetadataSection};
+use bald_layout_placement::Deletions;
+use bald_layout_types::{GnuProperty, MetadataLayout, MetadataSection};
 use bald_resolve_types::{Definition, Resolution};
 
 /// Binning policy needed only by the serial finishing pass.
@@ -179,7 +180,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
             options: opts.balanced_order,
             diagnostics,
         })?;
-        bald_balanced_order::place(
+        bald_balanced_order::placement::place(
             &mut order,
             files,
             deletions,

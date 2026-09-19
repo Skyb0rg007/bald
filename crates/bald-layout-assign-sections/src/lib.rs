@@ -22,7 +22,13 @@ use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
 use bald_layout_script_types::{
     MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
 };
-use bald_layout_types::{BASE_ADDR, Deletions, PAGE, Placement, Segment, ehdr_size, phdr_size};
+use bald_layout_placement::BASE_ADDR;
+use bald_layout_placement::Deletions;
+use bald_layout_placement::PAGE;
+use bald_layout_placement::Placement;
+use bald_layout_placement::Segment;
+use bald_layout_placement::ehdr_size;
+use bald_layout_placement::phdr_size;
 use bald_resolve_types::{Definition, Resolution};
 
 /// Address-assignment policy, snapshotted from the root linker options before

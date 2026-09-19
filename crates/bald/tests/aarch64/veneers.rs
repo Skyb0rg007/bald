@@ -1,7 +1,8 @@
 //! AArch64 ELF branch veneer tests.
 
-use bald_test_support::aarch64::*;
-use bald_test_support::elf_tools::{readelf, sym_addr};
+use bald_test_support_elf::aarch64::*;
+use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::sym_addr;
 use std::{path::Path, process::Command};
 
 /// Decode every veneer stub (`adrp x16, page; add x16, x16, #lo12; br x16`)

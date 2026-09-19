@@ -1,6 +1,6 @@
 //! Synchronous C interface to the matching LLVM shared helper.
 use anyhow::{Context, Result, ensure};
-use bald_dynamic_library::library::{self, DynamicLibrary};
+use bald_dynamic_library::library::DynamicLibrary;
 use bald_llvm_lto_types::Module;
 use std::{
     ffi::{CStr, c_char, c_void},
@@ -52,7 +52,7 @@ impl Compiler {
     pub fn open(path: &Path, version: &str) -> Result<Self> {
         let library = DynamicLibrary::open(path)?;
         type Version = unsafe extern "C" fn() -> *const c_char;
-        let get = library::symbol!(&library, "bald_lto_version", Version);
+        let get = bald_dynamic_library::symbol!(&library, "bald_lto_version", Version);
         // SAFETY: this ABI returns a static C string owned by the live library.
         let actual = unsafe { get() };
         ensure!(!actual.is_null(), "null LLVM helper version");
@@ -62,7 +62,7 @@ impl Compiler {
             "LLVM helper {actual} does not match libLTO ({version})"
         );
         Ok(Self {
-            run: library::symbol!(&library, "bald_lto_run_configured", Run),
+            run: bald_dynamic_library::symbol!(&library, "bald_lto_run_configured", Run),
             _library: library,
             path: path.to_owned(),
         })

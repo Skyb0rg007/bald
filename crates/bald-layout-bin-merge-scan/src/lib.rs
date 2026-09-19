@@ -245,7 +245,7 @@ const FX_MERGE_SEED2: u64 = 0x1319_8a2e_0370_7344;
 #[cfg(target_pointer_width = "64")]
 const FX_MERGE_ZERO_GUARD: u64 = 0xa409_3822_299f_31d0;
 
-use bald_binary_read::NulStrings as MergeStringData;
+use bald_binary_read::nul_strings::NulStrings as MergeStringData;
 
 #[cfg(target_pointer_width = "64")]
 #[inline]

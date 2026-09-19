@@ -12,3 +12,6 @@ bald-binary-read = { path = "../bald-binary-read" }
 bald-macho = { path = "../bald-macho" }
 bald-macho-fat = { path = "../bald-macho-fat" }
 memchr.workspace = true
+
+[lints]
+workspace = true

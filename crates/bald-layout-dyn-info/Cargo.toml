@@ -22,3 +22,6 @@ bald-performance-policy = { path = "../bald-performance-policy" }
 bald-version-script = { path = "../bald-version-script" }
 rayon.workspace = true
 rustc-hash.workspace = true
+
+[lints]
+workspace = true

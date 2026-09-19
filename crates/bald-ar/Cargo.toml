@@ -5,3 +5,6 @@ edition.workspace = true
 
 [dependencies]
 bald-binary-read = { path = "../bald-binary-read" }
+
+[lints]
+workspace = true

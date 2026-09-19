@@ -180,7 +180,7 @@ pub fn handle(arg: &str, state: &mut ParseState<'_>) -> Result<bool> {
         "align" => state.pe.section_alignment = u32::try_from(number(required()?)?)?,
         "filealign" => state.pe.file_alignment = u32::try_from(number(required()?)?)?,
 
-        "call-graph-ordering-file" => bald_args_parse_c::call_graph_file(
+        "call-graph-ordering-file" => bald_args_parse_c::optimization::call_graph_file(
             required()?,
             &mut state.common,
             &mut state.optimization,

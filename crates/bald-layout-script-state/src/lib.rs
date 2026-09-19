@@ -8,7 +8,8 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::{
     MemoryRegionUsage, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite,
 };
-use bald_layout_types::{Placement, Segment};
+use bald_layout_placement::Placement;
+use bald_layout_placement::Segment;
 use bald_script_expr::{AssignId, Env};
 use bald_script_sections::Sections;
 

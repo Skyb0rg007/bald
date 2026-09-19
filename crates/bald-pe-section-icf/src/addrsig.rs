@@ -1,6 +1,8 @@
 //! Address-significance constraints for safe COMDAT folding.
 use anyhow::{Context, Result, ensure};
-use bald_coff::{CoffObject, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::IcfOptions;
@@ -51,7 +53,7 @@ pub fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -> Resul
             let mut position = 0;
             while position < data.len() {
                 let index =
-                    bald_binary_read::read_uleb128(data, &mut position).map_err(|error| {
+                    bald_binary_read::leb128::read_uleb128(data, &mut position).map_err(|error| {
                         anyhow::anyhow!("{}: invalid .llvm_addrsig: {error:?}", object.name)
                     })?;
                 ensure!(
@@ -82,7 +84,7 @@ pub fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -> Resul
                 }
             }
             if let Some(fallback) =
-                object.weak_fallback_index(SymbolId::from_usize_unchecked(index))
+                object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
             {
                 let fallback = object
                     .symbols

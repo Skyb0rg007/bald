@@ -15,7 +15,8 @@ use bald_resolve_types::Resolution;
 
 use bald_layout_merge_types::MergeRoot;
 use bald_layout_options::Options;
-use bald_layout_types::{Deletions, Layout};
+use bald_layout_placement::Deletions;
+use bald_layout_types::Layout;
 
 use bald_layout_relax as relax;
 use bald_layout_veneer as veneer;

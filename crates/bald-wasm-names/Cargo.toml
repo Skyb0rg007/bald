@@ -7,3 +7,6 @@ edition.workspace = true
 rayon.workspace = true
 hashbrown.workspace = true
 bald-name-table = { path = "../bald-name-table" }
+
+[lints]
+workspace = true

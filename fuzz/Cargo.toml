@@ -13,6 +13,7 @@ cargo-fuzz = true
 # lockfile. The ordinary validation gate checks it with `--locked`.
 
 [dependencies]
+bald-macho-dylib = { path = "../crates/bald-macho-dylib" }
 bald-wasm-dso = { path = "../crates/bald-wasm-dso" }
 bald-wasm-types = { path = "../crates/bald-wasm-types" }
 bald-wasm-instructions = { path = "../crates/bald-wasm-instructions" }
@@ -190,3 +191,6 @@ path = "fuzz_targets/wasm_dso.rs"
 test = false
 doc = false
 bench = false
+
+[lints.clippy]
+pub_use = "forbid"

@@ -2,10 +2,10 @@
 
 //! ELF end-to-end tests: relr debug.
 
-use bald_test_support::elf_core::*;
-use bald_test_support::elf_debug::*;
-use bald_test_support::elf_libc::*;
-use bald_test_support::elf_tools::readelf;
+use bald_test_support_base::elf_core::*;
+use bald_test_support_elf::elf_debug::*;
+use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_tools::readelf;
 use std::{path::Path, process::Command};
 
 #[test]
@@ -148,7 +148,7 @@ fn relr_shared_library_loads_and_runs() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    if !relr_prereqs() || !bald_test_support::python::available() {
+    if !relr_prereqs() || !bald_test_support_base::python::available() {
         eprintln!("skipping: gcc/uv-managed Python unavailable");
         return;
     }
@@ -179,7 +179,7 @@ int total(void){int s=0; for(int i=0;i<6;i++) s+=fns[i](); return s;}
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(readelf_dynamic(&so).contains("(RELR)"), "no DT_RELR in .so");
-    let py = bald_test_support::python::run(
+    let py = bald_test_support_base::python::run(
         "import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); assert lib.total()==90, lib.total()",
         &[so.as_os_str()],
     )

@@ -11,3 +11,6 @@ bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-output-io = { path = "../bald-output-io" }
 bald-timing = { path = "../bald-timing" }
+
+[lints]
+workspace = true

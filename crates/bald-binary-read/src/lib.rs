@@ -8,11 +8,12 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-mod nul_strings;
-pub use nul_strings::NulStrings;
+pub mod nul_strings;
 
-mod leb128;
-pub use leb128::{Leb128Error, read_sleb128, read_uleb128};
+pub mod leb128;
+use leb128::Leb128Error;
+use leb128::read_sleb128;
+use leb128::read_uleb128;
 
 /// Return the exclusive end of a byte range when it fits in `bytes`.
 #[inline]

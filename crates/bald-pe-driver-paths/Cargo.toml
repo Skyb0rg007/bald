@@ -11,3 +11,6 @@ bald-input-storage = { path = "../bald-input-storage" }
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+
+[lints]
+workspace = true

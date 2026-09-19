@@ -1,6 +1,6 @@
 //! Mach-O backend tests: diagnostics.
 
-use bald_test_support::macho::*;
+use bald_test_support_macho::macho::*;
 use std::{path::Path, process::Command};
 
 /// `-demangle` changes C++ spellings in diagnostics without changing the

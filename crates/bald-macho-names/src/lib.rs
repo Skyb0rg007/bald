@@ -203,7 +203,7 @@ impl Index<NameId> for NameTable {
     }
 }
 
-pub use bald_name_table::hash_bytes as name_hash;
+use bald_name_table::hash_bytes as name_hash;
 
 #[cfg(test)]
 mod tests {

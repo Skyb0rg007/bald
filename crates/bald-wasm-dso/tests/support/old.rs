@@ -28,7 +28,7 @@ fn global_type(ty: wasmparser::GlobalType) -> Result<u32> {
     wasm_encoder::reencode::RoundtripReencoder
         .val_type(ty.content_type)?
         .encode(&mut bytes);
-    Ok(crate::types::read_value(&mut Reader::new(&bytes))? | (u32::from(ty.mutable) << 8))
+    Ok(bald_wasm_value_types::read_value(&mut Reader::new(&bytes))? | (u32::from(ty.mutable) << 8))
 }
 impl Library {
     pub fn parse(path: &std::path::Path, bytes: &[u8]) -> Result<Option<Self>> {
@@ -187,7 +187,7 @@ impl Library {
             );
         }
         for &ty in &globals {
-            crate::types::validate_value(ty, types.len())
+            bald_wasm_value_types::validate_value(ty, types.len())
                 .context("invalid shared-library global type")?;
         }
         let mut export_names = std::collections::BTreeSet::new();

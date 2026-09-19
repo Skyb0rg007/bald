@@ -54,7 +54,7 @@ use bald_pool_policy::{
 use bald_pool_topology::TopologySnapshot;
 use bald_process_lifetime::ProcessLifetime;
 
-pub use bald_pool_policy::PeRoute;
+use bald_pool_policy::PeRoute;
 
 pub fn pe_route(
     environment: bald_env::WorkerConfig,

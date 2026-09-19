@@ -9,3 +9,6 @@ bald-pdb-model = { path = "../bald-pdb-model" }
 anyhow.workspace = true
 
 [dev-dependencies]
+
+[lints]
+workspace = true

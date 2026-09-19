@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-coff-types = { path = "../bald-coff-types" }
+bald-pdb-model = { path = "../bald-pdb-model" }
+bald-pe-write-sections = { path = "../bald-pe-write-sections" }
 bald-pe-incremental = { path = "../bald-pe-incremental" }
 bald-pe-image-relocations = { path = "../bald-pe-image-relocations" }
 bald-pe-image-metadata = { path = "../bald-pe-image-metadata" }
@@ -22,3 +25,6 @@ rayon.workspace = true
 bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
 bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
 bald-timing = { path = "../bald-timing" }
+
+[lints]
+workspace = true

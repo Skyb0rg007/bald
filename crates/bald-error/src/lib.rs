@@ -201,7 +201,7 @@ impl Error {
     /// The category guaranteed by this boundary error.
     #[inline]
     pub fn kind(&self) -> ErrorKind {
-        category_in(&self.0).expect("bald_error::Error must contain a category")
+        category_in(&self.0).expect("crate::Error must contain a category")
     }
 
     /// Recover the implementation context chain.

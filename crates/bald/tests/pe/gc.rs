@@ -1,5 +1,6 @@
 //! PE COMDAT reachability and its interaction with debug/import metadata.
-use bald_test_support::{bald_executable, pe::*};
+use bald_test_support_base::bald_executable;
+use bald_test_support_pe::pe::*;
 use std::{path::Path, process::Command};
 
 fn run(command: &mut Command) -> String {

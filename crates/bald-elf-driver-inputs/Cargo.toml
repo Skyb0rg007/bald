@@ -19,3 +19,6 @@ bald-version-script = { path = "../bald-version-script" }
 bald-output-io = { path = "../bald-output-io" }
 bytemuck.workspace = true
 rustc-hash.workspace = true
+
+[lints]
+workspace = true

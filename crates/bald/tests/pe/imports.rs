@@ -1,6 +1,6 @@
 //! Windows PE/COFF import and extended-relocation tests.
 
-use bald_test_support::pe::*;
+use bald_test_support_pe::pe::*;
 use std::process::Command;
 
 /// GNU dlltool import libraries contain ordinary grouped COFF sections rather

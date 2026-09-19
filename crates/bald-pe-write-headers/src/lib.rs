@@ -1,9 +1,11 @@
 //! PE image and section header emission.
 
-use bald_coff::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-    IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
-};
+use bald_coff_types::IMAGE_SCN_CNT_CODE;
+use bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA;
+use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+use bald_coff_types::IMAGE_SCN_MEM_EXECUTE;
+use bald_coff_types::IMAGE_SCN_MEM_READ;
+use bald_coff_types::IMAGE_SCN_MEM_WRITE;
 use bald_error::{Diagnostic, ErrorKind};
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
@@ -79,7 +81,7 @@ impl Default for HeaderOptions {
         Self {
             coff: CoffOptions {
                 timestamp: 0,
-                machine: bald_coff::IMAGE_FILE_MACHINE_AMD64,
+                machine: bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
                 large_address_aware: true,
                 dll: false,
                 fixed: false,

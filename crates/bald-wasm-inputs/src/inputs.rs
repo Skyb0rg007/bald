@@ -4,7 +4,6 @@ use anyhow::{Context, Result};
 pub type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
-pub use crate::definitions::Definitions;
 
 pub enum ArchivePool {
     Scoped(rayon::ThreadPool),
@@ -110,7 +109,7 @@ mod archive_pool_tests {
             .num_threads(8)
             .build()
             .unwrap();
-        let mut bytes = bald_input_archive::ARCHIVE_MAGIC.to_vec();
+        let mut bytes = bald_ar::ARCHIVE_MAGIC.to_vec();
         let mut offsets = Vec::new();
         for index in 0..80u8 {
             offsets.push(bytes.len());

@@ -1,4 +1,4 @@
-use crate::Options;
+use bald_wasm_options::Options;
 use anyhow::Result;
 use hashbrown::HashSet;
 
@@ -323,7 +323,7 @@ fn link_impl<'a>(
         weak_functions,
     })?;
     let _resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(&objects, &defs, r));
-    bald_wasm_image::image::image(bald_wasm_image::image::Image {
+    bald_wasm_image::image::image(bald_wasm_image_layout::layout::Image {
         active,
         address_limit,
         archive_pool,
@@ -386,5 +386,7 @@ fn link_impl<'a>(
 
 use bald_wasm_resolution::link::resolve;
 
-pub use bald_wasm_output::output::Linked;
-use bald_wasm_select::select::*;
+use bald_wasm_output::output::Linked;
+use bald_wasm_select::select::make_signature_stub;
+use bald_wasm_select::select::normalize_import_signatures;
+use bald_wasm_select::select::recover_signature_mismatches;

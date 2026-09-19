@@ -1,12 +1,12 @@
 //! Table types and index assignment shared by final and relocatable output.
-use crate::{
-    link::Ref,
-    object::{Import, Object},
-};
+
+use bald_wasm_binary::Ref;
+use crate::object::Import;
+use crate::object::Object;
 use anyhow::{Result, ensure};
 use hashbrown::HashMap;
 
-pub use crate::table_type::*;
+use crate::table_type::*;
 pub struct Tables<'a> {
     pub imports: Vec<(Import<'a>, TableType)>,
     pub definitions: Vec<TableType>,
@@ -46,7 +46,7 @@ impl<'a> Tables<'a> {
             }
             let import = &o.tables[s.index as usize];
             let mut ty = o.table_types[s.index as usize].clone();
-            ty.element = crate::types::remap_value(ty.element, &type_maps[r.0])?;
+            ty.element = bald_wasm_value_types::remap_value(ty.element, &type_maps[r.0])?;
             let key = (import.module, import.name, ty.clone());
             let index = if let Some(&index) = imports.get(&key) {
                 ensure!(
@@ -84,7 +84,7 @@ impl<'a> Tables<'a> {
                 }
             } else if !s.undefined() {
                 let mut ty = o.table_types[s.index as usize].clone();
-                ty.element = crate::types::remap_value(ty.element, &type_maps[r.0])?;
+                ty.element = bald_wasm_value_types::remap_value(ty.element, &type_maps[r.0])?;
                 let index = *definitions.entry((r.0, s.index)).or_insert_with(|| {
                     let index = (out.imports.len() + out.definitions.len()) as u32;
                     out.definitions.push(ty);

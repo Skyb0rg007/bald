@@ -9,7 +9,8 @@ use bald_macho_dyld::{Bind, Rebase};
 use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, ObjectId, OutputSegmentId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
-use bald_macho_reloc::{import_ord, reloc_is_import};
+use bald_macho_loh::import_ord;
+use bald_macho_loh::reloc_is_import;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[inline(always)]
@@ -133,7 +134,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                     let b = obj.section_bytes(sec);
                     let at = r.r_address as usize;
                     let f = relocation_field(b, at)?.u64_le::<0>();
-                    Some(bald_macho_chained::decode_auth(f).0)
+                    Some(bald_macho_chain_encoding::decode_auth(f).0)
                 } else {
                     None
                 };
@@ -245,7 +246,7 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                     let b = obj.section_bytes(sec);
                     let at = r.r_address as usize;
                     let f = relocation_field(b, at)?.u64_le::<0>();
-                    Some(bald_macho_chained::decode_auth(f))
+                    Some(bald_macho_chain_encoding::decode_auth(f))
                 } else {
                     None
                 };

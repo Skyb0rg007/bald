@@ -18,7 +18,7 @@ impl Aliases {
             .iter()
             .flat_map(|o| {
                 o.symbols.iter().filter_map(|s| {
-                    (s.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL
+                    (s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
                         && (s.section_number != 0 || s.value != 0))
                         .then_some(o.symbol_name(s))
                 })
@@ -30,7 +30,7 @@ impl Aliases {
             .map(|&(from, _)| from)
             .chain(objects.iter().flat_map(|o| {
                 o.symbols.iter().filter_map(|s| {
-                    (s.storage_class == coff::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
+                    (s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
                         .then_some(o.symbol_name(s))
                 })
             }))
@@ -50,7 +50,7 @@ impl Aliases {
             .iter()
             .flat_map(|o| {
                 o.symbols.iter().filter_map(|s| {
-                    (s.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL
+                    (s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
                         && s.section_number == 0
                         && s.value == 0)
                         .then_some(o.symbol_name(s))

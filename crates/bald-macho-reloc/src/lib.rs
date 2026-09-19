@@ -33,7 +33,7 @@ pub struct RelocContext<'a> {
     pub demangle: bool,
 }
 
-pub use bald_macho_loh::*;
+use bald_macho_loh::*;
 
 pub fn apply_relocs_arm64(
     out: &mut [u8],
@@ -236,7 +236,7 @@ pub fn apply_relocs_arm64(
             ARM64_RELOC_AUTHENTICATED_POINTER => {
                 let mut output = relocation_field(out, field, 8, &obj.name)?;
                 let f = output.read();
-                let (_, addend) = bald_macho_chained::decode_auth(f);
+                let (_, addend) = bald_macho_chain_encoding::decode_auth(f);
                 output.write(s.wrapping_add(addend as u64));
             }
             ARM64_RELOC_UNSIGNED => {

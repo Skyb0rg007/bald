@@ -14,9 +14,13 @@ use bald_elf_abi::Rela;
 use bald_input_types::{
     FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };
-use bald_layout_types::{
-    DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, ImportKind, MERGE_SEC, Placement,
-};
+use bald_layout_placement::DROPPED;
+use bald_layout_placement::EH_FRAME_SEC;
+use bald_layout_types::GotEntry;
+use bald_layout_types::GotTarget;
+use bald_layout_types::ImportKind;
+use bald_layout_placement::MERGE_SEC;
+use bald_layout_placement::Placement;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, GotUse, ScanCommonInputs,
     ScanResult, X86ScanOptions, classify_gotpcrel, target_of, tlsdesc_relaxable, tlsgd_relaxable,

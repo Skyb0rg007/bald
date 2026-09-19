@@ -1,8 +1,11 @@
 //! Relocation reachability after COMDAT selection. Only COMDATs are collectible.
 use anyhow::{Context, Result};
-use bald_coff::{CoffObject, IMAGE_SYM_CLASS_EXTERNAL, SymbolId};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_coff_archive::ShortImport;
-use bald_pe_write_plan::{Comdat, collect_exports, collect_forced_symbols};
+use bald_pe_comdat::Comdat;
+use bald_pe_write_plan::collect_exports;
+use bald_pe_write_plan::collect_forced_symbols;
 use bald_pe_write_types::InputSectionRef;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -12,7 +15,7 @@ pub struct GcOptions<'a> {
     pub entry: &'a str,
     pub exports: &'a [String],
     pub export_all: bool,
-    pub filter: bald_pe_write_plan::AutoExportFilter<'a>,
+    pub filter: bald_pe_write_plan::export_filter::AutoExportFilter<'a>,
     pub imports: &'a [ShortImport],
 }
 
@@ -35,14 +38,14 @@ impl Definition {
 }
 
 pub struct Definitions<'a> {
-    names: bald_pe_write_plan::names::NameMap<'a, Definition>,
+    names: bald_pe_names::names::NameMap<'a, Definition>,
     alternatives: Vec<Vec<Definition>>,
 }
 
 impl<'a> Definitions<'a> {
     fn from_groups(groups: &[Vec<(&'a [u8], Definition)>]) -> Self {
         let alternatives = std::sync::Mutex::new(Vec::<Vec<Definition>>::new());
-        let names = bald_pe_write_plan::names::NameMap::from_groups(groups, |old, new| {
+        let names = bald_pe_names::names::NameMap::from_groups(groups, |old, new| {
             if *old == new {
                 return;
             }
@@ -81,7 +84,7 @@ impl<'a> Definitions<'a> {
         self,
         kept: &[Vec<bool>],
         map: impl Fn(Definition) -> T + Sync,
-    ) -> bald_pe_write_plan::names::NameMap<'a, T> {
+    ) -> bald_pe_names::names::NameMap<'a, T> {
         let Self {
             names,
             alternatives,
@@ -164,7 +167,7 @@ pub fn retain_reachable<'a>(
                     }
                 }
                 if let Some(fallback) =
-                    object.weak_fallback_index(SymbolId::from_usize_unchecked(index))
+                    object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
                 {
                     let fallback = object
                         .symbols
@@ -500,7 +503,7 @@ mod tests {
     fn shared_definitions_preserve_order_after_gc() {
         fn object(section: i16, value: u32) -> Vec<u8> {
             let mut bytes = vec![0u8; 60 + 18 + 4];
-            bytes[..2].copy_from_slice(&bald_coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+            bytes[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
             bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
             bytes[8..12].copy_from_slice(&60u32.to_le_bytes());
             bytes[12..16].copy_from_slice(&1u32.to_le_bytes());

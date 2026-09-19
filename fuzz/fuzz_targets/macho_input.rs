@@ -5,7 +5,7 @@ mod common;
 fuzz_target!(|data: &[u8]| {
     let data = common::AlignedBytes::new(data);
     let data = data.as_slice();
-    let summary = bald_macho_input::scan_archive_symbols("fuzz.o", data);
+    let summary = bald_macho_input::archive::scan_archive_symbols("fuzz.o", data);
 
     if let Ok(object) = bald_macho_input::parse_bytes("fuzz.o".to_owned(), data) {
         if let Some(summary) = summary.expect("a valid object must allow archive analysis") {
@@ -34,11 +34,11 @@ fuzz_target!(|data: &[u8]| {
 
     for cputype in [bald_macho::CPU_TYPE_X86_64, bald_macho::CPU_TYPE_ARM64] {
         let _ = bald_macho_fat::fat_slice("fuzz", data, cputype);
-        let _ = bald_macho_input::parse_dylib_bytes("fuzz.dylib", data, cputype);
+        let _ = bald_macho_dylib::parse_dylib_bytes("fuzz.dylib", data, cputype);
     }
 
     if let Ok(text) = std::str::from_utf8(data) {
-        let _ = bald_macho_input::parse_tbd_text::<true>(text, None, &|_| true);
-        let _ = bald_macho_input::parse_tbd_text::<false>(text, Some("arm64"), &|_| false);
+        let _ = bald_macho_dylib::parse_tbd_text::<true>(text, None, &|_| true);
+        let _ = bald_macho_dylib::parse_tbd_text::<false>(text, Some("arm64"), &|_| false);
     }
 });

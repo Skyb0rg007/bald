@@ -20,3 +20,6 @@ bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+
+[lints]
+workspace = true

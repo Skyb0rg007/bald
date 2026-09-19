@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 pub type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
-pub use crate::definitions::Definitions;
 
 use bald_wasm_output::output::Linked;
 pub struct Finish<'ctx, 'a> {
@@ -176,7 +175,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 table_names[i] = Some(t.name.into());
             }
             if let Some(index) = tables.indirect {
-                table_names[index as usize] = Some(crate::tables::INDIRECT.into());
+                table_names[index as usize] = Some(bald_wasm_types::table_type::INDIRECT.into());
             }
             for &r in &symbols {
                 let sym = &objects[r.0].symbols[r.1];

@@ -7,3 +7,6 @@ edition.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
+
+[lints]
+workspace = true

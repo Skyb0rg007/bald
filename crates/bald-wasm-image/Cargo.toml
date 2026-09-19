@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-value-types = { path = "../bald-wasm-value-types" }
 bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }
 bald-wasm-image-prefix = { path = "../bald-wasm-image-prefix" }
 bald-wasm-patch = { path = "../bald-wasm-patch" }
@@ -21,3 +22,6 @@ bald-wasm-compress = { path = "../bald-wasm-compress" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 anyhow.workspace = true
 hashbrown.workspace = true
+
+[lints]
+workspace = true

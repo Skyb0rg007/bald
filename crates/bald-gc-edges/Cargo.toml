@@ -6,3 +6,6 @@ edition.workspace = true
 [dependencies]
 bytemuck.workspace = true
 bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true

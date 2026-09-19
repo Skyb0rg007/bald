@@ -20,8 +20,6 @@ pub fn fuzz_input(bytes: &[u8]) {
 
 use anyhow::{Context, Result, ensure};
 
-pub use bald_wasm_options::Options;
-
 /// Link once in a command-line process that will exit after this call.
 /// Completed LLVM graphs and caller-participating worker pools may be reclaimed
 /// by process exit. Reusable hosts
@@ -57,7 +55,7 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
     let Some((opts, diagnostics)) = bald_wasm_args::parse(args, process_lifetime)? else {
         return Ok(());
     };
-    let link::Linked { mut bytes, staged } = link::link(&opts, &diagnostics)?;
+    let bald_wasm_output::output::Linked { mut bytes, staged } = link::link(&opts, &diagnostics)?;
     if opts.lto_worker.index_only {
         return Ok(());
     }

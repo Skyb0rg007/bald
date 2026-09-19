@@ -15,7 +15,7 @@ use bald_input_types::{
     SymbolId, SymbolValue,
 };
 
-pub use bald_layout_placement::*;
+use bald_layout_placement::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GotTarget {

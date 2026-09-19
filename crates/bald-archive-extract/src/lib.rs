@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::HashSet;
 use std::hash::Hash;
 
-pub use bald_archive_providers::*;
+use bald_archive_providers::*;
 
 /// Pull every archive member reachable from `roots`.
 ///

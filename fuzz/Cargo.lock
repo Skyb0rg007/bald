@@ -304,6 +304,7 @@ name = "bald-coff"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ar",
  "bald-binary-read",
  "bald-coff-archive",
  "bald-coff-types",
@@ -417,6 +418,7 @@ dependencies = [
  "bald-input-scan",
  "bald-input-storage",
  "bald-macho",
+ "bald-macho-dylib",
  "bald-macho-fat",
  "bald-macho-input",
  "bald-pe-definition",
@@ -493,6 +495,7 @@ dependencies = [
 name = "bald-input-cache-state"
 version = "0.1.0"
 dependencies = [
+ "bald-cache-gc-codec",
  "bald-cache-metadata-types",
  "bald-env",
  "bald-input-cache-format",
@@ -507,10 +510,12 @@ dependencies = [
 name = "bald-input-cache-store"
 version = "0.1.0"
 dependencies = [
+ "bald-cache-gc-codec",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
  "bald-input-cache-state",
+ "bald-input-fingerprint",
  "bald-input-types",
  "bytemuck",
 ]
@@ -598,6 +603,7 @@ dependencies = [
  "bald-input-cache-store",
  "bald-input-decompress",
  "bald-input-elf32",
+ "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-scan",
  "bald-input-storage",
@@ -655,6 +661,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-llvm-lto-bridge",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
  "bald-llvm-lto-worker",
@@ -763,6 +770,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-names",
  "bald-macho-read",
+ "bald-name-table",
  "bytemuck",
  "memchr",
 ]
@@ -937,6 +945,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-coff-types",
  "bald-error",
  "bald-parallel-write",
  "bald-pe-names",
@@ -979,6 +988,7 @@ name = "bald-pe-pdb"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-codeview-types",
  "bald-pdb-incremental",
  "bald-pdb-index",
  "bald-pdb-model",
@@ -999,6 +1009,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-coff",
  "bald-coff-archive",
+ "bald-coff-types",
  "bald-error",
  "bald-input-types",
  "bald-pe-comdat",
@@ -1202,10 +1213,12 @@ dependencies = [
  "bald-wasm-archive",
  "bald-wasm-archive-resolve",
  "bald-wasm-args",
+ "bald-wasm-definitions",
  "bald-wasm-dso",
  "bald-wasm-features",
  "bald-wasm-gc",
  "bald-wasm-image",
+ "bald-wasm-image-layout",
  "bald-wasm-imports",
  "bald-wasm-load",
  "bald-wasm-memory",
@@ -1227,6 +1240,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-llvm-lto",
+ "bald-llvm-wasm-metadata",
  "bald-wasm-binary",
  "bald-wasm-sections",
  "hashbrown 0.15.5",
@@ -1239,6 +1253,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-archive-extract",
+ "bald-archive-providers",
  "bald-args-diagnostics",
  "bald-env",
  "bald-input-storage",
@@ -1320,6 +1335,7 @@ dependencies = [
 name = "bald-wasm-data-order"
 version = "0.1.0"
 dependencies = [
+ "bald-wasm-binary",
  "bald-wasm-resolution",
  "rayon",
 ]
@@ -1343,6 +1359,7 @@ dependencies = [
  "bald-wasm-instructions",
  "bald-wasm-sections",
  "bald-wasm-types",
+ "bald-wasm-value-types",
 ]
 
 [[package]]
@@ -1402,6 +1419,7 @@ dependencies = [
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-tables",
+ "bald-wasm-types",
  "bald-wasm-values",
  "hashbrown 0.15.5",
 ]
@@ -1463,6 +1481,7 @@ dependencies = [
  "bald-wasm-segments",
  "bald-wasm-shared",
  "bald-wasm-types",
+ "bald-wasm-value-types",
  "hashbrown 0.15.5",
 ]
 
@@ -1475,6 +1494,7 @@ dependencies = [
  "bald-timing",
  "bald-wasm-binary",
  "bald-wasm-compress",
+ "bald-wasm-const-expr",
  "bald-wasm-definitions",
  "bald-wasm-dso",
  "bald-wasm-inputs",
@@ -1500,6 +1520,7 @@ dependencies = [
  "bald-wasm-options",
  "bald-wasm-tables",
  "bald-wasm-types",
+ "bald-wasm-value-types",
 ]
 
 [[package]]
@@ -1517,6 +1538,7 @@ dependencies = [
  "bald-wasm-resolution",
  "bald-wasm-select",
  "bald-wasm-types",
+ "bald-wasm-value-types",
  "bald-wasm-values",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",
@@ -1536,6 +1558,7 @@ name = "bald-wasm-inputs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ar",
  "bald-env",
  "bald-input-archive",
  "bald-input-cache-state",
@@ -1566,6 +1589,7 @@ name = "bald-wasm-load"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-ar",
  "bald-env",
  "bald-input-archive",
  "bald-input-load",
@@ -1590,6 +1614,10 @@ dependencies = [
  "bald-archive-extract",
  "bald-args-diagnostics",
  "bald-llvm-lto",
+ "bald-llvm-lto-bridge",
+ "bald-llvm-lto-types",
+ "bald-llvm-lto-worker",
+ "bald-llvm-wasm-metadata",
  "bald-wasm-names",
  "bald-wasm-options",
  "hashbrown 0.15.5",
@@ -1601,6 +1629,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-ragged-table",
+ "bald-wasm-const-expr",
  "bald-wasm-data-order",
  "bald-wasm-definitions",
  "bald-wasm-dwarf",
@@ -1642,6 +1671,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
+ "bald-wasm-const-expr",
  "bald-wasm-types",
  "hashbrown 0.15.5",
 ]
@@ -1651,6 +1681,7 @@ name = "bald-wasm-options"
 version = "0.1.0"
 dependencies = [
  "bald-llvm-lto",
+ "bald-llvm-lto-worker",
  "bald-wasm-binary",
 ]
 
@@ -1659,6 +1690,7 @@ name = "bald-wasm-output"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-output-bytes",
  "bald-output-io",
  "bald-wasm-segments",
  "tempfile",
@@ -1678,6 +1710,7 @@ dependencies = [
  "bald-wasm-options",
  "bald-wasm-tables",
  "bald-wasm-types",
+ "bald-wasm-value-types",
  "hashbrown 0.15.5",
 ]
 
@@ -1687,6 +1720,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
+ "bald-wasm-definitions",
  "bald-wasm-dwarf",
  "bald-wasm-emit",
  "bald-wasm-features",
@@ -1698,6 +1732,7 @@ dependencies = [
  "bald-wasm-segments",
  "bald-wasm-tables",
  "bald-wasm-types",
+ "bald-wasm-value-types",
  "bald-wasm-values",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",
@@ -1847,9 +1882,11 @@ name = "bald-wasm-tables"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-resolution",
  "bald-wasm-types",
+ "bald-wasm-value-types",
  "hashbrown 0.15.5",
 ]
 
@@ -1888,6 +1925,7 @@ name = "bald-wasm-values"
 version = "0.1.0"
 dependencies = [
  "bald-ragged-table",
+ "bald-wasm-binary",
  "bald-wasm-resolution",
  "hashbrown 0.15.5",
  "rayon",
@@ -1898,6 +1936,7 @@ name = "bald-wasm-variants"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-resolution",
@@ -1911,6 +1950,7 @@ dependencies = [
  "anyhow",
  "bald-input-storage",
  "bald-wasm-binary",
+ "bald-wasm-definitions",
  "bald-wasm-lto",
  "bald-wasm-names",
  "bald-wasm-object",

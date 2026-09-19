@@ -11,3 +11,6 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
 
 [dev-dependencies]
+
+[lints]
+workspace = true

@@ -12,7 +12,7 @@
 //! deletion mapping to relocate the compacted instruction stream.
 
 use anyhow::{Result, bail};
-use bald_ragged_table::DenseRange;
+use bald_ragged_table::dense::DenseRange;
 use bald_riscv_encoding::{patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i};
 use rustc_hash::FxHashMap;
 
@@ -112,10 +112,10 @@ fn write32(b: &mut [u8], o: usize, v: u32) {
 
 /// Decode the ULEB128 at `o`, returning its value and encoded byte length.
 fn read_uleb128(b: &[u8], o: usize) -> Result<(u64, usize)> {
-    use bald_binary_read::Leb128Error;
+    use bald_binary_read::leb128::Leb128Error;
 
     let mut end = o;
-    let value = bald_binary_read::read_uleb128(b, &mut end).map_err(|error| {
+    let value = bald_binary_read::leb128::read_uleb128(b, &mut end).map_err(|error| {
         let reason = match error {
             Leb128Error::Truncated => "truncated value",
             Leb128Error::Overflow => "value overflows u64",

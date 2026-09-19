@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 bytemuck.workspace = true
@@ -19,3 +20,6 @@ bald-macho-map = { path = "../bald-macho-map" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-sign = { path = "../bald-macho-sign" }
 bald-macho-write = { path = "../bald-macho-write" }
+
+[lints]
+workspace = true

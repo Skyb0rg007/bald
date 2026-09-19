@@ -12,3 +12,6 @@ bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 rayon.workspace = true
 hashbrown.workspace = true
+
+[lints]
+workspace = true

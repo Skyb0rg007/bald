@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionId};
 use bald_layout_bin_types::Bin;
-use bald_layout_types::DROPPED;
+use bald_layout_placement::DROPPED;
 use bald_resolve_types::{Definition, Resolution};
 
 pub struct GroupPlan {

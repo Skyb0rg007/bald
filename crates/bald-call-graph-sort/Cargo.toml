@@ -2,3 +2,6 @@
 name = "bald-call-graph-sort"
 version.workspace = true
 edition.workspace = true
+
+[lints]
+workspace = true

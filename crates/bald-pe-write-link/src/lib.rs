@@ -8,7 +8,7 @@ use bald_pe_image_metadata::metadata;
 use bald_pe_image_relocations::pseudo_reloc;
 use bald_pe_image_relocations::relocations;
 use bald_pe_image_relocations::security;
-pub use bald_pe_incremental::incremental;
+use bald_pe_incremental::incremental;
 
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;
@@ -35,7 +35,7 @@ pub fn link_with_pdb_output_timed<'a>(
     imports: &[ShortImport],
     opts: &PeOptions,
     timer: &mut bald_timing::Timer,
-    writer: &mut bald_pe_pdb::OutputWriter<'_>,
+    writer: &mut bald_pdb_model::OutputWriter<'_>,
 ) -> Result<LinkOutput> {
     link_output(objects, imports, opts, Some(timer), Some(writer), None)
 }
@@ -52,7 +52,7 @@ pub fn link_with_outputs_timed<'a>(
     imports: &[ShortImport],
     opts: &PeOptions,
     timer: &mut bald_timing::Timer,
-    pdb_writer: &mut bald_pe_pdb::OutputWriter<'_>,
+    pdb_writer: &mut bald_pdb_model::OutputWriter<'_>,
     image_writer: &ImageWriter<'_>,
     max_image_bytes: usize,
 ) -> Result<LinkOutput> {
@@ -89,7 +89,7 @@ fn link_output<'a>(
     imports: &[ShortImport],
     opts: &PeOptions,
     mut timer: Option<&mut bald_timing::Timer>,
-    pdb_writer: Option<&mut bald_pe_pdb::OutputWriter<'_>>,
+    pdb_writer: Option<&mut bald_pdb_model::OutputWriter<'_>>,
     image_writer: Option<(&ImageWriter<'_>, usize)>,
 ) -> Result<LinkOutput> {
     let mut phase = |name: &str| {
@@ -98,7 +98,7 @@ fn link_output<'a>(
         }
     };
     anyhow::ensure!(
-        !(opts.machine == bald_coff::IMAGE_FILE_MACHINE_ARM64
+        !(opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_ARM64
             && (opts.fixed || !opts.dynamic_base)),
         "/FIXED and /DYNAMICBASE:NO are not compatible with ARM64"
     );
@@ -106,7 +106,7 @@ fn link_output<'a>(
         incremental: opts.incremental,
         gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
         icf: opts.icf,
-        call_graph: bald_pe_write_prepare::CallGraphOptions {
+        call_graph: bald_pe_write_sections::call_graph::CallGraphOptions {
             enabled: opts.call_graph_profile_sort,
             named: &opts.call_graph_order,
         },
@@ -124,7 +124,7 @@ fn link_output<'a>(
         exports: ExportOptions {
             requests: &opts.exports,
             all_symbols: opts.export_all_symbols,
-            filter: bald_pe_write_plan::AutoExportFilter {
+            filter: bald_pe_write_plan::export_filter::AutoExportFilter {
                 symbols: &opts.excluded_symbols,
                 libraries: &opts.excluded_libraries,
             },

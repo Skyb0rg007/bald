@@ -1,11 +1,11 @@
 //! Emit prelaid-out code and retained relocations. Final layout and runtime
 //! code remain in the linker; partial links share the relocation encoder.
-use crate::{
-    Options,
-    binary::*,
-    link::Ref,
-    object::{Object, Reloc},
-};
+
+use crate::Options;
+use crate::binary::*;
+use bald_wasm_binary::Ref;
+use crate::object::Object;
+use crate::object::Reloc;
 use anyhow::{Context, Result, ensure};
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
@@ -125,7 +125,7 @@ pub struct Final<'a, 'b> {
     pub data: &'a [(usize, usize)],
     pub passive_data: &'a [(usize, usize)],
     pub data_addrs: &'a bald_ragged_table::RaggedTable<Option<u64>>,
-    pub code_offsets: &'a crate::compress::Locations,
+    pub code_offsets: &'a bald_wasm_compress::compress::locations::Locations,
     pub type_maps: &'a [Vec<u32>],
     pub custom_offsets: &'a HashMap<(usize, usize), u32>,
     pub custom_strings: &'a crate::strings::Strings,

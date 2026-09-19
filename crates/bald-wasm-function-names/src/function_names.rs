@@ -1,9 +1,9 @@
 //! Native function names can be collected independently by input object.
-use crate::{
-    debug_names::DebugNames,
-    link::Ref,
-    object::{Object, Symbol},
-};
+
+use crate::debug_names::DebugNames;
+use bald_wasm_binary::Ref;
+use crate::object::Object;
+use crate::object::Symbol;
 use bald_ragged_table::RaggedTable;
 use std::borrow::Cow;
 

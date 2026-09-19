@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-input-load = { path = "../bald-input-load" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
@@ -14,3 +15,6 @@ bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-driver-load = { path = "../bald-macho-driver-load" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+
+[lints]
+workspace = true

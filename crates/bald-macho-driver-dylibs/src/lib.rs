@@ -5,7 +5,8 @@ use bald_input_load::{InputContext, mmap_input};
 use bald_input_storage::par_collect_ok;
 use bald_macho_core::Arch;
 use bald_macho_driver_load::DylibKind;
-use bald_macho_input::{self as macho_input, MachoDylib, MachoObject};
+use bald_macho_dylib::MachoDylib;
+use bald_macho_input::MachoObject;
 
 pub struct DylibRequest<'a, 'link> {
     pub input_context: &'a InputContext<'link>,
@@ -137,16 +138,16 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         .par_iter()
         .map(|(path, _, _, data)| -> anyhow::Result<_> {
             let parse_bytes = |path: &std::path::Path, data: &[u8]| {
-                if macho_input::is_tbd(data) {
+                if bald_macho_dylib::is_tbd(data) {
                     if metadata_only {
-                        macho_input::parse_tbd_metadata_bytes(path, data, arch_name)
+                        bald_macho_dylib::parse_tbd_metadata_bytes(path, data, arch_name)
                     } else {
-                        macho_input::parse_tbd_bytes(path, data, arch_name, &|name| {
+                        bald_macho_dylib::parse_tbd_bytes(path, data, arch_name, &|name| {
                             wanted.contains(name)
                         })
                     }
                 } else {
-                    macho_input::parse_dylib_bytes(
+                    bald_macho_dylib::parse_dylib_bytes(
                         &path.display().to_string(),
                         data,
                         target_cputype,

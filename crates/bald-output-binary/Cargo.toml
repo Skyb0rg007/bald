@@ -9,3 +9,6 @@ bald-elf = { path = "../bald-elf" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 
 [target.'cfg(windows)'.dependencies]
+
+[lints]
+workspace = true

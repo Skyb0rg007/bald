@@ -15,8 +15,6 @@ use bald_wasm_values::reachable;
 
 use bald_wasm_reports::reports;
 
-use bald_wasm_tables::tables;
-
 use bald_wasm_types::types;
 
 use bald_wasm_values::values;

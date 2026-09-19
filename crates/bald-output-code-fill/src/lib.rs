@@ -3,7 +3,9 @@ use rayon::prelude::*;
 use bald_elf::{Arch, SHF_EXECINSTR};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{Deletions, Placement, Veneer};
+use bald_layout_placement::Deletions;
+use bald_layout_placement::Placement;
+use bald_layout_types::Veneer;
 
 #[derive(Clone, Copy)]
 pub struct CodeFillLayout<'view, 'link> {

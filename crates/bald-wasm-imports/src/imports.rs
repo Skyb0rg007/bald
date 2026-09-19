@@ -6,10 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 pub type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
-pub use crate::definitions::Definitions;
+use crate::definitions::Definitions;
 
 use bald_wasm_resolution::link::function_type_index;
-use bald_wasm_select::select::*;
+use bald_wasm_select::select::add_export;
+use bald_wasm_select::select::function_signature_is;
 pub struct ImportsInputs<'ctx, 'a> {
     pub active: Vec<bool>,
     pub defs: Definitions<'a>,
@@ -148,7 +149,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             );
             let compatible = match s.kind {
                 0 => {
-                    export.kind == bald_wasm_dso::dso::ExternalKind::Func
+                    export.kind == bald_wasm_dso::interface::ExternalKind::Func
                         && (!opts.check_shared_signatures
                             || library.types.equivalent(
                                 export.type_index,
@@ -157,11 +158,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                             ))
                 }
                 1 => {
-                    export.kind == bald_wasm_dso::dso::ExternalKind::Global
+                    export.kind == bald_wasm_dso::interface::ExternalKind::Global
                         && export.ty == u32::from(pointer_type)
                 }
                 2 => {
-                    export.kind == bald_wasm_dso::dso::ExternalKind::Global
+                    export.kind == bald_wasm_dso::interface::ExternalKind::Global
                         && crate::types::same_value(
                             export.ty,
                             &library.types,
@@ -170,7 +171,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         )
                 }
                 4 => {
-                    export.kind == bald_wasm_dso::dso::ExternalKind::Tag
+                    export.kind == bald_wasm_dso::interface::ExternalKind::Tag
                         && library.types.equivalent(
                             export.type_index,
                             &o.type_info,
@@ -339,7 +340,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     || o.globals[s.index as usize].module != "env" =>
             {
                 let import = &o.globals[s.index as usize];
-                let ty = crate::types::remap_value(import.ty, &type_maps[r.0])?;
+                let ty = bald_wasm_value_types::remap_value(import.ty, &type_maps[r.0])?;
                 let key = (import.module, import.name);
                 let index = if let Some(&index) = global_import_ids.get(&key) {
                     ensure!(

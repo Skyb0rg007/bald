@@ -7,3 +7,6 @@ edition.workspace = true
 bald-args-common = { path = "../bald-args-common" }
 bald-pool-policy = { path = "../bald-pool-policy" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+
+[lints]
+workspace = true

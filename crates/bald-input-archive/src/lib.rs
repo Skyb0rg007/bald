@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use std::borrow::Cow;
 use std::path::Path;
 
-pub use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
+use bald_ar::ARCHIVE_MAGIC;
 use bald_ar::{align2, decimal_field as dec_field, leading_decimal as leading_dec};
 /// A member's display name and raw contents. LinkStorage retains the name so
 /// every downstream structure

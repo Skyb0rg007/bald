@@ -1,3 +1,4 @@
+use bald_wasm_object::object::relocations::Relocations;
 use crate::binary::Reader;
 use crate::object::*;
 use anyhow::{Context, Result, bail, ensure};
@@ -158,7 +159,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                             o.imports.push(Import { module, name, ty });
                         }
                         1 => {
-                            let ty = crate::tables::TableType::read(&mut s)?;
+                            let ty = bald_wasm_types::table_type::TableType::read(&mut s)?;
                             o.tables.push(Import {
                                 module,
                                 name,
@@ -181,7 +182,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                             }
                         }
                         3 => {
-                            let ty = crate::types::read_global(&mut s)?;
+                            let ty = bald_wasm_value_types::read_global(&mut s)?;
                             o.globals.push(Import { module, name, ty });
                         }
                         4 => {
@@ -197,7 +198,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
             }
             4 => {
                 for _ in 0..s.u32()? {
-                    o.table_types.push(crate::tables::TableType::read(&mut s)?);
+                    o.table_types.push(bald_wasm_types::table_type::TableType::read(&mut s)?);
                 }
                 s.finish()?;
             }
@@ -235,7 +236,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
             }
             6 => {
                 for _ in 0..s.u32()? {
-                    let ty = crate::types::read_global(&mut s)?;
+                    let ty = bald_wasm_value_types::read_global(&mut s)?;
                     let start = s.pos;
                     let references = bald_wasm_const_expr::global::read(&mut s)?;
                     o.global_types.push(ty);
@@ -299,7 +300,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                         let ty = if flags & 4 == 0 {
                             u32::from(s.byte()?)
                         } else {
-                            crate::types::read_value(&mut s)?
+                            bald_wasm_value_types::read_value(&mut s)?
                         };
                         ensure!(
                             if flags & 4 == 0 {
@@ -440,7 +441,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         .chain(o.global_types.iter().copied())
         .chain(o.table_types.iter().map(|t| t.element))
     {
-        crate::types::validate_value(ty, o.type_info.len())?;
+        bald_wasm_value_types::validate_value(ty, o.type_info.len())?;
     }
     for reference in o.global_refs.iter().flatten().filter(|r| r.kind == 6) {
         ensure!(
@@ -702,7 +703,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                 .or_insert(si as u32);
         }
         for element in o.elements.iter_mut().flatten() {
-            crate::types::validate_value(element.ty, o.type_info.len())?;
+            bald_wasm_value_types::validate_value(element.ty, o.type_info.len())?;
             for value in &mut element.values {
                 value.bind(&element_symbols, o.type_info.len())?;
             }

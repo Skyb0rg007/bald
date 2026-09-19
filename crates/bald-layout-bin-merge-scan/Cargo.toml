@@ -21,3 +21,6 @@ bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+
+[lints]
+workspace = true

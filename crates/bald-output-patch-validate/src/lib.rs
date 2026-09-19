@@ -3,7 +3,7 @@ use std::ops::Range;
 use anyhow::{Context, Result};
 use bald_elf::{Arch, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, SHF_EXECINSTR, SHT_NOBITS};
 use bald_elf_abi::{Ehdr, Shdr};
-use bald_layout_types::EHDR_SIZE;
+use bald_layout_placement::EHDR_SIZE;
 
 /// The executable file ranges of an already-written output, and the machine
 /// it is for: what a patch needs to fill slack the way the writer did.

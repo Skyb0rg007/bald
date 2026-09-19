@@ -159,9 +159,9 @@ pub fn append_base_relocations(
     let output_offset = usize::try_from(file_offset).context("PE file offset exceeds usize")?;
     prepared.outsecs.push(OutSec {
         name: b".reloc".to_vec(),
-        chars: bald_coff::IMAGE_SCN_CNT_INITIALIZED_DATA
-            | bald_coff::IMAGE_SCN_MEM_READ
-            | bald_coff::IMAGE_SCN_MEM_DISCARDABLE,
+        chars: bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA
+            | bald_coff_types::IMAGE_SCN_MEM_READ
+            | bald_coff_types::IMAGE_SCN_MEM_DISCARDABLE,
         align: 4,
         size,
         rva,

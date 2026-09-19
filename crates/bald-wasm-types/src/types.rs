@@ -226,9 +226,6 @@ impl Types {
 }
 
 use bald_wasm_value_types::concrete;
-pub use bald_wasm_value_types::{
-    read_global, read_value, remap_value, validate_value, write_global, write_value,
-};
 
 pub fn same_value(a: u32, at: &InputTypes, b: u32, bt: &InputTypes) -> bool {
     match (concrete(a), concrete(b)) {
@@ -247,6 +244,7 @@ pub fn same_value(a: u32, at: &InputTypes, b: u32, bt: &InputTypes) -> bool {
 /// objects without runtime segments keep their relocation-only fast path.
 #[cfg(test)]
 mod tests {
+    use bald_wasm_value_types::{read_global, write_global};
     use super::*;
 
     fn input(bytes: &[u8]) -> InputTypes {

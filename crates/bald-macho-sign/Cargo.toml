@@ -8,3 +8,6 @@ anyhow.workspace = true
 rayon.workspace = true
 bald-macho = { path = "../bald-macho" }
 bald-sha256 = { path = "../bald-sha256" }
+
+[lints]
+workspace = true

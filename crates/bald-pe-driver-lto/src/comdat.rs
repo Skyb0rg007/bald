@@ -1,7 +1,7 @@
 //! Resolve generated selection objects before LLVM performs cross-module optimization.
 use anyhow::Result;
 use bald_coff::CoffObject;
-use bald_llvm_lto::Probe;
+use bald_llvm_lto_bridge::Probe;
 use bald_pe_comdat::{Comdat, comdat_info, select_comdats};
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;

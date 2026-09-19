@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-coff-types = { path = "../bald-coff-types" }
+bald-pe-comdat = { path = "../bald-pe-comdat" }
 bald-pe-section-icf = { path = "../bald-pe-section-icf" }
 bald-pe-section-gc = { path = "../bald-pe-section-gc" }
 bald-call-graph-sort = { path = "../bald-call-graph-sort" }
@@ -16,3 +18,6 @@ rustc-hash.workspace = true
 bald-coff = { path = "../bald-coff" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
+
+[lints]
+workspace = true

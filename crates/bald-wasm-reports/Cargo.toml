@@ -11,3 +11,6 @@ bald-wasm-metadata = { path = "../bald-wasm-metadata" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 anyhow.workspace = true
+
+[lints]
+workspace = true

@@ -150,13 +150,13 @@ pub fn coff_archive_symbols<'a>(
 ) -> ArchiveSymbols {
     let mut symbols = ArchiveSymbols::default();
     for (index, s) in o.symbols.iter().enumerate() {
-        if s.storage_class != coff::IMAGE_SYM_CLASS_EXTERNAL {
+        if s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
             // A weak external is an alias record, not an ordinary definition.
             // Once its member is selected, its auxiliary target becomes a
             // reachability root (LLVM-MinGW UCRT import libraries rely on
             // this to pull the underlying short-import member).
             if let Some(fallback) =
-                o.weak_fallback_index(bald_coff::SymbolId::from_usize_unchecked(index))
+                o.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
             {
                 // Retain indices, not new name IDs: default-library restarts
                 // must preserve the original interning and alias-root order.
@@ -170,15 +170,15 @@ pub fn coff_archive_symbols<'a>(
             continue;
         }
         if s.section_number > 0
-            || s.section_number == coff::IMAGE_SYM_ABSOLUTE
+            || s.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
             || s.common_size().is_some()
         {
             symbols.defined.push(names.intern_borrowed(
-                o.symbol_name_at(bald_coff::SymbolId::from_usize_unchecked(index)),
+                o.symbol_name_at(bald_coff_types::SymbolId::from_usize_unchecked(index)),
             ));
-        } else if s.section_number == coff::IMAGE_SYM_UNDEFINED {
+        } else if s.section_number == bald_coff_types::IMAGE_SYM_UNDEFINED {
             symbols.undefined.push(names.intern_borrowed(
-                o.symbol_name_at(bald_coff::SymbolId::from_usize_unchecked(index)),
+                o.symbol_name_at(bald_coff_types::SymbolId::from_usize_unchecked(index)),
             ));
         }
     }
@@ -352,7 +352,7 @@ pub fn extract_coff_inputs<'a>(
     let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
     let mut previous_state: Option<archive_extract::IdState> = None;
     loop {
-        let mut eager = archive_extract::Symbols::default();
+        let mut eager = bald_archive_providers::Symbols::default();
         // A selected short-import member defines both its public spelling and
         // the `__imp_` IAT spelling for subsequent fixpoint rounds.
         for import in &imports {
@@ -571,7 +571,7 @@ pub fn extract_coff_inputs<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_llvm_lto::ModuleMetadata;
+    use bald_llvm_lto_types::ModuleMetadata;
     use bald_pe_driver_lto::lto::summary;
     #[test]
     fn symbol_views_preserve_resolution_kinds_and_directives() {

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-name-table = { path = "../bald-name-table" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
@@ -13,3 +14,6 @@ bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-debug = { path = "../bald-macho-debug" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-names = { path = "../bald-macho-names" }
+
+[lints]
+workspace = true

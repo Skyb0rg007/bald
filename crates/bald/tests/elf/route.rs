@@ -2,7 +2,7 @@
 
 //! ELF end-to-end tests: route.
 
-use bald_test_support::elf_core::*;
+use bald_test_support_base::elf_core::*;
 use std::process::Command;
 
 #[test]

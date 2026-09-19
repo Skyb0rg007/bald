@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-policy = { path = "../bald-output-policy" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-elf-prepare = { path = "../bald-elf-prepare" }
 bald-args-elf = { path = "../bald-args-elf" }
@@ -34,3 +35,6 @@ bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
 
 [dev-dependencies]
+
+[lints]
+workspace = true

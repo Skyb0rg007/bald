@@ -8,3 +8,6 @@ bald-name-table = { path = "../bald-name-table" }
 hashbrown.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
+
+[lints]
+workspace = true

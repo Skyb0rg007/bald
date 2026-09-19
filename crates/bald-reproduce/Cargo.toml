@@ -7,3 +7,6 @@ edition.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-output-io = { path = "../bald-output-io" }
+
+[lints]
+workspace = true

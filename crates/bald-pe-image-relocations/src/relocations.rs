@@ -10,7 +10,8 @@ use bald_pe_write_reloc::{
 use bald_pe_write_types::RelocationSite;
 use rayon::prelude::*;
 
-use crate::symbols::{ImportAddresses, Symbols};
+use bald_pe_image_layout::symbols::ImportAddresses;
+use bald_pe_image_layout::symbols::Symbols;
 
 #[derive(Clone, Copy)]
 pub struct RelocationOptions {
@@ -123,7 +124,7 @@ fn apply_section(
     let object = &objects[job.object];
     let source = object.section_data(&object.sections[job.section]);
     debug_assert_eq!(file.len(), source.len());
-    bald_output_io::copy_bytes(file, source);
+    bald_output_bytes::copy_bytes(file, source);
     let relocs = object.relocs(job.section);
     if relocs.len() == 0 {
         return Ok(());

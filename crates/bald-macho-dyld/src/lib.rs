@@ -11,12 +11,11 @@ use bald_macho::{
     EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
-use bald_macho_chained as chained;
 use bald_macho_ids::{DylibOrdinal, OutputSegmentId};
 
-pub use bald_binary_write::write_uleb128 as uleb;
+use bald_binary_write::write_uleb128 as uleb;
 
-pub use bald_binary_write::write_sleb128 as sleb;
+use bald_binary_write::write_sleb128 as sleb;
 
 /// One pointer-sized location to rebase (slide by the load bias).
 #[derive(Clone)]
@@ -26,7 +25,7 @@ pub struct Rebase {
     /// Offset of the pointer within that segment.
     pub seg_off: u64,
     /// arm64e: how dyld must sign the pointer it writes here.
-    pub auth: Option<chained::Auth>,
+    pub auth: Option<bald_macho_chain_encoding::Auth>,
 }
 
 /// Encode a rebase opcode stream for a set of pointer locations. All are
@@ -68,7 +67,7 @@ pub struct Bind {
     pub addend: i64,
     pub weak: bool,
     /// arm64e: how dyld must sign the bound pointer.
-    pub auth: Option<chained::Auth>,
+    pub auth: Option<bald_macho_chain_encoding::Auth>,
 }
 
 /// Encode a bind opcode stream (non-lazy binds; one DO_BIND per location).

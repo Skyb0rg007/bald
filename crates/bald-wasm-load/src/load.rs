@@ -5,9 +5,12 @@ use hashbrown::HashMap;
 pub type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
-pub use crate::definitions::Definitions;
 
-use bald_wasm_inputs::inputs::*;
+use bald_wasm_inputs::inputs::ArchivePool;
+use bald_wasm_inputs::inputs::EagerInputs;
+use bald_wasm_inputs::inputs::LazyInputs;
+use bald_wasm_inputs::inputs::PARSE_MIN_BYTES;
+use bald_wasm_inputs::inputs::parse_native_inputs;
 pub struct LoadedInputs<'ctx, 'a> {
     pub context: &'ctx bald_input_load::InputContext<'a>,
     pub opts: &'ctx Options,
@@ -125,8 +128,8 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             libraries.push(library);
             continue;
         }
-        let thin = bytes.starts_with(bald_input_archive::THIN_MAGIC);
-        if thin || bytes.starts_with(bald_input_archive::ARCHIVE_MAGIC) {
+        let thin = bytes.starts_with(bald_ar::THIN_MAGIC);
+        if thin || bytes.starts_with(bald_ar::ARCHIVE_MAGIC) {
             // Tiny eager batches cannot repay another parallel join. Finish
             // them before constructing the archive pool, as in the serial path.
             if *whole || (!eager.0.is_empty() && !eager.substantial()) {

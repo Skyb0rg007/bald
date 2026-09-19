@@ -1,3 +1,4 @@
+use bald_wasm_definitions::definitions::Definitions;
 #[cfg(test)]
 use crate::binary::*;
 use crate::{Options, object::*};
@@ -8,7 +9,6 @@ use std::collections::BTreeMap;
 pub type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
-pub use crate::definitions::Definitions;
 
 pub fn select_comdats<'a>(
     objects: &mut [Object<'a>],
@@ -532,10 +532,11 @@ pub fn align(n: u64, power: u32) -> Result<u64> {
 use bald_wasm_resolution::link::{function_type_index, resolve, same_function_type};
 
 #[cfg(test)]
-use bald_wasm_inputs::inputs::*;
+use bald_wasm_inputs::inputs::ArchivePool;
 
 #[cfg(test)]
 mod tests {
+    use bald_wasm_inputs::inputs::EagerInputs;
     use super::*;
 
     #[test]

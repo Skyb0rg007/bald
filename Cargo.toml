@@ -44,3 +44,6 @@ codegen-units = 16
 # Development-only differential oracles; see third-party/wasmparser/BALD-PATCH.md.
 wasmparser = { path = "third-party/wasmparser" }
 rayon-core = { path = "third-party/rayon-core" }
+
+[workspace.lints.clippy]
+pub_use = "forbid"

@@ -22,3 +22,6 @@ bald-version-script = { path = "../bald-version-script" }
 rayon.workspace = true
 rustc-hash.workspace = true
 tempfile.workspace = true
+
+[lints]
+workspace = true

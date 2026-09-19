@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use bald_coff::IMAGE_SCN_CNT_CODE;
+use bald_coff_types::IMAGE_SCN_CNT_CODE;
 use bald_pe_import as import;
 use bald_pe_write_prepare::{IdataSection, Prepared};
 use bald_pe_write_reloc::write_u32;

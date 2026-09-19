@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-call-graph-sort = { path = "../bald-call-graph-sort" }
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-error = { path = "../bald-error" }
 bald-input-storage = { path = "../bald-input-storage" }
@@ -35,3 +37,6 @@ bald-script-sections = { path = "../bald-script-sections" }
 
 bald-balanced-order-types = { path = "../bald-balanced-order-types" }
 bald-balanced-order = { path = "../bald-balanced-order" }
+
+[lints]
+workspace = true

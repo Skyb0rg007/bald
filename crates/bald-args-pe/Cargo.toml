@@ -6,3 +6,6 @@ edition.workspace = true
 
 [dependencies]
 bald-call-graph-types = { path = "../bald-call-graph-types" }
+
+[lints]
+workspace = true

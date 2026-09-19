@@ -6,9 +6,8 @@ use std::collections::BTreeMap;
 pub type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
-pub use crate::definitions::Definitions;
 
-pub use bald_wasm_image_layout::layout::Image;
+use bald_wasm_image_layout::layout::Image;
 use bald_wasm_output::output::Linked;
 pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     let (
@@ -129,7 +128,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         uint(&mut offset, function_count);
         let mut position = offset.len() as u32;
         let mut locations =
-            crate::compress::Locations::new(objects.iter().map(|object| object.code.len()));
+            bald_wasm_compress::compress::locations::Locations::new(objects.iter().map(|object| object.code.len()));
         for &(oi, ci) in &functions {
             let chunk = &objects[oi].code[ci];
             ensure!(
@@ -258,7 +257,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         }
         init.extend_from_slice(&patched[last..]);
         globals.push((
-            crate::types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?,
+            bald_wasm_value_types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?,
             init,
         ));
     }
@@ -329,7 +328,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         p.clear();
         uint(&mut p, globals.len() as u32);
         for (ty, init) in globals {
-            crate::types::write_global(&mut p, ty);
+            bald_wasm_value_types::write_global(&mut p, ty);
             p.extend(init);
         }
         section(&mut output, 6, &p);

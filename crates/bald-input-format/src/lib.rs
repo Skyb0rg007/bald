@@ -6,10 +6,9 @@ use bald_coff_archive as coff_archive;
 use bald_input_archive as archive;
 #[cfg(test)]
 use bald_macho as macho;
-use bald_macho_input as macho_input;
 use std::path::{Path, PathBuf};
 
-pub use bald_elf::Arch as ElfArch;
+use bald_elf::Arch as ElfArch;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputFormat {
@@ -58,7 +57,7 @@ enum HeaderEvidence {
 /// Classify the evidence in one small object header without applying a
 /// backend fallback.
 fn header_evidence(data: &[u8]) -> HeaderEvidence {
-    if macho_input::is_macho(data) || bald_macho_fat::is_fat(data) {
+    if bald_macho_read::is_macho(data) || bald_macho_fat::is_fat(data) {
         HeaderEvidence::Recognized(InputFormat::Macho)
     } else if coff::is_coff(data) || coff::is_resource(data) {
         HeaderEvidence::Recognized(InputFormat::Coff)
@@ -101,7 +100,7 @@ fn archive_input_format<'input>(
             return Detection::Unreadable(UnreadableInput { path, source });
         }
     };
-    let thin = data.starts_with(archive::THIN_MAGIC);
+    let thin = data.starts_with(bald_ar::THIN_MAGIC);
     let storage = bald_input_storage::LinkStorage::new();
     let archive_path = storage.retain(path.display().to_string());
     let data = storage.retain(data);
@@ -209,7 +208,7 @@ fn detect_inner<'input>(
             }
         };
         let header = &header[..n];
-        if header.starts_with(archive::ARCHIVE_MAGIC) || header.starts_with(archive::THIN_MAGIC) {
+        if header.starts_with(bald_ar::ARCHIVE_MAGIC) || header.starts_with(bald_ar::THIN_MAGIC) {
             first_archive.get_or_insert(path);
             continue;
         }
@@ -303,7 +302,7 @@ mod input_format_tests {
     }
 
     fn ar_with_member(body: &[u8]) -> Vec<u8> {
-        let mut archive = archive::ARCHIVE_MAGIC.to_vec();
+        let mut archive = bald_ar::ARCHIVE_MAGIC.to_vec();
         let mut header = [b' '; 60];
         header[..4].copy_from_slice(b"x.o/");
         let size = body.len().to_string();
@@ -330,7 +329,7 @@ mod input_format_tests {
     #[test]
     fn recognizes_supported_object_headers() {
         let mut coff_header = [0u8; 20];
-        coff_header[..2].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         assert_eq!(
             header_evidence(&bald_elf::ELF_MAGIC),
             HeaderEvidence::Recognized(InputFormat::Elf)
@@ -350,7 +349,7 @@ mod input_format_tests {
     #[test]
     fn archive_only_links_use_their_members_format() {
         let mut coff_header = [0u8; 20];
-        coff_header[..2].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         assert_eq!(archived_format(&bald_elf::ELF_MAGIC), InputFormat::Elf);
         assert_eq!(
             archived_format(&macho::MH_MAGIC_64.to_le_bytes()),
@@ -364,7 +363,7 @@ mod input_format_tests {
         let names = b"symbol\0fixture.dll\0";
         let mut short_import = vec![0u8; 20 + names.len()];
         short_import[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
-        short_import[6..8].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        short_import[6..8].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         short_import[12..16].copy_from_slice(&(names.len() as u32).to_le_bytes());
         short_import[18..20].copy_from_slice(&(coff_archive::IMPORT_NAME_NAME << 2).to_le_bytes());
         short_import[20..].copy_from_slice(names);
@@ -389,7 +388,7 @@ mod input_format_tests {
 
         let object = dir.path().join("input.obj");
         let mut coff_header = [0u8; 20];
-        coff_header[..2].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         std::fs::write(&object, coff_header).unwrap();
         let object_arg = object.display().to_string();
         let std::ops::ControlFlow::Continue(args) =

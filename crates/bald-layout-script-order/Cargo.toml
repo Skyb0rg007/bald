@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
@@ -12,3 +13,6 @@ bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-script-sections = { path = "../bald-script-sections" }
+
+[lints]
+workspace = true

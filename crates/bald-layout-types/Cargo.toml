@@ -14,3 +14,6 @@ bald-id = { path = "../bald-id" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+
+[lints]
+workspace = true

@@ -10,7 +10,8 @@ use bald_macho_finish_emit::{
 };
 use bald_macho_finish_relocate::{RelocateInput, UnwindInput, relocate, write_unwind};
 use bald_macho_ids::{DylibOrdinal, OutputSectionId, PersonalityId, TlvpSlotId};
-use bald_macho_input::{MachoDylib, MachoObject};
+use bald_macho_dylib::MachoDylib;
+use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;

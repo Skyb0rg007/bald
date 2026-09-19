@@ -13,3 +13,6 @@ anyhow.workspace = true
 hashbrown.workspace = true
 bald-name-table = { path = "../bald-name-table" }
 bald-binary-read = { path = "../bald-binary-read" }
+
+[lints]
+workspace = true

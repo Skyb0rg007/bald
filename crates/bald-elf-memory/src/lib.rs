@@ -3,9 +3,9 @@ use bald_args_common::{Input, InputKind};
 use bald_elf_estimate::{InputEstimate, input_size_estimate};
 use bald_input_types::FileRef;
 use bald_output_io::LayoutPrepopulate;
-use bald_performance_policy::memory::{
-    CompactPrepopulateRoute, ModerateGcProbe, PRODUCTION as MEMORY_POLICY,
-};
+use bald_output_policy::memory::CompactPrepopulateRoute;
+use bald_output_policy::memory::ModerateGcProbe;
+use bald_output_policy::memory::PRODUCTION as MEMORY_POLICY;
 use bald_pool_policy::PRODUCTION as POOL_POLICY;
 use rayon::prelude::*;
 

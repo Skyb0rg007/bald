@@ -121,7 +121,7 @@ fn addrsig_sections(obj: &ObjectFile) -> Option<Vec<bool>> {
     let mut pos = 0usize;
     while pos < data.len() {
         // ULEB128 symbol index.
-        let v = bald_binary_read::read_uleb128(data, &mut pos).ok()?;
+        let v = bald_binary_read::leb128::read_uleb128(data, &mut pos).ok()?;
         if (v as usize) < obj.symbols.len()
             && let Some(x) = obj.sym_real_section(v as usize)
             && x.index() < sig.len()

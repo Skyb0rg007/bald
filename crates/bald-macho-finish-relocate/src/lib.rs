@@ -8,9 +8,10 @@ use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, Placement};
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId, PersonalityId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
-use bald_macho_reloc::{
-    RelocContext, apply_optimization_hints_arm64, apply_relocs_arm64, apply_relocs_x86_64,
-};
+use bald_macho_reloc::RelocContext;
+use bald_macho_loh::apply_optimization_hints_arm64;
+use bald_macho_reloc::apply_relocs_arm64;
+use bald_macho_reloc::apply_relocs_x86_64;
 use rustc_hash::FxHashMap;
 
 pub struct RelocateInput<'a> {

@@ -3,11 +3,9 @@
 use bald_pe_driver_extract::auto_import;
 mod directives;
 use bald_pe_driver_lto::lto;
-pub use bald_pe_driver_relink::LinkRequest;
+use bald_pe_driver_relink::LinkRequest;
 use bald_pe_driver_relink::relink;
 use bald_pe_resources::resources;
-pub use bald_pe_write_plan::IcfMode;
-pub use relink::try_relink;
 
 use anyhow::{Context, Result};
 use bald_args_common::InputKind;
@@ -260,10 +258,10 @@ fn link_inner<'link>(
                 .iter()
                 .filter(|data| coff::is_coff(data))
                 .map(|data| {
-                    let at = if coff::is_bigobj(data) { 6 } else { 0 };
+                    let at = if bald_coff_archive::is_bigobj(data) { 6 } else { 0 };
                     u16::from_le_bytes([data[at], data[at + 1]])
                 })
-                .find(|machine| *machine != coff::IMAGE_FILE_MACHINE_UNKNOWN)
+                .find(|machine| *machine != bald_coff_types::IMAGE_FILE_MACHINE_UNKNOWN)
         });
         let machine = if let Some(machine) = machine {
             machine
@@ -274,7 +272,7 @@ fn link_inner<'link>(
         {
             lto.parse(path.display().to_string(), data)?.header.machine
         } else {
-            coff::IMAGE_FILE_MACHINE_AMD64
+            bald_coff_types::IMAGE_FILE_MACHINE_AMD64
         };
         Some(directives::object(machine, &command_directives)?)
     };
@@ -335,7 +333,7 @@ fn link_inner<'link>(
                     extraction_cache.object_slots.iter().any(|&slot| {
                         let object = &extraction_cache.objects[&(slot, u64::MAX)];
                         object.symbols.iter().any(|symbol| {
-                            symbol.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL
+                            symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
                                 && symbol.section_number > 0
                                 && object.symbol_name(symbol) == name
                         })
@@ -379,7 +377,7 @@ fn link_inner<'link>(
                     .first()
                     .map(|o| o.header.machine)
                     .or(pe_args.machine)
-                    .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
+                    .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
                 let bytes = directives::object(machine, &directives)?;
                 paths.push("<auto-import>".into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
@@ -393,7 +391,7 @@ fn link_inner<'link>(
                     entry: &entry,
                     exports: &explicit_exports,
                     export_all: pe_args.export_all_symbols,
-                    filter: bald_pe_write_plan::AutoExportFilter {
+                    filter: bald_pe_write_plan::export_filter::AutoExportFilter {
                         symbols: &pe_args.excluded_symbols,
                         libraries: &pe_args.excluded_libraries,
                     },
@@ -499,7 +497,7 @@ fn link_inner<'link>(
             .map(|o| o.header.machine)
             .find(|&machine| machine != 0)
             .or(pe_args.machine)
-            .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
+            .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
         if let Some(expected) = pe_args.machine {
             anyhow::ensure!(
                 machine == expected,
@@ -688,7 +686,7 @@ fn link_inner<'link>(
         if input_context.cache_recorder().is_enabled() {
             for object in &objects {
                 for section in &object.sections {
-                    if bald_coff::is_codeview_type_section(object.section_name(section)) {
+                    if bald_coff_types::is_codeview_type_section(object.section_name(section)) {
                         for path in bald_pe_pdb::type_server_search_paths(
                             object.section_data(section),
                             &object.name,

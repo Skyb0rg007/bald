@@ -1,19 +1,39 @@
 //! AMD64 and ARM64 PE relocation application.
 
 use anyhow::{Context, Result, bail};
-use bald_coff::{
-    CoffObject, IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ABSOLUTE, IMAGE_REL_AMD64_ADDR32,
-    IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_ADDR64, IMAGE_REL_AMD64_REL32,
-    IMAGE_REL_AMD64_REL32_1, IMAGE_REL_AMD64_REL32_2, IMAGE_REL_AMD64_REL32_3,
-    IMAGE_REL_AMD64_REL32_4, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_AMD64_SECREL,
-    IMAGE_REL_AMD64_SECTION, IMAGE_REL_ARM64_ABSOLUTE, IMAGE_REL_ARM64_ADDR32,
-    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_BRANCH14,
-    IMAGE_REL_ARM64_BRANCH19, IMAGE_REL_ARM64_BRANCH26, IMAGE_REL_ARM64_PAGEBASE_REL21,
-    IMAGE_REL_ARM64_PAGEOFFSET_12A, IMAGE_REL_ARM64_PAGEOFFSET_12L, IMAGE_REL_ARM64_REL21,
-    IMAGE_REL_ARM64_REL32, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECREL_HIGH12A,
-    IMAGE_REL_ARM64_SECREL_LOW12A, IMAGE_REL_ARM64_SECREL_LOW12L, IMAGE_REL_ARM64_SECTION,
-    IMAGE_SYM_ABSOLUTE, Symbol,
-};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
+use bald_coff_types::IMAGE_REL_AMD64_ABSOLUTE;
+use bald_coff_types::IMAGE_REL_AMD64_ADDR32;
+use bald_coff_types::IMAGE_REL_AMD64_ADDR32NB;
+use bald_coff_types::IMAGE_REL_AMD64_ADDR64;
+use bald_coff_types::IMAGE_REL_AMD64_REL32;
+use bald_coff_types::IMAGE_REL_AMD64_REL32_1;
+use bald_coff_types::IMAGE_REL_AMD64_REL32_2;
+use bald_coff_types::IMAGE_REL_AMD64_REL32_3;
+use bald_coff_types::IMAGE_REL_AMD64_REL32_4;
+use bald_coff_types::IMAGE_REL_AMD64_REL32_5;
+use bald_coff_types::IMAGE_REL_AMD64_SECREL;
+use bald_coff_types::IMAGE_REL_AMD64_SECTION;
+use bald_coff_types::IMAGE_REL_ARM64_ABSOLUTE;
+use bald_coff_types::IMAGE_REL_ARM64_ADDR32;
+use bald_coff_types::IMAGE_REL_ARM64_ADDR32NB;
+use bald_coff_types::IMAGE_REL_ARM64_ADDR64;
+use bald_coff_types::IMAGE_REL_ARM64_BRANCH14;
+use bald_coff_types::IMAGE_REL_ARM64_BRANCH19;
+use bald_coff_types::IMAGE_REL_ARM64_BRANCH26;
+use bald_coff_types::IMAGE_REL_ARM64_PAGEBASE_REL21;
+use bald_coff_types::IMAGE_REL_ARM64_PAGEOFFSET_12A;
+use bald_coff_types::IMAGE_REL_ARM64_PAGEOFFSET_12L;
+use bald_coff_types::IMAGE_REL_ARM64_REL21;
+use bald_coff_types::IMAGE_REL_ARM64_REL32;
+use bald_coff_types::IMAGE_REL_ARM64_SECREL;
+use bald_coff_types::IMAGE_REL_ARM64_SECREL_HIGH12A;
+use bald_coff_types::IMAGE_REL_ARM64_SECREL_LOW12A;
+use bald_coff_types::IMAGE_REL_ARM64_SECREL_LOW12L;
+use bald_coff_types::IMAGE_REL_ARM64_SECTION;
+use bald_coff_types::IMAGE_SYM_ABSOLUTE;
+use bald_coff_types::Symbol;
 use bald_output_field::Field;
 use bald_pe_write_plan::{
     Def, IMAGE_REL_BASED_ABSOLUTE, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW, NO_RVA,
@@ -23,7 +43,7 @@ use rustc_hash::FxHashMap;
 
 pub struct RelocTargetContext<'a, 'data> {
     pub absolutes: &'a FxHashMap<&'data [u8], u64>,
-    pub definitions: &'a bald_pe_write_plan::names::NameMap<'data, Def>,
+    pub definitions: &'a bald_pe_names::names::NameMap<'data, Def>,
     pub alternate_names: &'a FxHashMap<&'data [u8], &'data [u8]>,
     pub coff_weak: &'a FxHashMap<&'data [u8], &'data [u8]>,
     pub local_rvas: &'a [u64],
@@ -37,7 +57,7 @@ pub struct RelocTargetContext<'a, 'data> {
 pub fn resolve_target(
     o: &CoffObject,
     sym: &Symbol,
-    idx: bald_coff::SymbolId,
+    idx: bald_coff_types::SymbolId,
     context: &RelocTargetContext<'_, '_>,
 ) -> Result<RelocTarget> {
     // Bound the parallel local-symbol table independently rather than assume

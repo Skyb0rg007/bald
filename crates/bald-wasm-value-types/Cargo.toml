@@ -14,3 +14,6 @@ wasm-encoder = { version = "0.258.0", default-features = false, features = ["was
 [[bench]]
 name = "values"
 harness = false
+
+[lints]
+workspace = true

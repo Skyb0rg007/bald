@@ -1,7 +1,7 @@
 //! Rebuild changed modules while retaining type and public/global identities.
 //! Type indices may be repaired globally; MSF allocation follows the normal writer.
-mod reindex;
-pub use reindex::{Reindex, rewrite_state};
+pub mod reindex;
+use reindex::Reindex;
 
 use crate::{
     Module,

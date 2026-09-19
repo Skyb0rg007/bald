@@ -38,7 +38,7 @@ fn intern(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8]) -> Resul
     if name.is_empty() {
         return Ok(0);
     }
-    intern_hashed(strtab, names, name, bald_macho_names::name_hash(name))
+    intern_hashed(strtab, names, name, bald_name_table::hash_bytes(name))
 }
 
 fn intern_hashed(

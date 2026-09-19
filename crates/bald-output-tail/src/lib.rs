@@ -10,7 +10,9 @@ use bald_elf::{
 };
 use bald_elf_abi::{Elf32RangeError, REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
 use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
-use bald_layout_types::{OutputRelocationSection, SymChunk, sym_size};
+use bald_layout_types::OutputRelocationSection;
+use bald_layout_types::SymChunk;
+use bald_layout_placement::sym_size;
 use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 
 #[derive(Clone, Copy)]

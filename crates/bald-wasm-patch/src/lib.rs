@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, ensure};
-use bald_wasm_compress::compress::Locations;
+use bald_wasm_compress::compress::locations::Locations;
 use bald_wasm_object::object::Chunk;
 pub struct Patcher<'ctx, 'a, R, S> {
     pub opts: &'ctx bald_wasm_options::Options,

@@ -17,3 +17,6 @@ bald-call-graph-types = { path = "../bald-call-graph-types" }
 
 bald-balanced-order-types = { path = "../bald-balanced-order-types" }
 bald-temporal-profile = { path = "../bald-temporal-profile" }
+
+[lints]
+workspace = true

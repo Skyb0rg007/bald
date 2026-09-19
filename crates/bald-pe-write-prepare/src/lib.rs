@@ -8,7 +8,6 @@ mod synthetics;
 use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-pub use bald_pe_write_sections::CallGraphOptions;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_pe_export as export;
@@ -17,14 +16,15 @@ use bald_pe_write_plan::{
     AssignedExport, DebugPlan, OutSec, Placement, TraditionalImportPlan, ValidationOptions,
     validate_options,
 };
-use bald_pe_write_sections::{
-    GcOptions, IcfOptions, SectionPlan, plan_with_security_timed as plan_sections,
-};
+use bald_pe_section_gc::gc::GcOptions;
+use bald_pe_section_icf::IcfOptions;
+use bald_pe_write_sections::SectionPlan;
+use bald_pe_write_sections::plan_with_security_timed as plan_sections;
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 pub struct Prepared<'a> {
     pub runtime_pseudo_reloc: Option<(OutputSectionId, u64, u64)>,
-    pub comdats: Vec<Vec<Option<bald_pe_write_plan::Comdat<'a>>>>,
+    pub comdats: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
     pub file_align: u64,
     pub sect_align: u64,
     pub arm64: bool,
@@ -63,7 +63,7 @@ pub struct PrepareOptions<'a> {
     pub incremental: bool,
     pub gc_entry: Option<&'a str>,
     pub icf: bald_pe_write_plan::IcfMode,
-    pub call_graph: bald_pe_write_sections::CallGraphOptions<'a>,
+    pub call_graph: bald_pe_write_sections::call_graph::CallGraphOptions<'a>,
     pub guard_cf: bool,
     pub delay_load: &'a [String],
     pub validation: ValidationOptions,
@@ -75,7 +75,7 @@ pub struct PrepareOptions<'a> {
 pub struct ExportOptions<'a> {
     pub requests: &'a [String],
     pub all_symbols: bool,
-    pub filter: bald_pe_write_plan::AutoExportFilter<'a>,
+    pub filter: bald_pe_write_plan::export_filter::AutoExportFilter<'a>,
     pub dll_name: &'a str,
 }
 

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bytemuck.workspace = true
@@ -11,3 +12,6 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-layout-types = { path = "../bald-layout-types" }
+
+[lints]
+workspace = true

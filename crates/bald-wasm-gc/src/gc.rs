@@ -7,11 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 pub type Ref = (usize, usize);
 // Input bytes and generated spellings are retained for the entire link.
 // The selection table and symbol records share those immutable names.
-pub use crate::definitions::Definitions;
+use crate::definitions::Definitions;
 
-use bald_wasm_inputs::inputs::*;
+use bald_wasm_inputs::inputs::ArchivePool;
 use bald_wasm_resolution::link::resolve;
-use bald_wasm_select::select::*;
+use bald_wasm_select::select::add_export;
+use bald_wasm_select::select::function_signature_is;
+use bald_wasm_select::select::recover_signature_mismatches;
 pub struct LiveInputs<'ctx, 'a> {
     pub active: Vec<bool>,
     pub archive_pool: Option<ArchivePool>,
@@ -98,7 +100,7 @@ pub fn run<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Live<'a>> {
             object
                 .tables
                 .iter()
-                .any(|table| table.name == crate::tables::INDIRECT && table.ty == 4)
+                .any(|table| table.name == bald_wasm_types::table_type::INDIRECT && table.ty == 4)
         });
     for library in &libraries {
         ensure!(

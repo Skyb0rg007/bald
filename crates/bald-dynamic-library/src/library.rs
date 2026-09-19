@@ -100,7 +100,6 @@ macro_rules! symbol {
         unsafe { std::mem::transmute::<*mut std::ffi::c_void, $ty>(p) }
     }};
 }
-pub use symbol;
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
 mod tests {

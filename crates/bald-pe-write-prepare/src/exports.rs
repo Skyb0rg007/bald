@@ -1,7 +1,8 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
-use bald_coff::{CoffObject, IMAGE_SYM_CLASS_EXTERNAL};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_export as export;
 use bald_pe_write_plan::{AssignedExport, ExportRequest, Placement, collect_exports};
 
@@ -76,7 +77,7 @@ fn add_all_symbols(
     requests: &mut FxHashMap<String, ExportRequest>,
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
-    filter: bald_pe_write_plan::AutoExportFilter<'_>,
+    filter: bald_pe_write_plan::export_filter::AutoExportFilter<'_>,
 ) {
     for (object_index, object) in objects.iter().enumerate() {
         for symbol in &object.symbols {

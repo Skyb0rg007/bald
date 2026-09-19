@@ -22,7 +22,11 @@ use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement, Veneer};
+use bald_layout_placement::DROPPED;
+use bald_layout_placement::EH_FRAME_SEC;
+use bald_layout_placement::MERGE_SEC;
+use bald_layout_placement::Placement;
+use bald_layout_types::Veneer;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 

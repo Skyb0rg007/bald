@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-value-types = { path = "../bald-wasm-value-types" }
 bald-wasm-select = { path = "../bald-wasm-select" }
 bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-wasm-wrap = { path = "../bald-wasm-wrap" }
@@ -18,3 +19,6 @@ anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 hashbrown.workspace = true
 bald-timing = { path = "../bald-timing" }
+
+[lints]
+workspace = true

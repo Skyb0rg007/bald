@@ -1,7 +1,7 @@
 //! Mach-O backend tests: lto features.
 
-use bald_test_support::fs::make_file_link;
-use bald_test_support::macho::*;
+use bald_test_support_base::fs::make_file_link;
+use bald_test_support_macho::macho::*;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -584,7 +584,7 @@ fn bundle_output_loads_through_dlopen() {
     }
 
     // The real test: the loader accepts it and the symbol is callable.
-    let py = bald_test_support::python::run(
+    let py = bald_test_support_base::python::run(
         "import ctypes,sys; sys.exit(ctypes.CDLL(sys.argv[1]).plugin_entry())",
         &[bundle.as_os_str()],
     );
@@ -1459,7 +1459,7 @@ fn chained_imports_preserve_wide_and_negative_addends() {
 
 #[test]
 fn thinlto_cache_and_retained_objects_support_incremental_debug_builds() {
-    use bald_test_support::lto::cache_snapshot;
+    use bald_test_support_base::lto::cache_snapshot;
     if !can_execute_macho() {
         return;
     }

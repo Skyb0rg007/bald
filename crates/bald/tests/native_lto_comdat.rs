@@ -1,6 +1,8 @@
 //! Exercise LTO COMDATs through the same emitted-COFF selector as native inputs.
-use bald_llvm_lto::{CompileOptions, NativeInput, Session};
-use bald_test_support::pe::read_at_rva;
+use bald_llvm_lto_types::CompileOptions;
+use bald_llvm_lto::native::NativeInput;
+use bald_llvm_lto::Session;
+use bald_test_support_pe::pe::read_at_rva;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -56,7 +58,7 @@ fn link(binary: &Path, objects: &[PathBuf], output: &Path, bald: bool) -> Comman
 
 #[test]
 fn native_lto_comdat_rules_match_emitted_coff() {
-    let helper = bald_test_support::lto::native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
+    let helper = bald_test_support_base::lto::native_helper(Path::new(env!("CARGO_BIN_EXE_bald")));
     let config = |arg| {
         String::from_utf8(success(Command::new("llvm-config").arg(arg)).stdout)
             .unwrap()
@@ -152,10 +154,10 @@ fn native_lto_comdat_rules_match_emitted_coff() {
                 backend: &[],
             };
             let mut selection = bald_pe_driver_lto::comdat::Selection::default();
-            let mut select = |probes: &[bald_llvm_lto::Probe<'_>]| selection.select(&[], probes);
+            let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| selection.select(&[], probes);
             let objects = session.native_link(&refs, options).compile_selected(
                 &helper,
-                bald_llvm_lto::NativeSymbols {
+                bald_llvm_lto_types::NativeSymbols {
                     visible: &["group".into(), "tag".into()],
                     ..Default::default()
                 },

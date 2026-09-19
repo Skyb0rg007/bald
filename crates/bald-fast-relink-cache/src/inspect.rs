@@ -1,7 +1,7 @@
 use crate::manifest::FileCheck;
 use crate::stat_sweep::{Candidate, CandidateKind};
 use bald_fast_relink_plan::CacheMtimeRepair;
-use bald_input_cache_fingerprint::probe_hash;
+use bald_input_fingerprint::probe_hash;
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_io::read_stable_patch_candidate;
 use bald_input_cache_patch::PatchFile;

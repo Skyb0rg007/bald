@@ -4,9 +4,9 @@
 //! symbols are remapped into those shared index spaces. The writer also emits
 //! C13 lines/checksums, DBI modules, and the global `/names` table.
 
-pub use bald_pdb_incremental::incremental;
+use bald_pdb_incremental::incremental;
 use bald_pdb_index::index;
-pub use bald_pdb_model::*;
+use bald_pdb_model::*;
 use bald_pdb_msf::msf;
 use bald_pdb_sections::sections;
 use bald_pdb_symbols::symbols;
@@ -28,7 +28,7 @@ const BLOCK: usize = 4096;
 pub struct PreparedTypes<'a> {
     sources: Vec<TypeSource<'a>>,
     type_server_dir: Option<std::path::PathBuf>,
-    merged: types::Merged,
+    merged: bald_codeview_types::Merged,
 }
 
 pub fn prepare_types<'a>(
@@ -222,8 +222,8 @@ pub fn write_pdb_with_prepared_types_timed(
     let section_contributions =
         sections::contributions(contributions, &section_headers, modules.len())?;
     let section_map = sections::map(&section_headers)?;
-    let (type_stream, type_hashes) = types::stream(merged.types, hash_index)?;
-    let (id_stream, id_hashes) = types::stream(merged.ids, id_hash_index)?;
+    let (type_stream, type_hashes) = bald_codeview_types::stream(merged.types, hash_index)?;
+    let (id_stream, id_hashes) = bald_codeview_types::stream(merged.ids, id_hash_index)?;
     let mut streams = vec![
         Vec::new(),
         Vec::new(), // named streams are assigned after all payloads exist.
@@ -506,7 +506,7 @@ pub fn type_server_search_paths(
 /// Parser entry point used by the coverage-guided fuzz workspace.
 #[doc(hidden)]
 pub fn fuzz_decoders(data: &[u8]) {
-    types::fuzz_decoders(data);
+    bald_codeview_types::fuzz_decoders(data);
     let _ = type_server::Dependency::parse(data);
 
     let module = Module {
@@ -525,8 +525,8 @@ pub fn fuzz_decoders(data: &[u8]) {
         &mut Vec::new(),
         &module,
         &FxHashMap::default(),
-        &types::Map::default(),
-        &types::Records::default(),
+        &bald_codeview_types::Map::default(),
+        &bald_codeview_types::Records::default(),
     );
 
     fn exercise_msf(bytes: &[u8]) {

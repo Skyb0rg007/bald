@@ -1,6 +1,6 @@
 //! Mach-O backend tests: metadata.
 
-use bald_test_support::macho::*;
+use bald_test_support_macho::macho::*;
 use std::{
     path::{Path, PathBuf},
     process::Command,

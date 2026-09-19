@@ -4,8 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 anyhow.workspace = true
 hashbrown.workspace = true
+
+[lints]
+workspace = true

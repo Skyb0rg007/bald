@@ -26,7 +26,7 @@ impl<'a> ArchiveName<'a> {
     fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
-            hash: bald_macho_names::name_hash(bytes),
+            hash: bald_name_table::hash_bytes(bytes),
         }
     }
 }
@@ -59,8 +59,8 @@ use bald_macho_driver_paths::{default_lto_library, find_framework, find_lib};
 /// exports does not get dragged in by that alone.
 fn macho_archive_symbols<'a>(
     o: &'a macho_input::MachoObject<'_>,
-) -> archive_extract::Symbols<ArchiveName<'a>> {
-    let mut symbols = archive_extract::Symbols::default();
+) -> bald_archive_providers::Symbols<ArchiveName<'a>> {
+    let mut symbols = bald_archive_providers::Symbols::default();
     for s in &o.symbols {
         if s.is_stab() || !s.is_ext() {
             continue;
@@ -99,7 +99,7 @@ fn extract_archive_members<'link>(
             });
         }
 
-        let mut eager = archive_extract::Symbols::default();
+        let mut eager = bald_archive_providers::Symbols::default();
         eager
             .undefined
             .extend(link_roots.iter().copied().map(ArchiveName::new));
@@ -150,14 +150,14 @@ enum ArchiveMember<'link> {
     Lazy {
         name: String,
         data: &'link [u8],
-        symbols: macho_input::ArchiveSymbols<'link>,
+        symbols: bald_macho_input::archive::ArchiveSymbols<'link>,
     },
     Parsed(macho_input::MachoObject<'link>),
 }
 
 impl<'link> ArchiveMember<'link> {
     fn scan(name: String, data: &'link [u8]) -> Result<Self> {
-        match macho_input::scan_archive_symbols(&name, data)
+        match bald_macho_input::archive::scan_archive_symbols(&name, data)
             .map_err(bald_error::Error::into_anyhow)?
         {
             Some(symbols) => Ok(Self::Lazy {
@@ -178,9 +178,9 @@ impl<'link> ArchiveMember<'link> {
         }
     }
 
-    fn symbols(&self) -> archive_extract::Symbols<ArchiveName<'_>> {
+    fn symbols(&self) -> bald_archive_providers::Symbols<ArchiveName<'_>> {
         match self {
-            Self::Lazy { symbols, .. } => archive_extract::Symbols {
+            Self::Lazy { symbols, .. } => bald_archive_providers::Symbols {
                 defined: symbols
                     .defined
                     .iter()
@@ -285,9 +285,9 @@ struct LoadedState<'link> {
     objects: Vec<macho_input::MachoObject<'link>>,
     dylibs: Vec<(std::path::PathBuf, DylibKind, bool, &'link [u8])>,
     archive_members: Vec<ArchiveMember<'link>>,
-    bitcode: Vec<bald_llvm_lto::NativeInput<'link>>,
+    bitcode: Vec<bald_llvm_lto::native::NativeInput<'link>>,
     lto_objects: Vec<(std::path::PathBuf, &'link [u8])>,
-    bitcode_members: Vec<(String, bald_llvm_lto::NativeInput<'link>)>,
+    bitcode_members: Vec<(String, bald_llvm_lto::native::NativeInput<'link>)>,
 }
 
 pub fn load<'link>(
@@ -424,7 +424,7 @@ fn load_resolved_input<'link>(
     if bald_llvm_lto::is_bitcode(data) {
         return Ok(LoadedInput::Bitcode(data));
     }
-    if macho_input::is_tbd(data) {
+    if bald_macho_dylib::is_tbd(data) {
         return Ok(LoadedInput::Dylib(
             path.to_path_buf(),
             DylibKind::Tbd,
@@ -432,7 +432,7 @@ fn load_resolved_input<'link>(
             data,
         ));
     }
-    if macho_input::filetype(data) == macho::MH_DYLIB {
+    if bald_macho_read::filetype(data) == macho::MH_DYLIB {
         return Ok(LoadedInput::Dylib(
             path.to_path_buf(),
             DylibKind::Binary,
@@ -440,7 +440,7 @@ fn load_resolved_input<'link>(
             data,
         ));
     }
-    if data.starts_with(archive::ARCHIVE_MAGIC) || data.starts_with(archive::THIN_MAGIC) {
+    if data.starts_with(bald_ar::ARCHIVE_MAGIC) || data.starts_with(bald_ar::THIN_MAGIC) {
         return load_archive(input_context, path, data, whole_archive, objc_load);
     }
 
@@ -457,7 +457,7 @@ fn load_archive<'link>(
     whole_archive: bool,
     objc_load: bool,
 ) -> Result<LoadedInput<'link>> {
-    let thin = data.starts_with(archive::THIN_MAGIC);
+    let thin = data.starts_with(bald_ar::THIN_MAGIC);
     let name = input_context
         .storage()
         .retain(path.display().to_string())
@@ -516,7 +516,7 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
             LoadedInput::Dylib(path, kind, weak, data) => {
                 state.dylibs.push((path, kind, weak, data));
             }
-            LoadedInput::Bitcode(data) => state.bitcode.push(bald_llvm_lto::NativeInput::new(data)),
+            LoadedInput::Bitcode(data) => state.bitcode.push(bald_llvm_lto::native::NativeInput::new(data)),
             LoadedInput::ArchiveBitcode(members, bitcode, whole) => {
                 state
                     .archive_members
@@ -525,13 +525,13 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
                     state.bitcode.extend(
                         bitcode
                             .into_iter()
-                            .map(|(_, data)| bald_llvm_lto::NativeInput::new(data)),
+                            .map(|(_, data)| bald_llvm_lto::native::NativeInput::new(data)),
                     );
                 } else {
                     state.bitcode_members.extend(
                         bitcode
                             .into_iter()
-                            .map(|(name, data)| (name, bald_llvm_lto::NativeInput::new(data))),
+                            .map(|(name, data)| (name, bald_llvm_lto::native::NativeInput::new(data))),
                     );
                 }
             }
@@ -596,7 +596,7 @@ fn add_autolinked_dylibs<'link>(
             continue;
         }
         let data = mmap_input(input_context, &path)?;
-        let kind = if macho_input::is_tbd(data) {
+        let kind = if bald_macho_dylib::is_tbd(data) {
             DylibKind::Tbd
         } else {
             DylibKind::Binary
@@ -646,7 +646,7 @@ fn run_lto<'link>(
             continue;
         }
         let bitcode_count = state.bitcode.len();
-        let options = bald_llvm_lto::CompileOptions {
+        let options = bald_llvm_lto_types::CompileOptions {
             threads: rayon::current_num_threads(),
             cache_dir: request.options.lto_cache.as_deref(),
             backend: request.llvm_options,
@@ -688,7 +688,7 @@ fn run_lto<'link>(
             }
             compilation.compile_worker(
                 &worker,
-                bald_llvm_lto::NativeSymbols {
+                bald_llvm_lto_types::NativeSymbols {
                     definitions: &native.into_iter().collect::<Vec<_>>(),
                     visible: &visible,
                     interposable: &interposable,
@@ -747,7 +747,7 @@ fn select_bitcode_archive_members(
         return Ok(());
     }
     let mut names = NameTable::default();
-    let mut live = archive_extract::SymbolState::from_definitions(rustc_hash::FxHashSet::default());
+    let mut live = bald_archive_providers::SymbolState::from_definitions(rustc_hash::FxHashSet::default());
     for object in &state.objects {
         for symbol in &object.symbols {
             if symbol.is_stab() || !symbol.is_ext() {
@@ -844,7 +844,7 @@ struct LtoModuleSymbols {
 fn intern_lto_module_symbols(
     names: &mut NameTable,
     lto: &bald_llvm_lto::Session,
-    module: &bald_llvm_lto::NativeInput<'_>,
+    module: &bald_llvm_lto::native::NativeInput<'_>,
 ) -> Result<LtoModuleSymbols> {
     let mut symbols = LtoModuleSymbols::default();
     let mut capacity_exceeded = false;
@@ -974,7 +974,7 @@ mod archive_hash_tests {
             let pulled =
                 archive_extract::extract(Default::default(), [keys[0]], &defines, |i, reason| {
                     order.push((i, reason.bytes.to_vec()));
-                    Ok(archive_extract::Symbols {
+                    Ok(bald_archive_providers::Symbols {
                         defined: vec![keys[i]],
                         undefined: vec![keys[1 - i]],
                     })

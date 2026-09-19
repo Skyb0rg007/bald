@@ -14,3 +14,6 @@ bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
 bald-macho-unwind = { path = "../bald-macho-unwind" }
+
+[lints]
+workspace = true

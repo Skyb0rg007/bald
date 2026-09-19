@@ -2,11 +2,11 @@
 
 //! ELF end-to-end tests: symbols versions.
 
-use bald_test_support::elf_core::*;
-use bald_test_support::elf_debug::*;
-use bald_test_support::elf_fixtures::*;
-use bald_test_support::elf_libc::*;
-use bald_test_support::elf_tools::readelf;
+use bald_test_support_base::elf_core::*;
+use bald_test_support_elf::elf_debug::*;
+use bald_test_support_elf::elf_fixtures::*;
+use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_tools::readelf;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -1031,7 +1031,7 @@ fn copy_assignment_at_bulk_boundary() {
             } else {
                 1
             } {
-                let linked = Command::new(bald_test_support::bald_executable())
+                let linked = Command::new(bald_test_support_base::bald_executable())
                     .args(["--no-fork", "-dynamic-linker"])
                     .arg(interpreter)
                     .args(flags)

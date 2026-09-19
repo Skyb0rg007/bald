@@ -1,6 +1,10 @@
 //! Parallel native reachability. Exceptional edges leave the ordered walk intact.
 use crate::reachable::Reachable;
-use crate::{definitions::Definitions, link::Ref, object::Object, values::FrozenResolution};
+
+use crate::definitions::Definitions;
+use bald_wasm_binary::Ref;
+use crate::object::Object;
+use crate::values::FrozenResolution;
 use hashbrown::HashMap;
 use std::{
     collections::BTreeSet,

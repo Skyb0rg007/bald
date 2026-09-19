@@ -8,3 +8,6 @@ bald-binary-read = { path = "../bald-binary-read" }
 bald-gcc-lto-policy = { path = "../bald-gcc-lto-policy" }
 libc.workspace = true
 memmap2.workspace = true
+
+[lints]
+workspace = true

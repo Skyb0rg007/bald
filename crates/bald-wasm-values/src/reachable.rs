@@ -1,6 +1,7 @@
 //! Large static links need final membership, not discovery order. Materialize
 //! their coordinates once after GC instead of growing a second list per mark.
-use crate::link::Ref;
+
+use bald_wasm_binary::Ref;
 use bald_ragged_table::{RaggedSet, RaggedTable};
 
 pub enum Reachable {

@@ -11,7 +11,7 @@ use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::{
     OutSecs, ReplayOut, ScriptDataSite, ScriptDot, ScriptItem, ScriptSecPlan, ScriptWrite,
 };
-use bald_layout_types::Placement;
+use bald_layout_placement::Placement;
 use bald_script_expr::AssignId;
 use bald_script_sections::InputSpecId;
 

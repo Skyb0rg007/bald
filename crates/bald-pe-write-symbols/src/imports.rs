@@ -3,7 +3,8 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_coff::{CoffObject, IMAGE_SYM_UNDEFINED};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SYM_UNDEFINED;
 use bald_coff_archive::ShortImport;
 use bald_pe_import as import;
 use bald_pe_write_plan::{ImportSelection, Placement, collect_forced_symbols, select_import};
@@ -24,7 +25,7 @@ pub fn plan<'a>(
     imports: &[ShortImport],
     delay_load: &[String],
     sections: &mut SectionPlan<'a>,
-    defined: &bald_pe_write_plan::names::NameMap<'a, ()>,
+    defined: &bald_pe_names::names::NameMap<'a, ()>,
     alternate_by_source: &FxHashMap<&'a [u8], &'a [u8]>,
     coff_weak_by_source: &FxHashMap<&'a [u8], &'a [u8]>,
 ) -> Result<ImportPlan<'a>> {
@@ -73,7 +74,7 @@ pub fn plan<'a>(
         &delayed,
         objects
             .first()
-            .is_some_and(|o| o.header.machine == bald_coff::IMAGE_FILE_MACHINE_ARM64),
+            .is_some_and(|o| o.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_ARM64),
     )?;
     let mut idata = import::plan(&needed)?;
     let mixed_out = merge_traditional_imports(sections, &needed, &mut idata)?;

@@ -15,10 +15,11 @@ use bald_layout_bin_names::{
     name_irrelevant_type, output_name_from, section_disposition,
 };
 use bald_layout_bin_script::ContribRank;
-use bald_layout_types::{Deletions, LinkWarning};
+use bald_layout_placement::Deletions;
+use bald_layout_types::LinkWarning;
 use bald_parallel_write::assume_init_prefix;
 
-pub use bald_layout_bin_chunks::*;
+use bald_layout_bin_chunks::*;
 
 /// Files almost always contribute to fewer than this many output names, where
 /// pointer-first linear lookup is cheaper than allocating a table. Exotic

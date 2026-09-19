@@ -14,7 +14,11 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SymbolId, SymbolTableId};
 use bald_layout_merge_types::{MergeWriteGroup, MergeWritePlan, OutputSection, OutputSectionId};
 use bald_layout_script_types::ScriptWrite;
-use bald_layout_types::{Layout, OutputRelocationSection, SymtabPlan, shdr_size, sym_size};
+use bald_layout_types::Layout;
+use bald_layout_types::OutputRelocationSection;
+use bald_layout_types::SymtabPlan;
+use bald_layout_placement::shdr_size;
+use bald_layout_placement::sym_size;
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::DebugBlob;
@@ -33,7 +37,7 @@ use bald_output_patch::{digest_chunk_aes, digest_chunk_scalar};
 use bald_output_prepare::{
     MapRequest, MappedOutput, OpenPlan, OpenPlanRequest, Population, map_output, open_and_plan,
 };
-use bald_performance_policy::output::PRODUCTION as OUTPUT_POLICY;
+use bald_output_policy::output::PRODUCTION as OUTPUT_POLICY;
 use bald_resolve_types::Resolution;
 
 fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
@@ -109,12 +113,6 @@ pub fn streaming_write_workers(
 
 #[cfg(test)]
 use bald_output_binary::binary_image_span;
-/// Rewrite the finished ELF as the raw loadable image: every allocated
-/// section with contents, at its LOAD address, from the lowest to the
-/// highest — the bytes a flash programmer takes, and what `objcopy -O
-/// binary` extracts from the ELF. NOBITS sections leave holes of zero, as
-/// they do in memory.
-pub use bald_output_binary::write_binary_image;
 
 /// Inputs for materializing a completed ELF layout.
 pub struct WriteRequest<'a, 'link> {
@@ -523,13 +521,13 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
         return;
     };
     let kind = match build_id {
-        bald_args_elf::BuildId::Hash(_) => cache::BuildIdKind::Hash,
-        bald_args_elf::BuildId::Hex(_) => cache::BuildIdKind::Hex,
+        bald_args_elf::BuildId::Hash(_) => bald_cache_metadata_types::BuildIdKind::Hash,
+        bald_args_elf::BuildId::Hex(_) => bald_cache_metadata_types::BuildIdKind::Hex,
     };
     let descriptor_len = build_id.len().min(bald_layout_types::BUILD_ID_LEN);
     cache::record_build_id(
         cache,
-        cache::BuildIdRecord::new(descriptor as u64, descriptor_len as u32, kind),
+        bald_cache_metadata_types::BuildIdRecord::new(descriptor as u64, descriptor_len as u32, kind),
     );
     match build_id {
         bald_args_elf::BuildId::Hex(bytes) => {

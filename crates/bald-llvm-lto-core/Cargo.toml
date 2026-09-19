@@ -7,3 +7,6 @@ edition = "2021"
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 anyhow = { workspace = true }
+
+[lints]
+workspace = true

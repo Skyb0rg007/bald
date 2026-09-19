@@ -26,8 +26,7 @@ use bald_macho_ids::InputSectionId;
 
 #[cfg(test)]
 use bald_macho::MH_MAGIC_64;
-mod archive;
-pub use archive::{ArchiveSymbols, scan_archive_symbols};
+pub mod archive;
 
 fn relocation_write_width(is_arm64: bool, relocation: RelocationInfo) -> Result<u64> {
     // The two-bit Mach-O length field encodes exactly 1, 2, 4, or 8 bytes.
@@ -214,7 +213,7 @@ impl MachoObject<'_> {
             .is_multiple_of(width)
             .then(|| self.sym_name_hashes.get(offset / width).copied())
             .flatten()
-            .unwrap_or_else(|| bald_macho_names::name_hash(bytes));
+            .unwrap_or_else(|| bald_name_table::hash_bytes(bytes));
         (bytes, hash)
     }
 
@@ -388,9 +387,9 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                 )?;
                 let mut pos = start;
                 let read_uleb = |pos: &mut usize| -> Result<u64> {
-                    use bald_binary_read::Leb128Error;
+                    use bald_binary_read::leb128::Leb128Error;
 
-                    bald_binary_read::read_uleb128(&data[..end], pos).map_err(|error| {
+                    bald_binary_read::leb128::read_uleb128(&data[..end], pos).map_err(|error| {
                         match error {
                             Leb128Error::Truncated => {
                                 anyhow::anyhow!("truncated ULEB in linker optimization hints")
@@ -549,13 +548,13 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         .map(|sym| {
             let base = strtab_off + sym.n_strx as usize;
             if sym.n_strx == 0 || base >= strtab_end {
-                return (0, bald_macho_names::name_hash(b""));
+                return (0, bald_name_table::hash_bytes(b""));
             }
             let rest = &data[base..strtab_end];
             // LC_SYMTAB's strsize is u32, so every position in its validated
             // string-table slice is representable without another check.
             let len = memchr::memchr(0, rest).unwrap();
-            (len as u32, bald_macho_names::name_hash(&rest[..len]))
+            (len as u32, bald_name_table::hash_bytes(&rest[..len]))
         })
         .unzip();
 
@@ -583,12 +582,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
 }
 
 use bald_macho_read::{array_bounds, read_at, validate_string_table};
-pub use bald_macho_read::{filetype, is_macho};
-
-pub use bald_macho_dylib::{
-    MachoDylib, is_tbd, parse_dylib_bytes, parse_tbd_bytes, parse_tbd_metadata_bytes,
-    parse_tbd_text,
-};
+use bald_macho_read::is_macho;
 
 #[cfg(test)]
 mod optimization_hint_tests {
