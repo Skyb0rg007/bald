@@ -10,11 +10,11 @@ use bald_elf::{
 };
 use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
 use bald_elf64_view::Elf64View;
-use bald_input_fingerprint::probe_hash;
 use bald_input_cache_format::Key;
 use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_input_cache_store::{CachedParseTables, ParsedFileRecord, lookup, record};
 use bald_input_elf32 as elf32;
+use bald_input_fingerprint::probe_hash;
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_scan::is_bitcode;
 use bald_input_storage::LinkStorage;

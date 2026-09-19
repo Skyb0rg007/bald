@@ -8,9 +8,9 @@ use bald_macho_core::{MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase};
 use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, ObjectId, OutputSegmentId, SymbolId};
 use bald_macho_input::MachoObject;
-use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_loh::import_ord;
 use bald_macho_loh::reloc_is_import;
+use bald_macho_names::{NameId, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[inline(always)]

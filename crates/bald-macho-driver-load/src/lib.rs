@@ -516,7 +516,9 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
             LoadedInput::Dylib(path, kind, weak, data) => {
                 state.dylibs.push((path, kind, weak, data));
             }
-            LoadedInput::Bitcode(data) => state.bitcode.push(bald_llvm_lto::native::NativeInput::new(data)),
+            LoadedInput::Bitcode(data) => state
+                .bitcode
+                .push(bald_llvm_lto::native::NativeInput::new(data)),
             LoadedInput::ArchiveBitcode(members, bitcode, whole) => {
                 state
                     .archive_members
@@ -529,9 +531,9 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
                     );
                 } else {
                     state.bitcode_members.extend(
-                        bitcode
-                            .into_iter()
-                            .map(|(name, data)| (name, bald_llvm_lto::native::NativeInput::new(data))),
+                        bitcode.into_iter().map(|(name, data)| {
+                            (name, bald_llvm_lto::native::NativeInput::new(data))
+                        }),
                     );
                 }
             }
@@ -748,7 +750,8 @@ fn select_bitcode_archive_members(
         return Ok(());
     }
     let mut names = NameTable::default();
-    let mut live = bald_archive_providers::SymbolState::from_definitions(rustc_hash::FxHashSet::default());
+    let mut live =
+        bald_archive_providers::SymbolState::from_definitions(rustc_hash::FxHashSet::default());
     for object in &state.objects {
         for symbol in &object.symbols {
             if symbol.is_stab() || !symbol.is_ext() {

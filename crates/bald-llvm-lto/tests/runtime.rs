@@ -1,6 +1,6 @@
 //! Exercise actual LLVM identity and process-global state, not just version text.
-use bald_llvm_lto::Session;
 use bald_llvm_lto::native::NativeInput;
+use bald_llvm_lto::Session;
 use bald_llvm_lto_bridge::Compiler;
 use bald_llvm_lto_types::{CompileOptions, NativeSymbols};
 use std::{path::PathBuf, process::Command};

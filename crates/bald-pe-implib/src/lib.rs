@@ -4,11 +4,11 @@
 //! GNU-compatible tools, and bald's own archive reader.
 
 use anyhow::{Context, Result, bail};
-use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
-use bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
 use bald_coff_archive::{
     IMPORT_NAME_NAME, IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, IMPORT_TYPE_DATA,
 };
+use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
+use bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
 use bald_pe_write_types::ExportSymbol;
 
 pub fn definition_file(dll_name: &str, exports: &[ExportSymbol]) -> Vec<u8> {

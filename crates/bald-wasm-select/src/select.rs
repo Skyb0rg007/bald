@@ -1,8 +1,8 @@
-use bald_wasm_definitions::definitions::Definitions;
 #[cfg(test)]
 use crate::binary::*;
 use crate::{Options, object::*};
 use anyhow::{Context, Result, ensure};
+use bald_wasm_definitions::definitions::Definitions;
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
 
@@ -536,8 +536,8 @@ use bald_wasm_inputs::inputs::ArchivePool;
 
 #[cfg(test)]
 mod tests {
-    use bald_wasm_inputs::inputs::EagerInputs;
     use super::*;
+    use bald_wasm_inputs::inputs::EagerInputs;
 
     #[test]
     fn parallel_definition_buckets_preserve_winners_and_conflict_fallback() {

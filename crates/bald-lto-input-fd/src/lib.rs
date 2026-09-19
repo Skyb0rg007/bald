@@ -1,8 +1,8 @@
 #![cfg(unix)]
 use anyhow::{Result, bail};
-use std::ffi::c_void;
 #[cfg(target_os = "linux")]
 use std::ffi::CString;
+use std::ffi::c_void;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 /// An unnamed writable fd to stage a claimed file's bytes in.

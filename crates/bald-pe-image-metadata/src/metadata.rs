@@ -109,7 +109,9 @@ pub fn import_directories(prepared: &Prepared<'_>, addresses: &ImportAddresses) 
     [0; 4]
 }
 
-pub fn type_sources<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<bald_pdb_model::TypeSource<'a>>> {
+pub fn type_sources<'a>(
+    objects: &'a [CoffObject<'a>],
+) -> Result<Vec<bald_pdb_model::TypeSource<'a>>> {
     objects
         .par_iter()
         .map(|object| {

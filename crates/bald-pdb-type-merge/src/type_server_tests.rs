@@ -2,8 +2,8 @@
 mod tests {
     use crate::type_server::*;
     use crate::*;
-    use bald_pdb_model::*;
     use bald_codeview_types::*;
+    use bald_pdb_model::*;
 
     fn record(kind: u16, payload: &[u8]) -> Vec<u8> {
         let mut bytes = vec![0; 4];

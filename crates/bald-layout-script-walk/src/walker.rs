@@ -4,12 +4,12 @@ use anyhow::Result;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_placement::Placement;
 use bald_layout_script_output::{match_cmd, region_fits};
 use bald_layout_script_state::{
     Event, LayoutEnv, PassInputs, PassResult, Region, RelroBounds, evaluate_memory_regions,
 };
 use bald_layout_script_types::{MemoryRegionUsage, ReplayOut, ScriptItem};
-use bald_layout_placement::Placement;
 use bald_script_expr::{AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};

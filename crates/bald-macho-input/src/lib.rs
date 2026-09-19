@@ -581,8 +581,8 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     })
 }
 
-use bald_macho_read::{array_bounds, read_at, validate_string_table};
 use bald_macho_read::is_macho;
+use bald_macho_read::{array_bounds, read_at, validate_string_table};
 
 #[cfg(test)]
 mod optimization_hint_tests {

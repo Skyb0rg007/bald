@@ -14,9 +14,9 @@ use bald_layout_merge_types::{
     FragMap, MergeFrag, MergeMapId, MergeRoot, MergeWrite, MergeWritePlan, MergeWritePlanBuilder,
     OutputSectionId,
 };
-use bald_layout_script_types::OutSecs;
 use bald_layout_placement::DROPPED;
 use bald_layout_placement::Placement;
+use bald_layout_script_types::OutSecs;
 use bald_ragged_table::RaggedTable;
 use bald_resolve_types::{Definition, Resolution};
 

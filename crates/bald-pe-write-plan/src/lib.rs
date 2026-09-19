@@ -13,9 +13,9 @@ use bald_pe_write_types::{ExportSymbol, OutputSectionId};
 
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
+use bald_coff_archive::{IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, ShortImport};
 use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
 use bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
-use bald_coff_archive::{IMPORT_NAME_ORDINAL, IMPORT_TYPE_CODE, ShortImport};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -751,7 +751,8 @@ pub fn incremental_slot(object: &CoffObject<'_>, index: usize) -> u64 {
                     .strip_prefix(*prefix)
                     .is_some_and(|tail| tail.starts_with(b"$"))
         });
-    if eligible && section.characteristics & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 {
+    if eligible && section.characteristics & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+    {
         bald_input_types::incremental_slot_of(section.size_of_raw_data as u64)
     } else {
         section.size_of_raw_data.max(section.virtual_size) as u64

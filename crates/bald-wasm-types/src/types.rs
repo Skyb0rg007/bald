@@ -244,8 +244,8 @@ pub fn same_value(a: u32, at: &InputTypes, b: u32, bt: &InputTypes) -> bool {
 /// objects without runtime segments keep their relocation-only fast path.
 #[cfg(test)]
 mod tests {
-    use bald_wasm_value_types::{read_global, write_global};
     use super::*;
+    use bald_wasm_value_types::{read_global, write_global};
 
     fn input(bytes: &[u8]) -> InputTypes {
         let mut types = InputTypes::default();

@@ -1,9 +1,9 @@
 //! AArch64 ELF TLS and indirect-function tests.
 
-use bald_test_support_elf::aarch64::*;
 use bald_test_support_base::elf_tools::read_at_va;
 use bald_test_support_base::elf_tools::readelf;
 use bald_test_support_base::elf_tools::sym_addr;
+use bald_test_support_elf::aarch64::*;
 use std::{
     path::{Path, PathBuf},
     process::Command,

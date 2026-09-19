@@ -13,12 +13,12 @@ use bald_input_cache_types::SymbolSlot;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SymbolId, SymbolTableId};
 use bald_layout_merge_types::{MergeWriteGroup, MergeWritePlan, OutputSection, OutputSectionId};
+use bald_layout_placement::shdr_size;
+use bald_layout_placement::sym_size;
 use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::Layout;
 use bald_layout_types::OutputRelocationSection;
 use bald_layout_types::SymtabPlan;
-use bald_layout_placement::shdr_size;
-use bald_layout_placement::sym_size;
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::DebugBlob;
@@ -34,10 +34,10 @@ use bald_output_patch::{
 };
 #[cfg(all(test, target_arch = "x86_64"))]
 use bald_output_patch::{digest_chunk_aes, digest_chunk_scalar};
+use bald_output_policy::output::PRODUCTION as OUTPUT_POLICY;
 use bald_output_prepare::{
     MapRequest, MappedOutput, OpenPlan, OpenPlanRequest, Population, map_output, open_and_plan,
 };
-use bald_output_policy::output::PRODUCTION as OUTPUT_POLICY;
 use bald_resolve_types::Resolution;
 
 fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
@@ -527,7 +527,11 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
     let descriptor_len = build_id.len().min(bald_layout_types::BUILD_ID_LEN);
     cache::record_build_id(
         cache,
-        bald_cache_metadata_types::BuildIdRecord::new(descriptor as u64, descriptor_len as u32, kind),
+        bald_cache_metadata_types::BuildIdRecord::new(
+            descriptor as u64,
+            descriptor_len as u32,
+            kind,
+        ),
     );
     match build_id {
         bald_args_elf::BuildId::Hex(bytes) => {

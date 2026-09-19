@@ -4,8 +4,8 @@ use bald_macho::{
     N_ABS, N_EXT, N_INDR, N_SECT, Nlist64, RelocationInfo, S_REGULAR, S_ZEROFILL, Section64,
     SegmentCommand64, SymtabCommand,
 };
-use bald_macho_input::parse_bytes;
 use bald_macho_dylib::parse_dylib_bytes;
+use bald_macho_input::parse_bytes;
 
 fn object_with_relocation(address: i32, section_type: u32) -> Vec<u8> {
     const COMMAND_SIZE: u32 = 72 + 80;

@@ -1,10 +1,10 @@
 //! AArch64 ELF feature tests.
 
-use bald_test_support_elf::aarch64::*;
-use bald_test_support_dynamic::elf_cross_dynamic::cross_link_command;
 use bald_test_support_base::elf_tools::readelf;
 use bald_test_support_base::elf_tools::sym_addr;
 use bald_test_support_base::fs::make_file_link;
+use bald_test_support_dynamic::elf_cross_dynamic::cross_link_command;
+use bald_test_support_elf::aarch64::*;
 use std::process::Command;
 
 #[test]

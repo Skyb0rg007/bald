@@ -1,8 +1,8 @@
 //! Dense optional values keyed by stable input object/item coordinates.
 
-use bald_wasm_binary::Ref;
-use bald_ragged_table::dense::DenseRange;
 use bald_ragged_table::RaggedTable;
+use bald_ragged_table::dense::DenseRange;
+use bald_wasm_binary::Ref;
 use std::ops::Index;
 
 pub struct SymbolValues {

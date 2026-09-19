@@ -27,7 +27,8 @@ impl Reader {
         runtime.check_helper(&library)?;
         bald_llvm_lto_core::runtime::keep_loaded(path)?;
         type Version = unsafe extern "C" fn() -> *const c_char;
-        let version = bald_dynamic_library::symbol!(&library, "bald_wasm_metadata_version", Version);
+        let version =
+            bald_dynamic_library::symbol!(&library, "bald_wasm_metadata_version", Version);
         // SAFETY: this ABI returns a static NUL-terminated string
         // owned by the live library. Check null before reading it.
         let version = unsafe { version() };
@@ -37,7 +38,8 @@ impl Reader {
             llvm_version == format!("LLVM version {version}"),
             "Wasm metadata reader LLVM {version} does not match libLTO ({llvm_version})"
         );
-        let producer = bald_dynamic_library::symbol!(&library, "bald_wasm_metadata_producer", Version);
+        let producer =
+            bald_dynamic_library::symbol!(&library, "bald_wasm_metadata_producer", Version);
         // SAFETY: the helper returns a static terminated string, copied while loaded.
         let producer = unsafe { producer() };
         ensure!(!producer.is_null(), "null LLVM metadata producer");

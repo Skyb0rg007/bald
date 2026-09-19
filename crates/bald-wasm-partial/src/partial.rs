@@ -4,9 +4,9 @@ use crate::values::IndexedValues;
 
 use crate::Options;
 use crate::binary::*;
-use bald_wasm_binary::Ref;
 use crate::object::*;
 use anyhow::{Context, Result, ensure};
+use bald_wasm_binary::Ref;
 use hashbrown::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -90,7 +90,9 @@ pub fn link<'a>(
         "memory width mismatch in partial link"
     );
     let need_table = live.iter().any(|(_, o)| {
-        o.tables.iter().any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
+        o.tables
+            .iter()
+            .any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
             || o.global_refs.iter().flatten().any(|r| r.kind == 0)
     });
     let table64 = live.iter().any(|(_, o)| {
@@ -261,7 +263,8 @@ pub fn link<'a>(
         if s.kind != 2 {
             import.ty = type_maps[r.0][import.ty as usize];
         } else {
-            import.ty = bald_wasm_value_types::remap_value(global_type(object, s), &type_maps[r.0])?;
+            import.ty =
+                bald_wasm_value_types::remap_value(global_type(object, s), &type_maps[r.0])?;
         }
         let key = (s.kind, import.module, import.name);
         let (index, ty) = *import_ids.entry(key).or_insert_with(|| {
@@ -577,7 +580,8 @@ pub fn link<'a>(
         uint(&mut p, globals.len() as u32);
         let mut rels = vec![];
         for &(oi, gi) in &globals {
-            let ty = bald_wasm_value_types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?;
+            let ty =
+                bald_wasm_value_types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?;
             bald_wasm_value_types::write_global(&mut p, ty);
             let (bytes, mut relocs) = patch(oi, &objects[oi].defined_globals[gi], Some(gi), false)?;
             for r in &mut relocs {

@@ -93,7 +93,10 @@ impl Inputs<'_> {
             "invalid LTO ordered resolutions"
         );
         let storage = abi::RequestStorage::new(request, resolutions);
-        let mut output = Output { linked: super::outputs::linked_file(request.strings[1])?, ..Default::default() };
+        let mut output = Output {
+            linked: super::outputs::linked_file(request.strings[1])?,
+            ..Default::default()
+        };
         // SAFETY: request descriptors and buffers remain live for the call; self
         // is consumed so partially moved LLVM inputs cannot be inspected/reused.
         let status = unsafe {

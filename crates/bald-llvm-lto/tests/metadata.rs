@@ -13,9 +13,10 @@ mod metadata_tests {
         let backend = std::env::var_os("BALD_TEST_WASM_METADATA_BACKEND")
             .expect("packaged SDK required: set BALD_TEST_WASM_METADATA_BACKEND");
         let clang = std::env::var_os("BALD_TEST_CLANG").expect("matching Clang required");
-        let backend = bald_llvm_lto_adapter::adapter::Backend::discover(Some(Path::new(&backend)), false)
-            .unwrap()
-            .unwrap();
+        let backend =
+            bald_llvm_lto_adapter::adapter::Backend::discover(Some(Path::new(&backend)), false)
+                .unwrap()
+                .unwrap();
         let liblto = bald_llvm_lto::Session::open(&backend.library).unwrap();
         let reader = Reader::open(&backend.helper, liblto.runtime()).unwrap();
         {
@@ -59,9 +60,10 @@ mod metadata_tests {
                 .unwrap()
         );
         {
-            let compiler = bald_llvm_lto_bridge::Compiler::open(&backend.helper, liblto.runtime()).unwrap();
+            let compiler =
+                bald_llvm_lto_bridge::Compiler::open(&backend.helper, liblto.runtime()).unwrap();
             use bald_llvm_lto_adapter::adapter::{Options, Request};
-use bald_llvm_lto_types::{Module, Resolutions};
+            use bald_llvm_lto_types::{Module, Resolutions};
             let encode = |modules: &[Module<'_>]| {
                 let records: Vec<_> = modules
                     .iter()
@@ -242,8 +244,9 @@ use bald_llvm_lto_types::{Module, Resolutions};
         // Alternate per-request optimization levels within one process.
         {
             use bald_llvm_lto_adapter::adapter::{Options, Request};
-use bald_llvm_lto_types::{Module, Resolutions};
-            let compiler = bald_llvm_lto_bridge::Compiler::open(&backend.helper, liblto.runtime()).unwrap();
+            use bald_llvm_lto_types::{Module, Resolutions};
+            let compiler =
+                bald_llvm_lto_bridge::Compiler::open(&backend.helper, liblto.runtime()).unwrap();
             let source = directory.path().join("repeated.c");
             let object = source.with_extension("bc");
             std::fs::write(

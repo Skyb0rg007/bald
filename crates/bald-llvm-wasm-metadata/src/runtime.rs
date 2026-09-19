@@ -17,14 +17,23 @@ pub(super) struct Runtime {
 }
 impl Runtime {
     pub fn open(library: &DynamicLibrary) -> Result<Self> {
-        let intrinsic = bald_dynamic_library::symbol!(library, "bald_llvm_lookup_intrinsic", *const Intrinsic);
+        let intrinsic =
+            bald_dynamic_library::symbol!(library, "bald_llvm_lookup_intrinsic", *const Intrinsic);
         // SAFETY: this export is an immutable function-pointer variable with
         // llvm-c/Core.h's LLVMLookupIntrinsicID signature. Reader retains the
         // helper and its LLVM dependencies for the lifetime of the copied pointer.
         let intrinsic = unsafe { intrinsic.read() };
         Ok(Self {
-            libcalls: bald_dynamic_library::symbol!(library, "bald_wasm_runtime_libcalls", Libcalls),
-            bitcode_symbols: bald_dynamic_library::symbol!(library, "bald_wasm_bitcode_symbols", Read),
+            libcalls: bald_dynamic_library::symbol!(
+                library,
+                "bald_wasm_runtime_libcalls",
+                Libcalls
+            ),
+            bitcode_symbols: bald_dynamic_library::symbol!(
+                library,
+                "bald_wasm_bitcode_symbols",
+                Read
+            ),
             intrinsic,
         })
     }

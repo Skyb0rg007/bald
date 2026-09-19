@@ -1,5 +1,5 @@
-use bald_input_cache_format::{CacheHeader, Loaded, MergeScanSec, load};
 use bald_cache_gc_codec::GcPreParts;
+use bald_input_cache_format::{CacheHeader, Loaded, MergeScanSec, load};
 use bald_input_cache_io::{touch_modified, write_at};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
 use bald_input_types::{

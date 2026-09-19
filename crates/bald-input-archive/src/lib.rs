@@ -54,7 +54,8 @@ pub fn parse_archive_with_unique_names<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, true).map(|archive| archive.members)
+    parse_archive_impl::<true>(context, archive_path, data, thin, true)
+        .map(|archive| archive.members)
 }
 
 /// Expand a small archive without initializing Rayon's global pool. Callers
@@ -66,7 +67,8 @@ pub fn parse_archive_with_unique_names_serial<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true>(context, archive_path, data, thin, false).map(|archive| archive.members)
+    parse_archive_impl::<true>(context, archive_path, data, thin, false)
+        .map(|archive| archive.members)
 }
 
 fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
@@ -219,8 +221,12 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
     // because every member costs an open and an mmap.
     use bald_performance_policy::extraction::ArchiveParseRoute;
     let route = if allow_parallel {
-        bald_performance_policy::extraction::PRODUCTION
-            .archive_parse(thin, spans.len(), data.len(), rayon::current_num_threads)
+        bald_performance_policy::extraction::PRODUCTION.archive_parse(
+            thin,
+            spans.len(),
+            data.len(),
+            rayon::current_num_threads,
+        )
     } else {
         ArchiveParseRoute::Serial
     };

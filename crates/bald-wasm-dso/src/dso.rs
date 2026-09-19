@@ -59,9 +59,8 @@ impl Library {
                 2 => interface::imports(&mut reader, |import| {
                     match import {
                         Import::Func(ty) => functions.push(ty),
-                        Import::Global(bytes) => {
-                            globals.push(bald_wasm_value_types::read_global(&mut Reader::new(bytes))?)
-                        }
+                        Import::Global(bytes) => globals
+                            .push(bald_wasm_value_types::read_global(&mut Reader::new(bytes))?),
                         Import::Tag(ty) => tags.push(ty),
                         Import::Memory(wide) => {
                             memories += 1;

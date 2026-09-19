@@ -121,7 +121,11 @@ pub fn write(
         DT_SYMTAB,
         section(layout.sections.dynsym).addr,
     );
-    push(&mut entries, DT_SYMENT, bald_layout_placement::sym_size(arch));
+    push(
+        &mut entries,
+        DT_SYMENT,
+        bald_layout_placement::sym_size(arch),
+    );
     push(
         &mut entries,
         DT_STRTAB,

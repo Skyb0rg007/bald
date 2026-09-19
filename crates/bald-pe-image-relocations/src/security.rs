@@ -1,15 +1,15 @@
 //! Control-flow guard tables: reserve space before layout, resolve RVAs afterwards.
-use bald_pe_image_layout::symbols::ImportAddresses;
-use bald_pe_image_layout::symbols::Symbols;
 use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SCN_MEM_EXECUTE;
 use bald_coff_types::SymbolId;
 use bald_pe_comdat::Comdat;
+use bald_pe_comdat::comdat_info;
+use bald_pe_image_layout::symbols::ImportAddresses;
+use bald_pe_image_layout::symbols::Symbols;
 use bald_pe_write_plan::Def;
 use bald_pe_write_plan::NO_RVA;
 use bald_pe_write_plan::PeOptions;
-use bald_pe_comdat::comdat_info;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use rayon::prelude::*;
@@ -107,7 +107,11 @@ pub fn reserve(
                             symbol.storage_class != 0,
                             "CFG metadata references an auxiliary symbol"
                         );
-                        entries[kind].push(Target::Input(oi, bald_coff_types::SymbolId::from_u32(index), true));
+                        entries[kind].push(Target::Input(
+                            oi,
+                            bald_coff_types::SymbolId::from_u32(index),
+                            true,
+                        ));
                         if kind == 1 {
                             let name = object
                                 .symbol_name(symbol)

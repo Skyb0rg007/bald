@@ -8,9 +8,9 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 
+use bald_cache_gc_codec::GcPreParts;
 use bald_elf::{SHF_ALLOC, SHF_MERGE, STT_SECTION};
 use bald_elf_abi::Shdr;
-use bald_cache_gc_codec::GcPreParts;
 use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_store::{gcpre, record_gcpre};
 use bald_input_storage::{LinkArena, LinkStorage, par_collect_ok};

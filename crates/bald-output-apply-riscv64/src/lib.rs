@@ -284,9 +284,9 @@ pub fn apply_section<'link>(
         if !pcrel_high(rela.rtype()) {
             continue;
         }
-        let (mapped, deleted) = remapper
-            .as_mut()
-            .map_or((rela.r_offset, false), |cursor| cursor.remap_deleted(rela.r_offset));
+        let (mapped, deleted) = remapper.as_mut().map_or((rela.r_offset, false), |cursor| {
+            cursor.remap_deleted(rela.r_offset)
+        });
         let p = (job.addr + mapped) as i64;
         let v = match rela.rtype() {
             // A deleted `auipc` means the planner made this pair
@@ -329,7 +329,9 @@ pub fn apply_section<'link>(
         }
         let (mapped, deleted, rebased) = remapper
             .as_mut()
-            .map_or((rela.r_offset, false, None), |cursor| cursor.relocation(rela.r_offset));
+            .map_or((rela.r_offset, false, None), |cursor| {
+                cursor.relocation(rela.r_offset)
+            });
         let off = mapped as usize;
         let p = (job.addr + mapped) as i64;
         let err = |what: &str| {

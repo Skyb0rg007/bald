@@ -69,10 +69,26 @@ impl Compiler {
             runtime_image: runtime.image().to_owned(),
             fingerprints: Default::default(),
             create: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_create", abi::Create),
-            destroy: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_destroy", abi::Destroy),
-            inspect: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_inspect", abi::Inspect),
-            discard: bald_dynamic_library::symbol!(&library, "bald_lto_inputs_discard", abi::Discard),
-            skip_index: bald_dynamic_library::symbol!(&library, "bald_lto_skip_index", abi::SkipIndex),
+            destroy: bald_dynamic_library::symbol!(
+                &library,
+                "bald_lto_inputs_destroy",
+                abi::Destroy
+            ),
+            inspect: bald_dynamic_library::symbol!(
+                &library,
+                "bald_lto_inputs_inspect",
+                abi::Inspect
+            ),
+            discard: bald_dynamic_library::symbol!(
+                &library,
+                "bald_lto_inputs_discard",
+                abi::Discard
+            ),
+            skip_index: bald_dynamic_library::symbol!(
+                &library,
+                "bald_lto_skip_index",
+                abi::SkipIndex
+            ),
             run: bald_dynamic_library::symbol!(&library, "bald_lto_run_configured", abi::Run),
             _library: library,
             path: path.to_owned(),

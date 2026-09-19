@@ -6,6 +6,7 @@ use bald_elf::{
 };
 use bald_elf_abi::REL32_SIZE;
 use bald_layout_merge_types::OutputSectionId;
+use bald_layout_placement::sym_size;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::DynInfo;
 use bald_layout_types::DynamicLayout;
@@ -19,7 +20,6 @@ use bald_layout_types::IfuncSections;
 use bald_layout_types::IpltTable;
 use bald_layout_types::PLT_ENTRY_SIZE;
 use bald_layout_types::PltSections;
-use bald_layout_placement::sym_size;
 use bald_resolve_types::{Definition, Resolution};
 
 use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};

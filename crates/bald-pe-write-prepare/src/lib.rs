@@ -12,12 +12,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_pe_export as export;
 use bald_pe_import as import;
+use bald_pe_section_gc::gc::GcOptions;
+use bald_pe_section_icf::IcfOptions;
 use bald_pe_write_plan::{
     AssignedExport, DebugPlan, OutSec, Placement, TraditionalImportPlan, ValidationOptions,
     validate_options,
 };
-use bald_pe_section_gc::gc::GcOptions;
-use bald_pe_section_icf::IcfOptions;
 use bald_pe_write_sections::SectionPlan;
 use bald_pe_write_sections::plan_with_security_timed as plan_sections;
 use bald_pe_write_types::{OutputSectionId, RelocationSite};

@@ -75,10 +75,26 @@ impl Lib {
                 "lto_module_get_symbol_attribute",
                 ModuleGetSymbolAttribute
             ),
-            module_dispose: bald_dynamic_library::symbol!(&handle, "lto_module_dispose", ModuleDispose),
-            module_target: bald_dynamic_library::symbol!(&handle, "lto_module_get_target_triple", ModuleString),
-            module_linkeropts: bald_dynamic_library::symbol!(&handle, "lto_module_get_linkeropts", ModuleString),
-            get_error_message: bald_dynamic_library::symbol!(&handle, "lto_get_error_message", GetErrorMessage),
+            module_dispose: bald_dynamic_library::symbol!(
+                &handle,
+                "lto_module_dispose",
+                ModuleDispose
+            ),
+            module_target: bald_dynamic_library::symbol!(
+                &handle,
+                "lto_module_get_target_triple",
+                ModuleString
+            ),
+            module_linkeropts: bald_dynamic_library::symbol!(
+                &handle,
+                "lto_module_get_linkeropts",
+                ModuleString
+            ),
+            get_error_message: bald_dynamic_library::symbol!(
+                &handle,
+                "lto_get_error_message",
+                GetErrorMessage
+            ),
             path: path.to_owned(),
             _handle: handle,
         })

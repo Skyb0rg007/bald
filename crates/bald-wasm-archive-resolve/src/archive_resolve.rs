@@ -120,7 +120,10 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let mut extraction = if provider_names == names.symbol_count()
         && lazy.iter().all(|member| member.bitcode_metadata.is_none())
     {
-        bald_archive_providers::IdMemberOrder::new_unique(names.symbol_count(), &member_definitions)?
+        bald_archive_providers::IdMemberOrder::new_unique(
+            names.symbol_count(),
+            &member_definitions,
+        )?
     } else {
         bald_archive_providers::IdMemberOrder::new(names.symbol_count(), &member_definitions)?
     };

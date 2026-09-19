@@ -3,8 +3,8 @@
 //! ELF end-to-end tests: core.
 
 use bald_test_support_base::elf_core::*;
-use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_elf::elf_fixtures::*;
 use std::process::Command;
 
 #[test]

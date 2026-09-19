@@ -831,8 +831,8 @@ pub fn load<'link>(
 
 #[cfg(test)]
 mod wire_format_tests {
-    use bald_cache_gc_codec::GcPreParts;
     use super::*;
+    use bald_cache_gc_codec::GcPreParts;
 
     #[test]
     fn gc_precompute_layout_requires_representable_structure() {

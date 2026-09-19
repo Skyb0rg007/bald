@@ -8,10 +8,10 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::OutputSectionId;
+use bald_layout_placement::Placement;
 use bald_layout_script_types::{
     OutSecs, ReplayOut, ScriptDataSite, ScriptDot, ScriptItem, ScriptSecPlan, ScriptWrite,
 };
-use bald_layout_placement::Placement;
 use bald_script_expr::AssignId;
 use bald_script_sections::InputSpecId;
 

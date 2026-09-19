@@ -4,11 +4,11 @@ use bald_elf::Arch;
 use bald_input_types::{GlobalId, InputSectionId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
+use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
 use bald_layout_types::GotTable;
 use bald_layout_types::Layout;
 use bald_layout_types::PLT_ENTRY_SIZE;
-use bald_layout_placement::Placement;
 use bald_layout_types::PltSlotId;
 use rustc_hash::FxHashMap;
 

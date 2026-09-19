@@ -17,15 +17,15 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::SHF_ALLOC;
 use bald_layout_merge_types::OutputSection;
+use bald_layout_placement::Placement;
+use bald_layout_placement::ehdr_size;
+use bald_layout_placement::phdr_size;
 use bald_layout_script_order::Plan;
 use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
 use bald_layout_script_state::{
     ObjSym, PassInputs, ScriptLayoutInputs, SectionSnapshot, refresh_objsyms,
 };
 use bald_layout_script_types::ScriptSecPlan;
-use bald_layout_placement::Placement;
-use bald_layout_placement::ehdr_size;
-use bald_layout_placement::phdr_size;
 use bald_script_expr::AssignId;
 
 #[derive(PartialEq, Eq)]

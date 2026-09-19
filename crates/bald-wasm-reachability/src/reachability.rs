@@ -2,9 +2,9 @@
 use crate::reachable::Reachable;
 
 use crate::definitions::Definitions;
-use bald_wasm_binary::Ref;
 use crate::object::Object;
 use crate::values::FrozenResolution;
+use bald_wasm_binary::Ref;
 use hashbrown::HashMap;
 use std::{
     collections::BTreeSet,

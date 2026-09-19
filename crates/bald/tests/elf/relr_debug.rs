@@ -3,9 +3,9 @@
 //! ELF end-to-end tests: relr debug.
 
 use bald_test_support_base::elf_core::*;
-use bald_test_support_elf::elf_debug::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_elf::elf_debug::*;
 use std::{path::Path, process::Command};
 
 #[test]

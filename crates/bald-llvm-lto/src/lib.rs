@@ -138,7 +138,8 @@ impl Session {
             .as_ref()
             .is_none_or(|h| h.path() != path)
         {
-            *self.helper.borrow_mut() = Some(bald_llvm_lto_bridge::Compiler::open(path, self.runtime())?);
+            *self.helper.borrow_mut() =
+                Some(bald_llvm_lto_bridge::Compiler::open(path, self.runtime())?);
         }
         Ok(std::cell::Ref::map(self.helper.borrow(), |h| {
             h.as_ref().unwrap()

@@ -1,10 +1,10 @@
 use bald_args as args;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
+use bald_elf::Arch as ElfArch;
 use bald_error::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
 use bald_input_format::Detection;
-use bald_elf::Arch as ElfArch;
 use bald_input_format::InputFormat;
 use bald_input_format::detect_with_elf_arch;
 use bald_output_io::OutputTransaction;

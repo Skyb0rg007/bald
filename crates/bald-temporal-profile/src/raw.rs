@@ -1,13 +1,13 @@
 //! Decode the temporal counters and names of LLVM raw instrumentation profiles.
 use super::{name_hash, take};
 use anyhow::{Context, Result, ensure};
+use bald_binary_read::leb128::read_uleb128;
 use bald_binary_read::read_u16_be;
 use bald_binary_read::read_u16_le;
 use bald_binary_read::read_u32_be;
 use bald_binary_read::read_u32_le;
 use bald_binary_read::read_u64_be;
 use bald_binary_read::read_u64_le;
-use bald_binary_read::leb128::read_uleb128;
 use rustc_hash::FxHashMap;
 
 const CORRELATION_REQUIRED: &str = "raw temporal profile requires external correlation data; \

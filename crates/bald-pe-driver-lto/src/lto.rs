@@ -2,9 +2,9 @@
 //! symbol-only views with objects from the shared LLVM code generator.
 use super::*;
 use anyhow::{bail, ensure};
-use bald_llvm_lto_types::ModuleMetadata;
 use bald_llvm_lto::Session;
 use bald_llvm_lto::is_bitcode;
+use bald_llvm_lto_types::ModuleMetadata;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
@@ -246,7 +246,8 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             for symbol in &object.symbols {
                 if matches!(
                     symbol.storage_class,
-                    bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                    bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                        | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
                 ) && (!generated || symbol.section_number == 0)
                 {
                     self.visible
@@ -314,8 +315,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     }
                 }
             }
-            let mut select =
-                |probes: &[bald_llvm_lto_bridge::Probe<'_>]| self.comdats.select(&native_objects, probes);
+            let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
+                self.comdats.select(&native_objects, probes)
+            };
             compilation.compile_selected(
                 &worker,
                 bald_llvm_lto_types::NativeSymbols {

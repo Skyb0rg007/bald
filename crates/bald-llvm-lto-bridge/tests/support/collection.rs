@@ -29,7 +29,10 @@ fn task_order_is_independent_of_completion_order_and_buffers_are_copied() {
 fn linked_list_callbacks_write_in_order_and_surface_errors() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("linked.txt");
-    let mut output = Output { linked: outputs::linked_file(path.to_str().unwrap().as_bytes()).unwrap(), ..Default::default() };
+    let mut output = Output {
+        linked: outputs::linked_file(path.to_str().unwrap().as_bytes()).unwrap(),
+        ..Default::default()
+    };
     for bytes in [b"one.o\n".as_slice(), b"two.o\n"] {
         unsafe { emit(output.context(), 7, bytes.as_ptr().cast(), bytes.len()) };
     }
@@ -57,12 +60,15 @@ fn llvm_error_diagnostics_fail_the_compilation() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linked_list_write_failure_is_reported() {
-    let mut output = Output { linked: Some(
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open("/dev/full")
-            .unwrap(),
-    ), ..Default::default() };
+    let mut output = Output {
+        linked: Some(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        ),
+        ..Default::default()
+    };
     unsafe { emit(output.context(), 7, b"entry\n".as_ptr().cast(), 6) };
     assert!(output.check(0).is_err());
 }

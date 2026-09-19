@@ -889,5 +889,4 @@ pub struct MemberUnit<'link> {
     pub meta: &'link [GsymMeta],
 }
 
-impl<'link> RawInput<'link> {
-}
+impl<'link> RawInput<'link> {}

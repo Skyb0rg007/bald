@@ -52,10 +52,9 @@ pub fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -> Resul
             let data = object.section_data(section);
             let mut position = 0;
             while position < data.len() {
-                let index =
-                    bald_binary_read::leb128::read_uleb128(data, &mut position).map_err(|error| {
-                        anyhow::anyhow!("{}: invalid .llvm_addrsig: {error:?}", object.name)
-                    })?;
+                let index = bald_binary_read::leb128::read_uleb128(data, &mut position).map_err(
+                    |error| anyhow::anyhow!("{}: invalid .llvm_addrsig: {error:?}", object.name),
+                )?;
                 ensure!(
                     index < object.symbols.len() as u64,
                     "{}: invalid symbol index {index} in .llvm_addrsig",

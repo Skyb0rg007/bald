@@ -2,8 +2,6 @@ use bald_pe_names::names;
 use bald_pe_write_types::{InputSectionId, InputSectionRef};
 
 use anyhow::{Context, Result, bail};
-#[cfg(test)]
-use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_COMDAT_SELECT_ANY;
 use bald_coff_types::IMAGE_COMDAT_SELECT_ASSOCIATIVE;
@@ -11,6 +9,8 @@ use bald_coff_types::IMAGE_COMDAT_SELECT_EXACT_MATCH;
 use bald_coff_types::IMAGE_COMDAT_SELECT_LARGEST;
 use bald_coff_types::IMAGE_COMDAT_SELECT_NODUPLICATES;
 use bald_coff_types::IMAGE_COMDAT_SELECT_SAME_SIZE;
+#[cfg(test)]
+use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
 use bald_coff_types::IMAGE_SCN_LNK_COMDAT;
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_coff_types::IMAGE_SYM_CLASS_STATIC;

@@ -16,11 +16,11 @@ use bald_coff_types::IMAGE_SCN_CNT_CODE;
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_output_field::Field;
 use bald_pe_comdat::Comdat;
+use bald_pe_comdat::comdat_info;
 use bald_pe_write_plan::Def;
 use bald_pe_write_plan::NO_RVA;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_plan::Placement;
-use bald_pe_comdat::comdat_info;
 use rayon::prelude::*;
 use std::ops::Range;
 
@@ -464,7 +464,11 @@ fn direct_c13_ranges(kind: u32, data: &[u8]) -> Option<Vec<Range<usize>>> {
 }
 
 #[cfg(test)]
-fn append_c13_records(debug: &[u8], strings: &[u8], module: &mut bald_pdb_model::Module<'_>) -> Result<()> {
+fn append_c13_records(
+    debug: &[u8],
+    strings: &[u8],
+    module: &mut bald_pdb_model::Module<'_>,
+) -> Result<()> {
     append_c13_records_with_patches(debug, strings, module, None)
 }
 
@@ -501,12 +505,17 @@ fn append_c13_records_with_patches(
             let ranges = direct_c13_ranges(kind, data);
             module
                 .c13_patches
-                .extend(ranges.into_iter().flatten().map(|range| bald_pdb_model::C13Patch {
-                    section,
-                    input: input + range.start,
-                    c13: record + 8 + range.start,
-                    len: range.len(),
-                }));
+                .extend(
+                    ranges
+                        .into_iter()
+                        .flatten()
+                        .map(|range| bald_pdb_model::C13Patch {
+                            section,
+                            input: input + range.start,
+                            c13: record + 8 + range.start,
+                            len: range.len(),
+                        }),
+                );
         }
         if kind == 0xf6 {
             let signature =
@@ -585,7 +594,11 @@ fn append_c13_records_with_patches(
     Ok(())
 }
 
-fn append_symbols(data: &[u8], strings: &[u8], module: &mut bald_pdb_model::Module<'_>) -> Result<()> {
+fn append_symbols(
+    data: &[u8],
+    strings: &[u8],
+    module: &mut bald_pdb_model::Module<'_>,
+) -> Result<()> {
     let mut at = 0;
     while at < data.len() {
         let length = bald_binary_read::read_u16_le(data, at).context("truncated CodeView symbol")?

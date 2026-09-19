@@ -18,13 +18,13 @@ use bald_layout_bin_names::{
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
-use bald_layout_script_types::OutSecs;
 use bald_layout_placement::DROPPED;
 use bald_layout_placement::Deletions;
 use bald_layout_placement::EH_FRAME_SEC;
-use bald_layout_types::LinkWarning;
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
+use bald_layout_script_types::OutSecs;
+use bald_layout_types::LinkWarning;
 
 use crate::BinOptions;
 

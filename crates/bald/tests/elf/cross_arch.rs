@@ -3,9 +3,9 @@
 //! ELF end-to-end tests: cross arch.
 
 use bald_test_support_base::elf_core::*;
-use bald_test_support_dynamic::elf_cross_dynamic::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_dynamic::elf_cross_dynamic::*;
 use std::process::Command;
 
 #[test]

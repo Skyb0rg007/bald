@@ -1,5 +1,5 @@
-use bald_wasm_options::Options;
 use anyhow::Result;
+use bald_wasm_options::Options;
 use hashbrown::HashSet;
 
 // Input bytes and generated spellings are retained for the entire link.

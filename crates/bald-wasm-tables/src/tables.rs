@@ -1,9 +1,9 @@
 //! Table types and index assignment shared by final and relocatable output.
 
-use bald_wasm_binary::Ref;
 use crate::object::Import;
 use crate::object::Object;
 use anyhow::{Result, ensure};
+use bald_wasm_binary::Ref;
 use hashbrown::HashMap;
 
 use crate::table_type::*;

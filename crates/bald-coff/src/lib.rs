@@ -685,8 +685,10 @@ use bald_ar::ARCHIVE_MAGIC;
 
 #[cfg(test)]
 mod tests {
-    use bald_coff_archive::{Archive, parse_short_import, IMPORT_TYPE_CODE, IMPORT_NAME_UNDECORATE, IMPORT_NAME_EXPORTAS};
     use super::*;
+    use bald_coff_archive::{
+        Archive, IMPORT_NAME_EXPORTAS, IMPORT_NAME_UNDECORATE, IMPORT_TYPE_CODE, parse_short_import,
+    };
 
     fn put16(bytes: &mut [u8], offset: usize, value: u16) {
         bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());

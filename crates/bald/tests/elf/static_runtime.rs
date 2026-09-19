@@ -3,8 +3,8 @@
 //! ELF end-to-end tests: static runtime.
 
 use bald_test_support_base::elf_core::*;
-use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_base::elf_libc::*;
+use bald_test_support_elf::elf_fixtures::*;
 use std::{path::Path, process::Command};
 
 #[test]

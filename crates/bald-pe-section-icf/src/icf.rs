@@ -186,8 +186,7 @@ pub fn fold<'a>(
                     .collect()
             })
             .collect();
-        let definitions =
-            bald_pe_names::names::NameMap::from_groups(&definition_groups, |_, _| {});
+        let definitions = bald_pe_names::names::NameMap::from_groups(&definition_groups, |_, _| {});
         drop(definition_groups);
         definitions
     };

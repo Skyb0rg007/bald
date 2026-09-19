@@ -10,12 +10,12 @@ use std::path::Path;
 
 use bald_macho_commands::out_sec_number;
 use bald_macho_discover::{Discovery, DiscoveryInputs, discover};
+use bald_macho_dylib::MachoDylib;
 use bald_macho_finish::{
     FinishConfig, FinishContext, FinishDynamic, FinishFixups, FinishImage, FinishInput, FinishLink,
     FinishPolicies, finish,
 };
 use bald_macho_finish_emit::{EmitCommandOptions, EmitOptions, EmitSymbolOptions};
-use bald_macho_dylib::MachoDylib;
 use bald_macho_input::MachoObject;
 use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout as layout_image};
 use bald_macho_prepare::{PrepareOptions, Prepared, prepare};

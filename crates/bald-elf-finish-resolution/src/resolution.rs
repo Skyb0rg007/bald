@@ -64,7 +64,10 @@ pub enum GcWork<'link> {
 
 enum ResolveArm<'link> {
     WithoutGc(bald_resolve_shards::ResolveMid<'link>),
-    GcAfterResolve(bald_resolve_shards::ResolveMid<'link>, bald_gc_pre::GcPre<'link>),
+    GcAfterResolve(
+        bald_resolve_shards::ResolveMid<'link>,
+        bald_gc_pre::GcPre<'link>,
+    ),
     GcOverlapped {
         resolution: resolve_types::Resolution<'link>,
         early: bald_gc_mark::GcEarly<'link>,

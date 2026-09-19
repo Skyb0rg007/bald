@@ -3,11 +3,11 @@
 //! ELF end-to-end tests: ordering debug.
 
 use bald_test_support_base::elf_core::*;
-use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_elf::elf_metadata::*;
 use bald_test_support_elf::elf_script::*;
-use bald_test_support_base::elf_tools::readelf;
 use std::{path::Path, process::Command};
 
 /// Call-graph ordering: the objects of a profiled build carry measured call

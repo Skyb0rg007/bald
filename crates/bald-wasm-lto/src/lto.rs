@@ -1,7 +1,7 @@
 //! Keep bitcode selection lazy and reuse bald's LLVM full/ThinLTO code generator.
 use anyhow::{Context, Result, ensure};
-use bald_llvm_lto_types::CompileOptions;
 use bald_llvm_lto::Session;
+use bald_llvm_lto_types::CompileOptions;
 use bald_llvm_wasm_metadata::wasm_metadata::Metadata;
 use hashbrown::HashSet;
 use std::borrow::Cow;

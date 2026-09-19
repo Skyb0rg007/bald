@@ -1,6 +1,4 @@
 //! MinGW v2 runtime fixups for references initially linked to an IAT slot.
-use bald_pe_image_layout::symbols::ImportAddresses;
-use bald_pe_image_layout::symbols::Symbols;
 use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_REL_AMD64_ADDR32;
@@ -13,6 +11,8 @@ use bald_coff_types::IMAGE_REL_ARM64_REL32;
 use bald_coff_types::IMAGE_SCN_MEM_DISCARDABLE;
 use bald_coff_types::IMAGE_SYM_ABSOLUTE;
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_pe_image_layout::symbols::ImportAddresses;
+use bald_pe_image_layout::symbols::Symbols;
 use bald_pe_write_plan::PeOptions;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;

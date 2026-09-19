@@ -1,8 +1,8 @@
 //! Store the common unchanged code layout in one word per input function.
 use super::Location;
 
-use bald_wasm_binary::Ref;
 use bald_ragged_table::RaggedTable;
+use bald_wasm_binary::Ref;
 
 pub enum Locations {
     Simple(RaggedTable<u32>),

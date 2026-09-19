@@ -7,9 +7,9 @@
 use bald_pdb_type_parallel as parallel;
 mod precomp;
 
-use bald_pdb_model::Module;
 use crate::type_server::{Dependency, Server};
 use anyhow::{Context, Result, ensure};
+use bald_pdb_model::Module;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 

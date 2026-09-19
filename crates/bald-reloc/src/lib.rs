@@ -7,12 +7,12 @@ use anyhow::{Result, bail};
 use bald_elf::{Arch, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_placement::Placement;
 use bald_layout_types::CopyRelocation;
 use bald_layout_types::GlobalSet;
 use bald_layout_types::GotEntry;
 use bald_layout_types::GotTable;
 use bald_layout_types::GotTarget;
-use bald_layout_placement::Placement;
 use bald_layout_types::PltSlotId;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanContext, ScanResult,

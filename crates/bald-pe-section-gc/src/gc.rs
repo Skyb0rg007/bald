@@ -1,8 +1,8 @@
 //! Relocation reachability after COMDAT selection. Only COMDATs are collectible.
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_coff_archive::ShortImport;
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_comdat::Comdat;
 use bald_pe_write_plan::collect_exports;
 use bald_pe_write_plan::collect_forced_symbols;
@@ -166,8 +166,8 @@ pub fn retain_reachable<'a>(
                         ));
                     }
                 }
-                if let Some(fallback) =
-                    object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
+                if let Some(fallback) = object
+                    .weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
                 {
                     let fallback = object
                         .symbols

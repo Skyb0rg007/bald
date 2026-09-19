@@ -127,8 +127,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         let mut offset = Vec::new();
         uint(&mut offset, function_count);
         let mut position = offset.len() as u32;
-        let mut locations =
-            bald_wasm_compress::compress::locations::Locations::new(objects.iter().map(|object| object.code.len()));
+        let mut locations = bald_wasm_compress::compress::locations::Locations::new(
+            objects.iter().map(|object| object.code.len()),
+        );
         for &(oi, ci) in &functions {
             let chunk = &objects[oi].code[ci];
             ensure!(

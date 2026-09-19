@@ -7,6 +7,8 @@ use bald_input_types::{
     DynamicSymbolId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolValue,
 };
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
+use bald_layout_placement::MERGE_SEC;
+use bald_layout_placement::Placement;
 use bald_layout_types::CopyRelocation;
 use bald_layout_types::DynsymMap;
 use bald_layout_types::GlobalSet;
@@ -14,8 +16,6 @@ use bald_layout_types::GotEntry;
 use bald_layout_types::GotTable;
 use bald_layout_types::GotTarget;
 use bald_layout_types::IfuncSections;
-use bald_layout_placement::MERGE_SEC;
-use bald_layout_placement::Placement;
 use bald_output_plt::put_reloc;
 use bald_resolve_types::{Definition, Resolution};
 

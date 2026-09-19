@@ -1,7 +1,7 @@
-use bald_wasm_object::object::relocations::Relocations;
 use crate::binary::Reader;
 use crate::object::*;
 use anyhow::{Context, Result, bail, ensure};
+use bald_wasm_object::object::relocations::Relocations;
 pub fn parse<'a>(name: String, bytes: &'a [u8]) -> Result<Object<'a>> {
     parse_inner(name.clone(), bytes, false).with_context(|| name)
 }
@@ -198,7 +198,8 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
             }
             4 => {
                 for _ in 0..s.u32()? {
-                    o.table_types.push(bald_wasm_types::table_type::TableType::read(&mut s)?);
+                    o.table_types
+                        .push(bald_wasm_types::table_type::TableType::read(&mut s)?);
                 }
                 s.finish()?;
             }

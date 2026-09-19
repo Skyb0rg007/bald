@@ -42,11 +42,7 @@ use bald_elf::{
 use bald_elf_abi::{Rela, Sym};
 use bald_input_types::{FileRef, InputSectionId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_placement::DROPPED;
-use bald_layout_placement::Deletions;
-use bald_layout_placement::EH_FRAME_SEC;
-use bald_layout_placement::MERGE_SEC;
-use bald_layout_placement::Placement;
+use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_ragged_table::dense::DenseRange;
 use rustc_hash::FxHashMap;
 
@@ -371,7 +367,10 @@ impl SectionCache {
         cache
     }
 
-    fn reusable_plan(&self, reaches: &[bool]) -> Option<&Option<bald_layout_placement::SectionDels>> {
+    fn reusable_plan(
+        &self,
+        reaches: &[bool],
+    ) -> Option<&Option<bald_layout_placement::SectionDels>> {
         self.previous_gp_plan
             .as_ref()
             .filter(|plan| plan.reaches == reaches)
@@ -694,7 +693,9 @@ impl<'a, 'link> Planner<'a, 'link> {
                         );
                         rebase.sort_unstable();
                         rebase.dedup();
-                        Some(bald_layout_placement::SectionDels::with_rebase(dels, rebase))
+                        Some(bald_layout_placement::SectionDels::with_rebase(
+                            dels, rebase,
+                        ))
                     } else {
                         None
                     };

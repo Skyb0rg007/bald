@@ -19,13 +19,13 @@ use bald_coff_types::align_of_characteristics;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use bald_pe_comdat::comdat_info;
+use bald_pe_comdat::select_comdats;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_plan::Placement;
 use bald_pe_write_plan::TraditionalImportPlan;
 use bald_pe_write_plan::canonical;
-use bald_pe_comdat::comdat_info;
 use bald_pe_write_plan::is_droppable;
-use bald_pe_comdat::select_comdats;
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 
 const LARGE_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
@@ -246,7 +246,8 @@ pub fn plan_with_security_timed<'a>(
                         | IMAGE_SCN_CNT_INITIALIZED_DATA
                         | IMAGE_SCN_CNT_UNINITIALIZED_DATA);
                 let a = align_of_characteristics(sh.characteristics).max(
-                    if guard_cf && sh.characteristics & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0 {
+                    if guard_cf && sh.characteristics & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0
+                    {
                         16
                     } else {
                         1

@@ -1,7 +1,7 @@
-use bald_wasm_definitions::definitions::Definitions;
 use crate::{Options, binary::*, object::*};
 use anyhow::{Context, Result, ensure};
 use bald_ragged_table::RaggedTable;
+use bald_wasm_definitions::definitions::Definitions;
 use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -225,10 +225,12 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
     );
     let need_table = opts.export_table
         || !table_functions.is_empty()
-        || objects
-            .iter()
-            .enumerate()
-            .any(|(i, o)| active[i] && o.tables.iter().any(|t| t.name == bald_wasm_types::table_type::INDIRECT));
+        || objects.iter().enumerate().any(|(i, o)| {
+            active[i]
+                && o.tables
+                    .iter()
+                    .any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
+        });
     let import_table = opts.import_table && (!opts.pic() || need_table);
     let tables = crate::tables::Tables::layout(
         objects,
@@ -248,7 +250,10 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
         for (i, o) in objects.iter().enumerate() {
             ensure!(
                 !active[i]
-                    || !o.tables.iter().any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
+                    || !o
+                        .tables
+                        .iter()
+                        .any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
                     || o.features
                         .iter()
                         .any(|(prefix, feature)| *prefix == b'+' && feature == "reference-types"),
@@ -315,8 +320,9 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
         + u32::from(emit_ctors)
         + wrappers.len() as u32;
     timer.phase("wasm-layout");
-    let mut code_offsets =
-        bald_wasm_compress::compress::locations::Locations::new(objects.iter().map(|object| object.code.len()));
+    let mut code_offsets = bald_wasm_compress::compress::locations::Locations::new(
+        objects.iter().map(|object| object.code.len()),
+    );
     let mut code_offset = crate::binary::uint_len(function_count) as u32;
     for group in functions.chunk_by(|a, b| a.0 == b.0) {
         let oi = group[0].0;

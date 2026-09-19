@@ -2,10 +2,10 @@
 //! replacement is evaluated against the primary variant, while recovery chooses
 //! the first defined variant. This differs from ordinary same-type resolution.
 
-use bald_wasm_binary::Ref;
 use crate::link::same_function_type;
 use crate::object::Object;
 use anyhow::{Result, ensure};
+use bald_wasm_binary::Ref;
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
 

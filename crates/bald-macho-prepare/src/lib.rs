@@ -5,8 +5,8 @@ mod symbols;
 
 use anyhow::{Context, Result};
 use bald_macho_core::{Arch, Def, OutSec, OutputKind, OutputMode, validate_architecture};
-use bald_macho_ids::DylibOrdinal;
 use bald_macho_dylib::MachoDylib;
+use bald_macho_ids::DylibOrdinal;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};

@@ -14,6 +14,13 @@ use bald_layout_assign_state::{
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_placement::BASE_ADDR;
+use bald_layout_placement::Deletions;
+use bald_layout_placement::PAGE;
+use bald_layout_placement::Placement;
+use bald_layout_placement::Segment;
+use bald_layout_placement::ehdr_size;
+use bald_layout_placement::phdr_size;
 use bald_layout_script_order::rank::section_rank;
 use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans};
 use bald_layout_script_output::data_writes;
@@ -22,13 +29,6 @@ use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
 use bald_layout_script_types::{
     MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
 };
-use bald_layout_placement::BASE_ADDR;
-use bald_layout_placement::Deletions;
-use bald_layout_placement::PAGE;
-use bald_layout_placement::Placement;
-use bald_layout_placement::Segment;
-use bald_layout_placement::ehdr_size;
-use bald_layout_placement::phdr_size;
 use bald_resolve_types::{Definition, Resolution};
 
 /// Address-assignment policy, snapshotted from the root linker options before

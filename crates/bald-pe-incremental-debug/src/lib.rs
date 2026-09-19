@@ -6,8 +6,8 @@ fn hash(bytes: &[u8]) -> u128 {
 }
 use crate::symbols::{ImportAddresses, Symbols};
 use bald_coff::CoffObject;
-use bald_pe_write_plan as plan;
 use bald_pe_comdat::Comdat;
+use bald_pe_write_plan as plan;
 use bald_pe_write_plan::Def;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_plan::Placement;
@@ -78,13 +78,19 @@ fn pc_relative(machine: u16, kind: u16) -> bool {
 // must already have a retained binding, and each original call edge stays live.
 fn call(machine: u16, bytes: &[u8], at: usize, kind: u16) -> bool {
     match machine {
-        bald_coff_types::IMAGE_FILE_MACHINE_AMD64 if kind == bald_coff_types::IMAGE_REL_AMD64_REL32 => {
+        bald_coff_types::IMAGE_FILE_MACHINE_AMD64
+            if kind == bald_coff_types::IMAGE_REL_AMD64_REL32 =>
+        {
             at.checked_sub(1).and_then(|i| bytes.get(i)) == Some(&0xe8)
                 || at.checked_sub(2).and_then(|i| bytes.get(i..at)) == Some(&[0xff, 0x15])
         }
-        bald_coff_types::IMAGE_FILE_MACHINE_ARM64 if kind == bald_coff_types::IMAGE_REL_ARM64_BRANCH26 => bytes
-            .get(at..at.saturating_add(4))
-            .is_some_and(|b| u32::from_le_bytes(b.try_into().unwrap()) & 0xfc000000 == 0x94000000),
+        bald_coff_types::IMAGE_FILE_MACHINE_ARM64
+            if kind == bald_coff_types::IMAGE_REL_ARM64_BRANCH26 =>
+        {
+            bytes.get(at..at.saturating_add(4)).is_some_and(|b| {
+                u32::from_le_bytes(b.try_into().unwrap()) & 0xfc000000 == 0x94000000
+            })
+        }
         _ => false,
     }
 }
@@ -867,7 +873,8 @@ pub fn reindex_types(
 ) -> Option<Vec<u8>> {
     let mut context = decode(encoded)?;
     if !context.state.is_empty() {
-        context.state = bald_pdb_incremental::incremental::reindex::rewrite_state(&context.state, repair)?;
+        context.state =
+            bald_pdb_incremental::incremental::reindex::rewrite_state(&context.state, repair)?;
     }
     Some(encode(&context))
 }

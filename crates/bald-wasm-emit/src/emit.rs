@@ -3,10 +3,10 @@
 
 use crate::Options;
 use crate::binary::*;
-use bald_wasm_binary::Ref;
 use crate::object::Object;
 use crate::object::Reloc;
 use anyhow::{Context, Result, ensure};
+use bald_wasm_binary::Ref;
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
 

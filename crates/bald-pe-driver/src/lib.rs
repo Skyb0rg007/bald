@@ -258,7 +258,11 @@ fn link_inner<'link>(
                 .iter()
                 .filter(|data| coff::is_coff(data))
                 .map(|data| {
-                    let at = if bald_coff_archive::is_bigobj(data) { 6 } else { 0 };
+                    let at = if bald_coff_archive::is_bigobj(data) {
+                        6
+                    } else {
+                        0
+                    };
                     u16::from_le_bytes([data[at], data[at + 1]])
                 })
                 .find(|machine| *machine != bald_coff_types::IMAGE_FILE_MACHINE_UNKNOWN)

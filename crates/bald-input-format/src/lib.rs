@@ -363,7 +363,8 @@ mod input_format_tests {
         let names = b"symbol\0fixture.dll\0";
         let mut short_import = vec![0u8; 20 + names.len()];
         short_import[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
-        short_import[6..8].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        short_import[6..8]
+            .copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         short_import[12..16].copy_from_slice(&(names.len() as u32).to_le_bytes());
         short_import[18..20].copy_from_slice(&(coff_archive::IMPORT_NAME_NAME << 2).to_le_bytes());
         short_import[20..].copy_from_slice(names);

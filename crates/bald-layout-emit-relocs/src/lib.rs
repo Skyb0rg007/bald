@@ -8,8 +8,8 @@ use bald_elf_abi::{REL32_SIZE, Rela};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
-use bald_layout_types::OutputRelocationPlan;
 use bald_layout_placement::Placement;
+use bald_layout_types::OutputRelocationPlan;
 
 pub fn plan_sections(
     enabled: bool,

@@ -4,12 +4,12 @@ use rustc_hash::FxHashMap;
 use bald_input_types::{FileRef, GlobalId, SectionRelocationId};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre, scan_pre};
 use bald_layout_dyn_select::RefFlags;
+use bald_layout_placement::Placement;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::GlobalSet;
 use bald_layout_types::GotTable;
 use bald_layout_types::ImportKind;
 use bald_layout_types::IpltTable;
-use bald_layout_placement::Placement;
 use bald_resolve_types::Resolution;
 
 pub struct DynamicInputs {

@@ -3,13 +3,13 @@ use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
+use bald_coff_archive::ShortImport;
 use bald_coff_types::IMAGE_FILE_MACHINE_ARM64;
 use bald_coff_types::IMAGE_SCN_CNT_CODE;
 use bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA;
 use bald_coff_types::IMAGE_SCN_MEM_EXECUTE;
 use bald_coff_types::IMAGE_SCN_MEM_READ;
 use bald_coff_types::IMAGE_SCN_MEM_WRITE;
-use bald_coff_archive::ShortImport;
 use bald_pe_write_plan::{DebugPlan, OutSec, codeview_guid};
 use bald_pe_write_reloc::arm64_branch_bits;
 use bald_pe_write_sections::SectionPlan;

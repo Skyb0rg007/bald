@@ -18,9 +18,9 @@ use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
 use bald_output_io::OutputTransaction;
 #[cfg(test)]
-use bald_performance_policy::estimate::PRODUCTION as ESTIMATE_POLICY;
-#[cfg(test)]
 use bald_output_policy::memory::PRODUCTION as MEMORY_POLICY;
+#[cfg(test)]
+use bald_performance_policy::estimate::PRODUCTION as ESTIMATE_POLICY;
 use bald_pool as pool;
 use bald_pool_policy::AutomaticRoute;
 use bald_process_lifetime::ProcessLifetime;

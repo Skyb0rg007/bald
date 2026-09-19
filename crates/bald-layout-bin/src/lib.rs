@@ -30,8 +30,8 @@ use bald_layout_bin_names::{output_name, output_name_from};
 use bald_layout_bin_script::replay_script_section;
 use bald_layout_bin_types::{Bin, BinCore};
 use bald_layout_merge_types::{FragMap, MergeRoot};
-use bald_layout_script_types::ScriptItem;
 use bald_layout_placement::Deletions;
+use bald_layout_script_types::ScriptItem;
 use bald_layout_types::{GnuProperty, MetadataLayout, MetadataSection};
 use bald_resolve_types::{Definition, Resolution};
 

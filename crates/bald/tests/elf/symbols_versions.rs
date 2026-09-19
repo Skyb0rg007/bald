@@ -3,10 +3,10 @@
 //! ELF end-to-end tests: symbols versions.
 
 use bald_test_support_base::elf_core::*;
-use bald_test_support_elf::elf_debug::*;
-use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_elf::elf_debug::*;
+use bald_test_support_elf::elf_fixtures::*;
 use std::{
     path::{Path, PathBuf},
     process::Command,

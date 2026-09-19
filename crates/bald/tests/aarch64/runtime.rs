@@ -1,8 +1,8 @@
 //! AArch64 ELF glibc and QEMU runtime tests.
 
-use bald_test_support_elf::aarch64::*;
 use bald_test_support_base::cross::gcc_file;
 use bald_test_support_base::cross::gnu_and_qemu;
+use bald_test_support_elf::aarch64::*;
 use std::{path::PathBuf, process::Command};
 
 /// Link real programs against the aarch64 glibc and run them.

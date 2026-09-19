@@ -13,9 +13,9 @@ use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
 use bald_layout_placement::MERGE_SEC;
+use bald_layout_placement::Placement;
 use bald_layout_types::OutputRelocationPlan;
 use bald_layout_types::OutputRelocationSection;
-use bald_layout_placement::Placement;
 use bald_layout_types::SymChunk;
 use bald_resolve_types::Resolution;
 

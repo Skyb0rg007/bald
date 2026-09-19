@@ -4,9 +4,9 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_tools::readelf;
 use bald_test_support_elf::elf_metadata::*;
 use bald_test_support_elf::elf_script::*;
-use bald_test_support_base::elf_tools::readelf;
 use std::{path::Path, process::Command};
 
 #[test]
