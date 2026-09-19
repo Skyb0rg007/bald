@@ -10,13 +10,11 @@ anyhow.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
 bald-error = { path = "../bald-error" }
 bald-macho = { path = "../bald-macho" }
-bald-macho-chained = { path = "../bald-macho-chained" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-dyld = { path = "../bald-macho-dyld" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-reloc = { path = "../bald-macho-reloc" }
 bald-sha256 = { path = "../bald-sha256" }
 rayon.workspace = true
 rustc-hash.workspace = true

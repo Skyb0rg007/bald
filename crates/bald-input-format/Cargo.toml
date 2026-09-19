@@ -14,7 +14,6 @@ bald-elf = { path = "../bald-elf" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }
-bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-fat = { path = "../bald-macho-fat" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 

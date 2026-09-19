@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
 bald-pe-names = { path = "../bald-pe-names" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }
 anyhow.workspace = true

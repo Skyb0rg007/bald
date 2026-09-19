@@ -5,11 +5,15 @@ edition = "2021"
 
 [dependencies]
 anyhow = { workspace = true }
-libc = { workspace = true }
-tempfile = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_LibraryLoader", "Win32_Foundation"] }
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+tempfile = { workspace = true }

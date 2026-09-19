@@ -26,7 +26,6 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply = { path = "../bald-output-apply" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-output-io = { path = "../bald-output-io" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-version-script = { path = "../bald-version-script" }
 

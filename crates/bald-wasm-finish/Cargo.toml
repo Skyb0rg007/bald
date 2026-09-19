@@ -15,7 +15,6 @@ bald-wasm-output = { path = "../bald-wasm-output" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-metadata = { path = "../bald-wasm-metadata" }
 bald-wasm-function-names = { path = "../bald-wasm-function-names" }
-bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 anyhow.workspace = true
 hashbrown.workspace = true

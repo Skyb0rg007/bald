@@ -1,4 +1,5 @@
 use std::alloc::{GlobalAlloc, Layout, System};
+#[cfg(any(windows, target_os = "linux"))]
 use std::sync::atomic::Ordering;
 
 /// Per-thread carve size. Big enough that the shared `fetch_add` is rare,

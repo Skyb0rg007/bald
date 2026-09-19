@@ -65,7 +65,6 @@ dependencies = [
  "bald-response",
  "bald-route",
  "bald-subprocess",
- "bald-test-support",
  "bald-test-support-base",
  "bald-test-support-dynamic",
  "bald-test-support-elf",
@@ -302,7 +301,6 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
- "bald-layout-types",
  "bald-resolve-types",
  "rustc-hash",
 ]
@@ -835,9 +833,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
- "bald-layout-types",
  "bald-output-io",
- "bald-resolve-extract",
  "bald-resolve-extract-types",
  "bald-resolve-types",
  "rustc-hash",
@@ -942,7 +938,6 @@ dependencies = [
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-merge-types",
- "bald-resolve-run",
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-sections",
@@ -1218,7 +1213,6 @@ dependencies = [
  "bald-llvm-lto",
  "bald-macho",
  "bald-macho-fat",
- "bald-macho-input",
  "bald-macho-read",
  "tempfile",
 ]
@@ -1715,13 +1709,11 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-arithmetic",
  "bald-binary-read",
- "bald-call-graph-sort",
  "bald-call-graph-types",
  "bald-elf",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
- "bald-layout-types",
  "bald-output-io",
  "bald-resolve-types",
  "rustc-hash",
@@ -1739,7 +1731,6 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
- "bald-layout-types",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -1952,7 +1943,6 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
- "bald-layout-types",
  "bald-ragged-table",
  "rayon",
  "rustc-hash",
@@ -1968,7 +1958,6 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-state",
  "bald-layout-script-types",
- "bald-layout-types",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -1985,7 +1974,6 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-state",
  "bald-layout-script-types",
- "bald-layout-types",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -2005,7 +1993,6 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-script-walk",
- "bald-layout-types",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -2020,7 +2007,6 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
- "bald-layout-types",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -2052,7 +2038,6 @@ dependencies = [
  "bald-layout-script-output",
  "bald-layout-script-state",
  "bald-layout-script-types",
- "bald-layout-types",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -2388,7 +2373,6 @@ dependencies = [
  "bald-binary-write",
  "bald-macho",
  "bald-macho-chain-encoding",
- "bald-macho-chained",
  "bald-macho-ids",
 ]
 
@@ -2592,14 +2576,12 @@ dependencies = [
  "bald-error",
  "bald-macho",
  "bald-macho-chain-encoding",
- "bald-macho-chained",
  "bald-macho-core",
  "bald-macho-dyld",
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-loh",
  "bald-macho-names",
- "bald-macho-reloc",
  "bald-sha256",
  "rayon",
  "rustc-hash",
@@ -2739,7 +2721,6 @@ dependencies = [
  "bald-error",
  "bald-macho",
  "bald-macho-chain-encoding",
- "bald-macho-chained",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-input",
@@ -3002,7 +2983,6 @@ dependencies = [
  "bald-output-apply",
  "bald-output-apply-types",
  "bald-output-bytes",
- "bald-output-io",
  "bald-parallel-write",
  "bald-resolve-types",
  "bald-version-script",
@@ -3190,7 +3170,6 @@ dependencies = [
  "anyhow",
  "bald-error",
  "bald-input-name",
- "bald-output-bytes",
  "bald-parallel-write",
  "libc",
  "memmap2",
@@ -3322,7 +3301,6 @@ dependencies = [
  "bald-output-apply-util",
  "bald-output-build",
  "bald-output-bytes",
- "bald-output-io",
  "bytemuck",
 ]
 
@@ -3585,9 +3563,7 @@ dependencies = [
  "bald-input-load",
  "bald-output-io",
  "bald-pe-incremental",
- "bald-pe-write-link",
  "bald-pe-write-plan",
- "bald-pool",
  "bald-pool-policy",
  "bald-timing",
  "tempfile",
@@ -3647,7 +3623,6 @@ dependencies = [
  "bald-coff",
  "bald-coff-types",
  "bald-output-bytes",
- "bald-output-io",
  "bald-parallel-write",
  "bald-pe-comdat",
  "bald-pe-image-layout",
@@ -3664,7 +3639,6 @@ name = "bald-pe-implib"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
  "bald-error",
@@ -3813,7 +3787,6 @@ dependencies = [
  "bald-pdb-model",
  "bald-pe-comdat",
  "bald-pe-names",
- "bald-pe-pdb",
  "bald-pe-write-plan",
  "memchr",
  "rayon",
@@ -3870,7 +3843,6 @@ dependencies = [
  "bald-coff-types",
  "bald-error",
  "bald-input-types",
- "bald-pe-comdat",
  "bald-pe-import",
  "bald-pe-names",
  "bald-pe-write-types",
@@ -3964,9 +3936,6 @@ dependencies = [
 [[package]]
 name = "bald-performance-policy"
 version = "0.1.0"
-dependencies = [
- "bald-output-policy",
-]
 
 [[package]]
 name = "bald-pool"
@@ -4274,17 +4243,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-test-support"
-version = "0.1.0"
-dependencies = [
- "bald-test-support-base",
- "bald-test-support-dynamic",
- "bald-test-support-elf",
- "bald-test-support-macho",
- "bald-test-support-pe",
-]
-
-[[package]]
 name = "bald-test-support-base"
 version = "0.1.0"
 dependencies = [
@@ -4385,7 +4343,6 @@ name = "bald-wasm-archive"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-llvm-lto",
  "bald-llvm-wasm-metadata",
  "bald-wasm-binary",
  "bald-wasm-sections",
@@ -4464,7 +4421,6 @@ dependencies = [
  "bald-ragged-table",
  "bald-wasm-binary",
  "bald-wasm-object",
- "bald-wasm-resolution",
 ]
 
 [[package]]
@@ -4484,7 +4440,6 @@ name = "bald-wasm-data-order"
 version = "0.1.0"
 dependencies = [
  "bald-wasm-binary",
- "bald-wasm-resolution",
  "rayon",
 ]
 
@@ -4558,7 +4513,6 @@ dependencies = [
  "anyhow",
  "bald-ragged-table",
  "bald-timing",
- "bald-wasm-definitions",
  "bald-wasm-function-names",
  "bald-wasm-inputs",
  "bald-wasm-metadata",
@@ -4582,7 +4536,6 @@ dependencies = [
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-parse",
- "bald-wasm-resolution",
  "rayon",
 ]
 
@@ -4604,7 +4557,6 @@ dependencies = [
  "bald-wasm-reports",
  "bald-wasm-resolution",
  "bald-wasm-select",
- "bald-wasm-tables",
  "bald-wasm-types",
  "bald-wasm-values",
  "bald-wasm-wrap",
@@ -4717,7 +4669,6 @@ dependencies = [
  "bald-pool",
  "bald-process-lifetime",
  "bald-wasm-archive",
- "bald-wasm-definitions",
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-parse",
@@ -4749,7 +4700,6 @@ dependencies = [
  "bald-llvm-lto",
  "bald-pool",
  "bald-wasm-archive",
- "bald-wasm-definitions",
  "bald-wasm-dso",
  "bald-wasm-inputs",
  "bald-wasm-lto",
@@ -4832,7 +4782,6 @@ dependencies = [
 name = "bald-wasm-options"
 version = "0.1.0"
 dependencies = [
- "bald-llvm-lto",
  "bald-llvm-lto-worker",
  "bald-wasm-binary",
 ]
@@ -4843,7 +4792,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-output-bytes",
- "bald-output-io",
  "bald-wasm-segments",
  "tempfile",
 ]
@@ -4860,7 +4808,6 @@ dependencies = [
  "bald-wasm-input-relocs",
  "bald-wasm-object",
  "bald-wasm-options",
- "bald-wasm-tables",
  "bald-wasm-types",
  "bald-wasm-value-types",
  "hashbrown 0.15.5",
@@ -5037,7 +4984,6 @@ dependencies = [
  "anyhow",
  "bald-wasm-binary",
  "bald-wasm-object",
- "bald-wasm-resolution",
  "bald-wasm-types",
  "bald-wasm-value-types",
  "hashbrown 0.15.5",
@@ -5058,7 +5004,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
- "bald-wasm-const-expr",
  "bald-wasm-rec-types",
  "bald-wasm-type-check",
  "bald-wasm-value-types",
@@ -5083,7 +5028,6 @@ version = "0.1.0"
 dependencies = [
  "bald-ragged-table",
  "bald-wasm-binary",
- "bald-wasm-resolution",
  "hashbrown 0.15.5",
  "rayon",
 ]

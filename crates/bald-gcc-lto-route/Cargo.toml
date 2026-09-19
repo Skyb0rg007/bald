@@ -6,8 +6,12 @@ edition.workspace = true
 [dependencies]
 bald-binary-read = { path = "../bald-binary-read" }
 bald-gcc-lto-policy = { path = "../bald-gcc-lto-policy" }
-libc.workspace = true
-memmap2.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+memmap2.workspace = true

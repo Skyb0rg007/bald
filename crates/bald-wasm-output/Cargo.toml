@@ -7,7 +7,6 @@ edition.workspace = true
 bald-output-bytes = { path = "../bald-output-bytes" }
 bald-wasm-segments = { path = "../bald-wasm-segments" }
 anyhow.workspace = true
-bald-output-io = { path = "../bald-output-io" }
 tempfile.workspace = true
 
 [lints]

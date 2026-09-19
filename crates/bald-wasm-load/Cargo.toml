@@ -9,7 +9,6 @@ bald-wasm-inputs = { path = "../bald-wasm-inputs" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-lto = { path = "../bald-wasm-lto" }
 bald-wasm-dso = { path = "../bald-wasm-dso" }
-bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 bald-wasm-archive = { path = "../bald-wasm-archive" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 anyhow.workspace = true

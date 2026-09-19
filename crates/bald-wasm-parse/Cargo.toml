@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 bald-wasm-value-types = { path = "../bald-wasm-value-types" }
-bald-wasm-tables = { path = "../bald-wasm-tables" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-input-relocs = { path = "../bald-wasm-input-relocs" }
 bald-wasm-types = { path = "../bald-wasm-types" }

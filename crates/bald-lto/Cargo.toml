@@ -4,9 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-lto-input-fd = { path = "../bald-lto-input-fd" }
 anyhow.workspace = true
-libc.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+bald-lto-input-fd = { path = "../bald-lto-input-fd" }
+libc.workspace = true

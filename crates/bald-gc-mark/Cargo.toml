@@ -9,7 +9,6 @@ bald-resolve-shards = { path = "../bald-resolve-shards" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-version-script = { path = "../bald-version-script" }
 bytemuck.workspace = true
-bald-resolve-run = { path = "../bald-resolve-run" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }

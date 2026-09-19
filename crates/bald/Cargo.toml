@@ -57,7 +57,6 @@ rayon.workspace = true
 [dev-dependencies]
 bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
 bald-coff = { path = "../bald-coff" }
-bald-test-support = { path = "../bald-test-support" }
 tempfile.workspace = true
 
 [[test]]

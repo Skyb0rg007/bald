@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 bald-wasm-parse = { path = "../bald-wasm-parse" }
 bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-resolution = { path = "../bald-wasm-resolution" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 rayon.workspace = true
 bald-ragged-table = { path = "../bald-ragged-table" }

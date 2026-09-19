@@ -8,7 +8,6 @@ bald-ar = { path = "../bald-ar" }
 bald-wasm-reports = { path = "../bald-wasm-reports" }
 bald-wasm-parse = { path = "../bald-wasm-parse" }
 bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 bald-wasm-archive = { path = "../bald-wasm-archive" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 rayon.workspace = true

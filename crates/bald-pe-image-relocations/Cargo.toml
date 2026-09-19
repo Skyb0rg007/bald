@@ -13,7 +13,6 @@ rustc-hash.workspace = true
 bald-coff = { path = "../bald-coff" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
-bald-output-io = { path = "../bald-output-io" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
 bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }

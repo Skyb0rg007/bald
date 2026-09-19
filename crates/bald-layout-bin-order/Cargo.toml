@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-call-graph-sort = { path = "../bald-call-graph-sort" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }
 bald-binary-read = { path = "../bald-binary-read" }
@@ -16,7 +15,6 @@ rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-types = { path = "../bald-layout-types" }
 bald-output-io = { path = "../bald-output-io" }
 
 [lints]

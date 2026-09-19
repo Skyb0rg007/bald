@@ -13,10 +13,8 @@ bald-error = { path = "../bald-error" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-pe = { path = "../bald-args-pe" }
 bald-input-load = { path = "../bald-input-load" }
-bald-pe-write-link = { path = "../bald-pe-write-link" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-output-io = { path = "../bald-output-io" }
-bald-pool = { path = "../bald-pool" }
 bald-timing = { path = "../bald-timing" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
