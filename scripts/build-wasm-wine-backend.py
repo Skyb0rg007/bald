@@ -6,6 +6,7 @@ native llvm-tblgen tools. Supply the source tree from build-wasm-llvm-sdk.py.
 This builds a MinGW test backend; it does not validate the MSVC packaging path.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -48,13 +49,12 @@ def main():
         return subprocess.check_output(['wine', str(build/'bin/llvm-config.exe'), *args], env=env, text=True).strip()
     version = config('--version'); major = int(version.split('.')[0])
     backend = build/'backend'; backend.mkdir(exist_ok=True)
-    for obsolete in backend.glob('bald-lto-worker*.exe'):
-        obsolete.unlink()
     library = build/'bin/libLTO.dll'
     shutil.copy2(library, backend/library.name)
     shutil.copy2(source/'llvm/LICENSE.TXT', backend/'LLVM-NOTICES')
     (backend/'backend.json').write_text(json.dumps({'llvm_major': major,
-        'llvm_version': version, 'library': library.name, 'helper': library.name}, indent=2)+'\n')
+        'llvm_version': version, 'library': library.name, 'helper': library.name,
+        'helper_sha256': hashlib.sha256((backend/library.name).read_bytes()).hexdigest()}, indent=2)+'\n')
     print(f'{backend}: LLVM {version} combined libLTO/helper')
 
 

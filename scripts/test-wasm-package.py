@@ -107,30 +107,29 @@ def main():
         binary = relocated/'bin'/('bald-wasm'+suffix)
         out = root/'protected.wasm'
         original_manifest = manifest.read_bytes()
-        if 'helper_sha256' in definition:
-            command = [str(binary), '--no-entry', str(obj), '-o', str(out)]
-            original_worker = worker.read_bytes()
-            try:
-                worker.write_bytes(original_worker+b'changed')
-                out.write_bytes(b'previous output')
-                result = subprocess.run(command, env=env, text=True, capture_output=True)
-                assert result.returncode != 0 and 'SHA256 mismatch' in result.stderr, result.stderr
-                assert out.read_bytes() == b'previous output'
-            finally:
-                worker.write_bytes(original_worker)
-            # Manual backends without a digest still check the loaded LLVM version.
-            try:
-                manifest.write_text(json.dumps({k: v for k, v in definition.items() if k != 'helper_sha256'}))
-                subprocess.run(command, env=env, check=True)
-            finally:
-                manifest.write_bytes(original_manifest)
+        command = [str(binary), '--no-entry', str(obj), '-o', str(out)]
+        original_worker = worker.read_bytes()
+        try:
+            worker.write_bytes(original_worker+b'changed')
+            out.write_bytes(b'previous output')
+            result = subprocess.run(command, env=env, text=True, capture_output=True)
+            assert result.returncode != 0 and 'SHA256 mismatch' in result.stderr, result.stderr
+            assert out.read_bytes() == b'previous output'
+        finally:
+            worker.write_bytes(original_worker)
+        try:
+            manifest.write_text(json.dumps({k: v for k, v in definition.items() if k != 'helper_sha256'}))
+            result = subprocess.run(command, env=env, text=True, capture_output=True)
+            assert result.returncode != 0 and 'missing or invalid worker SHA256' in result.stderr, result.stderr
+            assert out.read_bytes() == b'previous output'
+        finally:
+            manifest.write_bytes(original_manifest)
         malformed = [({'llvm_major': 99}, 'expects LLVM 99'),
-                                  ({'helper': 'missing-helper'}, 'helper not found'),
-                                  ({'library': '../outside.so'}, 'relative path')]
-        if 'helper_sha256' in definition:
-            malformed += [({'helper_sha256': '0'*64}, 'SHA256 mismatch'),
-                          ({'helper_sha256': 'invalid'}, 'invalid worker SHA256'),
-                          ({'helper_sha256': 42}, 'invalid worker SHA256')]
+                     ({'helper': 'missing-helper'}, 'helper not found'),
+                     ({'library': '../outside.so'}, 'relative path'),
+                     ({'helper_sha256': '0'*64}, 'SHA256 mismatch'),
+                     ({'helper_sha256': 'invalid'}, 'invalid worker SHA256'),
+                     ({'helper_sha256': 42}, 'invalid worker SHA256')]
         for changes, expected in malformed:
             manifest.write_text(json.dumps({**definition, **changes}))
             out.write_bytes(b'previous output')
