@@ -1,27 +1,13 @@
 //! PE guards around the shared null-link proof and commit machinery.
-use super::LinkRequest;
 use bald_input_cache_io::stat_path;
-use bald_input_cache_state::{CacheCommit, CacheRecorder, veto_null};
+use bald_input_cache_state::{CacheCommit, veto_null};
 use bald_input_load::InputContext;
+use bald_pe_driver_types::LinkRequest;
 use std::{
     io::Write,
     path::{Path, PathBuf},
 };
 
-pub fn exists(cache: CacheRecorder<'_>, path: &Path) -> bool {
-    let found = path.exists();
-    if !found {
-        bald_input_cache_state::note_miss(cache, path);
-    }
-    found
-}
-pub fn is_file(cache: CacheRecorder<'_>, path: &Path) -> bool {
-    let found = path.is_file();
-    if !found {
-        bald_input_cache_state::note_miss(cache, path);
-    }
-    found
-}
 fn proof_path(cache: CacheCommit<'_>) -> Option<PathBuf> {
     let mut path = cache.cache_path()?.as_os_str().to_owned();
     path.push(".pe-outputs");

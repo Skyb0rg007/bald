@@ -58,50 +58,12 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         timer,
     } = input;
     let mut active = vec![true; objects.len()];
-    let mut names = crate::names::Names::default();
-    // Native provider metadata already supplies a checked upper bound. Avoid
-    // growing and copying both interner arrays repeatedly on large archives.
-    let provider_names: usize = lazy.iter().map(|member| member.definitions.len()).sum();
-    let parallel_names = archive_pool.as_deref().filter(|pool| {
-        pool.current_num_threads() > 1
-            && provider_names >= 4 * 1024
-            // Medium tables repay parallel hashing only when spellings carry
-            // enough bytes. Many short archive names keep the serial path.
-            && (provider_names >= 32 * 1024
-                || lazy.iter().flat_map(|member| &member.definitions)
-                    .map(|name| name.len()).sum::<usize>() >= PARSE_MIN_BYTES)
-            && lazy.iter().all(|member| member.bitcode_metadata.is_none())
-    });
-    let mut member_lengths = Vec::with_capacity(lazy.len());
-    let member_ids = if let Some(pool) = parallel_names {
-        let inputs = lazy
-            .iter()
-            .flat_map(|member| member.definitions.iter().copied());
-        let (built, ids) = crate::names::Names::parallel_inputs(inputs, provider_names, pool);
-        names = built;
-        member_lengths.extend(lazy.iter().map(|member| member.definitions.len()));
-        ids
-    } else {
-        if provider_names >= 4 * 1024 {
-            names.reserve(provider_names);
-        }
-        let mut ids = Vec::with_capacity(provider_names);
-        for member in &lazy {
-            let start = ids.len();
-            if member.bitcode_metadata.is_none() {
-                ids.extend(
-                    member
-                        .definitions
-                        .iter()
-                        .map(|&name| names.intern_input(name)),
-                );
-            } else {
-                ids.extend(member.definitions().map(|name| names.intern(name)));
-            }
-            member_lengths.push(ids.len() - start);
-        }
-        ids
-    };
+    let bald_wasm_archive_index::Providers {
+        mut names,
+        ids: member_ids,
+        lengths: member_lengths,
+        count: provider_names,
+    } = bald_wasm_archive_index::intern(&lazy, archive_pool.as_ref());
     // The interner already returned IDs in member/input order. Keep that
     // allocation and lend each member its slice instead of copying every ID
     // into a separate allocation before constructing the extraction index.
@@ -117,16 +79,8 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     debug_assert!(remaining.is_empty());
     // Native interning proves global uniqueness when every provider received
     // a distinct ID. Reuse that fact instead of recounting every definition.
-    let mut extraction = if provider_names == names.symbol_count()
-        && lazy.iter().all(|member| member.bitcode_metadata.is_none())
-    {
-        bald_archive_providers::IdMemberOrder::new_unique(
-            names.symbol_count(),
-            &member_definitions,
-        )?
-    } else {
-        bald_archive_providers::IdMemberOrder::new(names.symbol_count(), &member_definitions)?
-    };
+    let mut extraction =
+        bald_wasm_archive_index::order(&names, provider_names, &lazy, &member_definitions)?;
     // Original input order is immutable across generated-object replacement.
     // Native/COMDAT winners are not: those must still be rebuilt on retirement.
     let input_order: hashbrown::HashMap<String, usize> =
@@ -174,10 +128,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let mut needed = HashSet::new();
     let mut referenced_cursor = 0;
     let mut roots_cursor = 0;
-    let mut runtime_needed = HashSet::new();
-    let mut runtime_preselected = false;
-    let mut runtime_candidates = Vec::new();
-    let mut runtime_hint_cursor = 0;
+    let mut runtime = bald_wasm_archive_lto::Runtime::default();
     if incremental_needed {
         needed.extend(opts.undefined.iter().map(|n| names.intern(n)));
         needed.extend(optional_roots.iter().copied());
@@ -283,7 +234,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 needed.extend(roots.iter().chain(&opts.undefined).map(|n| names.intern(n)));
                 needed.extend(optional_roots.iter().copied());
             }
-            needed.extend(runtime_needed.iter().copied());
+            needed.extend(runtime.needed.iter().copied());
             lto.extend_needed(&mut names, &mut needed, !incremental_needed)?;
             if !incremental_needed {
                 crate::wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
@@ -325,55 +276,17 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             // supplies its symbols. Refill for the next selected member instead of
             // letting that unused cached result disable all later parallel parses.
             let selected_member = extraction.select(&needed);
-            if let Some(pool) = parse_pool.filter(|pool| {
-                parsed_members.available() > 1
-                    && selected_member.is_some_and(|index| {
-                        !parsed_members.contains_key(&index)
-                            || parsed_members.len() <= pool.current_num_threads()
-                    })
-            }) {
-                // Several unresolved names can point to the same member. Reject
-                // duplicate IDs before the parsed-result lookup and ordering work.
-                frontier_seen.resize(lazy.len(), false);
-                frontier_seen.fill(false);
-                let mut frontier = Vec::with_capacity((needed.len() + 1).min(lazy.len()));
-                for index in needed
-                    .iter()
-                    .filter_map(|id| extraction.first_unselected_provider(id))
-                    .chain(selected_member)
-                {
-                    if !std::mem::replace(&mut frontier_seen[index], true)
-                        && !parsed_members.contains_key(&index)
-                    {
-                        frontier.push(index);
-                    }
-                }
-                let limit = parsed_members
-                    .available()
-                    .min(pool.current_num_threads().saturating_mul(2));
-                if frontier.len() > limit {
-                    frontier.select_nth_unstable(limit);
-                    frontier.truncate(limit);
-                }
-                // Preserve the same earliest member batch and its input ordering.
-                frontier.sort_unstable();
-                let bytes: usize = frontier.iter().map(|&i| lazy[i].bytes.len()).sum();
-                if frontier.len() > 1 && bytes >= PARSE_MIN_BYTES {
-                    // Run larger members first within this bounded frontier.
-                    // Only serial selection consumes a result or its error.
-                    frontier
-                        .sort_unstable_by_key(|&index| std::cmp::Reverse(lazy[index].bytes.len()));
-                    let scope = scope.expect("parallel archive scope");
-                    for i in frontier {
-                        let name = lazy[i].name;
-                        let bytes = lazy[i].bytes;
-                        let inserted = parsed_members.insert(scope, i, move || {
-                            crate::parse::parse_for_link(opts, name.to_owned(), bytes)
-                        });
-                        debug_assert!(inserted, "bounded unique parse job");
-                    }
-                }
-            }
+            bald_wasm_archive_prefetch::prefetch(bald_wasm_archive_prefetch::Prefetch {
+                pool: parse_pool.map(|pool| &**pool),
+                scope,
+                opts,
+                lazy: &lazy,
+                needed: &needed,
+                extraction: &extraction,
+                selected_member,
+                parsed_members: &mut parsed_members,
+                frontier_seen: &mut frontier_seen,
+            });
             if let Some(index) = selected_member {
                 let member = &mut lazy[index];
                 if opts.why_extract.is_some() {
@@ -437,179 +350,32 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     }
                 }
             } else if lto.dirty {
-                if !runtime_preselected {
-                    runtime_preselected = true;
-                    // Codegen can introduce runtime calls absent from IR's symbol
-                    // table. Select their bitcode providers before compiling, or a
-                    // single libcall can make us optimize the entire program twice.
-                    // Native providers stay lazy; never jump over an earlier native
-                    // archive member to select a later bitcode definition.
-                    for name in lto.runtime_libcalls(None)? {
-                        let id = names.intern(&name);
-                        if !native.is_defined(id)
-                            && !shared_definitions.contains_key(&name)
-                            && extraction
-                                .first_unselected_provider(&id)
-                                .is_some_and(|i| bald_llvm_lto::is_bitcode(lazy[i].bytes))
-                        {
-                            runtime_needed.insert(id);
-                        }
-                    }
-                    let providers: HashSet<_> = runtime_needed
-                        .iter()
-                        .filter_map(|id| extraction.first_unselected_provider(id))
-                        .collect();
-                    let bytes: usize = providers.iter().map(|&i| lazy[i].bytes.len()).sum();
-                    let preselect = crate::lto::preselect_runtime(lto.input_bytes(), bytes);
-                    if opts.verbose {
-                        eprintln!(
-                            "bald-wasm: {} runtime bitcode candidates, {bytes} bytes, {} selected IR bytes; preselect={preselect}",
-                            providers.len(),
-                            lto.input_bytes()
-                        );
-                    }
-                    if preselect {
-                        // Freeze the original budget and providers. New hints may
-                        // activate these members, never alternate native providers
-                        // or a larger speculative closure admitted after filtering.
-                        runtime_candidates.extend(runtime_needed.iter().filter_map(|&id| {
-                            extraction
-                                .first_unselected_provider(&id)
-                                .map(|member| (id, member))
-                        }));
-                    }
-                }
-                runtime_needed.clear();
-                if !runtime_candidates.is_empty() && runtime_hint_cursor < lto.input_count() {
-                    // A newly selected helper can itself lower to another helper
-                    // (e.g. atan2 IR contains llvm.atan). Reuse the input frontier:
-                    // inspect each module's intrinsic hints only once before LTO.
-                    let hints: HashSet<_> = lto
-                        .runtime_libcalls(Some(runtime_hint_cursor))?
-                        .iter()
-                        .map(|name| names.intern(name))
-                        .collect();
-                    runtime_hint_cursor = lto.input_count();
-                    runtime_candidates.retain(|&(id, member)| {
-                        !extraction.is_selected(member)
-                            && !native.is_defined(id)
-                            && !lto.has_extraction_definition(id)
-                    });
-                    runtime_needed.extend(
-                        runtime_candidates
-                            .iter()
-                            .filter_map(|&(id, _)| hints.contains(&id).then_some(id)),
-                    );
-                    if !runtime_needed.is_empty() {
-                        continue;
-                    }
-                }
-                runtime_candidates.clear();
-                // These were extraction hints, not user roots. Once closure is
-                // reached, let LLVM discard unused helpers and do not use stale
-                // hints to pull alternate providers after generated-object changes.
-                runtime_needed.clear();
-                for index in lto.generated.drain(..) {
-                    active[index] = false;
-                }
-                // Retirement can make an earlier discarded native COMDAT eligible.
-                // Rebuild both COMDAT selection and the extraction cache.
-                processed = 0;
-                comdats.clear();
-                native.clear();
-                referenced.clear();
-                select_comdats(&mut objects, &active, &mut HashSet::new());
-                // Recompute after retiring generated objects: the previous merged
-                // symbol table can hide a native definition behind an LTO winner.
-                let (native_defs, _) = definitions(
-                    &objects,
-                    &active,
+                use bald_wasm_archive_lto::{Action, Round};
+                match bald_wasm_archive_lto::compile(Round {
                     opts,
-                    &mut Vec::new(),
-                    &lto,
-                    archive_pool.as_deref(),
-                )?;
-                let native = native_defs
-                    .iter()
-                    .filter(|(_, (oi, _))| active[*oi])
-                    .map(|(name, &(oi, si))| {
-                        let symbol = &objects[oi].symbols[si];
-                        (
-                            (*name).to_owned(),
-                            crate::lto::NativeDefinition {
-                                rank: if symbol.weak() {
-                                    0
-                                } else if symbol.common() {
-                                    1
-                                } else {
-                                    2
-                                },
-                                order: input_order[&objects[oi].name],
-                            },
-                        )
-                    })
-                    .collect();
-                let skipped = lazy
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, m)| {
-                        !extraction.is_selected(*i) && bald_llvm_lto::is_bitcode(m.bytes)
-                    })
-                    .map(|(_, m)| m.name.to_owned())
-                    .collect::<Vec<_>>();
-                let visible = roots
-                    .iter()
-                    .chain(&opts.undefined)
-                    .chain(&opts.export_if_defined)
-                    .cloned()
-                    .chain(
-                        objects
-                            .iter()
-                            .enumerate()
-                            .filter(|(i, _)| active[*i])
-                            .flat_map(|(_, o)| {
-                                o.symbols
-                                    .iter()
-                                    .filter(|s| !s.local())
-                                    .map(|s| s.name.to_owned())
-                            }),
-                    )
-                    .collect();
-                timer.phase("wasm-lto-prepare");
-                let generated = lto.compile(
-                    opts,
-                    // Reuse this link's bounded archive-pool policy, including its
-                    // environment override. Direct-only links use the common
-                    // topology policy; LLVM starts workers only for available tasks.
-                    archive_pool.as_ref().map_or_else(
-                        || bald_pool::threads(environment, opts.threads),
-                        |pool| pool.current_num_threads(),
-                    ),
-                    crate::lto::Resolution {
-                        native: &native,
-                        input_order: &input_order,
-                        visible: &visible,
-                    },
-                    &skipped,
+                    environment,
                     diagnostics,
-                )?;
-                timer.phase("wasm-lto-adapter");
-                // Generated definitions can retire or disappear on later rounds.
-                // Rebuild from authoritative native/IR state after the first LTO;
-                // never retain speculative roots or pre-codegen references here.
-                incremental_needed = false;
-                if opts.lto_adapter.index_only {
-                    return Ok(None);
-                }
-                for (index, bytes) in generated.into_iter().enumerate() {
-                    let bytes = storage.retain(bytes);
-                    lto.generated.push(objects.len());
-                    objects.push(crate::reports::parse(
-                        opts,
-                        format!("<LTO object {index}>"),
-                        bytes,
-                    )?);
-                    active.push(true);
+                    storage,
+                    timer,
+                    archive_pool: &archive_pool,
+                    objects: &mut objects,
+                    active: &mut active,
+                    lazy: &lazy,
+                    lto: &mut lto,
+                    names: &mut names,
+                    native: &mut native,
+                    referenced: &mut referenced,
+                    processed: &mut processed,
+                    comdats: &mut comdats,
+                    extraction: &extraction,
+                    shared_definitions: &shared_definitions,
+                    input_order: &input_order,
+                    roots: &roots,
+                    runtime: &mut runtime,
+                })? {
+                    Action::SelectMore => continue,
+                    Action::IndexOnly => return Ok(None),
+                    Action::Generated => incremental_needed = false,
                 }
             } else {
                 let mut duplicate_warnings = Vec::new();

@@ -2,7 +2,8 @@
 use anyhow::Result;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_load::InputContext;
-use bald_pe_driver_relink::{LinkRequest, relink};
+use bald_pe_driver_relink::relink;
+use bald_pe_driver_types::LinkRequest;
 /// Windows PE backend (Phase 1): parse the COFF object inputs, link them into
 /// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
 /// driver's default `_start` is remapped to the usual PE CRT entry.

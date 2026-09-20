@@ -1,9 +1,8 @@
 use anyhow::{Context, Result};
 use bald_input_storage::par_collect_ok;
-use bald_pe_driver_extract::ParsedCoff;
+use bald_pe_extract_types::ParsedCoff;
 use rayon::prelude::*;
 
-use bald_pe_driver_relink::relink;
 /// Resolve the filename syntax used by `/DEFAULTLIB:` and `/NODEFAULTLIB:`.
 /// MSVC appends `.lib` when the directive has no extension. Bald's PE path is
 /// normally driven by MinGW-style GNU arguments, so retain its established
@@ -28,11 +27,11 @@ pub fn find_pe_default_library(
     }
     for dir in dirs {
         let candidate = dir.join(&path);
-        if relink::exists(recorder, &candidate) {
+        if bald_input_probe::exists(recorder, &candidate) {
             return Ok(candidate);
         }
     }
-    if relink::exists(recorder, &path) {
+    if bald_input_probe::exists(recorder, &path) {
         return Ok(path);
     }
 
@@ -44,11 +43,11 @@ pub fn find_pe_default_library(
         let mingw = format!("lib{stem}.a");
         for dir in dirs {
             let candidate = dir.join(&mingw);
-            if relink::exists(recorder, &candidate) {
+            if bald_input_probe::exists(recorder, &candidate) {
                 return Ok(candidate);
             }
         }
-        if relink::exists(recorder, std::path::Path::new(&mingw)) {
+        if bald_input_probe::exists(recorder, std::path::Path::new(&mingw)) {
             return Ok(std::path::PathBuf::from(mingw));
         }
     }

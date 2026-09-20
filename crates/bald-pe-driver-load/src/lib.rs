@@ -1,8 +1,7 @@
 use bald_pe_driver_directives as directives;
 use bald_pe_driver_extract::auto_import;
 use bald_pe_driver_lto::lto;
-use bald_pe_driver_relink::LinkRequest;
-use bald_pe_driver_relink::relink;
+use bald_pe_driver_types::LinkRequest;
 
 use anyhow::{Context, Result};
 use bald_args_common::InputKind;
@@ -14,7 +13,10 @@ use bald_input_storage::CompactArena;
 use bald_pe_definition::{ModuleDefinition, parse_module_definition};
 use std::sync::Arc;
 
-use bald_pe_driver_extract::*;
+use bald_pe_driver_extract::extract_coff_inputs;
+use bald_pe_extract_types::{
+    COMPACT_INPUT_ARENA_BLOCK, COMPACT_INPUT_ARENA_MIN_FILES, CompletedExtraction, ExtractionCache,
+};
 
 use bald_pe_driver_paths::*;
 use bald_pe_driver_types::LoadedInputs;
@@ -88,11 +90,11 @@ pub fn load<'link>(
                     && path
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("lib"))
-                    && !relink::is_file(input_context.cache_recorder(), &path)
+                    && !bald_input_probe::is_file(input_context.cache_recorder(), &path)
                     && let Some(found) = lib_dirs
                         .iter()
                         .map(|dir| dir.join(&path))
-                        .find(|p| relink::is_file(input_context.cache_recorder(), p))
+                        .find(|p| bald_input_probe::is_file(input_context.cache_recorder(), p))
                 {
                     path = found;
                 }
@@ -122,7 +124,7 @@ pub fn load<'link>(
                 let found = lib_dirs.iter().find_map(|d| {
                     for cand in [format!("{name}.lib"), format!("lib{name}.a")] {
                         let p = d.join(&cand);
-                        if relink::exists(input_context.cache_recorder(), &p) {
+                        if bald_input_probe::exists(input_context.cache_recorder(), &p) {
                             return Some(p);
                         }
                     }

@@ -1,0 +1,27 @@
+[package]
+name = "bald-wasm-archive-lto"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-archive-extract = { path = "../bald-archive-extract" }
+bald-archive-providers = { path = "../bald-archive-providers" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-env = { path = "../bald-env" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
+bald-pool = { path = "../bald-pool" }
+bald-timing = { path = "../bald-timing" }
+bald-wasm-archive = { path = "../bald-wasm-archive" }
+bald-wasm-inputs = { path = "../bald-wasm-inputs" }
+bald-wasm-lto = { path = "../bald-wasm-lto" }
+bald-wasm-names = { path = "../bald-wasm-names" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-reports = { path = "../bald-wasm-reports" }
+bald-wasm-select = { path = "../bald-wasm-select" }
+anyhow.workspace = true
+hashbrown.workspace = true
+
+[lints]
+workspace = true

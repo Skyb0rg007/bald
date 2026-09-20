@@ -1,0 +1,332 @@
+#![forbid(unsafe_code)]
+use anyhow::{Context, Result, ensure};
+use bald_wasm_binary::binary::{blob, name, section, uint};
+use bald_wasm_object::object::*;
+use hashbrown::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub type Ref = (usize, usize);
+// Input bytes and generated spellings are retained for the entire link.
+// The selection table and symbol records share those immutable names.
+
+use bald_wasm_gc_types::{LiveInputs, Prepared};
+use bald_wasm_resolution::link::resolve;
+use bald_wasm_select::select::add_export;
+use bald_wasm_select::select::function_signature_is;
+use bald_wasm_select::select::recover_signature_mismatches;
+pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, 'a>> {
+    let LiveInputs {
+        mut active,
+        archive_pool,
+        definition_stubs,
+        mut defs,
+        diagnostics,
+        libraries,
+        mut objects,
+        opts,
+        roots,
+        storage,
+        suppressed_exports,
+        timer,
+    } = input;
+    let memory64 = opts.memory64.unwrap_or_else(|| {
+        objects
+            .iter()
+            .enumerate()
+            .any(|(i, o)| active[i] && o.memory64)
+            || (!active.iter().any(|a| *a) && libraries.iter().any(|lib| lib.memory64))
+    });
+    for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        ensure!(
+            object.memory64 == memory64,
+            "memory width mismatch in {}",
+            object.name
+        );
+    }
+    // Data-only and hand-written LLVM objects may retain a table32
+    // placeholder even when the compiled code uses table64. A wide table is
+    // required if any input requests it; final instruction validation checks
+    // that live code agrees with the selected table type.
+    let table64 = objects
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| active[*i])
+        .any(|(_, object)| {
+            object
+                .tables
+                .iter()
+                .any(|table| table.name == bald_wasm_types::table_type::INDIRECT && table.ty == 4)
+        });
+    for library in &libraries {
+        ensure!(
+            library.memory64 == memory64,
+            "memory width mismatch in shared library {}",
+            library.name
+        );
+    }
+    let pointer_type = if memory64 { 0x7e } else { 0x7f };
+    let address_limit = if memory64 {
+        u64::MAX
+    } else {
+        u64::from(u32::MAX)
+    };
+    let mut linker_names: BTreeSet<String> = [
+        "__heap_base",
+        "__heap_end",
+        "__data_end",
+        "__global_base",
+        "__stack_low",
+        "__stack_high",
+        "__dso_handle",
+        "__wasm_first_page_end",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    if opts.pic() {
+        for name in [
+            "__heap_base",
+            "__heap_end",
+            "__stack_low",
+            "__stack_high",
+            "__wasm_first_page_end",
+        ] {
+            linker_names.remove(name);
+        }
+    }
+    let mut section_bounds = HashMap::new();
+    for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for section in &object.data_names {
+            if !section.is_empty()
+                && section
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                && !section.as_bytes()[0].is_ascii_digit()
+            {
+                for prefix in ["__start_", "__stop_"] {
+                    let symbol = format!("{prefix}{section}");
+                    linker_names.insert(symbol.clone());
+                    section_bounds.insert(symbol, *section);
+                }
+            }
+        }
+    }
+    linker_names.retain(|name| !defs.contains_key(name.as_str()));
+    let synthetic_object = objects.len();
+    if !linker_names.is_empty() {
+        let mut symbols = Vec::new();
+        uint(&mut symbols, linker_names.len() as u32);
+        for name_ in &linker_names {
+            symbols.push(1);
+            uint(&mut symbols, 0x204);
+            name(&mut symbols, name_);
+            uint(&mut symbols, 0);
+            uint(&mut symbols, 0);
+            uint(&mut symbols, 0);
+        }
+        let mut metadata = Vec::new();
+        name(&mut metadata, "linking");
+        uint(&mut metadata, 2);
+        metadata.push(8);
+        blob(&mut metadata, &symbols);
+        let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+        section(&mut bytes, 0, &metadata);
+        objects.push(bald_wasm_reports::reports::parse(
+            opts,
+            "<linker-defined symbols>".into(),
+            storage.retain(bytes),
+        )?);
+        active.push(true);
+        for (si, symbol) in objects[synthetic_object].symbols.iter().enumerate() {
+            defs.insert(symbol.name, (synthetic_object, si));
+        }
+    }
+    let mut resolution_cache = bald_wasm_values::values::ResolutionCache::new(
+        objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| if active[i] { o.symbols.len() } else { 0 }),
+    );
+    // Selection already proves that each winning definition resolves to
+    // itself. Reuse that proof instead of hashing its spelling again. Wrapped
+    // aliases may retain a key that differs from the target's current name.
+    for (&name, &r) in defs.iter() {
+        let symbol = &objects[r.0].symbols[r.1];
+        if opts.wrap.is_empty() || symbol.local() || symbol.name == name {
+            resolution_cache.set(r, r);
+        }
+    }
+    let resolved_aliases = archive_pool
+        .as_deref()
+        .filter(|pool| {
+            pool.current_num_threads() > 1
+                && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 16 * 1024
+        })
+        .map(|pool| resolution_cache.prefill(pool, |r| resolve(&objects, &defs, r)));
+    for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for (si, s) in o
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.local() && matches!(s.kind, 2 | 4 | 5))
+        {
+            let target = resolution_cache.resolve((i, si), || resolve(&objects, &defs, (i, si)));
+            let other = &objects[target.0].symbols[target.1];
+            ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
+            if s.kind == 5 {
+                ensure!(
+                    o.table_types[s.index as usize].compatible(
+                        &objects[target.0].table_types[other.index as usize],
+                        s.name,
+                        &o.type_info,
+                        &objects[target.0].type_info
+                    ),
+                    "table type mismatch for {}",
+                    s.name
+                );
+            }
+            if s.kind == 4 {
+                let ty = |object: &Object, index: usize| {
+                    if index < object.tag_imports.len() {
+                        object.tag_imports[index].ty
+                    } else {
+                        object.tags[index - object.tag_imports.len()]
+                    }
+                };
+                ensure!(
+                    o.type_info.equivalent(
+                        ty(o, s.index as usize),
+                        &objects[target.0].type_info,
+                        ty(&objects[target.0], other.index as usize)
+                    ),
+                    "tag type mismatch for {}",
+                    s.name
+                );
+            }
+            if s.kind == 2 {
+                let ty = |object: &Object, index: usize| {
+                    if index < object.globals.len() {
+                        object.globals[index].ty
+                    } else {
+                        object.global_types[index - object.globals.len()]
+                    }
+                };
+                ensure!(
+                    bald_wasm_types::types::same_value(
+                        ty(o, s.index as usize),
+                        &o.type_info,
+                        ty(&objects[target.0], other.index as usize),
+                        &objects[target.0].type_info
+                    ),
+                    "global type mismatch for {}",
+                    s.name
+                );
+            }
+        }
+    }
+    let mut signature_stubs = recover_signature_mismatches(
+        &mut objects,
+        &active,
+        &defs,
+        diagnostics,
+        storage,
+        Some(&resolution_cache),
+        resolved_aliases.as_deref(),
+    )?;
+    drop(resolved_aliases);
+    signature_stubs.extend(definition_stubs);
+    let runtime_names = ["__wasm_init_tls", "__tls_base", "__tls_size", "__tls_align"];
+    let mut runtime_exports = BTreeSet::new();
+    let mut exports: BTreeMap<String, Ref> = BTreeMap::new();
+    let mut want_ctors = opts.pic();
+    for name in roots {
+        if opts.pic() && name == "__wasm_apply_data_relocs" && !defs.contains_key(name.as_str()) {
+            continue;
+        }
+        if opts.shared_memory
+            && runtime_names.contains(&name.as_str())
+            && !defs.contains_key(name.as_str())
+        {
+            runtime_exports.insert(name);
+            continue;
+        }
+        if name == "__wasm_call_ctors" && !defs.contains_key(name.as_str()) {
+            want_ctors = true;
+            continue;
+        }
+        exports.insert(
+            bald_wasm_wrap::wrap::export_name(opts, &name),
+            *defs
+                .get(name.as_str())
+                .with_context(|| format!("exported symbol not defined: {name}"))?,
+        );
+    }
+    if opts.shared_memory && opts.export_all {
+        runtime_exports.extend(runtime_names.map(str::to_owned));
+    }
+    for name in opts
+        .export_if_defined
+        .iter()
+        .filter(|name| !suppressed_exports.contains(*name))
+    {
+        if name == "__wasm_call_ctors" && !defs.contains_key(name.as_str()) {
+            want_ctors = true;
+            continue;
+        }
+        if opts.shared_memory
+            && runtime_names.contains(&name.as_str())
+            && !defs.contains_key(name.as_str())
+        {
+            runtime_exports.insert(name.clone());
+            continue;
+        }
+        if let Some(&r) = defs.get(name.as_str()) {
+            add_export(
+                &mut exports,
+                bald_wasm_wrap::wrap::export_name(opts, name),
+                r,
+            )?;
+        }
+    }
+    let mut queue: Vec<Ref> = exports
+        .values()
+        .copied()
+        .chain(
+            opts.undefined
+                .iter()
+                .filter_map(|name| defs.get(name.as_str()).copied()),
+        )
+        .collect();
+    let dtors = defs.get("__wasm_call_dtors").copied();
+    if let Some(r) = dtors {
+        ensure!(
+            function_signature_is(&objects, r, &[])?,
+            "destructor dispatcher must have type () -> ()"
+        );
+        queue.push(r);
+    }
+    timer.phase("wasm-roots");
+    Ok(Prepared {
+        linker_names,
+        active,
+        address_limit,
+        archive_pool,
+        defs,
+        dtors,
+        exports,
+        libraries,
+        memory64,
+        objects,
+        pointer_type,
+        resolution_cache,
+        runtime_exports,
+        section_bounds,
+        signature_stubs,
+        synthetic_object,
+        table64,
+        want_ctors,
+        queue,
+        opts,
+        timer,
+    })
+}

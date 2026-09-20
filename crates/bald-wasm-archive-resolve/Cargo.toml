@@ -4,28 +4,28 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-archive-providers = { path = "../bald-archive-providers" }
-bald-wasm-select = { path = "../bald-wasm-select" }
-bald-wasm-inputs = { path = "../bald-wasm-inputs" }
-bald-wasm-wrap = { path = "../bald-wasm-wrap" }
-bald-wasm-variants = { path = "../bald-wasm-variants" }
-bald-wasm-reports = { path = "../bald-wasm-reports" }
-bald-wasm-parse = { path = "../bald-wasm-parse" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-names = { path = "../bald-wasm-names" }
-bald-wasm-lto = { path = "../bald-wasm-lto" }
-bald-wasm-definitions = { path = "../bald-wasm-definitions" }
-bald-wasm-archive = { path = "../bald-wasm-archive" }
-bald-wasm-options = { path = "../bald-wasm-options" }
 bald-archive-extract = { path = "../bald-archive-extract" }
-anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
-hashbrown.workspace = true
-bald-input-storage = { path = "../bald-input-storage" }
-bald-pool = { path = "../bald-pool" }
 bald-env = { path = "../bald-env" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-timing = { path = "../bald-timing" }
+bald-wasm-archive = { path = "../bald-wasm-archive" }
+bald-wasm-archive-index = { path = "../bald-wasm-archive-index" }
+bald-wasm-archive-lto = { path = "../bald-wasm-archive-lto" }
+bald-wasm-archive-prefetch = { path = "../bald-wasm-archive-prefetch" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-inputs = { path = "../bald-wasm-inputs" }
+bald-wasm-lto = { path = "../bald-wasm-lto" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-parse = { path = "../bald-wasm-parse" }
+bald-wasm-reports = { path = "../bald-wasm-reports" }
+bald-wasm-select = { path = "../bald-wasm-select" }
+bald-wasm-variants = { path = "../bald-wasm-variants" }
+bald-wasm-wrap = { path = "../bald-wasm-wrap" }
+anyhow.workspace = true
+hashbrown.workspace = true
 
 [lints]
 workspace = true

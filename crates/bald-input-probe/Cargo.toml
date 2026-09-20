@@ -1,0 +1,10 @@
+[package]
+name = "bald-input-probe"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+
+[lints]
+workspace = true

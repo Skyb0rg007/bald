@@ -33,7 +33,7 @@ pub fn plan(
         Folds::default()
     };
     if want_atoms {
-        for (atom, representative) in bald_macho_icf::fold_literals(objects) {
+        for (atom, representative) in bald_macho_literal_fold::fold_literals(objects) {
             folds.entry(atom).or_insert(representative);
         }
     }
@@ -52,7 +52,7 @@ pub fn plan(
         bald_macho_live::compute_with_names(objects, &roots, dylib, names, object_names)
     });
     if let Some(live) = &live {
-        bald_macho_icf::prune_eh_frame(objects, |atom| live.get(atom).unwrap_or(true));
+        bald_macho_eh_prune::prune_eh_frame(objects, |atom| live.get(atom).unwrap_or(true));
     }
     Plan { folds, live }
 }

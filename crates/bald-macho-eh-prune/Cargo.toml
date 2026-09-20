@@ -1,0 +1,14 @@
+[package]
+name = "bald-macho-eh-prune"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-eh-frame-read = { path = "../bald-eh-frame-read" }
+bald-macho = { path = "../bald-macho" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

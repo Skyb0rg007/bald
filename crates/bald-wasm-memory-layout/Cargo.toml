@@ -1,0 +1,18 @@
+[package]
+name = "bald-wasm-memory-layout"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-ragged-table = { path = "../bald-ragged-table" }
+bald-wasm-data-order = { path = "../bald-wasm-data-order" }
+bald-wasm-dwarf = { path = "../bald-wasm-dwarf" }
+bald-wasm-memory-types = { path = "../bald-wasm-memory-types" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-select = { path = "../bald-wasm-select" }
+bald-wasm-strings = { path = "../bald-wasm-strings" }
+anyhow.workspace = true
+hashbrown.workspace = true
+
+[lints]
+workspace = true

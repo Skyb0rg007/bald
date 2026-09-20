@@ -1,0 +1,20 @@
+[package]
+name = "bald-wasm-gc-roots"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-gc-types = { path = "../bald-wasm-gc-types" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-reports = { path = "../bald-wasm-reports" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-select = { path = "../bald-wasm-select" }
+bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+bald-wasm-wrap = { path = "../bald-wasm-wrap" }
+anyhow.workspace = true
+hashbrown.workspace = true
+
+[lints]
+workspace = true

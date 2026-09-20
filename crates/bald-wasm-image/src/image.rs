@@ -1,7 +1,6 @@
 use crate::object::*;
-use anyhow::{Context, Result, bail, ensure};
-use bald_wasm_binary::binary::{blob, name, pointer, section, uint, uint_len};
-use hashbrown::HashSet;
+use anyhow::{Context, Result, ensure};
+use bald_wasm_binary::binary::{blob, name, section, uint};
 use std::collections::BTreeMap;
 
 pub type Ref = (usize, usize);
@@ -106,7 +105,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     };
     let resolution_cache = resolution_cache.freeze();
     let resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(objects, &defs, r));
-    let patcher = bald_wasm_patch::Patcher {
+    let patcher = bald_wasm_image_patch::Context {
         opts,
         objects,
         type_maps: &type_maps,
@@ -120,8 +119,11 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         address_limit,
         tls_base,
         data_addrs: &data_addrs,
-        resolve: &resolve,
-        is_stub: &is_stub,
+        defs: &defs,
+        resolution_cache: &resolution_cache,
+        weak_start,
+        tls_id,
+        signature_stub_ids: &signature_stub_ids,
     };
     let mut compressed_bodies = Vec::new();
     if opts.compress_relocations {
@@ -194,216 +196,40 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         emit_global_relocs,
         live_tags: &live_tags,
     })?;
-    let mut export_rows = Vec::new();
-    if let Some(name) = &opts.export_memory {
-        export_rows.push((name.clone(), 2, 0));
-    }
-    if opts.export_table {
-        export_rows.push((
-            "__indirect_function_table".into(),
-            1,
-            tables.indirect.unwrap(),
-        ));
-    }
-    let mut globals = Vec::<(u32, Vec<u8>)>::new();
-    for (name, mutable) in synthetic_globals {
-        let (mutable, value) = match name.as_str() {
-            "__stack_pointer" => (true, stack_top),
-            "__memory_base" => (mutable, 0),
-            "__table_base" => (mutable, opts.table_base),
-            "__tls_base" => (mutable, if opts.shared_memory { 0 } else { tls_base }),
-            "__tls_size" => (false, tls_size),
-            "__tls_align" => (
-                false,
-                if tls_size == 0 {
-                    0
-                } else {
-                    1u64 << tls_alignment
-                },
-            ),
-            _ => unreachable!(),
-        };
-        let mut init = Vec::new();
-        pointer(&mut init, value, memory64);
-        globals.push((u32::from(pointer_type) | (u32::from(mutable) << 8), init));
-    }
-    for &(oi, gi) in &live_globals {
-        let chunk = &objects[oi].defined_globals[gi];
-        let patched = patcher.patch(oi, chunk, None, false, &code_offsets)?;
-        let mut init = Vec::new();
-        let mut last = 0;
-        let relocated: HashSet<_> = objects[oi]
-            .relocs(chunk)
-            .iter()
-            .map(|rel| rel.offset)
-            .collect();
-        for reference in &objects[oi].global_refs[gi] {
-            if relocated.contains(&reference.start) {
-                continue;
-            }
-            init.extend_from_slice(&patched[last..reference.start]);
-            if reference.kind == 6 {
-                bald_binary_write::write_sleb128(
-                    &mut init,
-                    i64::from(
-                        *type_maps[oi]
-                            .get(reference.index as usize)
-                            .context("invalid initializer type index")?,
-                    ),
-                );
-            } else {
-                let si = objects[oi].initializer_symbol(reference)?;
-                uint(&mut init, values[&resolve((oi, si))].try_into()?);
-            }
-            last = reference.end;
-        }
-        init.extend_from_slice(&patched[last..]);
-        globals.push((
-            bald_wasm_value_types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?,
-            init,
-        ));
-    }
-    let mut got_rows: Vec<_> = got
-        .iter()
-        .filter(|(r, _)| !dynamic_got.contains_key(r))
-        .collect();
-    got_rows.sort_unstable_by_key(|(_, index)| **index);
-    for (&r, _) in got_rows {
-        let mut value = values[&r];
-        if objects[r.0].symbols[r.1].kind == 0 {
-            value = if is_stub(value) { 0 } else { table_ids[&value] };
-        }
-        let mut init = Vec::new();
-        pointer(&mut init, value, memory64);
-        globals.push((
-            u32::from(pointer_type)
-                | (u32::from(
-                    opts.pic()
-                        || (opts.shared_memory && objects[r.0].symbols[r.1].flags & 0x100 != 0),
-                ) << 8),
-            init,
-        ));
-    }
-    for (name, r) in exports {
-        let s = &objects[r.0].symbols[r.1];
-        let value = *values.get(&r).context("missing export value")?;
-        match s.kind {
-            0 => export_rows.push((
-                name,
-                0,
-                wrapper_ids.get(&r).copied().unwrap_or(value.try_into()?),
-            )),
-            1 => {
-                let id = global_imports.len() as u32 + globals.len() as u32;
-                let mut init = Vec::new();
-                let value = if opts.pic() && s.flags & 0x100 != 0 {
-                    value - tls_base
-                } else {
-                    value
-                };
-                pointer(&mut init, value, memory64);
-                globals.push((u32::from(pointer_type), init));
-                export_rows.push((name, 3, id));
-            }
-            2 => export_rows.push((name, 3, value.try_into()?)),
-            4 => export_rows.push((name, 4, value.try_into()?)),
-            5 => export_rows.push((name, 1, value.try_into()?)),
-            _ => bail!("unsupported export {name}"),
-        }
-    }
-    if opts.pic() {
-        export_rows.push(("__wasm_apply_data_relocs".into(), 0, data_relocs_id));
-    }
-    if want_ctors && !export_rows.iter().any(|(n, _, _)| n == "__wasm_call_ctors") {
-        export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
-    }
-    for name in runtime_exports {
-        let (kind, index) = if name == "__wasm_init_tls" {
-            (0, tls_id)
-        } else {
-            (3, global_imports.len() as u32 + synthetic_global_ids[&name])
-        };
-        export_rows.push((name, kind, index));
-    }
-    let output_global_count = global_imports.len() + globals.len();
-    if !globals.is_empty() {
-        p.clear();
-        uint(&mut p, globals.len() as u32);
-        for (ty, init) in globals {
-            bald_wasm_value_types::write_global(&mut p, ty);
-            p.extend(init);
-        }
-        section(&mut output, 6, &p);
-    }
-    p.clear();
-    uint(&mut p, export_rows.len() as u32);
-    for (n, k, i) in export_rows {
-        name(&mut p, &n);
-        p.push(k);
-        uint(&mut p, i);
-    }
-    section(&mut output, 7, &p);
-    if emit_memory_init {
-        p.clear();
-        uint(&mut p, init_memory_id);
-        section(&mut output, 8, &p);
-    } else if emit_global_relocs {
-        p.clear();
-        uint(&mut p, global_relocs_id);
-        section(&mut output, 8, &p);
-    }
-    let declare_functions = objects
-        .iter()
-        .enumerate()
-        .any(|(i, o)| active[i] && o.modern_types());
-    if !table_functions.is_empty() || declare_functions || !passive_elements.is_empty() {
-        p.clear();
-        uint(
-            &mut p,
-            passive_elements.len() as u32
-                + u32::from(!table_functions.is_empty())
-                + u32::from(declare_functions),
-        );
-        for &(oi, _, element) in &passive_elements {
-            element.write(&mut p, &type_maps[oi], |si| {
-                Ok(values
-                    .get(&resolve((oi, si as usize)))
-                    .context("passive element references a discarded symbol")?
-                    .to_owned()
-                    .try_into()?)
-            })?;
-        }
-        if !table_functions.is_empty() {
-            let index = tables.indirect.unwrap();
-            uint(&mut p, if index == 0 { 0 } else { 2 });
-            if index != 0 {
-                uint(&mut p, index);
-            }
-            if opts.pic() {
-                p.push(0x23);
-                uint(&mut p, if memory64 && !table64 { 3 } else { 1 });
-                p.push(0x0b);
-            } else {
-                pointer(&mut p, opts.table_base, table64);
-            }
-            if index != 0 {
-                p.push(0);
-            }
-            uint(&mut p, table_functions.len() as u32);
-            for f in table_functions {
-                uint(&mut p, f.try_into()?);
-            }
-        }
-        if declare_functions {
-            uint(&mut p, 3); // declarative function segment, no runtime table
-            p.push(0);
-            uint(&mut p, imports.len() as u32 + function_count);
-            for i in 0..imports.len() as u32 + function_count {
-                uint(&mut p, i);
-            }
-        }
-        section(&mut output, 9, &p);
-    }
+    let output_global_count = bald_wasm_image_sections::emit(bald_wasm_image_sections::Input {
+        active: &active,
+        synthetic_globals,
+        stack_top,
+        memory64,
+        pointer_type,
+        tls_base,
+        tls_size,
+        tls_alignment,
+        live_globals: &live_globals,
+        code_offsets: &code_offsets,
+        exports,
+        wrapper_ids: &wrapper_ids,
+        global_imports: &global_imports,
+        want_ctors,
+        ctors_id,
+        runtime_exports,
+        tls_id,
+        synthetic_global_ids: &synthetic_global_ids,
+        emit_memory_init,
+        init_memory_id,
+        emit_global_relocs,
+        global_relocs_id,
+        data_relocs_id,
+        tables: &tables,
+        table_functions,
+        passive_elements: &passive_elements,
+        table64,
+        imports: &imports,
+        function_count,
+        patcher: &patcher,
+        output: &mut output,
+        p: &mut p,
+    })?;
     let target_address = |r: Ref, addend: i64| {
         let symbol = &objects[r.0].symbols[r.1];
         let (global, value) = if let Some(&global) = dynamic_got.get(&r) {
@@ -625,116 +451,23 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         }
         Ok(tail)
     })();
-    let direct_size = (!opts.compress_relocations && code_offset >= 128 * 1024)
-        .then(|| code_tail.as_ref().ok())
-        .flatten()
-        .and_then(|tail| (code_offset as usize).checked_add(tail.len()))
-        .and_then(|size| u32::try_from(size).ok());
-    p.clear();
-    let (code_out, code_base) = if let Some(size) = direct_size {
-        // Data and names normally trigger Vec's next geometric growth after
-        // CODE. Reserve that same capacity before filling the code bytes, so
-        // the later append need not copy the complete native section again.
-        if (output_data_count != 0 || opts.keep_metadata("name"))
-            && (!opts.pic() || opts.shared_memory)
-        {
-            let reserve = (|| {
-                let end = output
-                    .len()
-                    .checked_add(1)?
-                    .checked_add(uint_len(size))?
-                    .checked_add(size as usize)?;
-                if end <= output.capacity() {
-                    return None;
-                }
-                let data_bytes = passive_data
-                    .iter()
-                    .map(|&(oi, di)| objects[oi].data[di].bytes.len())
-                    .chain(
-                        output_segments
-                            .iter()
-                            .filter(|s| s.runtime.index.is_some())
-                            .map(|s| s.bytes.len()),
-                    )
-                    .try_fold(0usize, |total, bytes| total.checked_add(bytes))?;
-                let data_bound = data_bytes
-                    .checked_add((output_data_count as usize).checked_mul(24)?)?
-                    .checked_add(16)?;
-                if data_bound > end {
-                    return None;
-                }
-                end.checked_mul(2)?.checked_sub(output.len())
-            })();
-            // This is only a capacity hint. Allocation failure retains the
-            // established allocation and diagnostic path below.
-            if let Some(additional) = reserve {
-                let _ = output.try_reserve(additional);
-            }
-        }
-        output.push(10);
-        uint(&mut output, size);
-        let base = output.len();
-        (&mut output, base)
-    } else {
-        (&mut p, 0)
-    };
-    uint(code_out, function_count);
-    if opts.compress_relocations {
-        for bytes in &compressed_bodies {
-            blob(code_out, bytes);
-        }
-    } else {
-        crate::emit::code_bodies(
-            code_out,
-            &functions,
-            code_base + code_offset as usize,
-            |(oi, ci)| {
-                let location = code_offsets.get((oi, ci)).context("missing code layout")?;
-                Ok(code_base + location.start as usize
-                    ..code_base
-                        + usize::try_from(
-                            location.address(objects[oi].code[ci].bytes.len() as i64)?,
-                        )?)
-            },
-            |(oi, ci), output| {
-                let object = &objects[oi];
-                let chunk = &object.code[ci];
-                if object.code_data_refs.get(ci).is_none_or(Vec::is_empty)
-                    && object.code_element_refs.get(ci).is_none_or(Vec::is_empty)
-                {
-                    ensure!(
-                        output.len() == chunk.bytes.len(),
-                        "code size changed after layout"
-                    );
-                    output.copy_from_slice(chunk.bytes);
-                    patcher.in_place(oi, chunk, None, false, &code_offsets, output)
-                } else {
-                    // Index growth needs the established rewrite/coordinate
-                    // logic; ordinary LLVM bodies are patched directly above.
-                    let bytes = patcher.patch(oi, chunk, None, false, &code_offsets)?;
-                    let (bytes, _) = crate::segments::rewrite_code(
-                        object,
-                        ci,
-                        &bytes,
-                        |di| passive_ids[&(oi, di)],
-                        |ei| element_ids[&(oi, ei)],
-                        false,
-                    )?;
-                    ensure!(
-                        output.len() == bytes.len(),
-                        "rewritten code size changed after layout"
-                    );
-                    output.copy_from_slice(&bytes);
-                    Ok(())
-                }
-            },
-            archive_pool.as_deref(),
-        )?;
-    }
-    code_out.extend(code_tail?);
-    if direct_size.is_none() {
-        section(&mut output, 10, &p);
-    }
+    bald_wasm_image_code::emit(bald_wasm_image_code::Input {
+        code_offset,
+        function_count,
+        functions: &functions,
+        code_offsets: &code_offsets,
+        passive_ids: &passive_ids,
+        element_ids: &element_ids,
+        archive_pool: &archive_pool,
+        passive_data: &passive_data,
+        patcher: &patcher,
+        output: &mut output,
+        p: &mut p,
+        code_tail,
+        compressed_bodies: &compressed_bodies,
+        output_data_count,
+        output_segments: &output_segments,
+    })?;
     let mut staged = None;
     if !opts.pic() || opts.shared_memory {
         let segments = passive_data

@@ -1,0 +1,20 @@
+[package]
+name = "bald-pe-extract-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-archive-extract = { path = "../bald-archive-extract" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-name-table = { path = "../bald-name-table" }
+rustc-hash.workspace = true
+hashbrown.workspace = true
+
+[dev-dependencies]
+bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+bald-pe-driver-lto = { path = "../bald-pe-driver-lto" }
+
+[lints]
+workspace = true

@@ -23,7 +23,7 @@ pub(super) struct LayoutPlan {
 }
 
 pub(super) fn plan(objects: &[MachoObject], live: &Reachability) -> Result<LayoutPlan> {
-    let folds = bald_macho_icf::fold_literals(objects);
+    let folds = bald_macho_literal_fold::fold_literals(objects);
     let Binned {
         mut out,
         place,

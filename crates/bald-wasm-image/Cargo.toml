@@ -4,25 +4,22 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-binary-write = { path = "../bald-binary-write" }
-bald-wasm-value-types = { path = "../bald-wasm-value-types" }
+bald-wasm-image-sections = { path = "../bald-wasm-image-sections" }
+bald-wasm-image-code = { path = "../bald-wasm-image-code" }
+bald-wasm-image-patch = { path = "../bald-wasm-image-patch" }
 bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }
 bald-wasm-image-prefix = { path = "../bald-wasm-image-prefix" }
-bald-wasm-patch = { path = "../bald-wasm-patch" }
 bald-wasm-finish = { path = "../bald-wasm-finish" }
 bald-wasm-resolution = { path = "../bald-wasm-resolution" }
-bald-wasm-types = { path = "../bald-wasm-types" }
 bald-wasm-shared = { path = "../bald-wasm-shared" }
 bald-wasm-segments = { path = "../bald-wasm-segments" }
 bald-wasm-runtime = { path = "../bald-wasm-runtime" }
 bald-wasm-output = { path = "../bald-wasm-output" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-emit = { path = "../bald-wasm-emit" }
-bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 bald-wasm-compress = { path = "../bald-wasm-compress" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 anyhow.workspace = true
-hashbrown.workspace = true
 
 [lints]
 workspace = true

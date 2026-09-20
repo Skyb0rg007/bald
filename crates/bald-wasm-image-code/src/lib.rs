@@ -1,0 +1,153 @@
+#![forbid(unsafe_code)]
+use anyhow::{Context, Result, ensure};
+use bald_wasm_binary::binary::{blob, section, uint, uint_len};
+pub type Ref = (usize, usize);
+pub struct Input<'ctx, 'a> {
+    pub code_offset: u32,
+    pub function_count: u32,
+    pub functions: &'ctx Vec<(usize, usize)>,
+    pub code_offsets: &'ctx bald_wasm_compress::compress::locations::Locations,
+    pub passive_ids: &'ctx hashbrown::HashMap<(usize, usize), u32>,
+    pub element_ids: &'ctx hashbrown::HashMap<(usize, usize), u32>,
+    pub archive_pool: &'ctx Option<bald_wasm_inputs::inputs::ArchivePool>,
+    pub passive_data: &'ctx Vec<(usize, usize)>,
+    pub patcher: &'ctx bald_wasm_image_patch::Context<'ctx, 'a>,
+    pub output: &'ctx mut Vec<u8>,
+    pub p: &'ctx mut Vec<u8>,
+    pub code_tail: Result<Vec<u8>>,
+    pub compressed_bodies: &'ctx [Vec<u8>],
+    pub output_data_count: u32,
+    pub output_segments: &'ctx [bald_wasm_segments::segments::Output<'ctx>],
+}
+pub fn emit(input: Input<'_, '_>) -> Result<()> {
+    let Input {
+        code_offset,
+        function_count,
+        functions,
+        code_offsets,
+        passive_ids,
+        element_ids,
+        archive_pool,
+        passive_data,
+        patcher,
+        output,
+        p,
+        code_tail,
+        compressed_bodies,
+        output_data_count,
+        output_segments,
+    } = input;
+    let opts = patcher.opts;
+    let objects = patcher.objects;
+    let direct_size = (!opts.compress_relocations && code_offset >= 128 * 1024)
+        .then(|| code_tail.as_ref().ok())
+        .flatten()
+        .and_then(|tail| (code_offset as usize).checked_add(tail.len()))
+        .and_then(|size| u32::try_from(size).ok());
+    p.clear();
+    let (code_out, code_base) = if let Some(size) = direct_size {
+        // Data and names normally trigger Vec's next geometric growth after
+        // CODE. Reserve that same capacity before filling the code bytes, so
+        // the later append need not copy the complete native section again.
+        if (output_data_count != 0 || opts.keep_metadata("name"))
+            && (!opts.pic() || opts.shared_memory)
+        {
+            let reserve = (|| {
+                let end = output
+                    .len()
+                    .checked_add(1)?
+                    .checked_add(uint_len(size))?
+                    .checked_add(size as usize)?;
+                if end <= output.capacity() {
+                    return None;
+                }
+                let data_bytes = passive_data
+                    .iter()
+                    .map(|&(oi, di)| objects[oi].data[di].bytes.len())
+                    .chain(
+                        output_segments
+                            .iter()
+                            .filter(|s| s.runtime.index.is_some())
+                            .map(|s| s.bytes.len()),
+                    )
+                    .try_fold(0usize, |total, bytes| total.checked_add(bytes))?;
+                let data_bound = data_bytes
+                    .checked_add((output_data_count as usize).checked_mul(24)?)?
+                    .checked_add(16)?;
+                if data_bound > end {
+                    return None;
+                }
+                end.checked_mul(2)?.checked_sub(output.len())
+            })();
+            // This is only a capacity hint. Allocation failure retains the
+            // established allocation and diagnostic path below.
+            if let Some(additional) = reserve {
+                let _ = output.try_reserve(additional);
+            }
+        }
+        output.push(10);
+        uint(output, size);
+        let base = output.len();
+        (&mut *output, base)
+    } else {
+        (&mut *p, 0)
+    };
+    uint(code_out, function_count);
+    if opts.compress_relocations {
+        for bytes in compressed_bodies {
+            blob(code_out, bytes);
+        }
+    } else {
+        bald_wasm_emit::emit::code_bodies(
+            code_out,
+            functions,
+            code_base + code_offset as usize,
+            |(oi, ci)| {
+                let location = code_offsets.get((oi, ci)).context("missing code layout")?;
+                Ok(code_base + location.start as usize
+                    ..code_base
+                        + usize::try_from(
+                            location.address(objects[oi].code[ci].bytes.len() as i64)?,
+                        )?)
+            },
+            |(oi, ci), output| {
+                let object = &objects[oi];
+                let chunk = &object.code[ci];
+                if object.code_data_refs.get(ci).is_none_or(Vec::is_empty)
+                    && object.code_element_refs.get(ci).is_none_or(Vec::is_empty)
+                {
+                    ensure!(
+                        output.len() == chunk.bytes.len(),
+                        "code size changed after layout"
+                    );
+                    output.copy_from_slice(chunk.bytes);
+                    patcher.in_place(oi, chunk, None, false, code_offsets, output)
+                } else {
+                    // Index growth needs the established rewrite/coordinate
+                    // logic; ordinary LLVM bodies are patched directly above.
+                    let bytes = patcher.patch(oi, chunk, None, false, code_offsets)?;
+                    let (bytes, _) = bald_wasm_segments::segments::rewrite_code(
+                        object,
+                        ci,
+                        &bytes,
+                        |di| passive_ids[&(oi, di)],
+                        |ei| element_ids[&(oi, ei)],
+                        false,
+                    )?;
+                    ensure!(
+                        output.len() == bytes.len(),
+                        "rewritten code size changed after layout"
+                    );
+                    output.copy_from_slice(&bytes);
+                    Ok(())
+                }
+            },
+            archive_pool.as_deref(),
+        )?;
+    }
+    code_out.extend(code_tail?);
+    if direct_size.is_none() {
+        section(output, 10, p);
+    }
+    Ok(())
+}

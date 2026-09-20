@@ -798,7 +798,7 @@ fn link<'arg: 'link, 'link>(
             };
         }
         InputFormat::Coff => {
-            let mut request = bald_pe_driver_relink::LinkRequest {
+            let mut request = bald_pe_driver_types::LinkRequest {
                 worker_route: pe_route,
                 inputs: &args.common.inputs,
                 lib_dirs: &args.common.lib_dirs,

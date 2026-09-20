@@ -1,0 +1,14 @@
+[package]
+name = "bald-wasm-archive-index"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-archive-providers = { path = "../bald-archive-providers" }
+bald-wasm-archive = { path = "../bald-wasm-archive" }
+bald-wasm-inputs = { path = "../bald-wasm-inputs" }
+bald-wasm-names = { path = "../bald-wasm-names" }
+anyhow.workspace = true
+
+[lints]
+workspace = true

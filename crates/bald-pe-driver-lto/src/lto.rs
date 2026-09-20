@@ -82,9 +82,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 "../lib/libLTO.so",
                 "libLTO.so",
             ],
-            |path| relink::is_file(self.context.cache_recorder(), path),
+            |path| bald_input_probe::is_file(self.context.cache_recorder(), path),
             |clang| {
-                if relink::is_file(self.context.cache_recorder(), clang) {
+                if bald_input_probe::is_file(self.context.cache_recorder(), clang) {
                     clang.canonicalize().ok()
                 } else {
                     None

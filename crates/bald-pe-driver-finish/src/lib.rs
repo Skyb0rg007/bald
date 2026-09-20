@@ -1,6 +1,6 @@
 use bald_pe_driver_directives as directives;
-use bald_pe_driver_relink::LinkRequest;
 use bald_pe_driver_relink::relink;
+use bald_pe_driver_types::LinkRequest;
 use bald_pe_resources::resources;
 
 use anyhow::{Context, Result};
@@ -261,7 +261,7 @@ pub fn finish<'link>(
                         &object.name,
                         opts.type_server_dir.as_deref(),
                     )? {
-                        if relink::is_file(input_context.cache_recorder(), &path) {
+                        if bald_input_probe::is_file(input_context.cache_recorder(), &path) {
                             mmap_input(input_context, &path)?;
                             break;
                         }
