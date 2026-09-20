@@ -205,10 +205,8 @@ fn insert(nodes: &mut Vec<TrieNode>, node: usize, label: &[u8], e: &Export) {
     }
     // Find an existing edge sharing a prefix with `label`.
     for ei in 0..nodes[node].edges.len() {
-        let (edge, child) = {
-            let (edge, child) = &nodes[node].edges[ei];
-            (edge.clone(), *child)
-        };
+        let (edge, child) = &nodes[node].edges[ei];
+        let child = *child;
         let common = edge.iter().zip(label).take_while(|(a, b)| a == b).count();
         if common == 0 {
             continue;
@@ -219,6 +217,7 @@ fn insert(nodes: &mut Vec<TrieNode>, node: usize, label: &[u8], e: &Export) {
             return;
         }
         // Split the edge at `common`.
+        let prefix = edge[..common].to_vec();
         let mid = TrieNode {
             terminal: None,
             edges: vec![(edge[common..].to_vec(), child)],
@@ -226,7 +225,7 @@ fn insert(nodes: &mut Vec<TrieNode>, node: usize, label: &[u8], e: &Export) {
         };
         let mid_idx = nodes.len();
         nodes.push(mid);
-        nodes[node].edges[ei] = (edge[..common].to_vec(), mid_idx);
+        nodes[node].edges[ei] = (prefix, mid_idx);
         insert(nodes, mid_idx, &label[common..], e);
         return;
     }
@@ -242,38 +241,34 @@ fn insert(nodes: &mut Vec<TrieNode>, node: usize, label: &[u8], e: &Export) {
     insert(nodes, leaf_idx, &[], e);
 }
 
+// Layout needs only ULEB widths; do not allocate an encoded buffer per field.
+fn uleb_size(value: u64) -> usize {
+    ((64 - value.leading_zeros()).max(1) as usize).div_ceil(7)
+}
+
+fn terminal_size(terminal: Option<(u64, u64)>) -> usize {
+    terminal.map_or(0, |(flags, addr)| uleb_size(flags) + uleb_size(addr))
+}
+
 fn node_size(nodes: &[TrieNode], i: usize) -> usize {
     let n = &nodes[i];
-    let mut sz = 0usize;
-    // terminal_size (ULEB) + terminal payload
-    let mut term = Vec::new();
-    if let Some((flags, addr)) = n.terminal {
-        uleb(&mut term, flags);
-        uleb(&mut term, addr);
-    }
-    let mut t = Vec::new();
-    uleb(&mut t, term.len() as u64);
-    sz += t.len() + term.len();
-    // child count (1 byte)
-    sz += 1;
-    for (edge, child) in &n.edges {
-        sz += edge.len() + 1; // NUL-terminated substring
-        let mut o = Vec::new();
-        uleb(&mut o, nodes[*child].offset as u64);
-        sz += o.len();
-    }
-    sz
+    let term = terminal_size(n.terminal);
+    uleb_size(term as u64)
+        + term
+        + 1
+        + n.edges
+            .iter()
+            .map(|(edge, child)| edge.len() + 1 + uleb_size(nodes[*child].offset as u64))
+            .sum::<usize>()
 }
 
 fn serialize_node(nodes: &[TrieNode], i: usize, out: &mut Vec<u8>) {
     let n = &nodes[i];
-    let mut term = Vec::new();
+    uleb(out, terminal_size(n.terminal) as u64);
     if let Some((flags, addr)) = n.terminal {
-        uleb(&mut term, flags);
-        uleb(&mut term, addr);
+        uleb(out, flags);
+        uleb(out, addr);
     }
-    uleb(out, term.len() as u64);
-    out.extend_from_slice(&term);
     out.push(n.edges.len() as u8);
     for (edge, child) in &n.edges {
         out.extend_from_slice(edge);

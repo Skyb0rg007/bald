@@ -68,7 +68,7 @@ both (x86-64 through Rosetta), since ld64 folds a different set and cannot
 serve as the oracle; half the programs throw and catch across folded code,
 which is where the unwind tables get their say.
 
-**Windows PE/COFF** support is in progress (x86-64 and **ARM64**). It reads COFF objects
+**Windows PE/COFF** is supported on x86-64 and **ARM64**. It reads COFF objects
 and import libraries and writes a loadable PE32+ executable: section
 merging into `.text`/`.rdata`/`.data`, symbol resolution, the AMD64
 relocations (REL32/ADDR64/ADDR32NB), and `.reloc` base relocations for
@@ -150,6 +150,10 @@ manifests are merged using MSVC/SDK `cvtres.exe` and `mt.exe` on Windows,
 or `llvm-cvtres` and `llvm-mt` elsewhere. These tools run inside each full link.
 `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP`, and embedded
 `/NATVIS` are supported; both LLVM and native DIA read the injected sources.
+
+Bald can cross-link Mach-O and PE/COFF natively on Linux without emulation.
+Supply target object files and any required target SDK libraries; executing
+the resulting binaries requires a compatible runtime.
 
 Clang LLVM bitcode links on x64 and ARM64, including lazy regular/thin archives,
 mixed native objects, exports, compiler-requested libraries, and CodeView debug
