@@ -1,6 +1,6 @@
 #[path = "support/global.rs"]
 mod previous;
-use bald_wasm_binary::binary::{Reader, sint64};
+use bald_wasm_binary::binary::Reader;
 use bald_wasm_const_expr::global;
 
 #[test]
@@ -31,7 +31,7 @@ fn global_encodings_and_offsets_match_previous_scanner() {
             i64::MAX,
         ] {
             let mut bytes = vec![opcode];
-            sint64(&mut bytes, value);
+            bald_binary_write::write_sleb128(&mut bytes, value);
             bytes.push(0x0b);
             cases.push(bytes);
         }
@@ -97,12 +97,12 @@ fn padded_reference_spans_remain_relative_to_the_initializer() {
 fn signed33_boundaries_and_legacy_global_reference_classification() {
     for value in [-(1i64 << 32), -1, 0, i64::from(u32::MAX)] {
         let mut bytes = Vec::new();
-        sint64(&mut bytes, value);
+        bald_binary_write::write_sleb128(&mut bytes, value);
         assert_eq!(Reader::new(&bytes).i33().unwrap(), value);
     }
     for value in [-(1i64 << 32) - 1, 1i64 << 32] {
         let mut bytes = Vec::new();
-        sint64(&mut bytes, value);
+        bald_binary_write::write_sleb128(&mut bytes, value);
         assert!(Reader::new(&bytes).i33().is_err());
     }
     let bytes = [0xd0, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x0b];

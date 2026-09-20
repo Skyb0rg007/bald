@@ -2,7 +2,7 @@
 pub mod locations;
 
 use crate::{
-    binary::{Reader, sint, sint64, uint_bytes, uint64},
+    binary::{Reader, sint, uint_bytes},
     object::Reloc,
 };
 use anyhow::{Context, Result, ensure};
@@ -72,9 +72,9 @@ pub fn rewrite(
             let mut encoded = vec![];
             if r.width() == 10 {
                 if r.signed() {
-                    sint64(&mut encoded, reader.i64()?);
+                    bald_binary_write::write_sleb128(&mut encoded, reader.i64()?);
                 } else {
-                    uint64(&mut encoded, reader.u64()?);
+                    bald_binary_write::write_uleb128(&mut encoded, reader.u64()?);
                 }
             } else {
                 sint(&mut encoded, reader.i32()?);

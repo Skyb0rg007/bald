@@ -4,7 +4,7 @@
 //! supported types are accepted. Recursive groups and subtyping belong elsewhere.
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, bail, ensure};
-use bald_wasm_binary::binary::{Reader, sint64};
+use bald_wasm_binary::binary::Reader;
 
 pub const MAX_TYPES: u32 = 1_000_000;
 
@@ -76,7 +76,7 @@ pub fn read_global(reader: &mut Reader<'_>) -> Result<u32> {
 pub fn write_value(out: &mut Vec<u8>, ty: u32) {
     out.push(ty as u8);
     if matches!(ty as u8, 0x63 | 0x64) {
-        sint64(out, i64::from(ty >> 9) - 64);
+        bald_binary_write::write_sleb128(out, i64::from(ty >> 9) - 64);
     }
 }
 

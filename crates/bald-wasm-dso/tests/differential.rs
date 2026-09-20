@@ -79,13 +79,13 @@ fn opaque_initializers_and_types() {
             let mut table = vec![1];
             table.extend(&value);
             table.push(flags);
-            binary::uint64(&mut table, 1 << 33);
+            bald_binary_write::write_uleb128(&mut table, 1 << 33);
             if flags & 1 != 0 {
                 table.push(0);
             }
             support::compare(&support::module(&[(4, &table)]));
             let mut mem = vec![1, flags];
-            binary::uint64(&mut mem, 1 << 33);
+            bald_binary_write::write_uleb128(&mut mem, 1 << 33);
             if flags & 1 != 0 {
                 mem.push(0);
             }

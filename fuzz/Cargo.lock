@@ -1294,6 +1294,7 @@ name = "bald-wasm-compress"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-ragged-table",
  "bald-wasm-binary",
  "bald-wasm-object",
@@ -1304,6 +1305,7 @@ name = "bald-wasm-const-expr"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-value-types",
  "hashbrown 0.15.5",
@@ -1355,6 +1357,7 @@ name = "bald-wasm-emit"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-ragged-table",
  "bald-wasm-binary",
  "bald-wasm-compress",
@@ -1440,6 +1443,7 @@ name = "bald-wasm-image"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-compress",
  "bald-wasm-definitions",
@@ -1488,6 +1492,7 @@ name = "bald-wasm-image-prefix"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-dso",
  "bald-wasm-object",
@@ -1688,6 +1693,7 @@ name = "bald-wasm-partial"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-definitions",
  "bald-wasm-dwarf",
@@ -1740,6 +1746,7 @@ name = "bald-wasm-rec-types"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-value-types",
 ]
@@ -1771,6 +1778,7 @@ dependencies = [
 name = "bald-wasm-runtime"
 version = "0.1.0"
 dependencies = [
+ "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-shared",
 ]
@@ -1872,6 +1880,7 @@ name = "bald-wasm-types"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-rec-types",
  "bald-wasm-type-check",
@@ -1884,6 +1893,7 @@ name = "bald-wasm-value-types"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-wasm-binary",
 ]
 

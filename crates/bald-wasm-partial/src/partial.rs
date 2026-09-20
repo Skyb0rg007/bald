@@ -824,7 +824,7 @@ pub fn link<'a>(
                         }
                     } else {
                         uint(&mut p, if s.absolute() { 0 } else { values[&r] });
-                        uint64(
+                        bald_binary_write::write_uleb128(
                             &mut p,
                             s.offset
                                 + if s.absolute() {
@@ -834,7 +834,7 @@ pub fn link<'a>(
                                 },
                         );
                     }
-                    uint64(&mut p, size);
+                    bald_binary_write::write_uleb128(&mut p, size);
                     if s.common() {
                         p.push(alignment as u8);
                     }

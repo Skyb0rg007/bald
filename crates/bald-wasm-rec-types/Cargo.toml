@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-write = { path = "../bald-binary-write" }
 anyhow.workspace = true
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-value-types = { path = "../bald-wasm-value-types" }

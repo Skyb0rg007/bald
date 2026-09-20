@@ -208,9 +208,9 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
                     | (u32::from(memory64) << 2)
                     | (u32::from(opts.page_size != 65536) << 3),
             );
-            uint64(&mut p, initial);
+            bald_binary_write::write_uleb128(&mut p, initial);
             if let Some(max) = maximum {
-                uint64(&mut p, max);
+                bald_binary_write::write_uleb128(&mut p, max);
             }
             if opts.page_size != 65536 {
                 uint(&mut p, 0);
@@ -261,9 +261,9 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             | (u32::from(memory64) << 2)
             | (u32::from(opts.page_size != 65536) << 3),
     );
-    uint64(&mut p, initial);
+    bald_binary_write::write_uleb128(&mut p, initial);
     if let Some(max) = maximum {
-        uint64(&mut p, max);
+        bald_binary_write::write_uleb128(&mut p, max);
     }
     if opts.page_size != 65536 {
         uint(&mut p, 0);

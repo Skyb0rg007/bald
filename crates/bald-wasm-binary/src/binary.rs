@@ -201,16 +201,10 @@ mod uint_header_tests {
 pub fn sint(out: &mut Vec<u8>, n: i32) {
     bald_binary_write::write_sleb128(out, i64::from(n));
 }
-pub fn uint64(out: &mut Vec<u8>, n: u64) {
-    bald_binary_write::write_uleb128(out, n);
-}
-pub fn sint64(out: &mut Vec<u8>, n: i64) {
-    bald_binary_write::write_sleb128(out, n);
-}
 pub fn pointer(out: &mut Vec<u8>, n: u64, memory64: bool) {
     if memory64 {
         out.push(0x42);
-        sint64(out, n as i64);
+        bald_binary_write::write_sleb128(out, n as i64);
         out.push(0x0b);
     } else {
         constant(out, n.try_into().expect("checked wasm32 address"));
@@ -351,12 +345,12 @@ mod tests {
     fn memory64_boundaries_and_tenth_byte() {
         for n in [0, 1u64 << 32, 1u64 << 63, u64::MAX] {
             let mut bytes = vec![];
-            uint64(&mut bytes, n);
+            bald_binary_write::write_uleb128(&mut bytes, n);
             assert_eq!(Reader::new(&bytes).u64().unwrap(), n);
         }
         for n in [i64::MIN, -1, 0, 1i64 << 32, i64::MAX] {
             let mut bytes = vec![];
-            sint64(&mut bytes, n);
+            bald_binary_write::write_sleb128(&mut bytes, n);
             assert_eq!(Reader::new(&bytes).i64().unwrap(), n);
         }
         for last in 0..=255u8 {

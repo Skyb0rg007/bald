@@ -242,7 +242,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             }
             init.extend_from_slice(&patched[last..reference.start]);
             if reference.kind == 6 {
-                crate::binary::sint64(
+                bald_binary_write::write_sleb128(
                     &mut init,
                     i64::from(
                         *type_maps[oi]

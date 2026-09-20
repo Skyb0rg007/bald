@@ -2,7 +2,7 @@
 //! representation; only concrete references pass through the group remapper.
 #![forbid(unsafe_code)]
 use anyhow::{Result, bail, ensure};
-use bald_wasm_binary::binary::{Reader, sint64, uint};
+use bald_wasm_binary::binary::{Reader, uint};
 use bald_wasm_value_types::{concrete, read_value, write_value};
 
 #[derive(Clone, Debug)]
@@ -143,7 +143,7 @@ pub fn encode_group(
         if let Some(i) = concrete(v) {
             out.push(v as u8);
             // Shape keys deliberately use indices outside the packed-value range.
-            sint64(out, i64::from(remap(i).map_err(anyhow::Error::msg)?));
+            bald_binary_write::write_sleb128(out, i64::from(remap(i).map_err(anyhow::Error::msg)?));
         } else {
             write_value(out, v);
         }

@@ -634,7 +634,7 @@ mod fixed_relocation_encoding_tests {
 
 #[test]
 fn wide_parser_replays_ranges_and_preserves_later_errors() {
-    use bald_wasm_binary::binary::{blob, name, section, sint64, uint};
+    use bald_wasm_binary::binary::{blob, name, section, uint};
     for invalid in [false, true] {
         let mut bytes = b"\0asm\x01\0\0\0".to_vec();
         let mut data = vec![2];
@@ -664,7 +664,7 @@ fn wide_parser_replays_ranges_and_preserves_later_errors() {
             relocs.push(16);
             uint(&mut relocs, offset);
             uint(&mut relocs, u32::from(invalid && index == 2));
-            sint64(&mut relocs, addend);
+            bald_binary_write::write_sleb128(&mut relocs, addend);
         }
         section(&mut bytes, 0, &relocs);
         let parsed = bald_wasm_parse::parse::parse("wide.o".into(), &bytes);
