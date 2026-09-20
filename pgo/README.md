@@ -56,3 +56,10 @@ correctness replays and the full large-C++ validation matrix. Wall-time results
 are 11 wins, zero clear losses and five inconclusive cases against frozen Rust
 Mold; this is not an all-wins qualification. See `retained-final-pgo-vs-mold.json`
 in the large-C++ record. Old captured wall-time reports use earlier binaries.
+
+The single-pool/prefetch refresh passes the original instruction gate (worst
++1.4874%), 144 captured correctness replays and the complete 24-pair large-C++
+matrix. It records 12 wins, no clear losses and four inconclusive reused-output
+cases against frozen Rust Mold; the all-wins goal remains open. See
+`combined-pgo-vs-mold.json` in the large-C++ record. This executable has no
+new old-corpus wall-time qualification.

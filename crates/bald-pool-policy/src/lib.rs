@@ -368,6 +368,16 @@ impl RoutingPolicy {
         (workers > current_workers).then_some(workers)
     }
 
+    /// A complete mid-sized input census can repay one pool from the start,
+    /// avoiding the bootstrap/post transition chosen from a short prefix.
+    #[inline]
+    pub fn full_input_single_pool(self, bytes: u64, capacity: usize) -> Option<usize> {
+        ((512 << 20)..(1 << 30))
+            .contains(&bytes)
+            .then_some(self.widths.expanded)
+            .filter(|&workers| capacity >= workers)
+    }
+
     /// Refine sustained multi-GiB work after its actual size is known.
     #[inline]
     pub fn large_expansion(self, current: usize, bytes: u64, capacity: usize) -> Option<usize> {
@@ -595,6 +605,18 @@ mod tests {
                 let _ = single(299, bytes, 48);
                 let _ = single(512, bytes, 48);
             }
+        }
+    }
+
+    #[test]
+    fn full_input_single_pool_requires_complete_volume_and_capacity() {
+        for bytes in [0, (512 << 20) - 1, 1 << 30, u64::MAX] {
+            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 48), None);
+        }
+        for bytes in [512 << 20, (1 << 30) - 1] {
+            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 15), None);
+            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 16), Some(16));
+            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 48), Some(16));
         }
     }
 

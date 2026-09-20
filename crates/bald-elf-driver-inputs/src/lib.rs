@@ -161,10 +161,15 @@ pub fn check_shlib_undefined<'link>(
     let interpreter_soname = Path::new(dynamic_linker)
         .file_name()
         .map(|name| name.as_encoded_bytes());
-    let is_runtime_provider = |dso: &bald_dynamic::SharedObject| {
-        retained.contains(dso.soname.as_bytes())
-            || interpreter_soname == Some(dso.soname.as_bytes())
-    };
+    // Provider eligibility is constant throughout this audit. Compute it once
+    // rather than hashing each SONAME again for every undefined symbol.
+    let providers: Vec<_> = dsos
+        .iter()
+        .filter(|dso| {
+            retained.contains(dso.soname.as_bytes())
+                || interpreter_soname == Some(dso.soname.as_bytes())
+        })
+        .collect();
 
     // What is still unaccounted for after the cheap answers: a name another
     // library on the line defines, or one this link defines itself. Almost
@@ -182,6 +187,12 @@ pub fn check_shlib_undefined<'link>(
             .then_some(global.name)
         })
         .collect();
+    let is_satisfied = |name: &[u8]| {
+        resolution
+            .lookup(name)
+            .is_some_and(|g| !matches!(g.def, resolve::Definition::WeakUndef))
+            || providers.iter().any(|d| d.defs.contains_key(name))
+    };
     let mut open: Vec<(&'link [u8], &str)> = Vec::new();
     for dso in dsos {
         if !retained.contains(dso.soname.as_bytes()) {
@@ -191,12 +202,7 @@ pub fn check_shlib_undefined<'link>(
             if naked_undefs.contains(name) {
                 continue;
             }
-            let satisfied = dsos
-                .iter()
-                .any(|d| is_runtime_provider(d) && d.defs.contains_key(name))
-                || resolution
-                    .lookup(name)
-                    .is_some_and(|g| !matches!(g.def, resolve::Definition::WeakUndef));
+            let satisfied = is_satisfied(name);
             if !satisfied {
                 open.push((name, &dso.name));
             }

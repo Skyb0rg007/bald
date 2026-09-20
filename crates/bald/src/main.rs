@@ -408,6 +408,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     // huge-page backing. Keep small links and the established GC route on
     // ordinary magazines. Price all named inputs only on this large route to
     // avoid requesting huge pages beyond the available high-order memory.
+    let mut full_input_bytes = None;
     if elf_input
         && !parsed.elf.layout.gc_sections
         && parsed.common.inputs.len() >= 64
@@ -421,12 +422,17 @@ fn run() -> std::result::Result<(), CliFailure> {
             .iter()
             .map(bald_elf_estimate::input_size_estimate)
             .fold(0u64, u64::saturating_add);
+        full_input_bytes = Some(input_bytes);
         if allow_automatic_route && input_bytes >= 2 << 30 {
             pool::prefer_distinct_physical_cores();
         }
         bald_memory_advice::configure(input_bytes);
         bald_bumpalloc::prefer_huge_pages();
     }
+    let sized_threads = parsed
+        .common
+        .threads
+        .or_else(|| pool::full_input_single_workers(worker_environment, None, full_input_bytes));
     let automatic_route = input_estimate.and_then(|estimate| {
         elf_input
             .then(|| {
@@ -434,7 +440,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                     .then(|| {
                         pool::automatic_route(
                             worker_environment,
-                            parsed.common.threads,
+                            sized_threads,
                             parsed.common.inputs.len(),
                             estimate.bytes,
                         )
@@ -443,7 +449,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                     .or_else(|| {
                         pool::explicit_wide_route(
                             worker_environment,
-                            parsed.common.threads,
+                            sized_threads,
                             parsed.common.inputs.len(),
                             estimate.bytes,
                         )
@@ -464,7 +470,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     } else if let Some(estimate) = input_estimate.filter(|_| automatic_route.is_none()) {
         let builder = pool::sized_builder(
             worker_environment,
-            parsed.common.threads,
+            sized_threads,
             parsed.common.inputs.len(),
             estimate.bytes,
             estimate.two_direct_files,

@@ -19,5 +19,6 @@ mod lto_resolution;
 mod options;
 mod parallel_symbols;
 mod plugin_lto;
+mod provider_audit;
 mod relocatable;
 mod tls;

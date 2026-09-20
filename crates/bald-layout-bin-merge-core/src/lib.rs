@@ -295,7 +295,23 @@ pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
         1
     };
     let first_write = writes.as_ref().map_or(0, |writes| writes.len());
-    for &FragScan { h, fi, in_off, len } in own {
+    for (index, &FragScan { h, fi, in_off, len }) in own.iter().enumerate() {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(next) = own.get(index + 8) {
+            use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+            // SAFETY: scans validate the full fragment range. These hints only
+            // name bytes in that range (or its legal one-past pointer when
+            // empty); they neither read past the mapping nor change contents.
+            unsafe {
+                let address = data.as_ptr().add(next.in_off as usize);
+                _mm_prefetch(address.cast(), _MM_HINT_T0);
+                if next.len > 64 {
+                    _mm_prefetch(address.add(64).cast(), _MM_HINT_T0);
+                }
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = index;
         debug_assert!(in_off as usize + len as usize <= data.len());
         // SAFETY: fresh scans construct the range and cached scans validate it.
         let frag =

@@ -292,6 +292,21 @@ pub fn large_expansion_workers(
     PRODUCTION.large_expansion(current, bytes, TopologySnapshot::current().physical_cores())
 }
 
+/// Select a single pool from the full census already priced for large non-GC
+/// inputs. None denotes that this more expensive census was not collected.
+pub fn full_input_single_workers(
+    environment: bald_env::WorkerConfig,
+    requested: Option<usize>,
+    bytes: Option<u64>,
+) -> Option<usize> {
+    if !allows_automatic_route(environment, requested) {
+        return None;
+    }
+    let bytes = bytes?;
+    PRODUCTION.full_input_single_pool(bytes, usize::MAX)?;
+    PRODUCTION.full_input_single_pool(bytes, TopologySnapshot::current().physical_cores())
+}
+
 pub fn build_sized(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,
@@ -483,6 +498,21 @@ pub fn build_seeded(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn full_input_single_pool_preserves_user_worker_choices() {
+        let automatic = bald_env::WorkerConfig::default();
+        for requested in [0, 1, 4, 16, 32, 96] {
+            assert_eq!(
+                super::full_input_single_workers(automatic, Some(requested), Some(768 << 20)),
+                None
+            );
+        }
+        assert_eq!(
+            super::full_input_single_workers(automatic, None, None),
+            None
+        );
+    }
+
     #[test]
     fn large_expansion_preserves_explicit_widths_and_gc_routes() {
         let environment = bald_env::WorkerConfig::default();
