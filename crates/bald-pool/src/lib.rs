@@ -67,6 +67,25 @@ pub fn pe_route(
     PeRoute::for_capacity(inputs, threads(environment, requested))
 }
 
+/// Route small cold PE links without overriding invocation-level controls.
+pub fn pe_small_route(
+    environment: bald_env::WorkerConfig,
+    requested: Option<usize>,
+    inputs: usize,
+    bytes: Option<u64>,
+) -> Option<PeRoute> {
+    if !allows_automatic_route(environment, requested)
+        || bytes.is_none_or(|bytes| bytes > PeRoute::SMALL_INPUT_BYTES)
+    {
+        return None;
+    }
+    PeRoute::small_for_capacity(
+        inputs,
+        bytes,
+        automatic_threads(TopologySnapshot::place_on_performance_cores()),
+    )
+}
+
 /// Bound an explicitly very wide pool on moderate and large fan-in links.
 ///
 /// Opening and faulting hundreds of independent files saturates well before
@@ -444,6 +463,21 @@ pub fn build_seeded(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn small_pe_route_preserves_explicit_workers() {
+        for requested in [0, 1, 4, 16, 96] {
+            assert_eq!(
+                super::pe_small_route(
+                    bald_env::WorkerConfig::default(),
+                    Some(requested),
+                    1,
+                    Some(512)
+                ),
+                None
+            );
+        }
+    }
+
     #[test]
     fn startup_guard_releases_waiters_on_unwind() {
         let ready = std::sync::Arc::new(std::sync::OnceLock::new());

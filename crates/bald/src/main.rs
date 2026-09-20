@@ -814,7 +814,7 @@ fn link<'arg: 'link, 'link>(
             };
         }
         InputFormat::Coff => {
-            let request = bald_pe_driver_relink::LinkRequest {
+            let mut request = bald_pe_driver_relink::LinkRequest {
                 worker_route: pe_route,
                 inputs: &args.common.inputs,
                 lib_dirs: &args.common.lib_dirs,
@@ -843,10 +843,25 @@ fn link<'arg: 'link, 'link>(
             ) {
                 return result;
             }
+            // Price only cold deferred Linux links: cache hits avoid metadata
+            // probes and explicit worker settings remain authoritative.
+            if cfg!(target_os = "linux")
+                && execution.defer_pool
+                && pool::allows_automatic_route(execution.runtime.workers, args.common.threads)
+            {
+                let estimate = bald_elf_estimate::input_bytes_estimate(&args.common.inputs, false);
+                request.worker_route = pool::pe_small_route(
+                    execution.runtime.workers,
+                    args.common.threads,
+                    args.common.inputs.len(),
+                    estimate.bytes,
+                );
+            }
+            let workers = request.worker_route.map(|route| route.bootstrap_workers);
             let run = || bald_pe_driver::link(input_context, cache_commit, request, timer);
             return if execution.defer_pool {
                 pool::install_one_shot(
-                    pool::build(execution.runtime.workers, args.common.threads)
+                    pool::build(execution.runtime.workers, workers.or(args.common.threads))
                         .map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?,
                     run,
                 )
