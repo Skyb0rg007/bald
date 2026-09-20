@@ -1,52 +1,10 @@
-//! Worker-pool sizing.
+//! Worker-pool sizing and lifecycle.
 //!
-//! rayon's default is one worker per *logical* CPU. On a big SMT host that is
-//! measurably the wrong number for this linker: every phase alternates short
-//! parallel bursts with serial stretches, and an idle rayon worker spins and
-//! yields before it sleeps — 4,209 `sched_yield` calls in a 32-thread mold
-//! self-link at 8 workers, 16,211 at 32. The spin does not just waste CPU, it
-//! *slows the serial stretches down*, because the spinners are competing for
-//! the same physical cores (and, on SMT, the same execution ports). The
-//! measured effect on an i9-14900K (8 P-cores + 16 E-cores, 32 logical),
-//! paired interleaved A/B of 32 workers vs 16, wall-clock ratio 16/32:
-//!
-//! ```text
-//!   musl static     0.72     W5 C++ -g       0.77
-//!   W1 many-object  0.83     W7 -ffunction-sections  0.72
-//!   W6 mold link    0.84     W8 + --gc-sections      0.86
-//! ```
-//!
-//! Every workload, small and large. The curve is a plateau from ~16 to ~24
-//! workers on that host (16 vs 24 is a tie, 12 is 2-6% worse), so the policy
-//! only has to land inside it, not hit a precise optimum.
-//!
-//! The baseline remains one worker per physical core, inferred from a single
-//! sysfs read rather than a per-CPU topology walk. That avoids the worst spin
-//! tax on small/many-tiny-object links. Large-byte links leave useful SMT
-//! capacity idle during their longer parallel passes, however. On the same
-//! i9, under a 16-logical-CPU P-core affinity, an interleaved 51-run sweep
-//! found 12 workers consistently best:
-//!
-//! ```text
-//!                 8 workers   12 workers   16 workers
-//!   mold link       25.48        24.46        25.30 ms
-//!   +gc-sections    25.94        25.00        25.57 ms
-//!   Rust debug      27.85        27.40        27.07 ms
-//! ```
-//!
-//! `build_sized` therefore adds a bounded half-core SMT reserve for either
-//! a byte-large link or hundreds of non-trivial objects: physical +
-//! physical/2, with the bonus capped at eight workers. Thus a substantial
-//! link under 16 allowed logical CPUs uses 12 workers and the unrestricted
-//! 32-CPU hybrid host uses 24 (already measured in the old 16-24 plateau).
-//! Round 247 reproduced that plateau on a uniform 48-core/96-thread host, so
-//! automatic SMT pools also stop at 24 instead of scaling the physical-core
-//! baseline without bound. Small and non-SMT hosts remain uncapped: halving a
-//! 4-core CI container would be a real loss, while independent physical cores
-//! need not share the cold-faulting ceiling measured for siblings.
-//!
-//! Overridable, in precedence order: `--threads=N` / `--no-threads`, then
-//! `RAYON_NUM_THREADS`, then this policy.
+//! Explicit thread options take precedence over `RAYON_NUM_THREADS`, then
+//! automatic policy. `bald-pool-policy` chooses widths from workload shape;
+//! `bald-pool-topology` supplies the available CPUs and physical-core count.
+//! Narrow pools limit wake-up and spin costs between short parallel phases.
+//! Input expansion can refine the estimate before later phases begin.
 
 use bald_pool_policy::{
     AutomaticRoute, ExpandedWorkload, PRODUCTION, SinglePoolWorkload, Workload,
@@ -200,36 +158,9 @@ fn automatic_threads(topology: TopologySnapshot) -> usize {
     topology.physical_cores().max(8).min(logical)
 }
 
-/// Pool width for a link with `inputs` input arguments totalling roughly
-/// `bytes`, when the caller could price them.
-///
-/// A full-width pool costs more than it returns on a small link: every
-/// parallel region is tenths of a millisecond, and a twelve-worker fan-out
-/// pays twelve wake-ups to save less, on top of ~25 us per thread to spawn
-/// them. Measured minima, cold links:
-///
-///   musl-static (3 inputs)    4 thr 2.281 ms   8 thr 2.392   12 thr 2.644
-///   9 objects                 4 thr 2.054      8 thr 3.128   12 thr 3.219
-///   61 objects                4 thr 3.088      8 thr 3.329   12 thr 3.403
-///   201 objects               4 thr 3.785      8 thr 3.976   12 thr 3.247
-///   300 C++ TUs               4 thr 7.309      8 thr 6.274   12 thr 6.249
-///   2000 objects              4 thr 9.954      8 thr 8.436   12 thr 8.688
-///
-/// The baseline width therefore tracks the count, one worker per sixteen
-/// inputs, floored at four and capped at the machine. Exactly two directly
-/// named inputs below 4 MiB are a measured exception and use two workers;
-/// count-first eligibility keeps every other command's inactive path cheap.
-/// Later repository links exposed two more byte-light exceptions: the count
-/// ramp over-sizes sub-300-input links such as Toybox and NeoMutt, while
-/// thousands of ultra-tiny objects do not repay the physical-core width.
-/// Those shapes are kept at four and eight workers respectively. Byte-large
-/// links retain the full pool.
-///
-/// Refine an underpriced archive-heavy link once expansion reveals its exact
-/// unit stream. A command can name only small archive files while those
-/// archives expand to hundreds of substantial objects; the pre-expansion
-/// stat sample then selects four workers even though the remaining phases
-/// have enough parallel work for a wider pool.
+/// Refine the worker count after expansion reveals the materialized unit
+/// stream, including work hidden behind archive arguments.
+/// Explicit thread overrides remain authoritative.
 pub fn expanded_refinement_workers(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,

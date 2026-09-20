@@ -331,30 +331,8 @@ impl<'link> MergeWritePlanBuilder<'link> {
 }
 
 /// Bucket granularity for `FragMap`'s lookup accelerator (64-byte windows).
-///
-/// Swept, so it does not have to be guessed again. Narrowing the window
-/// shortens `map_offset_prepared`'s forward walk but multiplies the slots
-/// `build_bucket` must fill, and those two move in opposite directions —
-/// the scan is 1.63% of W10 and the build 1.81%, so neither dominates.
-/// Matched plain builds, one worker, total link instructions:
-///
-/// ```text
-///   shift          w5           w6           w8          w10
-///     4      47,724,859  377,321,713  446,377,776  571,213,960
-///     5      46,769,048  377,208,146  446,254,161  562,001,359
-///     6      46,292,092  377,269,763  446,326,200  559,688,300
-///     7      46,159,427  377,523,239  446,572,134  562,809,615
-///     8      46,324,130  378,071,582  447,145,371  571,913,751
-/// ```
-///
-/// The workloads disagree, which is why one global value cannot be optimal
-/// everywhere: W10 has a clear minimum at 6 with both neighbours 0.4-0.6%
-/// worse, W5 would prefer 7 by 0.29%, and W6/W8 nominally prefer 5 by 0.016%
-/// — flat, because the mold self-link carries no debug-string flood to make
-/// the fragment walk matter. Six is kept: it is the true optimum of the
-/// largest and most merge-heavy link, and the only workload with a strong
-/// preference. Do not re-fit this on a single workload (see rounds 120 and
-/// 133); the curve above is the whole picture.
+/// Smaller windows shorten lookups but cost more to build. The multi-workload
+/// sweep behind this choice is retained in docs/performance-notes.md.
 pub const FRAG_BUCKET_SHIFT: u32 = 6;
 
 #[derive(Clone, Copy)]
