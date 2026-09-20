@@ -367,7 +367,16 @@ fn link_full<'arg: 'link, 'link>(
         args.common.inputs.len(),
         raw.len(),
         expanded.object_bytes,
-    ) {
+    )
+    .or_else(|| {
+        pool::large_expansion_workers(
+            runtime.workers,
+            args.common.threads,
+            workers,
+            expanded.object_bytes,
+            args.elf.layout.gc_sections,
+        )
+    }) {
         let pool = ProcessLifetime::new(build_primed_route_pool(post_workers, runtime.riscv64)?);
         pool.value().install(|| {
             let mut prepared = prepare_link_expanded(
@@ -591,7 +600,17 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         let speculative_workers = speculative_pool.current_num_threads();
         drop(speculative_pool);
         (
-            build_primed_route_pool(late.workers, runtime.riscv64)?,
+            build_primed_route_pool(
+                pool::large_expansion_workers(
+                    runtime.workers,
+                    args.common.threads,
+                    late.workers,
+                    expanded.object_bytes,
+                    args.elf.layout.gc_sections,
+                )
+                .unwrap_or(late.workers),
+                runtime.riscv64,
+            )?,
             route::PoolLifecycle::Fresh,
             Some(speculative_workers),
             Some("expanded"),

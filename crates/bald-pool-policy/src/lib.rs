@@ -368,6 +368,16 @@ impl RoutingPolicy {
         (workers > current_workers).then_some(workers)
     }
 
+    /// Refine sustained multi-GiB work after its actual size is known.
+    #[inline]
+    pub fn large_expansion(self, current: usize, bytes: u64, capacity: usize) -> Option<usize> {
+        if current != self.widths.expanded || bytes < 2 << 30 {
+            return None;
+        }
+        let workers = 32.min(capacity);
+        (workers > current).then_some(workers)
+    }
+
     /// Whether a shape has enough sustained parallel work to repay SMT.
     #[inline]
     pub fn smt_worthy(self, workload: Workload) -> bool {
@@ -585,6 +595,23 @@ mod tests {
                 let _ = single(299, bytes, 48);
                 let _ = single(512, bytes, 48);
             }
+        }
+    }
+
+    #[test]
+    fn large_expansion_requires_sustained_work_and_available_capacity() {
+        for current in [1, 4, 8, 12, 24, 32, 48] {
+            assert_eq!(PRODUCTION.large_expansion(current, 8 << 30, 48), None);
+        }
+        assert_eq!(PRODUCTION.large_expansion(16, (2 << 30) - 1, 48), None);
+        for capacity in [1, 8, 16] {
+            assert_eq!(PRODUCTION.large_expansion(16, 2 << 30, capacity), None);
+        }
+        for capacity in [24, 32, 48, 96] {
+            assert_eq!(
+                PRODUCTION.large_expansion(16, 2 << 30, capacity),
+                Some(capacity.min(32))
+            );
         }
     }
 

@@ -10,6 +10,11 @@ use bald_input_storage::LinkStorage;
 
 pub type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
 
+#[cfg(target_os = "linux")]
+type MappingKey = (u64, u64, u64, i64, i64, i64, i64);
+#[cfg(target_os = "linux")]
+type SharedMapping<'a> = std::sync::Arc<std::sync::Mutex<Option<&'a [u8]>>>;
+
 /// Per-invocation state needed specifically while opening inputs.
 pub struct InputContext<'a> {
     storage: &'a LinkStorage,
@@ -21,6 +26,8 @@ pub struct InputContext<'a> {
     random_mmap_input: std::sync::atomic::AtomicBool,
     #[cfg(target_os = "linux")]
     mapped_inputs: std::sync::Mutex<Vec<&'a Mmap>>,
+    #[cfg(target_os = "linux")]
+    shared_mappings: std::sync::Mutex<rustc_hash::FxHashMap<MappingKey, SharedMapping<'a>>>,
     read_medium_windows_inputs: std::sync::atomic::AtomicBool,
 }
 
@@ -43,6 +50,8 @@ impl<'a> InputContext<'a> {
             random_mmap_input: std::sync::atomic::AtomicBool::new(false),
             #[cfg(target_os = "linux")]
             mapped_inputs: std::sync::Mutex::new(Vec::new()),
+            #[cfg(target_os = "linux")]
+            shared_mappings: std::sync::Mutex::new(rustc_hash::FxHashMap::default()),
             read_medium_windows_inputs: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -201,8 +210,8 @@ pub fn mmap_input_meta_mode<'link>(
     } else {
         0
     };
-    let known_len = meta.and_then(|m| usize::try_from(m.len()).ok());
-    let data = mmap_opened(context, path, &file, known_len)?;
+    let known_len = meta.as_ref().and_then(|m| usize::try_from(m.len()).ok());
+    let data = mmap_opened(context, path, &file, known_len, meta.as_ref())?;
     // Null-link ledger: every file the link consumes, with the identity the
     // next invocation will re-check (see cache::try_null_link).
     cache::note_input(
@@ -234,7 +243,7 @@ pub fn mmap_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&
     }
     let path = &*remapped(context, path);
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    mmap_opened(context, path, &file, None)
+    mmap_opened(context, path, &file, None, None)
 }
 
 fn mmap_opened<'link>(
@@ -242,6 +251,7 @@ fn mmap_opened<'link>(
     path: &Path,
     file: &File,
     known_len: Option<usize>,
+    _metadata: Option<&std::fs::Metadata>,
 ) -> Result<&'link [u8]> {
     if context.record_dependencies {
         context
@@ -314,6 +324,56 @@ fn mmap_opened<'link>(
         Ok(None) => {}
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
+    #[cfg(target_os = "linux")]
+    let discovered = if _metadata.is_none() {
+        file.metadata().ok()
+    } else {
+        None
+    };
+    #[cfg(target_os = "linux")]
+    let metadata = _metadata.or(discovered.as_ref());
+    #[cfg(target_os = "linux")]
+    let known_len = known_len.or_else(|| metadata.and_then(|m| usize::try_from(m.len()).ok()));
+    #[cfg(target_os = "linux")]
+    if let Some(meta) = metadata.filter(|meta| meta.is_file() && meta.len() >= 64 << 10) {
+        // Repeated archives still get separate logical input occurrences.
+        // Share only their immutable bytes within this invocation, using the
+        // opened handle's identity and generation rather than its path. Keep
+        // independent files concurrent; only openings of the same file wait.
+        use std::os::unix::fs::MetadataExt;
+        let key = (
+            meta.dev(),
+            meta.ino(),
+            meta.len(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+        );
+        let slot = context
+            .shared_mappings
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(key)
+            .or_default()
+            .clone();
+        let mut mapped = slot.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(bytes) = *mapped {
+            return Ok(bytes);
+        }
+        let bytes = map_large(context, path, file, known_len)?;
+        *mapped = Some(bytes);
+        return Ok(bytes);
+    }
+    map_large(context, path, file, known_len)
+}
+
+fn map_large<'link>(
+    context: &InputContext<'link>,
+    path: &Path,
+    file: &File,
+    known_len: Option<usize>,
+) -> Result<&'link [u8]> {
     // Opening inputs does not scale, and it is worth knowing by how much:
     // instrumented on the mold self-link (715 inputs), the SUMMED per-input
     // work is 36.99 ms at one thread, 52.00 at four and 117.46 at sixteen —
@@ -405,6 +465,90 @@ mod tests {
     use super::*;
     use std::os::fd::FromRawFd;
     use std::os::unix::fs::FileExt;
+
+    #[test]
+    fn repeated_large_inputs_share_bytes_but_preserve_occurrences_and_identity() {
+        fn input() -> File {
+            let fd = unsafe { libc::memfd_create(c"bald-shared-test".as_ptr(), libc::MFD_CLOEXEC) };
+            assert!(fd >= 0);
+            let file = unsafe { File::from_raw_fd(fd) };
+            file.set_len(1 << 20).unwrap();
+            file.write_all_at(b"input", 0).unwrap();
+            file
+        }
+        let file = input();
+        let meta = file.metadata().unwrap();
+        let storage = LinkStorage::new();
+        let context = InputContext::new(
+            &storage,
+            cache::CacheHandles::new(None).recorder(),
+            true,
+            false,
+            None,
+        );
+        let pointers = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..16)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let data = mmap_opened(
+                            &context,
+                            Path::new("first"),
+                            &file,
+                            Some(1 << 20),
+                            Some(&meta),
+                        )
+                        .unwrap();
+                        assert_eq!(&data[..5], b"input");
+                        data.as_ptr() as usize
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert!(pointers.iter().all(|p| *p == pointers[0]));
+        let alias = file.try_clone().unwrap();
+        let data = mmap_opened(
+            &context,
+            Path::new("alias"),
+            &alias,
+            Some(1 << 20),
+            Some(&alias.metadata().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(data.as_ptr() as usize, pointers[0]);
+        let unknown_length = mmap_opened(&context, Path::new("alias"), &alias, None, None).unwrap();
+        assert_eq!(unknown_length.as_ptr(), data.as_ptr());
+        assert_eq!(context.mapped_inputs.lock().unwrap().len(), 1);
+        assert_eq!(
+            context.dependencies(),
+            [PathBuf::from("first"), PathBuf::from("alias")]
+        );
+        let other = input();
+        let distinct = mmap_opened(
+            &context,
+            Path::new("first"),
+            &other,
+            Some(1 << 20),
+            Some(&other.metadata().unwrap()),
+        )
+        .unwrap();
+        assert_ne!(distinct.as_ptr(), data.as_ptr());
+        file.set_len(2 << 20).unwrap();
+        let grown = mmap_opened(
+            &context,
+            Path::new("first"),
+            &file,
+            Some(2 << 20),
+            Some(&file.metadata().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(grown.len(), 2 << 20);
+        assert_ne!(grown.as_ptr(), data.as_ptr());
+        assert_eq!(context.mapped_inputs.lock().unwrap().len(), 3);
+    }
 
     #[test]
     fn discarding_input_ptes_preserves_mappings_and_file_bytes() {

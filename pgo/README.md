@@ -39,3 +39,12 @@ gate (worst +1.36%). The full article matrix still contains losses; see
 `placement-pgo-vs-mold.json` in the large-C++ record. All 144 older captured
 correctness replays pass, but the old timing report belongs to an earlier
 executable.
+
+
+The shared-mapping refresh retains per-occurrence input semantics while
+sharing repeated read-only file mappings within a link. It also refines
+multi-GiB non-GC links from sixteen to at most 32 physical-core workers.
+The matching profile passes the original instruction gate and all 144
+captured correctness replays. See `shared-workers-pgo-vs-mold.json` and the
+large-C++ record for competitive results; the all-wins requirement remains
+separate from instruction-count and correctness acceptance.

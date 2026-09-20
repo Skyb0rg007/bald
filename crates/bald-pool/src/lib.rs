@@ -277,6 +277,25 @@ fn expanded_refinement_workers_for_capacity(
     )
 }
 
+/// Widen measured multi-GiB non-GC work while respecting explicit controls.
+pub fn large_expansion_workers(
+    environment: bald_env::WorkerConfig,
+    requested: Option<usize>,
+    current: usize,
+    bytes: u64,
+    gc_sections: bool,
+) -> Option<usize> {
+    if gc_sections || !allows_automatic_route(environment, requested) {
+        return None;
+    }
+    PRODUCTION.large_expansion(current, bytes, usize::MAX)?;
+    PRODUCTION.large_expansion(
+        current,
+        bytes,
+        TopologySnapshot::current().physical_cores(),
+    )
+}
+
 pub fn build_sized(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,
@@ -468,6 +487,21 @@ pub fn build_seeded(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn large_expansion_preserves_explicit_widths_and_gc_routes() {
+        let environment = bald_env::WorkerConfig::default();
+        for requested in [0, 1, 4, 16, 32, 96] {
+            assert_eq!(
+                super::large_expansion_workers(environment, Some(requested), 16, 8 << 30, false),
+                None
+            );
+        }
+        assert_eq!(
+            super::large_expansion_workers(environment, None, 16, 8 << 30, true),
+            None
+        );
+    }
+
     #[test]
     fn small_pe_route_preserves_explicit_workers() {
         for requested in [0, 1, 4, 16, 96] {
