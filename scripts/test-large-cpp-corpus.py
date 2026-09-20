@@ -2,12 +2,19 @@
 """Input corruption must not turn a partial or changed corpus into a valid run."""
 
 import os
+import contextlib
+import hashlib
+import importlib.util
+import io
+import sys
+import tarfile
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import large_cpp_corpus as corpus
+import bench_host
 
 
 class CorpusIntegrityTests(unittest.TestCase):
@@ -32,6 +39,68 @@ class CorpusIntegrityTests(unittest.TestCase):
                 corpus.save_inventory(root)
                 with self.assertRaisesRegex(RuntimeError, "pinned corpus"):
                     corpus.verify_inventory(root)
+
+    def test_preparer_extracts_only_pinned_workloads_and_rejects_bad_archive(self):
+        spec = importlib.util.spec_from_file_location(
+            "prepare_large_cpp", Path(__file__).with_name("prepare-large-cpp-corpus.py")
+        )
+        prepare = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prepare)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            for name in (*corpus.WORKLOADS, "unrelated"):
+                (source / name).mkdir(parents=True)
+                (source / name / "rsp").write_bytes(b"input.o\n")
+                (source / name / "input.o").write_bytes(name.encode())
+            archive = root / "bench.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                tar.add(source, arcname="bench")
+            identity = dict(
+                ARCHIVE_MD5=hashlib.md5(archive.read_bytes()).hexdigest(),
+                ARCHIVE_BYTES=archive.stat().st_size,
+            )
+            pinned = root / "pinned.gz"
+            destination = root / "prepared"
+            with (
+                patch.multiple(corpus, **identity),
+                patch.multiple(prepare, **identity),
+                patch.object(corpus, "PINNED_MANIFEST", pinned),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "prepare",
+                        "--archive",
+                        str(archive),
+                        "--destination",
+                        str(destination),
+                    ],
+                ),
+            ):
+                corpus.save_inventory(source)
+                pinned.write_bytes((source / "bald-corpus.json.gz").read_bytes())
+                with contextlib.redirect_stdout(io.StringIO()):
+                    prepare.main()
+                self.assertEqual(
+                    corpus.inventory(source), corpus.inventory(destination / "bench")
+                )
+                self.assertFalse((destination / "bench" / "unrelated").exists())
+                archive.write_bytes(b"corrupted")
+                with self.assertRaisesRegex(RuntimeError, "checksum"):
+                    prepare.main()
+
+    def test_competing_build_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            process = root / "123"
+            process.mkdir()
+            (process / "comm").write_text("cargo\n")
+            with patch.object(bench_host, "Path", return_value=root):
+                with self.assertRaisesRegex(RuntimeError, "compiler interference"):
+                    bench_host.assert_no_compilers()
+                (process / "comm").write_text("bald\n")
+                bench_host.assert_no_compilers()
 
     def test_missing_workload_is_not_silently_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -14,6 +14,7 @@ import statistics
 import subprocess
 import tempfile
 
+from bench_host import assert_no_compilers
 from bench_env import controlled_environment
 from bench_exec import run
 from bench_manifest import (
@@ -148,9 +149,11 @@ def main():
                             output = outputs[arm]
                             if not reuse:
                                 output.unlink(missing_ok=True)
+                            assert_no_compilers()
                             ms, code, drained, err = run(
                                 commands[arm], cwd=cwd, environment=env, timeout=300
                             )
+                            assert_no_compilers()
                             if code or not drained:
                                 raise RuntimeError(f"{key} {arm} failed: {code} {err}")
                             if idx == 0:
