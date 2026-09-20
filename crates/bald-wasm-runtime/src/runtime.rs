@@ -1,6 +1,6 @@
 //! Startup for shared static memory. Ordinary data is initialized once across
 //! instances; TLS templates remain available for runtime-allocated thread areas.
-use crate::binary::{sint, uint};
+use bald_wasm_binary::binary::{sint, uint};
 
 #[derive(Clone)]
 pub struct Segment {

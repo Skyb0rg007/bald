@@ -1,5 +1,6 @@
-use crate::{binary::*, object::*};
+use crate::object::*;
 use anyhow::{Context, Result, bail, ensure};
+use bald_wasm_binary::binary::{blob, name, pointer, section, uint, uint_len};
 use hashbrown::HashSet;
 use std::collections::BTreeMap;
 
@@ -641,7 +642,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 let end = output
                     .len()
                     .checked_add(1)?
-                    .checked_add(crate::binary::uint_len(size))?
+                    .checked_add(uint_len(size))?
                     .checked_add(size as usize)?;
                 if end <= output.capacity() {
                     return None;

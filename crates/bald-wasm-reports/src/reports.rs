@@ -92,7 +92,7 @@ pub fn map(
     imported_functions: u32,
     symbols: Vec<MapSymbol>,
 ) -> Result<()> {
-    use crate::binary::Reader;
+    use bald_wasm_binary::binary::Reader;
     use std::fmt::Write;
     if !opts.print_map && opts.map.is_none() {
         return Ok(());

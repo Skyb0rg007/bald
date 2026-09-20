@@ -35,10 +35,10 @@ pub fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
     }
 }
 
-pub struct ArchiveName<'a> {
-    pub hash: u64,
-    pub name: std::borrow::Cow<'a, [u8]>,
-    pub id: usize,
+struct ArchiveName<'a> {
+    hash: u64,
+    name: std::borrow::Cow<'a, [u8]>,
+    id: usize,
 }
 impl bald_name_table::NameEntry<()> for ArchiveName<'_> {
     type Id = usize;
@@ -55,7 +55,7 @@ impl bald_name_table::NameEntry<()> for ArchiveName<'_> {
 
 #[derive(Default)]
 pub struct ArchiveNames<'a> {
-    pub ids: hashbrown::HashTable<ArchiveName<'a>>,
+    ids: hashbrown::HashTable<ArchiveName<'a>>,
 }
 impl<'a> ArchiveNames<'a> {
     pub fn lookup(&self, name: &[u8]) -> Option<usize> {
@@ -573,6 +573,25 @@ mod tests {
     use super::*;
     use bald_llvm_lto_types::ModuleMetadata;
     use bald_pe_driver_lto::lto::summary;
+    #[test]
+    fn archive_names_preserve_borrows_and_owned_names_across_growth() {
+        let mut names = ArchiveNames::default();
+        let borrowed = b"borrowed";
+        let id = names.intern_borrowed(borrowed);
+        assert_eq!(names.intern(borrowed), id);
+        assert_eq!(names.intern_owned(borrowed.to_vec()), id);
+        for i in 0..1024 {
+            let name = format!("symbol_{i}").into_bytes();
+            let id = names.intern_owned(name.clone());
+            assert_eq!(names.lookup(&name), Some(id));
+            assert_eq!(names.intern(&name), id);
+        }
+        let entry = names.ids.iter().find(|entry| entry.id == id).unwrap();
+        assert!(matches!(entry.name, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(entry.name.as_ptr(), borrowed.as_ptr());
+        assert_eq!(names.ids.len(), 1025);
+    }
+
     #[test]
     fn symbol_views_preserve_resolution_kinds_and_directives() {
         let metadata = ModuleMetadata {

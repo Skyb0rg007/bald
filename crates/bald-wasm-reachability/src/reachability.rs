@@ -293,11 +293,8 @@ pub fn mark(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        binary::{blob, name, section, uint},
-        object::Comdat,
-        values::ResolutionCache,
-    };
+    use crate::{object::Comdat, values::ResolutionCache};
+    use bald_wasm_binary::binary::{blob, name, section, uint};
 
     fn fixture(edges: &[Vec<usize>]) -> Vec<u8> {
         let mut bytes = b"\0asm\x01\0\0\0".to_vec();

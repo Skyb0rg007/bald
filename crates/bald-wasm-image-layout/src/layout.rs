@@ -1,6 +1,7 @@
-use crate::{Options, binary::*, object::*};
+use crate::{Options, object::*};
 use anyhow::{Context, Result, ensure};
 use bald_ragged_table::RaggedTable;
+use bald_wasm_binary::binary::{uint, uint_len};
 use bald_wasm_definitions::definitions::Definitions;
 use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -323,7 +324,7 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
     let mut code_offsets = bald_wasm_compress::compress::locations::Locations::new(
         objects.iter().map(|object| object.code.len()),
     );
-    let mut code_offset = crate::binary::uint_len(function_count) as u32;
+    let mut code_offset = uint_len(function_count) as u32;
     for group in functions.chunk_by(|a, b| a.0 == b.0) {
         let oi = group[0].0;
         let object = &objects[oi];
@@ -336,7 +337,7 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
         {
             for &(_, ci) in group {
                 let body_len: u32 = object.code[ci].bytes.len().try_into()?;
-                code_offset += crate::binary::uint_len(body_len) as u32;
+                code_offset += uint_len(body_len) as u32;
                 starts[ci] = code_offset;
                 code_offset = code_offset
                     .checked_add(body_len)
@@ -362,7 +363,7 @@ pub fn prepare<'ctx, 'a>(input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>, Lay
                 body.len(),
             );
             let body_len: u32 = body.len().try_into()?;
-            code_offset += crate::binary::uint_len(body_len) as u32;
+            code_offset += uint_len(body_len) as u32;
             location.start = code_offset;
             code_offsets.insert((oi, ci), location);
             code_offset = code_offset

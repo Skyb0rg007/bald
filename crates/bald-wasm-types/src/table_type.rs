@@ -1,5 +1,5 @@
-use crate::binary::*;
 use anyhow::{Result, ensure};
+use bald_wasm_binary::binary::{Reader, uint};
 pub const INDIRECT: &str = "__indirect_function_table";
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TableType {

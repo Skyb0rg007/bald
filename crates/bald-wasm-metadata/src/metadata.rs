@@ -1,4 +1,5 @@
-use crate::{binary::*, object::Object};
+use crate::object::Object;
+use bald_wasm_binary::binary::{blob, name, section, uint, uint_len};
 use std::collections::BTreeMap;
 
 pub fn append(

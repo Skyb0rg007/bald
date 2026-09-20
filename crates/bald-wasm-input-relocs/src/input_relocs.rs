@@ -1,7 +1,7 @@
-use crate::binary::Reader;
 use crate::discarded;
 use crate::object::*;
 use anyhow::{Context, Result, ensure};
+use bald_wasm_binary::binary::Reader;
 pub fn parse_relocations(
     object: &mut Object<'_>,
     sections: &[u8],

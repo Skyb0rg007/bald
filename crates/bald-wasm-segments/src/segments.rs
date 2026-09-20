@@ -57,7 +57,7 @@ fn data_header<'a>(
     segments: impl Iterator<Item = (Option<u64>, &'a [u8])>,
     memory64: bool,
 ) -> Result<Option<(Vec<u8>, usize)>> {
-    use crate::binary::{pointer, uint};
+    use bald_wasm_binary::binary::{pointer, uint};
     let mut header = Vec::with_capacity(24);
     let mut count = 0u32;
     let mut size = 0usize;
@@ -97,7 +97,7 @@ fn write_data_parts<'a>(
     segments: impl Iterator<Item = (Option<u64>, &'a [u8])>,
     memory64: bool,
 ) -> Result<()> {
-    use crate::binary::{pointer, uint};
+    use bald_wasm_binary::binary::{pointer, uint};
     output.write_all(header)?;
     let mut header = Vec::with_capacity(24);
     for (address, bytes) in segments {
@@ -363,11 +363,11 @@ pub fn rewrite_code<'b>(
         (object.code_element_refs.get(ci), true),
     ] {
         for &(offset, index) in refs.into_iter().flatten() {
-            let mut reader = crate::binary::Reader::new(&bytes[offset..]);
+            let mut reader = bald_wasm_binary::binary::Reader::new(&bytes[offset..]);
             reader.u32()?;
             let width = reader.pos;
             let mut encoded = vec![];
-            crate::binary::uint(
+            bald_wasm_binary::binary::uint(
                 &mut encoded,
                 if element {
                     element_index(index)
@@ -470,7 +470,7 @@ mod tests {
     use super::*;
     #[test]
     fn direct_data_matches_buffered_encoding() {
-        use crate::binary::{blob, pointer, section, uint};
+        use bald_wasm_binary::binary::{blob, pointer, section, uint};
         let payloads: Vec<_> = [0, 1, 127, 128, 16383, 16384]
             .into_iter()
             .map(|len| vec![0x5a; len])

@@ -2,7 +2,7 @@
 //! Any unsupported shape keeps the complete decoder and its error precedence.
 mod reader;
 use super::{Chunk, Object, Symbol};
-use crate::binary::Reader;
+use bald_wasm_binary::binary::Reader;
 
 fn ordinary_list(bytes: &[u8], chunk: &Chunk<'_>, symbols: &[Symbol<'_>]) -> Option<u8> {
     let mut reader = reader::Reader::new(bytes);
@@ -97,7 +97,7 @@ pub(super) fn filter(object: &mut Object<'_>, sections: usize, lists: &mut Vec<&
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::binary::{sint, uint};
+    use bald_wasm_binary::binary::{sint, uint};
 
     #[test]
     fn cached_indices_still_check_kind_bounds_and_layout() {

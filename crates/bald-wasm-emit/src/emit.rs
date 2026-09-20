@@ -2,11 +2,11 @@
 //! code remain in the linker; partial links share the relocation encoder.
 
 use crate::Options;
-use crate::binary::*;
 use crate::object::Object;
 use crate::object::Reloc;
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::Ref;
+use bald_wasm_binary::binary::{Reader, blob, name, section, sint, uint, uint_bytes};
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
 
@@ -57,7 +57,7 @@ pub fn code_bodies(
                 .end
                 .checked_sub(range.start)
                 .context("invalid code body range")?;
-            let (header, header_len) = crate::binary::uint_bytes(size.try_into()?);
+            let (header, header_len) = uint_bytes(size.try_into()?);
             let header = &header[..header_len];
             ensure!(
                 cursor.checked_add(header.len()) == Some(range.start),

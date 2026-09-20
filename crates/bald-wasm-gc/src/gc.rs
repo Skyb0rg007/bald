@@ -1,6 +1,7 @@
 use crate::reachable::Reachable;
-use crate::{Options, binary::*, object::*};
+use crate::{Options, object::*};
 use anyhow::{Context, Result, bail, ensure};
+use bald_wasm_binary::binary::{blob, name, section, uint};
 use hashbrown::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 

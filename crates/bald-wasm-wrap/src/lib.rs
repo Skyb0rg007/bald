@@ -3,8 +3,6 @@ pub mod wrap;
 
 use bald_wasm_options::Options;
 
-use bald_wasm_binary::binary;
-
 use bald_wasm_resolution::link;
 
 use bald_wasm_lto::lto;

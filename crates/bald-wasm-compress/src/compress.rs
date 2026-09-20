@@ -1,11 +1,9 @@
 //! Rewrite indexed operands and relocation padding in original coordinates.
 pub mod locations;
 
-use crate::{
-    binary::{Reader, sint, uint_bytes},
-    object::Reloc,
-};
+use crate::object::Reloc;
 use anyhow::{Context, Result, ensure};
+use bald_wasm_binary::binary::{Reader, sint, uint_bytes};
 
 #[derive(Default)]
 pub struct Location {
@@ -204,7 +202,7 @@ mod tests {
             input.push(0x0b);
             let (output, location) = body(&input, &[reloc(0, 1)]).unwrap();
             let mut expected = vec![0x10];
-            crate::binary::uint(&mut expected, value);
+            bald_wasm_binary::binary::uint(&mut expected, value);
             expected.push(0x0b);
             assert_eq!(output, expected);
             assert_eq!(location.address(1).unwrap(), 1);

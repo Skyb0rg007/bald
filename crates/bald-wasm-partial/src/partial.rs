@@ -3,10 +3,10 @@
 use crate::values::IndexedValues;
 
 use crate::Options;
-use crate::binary::*;
 use crate::object::*;
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::Ref;
+use bald_wasm_binary::binary::{blob, name, pointer, section, uint};
 use hashbrown::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 

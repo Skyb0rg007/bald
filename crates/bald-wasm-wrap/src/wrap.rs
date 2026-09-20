@@ -1,8 +1,9 @@
 //! Redirect symbol references while retaining an independently resolvable alias
 //! for the original body. Partial output writes that alias under its original
 //! name, so later objects still see the unwrapped definition.
-use crate::{Options, binary::*, link::function_type_index, object::Object};
+use crate::{Options, link::function_type_index, object::Object};
 use anyhow::{Result, ensure};
+use bald_wasm_binary::binary::{blob, section, uint};
 use hashbrown::HashSet;
 
 pub fn needed(
@@ -142,4 +143,4 @@ pub fn apply<'a>(
     Ok(())
 }
 // Keep the symbol variable's natural name without shadowing the binary writer.
-use crate::binary::name as name_write;
+use bald_wasm_binary::binary::name as name_write;

@@ -1,7 +1,5 @@
 use anyhow::{Context, Result};
 use bald_input_storage::par_collect_ok;
-#[cfg(test)]
-use bald_pe_driver_extract::ArchiveNames;
 use bald_pe_driver_extract::ParsedCoff;
 use rayon::prelude::*;
 
@@ -85,25 +83,6 @@ pub fn load_unique_inputs<'a>(
 mod input_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    #[test]
-    fn archive_names_preserve_borrows_and_owned_names_across_growth() {
-        let mut names = ArchiveNames::default();
-        let borrowed = b"borrowed";
-        let id = names.intern_borrowed(borrowed);
-        assert_eq!(names.intern(borrowed), id);
-        assert_eq!(names.intern_owned(borrowed.to_vec()), id);
-        for i in 0..1024 {
-            let name = format!("symbol_{i}").into_bytes();
-            let id = names.intern_owned(name.clone());
-            assert_eq!(names.lookup(&name), Some(id));
-            assert_eq!(names.intern(&name), id);
-        }
-        let entry = names.ids.iter().find(|entry| entry.id == id).unwrap();
-        assert!(matches!(entry.name, std::borrow::Cow::Borrowed(_)));
-        assert_eq!(entry.name.as_ptr(), borrowed.as_ptr());
-        assert_eq!(names.ids.len(), 1025);
-    }
 
     #[test]
     fn repeated_paths_share_one_read_but_retain_all_occurrences() {

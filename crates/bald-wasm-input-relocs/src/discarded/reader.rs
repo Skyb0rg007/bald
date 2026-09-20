@@ -51,14 +51,14 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
     fn compare(bytes: &[u8]) {
-        let mut expected = crate::binary::Reader::new(bytes);
+        let mut expected = bald_wasm_binary::binary::Reader::new(bytes);
         let old = expected.u32().ok();
         let mut actual = Reader::new(bytes);
         assert_eq!(actual.u32(), old, "u32 {bytes:?}");
         if old.is_some() {
             assert_eq!(bytes.len() - actual.rest.len(), expected.pos);
         }
-        let mut expected = crate::binary::Reader::new(bytes);
+        let mut expected = bald_wasm_binary::binary::Reader::new(bytes);
         let old = expected.i32().ok().map(|_| ());
         let mut actual = Reader::new(bytes);
         assert_eq!(actual.s32(), old, "i32 {bytes:?}");
@@ -70,7 +70,7 @@ mod tests {
     fn proof_fields_match_full_width_padding_truncation_and_overflow() {
         for value in [0, 1, 63, 64, 127, 128, 16383, 16384, u32::MAX / 2, u32::MAX] {
             let mut bytes = Vec::new();
-            crate::binary::uint(&mut bytes, value);
+            bald_wasm_binary::binary::uint(&mut bytes, value);
             loop {
                 for end in 0..=bytes.len() {
                     compare(&bytes[..end]);
@@ -101,7 +101,7 @@ mod tests {
             i32::MAX,
         ] {
             let mut bytes = Vec::new();
-            crate::binary::sint(&mut bytes, value);
+            bald_wasm_binary::binary::sint(&mut bytes, value);
             loop {
                 for end in 0..=bytes.len() {
                     compare(&bytes[..end]);
