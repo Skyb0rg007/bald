@@ -186,6 +186,11 @@ pub fn threads(environment: bald_env::WorkerConfig, requested: Option<usize>) ->
     automatic_threads(TopologySnapshot::current())
 }
 
+/// Restrict automatic large-link placement before any worker pools exist.
+pub fn prefer_distinct_physical_cores() {
+    TopologySnapshot::prefer_distinct_physical_cores();
+}
+
 fn automatic_threads(topology: TopologySnapshot) -> usize {
     // A verified performance-only mask deliberately excludes efficiency cores.
     if let Some(p) = topology.performance_cores() {

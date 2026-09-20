@@ -72,6 +72,7 @@ pub struct StorageOwnerInner {
     owned: std::sync::atomic::AtomicPtr<OwnedHeader>,
     name_hash: bald_input_name::NameHashContext,
     one_shot: bool,
+    mappings: std::sync::atomic::AtomicPtr<Mapping>,
 }
 
 impl StorageOwner {
@@ -112,6 +113,7 @@ impl StorageOwner {
                 owned: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
                 name_hash: bald_input_name::NameHashContext::default(),
                 one_shot,
+                mappings: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
             }),
         }
     }
@@ -130,6 +132,80 @@ impl StorageOwner {
         // SAFETY: the node is retained until `self` is dropped, and the
         // returned borrow prevents that drop while the reference is live.
         unsafe { node.as_ref() }
+    }
+
+    pub fn retain_mapping(&self, mapping: Mapping) -> &Mapping {
+        let mapping = self.retain(mapping);
+        let pointer = mapping as *const Mapping as *mut Mapping;
+        let mut head = self
+            .inner
+            .mappings
+            .load(std::sync::atomic::Ordering::Relaxed);
+        loop {
+            mapping
+                .next
+                .store(head, std::sync::atomic::Ordering::Relaxed);
+            match self.inner.mappings.compare_exchange_weak(
+                head,
+                pointer,
+                std::sync::atomic::Ordering::Release,
+                std::sync::atomic::Ordering::Relaxed,
+            ) {
+                Ok(_) => return mapping,
+                Err(actual) => head = actual,
+            }
+        }
+    }
+
+    /// Reclaim anonymous arena pages in parallel, then terminate successfully.
+    /// # Safety
+    /// All link work, reports, persistence and scoped destructors must be done.
+    /// No thread may subsequently access arena contents. The owner and mapping
+    /// metadata must remain retained outside the arenas until process exit.
+    #[cfg(target_os = "linux")]
+    pub unsafe fn exit_after_arena_cleanup(&self, workers: usize) -> ! {
+        assert!(self.is_one_shot());
+        let mut chunks = Vec::new();
+        let mut bytes = 0usize;
+        let mut next = self
+            .inner
+            .mappings
+            .load(std::sync::atomic::Ordering::Acquire);
+        while !next.is_null() {
+            // SAFETY: this owner's retained mapping records are stable and live.
+            let mapping = unsafe { &*next };
+            bytes = bytes.saturating_add(mapping.size);
+            for offset in (0..mapping.size).step_by(128 << 20) {
+                chunks.push((
+                    mapping.address() as usize + offset,
+                    (mapping.size - offset).min(128 << 20),
+                ));
+            }
+            next = mapping.next.load(std::sync::atomic::Ordering::Relaxed);
+        }
+        if bytes >= 256 << 20 {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let limit = if bytes < 2 << 30 { 4 } else { 16 };
+            let workers = workers.clamp(1, limit).min(chunks.len());
+            let discard = || loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(&(address, len)) = chunks.get(index) else {
+                    break;
+                };
+                // SAFETY: disjoint anonymous page-aligned ranges; the caller
+                // promises that their contents are never reused.
+                unsafe {
+                    libc::madvise(address as *mut _, len, libc::MADV_DONTNEED);
+                }
+            };
+            std::thread::scope(|scope| {
+                for _ in 1..workers {
+                    scope.spawn(discard);
+                }
+                discard();
+            });
+        }
+        std::process::exit(0)
     }
 
     pub fn retain_ptr<'link, T: Send + 'link>(&'link self, value: T) -> std::ptr::NonNull<T> {
@@ -425,7 +501,7 @@ impl AlignArena {
                     0,
                 );
                 if raw != libc::MAP_FAILED {
-                    let mapping = storage.retain(Mapping::new(raw.cast(), bytes, 1));
+                    let mapping = storage.retain_mapping(Mapping::new(raw.cast(), bytes, 1));
                     return ArenaBlock {
                         bytes: std::slice::from_raw_parts_mut(mapping.address(), mapping.size),
                         drops: &mapping.drop_heads[0],
@@ -487,7 +563,7 @@ impl AlignArena {
                 libc::munmap((addr + size) as *mut libc::c_void, tail);
             }
             Self::advise_huge(addr as *mut libc::c_void, size);
-            let mapping = storage.retain(Mapping::new(addr as *mut u8, size, 1));
+            let mapping = storage.retain_mapping(Mapping::new(addr as *mut u8, size, 1));
             ArenaBlock {
                 bytes: std::slice::from_raw_parts_mut(mapping.address(), mapping.size),
                 drops: &mapping.drop_heads[0],
@@ -528,7 +604,7 @@ impl AlignArena {
         // SAFETY: VirtualAlloc returned a private, writable, demand-zero
         // allocation of exactly `size` bytes. StorageOwner retains the block.
         // SAFETY: VirtualAlloc returned this uniquely owned mapping.
-        let mapping = storage.retain(unsafe { Mapping::new(raw.cast::<u8>(), size, 1) });
+        let mapping = storage.retain_mapping(unsafe { Mapping::new(raw.cast::<u8>(), size, 1) });
         ArenaBlock {
             bytes: unsafe { std::slice::from_raw_parts_mut(mapping.address(), mapping.size) },
             drops: &mapping.drop_heads[0],
@@ -607,6 +683,7 @@ pub struct Mapping {
     /// transfer to the final owner explicit. It is loaded only on cold block
     /// installation and destruction paths.
     address: std::sync::atomic::AtomicPtr<u8>,
+    next: std::sync::atomic::AtomicPtr<Mapping>,
     size: usize,
     drop_heads: Vec<DropHead>,
 }
@@ -621,6 +698,7 @@ impl Mapping {
     pub unsafe fn new(address: *mut u8, size: usize, heads: usize) -> Self {
         Self {
             address: std::sync::atomic::AtomicPtr::new(address),
+            next: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
             size,
             drop_heads: (0..heads).map(|_| DropHead::new()).collect(),
         }

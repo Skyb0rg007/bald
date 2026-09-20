@@ -38,6 +38,38 @@ impl TopologySnapshot {
         placed_topology()
     }
 
+    /// Prefer up to 32 distinct physical cores on large homogeneous SMT hosts.
+    /// Call before creating workers, which inherit the calling thread's mask.
+    /// Explicit thread choices and workload eligibility belong to the caller.
+    pub fn prefer_distinct_physical_cores() {
+        #[cfg(target_os = "linux")]
+        {
+            // Hybrid placement has its own measured policy. Keep at least
+            // sixteen runnable cores for the large-link worker pools.
+            if performance_cpu_mask().is_some() {
+                return;
+            }
+            let Some(current) = CpuMask::current() else {
+                return;
+            };
+            if logical_per_core(&current) <= 1 {
+                return;
+            }
+            let Some(desired) = distinct_core_mask(&current, |cpu| {
+                let path =
+                    format!("/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list");
+                parse_cpu_list(&std::fs::read_to_string(path).ok()?)
+            }) else {
+                return;
+            };
+            if desired.count() >= 16 && desired.count() < current.count() {
+                // This only narrows the inherited mask. Subsequent pool sizing
+                // takes a new kernel snapshot, including when installation fails.
+                let _ = desired.set_current();
+            }
+        }
+    }
+
     pub fn logical_cpus(self) -> usize {
         self.logical_cpus
     }
@@ -230,6 +262,38 @@ fn parse_cpu_list(input: &str) -> Option<CpuMask> {
 }
 
 #[cfg(target_os = "linux")]
+fn distinct_core_mask(
+    current: &CpuMask,
+    mut siblings: impl FnMut(usize) -> Option<CpuMask>,
+) -> Option<CpuMask> {
+    let mut selected = CpuMask::empty();
+    let mut seen = CpuMask::empty();
+    for cpu in 0..libc::CPU_SETSIZE as usize {
+        if !current.contains(cpu) || seen.contains(cpu) {
+            continue;
+        }
+        let group = siblings(cpu)?.intersection(current);
+        // Fail closed on incomplete or inconsistent topology rather than
+        // accidentally selecting two siblings or dropping an unknown core.
+        if !group.contains(cpu) || group.intersection(&seen).count() != 0 {
+            return None;
+        }
+        selected.insert(cpu);
+        // The largest automatic writer pool uses 32 workers. Preserve room
+        // for overlap without spreading a smaller pool over every SMT sibling.
+        if selected.count() == 32 {
+            break;
+        }
+        for member in 0..libc::CPU_SETSIZE as usize {
+            if group.contains(member) {
+                seen.insert(member);
+            }
+        }
+    }
+    Some(selected)
+}
+
+#[cfg(target_os = "linux")]
 fn performance_cpu_mask() -> Option<CpuMask> {
     if !std::path::Path::new("/sys/devices/cpu_atom/cpus").exists() {
         return None;
@@ -395,6 +459,69 @@ pub fn topology() -> (usize, Option<usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn distinct_cores_stay_inside_the_inherited_mask() {
+        let current = parse_cpu_list("1,3,8-9").unwrap();
+        let selected = distinct_core_mask(&current, |cpu| {
+            parse_cpu_list(match cpu {
+                1 => "0-1",
+                3 => "2-3",
+                8 => "8-9",
+                _ => panic!("already-seen sibling was queried"),
+            })
+        })
+        .unwrap();
+        assert_eq!(selected.count(), 3);
+        assert!(selected.is_subset_of(&current));
+        assert!(selected.contains(1) && selected.contains(3) && selected.contains(8));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn incomplete_or_inconsistent_siblings_do_not_produce_a_mask() {
+        let current = parse_cpu_list("0-3").unwrap();
+        assert!(distinct_core_mask(&current, |_| None).is_none());
+        assert!(distinct_core_mask(&current, |_| parse_cpu_list("1-3")).is_none());
+        assert!(
+            distinct_core_mask(&current, |cpu| {
+                parse_cpu_list(if cpu == 0 { "0-1" } else { "1-3" })
+            })
+            .is_none()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn distinct_core_budget_keeps_at_most_32_cores() {
+        let current = parse_cpu_list("0-79").unwrap();
+        let selected = distinct_core_mask(&current, |cpu| {
+            parse_cpu_list(&format!("{}-{}", cpu & !1, (cpu & !1) + 1))
+        })
+        .unwrap();
+        assert_eq!(selected.count(), 32);
+        assert!(selected.is_subset_of(&current));
+        assert!(selected.contains(62));
+        assert!(!selected.contains(63) && !selected.contains(64));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn placement_does_not_change_the_calling_threads_parent_mask() {
+        let before = CpuMask::current().unwrap();
+        std::thread::spawn(|| {
+            let before = CpuMask::current().unwrap();
+            TopologySnapshot::prefer_distinct_physical_cores();
+            let after = CpuMask::current().unwrap();
+            assert!(after.count() > 0 && after.is_subset_of(&before));
+            assert!(after.count() == before.count() || (16..=32).contains(&after.count()));
+        })
+        .join()
+        .unwrap();
+        let after = CpuMask::current().unwrap();
+        assert!(before.is_subset_of(&after) && after.is_subset_of(&before));
+    }
 
     #[test]
     fn capacity_uses_the_captured_affinity() {

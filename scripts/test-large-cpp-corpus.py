@@ -15,9 +15,23 @@ from unittest.mock import patch
 
 import large_cpp_corpus as corpus
 import bench_host
+import bench_manifest
 
 
 class CorpusIntegrityTests(unittest.TestCase):
+    @unittest.skipUnless(Path("/dev/shm").is_dir(), "requires Linux shared memory")
+    def test_trace_keeps_regular_shared_memory_inputs(self):
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:
+            source = Path(tmp) / "input.o"
+            source.write_bytes(b"object")
+            trace = Path(tmp) / "trace"
+            trace.write_text("\n".join(
+                f'openat(AT_FDCWD, "{path}", O_RDONLY) = 3<{path}>'
+                for path in (source, "/dev/null", "/proc/self/maps", "/sys/kernel/uevent_seqnum")
+            ))
+            self.assertEqual(bench_manifest.parse_strace_inputs(trace), [source])
+            self.assertEqual(bench_manifest.parse_strace_inputs(trace, [source]), [])
+
     def test_combined_win_gate_rejects_errors_ties_and_missing_results(self):
         spec = importlib.util.spec_from_file_location("combined_corpus", Path(__file__).with_name("bench-corpus.py"))
         module = importlib.util.module_from_spec(spec)

@@ -8,6 +8,7 @@ The fixed default matrix has 16 ext4 cells; tmpfs is a separate diagnostic.
 
 import argparse
 import json
+import os
 from pathlib import Path
 import platform
 import statistics
@@ -28,6 +29,19 @@ from bench_stats import balanced_arm_orders, paired_ratio
 from elf_exports import dynamic_exports
 from large_cpp_corpus import WORKLOADS, verify_inventory
 from large_cpp_validate import runtime_environment, smoke, validate_reused_bytes
+
+
+
+def output_controls(root: Path) -> dict:
+    controls = linux_host_controls()
+    space = os.statvfs(root)
+    controls["output_storage"] = {
+        "path": str(root.resolve()),
+        "total_bytes": space.f_blocks * space.f_frsize,
+        "free_bytes": space.f_bfree * space.f_frsize,
+        "available_unprivileged_bytes": space.f_bavail * space.f_frsize,
+    }
+    return controls
 
 
 def main():
@@ -62,7 +76,7 @@ def main():
         "input_manifest_sha256": manifest_hash,
         "inputs": str(inputs),
         "host": platform.uname()._asdict(),
-        "host_controls": linux_host_controls(),
+        "host_controls": output_controls(args.output_root),
         "rounds": args.rounds,
         "filesystem": args.filesystem,
         "cache": "off",
@@ -104,6 +118,8 @@ def main():
                     raise RuntimeError(
                         f"{workload} {arm} provenance link failed: {stderr}"
                     )
+                if (cwd / "rsp").resolve() not in opened:
+                    raise RuntimeError(f"{workload} {arm} trace missed its response file")
                 identities = file_identities(opened)
                 report.setdefault("resolved_inputs", {})[workload + "." + arm] = (
                     identities
@@ -151,7 +167,7 @@ def main():
                         "samples": [],
                         "validation": {},
                         "rival_over_bald": {},
-                        "host_controls_before": linux_host_controls(),
+                        "host_controls_before": output_controls(args.output_root),
                     }
                     report["cells"].append(cell)
                     hashes, identities = {}, {}
@@ -202,7 +218,7 @@ def main():
                             )
                             if not reuse:
                                 output.unlink()
-                    cell["host_controls_after"] = linux_host_controls()
+                    cell["host_controls_after"] = output_controls(args.output_root)
                     values = {
                         arm: [
                             s["ms"]

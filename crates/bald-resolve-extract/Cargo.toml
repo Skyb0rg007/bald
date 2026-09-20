@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 anyhow.workspace = true
 rayon.workspace = true
-hashbrown.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }

@@ -9,6 +9,32 @@ use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+// A tiny object often contributes just one tail jump. Keep that edge inline
+// instead of allocating a separate vector for every such input file.
+#[derive(Default)]
+enum FileEdges {
+    #[default]
+    Empty,
+    One((u64, u64)),
+    Many(Vec<(u64, u64)>),
+}
+
+impl FileEdges {
+    fn push(&mut self, edge: (u64, u64)) {
+        match self {
+            Self::Empty => *self = Self::One(edge),
+            Self::One(first) => {
+                // Match Vec's ordinary first capacity so multi-edge inputs do
+                // not pay an extra growth allocation when adding a third edge.
+                let mut edges = Vec::with_capacity(4);
+                edges.extend([*first, edge]);
+                *self = Self::Many(edges);
+            }
+            Self::Many(edges) => edges.push(edge),
+        }
+    }
+}
+
 /// Edges use final virtual addresses, including PLT routing. Consequently an
 /// interposable reference cannot accidentally match its local implementation.
 /// Only immutable executable bytes with an explicit jump relocation are edges;
@@ -21,11 +47,11 @@ pub fn collect(
     if !matches!(layout.arch, Arch::X86_64 | Arch::Aarch64) {
         return Ok(FxHashMap::default());
     }
-    let per_file: Vec<Result<Vec<(u64, u64)>>> = files
+    let per_file: Vec<Result<FileEdges>> = files
         .par_iter()
         .enumerate()
         .map(|(fi, file)| {
-            let mut edges = Vec::new();
+            let mut edges = FileEdges::default();
             for (si, section) in file.sections.iter().enumerate() {
                 if section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR {
                     continue;
@@ -40,13 +66,6 @@ pub fn collect(
                 let base = layout.outsecs[output.index()].addr + placement.offset;
                 let bytes = file.section_bytes(si)?;
                 for rela in file.relas_for(si)? {
-                    if layout
-                        .deletions
-                        .section(InputSectionId::from_usize_unchecked(fi, si))
-                        .is_some_and(|d| d.erased(rela.r_offset))
-                    {
-                        continue;
-                    }
                     let off = rela.r_offset as usize;
                     let start = match layout.arch {
                         Arch::X86_64
@@ -68,6 +87,15 @@ pub fn collect(
                         }
                         _ => continue,
                     };
+                    // Most executable relocations are calls or data references.
+                    // Consult relaxation deletions only for an actual jump.
+                    if layout
+                        .deletions
+                        .section(InputSectionId::from_usize_unchecked(fi, si))
+                        .is_some_and(|d| d.erased(rela.r_offset))
+                    {
+                        continue;
+                    }
                     let Some((target, addend)) = resolved_target(
                         files,
                         resolution,
@@ -92,7 +120,13 @@ pub fn collect(
     // last-definition behavior, independent of worker scheduling.
     let mut edges = FxHashMap::default();
     for file in per_file {
-        edges.extend(file?);
+        match file? {
+            FileEdges::Empty => {}
+            FileEdges::One((source, target)) => {
+                edges.insert(source, target);
+            }
+            FileEdges::Many(file) => edges.extend(file),
+        }
     }
     Ok(collapse(edges))
 }

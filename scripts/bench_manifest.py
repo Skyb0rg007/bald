@@ -13,7 +13,7 @@ from pathlib import Path
 
 _FILE_DIGESTS: dict[Path, tuple[tuple[int, int, int, int, int], str]] = {}
 _STRACE_RESULT = re.compile(r"= [0-9]+<(.+)>$")
-_PSEUDO_FILESYSTEMS = ("/proc/", "/sys/", "/dev/")
+_PSEUDO_FILESYSTEMS = ("/proc/", "/sys/")
 
 
 def _stat_identity(metadata: os.stat_result) -> tuple[int, int, int, int, int]:

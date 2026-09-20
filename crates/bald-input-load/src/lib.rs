@@ -72,11 +72,10 @@ impl<'a> InputContext<'a> {
             let mappings = self.mapped_inputs.lock().unwrap_or_else(|p| p.into_inner());
             // Below this scale, extra madvise calls and worker startup can
             // cost more than the ordinary teardown they replace.
-            if mappings
+            let mapped_bytes = mappings
                 .iter()
-                .fold(0usize, |n, map| n.saturating_add(map.len()))
-                < 2 << 30
-            {
+                .fold(0usize, |n, map| n.saturating_add(map.len()));
+            if mapped_bytes < 256 << 20 {
                 return;
             }
             let chunks: Vec<_> = mappings
@@ -91,26 +90,24 @@ impl<'a> InputContext<'a> {
                 })
                 .collect();
             let next = std::sync::atomic::AtomicUsize::new(0);
-            let workers = workers.clamp(1, 16).min(chunks.len());
-            std::thread::scope(|scope| {
-                for _ in 0..workers {
-                    let chunks = &chunks;
-                    let next = &next;
-                    scope.spawn(move || {
-                        loop {
-                            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            let Some(&(address, len)) = chunks.get(index) else {
-                                break;
-                            };
-                            // SAFETY: these are disjoint, page-aligned ranges of
-                            // retained read-only file mappings. Advice preserves
-                            // both the virtual mapping and the underlying file.
-                            unsafe {
-                                libc::madvise(address as *mut _, len, libc::MADV_DONTNEED);
-                            }
-                        }
-                    });
+            let limit = if mapped_bytes < 2 << 30 { 4 } else { 16 };
+            let workers = workers.clamp(1, limit).min(chunks.len());
+            let discard = || loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(&(address, len)) = chunks.get(index) else {
+                    break;
+                };
+                // SAFETY: disjoint page-aligned ranges of retained read-only
+                // mappings; advice preserves virtual mappings and file bytes.
+                unsafe {
+                    libc::madvise(address as *mut _, len, libc::MADV_DONTNEED);
                 }
+            };
+            std::thread::scope(|scope| {
+                for _ in 1..workers {
+                    scope.spawn(discard);
+                }
+                discard();
             });
         }
     }
@@ -416,32 +413,33 @@ mod tests {
         let fd = unsafe { libc::memfd_create(c"bald-discard-test".as_ptr(), libc::MFD_CLOEXEC) };
         assert!(fd >= 0);
         let file = unsafe { File::from_raw_fd(fd) };
-        let len = (2u64 << 30) + 1;
-        file.set_len(len).unwrap();
-        let positions = [0, (128 << 20) - 1, 128 << 20, len - 1];
-        for (i, &offset) in positions.iter().enumerate() {
-            file.write_all_at(&[i as u8 + 17], offset).unwrap();
-        }
-        let map = unsafe { Mmap::map(&file) }.unwrap();
-        let storage = LinkStorage::new();
-        let context = InputContext::new(
-            &storage,
-            cache::CacheHandles::new(None).recorder(),
-            false,
-            false,
-            None,
-        );
-        context.mapped_inputs.lock().unwrap().push(&map);
-        for workers in [1, 16] {
+        for len in [(256u64 << 20) + 1, (2u64 << 30) + 1] {
+            file.set_len(len).unwrap();
+            let positions = [0, (128 << 20) - 1, 128 << 20, len - 1];
             for (i, &offset) in positions.iter().enumerate() {
-                assert_eq!(map[offset as usize], i as u8 + 17);
+                file.write_all_at(&[i as u8 + 17], offset).unwrap();
             }
-            context.discard_input_pages(workers);
-            for (i, &offset) in positions.iter().enumerate() {
-                assert_eq!(map[offset as usize], i as u8 + 17);
-                let mut byte = [0];
-                file.read_exact_at(&mut byte, offset).unwrap();
-                assert_eq!(byte[0], i as u8 + 17);
+            let map = unsafe { Mmap::map(&file) }.unwrap();
+            let storage = LinkStorage::new();
+            let context = InputContext::new(
+                &storage,
+                cache::CacheHandles::new(None).recorder(),
+                false,
+                false,
+                None,
+            );
+            context.mapped_inputs.lock().unwrap().push(&map);
+            for workers in [1, 4, 16] {
+                for (i, &offset) in positions.iter().enumerate() {
+                    assert_eq!(map[offset as usize], i as u8 + 17);
+                }
+                context.discard_input_pages(workers);
+                for (i, &offset) in positions.iter().enumerate() {
+                    assert_eq!(map[offset as usize], i as u8 + 17);
+                    let mut byte = [0];
+                    file.read_exact_at(&mut byte, offset).unwrap();
+                    assert_eq!(byte[0], i as u8 + 17);
+                }
             }
         }
     }

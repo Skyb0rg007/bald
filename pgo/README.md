@@ -31,3 +31,11 @@ qualified counters; changed functions receive fresh counters. See the
 [large-C++ record](../scripts/results/large-cpp-optimization-2026-09-20/README.md)
 for the final executable and per-case results; instruction-count acceptance
 alone does not establish wall-time wins.
+
+The subsequent large-C++ refresh includes cleanup, partitioned archive
+indexing, inline first branch edges and automatic physical-core placement.
+Its matching source/profile build passes the original seven-row instruction
+gate (worst +1.36%). The full article matrix still contains losses; see
+`placement-pgo-vs-mold.json` in the large-C++ record. All 144 older captured
+correctness replays pass, but the old timing report belongs to an earlier
+executable.

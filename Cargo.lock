@@ -4082,8 +4082,8 @@ dependencies = [
  "bald-input-types",
  "bald-performance-policy",
  "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
  "bald-resolve-types",
- "hashbrown 0.15.5",
  "rayon",
 ]
 
@@ -4093,6 +4093,21 @@ version = "0.1.0"
 dependencies = [
  "bald-dynamic",
  "bald-input-types",
+]
+
+[[package]]
+name = "bald-resolve-lazy-table"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+ "bald-input-name",
+ "bald-input-types",
+ "bald-performance-policy",
+ "bald-resolve-extract-types",
+ "bald-resolve-types",
+ "hashbrown 0.15.5",
+ "rayon",
 ]
 
 [[package]]

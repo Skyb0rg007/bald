@@ -195,7 +195,7 @@ fn map_compact_arena(
         if raw == libc::MAP_FAILED {
             None
         } else {
-            let mapping = storage.retain(Mapping::new(raw.cast(), bytes, workers));
+            let mapping = storage.retain_mapping(Mapping::new(raw.cast(), bytes, workers));
             Some((mapping.address() as usize, mapping.drop_heads()))
         }
     }
@@ -220,7 +220,8 @@ fn map_compact_arena(
     };
     (base != 0).then(|| {
         // SAFETY: the successful VirtualAlloc reservation is transferred to storage.
-        let mapping = storage.retain(unsafe { Mapping::new(base as *mut u8, bytes, workers) });
+        let mapping =
+            storage.retain_mapping(unsafe { Mapping::new(base as *mut u8, bytes, workers) });
         (mapping.address() as usize, mapping.drop_heads())
     })
 }

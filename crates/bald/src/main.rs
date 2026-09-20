@@ -47,10 +47,21 @@ impl From<bald_error::Error> for CliFailure {
     }
 }
 
+#[cfg(target_os = "linux")]
+static EXIT_STORAGE: std::sync::OnceLock<(bald_input_storage::LinkStorage, usize)> =
+    std::sync::OnceLock::new();
+
 fn main() {
     if let Err(failure) = run() {
         report_error(&failure.error);
         std::process::exit(failure.exit_code);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some((storage, workers)) = EXIT_STORAGE.get() {
+        // SAFETY: run returned after all link jobs, reports and scoped drops.
+        // ProcessLifetime retains idle pools and storage; nothing reads their
+        // arena data again, and this call never returns to link code.
+        unsafe { storage.exit_after_arena_cleanup(*workers) }
     }
 }
 
@@ -404,14 +415,16 @@ fn run() -> std::result::Result<(), CliFailure> {
             .and_then(|estimate| estimate.bytes)
             .is_some_and(|bytes| bytes >= 16 << 20)
     {
-        bald_memory_advice::configure(
-            parsed
-                .common
-                .inputs
-                .iter()
-                .map(bald_elf_estimate::input_size_estimate)
-                .fold(0u64, u64::saturating_add),
-        );
+        let input_bytes = parsed
+            .common
+            .inputs
+            .iter()
+            .map(bald_elf_estimate::input_size_estimate)
+            .fold(0u64, u64::saturating_add);
+        if allow_automatic_route && input_bytes >= 2 << 30 {
+            pool::prefer_distinct_physical_cores();
+        }
+        bald_memory_advice::configure(input_bytes);
         bald_bumpalloc::prefer_huge_pages();
     }
     let automatic_route = input_estimate.and_then(|estimate| {
@@ -639,8 +652,10 @@ fn run() -> std::result::Result<(), CliFailure> {
             }
             bald_input_cache_store::finalize_output_best_effort(cache_commit);
             if elf_input && !parsed.elf.layout.gc_sections {
-                input_context
-                    .discard_input_pages(pool::threads(worker_environment, parsed.common.threads));
+                let workers = pool::threads(worker_environment, parsed.common.threads);
+                input_context.discard_input_pages(workers);
+                #[cfg(target_os = "linux")]
+                let _ = EXIT_STORAGE.set((link_storage.clone(), workers));
             }
         }
         Err(error) => {

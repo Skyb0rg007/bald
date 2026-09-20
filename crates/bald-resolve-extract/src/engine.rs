@@ -1,13 +1,13 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
-use std::num::NonZeroU32;
 
 use bald_elf::STB_WEAK;
 use bald_elf_abi::Sym;
 use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
-use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};
+use bald_resolve_lazy_table::{LazyMatch, LazyTable, build_lazy_table, raise_definition_state};
+use bald_resolve_types::{name_confirm, name_hash};
 
 use bald_resolve_extract_types::ExtractionInput;
 use bald_resolve_extract_types::ExtractionView;
@@ -18,7 +18,6 @@ const NO_DEF: u8 = 0;
 const WEAK_DEF: u8 = 1;
 const COMMON_DEF: u8 = 2;
 const REAL_DEF: u8 = 3;
-const BLOOM_WORDS: usize = 1 << 13;
 
 type Cause<'link> = (&'link [u8], WhyReferrer);
 
@@ -63,132 +62,6 @@ impl<'table> DefinitionSeed<'table> {
     fn apply(&self) {
         raise_definition_state(self.target, self.state);
     }
-}
-
-#[inline]
-fn raise_definition_state(target: &std::sync::atomic::AtomicU8, state: u8) {
-    let current = target.load(std::sync::atomic::Ordering::Relaxed);
-    if state > current {
-        target.store(state, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-/// A compact optional file index for the extraction table. Encoding
-/// `index + 1` lets `Option<MemberIndex>` remain four bytes without reserving
-/// a valid raw index as a magic value.
-#[repr(transparent)]
-#[derive(Clone, Copy)]
-struct MemberIndex(NonZeroU32);
-
-impl MemberIndex {
-    #[inline(always)]
-    fn from_usize_unchecked(index: usize) -> Self {
-        debug_assert!(index < u32::MAX as usize);
-        // SAFETY: the phase-entry check proves `index + 1` is in
-        // `1..=u32::MAX`, so the compact optional representation is non-zero.
-        Self(unsafe { NonZeroU32::new_unchecked(index as u32 + 1) })
-    }
-
-    #[inline]
-    fn index(self) -> usize {
-        (self.0.get() - 1) as usize
-    }
-}
-
-const _: [(); 4] = [(); std::mem::size_of::<Option<MemberIndex>>()];
-
-struct LazyEntry {
-    confirm: u64,
-    name_len: u32,
-    any_member: MemberIndex,
-    real_member: Option<MemberIndex>,
-    state: std::sync::atomic::AtomicU8,
-}
-
-#[derive(Clone, Copy)]
-struct LazyMatch<'table> {
-    state: &'table std::sync::atomic::AtomicU8,
-    member: MemberIndex,
-}
-
-struct LazyTable {
-    shards: Vec<hashbrown::HashTable<LazyEntry>>,
-    shard_mask: usize,
-    bloom: Vec<u64>,
-}
-
-impl LazyTable {
-    #[inline]
-    fn bloom_slot(hash: u64) -> (usize, u64) {
-        let bit = (hash >> 45) as usize;
-        (bit >> 6, 1u64 << (bit & 63))
-    }
-
-    #[inline]
-    fn may_contain(&self, hash: u64) -> bool {
-        let (word, mask) = Self::bloom_slot(hash);
-        self.bloom[word] & mask != 0
-    }
-
-    #[inline]
-    fn find(&self, hash: u64, confirm: u64, name_len: usize) -> Option<LazyMatch<'_>> {
-        if !self.may_contain(hash) {
-            return None;
-        }
-        self.shards[(hash as usize) & self.shard_mask]
-            .find(confirm, |entry| {
-                same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
-            })
-            .map(|entry| LazyMatch {
-                state: &entry.state,
-                member: entry.any_member,
-            })
-    }
-
-    #[inline]
-    fn find_name(&self, keys: &NameHashKeys, name: &[u8]) -> Option<LazyMatch<'_>> {
-        let hash = name_hash(name);
-        if !self.may_contain(hash) {
-            return None;
-        }
-        self.find(hash, name_confirm(keys, name), name.len())
-    }
-
-    #[inline]
-    fn state_and_members(
-        &self,
-        hash: u64,
-        confirm: u64,
-        name_len: usize,
-    ) -> Option<(u8, MemberIndex, Option<MemberIndex>)> {
-        // Drain work is hit-heavy; a Bloom check only adds a load here.
-        self.shards[(hash as usize) & self.shard_mask]
-            .find(confirm, |entry| {
-                same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
-            })
-            .map(|entry| {
-                (
-                    entry.state.load(std::sync::atomic::Ordering::Relaxed),
-                    entry.any_member,
-                    entry.real_member,
-                )
-            })
-    }
-
-    #[inline]
-    fn raise_existing(&self, hash: u64, confirm: u64, name_len: usize, state: u8) -> Result<()> {
-        let Some(target) = self.find(hash, confirm, name_len) else {
-            return Err(missing_lazy_definition());
-        };
-        raise_definition_state(target.state, state);
-        Ok(())
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn missing_lazy_definition() -> anyhow::Error {
-    bald_error::internal("lazy definition is missing from its extraction table")
 }
 
 struct FileSeed<'link, 'table> {
@@ -321,82 +194,6 @@ fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
             (meta, definition_count)
         })
         .collect()
-}
-
-fn build_lazy_table<'link, T: ExtractionInput<'link>>(
-    files: &[T],
-    lazy_metadata: &[(&'link [GsymMeta], usize)],
-) -> LazyTable {
-    let definition_count: usize = lazy_metadata.iter().map(|(_, count)| *count).sum();
-    // Eight shards win once the lazy namespace is large enough to amortize
-    // their tasks and rescans; small archives stay serial.
-    let shard_count =
-        bald_performance_policy::extraction::PRODUCTION.lazy_shards(definition_count, NSHARDS / 2);
-    let bloom: Vec<std::sync::atomic::AtomicU64> = (0..BLOOM_WORDS)
-        .map(|_| std::sync::atomic::AtomicU64::new(0))
-        .collect();
-    let shards = (0..shard_count)
-        .into_par_iter()
-        .map(|shard| {
-            let mut table = hashbrown::HashTable::with_capacity(definition_count / shard_count + 1);
-            for (file_index, &(metadata, _)) in lazy_metadata.iter().enumerate() {
-                let ExtractionView::Summary {
-                    syms, lazy: true, ..
-                } = files[file_index].extraction_view()
-                else {
-                    continue;
-                };
-                for (symbol, meta) in syms.iter().zip(metadata) {
-                    let real = match *symbol {
-                        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
-                        LazySym::Def(_) | LazySym::Common(_) => false,
-                        LazySym::StrongDef(_) => true,
-                    };
-                    if (meta.h as usize) & (shard_count - 1) != shard {
-                        continue;
-                    }
-                    let (word, mask) = LazyTable::bloom_slot(meta.h);
-                    bloom[word].fetch_or(mask, std::sync::atomic::Ordering::Relaxed);
-                    match table.entry(
-                        meta.c,
-                        |entry: &LazyEntry| {
-                            same_name(
-                                entry.confirm,
-                                entry.name_len as usize,
-                                meta.c,
-                                meta.len as usize,
-                            )
-                        },
-                        |entry| entry.confirm,
-                    ) {
-                        hashbrown::hash_table::Entry::Occupied(mut occupied) => {
-                            let entry = occupied.get_mut();
-                            if real && entry.real_member.is_none() {
-                                entry.real_member =
-                                    Some(MemberIndex::from_usize_unchecked(file_index));
-                            }
-                        }
-                        hashbrown::hash_table::Entry::Vacant(vacant) => {
-                            vacant.insert(LazyEntry {
-                                confirm: meta.c,
-                                name_len: meta.len,
-                                any_member: MemberIndex::from_usize_unchecked(file_index),
-                                real_member: real
-                                    .then(|| MemberIndex::from_usize_unchecked(file_index)),
-                                state: std::sync::atomic::AtomicU8::new(NO_DEF),
-                            });
-                        }
-                    }
-                }
-            }
-            table
-        })
-        .collect::<Vec<_>>();
-    LazyTable {
-        shard_mask: shards.len() - 1,
-        shards,
-        bloom: bloom.into_iter().map(|word| word.into_inner()).collect(),
-    }
 }
 
 fn seed_command_line<'link>(

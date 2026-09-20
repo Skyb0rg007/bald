@@ -76,3 +76,92 @@ pub enum WhyReferrer {
     CommandLine,
     File(FileId),
 }
+
+/// Stable per-shard indices into an archive member's symbol summary.
+/// Count/scatter once instead of rescanning every symbol for every shard.
+pub struct DefinitionRoutes {
+    indices: Vec<usize>,
+    offsets: Vec<usize>,
+}
+
+impl DefinitionRoutes {
+    pub fn for_input<'link>(
+        file: &impl ExtractionInput<'link>,
+        meta: &[GsymMeta],
+        shards: usize,
+    ) -> Self {
+        let syms = match file.extraction_view() {
+            ExtractionView::Summary {
+                syms, lazy: true, ..
+            } => syms,
+            _ => &[],
+        };
+        Self::new(syms, meta, shards)
+    }
+
+    pub fn new(syms: &[LazySym<'_>], meta: &[GsymMeta], shards: usize) -> Self {
+        assert!(shards.is_power_of_two());
+        let mut counts = vec![0usize; shards];
+        let is_definition = |sym: &LazySym<'_>| {
+            matches!(
+                sym,
+                LazySym::Def(_) | LazySym::Common(_) | LazySym::StrongDef(_)
+            )
+        };
+        for (sym, m) in syms.iter().zip(meta) {
+            if is_definition(sym) {
+                counts[m.h as usize & (shards - 1)] += 1;
+            }
+        }
+        let mut offsets = vec![0usize; shards + 1];
+        for shard in 0..shards {
+            offsets[shard + 1] = offsets[shard] + counts[shard];
+        }
+        let mut indices = vec![0; offsets[shards]];
+        counts.copy_from_slice(&offsets[..shards]);
+        for (index, (sym, m)) in syms.iter().zip(meta).enumerate() {
+            if is_definition(sym) {
+                let shard = m.h as usize & (shards - 1);
+                indices[counts[shard]] = index;
+                counts[shard] += 1;
+            }
+        }
+        Self { indices, offsets }
+    }
+
+    pub fn shard(&self, shard: usize) -> &[usize] {
+        &self.indices[self.offsets[shard]..self.offsets[shard + 1]]
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[test]
+    fn partition_retains_only_definitions_in_original_order() {
+        let syms = [
+            LazySym::StrongUndef(b"u"),
+            LazySym::Def(b"w"),
+            LazySym::Common(b"c"),
+            LazySym::StrongDef(b"d"),
+            LazySym::WeakUndef(b"v"),
+        ];
+        let meta = [1, 3, 2, 1, 0].map(|h| GsymMeta {
+            len: 1,
+            _pad: 0,
+            h,
+            c: 0,
+        });
+        for shards in [1, 2, 4, 8] {
+            let routes = DefinitionRoutes::new(&syms, &meta, shards);
+            for shard in 0..shards {
+                let expected: Vec<_> = [1, 2, 3]
+                    .into_iter()
+                    .filter(|&i| meta[i].h as usize & (shards - 1) == shard)
+                    .collect();
+                assert_eq!(routes.shard(shard), expected);
+            }
+        }
+    }
+}
