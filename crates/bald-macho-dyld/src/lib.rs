@@ -155,9 +155,10 @@ pub fn encode_exports(mut exports: Vec<Export>) -> Vec<u8> {
         insert(&mut nodes, 0, &e.name, e);
     }
 
-    // Iteratively assign offsets until the total size stabilizes.
-    let mut sizes = vec![0usize; nodes.len()];
-    loop {
+    // A pass with unchanged offsets is already a fixed point: node sizes
+    // depend only on immutable labels/payloads and those same child offsets.
+    // A second size walk cannot add information once no offset changes.
+    let encoded_size = loop {
         let mut offset = 0usize;
         let mut changed = false;
         // Assign offsets in node order.
@@ -168,22 +169,13 @@ pub fn encode_exports(mut exports: Vec<Export>) -> Vec<u8> {
             }
             offset += node_size(&nodes, i);
         }
-        // Recompute sizes for convergence check.
-        let mut stable = true;
-        for (i, sz) in sizes.iter_mut().enumerate() {
-            let s = node_size(&nodes, i);
-            if *sz != s {
-                *sz = s;
-                stable = false;
-            }
+        if !changed {
+            break offset;
         }
-        if !changed && stable {
-            break;
-        }
-    }
+    };
 
-    // Serialize.
-    let mut out = Vec::new();
+    // Serialize into the capacity computed by the final layout pass.
+    let mut out = Vec::with_capacity(encoded_size.next_multiple_of(8));
     for i in 0..nodes.len() {
         serialize_node(&nodes, i, &mut out);
     }
@@ -203,8 +195,10 @@ fn insert(nodes: &mut Vec<TrieNode>, node: usize, label: &[u8], e: &Export) {
         nodes[node].terminal = Some((flags, e.addr));
         return;
     }
-    // Find an existing edge sharing a prefix with `label`.
-    for ei in 0..nodes[node].edges.len() {
+    // Sorted export names usually extend the most recently added branch.
+    // Edges have distinct first bytes, so reversing this search preserves
+    // the selected edge and serialized order while avoiding earlier siblings.
+    for ei in (0..nodes[node].edges.len()).rev() {
         let (edge, child) = &nodes[node].edges[ei];
         let child = *child;
         let common = edge.iter().zip(label).take_while(|(a, b)| a == b).count();
