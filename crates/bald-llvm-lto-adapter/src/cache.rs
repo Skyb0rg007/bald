@@ -18,7 +18,8 @@ pub(crate) fn namespace(
         request.options.codegen_level.unwrap_or(2),
         u8::from(request.pic),
     ]);
-    key.extend_from_slice(&(request.threads as u64).to_le_bytes());
+    // Worker count schedules independent ThinLTO modules; it does not change
+    // their generated code. Partition count remains a code-generation input.
     key.extend_from_slice(&(request.options.partitions.unwrap_or(1) as u64).to_le_bytes());
     for arg in request.llvm_args {
         key.extend_from_slice(&(arg.len() as u64).to_le_bytes());
