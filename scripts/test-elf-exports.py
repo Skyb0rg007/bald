@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Regression: GNU-unique binding must not depend on ELF OSABI presentation."""
+"""Regression: GNU-unique binding and IFUNC type must not depend on OSABI presentation."""
 
 import pathlib
 import struct
@@ -42,7 +42,7 @@ class ExportTests(unittest.TestCase):
                             3,
                             0,
                         )
-                        strings = b"\0global\0unique\0weak\0hidden\0local\0undefined\0protected\0"
+                        strings = b"\0global\0unique\0weak\0hidden\0local\0undefined\0protected\0ifunc\0"
                         data[400 : 400 + len(strings)] = strings
                         stride = 24 if wide else 16
                         struct.pack_into(
@@ -69,7 +69,7 @@ class ExportTests(unittest.TestCase):
                             0,
                             0,
                             512,
-                            8 * stride,
+                            9 * stride,
                             1,
                             0,
                             8,
@@ -84,14 +84,16 @@ class ExportTests(unittest.TestCase):
                                 ("local", 0, 0, 1),
                                 ("undefined", 1, 0, 0),
                                 ("protected", 1, 3, 1),
+                                ("ifunc", 1, 0, 1),
                             ],
                             1,
                         ):
                             off = strings.index(name.encode() + b"\0")
+                            info = bind << 4 | (10 if name == "ifunc" else 1)
                             values = (
-                                (off, bind << 4 | 1, vis, ndx, 0, 4)
+                                (off, info, vis, ndx, 0, 4)
                                 if wide
-                                else (off, 0, 4, bind << 4 | 1, vis, ndx)
+                                else (off, 0, 4, info, vis, ndx)
                             )
                             struct.pack_into(
                                 endian + ("IBBHQQ" if wide else "IIIBBH"),
@@ -103,7 +105,7 @@ class ExportTests(unittest.TestCase):
                         path.write_bytes(data)
                         self.assertEqual(
                             dynamic_exports(path),
-                            {"global", "unique", "weak", "protected"},
+                            {"global", "unique", "weak", "protected", "ifunc"},
                         )
 
 

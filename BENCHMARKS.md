@@ -25,6 +25,24 @@ Reld is invoked with `--engine=reld`, so an unsupported request fails instead
 of silently turning its arm into an LLD measurement. The four PGO profile and
 training-input hashes are retained in provenance.
 
+## Coverage limits discovered by the article benchmarks
+
+The captured corpus's zero-loss result does not establish a universal ranking.
+The [September 20 diagnosis](scripts/results/article-gap-diagnosis-2026-09-20/README.md)
+finds remaining Godot/Blender release losses even with the older fork-on
+contract, and a Clang reversal when the existing output is reused. Of 144
+captured links, 102 are Rust; the non-Rust non-LTO outputs are much smaller
+than these article inputs. The old corpus did not measure existing-output
+reuse. Historical Mold export exclusions also contained parser false positives;
+the diagnosis records the corrected numeric ELF audit.
+
+Broad performance claims must include the article coverage group alongside
+the captured corpus: large C++ debug/release links with section GC disabled,
+dynamic exports, fresh and reused ext4 outputs, and explicitly stated fork
+mode. Keep per-case losses visible. Report reused-output full links separately
+from cached/null relinks. Inputs used for tuning are regression cases; preserve
+additional unseen inputs for evaluating generalization.
+
 ## Measurement contract
 
 Canonical competitive measurements follow these rules:
