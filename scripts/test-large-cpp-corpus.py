@@ -40,6 +40,17 @@ class CorpusIntegrityTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "pinned corpus"):
                     corpus.verify_inventory(root)
 
+    def test_reused_output_validation_detects_stale_bytes(self):
+        from large_cpp_validate import validate_reused_bytes
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "output"
+            output.write_bytes(b"fresh bytes and padding\0\0")
+            restore = [sys.executable, "-c", "from pathlib import Path; Path('output').write_bytes(b'fresh bytes and padding\\0\\0')"]
+            self.assertEqual(validate_reused_bytes(restore, root, output, os.environ)["poisoned_reuse"], "passed")
+            with self.assertRaisesRegex(RuntimeError, "stale bytes"):
+                validate_reused_bytes([sys.executable, "-c", "pass"], root, output, os.environ)
+
     def test_preparer_extracts_only_pinned_workloads_and_rejects_bad_archive(self):
         spec = importlib.util.spec_from_file_location(
             "prepare_large_cpp", Path(__file__).with_name("prepare-large-cpp-corpus.py")

@@ -1005,3 +1005,14 @@ columns: GNU-unique bindings and IFUNC types can shift them under System V OSABI
 
 Raw reports belong in external durable storage. They are deliberately not
 committed to this repository.
+
+The large-C++ runner also poisons every byte of an existing output and requires
+an untimed full relink to reproduce the fresh output exactly, retaining its
+inode. This catches skipped clearing of stale section padding. Builds must
+finish before measurement; both corpus runners reject detected compiler
+interference around timed samples.
+
+For PGO training on this now-known population, set `BALD_LARGE_CPP_ROOT` to the
+prepared `bench` directory when running `scripts/pgo-select.sh`. The training
+corpus adds one cache-disabled full link per workload. These cases must no
+longer be called unseen holdouts after training or tuning on them.

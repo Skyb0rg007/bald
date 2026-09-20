@@ -753,7 +753,10 @@ def run_one(
     output: Path,
     timeout: int,
 ) -> tuple[float, bool, int, str]:
+    from bench_host import assert_no_compilers
+
     clean_output(output)
+    assert_no_compilers()
     try:
         elapsed_ms, returncode, drained, diagnostic = bench_exec.run(
             invocation["command"],
@@ -763,6 +766,7 @@ def run_one(
         )
     except (KeyError, OSError, RuntimeError, TypeError) as error:
         return 0.0, False, 0, str(error)
+    assert_no_compilers()
     valid, size = validate_elf(output, returncode)
     valid &= drained
     if valid:

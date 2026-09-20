@@ -27,7 +27,7 @@ from bench_manifest import (
 from bench_stats import balanced_arm_orders, paired_ratio
 from elf_exports import dynamic_exports
 from large_cpp_corpus import WORKLOADS, verify_inventory
-from large_cpp_validate import runtime_environment, smoke
+from large_cpp_validate import runtime_environment, smoke, validate_reused_bytes
 
 
 def main():
@@ -109,6 +109,9 @@ def main():
                     identities
                 )
                 resolved_inputs.update(identities)
+                report.setdefault("stale_output_validation", {})[workload + "." + arm] = validate_reused_bytes(
+                    [binary, "@rsp", "--no-fork", "-o", str(probe)], cwd, probe, env
+                )
                 probe.unlink()
                 trace.unlink()
             reference = root / "gnu.out"

@@ -65,3 +65,26 @@ def smoke(workload, output, env, root):
         source.unlink()
         record["compiled_program_exit"] = 0
     return record
+
+
+def validate_reused_bytes(command, cwd, output, env):
+    """A full link must overwrite stale bytes, including section padding."""
+    from bench_manifest import sha256
+
+    expected = sha256(output, fresh=True)
+    stat = output.stat()
+    remaining = stat.st_size
+    poison = b"\xa5" * (1 << 20)
+    with output.open("r+b") as destination:
+        while remaining:
+            block = poison[:min(remaining, len(poison))]
+            destination.write(block)
+            remaining -= len(block)
+    subprocess.run(command, cwd=cwd, env=env, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300)
+    final = output.stat()
+    if (stat.st_dev, stat.st_ino) != (final.st_dev, final.st_ino):
+        raise RuntimeError("poisoned reused output inode was replaced")
+    if sha256(output, fresh=True) != expected:
+        raise RuntimeError("reused output retains stale bytes or differs from the fresh link")
+    return {"sha256": expected, "bytes": stat.st_size, "poisoned_reuse": "passed"}
