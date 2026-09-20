@@ -233,7 +233,7 @@ fn link_inner<'arg: 'link, 'link>(
             input_estimate,
             executor.current_num_threads(),
         );
-        return pool::install_one_shot(executor, || {
+        return input_context.retain_executor(executor).install(|| {
             link_full_scoped(
                 input_context,
                 diagnostics,
@@ -377,8 +377,9 @@ fn link_full<'arg: 'link, 'link>(
             args.elf.layout.gc_sections,
         )
     }) {
-        let pool = ProcessLifetime::new(build_primed_route_pool(post_workers, runtime.riscv64)?);
-        pool.value().install(|| {
+        let pool =
+            input_context.retain_executor(build_primed_route_pool(post_workers, runtime.riscv64)?);
+        pool.install(|| {
             let mut prepared = prepare_link_expanded(
                 input_context,
                 output_transaction,
@@ -630,8 +631,8 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     };
     let post_workers = post_pool.current_num_threads();
     timer.phase("route-pool");
-    let post_pool = ProcessLifetime::new(post_pool);
-    post_pool.value().install(|| {
+    let post_pool = input_context.retain_executor(post_pool);
+    post_pool.install(|| {
         let mut prepared = prepare_link_expanded(
             input_context,
             output_transaction,

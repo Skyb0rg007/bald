@@ -584,7 +584,7 @@ fn run() -> std::result::Result<(), CliFailure> {
         automatic_route,
     };
     let link_result = match initial_pool {
-        Some(pool) => pool::install_one_shot(pool, || {
+        Some(pool) => input_context.retain_executor(pool).install(|| {
             link(
                 &input_context,
                 &diagnostics,

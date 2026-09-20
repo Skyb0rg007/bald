@@ -48,3 +48,11 @@ The matching profile passes the original instruction gate and all 144
 captured correctness replays. See `shared-workers-pgo-vs-mold.json` and the
 large-C++ record for competitive results; the all-wins requirement remains
 separate from instruction-count and correctness acceptance.
+
+The retained-cleanup refresh reuses existing workers for input-page cleanup
+and removes identical repeated lazy-member candidates from large expansions.
+It passes the original instruction gate (worst +1.4357%), all 144 captured
+correctness replays and the full large-C++ validation matrix. Wall-time results
+are 11 wins, zero clear losses and five inconclusive cases against frozen Rust
+Mold; this is not an all-wins qualification. See `retained-final-pgo-vs-mold.json`
+in the large-C++ record. Old captured wall-time reports use earlier binaries.

@@ -76,6 +76,7 @@ dependencies = [
  "bald-wasm",
  "libc",
  "rayon",
+ "serde_json",
  "tempfile",
 ]
 
@@ -1054,6 +1055,7 @@ dependencies = [
  "bald-input-archive",
  "bald-input-cache-format",
  "bald-input-cache-state",
+ "bald-input-dedup",
  "bald-input-elf32",
  "bald-input-load",
  "bald-input-name",
@@ -1177,6 +1179,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-dedup"
+version = "0.1.0"
+dependencies = [
+ "bald-input-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-input-elf32"
 version = "0.1.0"
 dependencies = [
@@ -1232,6 +1242,7 @@ dependencies = [
  "bald-performance-policy",
  "libc",
  "memmap2",
+ "rayon",
  "rustc-hash",
 ]
 

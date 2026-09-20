@@ -199,9 +199,10 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     for g in groups {
         g?.push_into(&mut out);
     }
+    let removed = bald_input_dedup::repeated_members(&mut out, object_bytes);
     Ok(ExpandedInputs {
         units: out,
-        object_bytes,
+        object_bytes: object_bytes.saturating_sub(removed),
     })
 }
 

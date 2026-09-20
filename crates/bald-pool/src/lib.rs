@@ -289,11 +289,7 @@ pub fn large_expansion_workers(
         return None;
     }
     PRODUCTION.large_expansion(current, bytes, usize::MAX)?;
-    PRODUCTION.large_expansion(
-        current,
-        bytes,
-        TopologySnapshot::current().physical_cores(),
-    )
+    PRODUCTION.large_expansion(current, bytes, TopologySnapshot::current().physical_cores())
 }
 
 pub fn build_sized(

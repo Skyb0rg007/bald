@@ -178,6 +178,89 @@ fn allow_multiple_definition() {
 }
 
 #[test]
+fn repeated_large_lazy_members_keep_cycles_but_whole_archive_stays_eager() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "cycle-main.s",
+        ".text\n.globl _start\n_start: call foo\n mov %eax,%edi\n mov $60,%eax\n syscall\n",
+        &[],
+    );
+    let foo = t.obj(
+        "cycle-foo.s",
+        ".text\n.globl foo\nfoo: call bar\n ret\n",
+        &[],
+    );
+    let bar = t.obj("cycle-bar.s", ".text\n.globl bar\nbar: jmp baz\n", &[]);
+    let baz = t.obj(
+        "cycle-baz.s",
+        ".text\n.globl baz\nbaz: mov $42,%eax\n ret\n",
+        &[],
+    );
+    // A sparse, ignored ELF suffix activates the large-input route without
+    // allocating hundreds of MiB. Thin archives keep that suffix sparse.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&foo)
+        .unwrap()
+        .set_len(256 << 20)
+        .unwrap();
+    let a = t.archive("cycle-a.a", &[&foo, &baz], "crsT");
+    let b = t.archive("cycle-b.a", &[&bar], "crsT");
+    let mut prior = None;
+    for workers in [1, 8] {
+        let route = t.path(&format!("route-{workers}"));
+        std::fs::create_dir(&route).unwrap();
+        let exe = t.path(&format!("cycle-{workers}"));
+        let output = Command::new(bald_test_support_base::bald_executable())
+            .env("BALD_CACHE", "off")
+            .env("BALD_ROUTE_DIR", &route)
+            .arg("--no-fork")
+            .arg(format!("--threads={workers}"))
+            .arg("-o")
+            .arg(&exe)
+            .args([&main, &a, &b, &a])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(run(&exe).status.code(), Some(42));
+        let records: Vec<_> = std::fs::read_dir(&route).unwrap().collect();
+        assert_eq!(records.len(), 1);
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(records[0].as_ref().unwrap().path()).unwrap())
+                .unwrap();
+        // The large foo member shares its mapping; tiny baz is independently
+        // read into two buffers and is conservatively kept twice.
+        assert_eq!(record["expanded"]["units"], 5);
+        let bytes = std::fs::read(&exe).unwrap();
+        if let Some(prior) = &prior {
+            assert_eq!(prior, &bytes);
+        }
+        prior = Some(bytes);
+    }
+    let duplicate = Command::new(bald_test_support_base::bald_executable())
+        .env("BALD_CACHE", "off")
+        .arg("--no-fork")
+        .arg("-o")
+        .arg(t.path("duplicate"))
+        .arg(&main)
+        .arg("--whole-archive")
+        .args([&a, &a])
+        .arg("--no-whole-archive")
+        .arg(&b)
+        .output()
+        .unwrap();
+    assert!(!duplicate.status.success());
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("duplicate symbol:"));
+}
+
+#[test]
 fn wrap_redirects_undefined_references() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");

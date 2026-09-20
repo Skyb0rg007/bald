@@ -24,6 +24,7 @@ pub struct InputContext<'a> {
     verbose: bool,
     remap: Option<Remap>,
     random_mmap_input: std::sync::atomic::AtomicBool,
+    cleanup_pool: std::sync::Mutex<Option<&'a rayon::ThreadPool>>,
     #[cfg(target_os = "linux")]
     mapped_inputs: std::sync::Mutex<Vec<&'a Mmap>>,
     #[cfg(target_os = "linux")]
@@ -48,6 +49,7 @@ impl<'a> InputContext<'a> {
             verbose,
             remap,
             random_mmap_input: std::sync::atomic::AtomicBool::new(false),
+            cleanup_pool: std::sync::Mutex::new(None),
             #[cfg(target_os = "linux")]
             mapped_inputs: std::sync::Mutex::new(Vec::new()),
             #[cfg(target_os = "linux")]
@@ -70,12 +72,19 @@ impl<'a> InputContext<'a> {
         self.storage
     }
 
+    /// Retain a completed link's executor so input cleanup can reuse its workers.
+    pub fn retain_executor(&self, pool: rayon::ThreadPool) -> &'a rayon::ThreadPool {
+        let pool = self.storage.retain(pool);
+        *self.cleanup_pool.lock().unwrap_or_else(|p| p.into_inner()) = Some(pool);
+        pool
+    }
+
     /// Drop read-only input PTEs after reports and cache persistence finish.
     /// File contents and mappings remain intact, so any later read can refault.
     /// This avoids reclaiming every large input serially during process exit.
-    pub fn discard_input_pages(&self, workers: usize) {
+    pub fn discard_input_pages(&self, requested_workers: usize) {
         #[cfg(not(target_os = "linux"))]
-        let _ = workers;
+        let _ = requested_workers;
         #[cfg(target_os = "linux")]
         {
             let mappings = self.mapped_inputs.lock().unwrap_or_else(|p| p.into_inner());
@@ -100,7 +109,7 @@ impl<'a> InputContext<'a> {
                 .collect();
             let next = std::sync::atomic::AtomicUsize::new(0);
             let limit = if mapped_bytes < 2 << 30 { 4 } else { 16 };
-            let workers = workers.clamp(1, limit).min(chunks.len());
+            let workers = requested_workers.clamp(1, limit).min(chunks.len());
             let discard = || loop {
                 let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(&(address, len)) = chunks.get(index) else {
@@ -112,12 +121,22 @@ impl<'a> InputContext<'a> {
                     libc::madvise(address as *mut _, len, libc::MADV_DONTNEED);
                 }
             };
-            std::thread::scope(|scope| {
-                for _ in 1..workers {
-                    scope.spawn(discard);
-                }
-                discard();
-            });
+            let pool = *self.cleanup_pool.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(pool) = pool {
+                use rayon::prelude::*;
+                let workers = requested_workers
+                    .clamp(1, 32)
+                    .min(pool.current_num_threads())
+                    .min(chunks.len());
+                pool.install(|| (0..workers).into_par_iter().for_each(|_| discard()));
+            } else {
+                std::thread::scope(|scope| {
+                    for _ in 1..workers {
+                        scope.spawn(discard);
+                    }
+                    discard();
+                });
+            }
         }
     }
 
@@ -584,6 +603,16 @@ mod tests {
                     file.read_exact_at(&mut byte, offset).unwrap();
                     assert_eq!(byte[0], i as u8 + 17);
                 }
+            }
+            context.retain_executor(
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(2)
+                    .build()
+                    .unwrap(),
+            );
+            context.discard_input_pages(16);
+            for (i, &offset) in positions.iter().enumerate() {
+                assert_eq!(map[offset as usize], i as u8 + 17);
             }
         }
     }
