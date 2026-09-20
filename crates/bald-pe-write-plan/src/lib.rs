@@ -209,6 +209,9 @@ pub struct PeOptions {
     pub pdb_path: Option<String>,
     /// Image output directory used to locate compiler type-server PDBs.
     pub type_server_dir: Option<std::path::PathBuf>,
+    /// Populate `LinkOutput::exports` for import-library/definition writers.
+    /// The PE image export directory is emitted regardless of this setting.
+    pub collect_export_metadata: bool,
     pub export_all_symbols: bool,
     pub excluded_symbols: Vec<String>,
     pub excluded_libraries: Vec<String>,
@@ -262,6 +265,7 @@ impl Default for PeOptions {
             subsystem_version: (6, 0),
             pdb_path: None,
             type_server_dir: None,
+            collect_export_metadata: true,
             export_all_symbols: false,
             excluded_symbols: Vec::new(),
             excluded_libraries: Vec::new(),

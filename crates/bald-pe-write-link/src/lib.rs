@@ -220,7 +220,11 @@ fn link_output<'a>(
         None if opts.dll => 0,
         None => bail!("undefined entry symbol `{}`", opts.entry),
     };
-    let exports = metadata::exported_symbols(&prepared, &symbols);
+    let exports = if opts.collect_export_metadata {
+        metadata::exported_symbols(&prepared, &symbols)
+    } else {
+        Vec::new()
+    };
 
     write_headers(
         &mut file,

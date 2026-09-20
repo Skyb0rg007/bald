@@ -644,6 +644,7 @@ fn link_inner<'link>(
             guard_longjmp: pe_args.guard_longjmp,
             guard_ehcont: pe_args.guard_ehcont,
             delay_load: pe_args.delay_load.clone(),
+            collect_export_metadata: pe_args.out_implib.is_some() || pe_args.output_def.is_some(),
             export_all_symbols: pe_args.export_all_symbols,
             excluded_symbols: pe_args.excluded_symbols.clone(),
             excluded_libraries: pe_args.excluded_libraries.clone(),
