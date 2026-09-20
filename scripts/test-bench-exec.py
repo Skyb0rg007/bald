@@ -3,6 +3,8 @@
 
 import importlib.util
 import subprocess
+import os
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -32,6 +34,29 @@ class DarwinDrainTests(unittest.TestCase):
 
     def test_darwin_eperm_with_unavailable_ps_is_not_drained(self) -> None:
         self.assertFalse(self.wait_with_ps("", returncode=1))
+
+
+class OutputVerificationTests(unittest.TestCase):
+    def test_executes_fixture_with_arguments_and_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "linked output"
+            output.write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = "--version" ]; then exit 0; fi\n'
+                'exit "$FIXTURE_EXIT"\n'
+            )
+            output.chmod(0o700)
+            environment = dict(os.environ, FIXTURE_EXIT="17")
+            self.assertTrue(bench_exec.verify_output(output, 17, environment))
+            self.assertFalse(bench_exec.verify_output(output, 26, environment))
+            self.assertTrue(bench_exec.verify_output(output, "version", environment))
+
+    def test_missing_or_empty_output_is_not_a_success(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            self.assertFalse(bench_exec.verify_output(output, 0, os.environ))
+            output.touch(mode=0o700)
+            self.assertFalse(bench_exec.verify_output(output, 0, os.environ))
 
 
 if __name__ == "__main__":

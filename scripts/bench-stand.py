@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Interleaved linker standings harness (round-94 protocol).
+"""Interleaved linker standings harness.
 
 - alternates linkers sample by sample so system drift cancels
 - unique output path every run (nothing can null-link / reuse cache)
@@ -12,10 +12,11 @@
 This remains a focused diagnostic harness. Competitive claims use the fixed,
 artifact-checked scripts/bench-scorecard.py matrix.
 """
-import os, subprocess, sys, statistics
+import os, sys, statistics
 import bench_rwargs as rwargs
 import bench_exec
 import bench_env
+import bench_corpus
 
 BENCH = "/home/user/reference/bench"
 MOLDB = "/home/user/reference/mold/build"
@@ -26,31 +27,10 @@ WILD = os.environ.get(
 RELD = os.environ.get("RELD", "/home/user/reference/reld/target/release/reld")
 MOLD = "/home/user/reference/mold/target-bald-pgo/use/mold"
 OUTD = os.environ.get("OUTD", "/dev/shm/bstand")
-MUSL = "/usr/lib/x86_64-linux-musl"
 
 os.makedirs(OUTD, exist_ok=True)
 
-objs = bench_env.matching_files
-
-W1 = objs(f"{BENCH}/w1", "s*.o") + [f"{BENCH}/w1/main.o"]
-W5 = [f"{BENCH}/cpp-dbg/start.cpp.o"] + objs(f"{BENCH}/cpp-dbg", "tu*.cpp.o")
-
-# name -> (cwd, args, needs_entry_flag, verify)
-#   verify: ("exit", code) run the output, expect code
-#           ("version",)    run `<out> --version`, expect 0
-WORKLOADS = {
-    "musl": (BENCH, [f"{MUSL}/crt1.o", f"{BENCH}/musl/main.o", f"{MUSL}/libc.a"],
-             False, ("exit", 42)),
-    "w1":   (f"{BENCH}/w1", W1, True, ("exit", 17)),
-    "w5":   (f"{BENCH}/cpp-dbg", W5, True, ("exit", 26)),
-    "w6":   (MOLDB, [f"@{BENCH}/mold-link.rsp"], False, ("version",)),
-    "w8":   (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], False, ("version",)),
-    # W10: ripgrep's DEBUG link — the workload bald stands worst on. Captured
-    # as a self-contained response file (all inputs copied under rgd/, because
-    # rustc deletes the per-CGU objects the moment the link returns), so it
-    # survives a cargo clean and needs no bash replay harness (round 114).
-    "w10":  (BENCH, [f"@{BENCH}/rgd/link.rsp"], False, ("version",)),
-}
+WORKLOADS = bench_corpus.workloads(BENCH, MOLDB)
 
 LINKERS = {
     "bald": [BALD],
@@ -59,12 +39,7 @@ LINKERS = {
     "mold": [MOLD],
 }
 
-# W9: a real Rust link (ripgrep), captured with wild's WILD_SAVE_BASE and
-# replayed through each linker. Rust links look nothing like the synthetic
-# corpus — most input arrives as rlib archive members, --gc-sections is on,
-# and `extract`/`materialize` become 20% of the link instead of 5%. Round 104
-# added it because bald's standing here (1.29x behind wild) is WORSE than on
-# the mold self-link (1.15x), which the older workloads never showed.
+# Rust archive inputs replayed from a captured linker invocation.
 RG_RUNWITH = f"{BENCH}/rg/run-with"
 
 
@@ -76,9 +51,7 @@ def run_rg(linker, tag):
     ms, returncode, drained, _ = bench_exec.run(
         command, cwd=os.getcwd(), environment=env
     )
-    ok = returncode == 0 and drained and subprocess.run(
-        [out, "--version"], stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, env=env).returncode == 0
+    ok = returncode == 0 and drained and bench_exec.verify_output(out, "version", env)
     for f in (out, out + ".bald-cache"):
         try: os.unlink(f)
         except FileNotFoundError: pass
@@ -108,14 +81,7 @@ def run_one(linker, wl, tag):
     )
     ok = returncode == 0 and drained
     if ok:
-        if verify[0] == "exit":
-            r = subprocess.run([out], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, env=env)
-            ok = r.returncode == verify[1]
-        else:
-            r = subprocess.run([out, "--version"], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, env=env)
-            ok = r.returncode == 0
+        ok = bench_exec.verify_output(out, verify, env)
     for f in (out, out + ".bald-cache"):
         try: os.unlink(f)
         except FileNotFoundError: pass

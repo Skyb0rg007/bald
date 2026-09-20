@@ -13,6 +13,18 @@ import time
 from pathlib import Path
 
 
+def verify_output(out, expected, environment):
+    """Execute a linked fixture after measurement and check its expected result."""
+    if not os.path.isfile(out) or os.path.getsize(out) == 0:
+        return False
+    command = [out, "--version"] if expected == "version" else [out]
+    result = subprocess.run(
+        command, env=environment, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, check=False,
+    )
+    return result.returncode == (0 if expected == "version" else expected)
+
+
 def darwin_process_group_exists(process_group: int) -> bool | None:
     """Resolve Darwin's occasional spurious EPERM from ``killpg(..., 0)``.
 

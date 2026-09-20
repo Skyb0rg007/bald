@@ -34,6 +34,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_env
+import bench_exec
+import bench_corpus
 
 BENCH = "/home/user/reference/bench"
 MOLDB = "/home/user/reference/mold/build"
@@ -44,7 +46,6 @@ WILD = os.environ.get(
 )
 RELD = os.environ.get("RELD", "/home/user/reference/reld/target/release/reld")
 MOLD = "/home/user/reference/mold/target-bald-pgo/use/mold"
-MUSL = "/usr/lib/x86_64-linux-musl"
 OUTD = "/dev/shm/bcpu"
 LINKERS = {
     "bald": [BALD],
@@ -54,19 +55,7 @@ LINKERS = {
 }
 
 
-objs = bench_env.matching_files
-
-
-# Same definitions as bench-stand.py: (cwd, args, needs -e _start for non-bald)
-WORKLOADS = {
-    "musl": (BENCH, [f"{MUSL}/crt1.o", f"{BENCH}/musl/main.o", f"{MUSL}/libc.a"], False, 42),
-    "w1":   (f"{BENCH}/w1", objs(f"{BENCH}/w1", "s*.o") + [f"{BENCH}/w1/main.o"], True, 17),
-    "w5":   (f"{BENCH}/cpp-dbg",
-             [f"{BENCH}/cpp-dbg/start.cpp.o"] + objs(f"{BENCH}/cpp-dbg", "tu*.cpp.o"), True, 26),
-    "w6":   (MOLDB, [f"@{BENCH}/mold-link.rsp"], False, "version"),
-    "w8":   (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], False, "version"),
-    "w10":  (BENCH, [f"@{BENCH}/rgd/link.rsp"], False, "version"),
-}
+WORKLOADS = bench_corpus.workloads(BENCH, MOLDB)
 
 
 def my_cgroup():
@@ -156,20 +145,6 @@ def fork_exec(cmd, cwd, env, cg):
     return os.waitstatus_to_exitcode(status), wall, completion, drained, *delta
 
 
-def verify_output(out, expected, env):
-    if not os.path.isfile(out) or os.path.getsize(out) == 0:
-        return False
-    command = [out, "--version"] if expected == "version" else [out]
-    result = subprocess.run(
-        command,
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    return result.returncode == (0 if expected == "version" else expected)
-
-
 def run_one(cg, linker, wl, tag):
     cwd, args, needs_entry, expected = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{linker}.{tag}"
@@ -192,7 +167,7 @@ def run_one(cg, linker, wl, tag):
     rc, wall, completion, drained, total, user, system = fork_exec(
         cmd, cwd, environment, cg
     )
-    ok = rc == 0 and drained and verify_output(out, expected, environment)
+    ok = rc == 0 and drained and bench_exec.verify_output(out, expected, environment)
     # The cgroup is drained before cleanup so forked teardown cannot overlap
     # the next arm.
     for f in (out, out + ".bald-cache"):

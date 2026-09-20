@@ -35,6 +35,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_env
+import bench_exec
+import bench_corpus
 
 BENCH = "/home/user/reference/bench"
 MOLDB = "/home/user/reference/mold/build"
@@ -45,7 +47,6 @@ WILD = os.environ.get(
 )
 RELD = os.environ.get("RELD", "/home/user/reference/reld/target/release/reld")
 MOLD = "/home/user/reference/mold/target-bald-pgo/use/mold"
-MUSL = "/usr/lib/x86_64-linux-musl"
 OUTD = "/dev/shm/bperf"
 LINKERS = {
     "bald": [BALD],
@@ -85,18 +86,7 @@ PASSES = {
 }
 
 
-objs = bench_env.matching_files
-
-
-WORKLOADS = {
-    "musl": (BENCH, [f"{MUSL}/crt1.o", f"{BENCH}/musl/main.o", f"{MUSL}/libc.a"], False, 42),
-    "w1":   (f"{BENCH}/w1", objs(f"{BENCH}/w1", "s*.o") + [f"{BENCH}/w1/main.o"], True, 17),
-    "w5":   (f"{BENCH}/cpp-dbg",
-             [f"{BENCH}/cpp-dbg/start.cpp.o"] + objs(f"{BENCH}/cpp-dbg", "tu*.cpp.o"), True, 26),
-    "w6":   (MOLDB, [f"@{BENCH}/mold-link.rsp"], False, "version"),
-    "w8":   (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], False, "version"),
-    "w10":  (BENCH, [f"@{BENCH}/rgd/link.rsp"], False, "version"),
-}
+WORKLOADS = bench_corpus.workloads(BENCH, MOLDB)
 
 
 def cgroups():
@@ -111,20 +101,6 @@ def controlled_env():
     environment = bench_env.controlled_environment()
     environment["BALD_CACHE"] = "0"
     return environment
-
-
-def verify_output(out, expected, env):
-    if not os.path.isfile(out) or os.path.getsize(out) == 0:
-        return False
-    command = [out, "--version"] if expected == "version" else [out]
-    completed = subprocess.run(
-        command,
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    return completed.returncode == (0 if expected == "version" else expected)
 
 
 def blocked_linker(command, cwd, environment, cgroup):
@@ -232,7 +208,7 @@ def run_one(cg, cgrel, linker, wl, tag, events):
         returncode == 0
         and p.returncode == 0
         and counters
-        and verify_output(out, expected, environment)
+        and bench_exec.verify_output(out, expected, environment)
     )
     for path in (out, out + ".bald-cache"):
         try:
