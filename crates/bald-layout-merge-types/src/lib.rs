@@ -138,7 +138,7 @@ pub struct MergeWrite<'link> {
     /// original 16-byte hot record while letting Rust derive Send/Sync.
     src: &'link u8,
     pub out_off: u32,
-    pub len: u32,
+    len: u32,
 }
 
 const _: [(); 16] = [(); std::mem::size_of::<MergeWrite<'static>>()];
@@ -153,6 +153,13 @@ impl<'link> MergeWrite<'link> {
         Self { src, out_off, len }
     }
 
+    /// The source length cannot be changed independently of its pointer.
+    ///
+    /// ```compile_fail
+    /// use bald_layout_merge_types::MergeWrite;
+    /// let mut write = MergeWrite::new(&[1, 2], 0);
+    /// write.len = 100;
+    /// ```
     #[inline]
     pub fn bytes(&self) -> &[u8] {
         // SAFETY: `new` accepted the complete source slice and retained its

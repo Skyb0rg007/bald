@@ -86,7 +86,7 @@ fn retained_merge_output_bytes(groups: &[MergeWriteGroup<'_>]) -> u64 {
         let (first, last) = group.first_and_last();
         let span = last
             .out_off
-            .saturating_add(last.len)
+            .saturating_add(last.bytes().len() as u32)
             .saturating_sub(first.out_off) as u64;
         bytes.saturating_add(span)
     })

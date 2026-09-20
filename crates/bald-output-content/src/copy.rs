@@ -155,11 +155,12 @@ impl MergeWriter<'_> {
             let write_chunk = |writes: &[MergeWrite<'_>]| {
                 for write in writes {
                     let start = base + write.out_off as usize;
-                    let len = write.len as usize;
+                    let source = write.bytes();
+                    let len = source.len();
                     // SAFETY: dedup assigned each retained merge write a
                     // distinct in-bounds fragment range.
                     let destination = unsafe { self.output.range(start..start + len) };
-                    copy_bytes(destination, write.bytes());
+                    copy_bytes(destination, source);
                 }
             };
             if let Some(chunk) = split_chunk.filter(|&size| group.writes().len() > size * 2) {
@@ -173,7 +174,7 @@ impl MergeWriter<'_> {
             {
                 let (first, last) = group.first_and_last();
                 let first_byte = base + first.out_off as usize;
-                let end_byte = base + last.out_off as usize + last.len as usize;
+                let end_byte = base + last.out_off as usize + last.bytes().len();
                 let first_chunk = first_byte.div_ceil(DIGEST_CHUNK).max(1);
                 let end_chunk = (end_byte / DIGEST_CHUNK).min(digest.boundary_chunk);
                 hash_and_discard_chunks(

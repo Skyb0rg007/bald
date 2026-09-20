@@ -127,7 +127,7 @@ impl Placement {
 /// on every relocation (a large relaxed section has thousands of both).
 #[derive(Clone, PartialEq, Eq)]
 pub struct SectionDels {
-    pub dels: Vec<(u32, u32)>,
+    dels: Vec<(u32, u32)>,
     /// Input offsets of the low-part instructions whose high part was
     /// deleted, each with the base register it now reads from: `gp` (x3) for
     /// a small-data access, `tp` (x4) for a thread-local one. Sorted by
@@ -137,6 +137,17 @@ pub struct SectionDels {
 }
 
 impl SectionDels {
+    /// Deletion ranges are immutable so the cached prefix sums stay in sync.
+    ///
+    /// ```compile_fail
+    /// use bald_layout_placement::SectionDels;
+    /// let mut deletions = SectionDels::new(vec![(0, 2)]);
+    /// deletions.dels.clear();
+    /// ```
+    pub fn ranges(&self) -> &[(u32, u32)] {
+        &self.dels
+    }
+
     /// Remap a relocation stream without searching the same deletion ranges
     /// repeatedly. Backward offsets retain the random-access mapping semantics.
     pub fn remapper(&self) -> SectionRemapper<'_> {
