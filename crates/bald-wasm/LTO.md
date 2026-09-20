@@ -161,4 +161,3 @@ including duplicate-definition policies. The worker internalizes unused IR while
 preserving native references, exports, wrapping and partial-link symbols.
 The worker build and distributed backend round trip are tested with LLVM 18;
 newer option behavior is compared with the pinned LLVM 22 linker.
-
