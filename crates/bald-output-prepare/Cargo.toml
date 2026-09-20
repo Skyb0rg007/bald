@@ -19,5 +19,8 @@ bald-output-io = { path = "../bald-output-io" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

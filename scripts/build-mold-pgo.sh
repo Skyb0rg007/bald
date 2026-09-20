@@ -1,7 +1,6 @@
 #!/bin/sh
-# Build Mold with Clang PGO trained on the same six cold full-link workloads
-# as Bald, Wild, and Reld. Upstream defaults are retained, including mimalloc;
-# LTO remains off because it is not enabled by Mold's ordinary release build.
+# Build Mold with source-matched PGO on the common six full-link workloads.
+# Support both the current Rust implementation and historical CMake checkouts.
 set -eu
 
 MOLD_REPO=${BALD_MOLD_REPO:-/home/user/reference/mold}
@@ -14,6 +13,7 @@ BUILD_JOBS=${BALD_MOLD_BUILD_JOBS:-$(nproc)}
 CC_BIN=${BALD_MOLD_CC:-clang}
 CXX_BIN=${BALD_MOLD_CXX:-clang++}
 PROFDATA=${BALD_MOLD_PROFDATA:-llvm-profdata}
+TOOLCHAIN=${BALD_MOLD_TOOLCHAIN:-stable}
 GEN_BUILD=$PGO_ROOT/generate
 USE_BUILD=$PGO_ROOT/use
 PROFILE=$PGO_ROOT/mold.profdata
@@ -32,9 +32,11 @@ for name in $(env | sed 's/=.*//' | LC_ALL=C sort); do
     esac
 done
 unset AR CFLAGS CXXFLAGS LDFLAGS MAKEFLAGS MFLAGS NUM_JOBS
+unset CARGO_ENCODED_RUSTFLAGS CARGO_MAKEFLAGS CARGO_TARGET_DIR RUSTFLAGS \
+    RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
 export LANG=C LC_ALL=C TZ=UTC
 
-[ -f "$MOLD_REPO/CMakeLists.txt" ] || {
+[ -f "$MOLD_REPO/CMakeLists.txt" ] || [ -f "$MOLD_REPO/Cargo.toml" ] || {
     echo "build-mold-pgo: no Mold checkout at $MOLD_REPO" >&2
     exit 1
 }
@@ -42,20 +44,23 @@ export LANG=C LC_ALL=C TZ=UTC
     echo "build-mold-pgo: missing Rust training response file $W10_RSP" >&2
     exit 1
 }
-command -v "$CC_BIN" >/dev/null || {
-    echo "build-mold-pgo: C compiler $CC_BIN is missing" >&2
-    exit 1
-}
-command -v "$CXX_BIN" >/dev/null || {
-    echo "build-mold-pgo: C++ compiler $CXX_BIN is missing" >&2
-    exit 1
-}
-command -v "$PROFDATA" >/dev/null || {
-    echo "build-mold-pgo: llvm-profdata is missing" >&2
-    exit 1
-}
-
-COMPILER_VERSION=$($CXX_BIN --version)
+RUST_BUILD=0
+if [ -f "$MOLD_REPO/Cargo.toml" ]; then
+    RUST_BUILD=1
+    COMPILER_VERSION=$(rustup run "$TOOLCHAIN" rustc -Vv)
+    SYSROOT=$(rustup run "$TOOLCHAIN" rustc --print sysroot)
+    HOST=$(rustup run "$TOOLCHAIN" rustc -vV | sed -n 's/^host: //p')
+    PROFDATA=$SYSROOT/lib/rustlib/$HOST/bin/llvm-profdata
+    [ -x "$PROFDATA" ] || {
+        echo "build-mold-pgo: install llvm-tools for Rust $TOOLCHAIN" >&2
+        exit 1
+    }
+else
+    command -v "$CC_BIN" >/dev/null
+    command -v "$CXX_BIN" >/dev/null
+    command -v "$PROFDATA" >/dev/null
+    COMPILER_VERSION=$($CXX_BIN --version)
+fi
 TRAINING_KEY=$(uv run --managed-python --script "$(dirname "$0")/pgo-training-key.py" \
     --linker-name mold \
     --linker-repo "$MOLD_REPO" \
@@ -81,6 +86,12 @@ if [ -x "$USE_BUILD/mold" ] \
 fi
 
 mkdir -p "$PGO_ROOT" "$OUT" "$RAW"
+if [ "$RUST_BUILD" = 1 ]; then
+    (cd "$MOLD_REPO" && RUSTFLAGS="-Cprofile-generate=$RAW" \
+        CARGO_TARGET_DIR="$GEN_BUILD" rustup run "$TOOLCHAIN" \
+        cargo build --release --locked --bin mold -j "$BUILD_JOBS")
+    GEN=$GEN_BUILD/release/mold
+else
 cmake -S "$MOLD_REPO" -B "$GEN_BUILD" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER="$CC_BIN" \
@@ -92,6 +103,8 @@ cmake -S "$MOLD_REPO" -B "$GEN_BUILD" -G Ninja \
     -DMOLD_USE_MIMALLOC=ON
 cmake --build "$GEN_BUILD" --target mold -j "$BUILD_JOBS"
 GEN=$GEN_BUILD/mold
+
+fi
 
 # Foreground training prevents Mold's forked link child from racing profile
 # collection and matches the other three PGO recipes.
@@ -137,6 +150,18 @@ set -- "$RAW"/*.profraw
 "$PROFDATA" merge -o "$PROFILE" "$@"
 PROFILE_HASH=$(sha256sum "$PROFILE" | awk '{print $1}')
 
+if [ "$RUST_BUILD" = 1 ]; then
+    # Profile contents affect code generation even when its path is unchanged.
+    if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$PROFILE_HASH" ]; then
+        (cd "$MOLD_REPO" && rustup run "$TOOLCHAIN" cargo clean \
+            --release --target-dir "$USE_BUILD")
+    fi
+    (cd "$MOLD_REPO" && RUSTFLAGS="-Cprofile-use=$PROFILE" \
+        CARGO_TARGET_DIR="$USE_BUILD" rustup run "$TOOLCHAIN" \
+        cargo build --release --locked --bin mold -j "$BUILD_JOBS")
+    # Keep the benchmark executable path stable across implementation changes.
+    cp "$USE_BUILD/release/mold" "$USE_BUILD/mold"
+else
 cmake -S "$MOLD_REPO" -B "$USE_BUILD" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER="$CC_BIN" \
@@ -146,6 +171,7 @@ cmake -S "$MOLD_REPO" -B "$USE_BUILD" -G Ninja \
     -DMOLD_LTO=OFF \
     -DMOLD_USE_MIMALLOC=ON
 cmake --build "$USE_BUILD" --target mold -j "$BUILD_JOBS"
+fi
 printf '%s\n' "$PROFILE_HASH" > "$STAMP"
 printf '%s\n' "$TRAINING_KEY" > "$TRAINING_STAMP"
 echo "$USE_BUILD/mold"

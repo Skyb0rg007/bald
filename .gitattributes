@@ -1,0 +1,7 @@
+# Preserve captured evidence verbatim, including patch context and tool output.
+scripts/results/**/*.log whitespace=-blank-at-eol,-blank-at-eof
+scripts/results/**/*.patch whitespace=-blank-at-eol,-blank-at-eof
+scripts/results/**/*.csv whitespace=cr-at-eol
+scripts/results/mold-attribution-2026-09-19/*CMakeCache.txt whitespace=-blank-at-eof
+scripts/results/symbol-ideas-2026-09-20/validation-*.txt whitespace=-blank-at-eof
+scripts/results/loss-attribution-2026-09-19/historical-evidence.md whitespace=-blank-at-eol

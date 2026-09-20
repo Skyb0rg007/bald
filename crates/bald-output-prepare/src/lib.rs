@@ -233,12 +233,15 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         .as_ref()
         .is_some_and(|map| map.len() >= mapped_len);
 
+    // As with speculative reservation, tmpfs fallocate would zero the whole
+    // image serially before the output workers can fault their own pages.
     #[cfg(target_os = "linux")]
     if bald_output_policy::output::PRODUCTION.late_fallocate(
         reused,
         prepared_covers_output,
         total_size,
-    ) {
+    ) && bald_output_io::prepopulate_supported_on_file_system(file)
+    {
         let allocation_len = libc::off_t::try_from(total_size)
             .context("output file exceeds the platform file-offset limit")?;
         unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, allocation_len) };
@@ -246,11 +249,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
 
     let mut map = match prepared_map {
         Some(map) if prepared_covers_output => map,
-        Some(map) => {
-            drop(map);
-            unsafe { MmapMut::map_mut(file) }
-                .with_context(|| format!("cannot mmap output file {}", path.display()))?
-        }
+        Some(map) => grow_prepared_mapping(map, file, path, mapped_len)?,
         None => unsafe { MmapMut::map_mut(file) }
             .with_context(|| format!("cannot mmap output file {}", path.display()))?,
     };
@@ -331,6 +330,33 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     })
 }
 
+fn grow_prepared_mapping(
+    map: MmapMut,
+    file: &std::fs::File,
+    path: &Path,
+    len: usize,
+) -> Result<MmapMut> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut map = map;
+        // The preparation worker has joined and no views of this mapping
+        // have escaped. The file must cover the enlarged mapping first.
+        if file.metadata()?.len() >= len as u64
+            && unsafe { map.remap(len, memmap2::RemapOptions::new().may_move(true)) }.is_ok()
+        {
+            return Ok(map);
+        }
+        drop(map);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = len;
+        drop(map);
+    }
+    unsafe { MmapMut::map_mut(file) }
+        .with_context(|| format!("cannot mmap output file {}", path.display()))
+}
+
 fn validate_upfront_ranges(
     ranges: &[(u64, u64)],
     output_len: usize,
@@ -354,6 +380,53 @@ fn validate_upfront_ranges(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_mapping_grows_without_losing_content() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file().set_len(8192).unwrap();
+        let mut map = unsafe { MmapMut::map_mut(file.as_file()) }.unwrap();
+        map[8191] = 42;
+        file.as_file().set_len(32768).unwrap();
+        let MappedOutput {
+            mut map,
+            population,
+            ..
+        } = map_output(MapRequest {
+            path: file.path(),
+            file: file.as_file(),
+            prepared_map: Some(map),
+            total_size: 32768,
+            symtab_off: 32768,
+            reused: false,
+            streaming_write: true,
+            upfront: &[],
+        })
+        .unwrap();
+        assert_eq!(map[8191], 42);
+        map[32767] = 17;
+        population.stop().unwrap();
+        let bytes = std::fs::read(file.path()).unwrap();
+        assert_eq!((bytes[8191], bytes[32767]), (42, 17));
+    }
+
+    #[test]
+    fn growth_rejects_a_file_shorter_than_the_requested_mapping() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file().set_len(8192).unwrap();
+        let map = unsafe { MmapMut::map_mut(file.as_file()) }.unwrap();
+        let result = map_output(MapRequest {
+            path: file.path(),
+            file: file.as_file(),
+            prepared_map: Some(map),
+            total_size: 32768,
+            symtab_off: 32768,
+            reused: false,
+            streaming_write: true,
+            upfront: &[],
+        });
+        assert!(result.is_err());
+    }
 
     #[test]
     fn population_reports_worker_panics() {

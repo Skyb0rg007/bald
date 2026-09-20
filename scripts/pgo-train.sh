@@ -62,12 +62,16 @@ SELF_LINK_FLAGS=
 case $(rustc -vV | sed -n 's/^host: //p') in
     *-linux-gnu) SELF_LINK_FLAGS=' -Clink-arg=-Wl,-z,pack-relative-relocs' ;;
 esac
-RUSTFLAGS="-Cprofile-generate=$PROF$SELF_LINK_FLAGS" \
+# Build scripts and procedural macros also execute instrumented code during
+# compilation. Keep their profiles outside the actual linker training corpus.
+mkdir "$PROF/build" "$PROF/run"
+LLVM_PROFILE_FILE="$PROF/build/%p-%m.profraw" \
+RUSTFLAGS="-Cprofile-generate=$PROF/build$SELF_LINK_FLAGS" \
     cargo build --release --locked --target-dir target-pgo
 # The linker forks before doing the real work. Parent and child otherwise
 # inherit the same default profile filename and can concurrently corrupt it;
 # give every process its own raw file and let llvm-profdata merge them below.
-for cmd in "$@"; do LLVM_PROFILE_FILE="$PROF/%p-%m.profraw" sh -c "$cmd"; done
+for cmd in "$@"; do LLVM_PROFILE_FILE="$PROF/run/%p-%m.profraw" sh -c "$cmd"; done
 # The profraw files carry the LLVM version of the rustc that BUILT the
 # instrumented binary, so the merge must use that same toolchain's
 # llvm-profdata. Globbing the toolchain dir and taking the first hit picked
@@ -75,7 +79,7 @@ for cmd in "$@"; do LLVM_PROFILE_FILE="$PROF/%p-%m.profraw" sh -c "$cmd"; done
 # profiles emitted by stable (LLVM 21). Ask rustc where it lives instead.
 PROFDATA="$(rustc --print sysroot)/lib/rustlib/$PGO_HOST/bin/llvm-profdata"
 [ -x "$PROFDATA" ] || { echo "no llvm-profdata in $(rustc --print sysroot) — rustup component add llvm-tools"; exit 1; }
-"$PROFDATA" merge -o "$PROF/bald.profdata" "$PROF"/*.profraw
+"$PROFDATA" merge -o "$PROF/bald.profdata" "$PROF/run"/*.profraw
 
 # Do not label a mixed-source training run as valid. The old profile remains
 # untouched if an editor or another process changes a release input while the
@@ -96,6 +100,7 @@ printf '%s\n' "$SOURCE_KEY_AFTER" > "$KEY_STAGE"
 printf '%s\n' "$TOOLCHAIN_KEY" > "$TOOLCHAIN_STAGE"
 # Profile first is the safe ordering: a concurrent build seeing the previous
 # key either rejects the new profile or knows both profiles match the source.
+python3 scripts/pgo-storage.py pack "$PROFILE_STAGE" "$PGO_PROFILE_ARCHIVE"
 mv "$PROFILE_STAGE" "$PGO_PROFILE"
 PROFILE_STAGE=""
 mv "$KEY_STAGE" "$PGO_SOURCE_KEY_FILE"

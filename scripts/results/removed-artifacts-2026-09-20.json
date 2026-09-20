@@ -1,0 +1,84 @@
+{
+  "reason": "Old benchmark archives removed at user request to satisfy the 10 MiB working-tree file limit. Historical bytes remain recoverable from Git; history was not rewritten.",
+  "restore_example": "git show 715e18aaa8ceda45b9c44fb422f972f864b3ed17:PATH > /desired/output",
+  "artifacts": [
+    {
+      "path": "scripts/results/reuse-2026-09-15/records.tar.gz",
+      "bytes": 72894700,
+      "sha256": "c4157585fec6e5d69ed968d2e76ed61c725a98e4559469b828f0b50b41a1da33",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/riscv-2026-09-15/relaxation-records.tar.gz",
+      "bytes": 51198526,
+      "sha256": "eab21d80c901c28cccbc36cc9b058c7831285b4a6b3cd5ce2b727fdd44bd9ce6",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/riscv-2026-09-15/wild-wins-records.tar.gz.part001",
+      "bytes": 67108864,
+      "sha256": "feb1067980879f3662efa110db75014a6dec419ea7bbeccc86dcac7916f6e99e",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/riscv-2026-09-15/wild-wins-records.tar.gz.part002",
+      "bytes": 67108864,
+      "sha256": "2a3a95dcdf8d232059542412fd3a9d13b23a740b0fa658a8583915be339e83b3",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/riscv-2026-09-15/wild-wins-records.tar.gz.part003",
+      "bytes": 29292471,
+      "sha256": "8232d343efe8d00e831100db599c21c5bf537b682fbdb8b38fc47fb0b4df9d26",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/wasm-2026-09-13/wild-gap-records.tar.gz",
+      "bytes": 12436560,
+      "sha256": "2a9a3888be7bac411bd937e791f5f560a233a9d2c62860e04edecfa99346d222",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/wasm-2026-09-13/wild-inputs.tar.gz",
+      "bytes": 42208308,
+      "sha256": "57787ef54ca07bd815dbb28b880ab9bdcb32ab00e1099769464822d26aa1b7d7",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/wasm-2026-09-13/wild-routing-inputs.tar.gz",
+      "bytes": 10767733,
+      "sha256": "ace0dca2453e0e107f6ea6084425c4fef30694a168e9e1d7306de55d282d0630",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/wasm-2026-09-13/wild-symbol-pipeline-records.tar.gz",
+      "bytes": 13559370,
+      "sha256": "08ac485a615b5ba4fd0361ab65d8800acd91ef57a9c7409a4acd969ea0d63d71",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/wasm-2026-09-14/wild-all-workloads-records.tar.gz",
+      "bytes": 15026821,
+      "sha256": "4e7007e72cae3e3ea46e5158af02387fbc09d508b743b70baa33eb9c15a5bbbf",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/wasm-2026-09-14/wild-parallel-and-parser-records.tar.gz",
+      "bytes": 15211469,
+      "sha256": "884cd365843e85176a76dfa320d88ab138c2de0b6eeea1bbe70d27fbc07909c2",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/wasm-2026-09-14/wild-validation-and-memory-checkpoint-records.tar.gz",
+      "bytes": 34188177,
+      "sha256": "772d7e2193068d883ec8294cd6df1c757b07db32e68b4a00e57723927a132e55",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    },
+    {
+      "path": "scripts/results/wasm-2026-09-15/wild-clear-wins-records.tar.gz",
+      "bytes": 19406731,
+      "sha256": "427a3862eee74e8ac95825e329aa8ac819143c1de0af178279a36b75e735c313",
+      "retained_at_commit": "715e18aaa8ceda45b9c44fb422f972f864b3ed17"
+    }
+  ]
+}

@@ -32,6 +32,78 @@ struct MergeFragmentKey {
 
 const _: [(); 12] = [(); std::mem::size_of::<MergeFragmentKey>()];
 
+enum FragmentLiveness {
+    Dense(Vec<Vec<Vec<u64>>>),
+    Sparse(FxHashSet<MergeFragmentKey>),
+}
+
+impl FragmentLiveness {
+    fn new<const OFFSETS: usize>(pd: &PreDedupN<'_, OFFSETS>, whole: &[bool]) -> Self {
+        let bytes: u64 = pd
+            .shards
+            .iter()
+            .flat_map(|shard| shard.sizes.iter().enumerate())
+            .filter(|(name, _)| !whole[*name])
+            .map(|(_, size)| *size)
+            .sum();
+        let fragments: usize = pd
+            .scanned
+            .iter()
+            .enumerate()
+            .filter(|(si, _)| !whole[pd.sec_ni[*si].index()])
+            .map(|(_, (scan, _))| scan.len())
+            .sum();
+        // A bit per possible byte offset avoids repeated hashing for dense
+        // string pools. Keep sparse lookup for unusually long fragments.
+        if bytes <= 64 << 20 && bytes <= fragments as u64 * 128 {
+            Self::Dense(
+                pd.shards
+                    .iter()
+                    .map(|shard| {
+                        shard
+                            .sizes
+                            .iter()
+                            .enumerate()
+                            .map(|(name, size)| {
+                                if whole[name] {
+                                    Vec::new()
+                                } else {
+                                    vec![0; size.div_ceil(64) as usize]
+                                }
+                            })
+                            .collect()
+                    })
+                    .collect(),
+            )
+        } else {
+            Self::Sparse(FxHashSet::default())
+        }
+    }
+
+    fn insert(&mut self, key: MergeFragmentKey) {
+        match self {
+            Self::Dense(shards) => {
+                shards[key.shard as usize][key.name.index()][key.offset as usize / 64] |=
+                    1 << (key.offset % 64);
+            }
+            Self::Sparse(set) => {
+                set.insert(key);
+            }
+        }
+    }
+
+    fn contains(&self, key: &MergeFragmentKey) -> bool {
+        match self {
+            Self::Dense(shards) => {
+                shards[key.shard as usize][key.name.index()][key.offset as usize / 64]
+                    & (1 << (key.offset % 64))
+                    != 0
+            }
+            Self::Sparse(set) => set.contains(key),
+        }
+    }
+}
+
 /// The shared tail of binning: init/fini priority ordering, SHF_MERGE dedup,
 /// common allocation, property-note merging and the build-id reservation.
 fn mark_merge_fragment(frags: &[MergeFrag], live: &mut [bool], in_off: u64) -> bool {
@@ -70,11 +142,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         merge_index[section.file().index()][section.section().index()] =
             Some(MergeInputId::from_usize_unchecked(si));
     }
-    let mut live: Vec<Vec<bool>> = pd
-        .scanned
-        .iter()
-        .map(|(scan, _)| vec![false; scan.len()])
-        .collect();
+    let mut whole_inputs = vec![false; merge_inputs.len()];
     // A canonical output name is wholly live only when every input section
     // contributing to it is retained as a unit. Such a group cannot lose a
     // deduplicated fragment, so it can stay out of the hash/remap passes
@@ -82,6 +150,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // deduplication may make a fragment in one section share an owner with a
     // different section carrying the same canonical name.
     let mut wholly_live_names = vec![true; pd.names.len()];
+    let mut needs_symbol_roots = vec![false; files.len()];
 
     // Non-allocated merge sections are debug/string-table material, not part
     // of the section-GC graph. Retain them exactly as before. Explicit KEEP
@@ -99,35 +168,67 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         });
         let whole = shdr.sh_flags & SHF_ALLOC == 0 || shdr.sh_flags & SHF_GNU_RETAIN != 0 || keep;
         wholly_live_names[pd.sec_ni[si].index()] &= whole;
-        if whole {
-            live[si].fill(true);
-        }
+        whole_inputs[si] = whole;
+        needs_symbol_roots[section.file().index()] |= !whole;
     }
+
+    if wholly_live_names.iter().all(|&whole| whole) {
+        return Ok(None);
+    }
+    // Wholly retained names never enter liveness filtering. In particular,
+    // debug-string pools need no per-occurrence mark arrays.
+    let mut live: Vec<Vec<bool>> = pd
+        .scanned
+        .iter()
+        .enumerate()
+        .map(|(si, (scan, _))| {
+            if wholly_live_names[pd.sec_ni[si].index()] {
+                Vec::new()
+            } else {
+                vec![whole_inputs[si]; scan.len()]
+            }
+        })
+        .collect();
 
     // A named symbol retained in the static/dynamic symbol tables must still
     // denote bytes. Compiler-private .L names are omitted from the output and
     // become live through their relocation sites instead.
-    for (fi, obj) in files.iter().enumerate() {
-        for (sym_idx, sym) in obj.symbols.iter().enumerate() {
-            if sym.sym_type() == STT_SECTION || sym.is_undef() || sym.is_abs() {
-                continue;
+    let symbol_roots: Vec<Vec<(usize, u64)>> = files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, obj)| {
+            let mut roots = Vec::new();
+            if !needs_symbol_roots[fi] {
+                return roots;
             }
-            let Some(shndx) = obj.sym_real_section(sym_idx) else {
-                continue;
-            };
-            let Some(si) = merge_index[fi][shndx.index()] else {
-                continue;
-            };
-            // A name is relevant only after the symbol has proved to belong
-            // to one of the few merge inputs. Decoding every ordinary symbol
-            // here made fragment GC rescan the complete symbol-name corpus.
-            let name = obj.sym_name(sym);
-            if sym.binding() == STB_LOCAL && (name.is_empty() || name.starts_with(b".L")) {
-                continue;
+            for (sym_idx, sym) in obj.symbols.iter().enumerate() {
+                if sym.sym_type() == STT_SECTION || sym.is_undef() || sym.is_abs() {
+                    continue;
+                }
+                let Some(shndx) = obj.sym_real_section(sym_idx) else {
+                    continue;
+                };
+                let Some(si) = merge_index[fi][shndx.index()] else {
+                    continue;
+                };
+                // A name is relevant only after the symbol has proved to belong
+                // to one of the few merge inputs. Decoding every ordinary symbol
+                // here made fragment GC rescan the complete symbol-name corpus.
+                let name = obj.sym_name(sym);
+                if sym.binding() == STB_LOCAL && (name.is_empty() || name.starts_with(b".L")) {
+                    continue;
+                }
+                let si = si.index();
+                if !wholly_live_names[pd.sec_ni[si].index()] {
+                    roots.push((si, sym.st_value));
+                }
             }
-            let si = si.index();
-            let frags = pd.fragments(si);
-            mark_merge_fragment(frags, &mut live[si], sym.st_value);
+            roots
+        })
+        .collect();
+    for roots in symbol_roots {
+        for (si, offset) in roots {
+            mark_merge_fragment(pd.fragments(si), &mut live[si], offset);
         }
     }
     // Relocations in discarded allocated sections do not keep their target;
@@ -238,7 +339,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // Convert occurrence liveness to deduplicated-fragment liveness. The key
     // is (canonical output name, content shard, old shard-local offset): one
     // live duplicate therefore keeps its single shared output copy.
-    let mut live_unique: FxHashSet<MergeFragmentKey> = FxHashSet::default();
+    let mut live_unique = FragmentLiveness::new(pd, &wholly_live_names);
     for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
         if wholly_live_names[pd.sec_ni[si].index()] {
             continue;

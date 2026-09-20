@@ -186,9 +186,11 @@ pub fn write_symbols<'link>(
                     g.value
                         .resolved_value()
                         .checked_sub(layout.tls_vaddr)
-                        .internal_context(
-                            "internal error: TLS dynamic symbol precedes the TLS segment",
-                        )?
+                        .with_internal_context(|| format!(
+                            "internal error: TLS dynamic symbol {} in {} has value {:#x} before TLS segment {:#x} (section {shndx})",
+                            String::from_utf8_lossy(g.name), obj.name,
+                            g.value.resolved_value(), layout.tls_vaddr,
+                        ))?
                 } else {
                     g.value.resolved_value()
                 };

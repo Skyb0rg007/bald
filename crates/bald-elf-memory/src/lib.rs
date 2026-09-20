@@ -78,6 +78,7 @@ pub fn start_layout_prepopulate(
     relocatable: bool,
     gc_sections: bool,
     link_workers: usize,
+    strip_debug: bool,
 ) -> Result<(Option<LayoutPrepopulate>, bool)> {
     if !cfg!(target_os = "linux") || relocatable {
         return Ok((None, false));
@@ -123,8 +124,11 @@ pub fn start_layout_prepopulate(
     // output. Smaller links retain the established paging and width choices.
     let streaming_write = MEMORY_POLICY.streaming_prepopulate(mib);
     let prepopulate_workers = MEMORY_POLICY.prepopulate_workers(mib, link_workers);
-    let prepared = LayoutPrepopulate::start(output, mib << 20, prepopulate_workers)?;
-    let random_mmap_input = streaming_write && prepared.is_some();
+    let prepared = LayoutPrepopulate::start(output, mib << 20, prepopulate_workers, !strip_debug)?;
+    let random_mmap_input = streaming_write
+        && prepared
+            .as_ref()
+            .is_some_and(LayoutPrepopulate::streaming_supported);
     Ok((prepared, random_mmap_input))
 }
 

@@ -331,6 +331,7 @@ fn link_full<'arg: 'link, 'link>(
         args.elf.output_kind.is_relocatable(),
         args.elf.layout.gc_sections,
         workers,
+        args.common.strip_debug || args.common.strip_all,
     )?;
     input_context.set_random_mmap_input(random_mmap_input);
     let expanded = if input_estimate.prefer_known_len {
@@ -536,6 +537,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         args.elf.output_kind.is_relocatable(),
         args.elf.layout.gc_sections,
         plan.post_workers,
+        args.common.strip_debug || args.common.strip_all,
     )?;
     input_context.set_random_mmap_input(random_mmap_input);
     let (_compact_arena, expanded) = bootstrap_pool.install(|| {

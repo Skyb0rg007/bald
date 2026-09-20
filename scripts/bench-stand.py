@@ -24,7 +24,7 @@ WILD = os.environ.get(
     "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
 )
 RELD = os.environ.get("RELD", "/home/user/reference/reld/target/release/reld")
-MOLD = f"{MOLDB}/mold"
+MOLD = "/home/user/reference/mold/target-bald-pgo/use/mold"
 OUTD = os.environ.get("OUTD", "/dev/shm/bstand")
 MUSL = "/usr/lib/x86_64-linux-musl"
 

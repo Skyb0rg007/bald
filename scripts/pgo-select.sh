@@ -53,6 +53,7 @@ WORK=$(mktemp -d)
 INCUMBENT="$WORK/incumbent.profdata"
 INCUMBENT_KEY="$WORK/incumbent.source-key"
 INCUMBENT_TOOLCHAIN="$WORK/incumbent.toolchain-key"
+pgo_unpack_profile
 cp "$PGO_PROFILE" "$INCUMBENT"
 cp "$PGO_SOURCE_KEY_FILE" "$INCUMBENT_KEY"
 cp "$PGO_TOOLCHAIN_KEY_FILE" "$INCUMBENT_TOOLCHAIN"
@@ -66,6 +67,7 @@ INCUMBENT_TOOLCHAIN_FRESH=0
 
 install_profile() {
     cp "$1" "$PGO_PROFILE"
+    pgo_pack_profile
     cp "$2" "$PGO_SOURCE_KEY_FILE"
     cp "$3" "$PGO_TOOLCHAIN_KEY_FILE"
 }
@@ -131,6 +133,7 @@ while [ "$i" -le "$CANDIDATES" ]; do
         ./scripts/pgo_retain_unchanged.py \
             "$INCUMBENT" "$PGO_PROFILE" "$WORK/retained-$i.profdata"
         cp "$WORK/retained-$i.profdata" "$PGO_PROFILE"
+        pgo_pack_profile
     fi
     cp "$PGO_PROFILE" "$WORK/candidate-$i.profdata"
     cp "$PGO_SOURCE_KEY_FILE" "$WORK/candidate-$i.source-key"

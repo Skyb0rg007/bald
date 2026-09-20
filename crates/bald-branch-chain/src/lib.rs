@@ -6,6 +6,7 @@ use bald_elf::{Arch, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECIN
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SymbolId};
 use bald_output_apply_types::RelocationLayout;
 use bald_resolve_types::Resolution;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Edges use final virtual addresses, including PLT routing. Consequently an
@@ -20,67 +21,78 @@ pub fn collect(
     if !matches!(layout.arch, Arch::X86_64 | Arch::Aarch64) {
         return Ok(FxHashMap::default());
     }
-    let mut edges = FxHashMap::default();
-    for (fi, file) in files.iter().enumerate() {
-        for (si, section) in file.sections.iter().enumerate() {
-            if section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR {
-                continue;
-            }
-            let placement = &layout.placements[fi][si];
-            let Some(output) = placement.out_sec.output_section() else {
-                continue;
-            };
-            if layout.outsecs[output.index()].flags & SHF_WRITE != 0 {
-                continue;
-            }
-            let base = layout.outsecs[output.index()].addr + placement.offset;
-            let bytes = file.section_bytes(si)?;
-            for rela in file.relas_for(si)? {
-                if layout
-                    .deletions
-                    .section(InputSectionId::from_usize_unchecked(fi, si))
-                    .is_some_and(|d| d.erased(rela.r_offset))
-                {
+    let per_file: Vec<Result<Vec<(u64, u64)>>> = files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, file)| {
+            let mut edges = Vec::new();
+            for (si, section) in file.sections.iter().enumerate() {
+                if section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR {
                     continue;
                 }
-                let off = rela.r_offset as usize;
-                let start = match layout.arch {
-                    Arch::X86_64
-                        if matches!(rela.rtype(), R_X86_64_PC32 | R_X86_64_PLT32)
-                            && off > 0
-                            && bytes.get(off - 1) == Some(&0xe9)
-                            && bytes.get(off..off.saturating_add(4)).is_some() =>
-                    {
-                        off - 1
-                    }
-                    Arch::Aarch64
-                        if rela.rtype() == R_AARCH64_JUMP26
-                            && bytes.get(off..off.saturating_add(4)).is_some_and(|b| {
-                                u32::from_le_bytes(b.try_into().unwrap()) & 0xfc00_0000
-                                    == 0x1400_0000
-                            }) =>
-                    {
-                        off
-                    }
-                    _ => continue,
-                };
-                let Some((target, addend)) = resolved_target(
-                    files,
-                    resolution,
-                    layout,
-                    fi,
-                    rela.sym() as usize,
-                    rela.r_addend,
-                ) else {
+                let placement = &layout.placements[fi][si];
+                let Some(output) = placement.out_sec.output_section() else {
                     continue;
                 };
-                let bias = if layout.arch == Arch::X86_64 { 4 } else { 0 };
-                edges.insert(
-                    base + start as u64,
-                    target.wrapping_add_signed(addend).wrapping_add(bias),
-                );
+                if layout.outsecs[output.index()].flags & SHF_WRITE != 0 {
+                    continue;
+                }
+                let base = layout.outsecs[output.index()].addr + placement.offset;
+                let bytes = file.section_bytes(si)?;
+                for rela in file.relas_for(si)? {
+                    if layout
+                        .deletions
+                        .section(InputSectionId::from_usize_unchecked(fi, si))
+                        .is_some_and(|d| d.erased(rela.r_offset))
+                    {
+                        continue;
+                    }
+                    let off = rela.r_offset as usize;
+                    let start = match layout.arch {
+                        Arch::X86_64
+                            if matches!(rela.rtype(), R_X86_64_PC32 | R_X86_64_PLT32)
+                                && off > 0
+                                && bytes.get(off - 1) == Some(&0xe9)
+                                && bytes.get(off..off.saturating_add(4)).is_some() =>
+                        {
+                            off - 1
+                        }
+                        Arch::Aarch64
+                            if rela.rtype() == R_AARCH64_JUMP26
+                                && bytes.get(off..off.saturating_add(4)).is_some_and(|b| {
+                                    u32::from_le_bytes(b.try_into().unwrap()) & 0xfc00_0000
+                                        == 0x1400_0000
+                                }) =>
+                        {
+                            off
+                        }
+                        _ => continue,
+                    };
+                    let Some((target, addend)) = resolved_target(
+                        files,
+                        resolution,
+                        layout,
+                        fi,
+                        rela.sym() as usize,
+                        rela.r_addend,
+                    ) else {
+                        continue;
+                    };
+                    let bias = if layout.arch == Arch::X86_64 { 4 } else { 0 };
+                    edges.push((
+                        base + start as u64,
+                        target.wrapping_add_signed(addend).wrapping_add(bias),
+                    ));
+                }
             }
-        }
+            Ok(edges)
+        })
+        .collect();
+    // Fold in input order: overlapping contributions retain the original
+    // last-definition behavior, independent of worker scheduling.
+    let mut edges = FxHashMap::default();
+    for file in per_file {
+        edges.extend(file?);
     }
     Ok(collapse(edges))
 }

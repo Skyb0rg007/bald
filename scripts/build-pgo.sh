@@ -29,12 +29,13 @@ case ${1:-} in
         ;;
 esac
 
-if [ ! -f "$PROFILE" ] || [ ! -f "$SOURCE_KEY_FILE" ]; then
+if [ ! -f "$PGO_PROFILE_ARCHIVE" ] || [ ! -f "$SOURCE_KEY_FILE" ]; then
     echo "build-pgo: no committed profile for $PGO_HOST" >&2
-    echo "  expected: $PROFILE" >&2
+    echo "  expected: $PGO_PROFILE_ARCHIVE" >&2
     echo "train it with scripts/pgo-train.sh and a host-native corpus" >&2
     exit 1
 fi
+pgo_unpack_profile
 PROFILE_HASH=$(sha256_file "$PROFILE")
 CURRENT_SOURCE_KEY=$(./scripts/pgo-source-key.py)
 TRAINED_SOURCE_KEY=$(cat "$SOURCE_KEY_FILE" 2>/dev/null || true)

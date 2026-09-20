@@ -166,6 +166,7 @@ pub fn finish_link_expanded<'link>(
                 enabled: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
                 entry: &args.common.entry,
                 keep_exported: args.elf.output_kind.is_shared()
+                    || args.elf.linking.export_dynamic
                     || args.elf.linking.gc_keep_exported,
                 version_script: args.elf.dynamic.version_script.as_ref(),
                 print_collected_sections: args.elf.linking.print_gc_sections
@@ -425,7 +426,9 @@ pub fn finish_link_expanded<'link>(
     let write_workers = output::streaming_write_workers(
         layout.image.file_data_end,
         &layout.sections.merge_writes,
-        layout_prepopulate.is_some(),
+        layout_prepopulate
+            .as_ref()
+            .is_some_and(LayoutPrepopulate::streaming_supported),
     );
     let write = || {
         output::write(output::WriteRequest {

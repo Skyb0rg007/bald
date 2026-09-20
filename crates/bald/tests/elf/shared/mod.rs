@@ -13,9 +13,11 @@ use std::{
 };
 
 mod clang_lto;
+mod corpus_exports;
 mod exports;
 mod lto_resolution;
 mod options;
+mod parallel_symbols;
 mod plugin_lto;
 mod relocatable;
 mod tls;

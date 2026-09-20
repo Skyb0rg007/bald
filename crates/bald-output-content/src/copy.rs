@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};
+use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHT_NOBITS};
 use bald_error::InternalErrorExt as _;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SectionCopyRecord;
@@ -167,7 +167,10 @@ impl MergeWriter<'_> {
             } else {
                 write_chunk(group.writes());
             }
-            if let Some(digest) = self.early_digest {
+            if let Some(digest) = self
+                .early_digest
+                .filter(|_| output_section.flags & SHF_EXECINSTR == 0)
+            {
                 let (first, last) = group.first_and_last();
                 let first_byte = base + first.out_off as usize;
                 let end_byte = base + last.out_off as usize + last.len as usize;
@@ -241,6 +244,13 @@ impl OrderedCopy<'_, '_, '_> {
         end: usize,
         pieces_left: &[std::sync::atomic::AtomicUsize],
     ) {
+        // Executable padding is filled concurrently with these copy jobs.
+        // Hash executable chunks only after both writers have completed.
+        if self.merge.outsecs[self.spans[span_index].output_section.index()].flags & SHF_EXECINSTR
+            != 0
+        {
+            return;
+        }
         let first_byte = self.jobs[start].output.start();
         let end_byte = self.jobs[end - 1].output.end();
         let first_chunk = first_byte.div_ceil(DIGEST_CHUNK).max(1);

@@ -51,6 +51,11 @@ class SourceKeyTests(unittest.TestCase):
         self.write("third-party/rayon-core/src/lib.rs", "pub fn changed() {}\n")
         self.assertNotEqual(original, self.key())
 
+    def test_profile_storage_helper_changes_the_key(self) -> None:
+        original = self.key()
+        self.write("scripts/pgo-storage.py", "# revised profile materialization\n")
+        self.assertNotEqual(original, self.key())
+
     def test_non_release_files_do_not_change_the_key(self) -> None:
         original = self.key()
         self.write("README.md", "new documentation\n")

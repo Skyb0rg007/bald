@@ -231,7 +231,7 @@ def prepare() -> dict[str, str]:
         raise SystemExit(
             f"scorecard: no Reld checkout at {RELD_REPO}; run scripts/setup.sh"
         )
-    if not (MOLD_REPO / "CMakeLists.txt").is_file():
+    if not any((MOLD_REPO / name).is_file() for name in ("CMakeLists.txt", "Cargo.toml")):
         raise SystemExit(
             f"scorecard: no Mold checkout at {MOLD_REPO}; run scripts/setup.sh"
         )
@@ -1035,7 +1035,9 @@ def main() -> int:
         "reld_pgo_sha256": sha256(RELD_PGO_PROFILE),
         "reld_pgo_training_key": RELD_PGO_TRAINING_STAMP.read_text().strip(),
         "reld_engine": "native reld forced with --engine=reld",
-        "mold_cxx": subprocess.run(["clang++", "--version"], capture_output=True,
+        "mold_compiler": subprocess.run(
+            (["rustup", "run", "stable", "rustc", "-Vv"]
+             if (MOLD_REPO / "Cargo.toml").is_file() else ["clang++", "--version"]), capture_output=True,
                                    text=True, check=True).stdout.strip(),
         "mold_git": git_identity(MOLD_REPO),
         "mold_source_sha256": preparation["mold_source_sha256"],
@@ -1109,7 +1111,7 @@ def main() -> int:
     print("\n== provenance ==")
     for key in ("timestamp_utc", "host", "kernel", "machine", "cpu", "available_cpus",
                 "cpu_affinity", "output_directory", "output_filesystem", "load_average_start",
-                "bald_rustc", "wild_rustc", "reld_rustc", "mold_cxx",
+                "bald_rustc", "wild_rustc", "reld_rustc", "mold_compiler",
                 "bald_git", "bald_source_sha256", "bald_sha256", "bald_pgo_sha256",
                 "wild_git", "wild_source_sha256", "wild_sha256", "wild_pgo_sha256",
                 "wild_pgo_training_key", "reld_git", "reld_source_sha256",

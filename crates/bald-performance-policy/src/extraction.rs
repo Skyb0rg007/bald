@@ -61,6 +61,8 @@ impl ExtractionPolicy {
     ) -> usize {
         if self.tiny_archive_members(thin, members, archive_bytes, workers) {
             256
+        } else if !thin && members != 0 && archive_bytes / members >= 256 << 10 {
+            1
         } else {
             32
         }

@@ -718,8 +718,18 @@ fn incremental_shared_lib_exported_edit_patches() {
     // incremental link proves the dynsym entry (and the untouched hash
     // tables around it) came out exactly right.
     const FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fPIC"];
-    for strip in [false, true] {
+    for (strip, large) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut t = TestDir::new();
+        if large {
+            let mut source = String::from(".text\n.type many_base,@function\nmany_base: ret\n");
+            for i in 0..131073 {
+                source.push_str(&format!(
+                    ".globl many_export_{i}\n.set many_export_{i},many_base\n"
+                ));
+            }
+            source.push_str(".section .note.GNU-stack,\"\",@progbits\n");
+            t.compile("many.s", &source, &["-fPIC"]);
+        }
         // Both bodies must land in the same quantized slot (96 covers sizes
         // 22..=32 at need = size*1.5+48); a bare leaf at -O1 is 9 bytes and
         // would cross a slot edge on any growth.

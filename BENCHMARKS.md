@@ -34,6 +34,10 @@ Canonical competitive measurements follow these rules:
 - Use a fresh output for cold links and disable Bald's full-link cache. A warm
   null or patch relink is a separate capability and is never included in a
   cold-link comparison.
+- Use the build directory's disk-backed filesystem for production-oriented
+  headline comparisons (ext4 on this host). Verify and record the filesystem;
+  `/tmp` is a path, not a filesystem type. Keep tmpfs as a separately reported
+  diagnostic. Existing tmpfs results do not establish disk-backed rankings.
 - Start wall, CPU, completion, and memory accounting at the same pre-exec
   release boundary. Caller wall stops at linker-parent exit; completion and
   process-tree resources continue until descendants drain.
@@ -135,6 +139,39 @@ compiler driver. Its published fixed-population results are:
 The current durable regression corpus contains 144 final links from 133
 projects: 135 non-LTO and nine full-LTO links. It is primarily an acceptance
 gate for source changes, not a single mixed performance headline.
+
+The [2026-09-19 comparison against updated Mold and Wild](scripts/results/latest-linkers-captured-2026-09-19/README.md)
+uses this entire 144-link population, two independent 12-pair passes and the
+then-current source-matched PGO binaries. Before the follow-up fixes, Bald had **27 confirmed timing losses to
+Wild and 41 to Mold**, all non-LTO. Each comparison has 139 comparable links
+and five retained unavailable cases, including Bald's `xplr` link failure and
+export-contract differences. The [follow-up fixes and measurements](scripts/results/captured-fixes-2026-09-19/README.md)
+retain the original baseline, repair all three Bald failures, and address
+serial output preallocation on tmpfs. All 144 Bald links and all 14 application-export
+audits now pass. That pass left **two confirmed losses against Wild and six
+against Mold**. The [subsequent optimization and final qualification](scripts/results/captured-optimization-2026-09-19/README.md)
+removes all confirmed losses: **140 wins, zero losses, one inconclusive comparison,
+and three unavailable comparisons against each rival**. All 133 comparable
+non-LTO links beat both rivals. Redis full-LTO versus Mold and ccache full-LTO
+versus Wild remain inconclusive after independent 30-pair checks; universal
+wins are not yet demonstrated. All 135 non-LTO outputs remain byte-identical
+to the correctness-fixed baseline. These tmpfs, native-default results supersede any
+inference of broad superiority from the small 14-workload scorecard; see the
+report for every loss, inconclusive case, failure and validation limit.
+
+The [historical loss attribution](scripts/results/loss-attribution-2026-09-19/README.md)
+replays preserved binaries on the recent loss cases. Changing output from
+ext4 to tmpfs alone reverses the mise and rainfrog rankings; the September-18
+serial branch-chain pass also added measurable cargo-udeps cost. Historical
+all-win claims must therefore retain their filesystem, corpus, thread-policy,
+and build/PGO scope rather than serve as a universal regression baseline.
+
+The [controlled Mold investigation](scripts/results/mold-attribution-2026-09-19/README.md)
+separates source changes, allocator selection and PGO on four affected applications.
+Matched C++ builds show 11.3% less time on ext4 and 19.6% less on tmpfs from
+upstream source changes. Current Rust's mimalloc also helps; PGO's aggregate
+effect is inconclusive. Final Bald beats current Mold in all four sampled ext4
+cases, but this focused diagnostic is not full-corpus disk-backed qualification.
 
 ### Mach-O cold links
 

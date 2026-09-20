@@ -94,7 +94,12 @@ RELD=${RELD:-/home/user/reference/reld/target/release/reld}
 if [ -x "$RELD" ]; then
     bench reld out.reld "$RELD" --engine=reld -o out.reld -e _start ./*.o
 fi
-for ld in ld ld.gold ld.lld mold; do
+MOLD=${MOLD:-/home/user/reference/mold/target-bald-pgo/use/mold}
+if [ -x "$MOLD" ]; then
+    bench mold out.mold "$MOLD" -o out.mold -e _start ./*.o
+fi
+
+for ld in ld ld.gold ld.lld; do
     if command -v "$ld" >/dev/null; then
         bench "$ld" "out.$ld" "$ld" -o "out.$ld" -e _start ./*.o
     fi

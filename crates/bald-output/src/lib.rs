@@ -610,7 +610,9 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
     let streaming_route = cfg!(target_os = "linux")
         .then(|| {
             OUTPUT_POLICY.streaming_write(
-                prepared_output.is_some(),
+                prepared_output
+                    .as_ref()
+                    .is_some_and(LayoutPrepopulate::streaming_supported),
                 layout.image.file_data_end,
                 retained_merge_bytes,
             )

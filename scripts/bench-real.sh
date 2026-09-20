@@ -31,7 +31,7 @@ REF=/home/user/reference
 BALD="$ROOT/target/release/bald"
 WILD="${WILD:-$REF/wild/target-bald-pgo/use/release/wild}"
 RELD="${RELD:-$REF/reld/target/release/reld}"
-MOLD="$REF/mold/build/mold"
+MOLD="${MOLD:-$REF/mold/target-bald-pgo/use/mold}"
 OUTDIR="${OUTDIR:-/dev/shm}"          # tmpfs; override if /dev/shm is absent
 CRATE="${1:-/tmp/bench-ripgrep}"
 

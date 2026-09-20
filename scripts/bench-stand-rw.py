@@ -18,7 +18,7 @@ L = {"bald": [BALD],
      "reld": [os.environ.get(
          "RELD", "/home/user/reference/reld/target/release/reld"
      ), "--engine=reld"],
-     "mold": [os.environ.get("MOLD", "/home/user/reference/mold/build/mold")]}
+     "mold": [os.environ.get("MOLD", "/home/user/reference/mold/target-bald-pgo/use/mold")]}
 names = list(L)
 
 

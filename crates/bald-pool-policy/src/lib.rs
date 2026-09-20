@@ -314,7 +314,7 @@ impl RoutingPolicy {
         }
         let post_workers = self.automatic_post_workers(workload)?;
         Some(AutomaticRoute {
-            bootstrap_workers: self.widths.bootstrap.min(capacity),
+            bootstrap_workers: self.widths.narrow.min(capacity),
             post_workers: post_workers.min(capacity),
             late_post: (post_workers == self.widths.narrow && capacity >= self.widths.expanded)
                 .then_some(LatePostRoute {
@@ -494,7 +494,7 @@ mod tests {
         assert_eq!(
             PRODUCTION.automatic_route(w5, 12),
             Some(AutomaticRoute {
-                bootstrap_workers: 4,
+                bootstrap_workers: 8,
                 post_workers: 8,
                 late_post: None,
             })
@@ -502,7 +502,7 @@ mod tests {
         assert_eq!(
             PRODUCTION.automatic_route(w10, 12),
             Some(AutomaticRoute {
-                bootstrap_workers: 4,
+                bootstrap_workers: 8,
                 post_workers: 12,
                 late_post: None,
             })
@@ -551,7 +551,7 @@ mod tests {
         assert_eq!(
             PRODUCTION.automatic_route(workload(300, Some(12 << 20)), 48),
             Some(AutomaticRoute {
-                bootstrap_workers: 4,
+                bootstrap_workers: 8,
                 post_workers: 8,
                 late_post: Some(LatePostRoute {
                     min_command_inputs: 336,
@@ -569,7 +569,7 @@ mod tests {
         assert_eq!(
             PRODUCTION.automatic_route(workload(500, Some(24 << 20)), 48),
             Some(AutomaticRoute {
-                bootstrap_workers: 4,
+                bootstrap_workers: 8,
                 post_workers: 12,
                 late_post: None,
             })
@@ -612,7 +612,7 @@ mod tests {
             assert_eq!(
                 PRODUCTION.automatic_route(workload(inputs, Some(24 << 20)), capacity),
                 Some(AutomaticRoute {
-                    bootstrap_workers: 4,
+                    bootstrap_workers: 8,
                     post_workers,
                     late_post: None,
                 })
@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(
             PRODUCTION.automatic_route(workload(499, None), 12),
             Some(AutomaticRoute {
-                bootstrap_workers: 4,
+                bootstrap_workers: 8,
                 post_workers: 8,
                 late_post: None,
             })

@@ -15,3 +15,6 @@ __pycache__/
 # Git carries only schemas, scripts, and small hand-audited fixtures.
 /.bald-routing/
 /.tmp/
+
+# Materialized from the committed lossless PGO archive.
+/pgo/*.profdata

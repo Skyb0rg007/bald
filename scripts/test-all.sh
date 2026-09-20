@@ -14,6 +14,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
+# Tests inspect local fixtures; inherited debug servers can stall objdump.
+export DEBUGINFOD_URLS=
+
 FULL=0
 [ "${1:-}" = "--full" ] && FULL=1
 # Per-fuzzer budget in the --full sweep. Short by default so the gate stays
@@ -43,6 +46,7 @@ uv run --managed-python --script scripts/test-bench-wasm-scorecard.py || exit 1
 uv run --managed-python --script scripts/test-bench-riscv.py || exit 1
 uv run --managed-python --script scripts/test-bench-many-core.py || exit 1
 uv run --managed-python --script scripts/test-pgo-source-key.py || exit 1
+uv run --managed-python --script scripts/test-pgo-storage.py || exit 1
 uv run --managed-python --script scripts/test-pgo-retain-unchanged.py || exit 1
 uv run --managed-python --script scripts/test-route-capture-compiler.py || exit 1
 uv run --managed-python --script scripts/test-route-replay-compiler.py || exit 1

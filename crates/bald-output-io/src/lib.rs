@@ -430,26 +430,40 @@ pub struct LayoutPrepopulate {
     handle: Option<std::thread::JoinHandle<(std::fs::File, MmapMut)>>,
     cleanup_path: Option<std::path::PathBuf>,
     identity: FileIdentity,
+    streaming_supported: bool,
 }
 
 impl LayoutPrepopulate {
-    /// Returns `None` when the output already exists or the filesystem cannot
-    /// reserve the estimate. Those cases retain the ordinary late-open path.
-    pub fn start(path: &Path, len: usize, workers: usize) -> Result<Option<Self>> {
-        Self::start_impl(path, len, workers, true)
+    pub fn streaming_supported(&self) -> bool {
+        self.streaming_supported
     }
 
-    /// Moderate-output route: create the estimated sparse mapping without
-    /// synchronously reserving every extent first. A generous free-space check
-    /// keeps the speculative page touches away from nearly-full filesystems.
+    /// Returns `None` when the output already exists or the filesystem cannot
+    /// reserve the estimate. Those cases retain the ordinary late-open path.
+    pub fn start(
+        path: &Path,
+        len: usize,
+        workers: usize,
+        allow_tmpfs: bool,
+    ) -> Result<Option<Self>> {
+        Self::start_impl(path, len, workers, true, allow_tmpfs)
+    }
+
+    /// Sparse preparation, guarded by a generous free-space check.
     pub fn start_sparse(path: &Path, len: usize, workers: usize) -> Result<Option<Self>> {
         if !cfg!(target_os = "linux") {
             return Ok(None);
         }
-        Self::start_impl(path, len, workers, false)
+        Self::start_impl(path, len, workers, false, true)
     }
 
-    fn start_impl(path: &Path, len: usize, workers: usize, reserve: bool) -> Result<Option<Self>> {
+    fn start_impl(
+        path: &Path,
+        len: usize,
+        workers: usize,
+        reserve: bool,
+        allow_tmpfs: bool,
+    ) -> Result<Option<Self>> {
         #[cfg(not(target_os = "linux"))]
         let _ = reserve;
         let mut options = OpenOptions::new();
@@ -466,16 +480,24 @@ impl LayoutPrepopulate {
             return Ok(None);
         };
         let cleanup = || remove_if_same_file(path, identity);
-        // tmpfs fallocate eagerly allocates and zeroes memory. On a captured
-        // 28 MiB Rust link, reserving the 48 MiB estimate took 26 ms before
-        // useful output work could begin; late mmap faults were cheaper. Disk
-        // filesystems can still turn the reservation into cheap unwritten
-        // extents, so retain the measured prepopulation route everywhere else.
+        // tmpfs reservation eagerly zeroes pages. Only large estimates have
+        // enough subsequent layout work to hide sparse page population; keep
+        // normal copy scheduling because these pages need no disk ordering.
         #[cfg(target_os = "linux")]
-        if !prepopulate_supported_on_file_system(&file) {
+        let streaming_supported = prepopulate_supported_on_file_system(&file);
+        #[cfg(not(target_os = "linux"))]
+        let streaming_supported = true;
+        if !streaming_supported && (!allow_tmpfs || len < 512 << 20) {
             cleanup();
             return Ok(None);
         }
+        let len = if !streaming_supported && len < 1024 << 20 {
+            len / 2
+        } else {
+            len
+        };
+        #[cfg(target_os = "linux")]
+        let reserve = reserve && streaming_supported;
         #[cfg(target_os = "linux")]
         if !reserve {
             let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
@@ -495,9 +517,7 @@ impl LayoutPrepopulate {
             cleanup();
             return Ok(None);
         }
-        // The early giant-output route reserves the entire estimate before its
-        // direct stores. The sparse moderate route instead passed the 4x
-        // free-space guard above; repeating fallocate would erase its advantage.
+        // Sparse preparation passed the free-space check; never reserve it eagerly.
         #[cfg(target_os = "linux")]
         if reserve && unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, len as libc::off_t) } != 0 {
             cleanup();
@@ -511,6 +531,12 @@ impl LayoutPrepopulate {
             }
         };
         let workers = workers.clamp(1, 32);
+        #[cfg(target_os = "linux")]
+        let workers = if streaming_supported {
+            workers
+        } else {
+            workers.min(if len >= 2 << 30 { 4 } else { 2 })
+        };
         let page_size = system_page_size();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let thread_stop = stop.clone();
@@ -561,6 +587,7 @@ impl LayoutPrepopulate {
             handle: Some(handle),
             cleanup_path: Some(path.to_owned()),
             identity,
+            streaming_supported,
         }))
     }
 
@@ -598,7 +625,8 @@ fn prepopulate_supported_for_type(file_system_type: u64) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn prepopulate_supported_on_file_system(file: &std::fs::File) -> bool {
+/// Whether reserving output extents avoids eager RAM allocation and zeroing.
+pub fn prepopulate_supported_on_file_system(file: &std::fs::File) -> bool {
     let mut information = std::mem::MaybeUninit::<libc::statfs>::uninit();
     let result = unsafe { libc::fstatfs(file.as_raw_fd(), information.as_mut_ptr()) };
     // Preserve the established path when the kernel cannot identify the
@@ -758,7 +786,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn speculative_prepopulation_skips_tmpfs() {
+    fn extent_reservation_skips_tmpfs() {
         assert!(!prepopulate_supported_for_type(TMPFS_MAGIC));
         assert!(prepopulate_supported_for_type(0xef53)); // ext2/3/4
         assert!(prepopulate_supported_for_type(0x5846_5342)); // XFS

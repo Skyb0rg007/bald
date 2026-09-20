@@ -1286,3 +1286,57 @@ fn elf_version_graph_contract_violations_are_rejected() {
         );
     }
 }
+
+#[test]
+fn merge_gc_preserves_named_roots_and_deduplicates_dense_and_sparse_strings() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for length in [16, 4096] {
+        let mut t = TestDir::new();
+        let live = "A".repeat(length);
+        let dead = "D".repeat(length);
+        let named = "N".repeat(length);
+        t.compile(
+            "roots.s",
+            &format!(
+                r#"
+.section .rodata.str1.1,"aMS",@progbits,1
+.Ldead: .asciz "{dead}"
+.Llive: .asciz "{live}"
+.section .text.start,"ax",@progbits
+.globl _start
+_start:
+    lea .Llive(%rip), %rax
+    movzbl 1(%rax), %edi
+    mov $60, %eax
+    syscall
+"#
+            ),
+            &[],
+        );
+        t.compile(
+            "duplicates.s",
+            &format!(
+                r#"
+.section .rodata.str1.1,"aMS",@progbits,1
+.Lduplicate: .asciz "{live}"
+.globl named_merge_root
+named_merge_root: .asciz "{named}"
+.section .debug_str,"MS",@progbits,1
+    .asciz "UNREFERENCED_DEBUG_MUST_SURVIVE"
+"#
+            ),
+            &[],
+        );
+        let exe = t.link_ok(&["--gc-sections"]);
+        assert_eq!(run(&exe).status.code(), Some(b'A' as i32));
+        let bytes = std::fs::read(exe).unwrap();
+        let occurrences =
+            |needle: &[u8]| bytes.windows(needle.len()).filter(|w| *w == needle).count();
+        assert_eq!(occurrences(live.as_bytes()), 1);
+        assert_eq!(occurrences(dead.as_bytes()), 0);
+        assert_eq!(occurrences(named.as_bytes()), 1);
+        assert_eq!(occurrences(b"UNREFERENCED_DEBUG_MUST_SURVIVE"), 1);
+    }
+}

@@ -19,6 +19,7 @@ ROOT_FILES = (
     # them lets a materially different executable masquerade as profile-exact.
     "scripts/build-pgo.sh",
     "scripts/pgo-profile-paths.sh",
+    "scripts/pgo-storage.py",
     "scripts/pgo-train.sh",
 )
 

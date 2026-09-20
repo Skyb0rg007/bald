@@ -518,3 +518,61 @@ syscall
     let out = t.link_ok(&["--optimize-bb-jumps", "-T", script.to_str().unwrap()]);
     assert_eq!(run(&out).status.code(), Some(42));
 }
+
+#[test]
+fn branch_chains_across_files_are_identical_at_one_and_many_workers() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    for index in 0..32 {
+        let target = if index == 31 {
+            "answer".to_owned()
+        } else {
+            format!("step_{}", index + 1)
+        };
+        t.compile(
+            &format!("step_{index}.s"),
+            &format!(
+                r#"
+.section .text.step_{index},"ax"
+.globl step_{index}
+.hidden step_{index}
+step_{index}: jmp {target}
+"#
+            ),
+            &[],
+        );
+    }
+    t.compile(
+        "entry.s",
+        r#"
+.section .text.answer,"ax"
+.globl answer
+.hidden answer
+answer: mov $42, %eax
+ret
+.section .text.start,"ax"
+.globl _start
+_start: call step_0
+mov %eax, %edi
+mov $60, %eax
+syscall
+"#,
+        &[],
+    );
+    let serial = t.link_ok(&["--threads=1", "--build-id"]);
+    let serial_bytes = std::fs::read(serial).unwrap();
+    let parallel = t.link_ok(&["--threads=16", "--build-id"]);
+    assert_eq!(std::fs::read(&parallel).unwrap(), serial_bytes);
+    assert_eq!(run(&parallel).status.code(), Some(42));
+    let disassembly = dump(&parallel);
+    let first_instruction = disassembly
+        .split("<_start>:")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap();
+    assert!(first_instruction.contains("<answer>"), "{disassembly}");
+}

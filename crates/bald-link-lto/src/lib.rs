@@ -118,9 +118,12 @@ fn select_archive_ir<'link>(
     undefined: &[String],
     wrap: &[String],
 ) -> Result<(Vec<RawInput<'link>>, Option<Vec<bool>>)> {
-    if !raw
-        .iter()
-        .any(|unit| matches!(unit, RawInput::Lto(lto) if lto.lazy))
+    // Native archives also need selection: an unselected member must not
+    // preempt an eager IR definition during the plugin's resolution handshake.
+    if !raw.iter().any(|unit| matches!(unit, RawInput::Lto(_)))
+        || !raw.iter().any(|unit| {
+            matches!(unit, RawInput::Member(_)) || matches!(unit, RawInput::Lto(lto) if lto.lazy)
+        })
     {
         return Ok((raw, None));
     }

@@ -67,10 +67,6 @@ impl<'table> DefinitionSeed<'table> {
 
 #[inline]
 fn raise_definition_state(target: &std::sync::atomic::AtomicU8, state: u8) {
-    // Seed collection only reads targets in parallel; all state transitions
-    // happen on the extraction worklist thread. Relaxed loads/stores preserve
-    // the old plain max operation while AtomicU8 carries the shared-read
-    // capability through the type system.
     let current = target.load(std::sync::atomic::Ordering::Relaxed);
     if state > current {
         target.store(state, std::sync::atomic::Ordering::Relaxed);
@@ -85,7 +81,6 @@ fn raise_definition_state(target: &std::sync::atomic::AtomicU8, state: u8) {
 struct MemberIndex(NonZeroU32);
 
 impl MemberIndex {
-    /// Construct after `select_live_inputs` has bounded the owning file list.
     #[inline(always)]
     fn from_usize_unchecked(index: usize) -> Self {
         debug_assert!(index < u32::MAX as usize);
@@ -113,6 +108,7 @@ struct LazyEntry {
 #[derive(Clone, Copy)]
 struct LazyMatch<'table> {
     state: &'table std::sync::atomic::AtomicU8,
+    member: MemberIndex,
 }
 
 struct LazyTable {
@@ -145,14 +141,13 @@ impl LazyTable {
             })
             .map(|entry| LazyMatch {
                 state: &entry.state,
+                member: entry.any_member,
             })
     }
 
     #[inline]
     fn find_name(&self, keys: &NameHashKeys, name: &[u8]) -> Option<LazyMatch<'_>> {
         let hash = name_hash(name);
-        // The routing sample is only a negative filter. A possible match
-        // still needs the independent keyed identity and length check.
         if !self.may_contain(hash) {
             return None;
         }
@@ -440,7 +435,8 @@ where
 {
     files
         .par_iter()
-        .map(|file| {
+        .enumerate()
+        .map(|(file_index, file)| {
             let mut seed = FileSeed::new();
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
@@ -472,7 +468,7 @@ where
                     );
                 }
                 ExtractionView::Dso(dso) => {
-                    collect_dso_definitions(name_hash_keys, dso, lazy, &mut seed)
+                    collect_dso_definitions(name_hash_keys, dso, file_index, lazy, &mut seed)
                 }
                 ExtractionView::Summary { lazy: true, .. } => {}
             }
@@ -646,11 +642,15 @@ fn collect_summary_seed<'link, 'table, R>(
 fn collect_dso_definitions<'link, 'table>(
     name_hash_keys: &NameHashKeys,
     dso: &bald_dynamic::SharedObject<'link>,
+    file_index: usize,
     lazy: &'table LazyTable,
     seed: &mut FileSeed<'link, 'table>,
 ) {
     for name in dso.defs.keys() {
-        if let Some(target) = lazy.find_name(name_hash_keys, name) {
+        // A later DSO must not suppress an earlier archive's provider.
+        if let Some(target) = lazy.find_name(name_hash_keys, name)
+            && file_index < target.member.index()
+        {
             seed.definitions.push(DefinitionSeed::new(target, REAL_DEF));
         }
     }

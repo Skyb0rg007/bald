@@ -378,6 +378,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-reloc",
  "bald-resolve-types",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -3255,6 +3256,7 @@ dependencies = [
  "libc",
  "memmap2",
  "rayon",
+ "tempfile",
 ]
 
 [[package]]

@@ -18,8 +18,7 @@ if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
 log() { echo "==> $*"; }
 
 # --- reference checkouts --------------------------------------------------
-[ -d "$REF/mold/.git" ] || git clone --depth 1 https://github.com/rui314/mold.git "$REF/mold"
-[ -d "$REF/wild/.git" ] || git clone --depth 1 https://github.com/davidlattimore/wild.git "$REF/wild"
+BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
 [ -d "$REF/reld/.git" ] || git clone --depth 1 https://github.com/zackees/reld.git "$REF/reld"
 
 # --- apt packages ---------------------------------------------------------
@@ -85,7 +84,22 @@ if command -v rustup >/dev/null 2>&1; then
 fi
 
 # --- build mold (cmake/ninja, release) ------------------------------------
-if [ -x "$REF/mold/build/mold" ]; then
+if [ -f "$REF/mold/Cargo.toml" ]; then
+    log "building Rust mold (locked; benchmarks use PGO Mold)"
+    (cd "$REF/mold" && cargo build --release --locked --bin mold)
+    "$REF/mold/target/release/mold" --version
+    # W6/W8 remain the historical C++ workload, independent of Mold's rewrite.
+    if [ ! -x "$REF/mold/build/mold" ]; then
+        CORPUS_REV=32626eba5d4d578d2a23f633e811d4d865d813a6
+        if [ ! -d "$REF/mold-corpus/.git" ]; then
+            git clone --no-checkout https://github.com/rui314/mold.git "$REF/mold-corpus"
+            git -C "$REF/mold-corpus" checkout --detach "$CORPUS_REV"
+        fi
+        cmake -S "$REF/mold-corpus" -B "$REF/mold/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DMOLD_USE_MIMALLOC=OFF
+        cmake --build "$REF/mold/build" -j "$(nproc)"
+    fi
+elif [ -x "$REF/mold/build/mold" ]; then
     log "mold already built"
 else
     log "building mold"
@@ -93,7 +107,7 @@ else
         -DCMAKE_BUILD_TYPE=Release -DMOLD_USE_MIMALLOC=OFF
     cmake --build "$REF/mold/build" -j "$(nproc)"
 fi
-"$REF/mold/build/mold" --version | head -1
+[ ! -x "$REF/mold/build/mold" ] || "$REF/mold/build/mold" --version | head -1
 
 # --- build wild (cargo, release) ------------------------------------------
 # Build the ordinary reference binary with the exact minimum toolchain declared

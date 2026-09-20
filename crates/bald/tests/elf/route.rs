@@ -124,7 +124,7 @@ fn automatic_route_keeps_moderate_leaf_at_eight_after_expansion() {
     let below_body =
         std::fs::read_to_string(below_record).expect("read below-boundary workload record");
     assert!(below_body.contains(
-        "\"pool_lifecycle\":\"precreated\",\"bootstrap_workers\":4,\"intermediate_workers\":null,\"workers\":8,\"refinement_phase\":null"
+        "\"pool_lifecycle\":\"precreated\",\"bootstrap_workers\":8,\"intermediate_workers\":null,\"workers\":8,\"refinement_phase\":null"
     ));
     assert!(below_body.contains("\"expanded\":{\"units\":1023"));
 
@@ -166,7 +166,7 @@ fn automatic_route_keeps_moderate_leaf_at_eight_after_expansion() {
     let body = std::fs::read_to_string(record).expect("read adaptive workload record");
     assert!(!body.contains("\"version\":"));
     assert!(body.contains(
-        "\"pool_lifecycle\":\"precreated\",\"bootstrap_workers\":4,\"intermediate_workers\":null,\"workers\":8,\"refinement_phase\":null"
+        "\"pool_lifecycle\":\"precreated\",\"bootstrap_workers\":8,\"intermediate_workers\":null,\"workers\":8,\"refinement_phase\":null"
     ));
     assert!(body.contains("\"expanded\":{\"units\":1024"));
 }
