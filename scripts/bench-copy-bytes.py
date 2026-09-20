@@ -2,7 +2,8 @@
 """Measure the release length check in copy_bytes; retain samples and assembly.
 
 Diagnostic only: hot buffers, one pinned CPU, no whole-link regression claim.
-The baseline differs only by changing assert_eq! back to debug_assert_eq!.
+The baseline bypasses the safe wrapper's assertion, reaching the same unchecked
+implementation used by validated output jobs. All timed slices have equal lengths.
 """
 import argparse
 import hashlib
@@ -100,8 +101,9 @@ def main():
     source = (ROOT / 'crates/bald-output-bytes/src/lib.rs').read_text()
     start = source.index('#[inline]\npub fn copy_bytes')
     function = source[start:source.index('\n#[cfg(', start)].strip()
-    assert function.count('assert_eq!(n, src.len());') == 1
-    baseline = function.replace('assert_eq!(n, src.len());', 'debug_assert_eq!(n, src.len());')
+    check = 'assert_eq!(dst.len(), src.len());'
+    assert function.count(check) == 1
+    baseline = function.replace(check, 'debug_assert_eq!(dst.len(), src.len());')
     report = dict(cpu=args.cpu, rounds=args.rounds, host=platform.uname()._asdict(),
                   rustc=subprocess.check_output(['rustc', '-Vv'], text=True),
                   source_sha256=hashlib.sha256(source.encode()).hexdigest(), results=[])

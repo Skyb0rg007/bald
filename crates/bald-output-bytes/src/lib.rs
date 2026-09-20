@@ -91,14 +91,30 @@ impl Write for SparseFileWriter<'_> {
 /// Panics if the slices have different lengths.
 #[inline]
 pub fn copy_bytes(dst: &mut [u8], src: &[u8]) {
+    assert_eq!(dst.len(), src.len());
+    // SAFETY: equal lengths were checked above; the borrows ensure disjointness.
+    unsafe { copy_bytes_unchecked(dst, src) };
+}
+
+/// Copy bytes whose lengths have already been proved equal.
+///
+/// # Safety
+///
+/// `dst.len()` must equal `src.len()`.
+///
+/// ```compile_fail
+/// bald_output_bytes::copy_bytes_unchecked(&mut [0; 8], &[1; 8]);
+/// ```
+#[inline]
+pub unsafe fn copy_bytes_unchecked(dst: &mut [u8], src: &[u8]) {
     let n = dst.len();
-    assert_eq!(n, src.len());
+    debug_assert_eq!(n, src.len());
     if n >= 256 {
         dst.copy_from_slice(src);
         return;
     }
-    // SAFETY: lengths are checked above; slice borrows guarantee disjoint
-    // source and destination. Every word and tail access stays within n bytes.
+    // SAFETY: the caller guarantees equal lengths; slice borrows guarantee
+    // disjointness. Every word and tail access stays within n bytes.
     unsafe {
         let d = dst.as_mut_ptr();
         let s = src.as_ptr();
@@ -189,6 +205,14 @@ mod copy_tests {
         for len in 0..=512 {
             let mut output = vec![0xa5; len + 2];
             copy_bytes(&mut output[1..=len], &source[3..3 + len]);
+            assert_eq!(&output[1..=len], &source[3..3 + len]);
+            assert_eq!(output[0], 0xa5);
+            assert_eq!(output[len + 1], 0xa5);
+            output.fill(0xa5);
+            // SAFETY: both slices are constructed with length `len`.
+            unsafe {
+                super::copy_bytes_unchecked(&mut output[1..=len], &source[3..3 + len]);
+            }
             assert_eq!(&output[1..=len], &source[3..3 + len]);
             assert_eq!(output[0], 0xa5);
             assert_eq!(output[len + 1], 0xa5);
