@@ -926,6 +926,27 @@ statistics, environment controls and input provenance helpers. Unsupported
 Wasm modes stay visible; its CPU/RSS scope is explicitly narrower than the
 ELF cgroup accounting.
 
+## Supplemental article corpus
+
+`uv run --script scripts/bench-article.py --help` compares two Bald binaries
+on the archived Clang release, Blender release/debug and Godot debug links
+from David Lattimore's [Wild/Mold article](https://davidlattimore.github.io/posts/2026/09/18/benchmarking-wild-vs-mold.html).
+Download and extract the inputs from [Zenodo record 21882261](https://zenodo.org/records/21882261)
+outside Git (archive MD5 `b0f80c0367464bc93df37dee8582ef9c`).
+
+This supplements the fixed scorecard; it is not a replacement headline.
+The default matrix covers fresh/reused output on ext4/tmpfs, with caching off,
+no fork, balanced paired rounds, binary hashes, identical-output checks and
+reuse inode checks. Reuse means overwriting an existing executable during a
+full link. It is distinct from Bald's incremental relink cache. Use separate
+reports for worker-only plain builds and PGO comparisons. See the
+[results and rejected experiments](scripts/results/article-improvements-2026-09-20/README.md).
+
+Export audits must compare numeric ELF binding/visibility fields, using
+`scripts/elf_exports.py`. Parsing readelf's whitespace columns can silently
+omit GNU-unique symbols when System V OSABI changes their printed binding.
+This is a name-retention check, not a full ABI or application-correctness test.
+
 ## Benchmark tools
 
 - `scripts/bench-scorecard.py`: canonical Bald/Wild/Reld/Mold fixed matrix.

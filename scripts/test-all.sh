@@ -38,6 +38,7 @@ echo "== benchmark and routing harness checks =="
 uv run --managed-python --script scripts/test-bench-pe.py || exit 1
 uv run --managed-python --script scripts/test-bench-rwargs.py || exit 1
 uv run --managed-python --script scripts/test-bench-captured-apps.py || exit 1
+uv run --managed-python --script scripts/test-elf-exports.py || exit 1
 uv run --managed-python --script scripts/test-bench-exec.py || exit 1
 cargo test --locked -p bald-bench || exit 1
 uv run --managed-python --script scripts/test-bench-scorecard.py || exit 1
