@@ -159,6 +159,21 @@ to the correctness-fixed baseline. These tmpfs, native-default results supersede
 inference of broad superiority from the small 14-workload scorecard; see the
 report for every loss, inconclusive case, failure and validation limit.
 
+The [2026-09-20 full ext4 qualification](scripts/results/ext4-qualification-2026-09-20/README.md)
+measures the final test-fixed binary on an actual ext4 filesystem, with fresh
+outputs and warm inputs. All 144 Bald links validate; all 135 non-LTO outputs
+match the previously qualified baseline byte for byte. After independent
+30-pair confirmation of primary non-wins, Bald has **139 wins, zero losses,
+two inconclusive cases against Mold**, and **141 wins, zero losses, zero
+inconclusive cases against Wild**. Each rival retains three unavailable
+export-contract comparisons. All 133 comparable non-LTO cases beat both rivals.
+Equal-workload geometric-mean non-LTO speedups are **1.895x over Mold**
+(95% interval 1.885–1.904x) and **2.546x over Wild** (2.533–2.559x).
+The eight comparable full-LTO cases average 1.064x and 1.082x respectively.
+The two remaining Mold ties, iotop and Redis full-LTO, spend 98.5–98.9% of
+diagnostic wall time in the compiler LTO phase. These results establish no
+confirmed losses under this protocol, not universal wins.
+
 The [historical loss attribution](scripts/results/loss-attribution-2026-09-19/README.md)
 replays preserved binaries on the recent loss cases. Changing output from
 ext4 to tmpfs alone reverses the mise and rainfrog rankings; the September-18

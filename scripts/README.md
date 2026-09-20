@@ -25,7 +25,7 @@ are the catalog.
 | Profile Wasm runtime costs | `python3 scripts/profile-wasm-runtime.py --help` | Replay captured apps with runtime checks, separate wall timings, and CPU attribution for parsing, validation, and other link work. |
 | Screen or confirm wall-time changes | `target/release/bald-bench screen\|confirm PLAN REPORT ...` | One Rust runner; targeted screens and fixed-count confirmation. Build with `cargo build --release -p bald-bench`; see [usage](bench-replicas.md). |
 | Generate the Mach-O unwind workload | `uv run --script scripts/generate-macho-unwind-corpus.py OUTPUT` | Build a 12,000-function object and workload row for compact-unwind scaling comparisons. |
-| Qualify the final changes on the full captured-app corpus | `uv run --script scripts/bench-captured-apps.py --help` | 144 links from 133 projects; [latest comparison](results/captured-optimization-2026-09-19/README.md). |
+| Qualify the final changes on the full captured-app corpus | `uv run --script scripts/bench-captured-apps.py --help` | 144 links from 133 projects; [latest ext4 comparison](results/ext4-qualification-2026-09-20/README.md). |
 | Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers, including native-engine Reld when present. |
 | Measure section-ordering effects | `uv run --script scripts/bench-section-ordering.py --help` | Compare SQLite/Lua startup, runtime, compressed size and full-link time; [recorded results](results/section-ordering-2026-09-19/README.md). |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
@@ -47,7 +47,7 @@ Commit the archive and both keys together; do not commit the decoded cache.
 
 ## Updating benchmark competitors
 
-Latest recorded comparison: [captured-corpus final qualification](results/captured-optimization-2026-09-19/README.md); [correctness fixes](results/captured-fixes-2026-09-19/README.md); [pre-fix 144-link baseline](results/latest-linkers-captured-2026-09-19/README.md); [small native scorecard](results/latest-linkers-2026-09-19/README.md).
+Latest recorded comparison: [full captured-corpus ext4 qualification](results/ext4-qualification-2026-09-20/README.md); [earlier tmpfs qualification](results/captured-optimization-2026-09-19/README.md); [correctness fixes](results/captured-fixes-2026-09-19/README.md); [pre-fix 144-link baseline](results/latest-linkers-captured-2026-09-19/README.md); [small native scorecard](results/latest-linkers-2026-09-19/README.md).
 
 For optimization work, keep the inner loop short: profile the affected workload,
 then use `bench-captured-apps.py --project NAME --runs 3` (repeat `--project`
