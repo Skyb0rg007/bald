@@ -1,0 +1,323 @@
+use anyhow::{Context, Result};
+use bald_input_load::{InputContext, mmap_input};
+use bald_macho_driver_archive::extract_archive_members;
+use bald_macho_driver_paths::default_lto_library;
+use bald_macho_input as macho_input;
+use bald_macho_load_types::{LoadRequest, LoadedState};
+use bald_macho_names::{NameId, NameTable};
+pub fn run_lto<'link>(
+    input_context: &InputContext<'link>,
+    state: &mut LoadedState<'link>,
+    request: &LoadRequest<'_, '_>,
+    roots: &[&[u8]],
+    phase: &mut dyn FnMut(&str),
+) -> Result<()> {
+    if state.bitcode.is_empty() && state.bitcode_members.is_empty() {
+        return Ok(());
+    }
+    let library = request
+        .options
+        .lto_library
+        .clone()
+        .or_else(default_lto_library)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
+            )
+        })?;
+    mmap_input(input_context, &library)?;
+    let lto = bald_llvm_lto::Session::open_with_options(&library, request.llvm_options)?;
+    mmap_input(input_context, lto.runtime().image())?;
+
+    loop {
+        select_bitcode_archive_members(state, roots, &lto)?;
+        let native_count = state.objects.len();
+        if state.bitcode.is_empty() {
+            state.archive_members = extract_archive_members(
+                &mut state.objects,
+                std::mem::take(&mut state.archive_members),
+                request.why_load,
+                request.options.demangle,
+                roots,
+            )?;
+            if state.objects.len() == native_count {
+                return Ok(());
+            }
+            continue;
+        }
+        let bitcode_count = state.bitcode.len();
+        let options = bald_llvm_lto_types::CompileOptions {
+            threads: rayon::current_num_threads(),
+            cache_dir: request.options.lto_cache.as_deref(),
+            backend: request.llvm_options,
+        };
+        let bitcode: Vec<_> = state.bitcode.iter().collect();
+        let mut compilation = lto.native_link(&bitcode, options);
+        let worker = compilation.adapter(request.options.lto_adapter.as_deref(), |path| {
+            bald_input_load::record_file_probe(input_context, path)
+        })?;
+        let objects = {
+            let mut native = std::collections::BTreeSet::new();
+            for object in &state.objects {
+                for symbol in &object.symbols {
+                    if !symbol.is_stab()
+                        && symbol.is_ext()
+                        && (!symbol.is_undef() || symbol.is_common())
+                    {
+                        native.insert(std::str::from_utf8(object.sym_name(symbol))?.to_owned());
+                    }
+                }
+            }
+            let preserve = lto_preserve_set(state, request, roots, &lto)?;
+            let visible = preserve
+                .iter()
+                .map(|name| Ok(std::str::from_utf8(name)?.to_owned()))
+                .collect::<Result<Vec<_>>>()?;
+            let visible_names: rustc_hash::FxHashSet<_> =
+                visible.iter().map(String::as_bytes).collect();
+            let mut interposable = Vec::new();
+            for module in &state.bitcode {
+                for (name, flags) in &module.metadata(&lto)?.symbols {
+                    if (request.options.flat_namespace || matches!(flags & 0x700, 0x200 | 0x300))
+                        && !matches!(flags & 0x3800, 0x800 | 0x1000)
+                        && visible_names.contains(name.as_slice())
+                    {
+                        interposable.push(std::str::from_utf8(name)?.to_owned());
+                    }
+                }
+            }
+            compilation.compile_adapter(
+                &worker,
+                bald_llvm_lto_types::NativeSymbols {
+                    definitions: &native.into_iter().collect::<Vec<_>>(),
+                    visible: &visible,
+                    interposable: &interposable,
+                },
+                true,
+            )?
+        };
+        let multiple = objects.len() > 1;
+        for (i, object) in objects.into_iter().enumerate() {
+            let generated = input_context.storage().retain(object).as_slice();
+            let path = request.options.object_path_lto.as_ref().map(|path| {
+                if multiple || path.is_dir() {
+                    path.join(format!("{i}.o"))
+                } else {
+                    path.clone()
+                }
+            });
+            let name = path
+                .as_ref()
+                .map_or_else(|| format!("<lto:{i}>"), |p| p.display().to_string());
+            if let Some(path) = path {
+                state.lto_objects.push((path, generated));
+            }
+            state.objects.push(
+                macho_input::parse_bytes(name, generated)
+                    .map_err(bald_error::Error::into_anyhow)?,
+            );
+        }
+        let generated_end = state.objects.len();
+        state.archive_members = extract_archive_members(
+            &mut state.objects,
+            std::mem::take(&mut state.archive_members),
+            request.why_load,
+            request.options.demangle,
+            roots,
+        )?;
+        select_bitcode_archive_members(state, roots, &lto)?;
+        if state.objects.len() == generated_end && state.bitcode.len() == bitcode_count {
+            break;
+        }
+        // Newly selected native references/definitions must participate in
+        // optimization. Keep those inputs, replace only the generated objects.
+        state.objects.drain(native_count..generated_end);
+        state.lto_objects.clear();
+    }
+    phase("lto");
+    Ok(())
+}
+
+fn select_bitcode_archive_members(
+    state: &mut LoadedState<'_>,
+    roots: &[&[u8]],
+    lto: &bald_llvm_lto::Session,
+) -> Result<()> {
+    if state.bitcode_members.is_empty() {
+        return Ok(());
+    }
+    let mut names = NameTable::default();
+    let mut live =
+        bald_archive_providers::SymbolState::from_definitions(rustc_hash::FxHashSet::default());
+    for object in &state.objects {
+        for symbol in &object.symbols {
+            if symbol.is_stab() || !symbol.is_ext() {
+                continue;
+            }
+            let name = intern_lto_name(&mut names, object.sym_name(symbol))?;
+            if !symbol.is_undef() || symbol.is_common() {
+                live.define(name);
+            } else {
+                live.reference(name);
+            }
+        }
+    }
+    for root in roots {
+        live.reference(intern_lto_name(&mut names, root)?);
+    }
+    for module in &state.bitcode {
+        let mut capacity_exceeded = false;
+        module.visit_symbols(lto, |kind, name| {
+            if let Some(name) = names.try_intern(name) {
+                match kind {
+                    bald_llvm_lto::ModuleSymbolKind::Defined => live.define(name),
+                    bald_llvm_lto::ModuleSymbolKind::Undefined => {
+                        live.reference(name);
+                    }
+                }
+            } else {
+                capacity_exceeded = true;
+            }
+        })?;
+        if capacity_exceeded {
+            anyhow::bail!("Mach-O LTO symbol-name count exceeds u32");
+        }
+    }
+
+    let symbols: Vec<LtoModuleSymbols> = state
+        .bitcode_members
+        .iter()
+        .map(|(_, module)| intern_lto_module_symbols(&mut names, lto, module))
+        .collect::<Result<_>>()?;
+    let mut selected = vec![false; state.bitcode_members.len()];
+    loop {
+        let mut progress = false;
+        for (index, symbols) in symbols.iter().enumerate() {
+            if selected[index]
+                || !symbols
+                    .defined
+                    .iter()
+                    .any(|name| live.references().contains(name) && !live.is_defined(name))
+            {
+                continue;
+            }
+            selected[index] = true;
+            progress = true;
+            live.add_definitions(symbols.defined.iter().copied());
+            for &name in &symbols.undefined {
+                live.reference(name);
+            }
+        }
+        if !progress {
+            break;
+        }
+    }
+    for ((name, input), selected) in std::mem::take(&mut state.bitcode_members)
+        .into_iter()
+        .zip(selected)
+    {
+        if selected {
+            state.bitcode.push(input);
+        } else {
+            state.bitcode_members.push((name, input));
+        }
+    }
+    Ok(())
+}
+
+struct LtoPreserveSet {
+    names: NameTable,
+    ids: Vec<NameId>,
+}
+
+impl LtoPreserveSet {
+    fn iter(&self) -> impl Iterator<Item = &[u8]> {
+        self.ids.iter().map(|&id| self.names.get(id))
+    }
+}
+
+#[derive(Default)]
+struct LtoModuleSymbols {
+    defined: Vec<NameId>,
+    undefined: Vec<NameId>,
+}
+
+fn intern_lto_module_symbols(
+    names: &mut NameTable,
+    lto: &bald_llvm_lto::Session,
+    module: &bald_llvm_lto::native::NativeInput<'_>,
+) -> Result<LtoModuleSymbols> {
+    let mut symbols = LtoModuleSymbols::default();
+    let mut capacity_exceeded = false;
+    module.visit_symbols(lto, |kind, name| {
+        let Some(name) = names.try_intern(name) else {
+            capacity_exceeded = true;
+            return;
+        };
+        match kind {
+            bald_llvm_lto::ModuleSymbolKind::Defined => symbols.defined.push(name),
+            bald_llvm_lto::ModuleSymbolKind::Undefined => symbols.undefined.push(name),
+        }
+    })?;
+    if capacity_exceeded {
+        anyhow::bail!("Mach-O LTO symbol-name count exceeds u32");
+    }
+    Ok(symbols)
+}
+
+#[inline]
+fn intern_lto_name(names: &mut NameTable, name: &[u8]) -> Result<NameId> {
+    names
+        .try_intern(name)
+        .context("Mach-O LTO symbol-name count exceeds u32")
+}
+
+fn lto_preserve_set(
+    state: &LoadedState<'_>,
+    request: &LoadRequest<'_, '_>,
+    roots: &[&[u8]],
+    lto: &bald_llvm_lto::Session,
+) -> Result<LtoPreserveSet> {
+    let mut names = NameTable::default();
+    let mut preserve = Vec::new();
+    for object in &state.objects {
+        for symbol in &object.symbols {
+            if !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() {
+                preserve.push(intern_lto_name(&mut names, object.sym_name(symbol))?);
+            }
+        }
+    }
+    for &root in roots {
+        preserve.push(intern_lto_name(&mut names, root)?);
+    }
+    for module in &state.bitcode {
+        for (name, flags) in &module.metadata(lto)?.symbols {
+            if matches!(flags & 0x700, 0x400 | 0x500) {
+                continue;
+            }
+            let exported = request
+                .options
+                .exported_symbols
+                .as_ref()
+                .map_or(request.shared || request.options.bundle, |patterns| {
+                    bald_macho_core::matches_symbol_pattern(name, patterns)
+                })
+                && !request
+                    .options
+                    .unexported_symbols
+                    .as_ref()
+                    .is_some_and(|patterns| {
+                        bald_macho_core::matches_symbol_pattern(name, patterns)
+                    });
+            if request.relocatable || (exported && !matches!(flags & 0x3800, 0x800 | 0x1000)) {
+                preserve.push(intern_lto_name(&mut names, name)?);
+            }
+        }
+    }
+    preserve.sort_unstable_by(|&left, &right| names.get(left).cmp(names.get(right)));
+    preserve.dedup();
+    Ok(LtoPreserveSet {
+        names,
+        ids: preserve,
+    })
+}

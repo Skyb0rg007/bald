@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-load-types = { path = "../bald-macho-load-types" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-input-load = { path = "../bald-input-load" }
 anyhow.workspace = true
@@ -12,7 +13,6 @@ rayon.workspace = true
 rustc-hash.workspace = true
 bald-input-storage = { path = "../bald-input-storage" }
 bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-driver-load = { path = "../bald-macho-driver-load" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 

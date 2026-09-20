@@ -1,0 +1,14 @@
+[package]
+name = "bald-pe-section-plan"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-call-graph-types = { path = "../bald-call-graph-types" }
+bald-pe-comdat = { path = "../bald-pe-comdat" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

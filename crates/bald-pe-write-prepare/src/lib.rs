@@ -14,11 +14,11 @@ use bald_pe_export as export;
 use bald_pe_import as import;
 use bald_pe_section_gc::gc::GcOptions;
 use bald_pe_section_icf::IcfOptions;
+use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{
     AssignedExport, DebugPlan, OutSec, Placement, TraditionalImportPlan, ValidationOptions,
     validate_options,
 };
-use bald_pe_write_sections::SectionPlan;
 use bald_pe_write_sections::plan_with_security_timed as plan_sections;
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
@@ -63,7 +63,7 @@ pub struct PrepareOptions<'a> {
     pub incremental: bool,
     pub gc_entry: Option<&'a str>,
     pub icf: bald_pe_write_plan::IcfMode,
-    pub call_graph: bald_pe_write_sections::call_graph::CallGraphOptions<'a>,
+    pub call_graph: bald_pe_section_plan::CallGraphOptions<'a>,
     pub guard_cf: bool,
     pub delay_load: &'a [String],
     pub validation: ValidationOptions,

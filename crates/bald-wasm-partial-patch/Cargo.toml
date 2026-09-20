@@ -1,0 +1,16 @@
+[package]
+name = "bald-wasm-partial-patch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-compress = { path = "../bald-wasm-compress" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-partial-types = { path = "../bald-wasm-partial-types" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+anyhow.workspace = true
+hashbrown.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,26 @@
+[package]
+name = "bald-layout-bin-ordering"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-elf = { path = "../bald-args-elf" }
+bald-arithmetic = { path = "../bald-arithmetic" }
+bald-call-graph-sort = { path = "../bald-call-graph-sort" }
+bald-call-graph-types = { path = "../bald-call-graph-types" }
+bald-error = { path = "../bald-error" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-layout-bin-order = { path = "../bald-layout-bin-order" }
+bald-layout-bin-script = { path = "../bald-layout-bin-script" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-output-io = { path = "../bald-output-io" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

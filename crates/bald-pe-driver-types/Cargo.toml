@@ -1,0 +1,12 @@
+[package]
+name = "bald-pe-driver-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-pe-definition = { path = "../bald-pe-definition" }
+
+[lints]
+workspace = true

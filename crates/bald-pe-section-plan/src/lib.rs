@@ -1,0 +1,25 @@
+use bald_call_graph_types::NamedCallGraphEdge;
+use bald_pe_write_plan::{OutSec, Placement, TraditionalImportPlan};
+use bald_pe_write_types::{InputSectionRef, OutputSectionId};
+use rustc_hash::FxHashMap;
+pub type Contribution = (InputSectionRef, OutputSectionId, u64);
+pub struct SectionPlan<'a> {
+    pub comdats: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
+    pub outsecs: Vec<OutSec>,
+    pub out_index: FxHashMap<&'a [u8], OutputSectionId>,
+    pub placements: Vec<Vec<Placement>>,
+    pub traditional_import: Option<TraditionalImportPlan>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct CallGraphOptions<'a> {
+    pub enabled: bool,
+    pub named: &'a [NamedCallGraphEdge],
+}
+
+pub struct Discovered<'a> {
+    pub outsecs: Vec<OutSec>,
+    pub out_index: FxHashMap<&'a [u8], OutputSectionId>,
+    pub placements: Vec<Vec<Placement>>,
+    pub contributions: Vec<Contribution>,
+}

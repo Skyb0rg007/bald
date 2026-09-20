@@ -11,8 +11,8 @@ use bald_coff_types::IMAGE_SCN_MEM_READ;
 use bald_coff_types::IMAGE_SCN_MEM_WRITE;
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_coff_types::IMAGE_SYM_UNDEFINED;
+use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{OutSec, Placement};
-use bald_pe_write_sections::SectionPlan;
 use bald_pe_write_types::OutputSectionId;
 
 pub struct SymbolPlan<'a> {

@@ -1,0 +1,13 @@
+[package]
+name = "bald-pe-icf-refine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-icf-partition = { path = "../bald-icf-partition" }
+bald-pe-icf-types = { path = "../bald-pe-icf-types" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

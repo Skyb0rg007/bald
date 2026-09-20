@@ -1,0 +1,137 @@
+//! Merge ordinary output sections while retaining input symbol/relocation sites.
+use anyhow::{Context, Result, ensure};
+use bald_coff::CoffObject;
+use bald_coff_types::IMAGE_SCN_CNT_CODE;
+use bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA;
+use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+use bald_pe_section_plan::SectionPlan;
+use bald_pe_write_plan::OutSec;
+use bald_pe_write_types::OutputSectionId;
+use std::collections::BTreeMap;
+
+pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a>) -> Result<()> {
+    let mut rules = BTreeMap::<&'a [u8], &'a [u8]>::new();
+    for object in objects {
+        for (option, value) in object.directives() {
+            if !option.eq_ignore_ascii_case(b"merge") {
+                continue;
+            }
+            let value = value.context("/MERGE requires source=destination")?;
+            let at = value
+                .iter()
+                .position(|&c| c == b'=')
+                .context("/MERGE requires source=destination")?;
+            let (from, to) = (&value[..at], &value[at + 1..]);
+            ensure!(
+                !from.is_empty()
+                    && !to.is_empty()
+                    && !to.contains(&b'=')
+                    && !from.contains(&b'$')
+                    && !to.contains(&b'$'),
+                "invalid /MERGE directive in {}",
+                object.name
+            );
+            // These have dedicated generated directory/range layouts; reject
+            // an unsupported merge instead of publishing a stale data directory.
+            for name in [from, to] {
+                ensure!(
+                    !matches!(
+                        name,
+                        b".rsrc"
+                            | b".reloc"
+                            | b".pdata"
+                            | b".idata"
+                            | b".didat"
+                            | b".edata"
+                            | b".tls"
+                            | b".ctors"
+                            | b".dtors"
+                    ),
+                    "merging directory section `{}` is not supported",
+                    String::from_utf8_lossy(name)
+                );
+            }
+            if let Some(previous) = rules.insert(from, to) {
+                ensure!(
+                    previous == to,
+                    "conflicting /MERGE destinations for `{}`",
+                    String::from_utf8_lossy(from)
+                );
+            }
+        }
+    }
+    let mut resolved = Vec::with_capacity(rules.len());
+    for (&from, &to) in &rules {
+        let mut target = to;
+        let mut steps = 0;
+        while let Some(&next) = rules.get(target) {
+            steps += 1;
+            ensure!(steps <= rules.len(), "cyclic /MERGE directives");
+            target = next;
+        }
+        resolved.push((from, target));
+    }
+    // Place uninitialized storage last so it cannot separate initialized data.
+    resolved.sort_by_key(|(from, _)| *from == b".bss");
+    for (from, to) in resolved {
+        let Some(&source) = plan.out_index.get(from) else {
+            continue;
+        };
+        let destination = if let Some(&id) = plan.out_index.get(to) {
+            id
+        } else {
+            let id = OutputSectionId::from_usize_unchecked(plan.outsecs.len());
+            plan.outsecs.push(OutSec {
+                name: to.to_vec(),
+                chars: plan.outsecs[source.index()].chars,
+                align: 1,
+                size: 0,
+                rva: 0,
+                file_off: 0,
+                has_raw: false,
+            });
+            plan.out_index.insert(to, id);
+            id
+        };
+        ensure!(source != destination, "cyclic /MERGE output sections");
+        let source_align = plan.outsecs[source.index()].align;
+        let source_size = plan.outsecs[source.index()].size;
+        let source_chars = plan.outsecs[source.index()].chars;
+        let source_raw = plan.outsecs[source.index()].has_raw;
+        let target = &mut plan.outsecs[destination.index()];
+        let offset = target
+            .size
+            .checked_add(source_align - 1)
+            .context("merged section offset overflow")?
+            & !(source_align - 1);
+        target.size = offset
+            .checked_add(source_size)
+            .context("merged section size overflow")?;
+        target.align = target.align.max(source_align);
+        target.has_raw |= source_raw;
+        // Destination memory permissions win, matching link.exe and LLD.
+        if source_chars & IMAGE_SCN_CNT_CODE != 0 {
+            target.chars = (target.chars | IMAGE_SCN_CNT_CODE)
+                & !(IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_CNT_UNINITIALIZED_DATA);
+        }
+        for placements in &mut plan.placements {
+            for placement in placements {
+                if !placement.dropped && placement.out == source {
+                    placement.out = destination;
+                    placement.off = placement
+                        .off
+                        .checked_add(offset)
+                        .context("merged contribution offset overflow")?;
+                }
+            }
+        }
+        for id in plan.out_index.values_mut() {
+            if *id == source {
+                *id = destination;
+            }
+        }
+        plan.outsecs[source.index()].size = 0;
+        plan.outsecs[source.index()].has_raw = false;
+    }
+    Ok(())
+}

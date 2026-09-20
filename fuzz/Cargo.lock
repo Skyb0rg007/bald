@@ -1693,23 +1693,81 @@ name = "bald-wasm-partial"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-wasm-definitions",
+ "bald-wasm-object",
+ "bald-wasm-options",
+ "bald-wasm-partial-emit",
+ "bald-wasm-partial-plan",
+]
+
+[[package]]
+name = "bald-wasm-partial-emit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "bald-binary-write",
  "bald-wasm-binary",
- "bald-wasm-definitions",
- "bald-wasm-dwarf",
  "bald-wasm-emit",
- "bald-wasm-features",
  "bald-wasm-metadata",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-partial-patch",
+ "bald-wasm-partial-types",
  "bald-wasm-reports",
+ "bald-wasm-segments",
+ "bald-wasm-types",
+ "bald-wasm-value-types",
+ "bald-wasm-wrap",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-partial-patch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-compress",
+ "bald-wasm-object",
+ "bald-wasm-partial-types",
+ "bald-wasm-values",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-partial-plan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-definitions",
+ "bald-wasm-dwarf",
+ "bald-wasm-features",
+ "bald-wasm-object",
+ "bald-wasm-options",
+ "bald-wasm-partial-types",
  "bald-wasm-resolution",
  "bald-wasm-segments",
  "bald-wasm-tables",
  "bald-wasm-types",
  "bald-wasm-value-types",
  "bald-wasm-values",
- "bald-wasm-wrap",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-partial-types"
+version = "0.1.0"
+dependencies = [
+ "bald-wasm-binary",
+ "bald-wasm-compress",
+ "bald-wasm-const-expr",
+ "bald-wasm-definitions",
+ "bald-wasm-object",
+ "bald-wasm-segments",
+ "bald-wasm-tables",
+ "bald-wasm-types",
+ "bald-wasm-values",
  "hashbrown 0.15.5",
 ]
 

@@ -7,8 +7,8 @@ use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::IMAGE_SYM_UNDEFINED;
 use bald_pe_import as import;
+use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{ImportSelection, Placement, collect_forced_symbols, select_import};
-use bald_pe_write_sections::SectionPlan;
 use bald_pe_write_types::OutputSectionId;
 
 pub struct ImportPlan<'a> {

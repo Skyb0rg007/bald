@@ -3,7 +3,7 @@
 //! property notes, and reserve the build-id note. Produces the placements
 //! every later phase keys on.
 
-mod ordering;
+use bald_layout_bin_ordering as ordering;
 
 use anyhow::Result;
 use rustc_hash::FxHashMap;

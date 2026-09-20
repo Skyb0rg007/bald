@@ -1,0 +1,19 @@
+[package]
+name = "bald-macho-load-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-archive-extract = { path = "../bald-archive-extract" }
+bald-archive-providers = { path = "../bald-archive-providers" }
+bald-args-common = { path = "../bald-args-common" }
+bald-args-macho = { path = "../bald-args-macho" }
+bald-error = { path = "../bald-error" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-name-table = { path = "../bald-name-table" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

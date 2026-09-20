@@ -106,7 +106,7 @@ fn link_output<'a>(
         incremental: opts.incremental,
         gc_entry: opts.gc_sections.then_some(opts.entry.as_str()),
         icf: opts.icf,
-        call_graph: bald_pe_write_sections::call_graph::CallGraphOptions {
+        call_graph: bald_pe_section_plan::CallGraphOptions {
             enabled: opts.call_graph_profile_sort,
             named: &opts.call_graph_order,
         },

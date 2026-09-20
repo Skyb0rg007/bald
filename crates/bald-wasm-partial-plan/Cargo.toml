@@ -1,0 +1,24 @@
+[package]
+name = "bald-wasm-partial-plan"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-dwarf = { path = "../bald-wasm-dwarf" }
+bald-wasm-features = { path = "../bald-wasm-features" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-partial-types = { path = "../bald-wasm-partial-types" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-segments = { path = "../bald-wasm-segments" }
+bald-wasm-tables = { path = "../bald-wasm-tables" }
+bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-value-types = { path = "../bald-wasm-value-types" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+anyhow.workspace = true
+hashbrown.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,97 @@
+use bald_coff::CoffObject;
+use bald_coff_types::{IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_WRITE};
+use bald_icf_partition::partition;
+use bald_pe_comdat::Comdat;
+use bald_pe_icf_types::{Candidates, Node};
+use bald_pe_write_types::InputSectionRef;
+use rustc_hash::FxHasher;
+use std::hash::{Hash, Hasher};
+fn eligible(object: &CoffObject<'_>, si: usize, role: &Option<Comdat<'_>>) -> bool {
+    let chars = object.sections[si].characteristics;
+    if role.is_none() || object.is_droppable_section(si) || chars & IMAGE_SCN_MEM_WRITE != 0 {
+        return false;
+    }
+    // /OPT:ICF permits function address equality. Other read-only data can have
+    // significant addresses, so only unwind metadata and vtables qualify here.
+    chars & IMAGE_SCN_MEM_EXECUTE != 0
+        || matches!(object.section_name_at(si), b".pdata" | b".xdata")
+        || matches!(role, Some(Comdat::Leader { key, .. }) if key.starts_with(b"??_7") || key.starts_with(b"_ZTV"))
+}
+
+pub fn build<'a>(
+    objects: &'a [CoffObject<'a>],
+    roles: &[Vec<Option<Comdat<'a>>>],
+    kept: &[Vec<bool>],
+    unique: Option<&[Vec<bool>]>,
+    phase: &mut dyn FnMut(&str),
+) -> Option<Candidates<'a>> {
+    let mut ids: Vec<Vec<u32>> = objects
+        .iter()
+        .map(|o| vec![u32::MAX; o.sections.len()])
+        .collect();
+    let mut nodes = Vec::new();
+    let mut target_count = 0usize;
+    for (oi, object) in objects.iter().enumerate() {
+        for si in 0..object.sections.len() {
+            if kept[oi][si]
+                && unique.is_none_or(|unique| !unique[oi][si])
+                && eligible(object, si, &roles[oi][si])
+            {
+                ids[oi][si] = u32::try_from(nodes.len()).expect("too many PE ICF candidates");
+                let target_end = target_count
+                    .checked_add(object.relocs(si).len())
+                    .expect("too many PE ICF relocations");
+                nodes.push(Node {
+                    input: InputSectionRef::from_indices_unchecked(oi, si),
+                    targets: target_count..target_end,
+                    children: Vec::new(),
+                });
+                target_count = target_end;
+            }
+        }
+    }
+    if nodes.len() < 2 {
+        return None;
+    }
+    let base = |i: usize| {
+        let input = nodes[i].input;
+        let object = &objects[input.object().index()];
+        let si = input.section().index();
+        let header = &object.sections[si];
+        (
+            object.header.machine,
+            object.section_name_at(si),
+            header.characteristics,
+            header.virtual_size,
+            header.size_of_raw_data,
+            object.section_data(header),
+        )
+    };
+    let relocs = |i: usize| {
+        let input = nodes[i].input;
+        objects[input.object().index()]
+            .relocs(input.section().index())
+            .map(|r| (r.virtual_address, r.rtype))
+    };
+    let (classes, class_count) = partition(
+        nodes.len(),
+        |i| {
+            let mut h = FxHasher::default();
+            base(i).hash(&mut h);
+            for r in relocs(i) {
+                r.hash(&mut h);
+            }
+            h.finish()
+        },
+        |a, b| base(a) == base(b) && relocs(a).eq(relocs(b)),
+    );
+    phase("pe-icf-base");
+    if class_count == nodes.len() {
+        return None;
+    }
+    Some(Candidates {
+        ids,
+        nodes,
+        classes,
+    })
+}

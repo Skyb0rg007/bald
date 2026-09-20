@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-icf-types = { path = "../bald-icf-types" }
 bald-resolve-shards = { path = "../bald-resolve-shards" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-version-script = { path = "../bald-version-script" }
@@ -30,7 +31,6 @@ bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-types = { path = "../bald-layout-types" }
 bald-output-io = { path = "../bald-output-io" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true

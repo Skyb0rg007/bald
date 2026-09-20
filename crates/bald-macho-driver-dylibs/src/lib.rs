@@ -4,9 +4,9 @@ use anyhow::{Context, Result};
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_storage::par_collect_ok;
 use bald_macho_core::Arch;
-use bald_macho_driver_load::DylibKind;
 use bald_macho_dylib::MachoDylib;
 use bald_macho_input::MachoObject;
+use bald_macho_load_types::DylibKind;
 
 pub struct DylibRequest<'a, 'link> {
     pub input_context: &'a InputContext<'link>,
