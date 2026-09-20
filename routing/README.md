@@ -32,8 +32,8 @@ inputs >= 512 and estimated bytes/input >= 4 KiB
                                                      => single 16
 300 <= inputs < 500 and estimated bytes >= 24 MiB
                                                      => single 12
-300 <= inputs < 500                                 => bootstrap 4, post 8
-estimated bytes >= 24 MiB and inputs >= 16          => bootstrap 4, post 12
+300 <= inputs < 500                                 => bootstrap 8, post 8
+estimated bytes >= 24 MiB and inputs >= 16          => bootstrap 8, post 12
 otherwise                                           => single-pool fallback
 ```
 
@@ -42,7 +42,7 @@ once the byte class is decided. An unresolved library is conservatively priced
 at 2 MiB. When the normal decision table declines and the first 32 inputs
 average at least 32 KiB, the archive-rescue estimate also prices the last 32
 inputs. A combined endpoint volume of at least 24 MiB selects the existing
-`4 -> 12` route; this adds no probes to explicit-width links.
+`8 -> 12` route; this adds no probes to explicit-width links.
 
 The single-pool fallback uses these measured corrections around its baseline
 of one worker per 16 inputs, floored at four and capped by the host width:
@@ -59,12 +59,18 @@ otherwise                                            => count-based baseline
 ### Refinement after archive expansion
 
 Expansion can reveal far more object work than the command line suggests.
-Bald has two bounded refinements, both disabled by explicit thread controls:
+Bald has three bounded refinements, both disabled by explicit thread controls:
 
-- A `4 -> 8` moderate route replaces the precreated eight-worker pool with a
+- A `8 -> 8` moderate route replaces the precreated eight-worker pool with a
   fresh 16-worker pool when expansion finds at least 1,024 units and either
   at least 336 command inputs plus 64 MiB of object bytes, or 256 MiB of object
   bytes regardless of command count.
+- An `8 -> 12` route replaces the precreated twelve-worker pool with a fresh
+  16-worker pool only when expansion finds at least 1,024 units and 1 GiB of
+  object bytes. The pre-expansion estimate stops at 24 MiB, so this decision
+  deliberately uses the expanded volume. The article's Godot workload improves;
+  the sub-GiB Clang workload retains twelve workers. See the
+  [measurements](../scripts/results/article-improvements-2026-09-20/README.md).
 - A single pool no wider than four is replaced with a fresh 16-worker pool
   when the command has at least 96 inputs and expansion finds at least 512
   units and 64 MiB of object bytes.
@@ -83,7 +89,7 @@ The experiment history led to a deliberately small production policy:
 | Question | Decision |
 |---|---|
 | One global worker count | Rejected; input count, byte volume, density, and host capacity matter. |
-| Automatic two-stage `4 -> 8` / `4 -> 12` pools | Shipped for measured pre-expansion bands. |
+| Automatic two-stage `8 -> 8` / `8 -> 12` pools | Shipped for measured pre-expansion bands. |
 | Exact-two small direct-object leaf | Shipped at two workers. |
 | Moderate byte-large links | Shipped as one 12-worker pool. |
 | Dense high-fan-in links | Shipped as one 16-worker pool. |

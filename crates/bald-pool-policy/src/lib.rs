@@ -327,14 +327,25 @@ impl RoutingPolicy {
         Some(AutomaticRoute {
             bootstrap_workers: self.widths.narrow.min(capacity),
             post_workers: post_workers.min(capacity),
-            late_post: (post_workers == self.widths.narrow && capacity >= self.widths.expanded)
-                .then_some(LatePostRoute {
-                    min_command_inputs: self.late.min_command_inputs,
-                    min_expanded_units: self.late.min_units,
-                    min_expanded_bytes: self.late.min_bytes,
-                    volume_only_bytes: self.late.volume_only_bytes,
-                    workers: self.widths.expanded,
-                }),
+            late_post: (capacity >= self.widths.expanded).then_some(LatePostRoute {
+                min_command_inputs: if post_workers == self.widths.narrow {
+                    self.late.min_command_inputs
+                } else {
+                    usize::MAX
+                },
+                min_expanded_units: self.late.min_units,
+                min_expanded_bytes: self.late.min_bytes,
+                // The pre-expansion estimate stops at 24 MiB. Use actual
+                // expanded bytes before widening the ordinary 12-worker route.
+                // The article corpus benefits on multi-GiB Godot inputs;
+                // widening sub-GiB Clang inputs regresses full-link latency.
+                volume_only_bytes: if post_workers == self.widths.narrow {
+                    self.late.volume_only_bytes
+                } else {
+                    1 << 30
+                },
+                workers: self.widths.expanded,
+            }),
         })
     }
 
@@ -602,7 +613,7 @@ mod tests {
             None
         );
         assert_eq!(
-            PRODUCTION.automatic_route(workload(500, Some(24 << 20)), 48),
+            PRODUCTION.automatic_route(workload(500, Some(24 << 20)), 12),
             Some(AutomaticRoute {
                 bootstrap_workers: 8,
                 post_workers: 12,
@@ -644,14 +655,18 @@ mod tests {
             (500, 48, 12),
             (511, 48, 12),
         ] {
+            let route = PRODUCTION
+                .automatic_route(workload(inputs, Some(24 << 20)), capacity)
+                .unwrap();
             assert_eq!(
-                PRODUCTION.automatic_route(workload(inputs, Some(24 << 20)), capacity),
-                Some(AutomaticRoute {
-                    bootstrap_workers: 8,
-                    post_workers,
-                    late_post: None,
-                })
+                (route.bootstrap_workers, route.post_workers),
+                (8, post_workers)
             );
+            let late = route.late_post.unwrap();
+            assert!(!late.applies(inputs, 10_000, (1 << 30) - 1));
+            assert!(!late.applies(inputs, 1_023, 1 << 30));
+            assert!(late.applies(inputs, 1_024, 1 << 30));
+            assert_eq!(late.workers, 16);
         }
         assert_eq!(
             PRODUCTION.automatic_route(workload(499, None), 12),
@@ -665,6 +680,24 @@ mod tests {
         assert!(PRODUCTION.declines_archive_rescue(workload(499, Some(24 << 20))));
         assert!(PRODUCTION.declines_archive_rescue(workload(512, Some(24 << 20))));
         assert!(!PRODUCTION.declines_archive_rescue(workload(299, Some(12 << 20))));
+    }
+
+    #[test]
+    fn large_expansion_refinement_respects_capacity_and_explicit_widths() {
+        let shape = workload(133, Some(24 << 20));
+        for capacity in [12, 15] {
+            assert!(
+                PRODUCTION
+                    .automatic_route(shape, capacity)
+                    .unwrap()
+                    .late_post
+                    .is_none()
+            );
+        }
+        let route = PRODUCTION.automatic_route(shape, 16).unwrap();
+        assert_eq!(route.late_post.unwrap().workers, 16);
+        assert_eq!(PRODUCTION.explicit_wide_route(Some(16), shape), None);
+        assert_eq!(PRODUCTION.explicit_wide_route(Some(8), shape), None);
     }
 
     #[test]

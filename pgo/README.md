@@ -16,3 +16,8 @@ and executable exactly. Its source key was revalidated after a clean rebuild
 because the storage/training scripts participate in that fingerprint; no new
 counters were collected. See
 [the storage record](../scripts/results/symbol-ideas-2026-09-20/profile-storage.json).
+
+The article follow-up refreshes the x86-64 Linux profile for the expanded-input
+worker refinement. It retains structurally matching unchanged counters and
+trains changed functions on the existing corpus; the article inputs remain
+held out. See the [qualification](../scripts/results/article-improvements-2026-09-20/README.md).

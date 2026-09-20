@@ -24,6 +24,24 @@ Reld is invoked with `--engine=reld`, so an unsupported request fails instead
 of silently turning its arm into an LLD measurement. The four PGO profile and
 training-input hashes are retained in provenance.
 
+## Coverage limits discovered by the article benchmarks
+
+The captured corpus's zero-loss result does not establish a universal ranking.
+The [September 20 diagnosis](scripts/results/article-gap-diagnosis-2026-09-20/README.md)
+finds remaining Godot/Blender release losses even with the older fork-on
+contract, and a Clang reversal when the existing output is reused. Of 144
+captured links, 102 are Rust; the non-Rust non-LTO outputs are much smaller
+than these article inputs. The old corpus did not measure existing-output
+reuse. Historical Mold export exclusions also contained parser false positives;
+the diagnosis records the corrected numeric ELF audit.
+
+Broad performance claims must include the article coverage group alongside
+the captured corpus: large C++ debug/release links with section GC disabled,
+dynamic exports, fresh and reused ext4 outputs, and explicitly stated fork
+mode. Keep per-case losses visible. Report reused-output full links separately
+from cached/null relinks. Inputs used for tuning are regression cases; preserve
+additional unseen inputs for evaluating generalization.
+
 ## Measurement contract
 
 Canonical competitive measurements follow these rules:
@@ -263,6 +281,27 @@ The scorecard shares ELF's direct-exec timing, balanced schedules, paired
 statistics, environment controls and input provenance helpers. Unsupported
 Wasm modes stay visible; its CPU/RSS scope is explicitly narrower than the
 ELF cgroup accounting.
+
+## Supplemental article corpus
+
+`uv run --script scripts/bench-article.py --help` compares two Bald binaries
+on the archived Clang release, Blender release/debug and Godot debug links
+from David Lattimore's [Wild/Mold article](https://davidlattimore.github.io/posts/2026/09/18/benchmarking-wild-vs-mold.html).
+Download and extract the inputs from [Zenodo record 21882261](https://zenodo.org/records/21882261)
+outside Git (archive MD5 `b0f80c0367464bc93df37dee8582ef9c`).
+
+This supplements the fixed scorecard; it is not a replacement headline.
+The default matrix covers fresh/reused output on ext4/tmpfs, with caching off,
+no fork, balanced paired rounds, binary hashes, identical-output checks and
+reuse inode checks. Reuse means overwriting an existing executable during a
+full link. It is distinct from Bald's incremental relink cache. Use separate
+reports for worker-only plain builds and PGO comparisons. See the
+[results and rejected experiments](scripts/results/article-improvements-2026-09-20/README.md).
+
+Export audits must compare numeric ELF binding/visibility fields, using
+`scripts/elf_exports.py`. Parsing readelf's whitespace columns can silently
+omit GNU-unique symbols when System V OSABI changes their printed binding.
+This is a name-retention check, not a full ABI or application-correctness test.
 
 ## Benchmark tools
 
