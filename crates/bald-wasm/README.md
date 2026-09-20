@@ -178,15 +178,6 @@ The loader allocates each thread's TLS and calls `__wasm_init_tls` (normally thr
 Emscripten's `_emscripten_tls_init`). Shared output accepts `--max-memory` with
 `--shared-memory`; other final memory and stack layout options remain restricted.
 `--as-needed` is not supported by Bald or the tested wasm-ld versions.
-Emscripten tests cover SDK-linked hosts and, with `--main-linker`, bald-linked
-main executables, including startup dependencies and runtime `dlopen`:
-
-```sh
-python3 scripts/test-wasm-dylink.py --sdk /path/to/emsdk --linker target/release/bald-wasm
-python3 scripts/test-wasm-dylink.py --main-linker --sdk /path/to/emsdk --linker target/release/bald-wasm
-python3 scripts/test-wasm-dylink.py --main-linker --partial --sdk /path/to/emsdk --linker target/release/bald-wasm
-```
-
 ## Unresolved-symbol diagnostics
 
 `--warn-unresolved-symbols` reports unresolved function/data symbols while
@@ -217,7 +208,7 @@ signature is used. Indirect calls retain their own runtime type checks.
 
 Unresolved globals/tags without an import policy remain errors. Incompatible
 direct-call import signatures and mismatched competing definitions still fail.
-Partial links now use the same typed-trap recovery as final links. The resulting
+Partial links use the same typed-trap recovery as final links. The resulting
 local trap functions preserve calls and symbolic relocations for later links;
 their addresses become ordinary non-null function pointers after a subsequent
 link, matching LLD's partial-object behavior.
@@ -250,15 +241,6 @@ link, matching LLD's partial-object behavior.
   producer/target-feature metadata, `--strip-debug` and `--strip-all`.
 - Atomic publication; link errors preserve existing output.
 
-The acceptance scripts execute real C WASI libc allocation/stdio, Rust WASI
-standard-library and core-module allocator programs, and Emscripten C, `EM_JS`,
-C++ iostream/vector, native C++ exceptions, and pthread creation/join with TLS.
-The Emscripten C, C++, exception and pthread cases run in both wasm32 and wasm64
-modes. The same workloads also pass through a partial link using the scripts’
-`--partial` option. `scripts/test-wasm-dylink-tls.py` additionally checks real
-`dlopen` and pthread TLS with `--main-linker`, `--partial`, `--symbolic` and
-`--dependency`, in both address widths. These establish tested workloads rather than compatibility with every application or SDK version.
-
 ## Output and diagnostic controls
 
 `--wrap=NAME` redirects function references to `__wrap_NAME` and exposes the original
@@ -281,195 +263,11 @@ warning policies and `--no-shlib-sigcheck`. `--reproduce=FILE` records consumed
 inputs and a replay response file in a tar archive, including on link failure.
 Response quoting reuses the shared `--rsp-quoting=posix|windows` parser.
 
-## LLVM shared helper
+## LTO and toolchain packages
 
-For a native toolchain installation with LTO ready to use, build a package against
-the LLVM development SDK used by that toolchain:
-
-```sh
-python3 scripts/package-wasm-toolchain.py --llvm-config /path/to/llvm-config \
-  --output /path/to/new-bald-installation
-```
-
-This builds `bin/bald`, `bin/bald-wasm` and a `bin/wasm-ld` alias. The installation
-includes the shared helper (including Wasm metadata access), `libLTO`, and its
-required LLVM shared libraries under
-`lib/bald/wasm-lto`. It includes LLVM notices and a `package.json` with file hashes,
-LLVM version, build libc and non-LLVM system dependency names. The build requires
-Cargo, LLVM development files and Python; Linux additionally uses `ldd` and
-`patchelf`, macOS uses `otool`, `install_name_tool` and `codesign`, and Windows
-uses the SDK's `llvm-readobj`. Application
-developers using the package do not need LLVM development files or a separate
-LLVM installation. The package still requires compatible host system libraries;
-validated Linux packages include Ubuntu 24.04 x86_64 (glibc 2.39) and an
-Ubuntu 22.04 build tested against glibc 2.35. Build all components against the
-older baseline to target it; packaging newer binaries does not lower their
-libc requirements. macOS uses
-relative dylib references and ad-hoc signing; Windows colocates LLVM DLLs with
-the worker. MinGW Windows executables and a matching Windows LLVM backend pass relocation
-and full/ThinLTO under Wine. Native Windows/MSVC and macOS acceptance remain pending. The manual macOS
-job targets macOS 14 or newer.
-
-For an SDK that ships compiler executables but no LLVM development libraries,
-build LLVM's `LLVM`, `LTO`, and `llvm-config` targets from the compiler's LLVM
-source revision. Configure `LLVM_TARGETS_TO_BUILD=WebAssembly`,
-`LLVM_BUILD_LLVM_DYLIB=ON` and `LLVM_LINK_LLVM_DYLIB=ON`. Install the LLVM,
-LTO, llvm-config and llvm-headers components into a development SDK prefix,
-including LLVM's versioned shared-library aliases. Pass that prefix's
-`bin/llvm-config` to the packager, `--clang /path/to/sdk/clang` for its
-preflight compiler, `--cxx /path/to/host/clang++` for building the worker, and
-`--llvm-license /path/to/llvm/LICENSE.TXT` for the source distribution's notices.
-The shared helper records the selected SDK's library directory in its runtime
-search path. Packaging replaces that path with installation-relative lookup.
-`LLVM_DYLIB_COMPONENTS="LTO;WebAssembly"` limits a WebAssembly-only runtime to
-the LTO and target components it needs; the worker builder requests those
-components instead of every library in the development SDK.
-
-The output directory must be new. Builds validate ordinary backend discovery with
-full and ThinLTO before publishing the directory, so failures leave existing
-installations untouched. Move the whole installation together; its LLVM lookup
-uses relative paths, and works without LLVM on `PATH` or `LD_LIBRARY_PATH`.
-
-Select it from Clang using the normal linker path option, for example:
-
-```sh
-clang --target=wasm32 -nostdlib -flto=thin \
-  -fuse-ld=/path/to/new-bald-installation/bin/wasm-ld \
-  -Wl,--no-entry,--export=result input.c -o result.wasm
-```
-
-`backend.json` selects the bitcode reader and worker as a pair for both ordinary
-and advanced WebAssembly LTO. A broken installed backend fails rather than
-silently selecting another SDK. Toolchain maintainers can pass
-`--lto-backend=/path/to/backend-directory` to select a pair explicitly. Existing
-`--lto-library`, `--lto-adapter` and `BALD_LTO_ADAPTER` overrides bypass automatic
-package selection; they cannot be combined with explicit `--lto-backend`.
-`--verbose` reports the selected manifest. Compiled-object links do not load the
-backend. ELF, Mach-O and PE keep their existing compiler-supplied LTO interfaces.
-
-The shared helper reads resolution fields through LLVM's IR symbol-table API.
-Missing or mismatched producer tables use the libLTO metadata reader. The helper must
-match the selected libLTO version and share its LLVM runtime.
-
-Native and Wasm LTO call the helper synchronously through a C interface, borrowing
-bitcode and returning object bytes directly. There is no subprocess route or
-`--no-in-process` mode. LLVM fatal errors terminate the linker; final output is
-still published atomically. All LTO links require the matching helper; missing
-helpers fail instead of disabling interprocedural optimization. Per-request
-settings apply on every call, including repeated archive-extraction rounds.
-
-Native links pass actual export/entry/directive roots and native references to
-LLVM; unneeded IR definitions can be internalized. Mach-O runtime-interposable
-definitions retain their binding semantics. Ordinary
-`any` groups retain combined LTO directly. Size/content-dependent collisions,
-or groups colliding with native definitions, first generate selection objects
-for the participating inputs. Bald's existing COFF resolver selects whole groups
-from their actual sections. Rejected IR bodies and associates are removed, then
-all inputs enter the normal full/ThinLTO pipeline, retaining cross-module
-optimization. Native section decisions remain fixed through final layout;
-newly extracted native archive members trigger selection and compilation again.
-The extra selection pass costs link time for affected inputs, not runtime
-optimization.
-
-The packager requires a shared LLVM SDK. The Wine source builder instead embeds
-the helper in libLTO itself, sharing one runtime with static Windows LLVM builds.
-Rebuild backend packages with the linker: the manifest names `library` and
-`helper`, and the compiler ABI is `bald_lto_run_configured`.
-
-The package pins its own LLVM components; that does not guarantee compatibility
-with bitcode from every compiler. Package acceptance is validated with the
-LLVM 18 compiler and the pinned Emscripten LLVM 22 revision, full/ThinLTO,
-wasm32/memory64, both entry points, partial output,
-and Clang driver selection after moving the installation. Run it with:
-
-```sh
-python3 scripts/test-wasm-package.py --package /path/to/new-bald-installation \
-  --clang /path/to/matching/clang
-```
-
-The Linux isolation test goes further: it constructs a fresh filesystem with only
-the package, its declared system libraries, ELF loaders and fixture objects.
-Separate mount and PID namespaces provide a private `/proc`; the host's LLVM
-installation, compiler executables and loader cache are absent. It checks normal
-and advanced LTO, cache reuse, distributed index output, and native/partial links.
-Removing a packaged LLVM library must fail rather than load LLVM from the host.
-Root privileges are needed to construct this test environment, not to use bald:
-
-```sh
-sudo python3 scripts/test-wasm-package-isolated.py \
-  --package /path/to/new-bald-installation --clang /path/to/matching/clang
-```
-
-This verifies dependency completeness on the test host's system-library versions;
-it does not establish compatibility with older Linux distributions.
-
-For toolchains that already supply `libLTO`, the worker can still be built alone.
-
-The source SDK builder can also optimize LLVM itself. For example, on Linux with
-Clang/LLD 18 installed:
-
-```sh
-python3 scripts/build-wasm-llvm-sdk.py --directory /path/to/new-hostlto-sdk \
-  --cc clang-18 --cxx clang++-18 --host-lto thin --linker /usr/bin/ld.lld-18 --jobs 8
-```
-
-For PGO, build a separate SDK with `--instrument`, package it normally, and run
-representative training links with `LLVM_PROFILE_FILE` pointing into a fresh
-training directory. Merge those profiles with the host compiler's matching
-`llvm-profdata merge`, then build another SDK using `--pgo-profile=FILE` and the
-same LLVM source revision and host compiler. Do not distribute the instrumented
-package. Keep performance-validation applications out of the training set.
-These options change the host compiler backend, not the linked application's LTO
-optimization level. They remain opt-in; measure latency and memory before choosing
-a production build. The SDK stamp records the selected settings and profile hash,
-and rejects reuse under a different configuration.
-
-The pinned Emscripten SDK always applies the ThinLTO GUID-reuse patch. It reuses
-symbol GUIDs across summary passes and existing global resolution entries while
-preserving LLVM's hashing and mangling rules. Renaming an IR value invalidates
-its cached GUID; differing IR-name spellings use the original calculation.
-Values live only within the current LTO link. Training and profile-use builds
-apply the same patch automatically. The source and installed SDK record its
-hash and reject mismatched reuse. The WASI SDK keeps its own unpatched revision.
-The SDK identity also fingerprints the build script, so changing the recipe
-requires a new installation directory.
-
-Advanced LTO controls use a small worker compiled against the compiler's matching
-LLVM development SDK. It invokes LLVM's LTO API, not another linker. Input
-selection, symbol resolution and final linking remain in bald.
-
-```sh
-python3 scripts/build-lto-adapter.py --llvm-config llvm-config \
-  --install-dir target/release
-```
-
-The installer publishes `libbald-lto-<LLVM major>.so` (or `.dylib` / `bald-lto-<major>.dll`) only after compilation and
-version validation succeed; failed builds preserve the installed worker. Its
-compiler defaults to `clang++` from the selected LLVM SDK.
-
-Automatic discovery checks beside libLTO, its sibling `bin` directory, beside
-bald, and on PATH. It recognizes versioned and unversioned worker names and
-continues past incompatible installations. Set `BALD_LTO_ADAPTER` or pass
-`--lto-adapter=PATH` to select the shared library explicitly; these overrides require a
-matching LLVM version and helper ABI and also enable the worker for ordinary LTO.
-The worker enables `--lto-CGO0..3`, `--lto-partitions=N`,
-`--save-temps`, `--thinlto-cache-policy`, `--lto-debug-pass-manager`, and distributed
-ThinLTO's `--thinlto-emit-index-files`, `--thinlto-emit-imports-files`,
-`--thinlto-index-only[=FILE]`, prefix replacement and object-suffix replacement.
-Duplicate-definition controls on bitcode also use this resolution API.
-Index-only mode preserves any existing final executable. Backend compilation must
-use the same LLVM version as the generated index.
-
-Wrapping uses per-symbol `LinkerRedefined` resolutions when the worker is available,
-so other IR optimization can run normally. Without the worker, wrapping still
-works through libLTO's code-generation-only path, with reduced interprocedural
-optimization. Without an installed backend or explicit worker selection, ordinary
-full/ThinLTO continues to use the shared libLTO implementation.
-Mixed native/bitcode definitions follow strength and original input order,
-including duplicate-definition policies. The worker internalizes unused IR while
-preserving native references, exports, wrapping and partial-link symbols.
-The worker build and distributed backend round trip are tested with LLVM 18;
-newer option behavior is compared with the pinned LLVM 22 linker.
+Full and ThinLTO require a helper matching the compiler's LLVM version.
+See [LTO.md](LTO.md) for packaging, backend selection, SDK builds and advanced
+LTO controls; see [TESTING.md](TESTING.md) for package acceptance tests.
 
 ## Object contract
 
@@ -543,19 +341,6 @@ Inputs using shared-everything types, custom descriptors/exact references or
 continuation types are rejected. These proposals are not part of this linker's
 supported object contract.
 
-Run the dedicated binary-object and runtime suite with Node 22 or newer:
-
-```sh
-NODE=/path/to/node python3 scripts/test-wasm-gc.py target/debug/bald-wasm
-BALD_WASM_TEST_MEMORY64=1 NODE=/path/to/node python3 scripts/test-wasm-gc.py target/debug/bald-wasm
-```
-
-These fixtures deliberately shift type indices, share recursive types between
-objects, exercise direct/partial/compressed output, and check malformed-input
-diagnostics and preservation of existing output. LLVM 22 does not accept these
-GC objects; the runtime assertions and explicit verification runs establish
-this extension's contract rather than a claim of LLVM compatibility.
-
 ## Shared implementation
 
 Final and partial output share fixed-width relocation encoding and producer/feature
@@ -579,65 +364,6 @@ format-specific. Input caching is disabled; using the shared input context does
 not enable incremental linking. The existing native output writer can expose a
 partially written output during publication, so Wasm retains its atomic temporary
 file publication instead of changing that contract for the sake of reuse.
-
-## Validation and measurements
-
-```sh
-cargo test -p bald-wasm
-cargo clippy -p bald-wasm --all-targets -- -D warnings
-python3 scripts/test-wasm.py target/release/bald-wasm
-# After building bald, exercise its dispatch path too:
-BALD_WASM_ARGS=--wasm python3 scripts/test-wasm.py target/ci-test/bald
-python3 scripts/bench-wasm-instructions.py \
-  --output /tmp/wasm-instructions.json
-```
-
-Integration tests require Clang, LLVM ar, llvm-dwarfdump, libLTO, wasm-ld, and Node. They compare executable
-behavior against LLD, include an actual WASI program, and exercise malformed
-inputs and preservation of previous output. CI runs both CLI entry points.
-Real toolchain scripts require additional SDKs:
-
-```sh
-rustup target add wasm32-wasip1 wasm32-unknown-unknown
-python3 scripts/test-wasm-toolchains.py --linker target/release/bald-wasm --sysroot /usr
-python3 scripts/test-wasm-emscripten.py --linker target/release/bald-wasm --sdk /path/to/activated/emsdk
-```
-
-Use a package built against the SDK's LLVM revision to test compiler-driven LTO:
-
-```sh
-python3 scripts/test-wasm-emscripten.py --sdk /path/to/activated/emsdk \
-  --linker /path/to/installation/bin/bald-wasm --lto full
-python3 scripts/test-wasm-emscripten.py --sdk /path/to/activated/emsdk \
-  --linker /path/to/installation/bin/bald-wasm --lto thin \
-  --instructions /tmp/emscripten-thin.json --samples 3
-```
-
-The harness selects the linker through Emscripten's `EM_LLVM_ROOT`, using a
-temporary tool directory. LTO covers application translation units, archive
-extraction and the SDK's LTO system libraries. With `--instructions`, Linux
-`perf` measures alternating bald/LLD links with identical arguments and inputs,
-including worker descendants but excluding compilation and Binaryen. Both
-linkers' outputs also pass through Emscripten's postprocessing and execute in
-Node. The report records instruction samples, counter availability, package
-identity and runtime checks; it makes no wall-clock performance claim.
-The [SDK integration report](../../scripts/results/wasm-2026-09-11/emscripten-sdk-lto.md)
-records the exact LLVM source build, correctness fixes, isolation checks and
-instruction comparisons.
-
-CI installs WASI libc and Emscripten 4.0.14 and exercises both entry points.
-The backend also accepts Rust's `-flavor wasm` and dispatches from a `wasm-ld`
-symlink to the unified bald binary.
-
-The benchmark measures whole-process user instructions on deterministic live
-call chains with dead functions, alternates the two linkers, and records counter
-scheduling percentages. It uses fresh outputs and warm input caches; startup
-cost is included. These are synthetic instruction counts, not wall-time speed
-claims or evidence of broad workload coverage.
-
-Format reference: [WebAssembly linking conventions](https://github.com/WebAssembly/tool-conventions/blob/main/Linking.md).
-
-The parity roadmap and tested gaps are tracked in [PARITY.md](PARITY.md).
 
 ## Additional output and toolchain controls
 
@@ -696,223 +422,9 @@ Packages record the helper library's SHA-256 and check its version through the
 C interface. Links verify the digest when present. This checks package
 consistency, not the authenticity of its origin.
 
-### Manual acceptance workflow
+## Development and compatibility
 
-Run **WebAssembly acceptance** from GitHub Actions, selecting this branch (or
-use `gh workflow run wasm.yml --ref codex/wasm-linker` once the workflow is
-available). It runs by explicit dispatch (or a reusable workflow call): no push, PR or
-schedule triggers. The registered **Deep validation** workflow also offers a
-`wasm_only` input, so a development branch can run Wasm acceptance before the
-new workflow is registered on main:
-
-```sh
-gh workflow run deep-validation.yml --ref codex/wasm-linker -f wasm_only=true
-```
-
-That input skips the ordinary deep-validation jobs. All workflows are
-manual-only; the regular CI workflow no longer runs the Wasm acceptance job.
-The jobs cover LLVM 18 regression tests, a cached matching LLVM 22 development
-runtime, Emscripten full/ThinLTO through both entry points, SQLite, Linux
-isolation, and native macOS/Windows package relocation. A first SDK build can
-be substantial; subsequent runs cache the installed SDK by recipe and host.
-
-`scripts/build-wasm-llvm-sdk.py --directory /path/to/sdk --jobs 2` builds the
-checksum-pinned development runtime matching Emscripten 4.0.14 on each host.
-Use `--toolchain wasi-sdk-33` with a separate directory for WASI SDK 33.
-Pass its `install/bin/llvm-config` and `install/LLVM-NOTICES` to the packager.
-This build dependency is bundled into the resulting runtime package.
-
-`scripts/test-wasm-sqlite.py --sdk /path/to/emsdk --linker /path/to/bald-wasm
---directory /path/to/sqlite-acceptance` downloads a checksum-pinned SQLite
-3.50.4 amalgamation and runs native, debug, full-LTO and ThinLTO application
-checks against bald and the SDK linker. Rust compatibility checks additionally
-cover 1.96.0 using `RUSTUP_TOOLCHAIN=1.96.0` with `test-wasm-toolchains.py`.
-
-### Broader application compatibility
-
-`test-wasm-applications.py` downloads checksum-pinned zlib 1.3.2, Lua 5.5.1 and
-nlohmann/json 3.12.0 sources. It builds each application's inputs once per mode
-and compares runtime results through bald and the SDK linker. Both bald entry
-points also link through an intermediate relocatable object. Defaults cover
-native, optimized debug info, unoptimized debug, full LTO and ThinLTO in
-wasm32 and memory64:
-
-```sh
-python3 scripts/test-wasm-applications.py --sdk /path/to/emsdk \
-  --linker /path/to/package/bin/bald-wasm --linker /path/to/package/bin/bald \
-  --directory /tmp/wasm-applications
-```
-
-Use a package with the LLVM backend matching the SDK for full/ThinLTO. The
-harness reuses the existing partial-link driver and does not change workflow
-triggers. `--case zlib|lua|json`, `--mode native|debug|unoptimized|full|thin` and
-`--width 32|64` are repeatable filters. Downloaded sources, build identities,
-command logs, outputs and `acceptance.json` stay in the selected directory.
-An interrupted run leaves a report marked `running`; only a complete requested
-matrix is marked `passed`.
-
-On this Linux host, additionally pass `--wasi-sysroot /path/to/sysroot/usr`,
-`--wasi-resource-dir /path/to/clang/18` and `--wasmtime /path/to/wasmtime` to
-exercise zlib with `/usr/bin/clang-18`, LLD/libLTO 18 and WASI libc.
-These wasm32 outputs execute under both Node and Wasmtime, including filesystem
-preopens for gzip I/O. The installed 2023 WASI libc cannot build Lua because it
-lacks `setjmp.h`. Lua now also passes WASI SDK 33 with the configuration below.
-The JSON C++ workload uses
-Emscripten's libc++ and native Wasm exceptions. These are targeted application workloads, not the complete
-upstream test suites or an assertion of arbitrary SDK compatibility.
-
-With WASI SDK 33, Lua's `setjmp`/`longjmp` calls can use the compiler's Wasm
-exception transformation and `libsetjmp`. The harness additionally supplies
-`lua-wasi-config.h`: temporary files use a preopened working directory, shell
-execution reports unsupported, and the SDK's signal/clock emulation is enabled.
-The clock emulation uses wall time rather than process CPU time.
-
-```sh
-python3 scripts/test-wasm-applications.py --sdk /path/to/emsdk \
-  --wasi-sdk /path/to/wasi-sdk-33 --wasi-only --case lua \
-  --mode native --mode unoptimized \
-  --linker /path/to/bald-wasm --linker /path/to/bald \
-  --wasmtime /path/to/wasmtime --directory /tmp/lua-wasi
-```
-
-Here `--sdk` supplies Node; compilation and the reference linker come from
-`--wasi-sdk`. Tests cover both entry points and partial links under Node and
-Wasmtime, including actual temporary-file I/O and the unavailable-shell result.
-Wasmtime exception support is enabled explicitly. Full and ThinLTO also pass
-with a matching backend. Build and package it using the shared tooling:
-
-```sh
-python3 scripts/build-wasm-llvm-sdk.py --toolchain wasi-sdk-33 \
-  --directory /tmp/llvm-wasi33 --cc clang --cxx clang++ --jobs 2
-python3 scripts/package-wasm-toolchain.py \
-  --llvm-config /tmp/llvm-wasi33/install/bin/llvm-config \
-  --llvm-license /tmp/llvm-wasi33/install/LLVM-NOTICES \
-  --clang /path/to/wasi-sdk-33/bin/clang --output /tmp/bald-wasi33
-python3 scripts/test-wasm-applications.py --sdk /path/to/emsdk \
-  --wasi-sdk /path/to/wasi-sdk-33 --wasi-only --case lua \
-  --mode full --mode thin \
-  --wasi-lto-backend /tmp/bald-wasi33/lib/bald/wasm-lto \
-  --linker /tmp/bald-wasi33/bin/bald-wasm --linker /tmp/bald-wasi33/bin/bald \
-  --wasmtime /path/to/wasmtime --directory /tmp/lua-wasi-lto
-```
-
-For SDK 33 Lua LTO, link-time code generation needs
-`-Wl,-mllvm,-wasm-enable-sjlj,-mllvm,-wasm-use-legacy-eh=false,-mllvm,-exception-model=wasm`.
-The runner supplies these flags to both bald and LLD; the partial-link driver
-forwards them, the backend selection and job limits to both stages.
-Without the explicit exception model, full-LTO coroutine handling fails at
-runtime with both linkers. See the [native Lua/WASI record](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33.md)
-and [LTO follow-up](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33-lto.md).
-
-### Upstream Lua tests and generated resolution cases
-
-On Linux, add `--lua-tests` to the WASI-only Lua command above. This downloads
-and checksums the matching upstream Lua 5.5.1 suite and runs its unmodified
-`all.lua` with `_port=true`, `_soft=true` and no internal `T` test module.
-Each linked variant gets a fresh test directory. Both engines must reach the
-upstream completion marker and return successfully. The runner preopens `/dev`
-for the suite's real `/dev/null` and `/dev/full` flush tests; the port supplies
-`PATH=.` inside the guest. Shell, expensive and internal-C tests remain excluded
-by the upstream controls, and skip messages remain in the logs.
-
-The Lua WASI configuration additionally reports unsupported locales as unavailable
-and rejects empty filenames. SDK 33's libc otherwise accepts non-C locale names
-without their numeric conventions, and opens the preopened directory for an
-empty filename, confusing Lua's module search.
-
-WASI SDK 33 ships no wasm64 WASI sysroot. A source build also fails its
-wasm32 ABI/layout checks, and Wasmtime rejects a direct 64-bit WASI I/O import;
-this requires libc/host-interface development beyond rebuilding libraries.
-`--wasi-only --width 64` is rejected
-instead of silently running wasm32. Freestanding memory64 code from the same
-compiler is covered by the generated resolution suite:
-
-```sh
-python3 scripts/test-wasm-resolution-stress.py \
-  --clang /path/to/wasi-sdk-33/bin/clang --ar /path/to/wasi-sdk-33/bin/llvm-ar \
-  --reference /path/to/wasi-sdk-33/bin/wasm-ld \
-  --backend /tmp/bald-wasi33/lib/bald/wasm-lto \
-  --linker /tmp/bald-wasi33/bin/bald-wasm --linker /tmp/bald-wasi33/bin/bald \
-  --node /path/to/node --directory /tmp/wasm-resolution --seeds 8
-```
-
-The seeded corpus checks an independently calculated runtime result across
-archive/member orders, dependency graphs, weak/strong selection, wrapping,
-function pointers and shared data. Both widths and native/full/ThinLTO are
-covered, including partial objects passed in both directions between bald and
-LLD. Separate controls require duplicate definitions to fail. Wrapping is
-applied once, before LTO; partial output already contains rewritten calls.
-Commands, generated sources, hashes and a completion-checked report stay in the
-selected directory. See [the compatibility follow-up](../../scripts/results/wasm-2026-09-11/upstream-and-stress.md)
-for results and the new backend's older-Linux/Wine validation.
-
-### Malformed input checks
-
-On Linux, run the bounded native-object/archive corpus with both entry points:
-
-```sh
-python3 scripts/test-wasm-malformed.py \
-  --linker target/release/bald-wasm --linker target/release/bald \
-  --reference /usr/bin/wasm-ld-18 --directory /tmp/wasm-malformed
-```
-
-The corpus covers wasm32/memory64, final/partial output, invalid section lengths,
-symbol indexes, relocation indexes/offsets/values, overlapping relocations,
-archive headers/bodies/names, truncations and seeded mutations. Each failed link
-must preserve an existing output and emit a diagnostic. Each subprocess has a
-10-second wall timeout, 5-second CPU limit and 2 GiB address-space limit. Core
-dumps are disabled. Successful controls must emit a Wasm header.
-
-Mutations can remain valid; their acceptance is not itself a failure. Some
-relocation values are unresolved in partial output, so overflow is checked again
-at the final link. Reference outcomes are recorded separately: LLVM 18 aborts
-on some malformed encodings, and its acceptance policy differs on other inputs.
-The report is marked passed only if bald meets its own checks. This is bounded
-native-object testing, not exhaustive fuzzing or complete instruction validation.
-
-A truncated archive member header now produces an error instead of silently
-ending the archive and overwriting output. Empty archives and the existing
-missing-final-padding tolerance remain accepted. Native object/member parse
-errors additionally name the offending input. See [the robustness record](../../scripts/results/wasm-2026-09-11/malformed-inputs.md).
-
-### Additional host and runtime acceptance
-
-Use `--binaries-dir /path/to/prebuilt/bin` with `package-wasm-toolchain.py`
-to package linker binaries built in an older Linux userspace. Build the shared
-helper against the same baseline and matching shared LLVM SDK. Inputs still undergo
-backend identity and ordinary full/ThinLTO preflight checks. Their build OS/libc
-are left unknown in the manifest; the packaging host is recorded separately.
-
-`test-wasm-package-isolated.py --runtime-lib-dir /path/to/old/sysroot/usr/lib/x86_64-linux-gnu`
-selects every system library and ELF loader from that directory, refusing missing
-or escaping paths. This tests an older userspace on the current kernel; it does
-not test an older kernel. Without this option the existing host-library isolation
-suite is unchanged.
-
-For Windows execution on Linux, cross-build both entry points using
-`cargo build --release --locked --target x86_64-pc-windows-gnu -p bald -p bald-wasm`.
-With an initialized, isolated Wine prefix and MinGW POSIX compilers:
-
-```sh
-python3 scripts/build-wasm-wine-backend.py --source /path/to/sdk/source \
-  --host-tools /path/to/native/llvm/build/bin --directory /path/to/windows-build \
-  --prefix /path/to/wine-prefix --jobs 2
-python3 scripts/test-wasm-wine.py --linker target/x86_64-pc-windows-gnu/release/bald-wasm.exe \
-  --backend /path/to/windows-build/backend --prefix /path/to/wine-prefix \
-  --clang /path/to/matching/clang --ar /path/to/llvm-ar --node /path/to/node \
-  --report /path/to/wine-results.json
-```
-
-Repeat with `bald.exe` for unified dispatch. `--lto-library /path/to/LTO.dll`
-instead of `--backend` tests the C API path. Wine checks include both memory
-widths, native/full/ThinLTO, archives, partial links, relocation through paths
-with spaces, and preservation of previous output when backend files disappear.
-The cross-build helper statically links its MinGW runtime dependencies. This is
-a test backend, not native MSVC packaging or signed-release validation.
-
-`test-wasm-toolchains.py --wasmtime /path/to/wasmtime` runs each C/Rust output
-with both Node and Wasmtime. The additional tested engine is Wasmtime 48.0.2.
-`test-wasm-startup-path.py --sdk /path/to/emsdk --linker /path/to/bald-wasm
---report /path/to/startup.json` tests the pinned Emscripten 4.0.14 startup-search
-limitation and explicit `locateFile` routing, with bald/LLD library and host
-combinations in both widths.
+- [TESTING.md](TESTING.md): differential, runtime, malformed-input and package tests.
+- [VALIDATION.md](VALIDATION.md): checks performed during linking.
+- [PARITY.md](PARITY.md): compatibility limits and supporting evidence.
+- [WebAssembly linking conventions](https://github.com/WebAssembly/tool-conventions/blob/main/Linking.md).

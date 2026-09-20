@@ -490,25 +490,9 @@ pub fn scan_pre(
         Some(p) => p,
         None => scan_prepare(files, dsos, resolution, opts.prepare)?,
     };
-    // --- Scan relocations: decide which symbols need GOT slots, and reject
-    // unsupported relocation types before spending time on layout.
-    // The scan is parallel per file; per-file GOT demands are merged
-    // sequentially so slot order is deterministic.
-    //
-    // Per-FILE is fine here and does not need wild's group abstraction, which
-    // batches inputs until a group hits a symbol-count budget so every task
-    // carries roughly equal work. That solves straggler imbalance; bald does
-    // not have any. Instrumented per-file work against a perfect 16-way
-    // split: this scan is 17.66 ms over 1010 files on a debug Rust link with
-    // the longest file at 0.793 ms against a 1.10 ms ideal, and 9.34 ms over
-    // 760 files on the mold self-link with the longest at 0.203 ms against
-    // 0.58 ms. The slowest single item finishes BEFORE the ideal split time,
-    // so there is nothing for balancing to recover. `expand_inputs` measures
-    // the same way (max input 1.68 ms against a 1.51 ms ideal), and the write
-    // phase fans out over ~60k jobs, finer still. bald's items are simply
-    // numerous and small relative to the worker count, and rayon steals.
-    // Indexed collect + serial unwrap; see `par_collect_ok` for why the
-    // direct `Result<Vec<_>>` collect is avoided.
+    // Scan relocations per file, then merge GOT demands in input order for
+    // deterministic slot assignment. Indexed collect + serial unwrap preserves
+    // diagnostic order; see `par_collect_ok`.
     let scan_context = ScanContext {
         arch: opts.arch,
         inputs: ScanInputs {
