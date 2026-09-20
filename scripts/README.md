@@ -26,7 +26,10 @@ are the catalog.
 | Screen or confirm wall-time changes | `target/release/bald-bench screen\|confirm PLAN REPORT ...` | One Rust runner; targeted screens and fixed-count confirmation. Build with `cargo build --release -p bald-bench`; see [usage](bench-replicas.md). |
 | Generate the Mach-O unwind workload | `uv run --script scripts/generate-macho-unwind-corpus.py OUTPUT` | Build a 12,000-function object and workload row for compact-unwind scaling comparisons. |
 | Qualify the final changes on the full captured-app corpus | `uv run --script scripts/bench-captured-apps.py --help` | 144 links from 133 projects; [latest ext4 comparison](results/ext4-qualification-2026-09-20/README.md). |
-| Compare the article’s large C++ inputs | `uv run --script scripts/bench-article.py --help` | Paired Bald control/candidate links for Clang, Godot and Blender; fresh/reused ext4/tmpfs output, byte and inode checks; [results](results/article-improvements-2026-09-20/README.md). |
+| Run the complete application corpus | `uv run --script scripts/bench-corpus.py --help` | Requires captured applications plus the fixed 16-case large-C++ matrix. |
+| Prepare large C++ inputs | `uv run --script scripts/prepare-large-cpp-corpus.py --help` | Verifies the pinned archive and writes a content-addressed input manifest. |
+| Compare large C++ workloads | `uv run --script scripts/bench-large-cpp.py --help` | Four applications, fresh/reused output, fork/no-fork; runtime, export, hash and inode checks. |
+| Diagnose a Bald candidate on large C++ inputs | `uv run --script scripts/bench-article.py --help` | Paired same-output candidate/control measurements. |
 | Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers, including native-engine Reld when present. |
 | Measure section-ordering effects | `uv run --script scripts/bench-section-ordering.py --help` | Compare SQLite/Lua startup, runtime, compressed size and full-link time; [recorded results](results/section-ordering-2026-09-19/README.md). |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |

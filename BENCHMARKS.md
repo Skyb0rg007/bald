@@ -944,26 +944,53 @@ statistics, environment controls and input provenance helpers. Unsupported
 Wasm modes stay visible; its CPU/RSS scope is explicitly narrower than the
 ELF cgroup accounting.
 
-## Supplemental article corpus
+## Required large-C++ corpus
 
-`uv run --script scripts/bench-article.py --help` compares two Bald binaries
-on the archived Clang release, Blender release/debug and Godot debug links
-from David Lattimore's [Wild/Mold article](https://davidlattimore.github.io/posts/2026/09/18/benchmarking-wild-vs-mold.html).
-Download and extract the inputs from [Zenodo record 21882261](https://zenodo.org/records/21882261)
-outside Git (archive MD5 `b0f80c0367464bc93df37dee8582ef9c`).
+`uv run --script scripts/bench-corpus.py --help` runs both the captured
+application corpus and the large-C++ group. Neither group is optional in this
+combined campaign. The individual runners remain useful for diagnostics.
 
-This supplements the fixed scorecard; it is not a replacement headline.
-The default matrix covers fresh/reused output on ext4/tmpfs, with caching off,
-no fork, balanced paired rounds, binary hashes, identical-output checks and
-reuse inode checks. Reuse means overwriting an existing executable during a
-full link. It is distinct from Bald's incremental relink cache. Use separate
-reports for worker-only plain builds and PGO comparisons. See the
-[results and rejected experiments](scripts/results/article-improvements-2026-09-20/README.md).
+The new group contains the archived Clang release, Blender release/debug and
+Godot debug inputs from the Wild/Mold article, pinned to Zenodo record
+21882261 (archive MD5 `b0f80c0367464bc93df37dee8582ef9c`, 27,026,675,752 bytes).
+The content-addressed inventory is committed in `scripts/corpora/large-cpp.json.gz`;
+the large input files stay outside Git. Prepare them with:
 
-Export audits must compare numeric ELF binding/visibility fields, using
-`scripts/elf_exports.py`. Parsing readelf's whitespace columns can silently
-omit GNU-unique symbols when System V OSABI changes their printed binding.
-This is a name-retention check, not a full ABI or application-correctness test.
+```sh
+uv run --script scripts/prepare-large-cpp-corpus.py \
+  --archive /path/to/bench.tar.gz --destination /path/to/corpus --download
+```
+
+Compare shipping Bald with explicitly selected rivals:
+
+```sh
+uv run --script scripts/bench-large-cpp.py \
+  --inputs /path/to/corpus/bench --bald /path/to/bald \
+  --rival mold=/path/to/mold --rounds 12 --json /path/to/results.json
+```
+
+The fixed matrix has 16 ext4 cases: all four workloads, fresh/reused output,
+and fork/no-fork. All are full links with warmed inputs and Bald's cache off.
+The runner verifies the input inventory before and after measurement, records
+binary hashes and balanced round orders, checks same-arm output stability and
+reuse inode identity, executes warmup outputs, and audits numeric ELF exports
+against GNU ld. The linked Clang also compiles and runs a C program. Missing
+exports remain visible and cannot qualify as wins. Runtime checks are limited
+smoke checks, not complete upstream application suites.
+
+`--require-wins` fails unless every case has a qualified paired 95% interval
+favoring Bald. An inconclusive result is not a win. Reports preserve individual
+losses; there is no aggregate that hides a losing output mode. `--filesystem
+tmpfs --output-root /dev/shm` runs a separate diagnostic matrix. The canonical
+four-thread scorecard and captured-corpus LTO strata retain their own contracts.
+
+`scripts/bench-article.py` remains the same-output Bald candidate/control
+microbenchmark for evaluating individual changes. These article inputs are now
+known regression workloads; they remain outside PGO training but are no longer
+unseen evaluation inputs.
+
+Export audits use `scripts/elf_exports.py`. Do not parse readelf's whitespace
+columns: GNU-unique bindings and IFUNC types can shift them under System V OSABI.
 
 ## Benchmark tools
 
