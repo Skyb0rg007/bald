@@ -644,6 +644,7 @@ fn link_inner<'link>(
             guard_longjmp: pe_args.guard_longjmp,
             guard_ehcont: pe_args.guard_ehcont,
             delay_load: pe_args.delay_load.clone(),
+            collect_export_metadata: pe_args.out_implib.is_some() || pe_args.output_def.is_some(),
             export_all_symbols: pe_args.export_all_symbols,
             excluded_symbols: pe_args.excluded_symbols.clone(),
             excluded_libraries: pe_args.excluded_libraries.clone(),
@@ -669,10 +670,11 @@ fn link_inner<'link>(
                         .any(|allowed| e.eq_ignore_ascii_case(allowed))
                 })
         };
-        // Overlap wins on moderate images, but Chromium-sized images regressed
-        // in native full-process trials. Keep their established late-write path.
+        // Windows application links and Linux COFF benchmarks support bounded
+        // overlap. Chromium-sized images regressed in native trials, so keep
+        // their established late-write path.
         const MAX_PARALLEL_IMAGE_BYTES: usize = 256 * 1024 * 1024;
-        let overlap_image = cfg!(windows)
+        let overlap_image = cfg!(any(windows, target_os = "linux"))
             && rayon::current_num_threads() > 1
             && conventional(output, &["exe", "dll"])
             && pe_args

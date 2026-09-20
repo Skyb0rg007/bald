@@ -885,3 +885,57 @@ fn pe_executables_honor_export_directives() {
         assert!(!String::from_utf8_lossy(&headers.stdout).contains("IMAGE_FILE_DLL"));
     }
 }
+
+#[test]
+fn export_side_outputs_do_not_change_the_image() {
+    if !tools() {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        let object = t.cc_target(
+            target,
+            "side.c",
+            "__declspec(dllexport) int counter = 7;\n\
+             __declspec(dllexport) int value(void) { return counter; }",
+        );
+        let image = t.path("side.dll");
+        let definition = t.path("side.def");
+        let library = t.path("side.lib");
+        let mut expected = None;
+        for (write_def, write_lib) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            command
+                .env("BALD_CACHE", "0")
+                .args(["--no-fork", "-shared", "-o"])
+                .arg(&image)
+                .arg(&object);
+            if write_def {
+                command.arg("--output-def").arg(&definition);
+            }
+            if write_lib {
+                command.arg("--out-implib").arg(&library);
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let bytes = std::fs::read(&image).unwrap();
+            assert_eq!(expected.get_or_insert_with(|| bytes.clone()), &bytes);
+            if write_def {
+                let text = std::fs::read_to_string(&definition).unwrap();
+                assert!(
+                    text.lines()
+                        .any(|line| line.contains("counter") && line.contains("DATA"))
+                );
+                assert!(text.contains("value"));
+            }
+            if write_lib {
+                assert!(std::fs::metadata(&library).unwrap().len() > 0);
+            }
+        }
+    }
+}

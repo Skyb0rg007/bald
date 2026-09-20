@@ -29,7 +29,7 @@ pub struct ExpandedWorkload {
     pub bytes: u64,
 }
 
-/// Windows PE links with modest command fan-in can expand on a narrow pool,
+/// PE links with modest command fan-in can expand on a narrow pool,
 /// then price their remaining work from the selected COFF bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PeRoute {
@@ -38,11 +38,22 @@ pub struct PeRoute {
 }
 
 impl PeRoute {
+    pub const SMALL_INPUT_BYTES: u64 = 1 << 20;
+
     pub fn for_capacity(inputs: usize, capacity: usize) -> Option<Self> {
         ((1..=128).contains(&inputs) && capacity > 8).then_some(Self {
             bootstrap_workers: 8,
             full_workers: capacity,
         })
+    }
+
+    /// Conservative Linux cold-link admission; larger or unknown inputs keep
+    /// the established pool. Expansion can still restore the full width.
+    pub fn small_for_capacity(inputs: usize, bytes: Option<u64>, capacity: usize) -> Option<Self> {
+        if !bytes.is_some_and(|bytes| bytes <= Self::SMALL_INPUT_BYTES) {
+            return None;
+        }
+        Self::for_capacity(inputs, capacity)
     }
 
     pub fn finish_workers(self, selected_bytes: u64) -> usize {
@@ -414,6 +425,30 @@ impl RoutingPolicy {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn small_pe_route_requires_known_small_bytes_and_spare_capacity() {
+        for bytes in [None, Some((1 << 20) + 1), Some(u64::MAX)] {
+            assert_eq!(super::PeRoute::small_for_capacity(1, bytes, 48), None);
+        }
+        for capacity in [1, 4, 8] {
+            assert_eq!(
+                super::PeRoute::small_for_capacity(1, Some(1024), capacity),
+                None
+            );
+        }
+        for inputs in [0, 129] {
+            assert_eq!(
+                super::PeRoute::small_for_capacity(inputs, Some(1024), 48),
+                None
+            );
+        }
+        for bytes in [0, (1 << 20) - 1, 1 << 20] {
+            let route = super::PeRoute::small_for_capacity(47, Some(bytes), 48).unwrap();
+            assert_eq!(route.bootstrap_workers, 8);
+            assert_eq!(route.finish_workers((128 << 20) + 1), 48);
+        }
+    }
+
     #[test]
     fn pe_route_uses_selected_bytes_and_preserves_small_host_capacity() {
         for capacity in [1, 4, 8] {
