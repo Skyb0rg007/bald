@@ -431,6 +431,7 @@ pub struct LayoutPrepopulate {
     cleanup_path: Option<std::path::PathBuf>,
     identity: FileIdentity,
     streaming_supported: bool,
+    reused: bool,
 }
 
 impl LayoutPrepopulate {
@@ -438,8 +439,8 @@ impl LayoutPrepopulate {
         self.streaming_supported
     }
 
-    /// Returns `None` when the output already exists or the filesystem cannot
-    /// reserve the estimate. Those cases retain the ordinary late-open path.
+    /// Existing regular outputs retain their bytes during background advice.
+    /// Unsupported paths and filesystems retain the ordinary late-open path.
     pub fn start(
         path: &Path,
         len: usize,
@@ -470,16 +471,34 @@ impl LayoutPrepopulate {
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         options.mode(0o755);
-        let file = match options.open(path) {
-            Ok(file) => file,
-            Err(_) => return Ok(None),
+        let (file, reused) = match options.open(path) {
+            Ok(file) => (file, false),
+            Err(_) => {
+                #[cfg(target_os = "linux")]
+                if let Ok(metadata) = std::fs::symlink_metadata(path)
+                    && reusable_metadata(&metadata, OutputMode::Executable)
+                    && metadata.len() > 0
+                    && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
+                    && reusable_handle(&file)
+                {
+                    (file, true)
+                } else {
+                    return Ok(None);
+                }
+                #[cfg(not(target_os = "linux"))]
+                return Ok(None);
+            }
         };
         let metadata = file.metadata()?;
         let Some(identity) = file_identity(&file, &metadata) else {
             drop(file);
             return Ok(None);
         };
-        let cleanup = || remove_if_same_file(path, identity);
+        let cleanup = || {
+            if !reused {
+                remove_if_same_file(path, identity);
+            }
+        };
         // tmpfs reservation eagerly zeroes pages. Only large estimates have
         // enough subsequent layout work to hide sparse page population; keep
         // normal copy scheduling because these pages need no disk ordering.
@@ -487,11 +506,15 @@ impl LayoutPrepopulate {
         let streaming_supported = prepopulate_supported_on_file_system(&file);
         #[cfg(not(target_os = "linux"))]
         let streaming_supported = true;
-        if !streaming_supported && (!allow_tmpfs || len < 512 << 20) {
+        if !streaming_supported && (reused || !allow_tmpfs || len < 512 << 20) {
             cleanup();
             return Ok(None);
         }
-        let len = if !streaming_supported && len < 1024 << 20 {
+        let len = if reused {
+            usize::try_from(metadata.len())
+                .context("existing output exceeds address space")?
+                .min(len)
+        } else if !streaming_supported && len < 1024 << 20 {
             len / 2
         } else {
             len
@@ -499,7 +522,7 @@ impl LayoutPrepopulate {
         #[cfg(target_os = "linux")]
         let reserve = reserve && streaming_supported;
         #[cfg(target_os = "linux")]
-        if !reserve {
+        if !reserve && !reused {
             let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
             let rc = unsafe { libc::fstatvfs(file.as_raw_fd(), stat.as_mut_ptr()) };
             let available = if rc == 0 {
@@ -513,24 +536,31 @@ impl LayoutPrepopulate {
                 return Ok(None);
             }
         }
-        if file.set_len(len as u64).is_err() {
+        if !reused && file.set_len(len as u64).is_err() {
             cleanup();
             return Ok(None);
         }
         // Sparse preparation passed the free-space check; never reserve it eagerly.
         #[cfg(target_os = "linux")]
-        if reserve && unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, len as libc::off_t) } != 0 {
+        if !reused
+            && reserve
+            && unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, len as libc::off_t) } != 0
+        {
             cleanup();
             return Ok(None);
         }
-        let mut map = match unsafe { MmapMut::map_mut(&file) } {
+        let map = match unsafe { MmapMut::map_mut(&file) } {
             Ok(map) => map,
             Err(_) => {
                 cleanup();
                 return Ok(None);
             }
         };
-        let workers = workers.clamp(1, 32);
+        let workers = if reused && len < 512 << 20 {
+            1
+        } else {
+            workers.clamp(1, 32)
+        };
         #[cfg(target_os = "linux")]
         let workers = if streaming_supported {
             workers
@@ -540,61 +570,22 @@ impl LayoutPrepopulate {
         let page_size = system_page_size();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let thread_stop = stop.clone();
-        let handle = std::thread::spawn(move || {
-            const CHUNK: usize = 2 << 20;
-            let len = map.len();
-            let output = bald_parallel_write::SharedMut::new(&mut map);
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            std::thread::scope(|scope| {
-                for _ in 0..workers {
-                    let next = &next;
-                    let stop = &thread_stop;
-                    scope.spawn(move || {
-                        loop {
-                            if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                                break;
-                            }
-                            let off = next.fetch_add(CHUNK, std::sync::atomic::Ordering::Relaxed);
-                            if off >= len {
-                                break;
-                            }
-                            let end = (off + CHUNK).min(len);
-                            let mut page = off;
-                            while page < end {
-                                if page != off
-                                    && (page - off).is_multiple_of(64 << 10)
-                                    && stop.load(std::sync::atomic::Ordering::Relaxed)
-                                {
-                                    break;
-                                }
-                                // A newly extended file reads as zero. Storing
-                                // that same byte installs its writable PTE.
-                                // SAFETY: the atomic hands each worker a unique
-                                // chunk, and every page offset is in that chunk.
-                                unsafe {
-                                    output.write_volatile(page, 0);
-                                }
-                                page += page_size;
-                            }
-                        }
-                    });
-                }
-            });
-            (file, map)
-        });
+        let handle =
+            bald_output_populate::start(file, map, thread_stop, workers, page_size, reused);
         Ok(Some(Self {
             stop,
             handle: Some(handle),
             cleanup_path: Some(path.to_owned()),
             identity,
-            streaming_supported,
+            streaming_supported: streaming_supported && !reused,
+            reused,
         }))
     }
 
     pub fn finish(
         mut self,
         output_transaction: &OutputTransaction,
-    ) -> Result<(std::fs::File, MmapMut)> {
+    ) -> Result<(std::fs::File, MmapMut, bool)> {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(handle) = self.handle.take() {
             let (file, map) = handle
@@ -604,13 +595,21 @@ impl LayoutPrepopulate {
                 .cleanup_path
                 .as_deref()
                 .context("prepopulated output lost its cleanup path")?;
+            if self.reused {
+                let metadata = std::fs::symlink_metadata(path)?;
+                if !reusable_metadata(&metadata, OutputMode::Executable)
+                    || file_identity(&file, &metadata) != Some(self.identity)
+                {
+                    bail!("prepared reused output changed before writing");
+                }
+            }
             if let Err(error) = output_transaction.track_opened(path, &file) {
                 drop(map);
                 drop(file);
                 return Err(error);
             }
             self.cleanup_path = None;
-            return Ok((file, map));
+            return Ok((file, map, self.reused));
         }
         bail!("output prepopulate thread was already joined")
     }
@@ -641,7 +640,9 @@ impl Drop for LayoutPrepopulate {
         if let Some(handle) = self.handle.take() {
             drop(handle.join());
         }
-        if let Some(path) = self.cleanup_path.take() {
+        if !self.reused
+            && let Some(path) = self.cleanup_path.take()
+        {
             remove_if_same_file(&path, self.identity);
         }
     }

@@ -12,7 +12,7 @@ use bald_layout_bin_classify::FileBin;
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_classify::classify_file;
 use bald_layout_bin_classify::pack_file;
-use bald_layout_bin_merge_dedup::{PreDedup, Prescanned, record_and_dedup};
+use bald_layout_bin_merge_dedup::{PreDedup, record_and_dedup};
 use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
 use bald_layout_bin_names::{incremental_pad_eligible, incremental_slot};
 use bald_layout_bin_script::{Contrib, apply_script_order};
@@ -25,7 +25,7 @@ use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
 use bald_layout_script_types::OutSecs;
 
-use crate::BinOptions;
+use crate::{BinOptions, MergePreparation};
 
 const SEC_CACHE_BITS: u32 = 6;
 const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
@@ -42,7 +42,7 @@ pub(super) fn bin<'link>(
     opts: BinOptions<'_>,
     deletions: &Deletions,
     pre: Option<PreClass<'link>>,
-    prescanned_in: Option<Prescanned<'link>>,
+    prescanned_in: Option<MergePreparation<'_, 'link>>,
 ) -> Result<BinCore<'link>> {
     let strip_debug = opts.strip_debug;
     let execstack = opts.execstack;
@@ -191,14 +191,14 @@ pub(super) fn bin<'link>(
             }
         }
     };
-    if let Some(ps) = &prescanned_in {
+    if let Some(MergePreparation::Deduplicated(ps)) = &prescanned_in {
         // Computed concurrently with the gc mark; both sides derive the
         // merge-input list identically from the classification pre-pass.
         // Fragment filtering happens only after this identity check.
         debug_assert_eq!(ps.merge_inputs, merge_inputs);
     }
     let prescanned: Option<PreDedup<'link>>;
-    if let Some(ps) = prescanned_in {
+    if let Some(MergePreparation::Deduplicated(ps)) = prescanned_in {
         fold(
             &mut outsecs,
             &mut chunk_places,
@@ -220,7 +220,20 @@ pub(super) fn bin<'link>(
                     &mut sec_cache,
                 )
             },
-            || scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs),
+            || match prescanned_in {
+                Some(MergePreparation::Pipeline {
+                    loaded_indices,
+                    scans,
+                }) => bald_layout_bin_merge_scan::scan_merge_sections_dispatch_pipelined(
+                    storage,
+                    cache.read(),
+                    files,
+                    &merge_inputs,
+                    loaded_indices,
+                    scans,
+                ),
+                _ => scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs),
+            },
         );
         // Dedup here too: bin_core runs inside resolve's window on
         // non-gc links, so the whole content half of the merge phase

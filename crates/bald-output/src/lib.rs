@@ -658,6 +658,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
                     deletions: &layout.relocations.deletions,
                 },
                 file_data_end: layout.image.file_data_end,
+                merge_writes: &layout.sections.merge_writes,
                 prepared_output,
                 ordered_chunk_bytes,
                 streaming_write,
@@ -867,13 +868,16 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
     // teardown child (tried, measured, reverted) made every "link then run"
     // racy — the benchmark harness caught it immediately.
     //
-    // On Linux, discard the completed mapping's PTEs in parallel before the
-    // final unmap. MADV_DONTNEED on a shared file mapping keeps the page-cache
+    // On Linux, fresh outputs discard the completed mapping's PTEs in
+    // parallel before the final unmap. Reused outputs use the ordinary unmap:
+    // separate parallel advice adds overhead on their already-populated pages. MADV_DONTNEED on a shared file mapping keeps the page-cache
     // contents (including dirty output bytes); it only drops this process's
     // translations. The final drop below still releases the inode writecount
     // before the caller is notified, while having far fewer PTEs left to tear
     // down serially.
-    discard_output_pages(out, streaming_write);
+    if !reused {
+        discard_output_pages(out, streaming_write);
+    }
     drop(map);
     Ok(())
 }

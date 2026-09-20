@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-output-policy = { path = "../bald-output-policy" }
 anyhow.workspace = true
 libc.workspace = true

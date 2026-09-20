@@ -405,7 +405,7 @@ impl AlignArena {
     fn advise_huge(_addr: *mut libc::c_void, _size: usize) {
         #[cfg(target_os = "linux")]
         unsafe {
-            libc::madvise(_addr, _size, libc::MADV_HUGEPAGE);
+            bald_memory_advice::arena(_addr, _size);
         }
     }
 

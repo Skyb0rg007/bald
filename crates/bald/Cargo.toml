@@ -21,6 +21,7 @@ bald-wasm = { path = "../bald-wasm" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-memory-advice = { path = "../bald-memory-advice" }
 bald-elf-driver = { path = "../bald-elf-driver" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }

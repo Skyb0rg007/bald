@@ -52,6 +52,7 @@ dependencies = [
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
  "bald-macho-driver",
+ "bald-memory-advice",
  "bald-output-io",
  "bald-pe-driver",
  "bald-pe-driver-lto",
@@ -122,6 +123,7 @@ name = "bald-arena-core"
 version = "0.1.0"
 dependencies = [
  "bald-input-name",
+ "bald-memory-advice",
  "bytemuck",
  "libc",
  "windows-sys",
@@ -387,6 +389,7 @@ name = "bald-bumpalloc"
 version = "0.1.0"
 dependencies = [
  "bald-alloc-pages",
+ "bald-memory-advice",
  "libc",
  "windows-sys",
 ]
@@ -2804,6 +2807,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-memory-advice"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "bald-name-table"
 version = "0.1.0"
 dependencies = [
@@ -3178,7 +3188,7 @@ dependencies = [
  "anyhow",
  "bald-error",
  "bald-input-name",
- "bald-parallel-write",
+ "bald-output-populate",
  "libc",
  "memmap2",
  "rayon",
@@ -3239,14 +3249,25 @@ name = "bald-output-policy"
 version = "0.1.0"
 
 [[package]]
+name = "bald-output-populate"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "memmap2",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-output-prepare"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-merge-types",
  "bald-output-apply-types",
  "bald-output-build",
  "bald-output-io",

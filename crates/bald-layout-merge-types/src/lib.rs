@@ -211,9 +211,18 @@ impl<'link> MergeWrite<'link> {
 pub struct MergeWriteGroup<'link> {
     pub outsec: OutputSectionId,
     writes: Vec<MergeWrite<'link>>,
+    contiguous: bool,
 }
 
 impl<'link> MergeWriteGroup<'link> {
+    /// The exact interval overwritten by a gap-free validated write stream.
+    pub fn contiguous_range(&self) -> Option<(u32, u32)> {
+        self.contiguous.then(|| {
+            let (first, last) = self.first_and_last();
+            (first.out_off, last.out_off + last.len)
+        })
+    }
+
     #[inline]
     pub fn writes(&self) -> &[MergeWrite<'link>] {
         &self.writes
@@ -291,6 +300,7 @@ impl<'link> MergeWritePlanBuilder<'link> {
             .get_mut(outsec.index())
             .internal_context("internal error: retained merge references missing output section")?;
         let mut previous_end = *section_end;
+        let mut written = 0u64;
         for write in &mut writes {
             write.out_off = write
                 .out_off
@@ -305,10 +315,16 @@ impl<'link> MergeWritePlanBuilder<'link> {
                     "internal error: retained merge write ranges overlap or exceed their section",
                 ));
             }
+            written += u64::from(write.len);
             previous_end = end;
         }
         *section_end = previous_end;
-        self.groups.push(MergeWriteGroup { outsec, writes });
+        let contiguous = written == u64::from(previous_end - writes[0].out_off);
+        self.groups.push(MergeWriteGroup {
+            outsec,
+            writes,
+            contiguous,
+        });
         Ok(())
     }
 
@@ -715,6 +731,28 @@ mod tests {
             .push(section, vec![MergeWrite::new(&BYTES[2..4], 3)], 8)
             .unwrap();
         assert_eq!(builder.finish().groups().len(), 2);
+    }
+
+    #[test]
+    fn merge_write_coverage_excludes_alignment_holes() {
+        for gap in [0, 1, 16] {
+            let mut builder = MergeWritePlanBuilder::new(1);
+            builder
+                .push_rebased(
+                    OutputSectionId::from_u32(0),
+                    vec![
+                        MergeWrite::new(&BYTES[..2], 0),
+                        MergeWrite::new(&BYTES[2..4], 2 + gap),
+                    ],
+                    3,
+                    64,
+                )
+                .unwrap();
+            assert_eq!(
+                builder.finish().groups()[0].contiguous_range(),
+                (gap == 0).then_some((3, 7))
+            );
+        }
     }
 
     #[test]

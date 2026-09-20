@@ -15,6 +15,8 @@ from bench_host import assert_no_compilers
 from bench_env import controlled_environment
 from bench_exec import run
 from bench_stats import balanced_pair_orders, paired_ratio
+from elf_exports import dynamic_exports
+from large_cpp_validate import runtime_environment, smoke
 
 
 def digest(path):
@@ -35,6 +37,8 @@ def main():
     p.add_argument("--filesystems", default="ext4,tmpfs")
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--candidate-threads", type=int, default=None)
+    p.add_argument("--allow-layout-change", action="store_true",
+                   help="require runtime/export parity and per-arm determinism instead of cross-arm byte identity")
     p.add_argument(
         "--input-root",
         type=Path,
@@ -90,6 +94,8 @@ def main():
                     samples = []
                     hashes = {}
                     identities = {}
+                    validation = {}
+                    runtime_env = runtime_environment(workload, cwd, root) if a.allow_layout_change else None
                     widths = {
                         "base": a.threads,
                         "candidate": a.threads
@@ -119,15 +125,25 @@ def main():
                             if idx == 0:
                                 hashes[arm] = digest(out)
                                 identities[arm] = (out.stat().st_dev, out.stat().st_ino)
+                                if a.allow_layout_change:
+                                    validation[arm] = {
+                                        "exports": sorted(dynamic_exports(out)),
+                                        "runtime": smoke(workload, out, runtime_env, root),
+                                    }
                             elif mode == "reuse":
                                 assert identities[arm] == (
                                     out.stat().st_dev,
                                     out.stat().st_ino,
                                 ), (key, arm, "output inode was not reused")
                             samples.append({"arm": arm, "round": idx - 1, "ms": ms})
+                            if idx == a.rounds:
+                                assert digest(out) == hashes[arm], (key, arm, "nondeterministic output")
                             if mode == "fresh":
                                 out.unlink()
-                    assert hashes["base"] == hashes["candidate"], (key, hashes)
+                    if a.allow_layout_change:
+                        assert validation["base"]["exports"] == validation["candidate"]["exports"], (key, "export mismatch")
+                    else:
+                        assert hashes["base"] == hashes["candidate"], (key, hashes)
                     for k in bins:
                         out = root / (k + ".out")
                         if out.exists():
@@ -147,6 +163,7 @@ def main():
                         "samples": samples,
                         "orders": orders,
                         "hashes": hashes,
+                        "validation": validation,
                         "reuse_inode_check": mode == "reuse",
                         "medians_ms": {
                             k: statistics.median(v) for k, v in values.items()

@@ -53,6 +53,17 @@ pub fn finish_link_expanded<'link>(
     let total_file_bytes = files.iter().fold(0u64, |total, obj| {
         total.saturating_add(obj.data.len() as u64)
     });
+    if layout_prepopulate.is_none()
+        && !args.elf.layout.gc_sections
+        && !args.elf.output_kind.is_relocatable()
+        && files.len() >= 1024
+        && total_file_bytes >= 2 << 30
+    {
+        // Expansion exposes large archive-heavy links whose command line
+        // did not provide enough separate inputs for the early estimate.
+        let estimate = (total_file_bytes / 4 + (48 << 20)).min(2 << 30) as usize;
+        layout_prepopulate = LayoutPrepopulate::start(&args.common.output, estimate, 16, false)?;
+    }
     let automatic_sparse_candidate = layout_prepopulate.is_none()
         && cfg!(target_os = "linux")
         && !args.common.output.exists()

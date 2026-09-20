@@ -654,7 +654,7 @@ fn build<'link>(
                         bin_core,
                         &deletions,
                         Some(class),
-                        Some(merge),
+                        Some(bald_layout_bin_core::MergePreparation::Deduplicated(merge)),
                     )
                 }
                 None => bald_layout_bin_core::bin_core(

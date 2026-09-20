@@ -24,6 +24,21 @@ pub struct BinOptions<'a> {
     pub page_size: u64,
 }
 
+/// Merge work already prepared before binary layout. Pipeline scans remain
+/// distinct from completed deduplication so the ordinary scan/fold overlap
+/// is preserved while reusing archive parsing's fragment tables.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "single-use phase handoff preserves inline ownership; this enum is never collected"
+)]
+pub enum MergePreparation<'a, 'link> {
+    Deduplicated(Prescanned<'link>),
+    Pipeline {
+        loaded_indices: &'a [usize],
+        scans: &'a bald_layout_bin_merge_scan::MergePipeline<'link>,
+    },
+}
+
 /// Classify input sections, fold them into output sections, and scatter their
 /// final placements. Large ordinary links use the parallel implementation;
 /// small, relocatable, and `--unique` links use the serial one.
@@ -39,7 +54,7 @@ pub fn bin_core<'link>(
     opts: BinOptions<'_>,
     deletions: &Deletions,
     pre: Option<PreClass<'link>>,
-    prescanned: Option<Prescanned<'link>>,
+    prescanned: Option<MergePreparation<'_, 'link>>,
 ) -> Result<BinCore<'link>> {
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
     let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);

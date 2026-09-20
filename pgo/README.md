@@ -21,3 +21,13 @@ The article follow-up refreshes the x86-64 Linux profile for the expanded-input
 worker refinement. It retains structurally matching unchanged counters and
 trains changed functions on the existing corpus; the article inputs remain
 held out. See the [qualification](../scripts/results/article-improvements-2026-09-20/README.md).
+
+
+The large-C++ corpus refresh additionally trains fresh and reused cache-disabled full links
+for each of Clang release, Blender release, Godot debug and Blender debug.
+Set `BALD_LARGE_CPP_ROOT` to the prepared corpus root when invoking selection.
+These are known training/tuning cases. Structurally unchanged functions retain
+qualified counters; changed functions receive fresh counters. See the
+[large-C++ record](../scripts/results/large-cpp-optimization-2026-09-20/README.md)
+for the final executable and per-case results; instruction-count acceptance
+alone does not establish wall-time wins.

@@ -16,6 +16,14 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 
 
+def captured_all_wins(rows):
+    return bool(rows) and all(
+        not row.get("errors")
+        and row.get("paired_b_over_a_ci95", [0, 0])[0] > 1
+        for row in rows
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bald", type=Path, required=True)
@@ -32,11 +40,12 @@ def main():
         default=ROOT / ("results/ext4-qualification-2026-09-20/mold-primary.json.gz"),
     )
     parser.add_argument("--rounds", type=int, default=12)
+    parser.add_argument("--require-wins", action="store_true")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     destination = args.output_dir.resolve()
     destination.mkdir(parents=True, exist_ok=True)
-    report = {"complete": False, "groups": {}}
+    report = {"complete": False, "all_wins": False, "groups": {}, "group_wins": {}}
     report_path = destination / "corpus.json"
     report_path.write_text(json.dumps(report, indent=2) + "\n")
     with tempfile.TemporaryDirectory(prefix="bald-corpus-", dir="/tmp") as temporary:
@@ -86,6 +95,8 @@ def main():
             if len(captured["results"]) != expected:
                 raise RuntimeError("captured corpus is incomplete")
             report["groups"][f"captured-{name}"] = str(path)
+            report["group_wins"][f"captured-{name}"] = captured_all_wins(captured["results"])
+            report_path.write_text(json.dumps(report, indent=2) + "\n")
         large = destination / "large-cpp.json"
         command = [
             sys.executable,
@@ -102,15 +113,19 @@ def main():
         for rival in args.rival:
             command.extend(["--rival", rival])
         subprocess.run(command, check=True)
-        if not json.loads(large.read_text())["complete"]:
+        large_report = json.loads(large.read_text())
+        if not large_report["complete"]:
             raise RuntimeError("large-C++ corpus is incomplete")
         report["groups"]["large-cpp"] = str(large)
+        report["group_wins"]["large-cpp"] = large_report["all_wins"]
     report["complete"] = True
+    report["all_wins"] = all(report["group_wins"].values())
     report["qualification"] = (
         "Timing completion; inspect errors, export audits and per-case intervals before claiming wins."
     )
     report_path.write_text(json.dumps(report, indent=2) + "\n")
+    return 0 if not args.require_wins or report["all_wins"] else 2
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

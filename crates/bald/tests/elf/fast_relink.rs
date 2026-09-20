@@ -9,6 +9,48 @@ use bald_test_support_elf::elf_cache::*;
 use std::process::Command;
 
 #[test]
+fn full_relink_overwrites_poisoned_tail_padding() {
+    use std::os::unix::fs::MetadataExt as _;
+    if !elf_x86_64_host() {
+        return;
+    }
+    for padding in 1..=8 {
+        let mut t = TestDir::new();
+        t.compile(
+            "start.s",
+            &format!(
+                ".global _start\n.text\n_start: mov $60,%eax; xor %edi,%edi; syscall\n\
+                 .section .trailing,\"\",@progbits\n.fill {padding},1,42\n"
+            ),
+            &[],
+        );
+        let exe = t.path("out");
+        let link = || {
+            let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+                .env("BALD_CACHE", "off")
+                .args(["--no-fork", "--build-id=sha1", "-o"])
+                .arg(&exe)
+                .args(&t.objects)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        };
+        link();
+        let fresh = std::fs::read(&exe).unwrap();
+        let inode = std::fs::metadata(&exe).unwrap().ino();
+        std::fs::write(&exe, vec![0xa5; fresh.len()]).unwrap();
+        link();
+        assert_eq!(std::fs::metadata(&exe).unwrap().ino(), inode);
+        assert_eq!(std::fs::read(&exe).unwrap(), fresh, "padding {padding}");
+        assert_eq!(run(&exe).status.code(), Some(0));
+    }
+}
+
+#[test]
 fn fast_relink_null_and_touch() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");

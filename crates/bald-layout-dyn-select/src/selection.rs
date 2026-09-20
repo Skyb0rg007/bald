@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
-use bald_layout_dyn_common::mark_available_dsos;
+use bald_layout_dyn_common::{NameFilter, mark_available_dsos};
 use bald_resolve_types::{Definition, Resolution};
 
 use crate::{InputOrder, RefFlags, SelectionOptions, UnresolvedPolicy};
@@ -204,7 +204,21 @@ fn collect_history_events<'link>(
     let mut relevant_globals = FxHashSet::default();
     let mut common_globals = FxHashSet::default();
     if resolution.has_common || !historical_globals.is_empty() {
+        let mut filter = NameFilter::new(historical_globals.len() + prior_common_globals.len());
+        for &index in &historical_globals {
+            filter.insert(resolution.globals[index.index()].name);
+        }
+        if resolution.has_common {
+            for global in &resolution.globals {
+                if matches!(global.def, Definition::Common { .. }) {
+                    filter.insert(global.name);
+                }
+            }
+        }
         let mut consider = |name| {
+            if !filter.may_contain(name) {
+                return;
+            }
             let Some(global_index) = resolution.lookup_idx(name) else {
                 return;
             };
@@ -293,12 +307,15 @@ fn mark_referenced_dso_definitions(
         }
     } else if !after_reference.is_empty() {
         let mut referenced = vec![false; resolution.globals.len()];
+        let mut filter = NameFilter::new(after_reference.len());
         for &(global_index, _) in after_reference {
             referenced[global_index.index()] = true;
+            filter.insert(resolution.globals[global_index.index()].name);
         }
         for dso in dsos {
             for &name in dso.defs.keys() {
-                if let Some(global_index) = resolution.lookup_idx(name)
+                if filter.may_contain(name)
+                    && let Some(global_index) = resolution.lookup_idx(name)
                     && referenced[global_index.index()]
                 {
                     relevant.insert(global_index);

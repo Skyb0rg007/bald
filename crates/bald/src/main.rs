@@ -393,6 +393,27 @@ fn run() -> std::result::Result<(), CliFailure> {
             allow_automatic_route,
         ))
     };
+    // Large non-GC links retain enough symbol and section metadata to repay
+    // huge-page backing. Keep small links and the established GC route on
+    // ordinary magazines. Price all named inputs only on this large route to
+    // avoid requesting huge pages beyond the available high-order memory.
+    if elf_input
+        && !parsed.elf.layout.gc_sections
+        && parsed.common.inputs.len() >= 64
+        && input_estimate
+            .and_then(|estimate| estimate.bytes)
+            .is_some_and(|bytes| bytes >= 16 << 20)
+    {
+        bald_memory_advice::configure(
+            parsed
+                .common
+                .inputs
+                .iter()
+                .map(bald_elf_estimate::input_size_estimate)
+                .fold(0u64, u64::saturating_add),
+        );
+        bald_bumpalloc::prefer_huge_pages();
+    }
     let automatic_route = input_estimate.and_then(|estimate| {
         elf_input
             .then(|| {
@@ -617,6 +638,10 @@ fn run() -> std::result::Result<(), CliFailure> {
                 Err(error) => report_boundary_error(ErrorKind::InternalInvariant, error),
             }
             bald_input_cache_store::finalize_output_best_effort(cache_commit);
+            if elf_input && !parsed.elf.layout.gc_sections {
+                input_context
+                    .discard_input_pages(pool::threads(worker_environment, parsed.common.threads));
+            }
         }
         Err(error) => {
             rollback_output_reporting(&output_transaction);

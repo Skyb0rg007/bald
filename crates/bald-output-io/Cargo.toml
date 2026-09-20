@@ -7,8 +7,8 @@ edition.workspace = true
 anyhow.workspace = true
 libc.workspace = true
 memmap2.workspace = true
+bald-output-populate = { path = "../bald-output-populate" }
 bald-error = { path = "../bald-error" }
-bald-parallel-write = { path = "../bald-parallel-write" }
 
 [dev-dependencies]
 tempfile.workspace = true

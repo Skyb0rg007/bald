@@ -19,6 +19,8 @@ pub struct InputContext<'a> {
     verbose: bool,
     remap: Option<Remap>,
     random_mmap_input: std::sync::atomic::AtomicBool,
+    #[cfg(target_os = "linux")]
+    mapped_inputs: std::sync::Mutex<Vec<&'a Mmap>>,
     read_medium_windows_inputs: std::sync::atomic::AtomicBool,
 }
 
@@ -39,6 +41,8 @@ impl<'a> InputContext<'a> {
             verbose,
             remap,
             random_mmap_input: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(target_os = "linux")]
+            mapped_inputs: std::sync::Mutex::new(Vec::new()),
             read_medium_windows_inputs: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -55,6 +59,60 @@ impl<'a> InputContext<'a> {
 
     pub fn storage(&self) -> &'a LinkStorage {
         self.storage
+    }
+
+    /// Drop read-only input PTEs after reports and cache persistence finish.
+    /// File contents and mappings remain intact, so any later read can refault.
+    /// This avoids reclaiming every large input serially during process exit.
+    pub fn discard_input_pages(&self, workers: usize) {
+        #[cfg(not(target_os = "linux"))]
+        let _ = workers;
+        #[cfg(target_os = "linux")]
+        {
+            let mappings = self.mapped_inputs.lock().unwrap_or_else(|p| p.into_inner());
+            // Below this scale, extra madvise calls and worker startup can
+            // cost more than the ordinary teardown they replace.
+            if mappings
+                .iter()
+                .fold(0usize, |n, map| n.saturating_add(map.len()))
+                < 2 << 30
+            {
+                return;
+            }
+            let chunks: Vec<_> = mappings
+                .iter()
+                .flat_map(|map| {
+                    (0..map.len()).step_by(128 << 20).map(move |offset| {
+                        (
+                            map.as_ptr() as usize + offset,
+                            (map.len() - offset).min(128 << 20),
+                        )
+                    })
+                })
+                .collect();
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let workers = workers.clamp(1, 16).min(chunks.len());
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    let chunks = &chunks;
+                    let next = &next;
+                    scope.spawn(move || {
+                        loop {
+                            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&(address, len)) = chunks.get(index) else {
+                                break;
+                            };
+                            // SAFETY: these are disjoint, page-aligned ranges of
+                            // retained read-only file mappings. Advice preserves
+                            // both the virtual mapping and the underlying file.
+                            unsafe {
+                                libc::madvise(address as *mut _, len, libc::MADV_DONTNEED);
+                            }
+                        }
+                    });
+                }
+            });
+        }
     }
 
     /// Debug-heavy PE links repeatedly scan archive contents. On Windows,
@@ -304,7 +362,16 @@ fn mmap_opened<'link>(
     // Explicit WILLNEED/POPULATE advice was measured slower: each per-file
     // call takes mmap_lock while the other workers are mapping and faulting.
     // Demand paging plus the kernel's normal readahead wins here.
-    Ok(context.storage().retain(mmap))
+    let mmap = context.storage().retain(mmap);
+    #[cfg(target_os = "linux")]
+    if mmap.len() >= 64 << 10 {
+        context
+            .mapped_inputs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(mmap);
+    }
+    Ok(mmap)
 }
 
 /// Read from the start of `file` via pread until `buf` is full or EOF,
@@ -334,4 +401,48 @@ fn read_at_full(file: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize>
         done += n;
     }
     Ok(done)
+}
+
+#[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
+mod tests {
+    use super::*;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::fs::FileExt;
+
+    #[test]
+    fn discarding_input_ptes_preserves_mappings_and_file_bytes() {
+        // Sparse memfd exercises multiple work chunks and an incomplete tail
+        // without allocating gigabytes of physical memory or filesystem space.
+        let fd = unsafe { libc::memfd_create(c"bald-discard-test".as_ptr(), libc::MFD_CLOEXEC) };
+        assert!(fd >= 0);
+        let file = unsafe { File::from_raw_fd(fd) };
+        let len = (2u64 << 30) + 1;
+        file.set_len(len).unwrap();
+        let positions = [0, (128 << 20) - 1, 128 << 20, len - 1];
+        for (i, &offset) in positions.iter().enumerate() {
+            file.write_all_at(&[i as u8 + 17], offset).unwrap();
+        }
+        let map = unsafe { Mmap::map(&file) }.unwrap();
+        let storage = LinkStorage::new();
+        let context = InputContext::new(
+            &storage,
+            cache::CacheHandles::new(None).recorder(),
+            false,
+            false,
+            None,
+        );
+        context.mapped_inputs.lock().unwrap().push(&map);
+        for workers in [1, 16] {
+            for (i, &offset) in positions.iter().enumerate() {
+                assert_eq!(map[offset as usize], i as u8 + 17);
+            }
+            context.discard_input_pages(workers);
+            for (i, &offset) in positions.iter().enumerate() {
+                assert_eq!(map[offset as usize], i as u8 + 17);
+                let mut byte = [0];
+                file.read_exact_at(&mut byte, offset).unwrap();
+                assert_eq!(byte[0], i as u8 + 17);
+            }
+        }
+    }
 }

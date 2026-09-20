@@ -199,6 +199,12 @@ pub fn run<'link>(
                     bald_layout_bin_types::PreLayoutPrescan { class: pre, merge },
                 ))))
             } else {
+                let merge = merge_pipeline
+                    .filter(|scans| scans.has_scans())
+                    .map(|scans| bald_layout_bin_core::MergePreparation::Pipeline {
+                        loaded_indices: file_indices,
+                        scans,
+                    });
                 Ok(Some(bald_layout_bin_types::PreLayout::Core(Box::new(
                     bald_layout_bin_core::bin_core(
                         input_context.storage(),
@@ -208,7 +214,7 @@ pub fn run<'link>(
                         bin_options,
                         &empty_deletions,
                         Some(pre),
-                        None,
+                        merge,
                     )?,
                 ))))
             }

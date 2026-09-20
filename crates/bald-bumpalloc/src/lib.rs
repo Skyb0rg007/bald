@@ -153,7 +153,7 @@ pub fn prefer_huge_pages() {
         // page-aligned reservation. It is retained for the process lifetime.
         // MADV_HUGEPAGE changes backing-page policy without touching contents.
         unsafe {
-            libc::madvise(base as *mut libc::c_void, bytes, libc::MADV_HUGEPAGE);
+            bald_memory_advice::heap(base as *mut libc::c_void, bytes);
         }
         if !already_preferred {
             // Rust's startup can fault ordinary pages in the first magazine

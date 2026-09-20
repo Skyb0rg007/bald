@@ -7,7 +7,7 @@ use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SymbolId};
 use bald_output_apply_types::RelocationLayout;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 /// Edges use final virtual addresses, including PLT routing. Consequently an
 /// interposable reference cannot accidentally match its local implementation.
@@ -151,43 +151,94 @@ pub fn resolved_target(
 
 /// Linear graph walk with path compression. Cycles and paths entering cycles
 /// are retained, with no arbitrary chain-length cap and no recursive stack.
-fn collapse(edges: FxHashMap<u64, u64>) -> FxHashMap<u64, u64> {
-    let mut resolved = FxHashMap::<u64, Option<u64>>::default();
+fn collapse(mut edges: FxHashMap<u64, u64>) -> FxHashMap<u64, u64> {
+    // Dense state avoids a second address-keyed table and a per-path hash set.
+    // A visiting node belongs to this walk: every completed path is resolved
+    // before the next root starts, including paths that lead into cycles.
+    #[derive(Clone, Copy)]
+    enum State {
+        Unseen,
+        Visiting,
+        Done(Option<u64>),
+    }
+    let targets: Vec<_> = edges
+        .values_mut()
+        .enumerate()
+        .map(|(index, target)| {
+            let address = *target;
+            *target = index as u64;
+            address
+        })
+        .collect();
+    let mut states = vec![State::Unseen; targets.len()];
     let mut path = Vec::new();
-    let mut visiting = FxHashSet::default();
-    for &start in edges.keys() {
-        if resolved.contains_key(&start) {
+    for start in 0..targets.len() {
+        if matches!(states[start], State::Done(_)) {
             continue;
         }
         path.clear();
-        visiting.clear();
         let mut cursor = start;
         let destination = loop {
-            if let Some(&done) = resolved.get(&cursor) {
-                break done;
+            match states[cursor] {
+                State::Done(done) => break done,
+                State::Visiting => break None,
+                State::Unseen => {}
             }
-            let Some(&next) = edges.get(&cursor) else {
-                break Some(cursor);
-            };
-            if !visiting.insert(cursor) {
-                break None;
-            }
+            states[cursor] = State::Visiting;
             path.push(cursor);
-            cursor = next;
+            let target = targets[cursor];
+            let Some(&next) = edges.get(&target) else {
+                break Some(target);
+            };
+            cursor = next as usize;
         };
         for &node in &path {
-            resolved.insert(node, destination);
+            states[node] = State::Done(destination);
         }
     }
-    resolved
-        .into_iter()
-        .filter_map(|(from, to)| to.map(|to| (from, to)))
-        .collect()
+    edges.retain(|_, index| match states[*index as usize] {
+        State::Done(Some(destination)) => {
+            *index = destination;
+            true
+        }
+        _ => false,
+    });
+    edges
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_four_node_graphs_match_bounded_walk() {
+        // Each node can be absent or point to any node or the terminal 4.
+        // This covers merges, self loops, cycles, and tails entering cycles.
+        for mut code in 0..6usize.pow(4) {
+            let mut edges = FxHashMap::default();
+            for from in 0..4 {
+                let target = code % 6;
+                code /= 6;
+                if target < 5 {
+                    edges.insert(from, target as u64);
+                }
+            }
+            let mut expected = FxHashMap::default();
+            for &start in edges.keys() {
+                let mut cursor = start;
+                for _ in 0..=edges.len() {
+                    match edges.get(&cursor) {
+                        Some(&next) => cursor = next,
+                        None => {
+                            expected.insert(start, cursor);
+                            break;
+                        }
+                    }
+                }
+            }
+            assert_eq!(collapse(edges), expected);
+        }
+    }
 
     #[test]
     fn long_chains_and_cycles() {

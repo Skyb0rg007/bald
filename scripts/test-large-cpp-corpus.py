@@ -18,6 +18,16 @@ import bench_host
 
 
 class CorpusIntegrityTests(unittest.TestCase):
+    def test_combined_win_gate_rejects_errors_ties_and_missing_results(self):
+        spec = importlib.util.spec_from_file_location("combined_corpus", Path(__file__).with_name("bench-corpus.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        win = {"errors": [], "paired_b_over_a_ci95": [1.01, 1.05]}
+        self.assertTrue(module.captured_all_wins([win]))
+        for rows in ([], [{}], [dict(win, errors=["failed"])],
+                     [win, {"paired_b_over_a_ci95": [0.99, 1.1]}]):
+            self.assertFalse(module.captured_all_wins(rows))
+
     def test_changed_bytes_and_rewritten_manifest_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

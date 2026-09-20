@@ -287,6 +287,20 @@ def linux_host_controls(cgroup: Path | None = None) -> dict[str, object]:
         "transparent_hugepage": read(
             Path("/sys/kernel/mm/transparent_hugepage/enabled")
         ),
+        "transparent_hugepage_defrag": read(
+            Path("/sys/kernel/mm/transparent_hugepage/defrag")
+        ),
+        "buddyinfo": read(Path("/proc/buddyinfo")),
+        "memory_compaction_host_counters": {
+            fields[0]: int(fields[1])
+            for line in (read(Path("/proc/vmstat")) or "").splitlines()
+            if len(fields := line.split()) == 2
+            and fields[0].startswith(("compact_", "thp_fault_"))
+        },
+        "memory_available": next(
+            (line for line in (read(Path("/proc/meminfo")) or "").splitlines()
+             if line.startswith("MemAvailable:")), None,
+        ),
         "proc_stat_cpu": next(
             (line for line in (proc_stat or "").splitlines() if line.startswith("cpu ")),
             None,

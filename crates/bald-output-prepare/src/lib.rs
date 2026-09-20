@@ -31,6 +31,7 @@ pub struct OpenPlanRequest<'a, 'link> {
     pub path: &'a Path,
     pub files: &'a [FileRef<'link>],
     pub job_layout: JobLayout<'a, 'link>,
+    pub merge_writes: &'a bald_layout_merge_types::MergeWritePlan<'link>,
     pub file_data_end: u64,
     pub prepared_output: Option<LayoutPrepopulate>,
     pub ordered_chunk_bytes: Option<usize>,
@@ -63,6 +64,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         path,
         files,
         job_layout,
+        merge_writes,
         file_data_end,
         prepared_output,
         ordered_chunk_bytes,
@@ -71,9 +73,9 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
     } = request;
     let output = match prepared_output {
         Some(prepared) => match prepared.finish(output_transaction) {
-            Ok((file, map)) => Ok(OpenedOutput {
+            Ok((file, map, reused)) => Ok(OpenedOutput {
                 file,
-                reused: false,
+                reused,
                 prepared_map: Some(map),
             }),
             Err(error) => Err(error),
@@ -161,9 +163,37 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
                     .internal_context("internal error: output-section range overflows")?,
             );
         }
-        if file_data_end > cursor {
-            upfront.push((cursor, file_data_end));
+        // The tail writer starts at the aligned symbol-table offset. Clear
+        // the intervening padding too: reused files otherwise retain old
+        // bytes there, which also makes the content build ID nondeterministic.
+        let tail_start = file_data_end
+            .checked_add(7)
+            .context("output tail alignment overflows")?
+            & !7;
+        if tail_start > cursor {
+            upfront.push((cursor, tail_start));
         }
+    }
+    if reused {
+        // A contiguous retained merge stream overwrites every byte in its
+        // range. Omit that range from synthetic-section clearing; ordinary
+        // copy padding remains fused with the existing per-job writers.
+        let covered = merge_writes
+            .groups()
+            .iter()
+            .filter_map(|group| {
+                let section = &job_layout.outsecs[group.outsec.index()];
+                if section.flags & bald_elf::SHF_COMPRESSED != 0 {
+                    return None;
+                }
+                let (start, end) = group.contiguous_range()?;
+                Some((
+                    section.offset + u64::from(start),
+                    section.offset + u64::from(end),
+                ))
+            })
+            .collect();
+        upfront = subtract_covered(upfront, covered);
     }
     Ok(OpenPlan {
         output,
@@ -172,6 +202,44 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         job_gaps,
         upfront,
     })
+}
+
+// Both lists describe file ranges. Coalesce clear ranges, then omit only
+// bytes covered by validated, contiguous merge writes.
+fn subtract_covered(mut clear: Vec<(u64, u64)>, mut covered: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    clear.sort_unstable();
+    covered.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    for (start, end) in clear {
+        if let Some(last) = merged.last_mut().filter(|last| last.1 >= start) {
+            last.1 = last.1.max(end);
+        } else {
+            merged.push((start, end));
+        }
+    }
+    let mut result = Vec::new();
+    let mut index = 0;
+    for (mut start, end) in merged {
+        while index < covered.len() && covered[index].1 <= start {
+            index += 1;
+        }
+        let mut next = index;
+        while next < covered.len() && covered[next].0 < end {
+            let (from, to) = covered[next];
+            if from > start {
+                result.push((start, from.min(end)));
+            }
+            start = start.max(to);
+            if start >= end {
+                break;
+            }
+            next += 1;
+        }
+        if start < end {
+            result.push((start, end));
+        }
+    }
+    result
 }
 
 pub struct MapRequest<'a> {
@@ -380,6 +448,18 @@ fn validate_upfront_ranges(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn covered_writes_leave_all_other_bytes_to_clear() {
+        let clear = vec![(4, 10), (20, 40), (9, 12)];
+        let covered = vec![(2, 6), (8, 9), (10, 22), (24, 28), (27, 31), (39, 45)];
+        let remaining = subtract_covered(clear.clone(), covered.clone());
+        for byte in 0..50 {
+            let inside = |ranges: &[(u64, u64)]| ranges.iter().any(|&(a, b)| a <= byte && byte < b);
+            assert_eq!(inside(&remaining), inside(&clear) && !inside(&covered));
+        }
+        assert!(remaining.windows(2).all(|w| w[0].1 <= w[1].0));
+    }
 
     #[test]
     fn prepared_mapping_grows_without_losing_content() {

@@ -1,9 +1,11 @@
 #!/bin/sh
 # PGO training corpus: the six canonical benchmark workloads (cold, warm,
 # cache-off), one giant-symbol DSO, plus the incremental ladder.
+# BALD_LARGE_CPP_ROOT additionally trains the four required large-C++ workloads.
 # $1 = instrumented bald (absolute path).
 set -e
 B=$1
+LARGE_CPP_ROOT=${BALD_LARGE_CPP_ROOT:-}
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # A normal Bald invocation releases its caller before the teardown child has
 # flushed its raw LLVM profile and cache. Training immediately reuses and then
@@ -114,3 +116,18 @@ run_bald --incremental -o inc f.o main.o        # patch-grow
 printf 'int value(int x) { return x + 5; }\n' > f.c
 cc -c $CFLAGS f.c -o f.o
 run_bald --incremental -o inc f.o main.o        # patch-shrink
+
+
+# These are now known corpus workloads, not unseen holdouts. Capture the root
+# before run_bald clears routing environment variables. Fresh and reused full
+# links cover both output paths without weighting null/patch cache hits.
+if [ -n "$LARGE_CPP_ROOT" ]; then
+    for workload in clang-release blender-release godot-debug blender-debug; do
+        test -f "$LARGE_CPP_ROOT/$workload/rsp"
+        cd "$LARGE_CPP_ROOT/$workload"
+        echo "pgo-corpus: large-cpp/$workload"
+        BALD_CACHE=off run_bald @rsp -o "$T/large-cpp.out"
+        BALD_CACHE=off run_bald @rsp -o "$T/large-cpp.out"
+        rm -f "$T/large-cpp.out"
+    done
+fi

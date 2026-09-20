@@ -83,6 +83,18 @@ pub fn start_layout_prepopulate(
     if !cfg!(target_os = "linux") || relocatable {
         return Ok((None, false));
     }
+    // A large existing output supplies a concrete page estimate even when
+    // a few archives hide the link's scale from command-line shape heuristics.
+    if !gc_sections
+        && inputs.len() >= 64
+        && let Ok(metadata) = std::fs::symlink_metadata(output)
+        && metadata.len() >= 512 << 20
+    {
+        let len = usize::try_from(metadata.len().min(8 << 30)).unwrap_or(usize::MAX & !4095);
+        if let Some(prepared) = LayoutPrepopulate::start(output, len, 16, false)? {
+            return Ok((Some(prepared), false));
+        }
+    }
     let mib = if let Some(mib) = compact_layout_prepopulate_mib(inputs, gc_sections) {
         mib
     } else {

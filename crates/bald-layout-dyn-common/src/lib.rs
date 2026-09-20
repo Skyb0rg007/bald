@@ -108,3 +108,51 @@ pub fn mark_available_dsos(
     }
     added
 }
+
+/// A negative-only screen for costly full-name lookups. A hit must always be
+/// followed by the caller's exact lookup; boundary-tag collisions are harmless.
+pub struct NameFilter {
+    words: Vec<u64>,
+    mask: usize,
+}
+
+impl NameFilter {
+    pub fn new(names: usize) -> Self {
+        let bits = names
+            .min(1 << 17)
+            .saturating_mul(16)
+            .next_power_of_two()
+            .clamp(1024, 1 << 21);
+        Self {
+            words: vec![0; bits / 64],
+            mask: bits - 1,
+        }
+    }
+
+    pub fn insert(&mut self, name: &[u8]) {
+        let bit = (quick_tag(name) >> 32) as usize & self.mask;
+        self.words[bit / 64] |= 1 << (bit % 64);
+    }
+
+    pub fn may_contain(&self, name: &[u8]) -> bool {
+        let bit = (quick_tag(name) >> 32) as usize & self.mask;
+        self.words[bit / 64] & (1 << (bit % 64)) != 0
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::NameFilter;
+
+    #[test]
+    fn filter_never_rejects_inserted_names() {
+        let names: Vec<_> = (0..10000).map(|i| format!("symbol_{i}_suffix")).collect();
+        let mut filter = NameFilter::new(names.len());
+        for name in &names {
+            filter.insert(name.as_bytes());
+        }
+        assert!(names.iter().all(|name| filter.may_contain(name.as_bytes())));
+        filter.insert(b"");
+        assert!(filter.may_contain(b""));
+    }
+}

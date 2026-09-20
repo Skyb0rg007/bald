@@ -109,9 +109,16 @@ def main():
                     identities
                 )
                 resolved_inputs.update(identities)
-                report.setdefault("stale_output_validation", {})[workload + "." + arm] = validate_reused_bytes(
-                    [binary, "@rsp", "--no-fork", "-o", str(probe)], cwd, probe, env
-                )
+                try:
+                    validation = validate_reused_bytes(
+                        [binary, "@rsp", "--no-fork", "-o", str(probe)], cwd, probe, env
+                    )
+                except RuntimeError as error:
+                    report["failure"] = f"{workload} {arm}: {error}"
+                    save()
+                    raise RuntimeError(report["failure"]) from error
+                report.setdefault("stale_output_validation", {})[workload + "." + arm] = validation
+                save()
                 probe.unlink()
                 trace.unlink()
             reference = root / "gnu.out"
@@ -144,6 +151,7 @@ def main():
                         "samples": [],
                         "validation": {},
                         "rival_over_bald": {},
+                        "host_controls_before": linux_host_controls(),
                     }
                     report["cells"].append(cell)
                     hashes, identities = {}, {}
@@ -194,6 +202,7 @@ def main():
                             )
                             if not reuse:
                                 output.unlink()
+                    cell["host_controls_after"] = linux_host_controls()
                     values = {
                         arm: [
                             s["ms"]
