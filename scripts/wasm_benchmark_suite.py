@@ -10,11 +10,19 @@ CORE = (
     'core-lto-full', 'core-lto-thin', 'core-rust-collections',
 )
 CAPTURED = (
-    'dense', 'mostly-dead', 'many-small', 'debug-stripped', 'rust-collections',
-    'data-segments', 'comdat-final', 'wasi-zlib', 'rust-pulldown-cmark', 'tiny',
-    'data-1mib', 'data-16mib', 'archive-sparse', 'archive-dense', 'function-table',
+    'dense', 'mostly-dead', 'many-small', 'debug-stripped',
+    'data-segments', 'comdat-final', 'wasi-zlib', 'rust-pulldown-cmark',
+    'archive-sparse', 'archive-dense', 'function-table',
     'constructors', 'tls-single-thread', 'shared-memory', 'rust-ripgrep',
 )
+# These historical captures remain usable in diagnostics. Standard campaigns
+# use regenerated core fixtures with explicit feature metadata/debug checks.
+SUPERSEDED_CAPTURED = {
+    'tiny': 'core-startup',
+    'data-1mib': 'core-data-1mib',
+    'data-16mib': 'core-data-16mib',
+    'rust-collections': 'core-rust-collections',
+}
 LARGE = ('large-code-below', 'large-code-above', 'large-code-archive',
          'large-code-partial', 'large-code-archive-tail')
 APPLICATIONS = tuple(f'app-emscripten-{app}-{width}-native'

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the complete 53-workload WebAssembly scorecard from a host config.
+"""Prepare the complete 49-workload WebAssembly scorecard from a host config.
 
 Tool/capture locations are configurable; workload coverage is fixed. Missing
 Rust, LTO backends or application captures fail preparation rather than reduce
@@ -37,6 +37,15 @@ def validate_config(config):
         raise ValueError('capture_arms must map every configured arm to a source arm (or -)')
 
 
+def select_capture_cases(manifest, required):
+    """Accept old captures, omitting only explicitly superseded standard rows."""
+    suite.require_cases(manifest['cases'], required)
+    superseded = suite.SUPERSEDED_CAPTURED if required == suite.CAPTURED else {}
+    cases = [case for case in manifest['cases'] if case['name'] not in superseded]
+    suite.require_cases(cases, required, exact=True)
+    return {**manifest, 'cases': cases}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config', type=Path, required=True, help='host-specific tool and existing capture locations')
@@ -46,7 +55,7 @@ def main():
     try:
         validate_config(config)
         for key, required in [('normal_manifest', suite.CAPTURED), ('large_manifest', suite.LARGE)]:
-            suite.require_cases(json.loads(Path(config[key]).read_text())['cases'], required)
+            select_capture_cases(json.loads(Path(config[key]).read_text()), required)
         source = json.loads(Path(config['application_report']).read_text())
         suite.require_cases([{'name': 'app-'+c['case']} for c in source['cases']], suite.APPLICATIONS)
     except (ValueError, KeyError, OSError) as error:
@@ -75,6 +84,11 @@ def main():
         path = directory/(kind+'.json')
         run('import-wasm-benchmarks.py', '--source', config[kind+'_manifest'], '--arms', arms,
             '--output', path, *mappings)
+        # Import first so the original capture and all its input hashes are
+        # verified and retained. Do not rewrite the external source manifest.
+        required = suite.CAPTURED if kind == 'normal' else suite.LARGE
+        imported = select_capture_cases(json.loads(path.read_text()), required)
+        path.write_text(json.dumps(imported, indent=2)+'\n')
         manifests.append(path)
     path = directory/'applications.json'
     run('prepare-wasm-application-benchmarks.py', '--capture-report', config['application_report'],

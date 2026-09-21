@@ -6,7 +6,7 @@ paired statistics and input tracing. It does not introduce a second timer.
 The older 1/8/16 backend scorecards remain reproducible as dated fixed-width
 comparisons; the many-core command is the full scaling entry point.
 
-Prepare the complete 53-workload Wasm manifest with
+Prepare the complete 49-workload Wasm manifest with
 `prepare-wasm-scorecard.py`, or the complete 19-workload RISC-V corpus with
 `prepare-riscv-benchmarks.py`. Preparation, compiler builds, PGO training and
 runtime/tool installation must finish before timing. Use explicit, immutable
@@ -53,7 +53,7 @@ On the 48-core / 96-thread EPYC host this means:
 | Matched SMT scaling | 96 | All 96 logical CPUs |
 | Automatic policy | No explicit request | All 96 logical CPUs |
 
-All 53 Wasm or 19 RISC-V workloads run at every configuration: 424 or 152 cells
+All 49 Wasm or 19 RISC-V workloads run at every configuration: 392 or 152 cells
 per pass on this host. This includes tiny links as well as large, archive,
 debug, GC, language and target-specific cases. Automatic results measure each
 linker's default pool-sizing policy, not equal worker counts. The measured
