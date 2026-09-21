@@ -1,7 +1,7 @@
 # WebAssembly benchmark scorecard
 
-The standard scorecard is **53 required workloads**: 23 core cases including
-Rust and full/ThinLTO, 19 captured application/stress cases, five large-code
+The standard scorecard is **49 required workloads**: 23 core cases including
+Rust and full/ThinLTO, 15 captured application/stress cases, five large-code
 cases, and six Emscripten Lua/zlib/nlohmann-json variants across wasm32/wasm64.
 It compares Bald, LLD, Wild and Reld at **1, 8, 16 and automatic threads**, with
 12 primary and 24 independent confirmation rounds. Unsupported comparator
@@ -12,6 +12,32 @@ contract.
 LTO support or application captures fail preparation or preflight. They never
 silently shrink the benchmark. `wasm_benchmark_suite.py` owns the required case
 list; changing standard coverage is a reviewed source change.
+
+The generated core fixtures now supply the startup, 1 MiB/16 MiB data, and
+Rust collections measurements once each. Standard preparation omits these
+four overlapping historical captures:
+
+| Historical capture | Retained standard case |
+| --- | --- |
+| `tiny` | `core-startup` |
+| `data-1mib` | `core-data-1mib` |
+| `data-16mib` | `core-data-16mib` |
+| `rust-collections` | `core-rust-collections` |
+
+These pairs cover the same workload families, not identical bytes or commands.
+The core fixtures use the configured compiler, explicit GC/debug policy and
+feature metadata. Historical captures use older compiler/debug, stack-size and
+data-merging settings; those combinations remain available for focused
+diagnostics through the capture importer. Standard preparation accepts either
+the older 19-case or consolidated 15-case capture manifest, verifies and retains
+its original input fingerprints, and excludes only the four named rows. Missing
+required cases, duplicates and unknown cases still fail.
+
+Regenerate combined manifests with `prepare-wasm-scorecard.py`. An old 53-case
+combined manifest is no longer a standard campaign; it remains usable with an
+explicit diagnostic case selection. Historical reports retain their original
+coverage and must not be pooled with the new 49-case aggregates. The six-case
+CI smoke suite is unchanged.
 
 | Dimension | Required standard coverage |
 | --- | --- |

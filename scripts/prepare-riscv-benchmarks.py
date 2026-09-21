@@ -72,7 +72,10 @@ def prepare(directory):
                           metadata=dict(family=family, population='generated', **metadata)))
 
     start = compile_source(directory, 'start.s', START)
-    for pairs in (512, 4096, 16384):
+    # The endpoints retain small/large relaxation behavior. The former 4,096
+    # row used the same two-object indexed path and added no observed failure
+    # in the audited campaigns; see benchmark-overlap-audit.md.
+    for pairs in (512, 16384):
         lines = ['.text', '.globl run_test', 'run_test:', 'li a0,0']
         for i in range(pairs):
             lines += [f'.Lpair{i}: auipc t0, %pcrel_hi(datum)',

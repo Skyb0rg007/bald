@@ -26,7 +26,7 @@ from wasm_measure import measure, regressions
 
 
 REQUIRED_CASES = (
-    'gp-pairs-512', 'gp-pairs-4096', 'gp-pairs-16384', 'gp-pairs-no-relax', 'gp-pairs-no-relax-gp',
+    'gp-pairs-512', 'gp-pairs-16384', 'gp-pairs-no-relax', 'gp-pairs-no-relax-gp',
     'archive-64-100pct', 'c-64-debug', 'c-64-release', 'c-64-gc',
     'archive-256-1pct', 'archive-256-25pct', 'archive-256-100pct',
     'c-256-debug', 'c-256-release', 'c-256-gc', 'glibc-static', 'glibc-pie', 'cpp-static', 'cpp-pie',

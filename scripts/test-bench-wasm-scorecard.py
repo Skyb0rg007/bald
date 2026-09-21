@@ -46,7 +46,7 @@ class Scorecard(unittest.TestCase):
                                     kwargs.pop('rss_samples', 3), kwargs.pop('bootstraps', 4000), **kwargs)
 
     def test_standard_requires_rust_lto_large_and_every_application(self):
-        self.assertEqual(len(suite.STANDARD), 53)
+        self.assertEqual(len(suite.STANDARD), 49)
         self.assertEqual(self.scope(), 'standard')
         for name in ['core-rust-collections', 'core-lto-full', 'core-lto-thin',
                      *suite.LARGE, *suite.APPLICATIONS]:
@@ -54,6 +54,37 @@ class Scorecard(unittest.TestCase):
                 self.scope([case for case in suite.STANDARD if case != name])
         with self.assertRaisesRegex(ValueError, 'undeclared workloads'):
             self.scope([*suite.STANDARD, 'extra'])
+
+    def test_old_capture_consolidation_preserves_contracts_and_provenance(self):
+        source = {'cases': [{'name': name, 'arguments': {'bald': [name]},
+                             'checks': [{'command': ['check', name]}]}
+                            for name in (*suite.CAPTURED, *suite.SUPERSEDED_CAPTURED)],
+                  'input_sha256': {'original-input': 'digest'},
+                  'arms': {'bald': {'command': ['bald-wasm']}}}
+        original = copy.deepcopy(source)
+        selected = standard.select_capture_cases(source, suite.CAPTURED)
+        self.assertEqual(source, original)
+        self.assertEqual(selected['cases'], original['cases'][:len(suite.CAPTURED)])
+        self.assertEqual(selected['input_sha256'], original['input_sha256'])
+        self.assertEqual(selected['arms'], original['arms'])
+        self.assertEqual(standard.select_capture_cases(selected, suite.CAPTURED), selected)
+        for old, replacement in suite.SUPERSEDED_CAPTURED.items():
+            self.assertNotIn(old, suite.STANDARD)
+            self.assertIn(replacement, suite.STANDARD)
+            with self.subTest(old=old), self.assertRaisesRegex(ValueError, 'undeclared workloads'):
+                self.scope([*suite.STANDARD, old])
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, 'incomplete standard'):
+                self.scope([name for name in suite.STANDARD if name != replacement])
+
+    def test_capture_consolidation_rejects_missing_duplicate_and_unknown_cases(self):
+        cases = [{'name': name} for name in suite.CAPTURED]
+        for invalid in (cases[1:], cases + cases[:1], cases + [{'name': 'unexpected'}],
+                        cases + [{'name': 'tiny'}, {'name': 'tiny'}]):
+            with self.subTest(cases=invalid), self.assertRaises(ValueError):
+                standard.select_capture_cases({'cases': invalid}, suite.CAPTURED)
+        with self.assertRaisesRegex(ValueError, 'undeclared workloads'):
+            standard.select_capture_cases(
+                {'cases': [{'name': name} for name in (*suite.LARGE, 'tiny')]}, suite.LARGE)
 
     def test_focused_or_reduced_sampling_cannot_claim_standard_scope(self):
         self.assertEqual(self.scope(['core-startup'], selected=True), 'diagnostic')

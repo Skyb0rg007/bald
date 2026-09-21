@@ -9,12 +9,22 @@ Prepare inputs separately from timing:
 python3 scripts/prepare-riscv-benchmarks.py --directory /tmp/riscv-inputs
 ```
 
-The fixed corpus has 19 workloads at 1, 8 and 16 requested threads. It covers
+The fixed corpus has 18 workloads at 1, 8 and 16 requested threads. It covers
 GP relaxation scaling, disabled-relaxation controls, C object and archive
 links, section GC, debug output, glibc, and C++ with libstdc++ and exceptions.
 The compiler and library inputs target RV64GC with the double-float ABI.
 Linkers execute natively on the host; QEMU validates the produced RISC-V
 programs outside timing. Native RISC-V host performance is a separate question.
+
+The former `gp-pairs-4096` timing row is represented by the retained 512- and
+16,384-pair endpoints. Both use the same indexed two-object relaxation path;
+the intermediate row added no recorded loss or guard failure in the audited
+campaigns. Disabled-relaxation controls and all three archive densities remain
+required; intermediate archive extraction has caught regressions. See the
+[overlap audit](benchmark-overlap-audit.md) for evidence and limits. Regenerate
+old 19-case manifests; they are rejected rather than silently filtered. Historic
+results retain their original population and must not be pooled with new
+18-case aggregates.
 
 Provide an `arms.json` with six explicit commands. Substitute real binary
 paths; `before` is the previous Bald build used for regression checks:
