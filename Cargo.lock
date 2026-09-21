@@ -1321,6 +1321,7 @@ dependencies = [
  "bald-input-elf32",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-relocations",
  "bald-input-scan",
  "bald-input-storage",
  "bald-input-types",
@@ -1333,6 +1334,18 @@ name = "bald-input-probe"
 version = "0.1.0"
 dependencies = [
  "bald-input-cache-state",
+]
+
+[[package]]
+name = "bald-input-relocations"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-input-storage",
+ "bytemuck",
 ]
 
 [[package]]
@@ -1771,6 +1784,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-output-io",
  "bald-resolve-types",
+ "bytemuck",
  "rustc-hash",
 ]
 

@@ -369,6 +369,7 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
     matches!(
         name,
         b"__ehdr_start"
+            | b"__dso_handle"
             | b"__executable_start"
             | b"__bss_start"
             | b"_edata"

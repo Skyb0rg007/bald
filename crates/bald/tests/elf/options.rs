@@ -1355,3 +1355,48 @@ fn code_padding_is_nops() {
         "no padding no-ops in the -r output:\n{text}"
     );
 }
+
+#[test]
+fn mllvm_options_do_not_change_non_lto_elf_links() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "start.s",
+        ".text\n.globl _start\n_start:\n xor %edi,%edi\n mov $60,%eax\n syscall\n",
+        &[],
+    );
+    let output = t.path("out");
+    let link = |options: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"])
+            .arg(&output)
+            .arg(&object)
+            .args(options)
+            .output()
+            .unwrap()
+    };
+    assert!(link(&[]).status.success());
+    let baseline = std::fs::read(&output).unwrap();
+    for options in [
+        vec!["-mllvm", "-enable-machine-outliner=never"],
+        vec!["--mllvm", "-enable-machine-outliner=never"],
+        vec!["-mllvm=-enable-machine-outliner=never"],
+        vec!["--mllvm=-enable-machine-outliner=never"],
+        vec!["--lto-O0"],
+    ] {
+        let result = link(&options);
+        assert!(
+            result.status.success(),
+            "{options:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), baseline);
+        assert_eq!(run(&output).status.code(), Some(0));
+    }
+    let result = link(&["--lto-adapter=missing-adapter"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("--lto-adapter"));
+}

@@ -3,12 +3,12 @@ use std::mem::size_of;
 use anyhow::{Context, Result, bail};
 
 use bald_elf::{
-    Arch, EI_OSABI, ELFOSABI_GNU, ET_REL, GRP_COMDAT, SHF_ALLOC, SHF_COMPRESSED, SHN_LORESERVE,
-    SHN_UNDEF, SHN_XINDEX, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE,
+    Arch, EI_OSABI, ELFOSABI_GNU, ET_REL, GRP_COMDAT, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF,
+    SHN_XINDEX, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE,
     SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
     SHT_SYMTAB_SHNDX,
 };
-use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
+use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf64_view::Elf64View;
 use bald_input_cache_format::Key;
 use bald_input_cache_state::{CacheRead, CacheRecorder};
@@ -75,7 +75,7 @@ fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()>
 fn section_name_is_lazy(sh_type: u32) -> bool {
     matches!(
         sh_type,
-        SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_GROUP | SHT_LLVM_ADDRSIG
+        SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_CREL | SHT_GROUP | SHT_LLVM_ADDRSIG
     )
 }
 
@@ -268,7 +268,7 @@ fn scan_sections<'link>(
             SHT_NULL | SHT_NOBITS => continue,
             SHT_SYMTAB => symtab = symtab.or(Some(shdr)),
             SHT_SYMTAB_SHNDX => shndx_ext_hdr = shndx_ext_hdr.or(Some(shdr)),
-            SHT_RELA => any_rela = true,
+            SHT_RELA | SHT_CREL => any_rela = true,
             SHT_LLVM_CALL_GRAPH_PROFILE => has_cg_profile = true,
             SHT_LLVM_DEPENDENT_LIBRARIES => has_deplibs = true,
             SHT_GROUP => group_sections.push(SectionId::from_usize_unchecked(i)),
@@ -430,65 +430,6 @@ fn reject_slim_lto(
         );
     }
     Ok(())
-}
-
-fn parse_relocations<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    headers: Headers<'link>,
-    symbols: SymbolTables<'link>,
-    has_relocations: bool,
-) -> Result<(&'link [&'link [Rela]], usize)> {
-    // Map each section to its RELA section so relocation application can
-    // find relocations in O(1) per section. Symbol indices are validated
-    // up front ONLY for relocations targeting SHF_ALLOC sections: those
-    // feed the scan/layout fast paths that index `symbols`/`values` by
-    // `rela.sym()` without bounds checks. Non-alloc targets (the DWARF
-    // relocation flood — 88% of all relocations on a -g C++ link) are
-    // exempt: their only consumers (`apply_relocations`, gc's
-    // `target_of`, the -r rewriter) each bounds-check per relocation
-    // anyway, and eagerly streaming megabytes of debug relocation
-    // records here just to re-check what the consumer checks measured
-    // ~1M instructions and ~65k cache misses per link.
-    // SAFETY: one slice pointer pair is smaller than the corresponding Shdr
-    // in the already-valid section table.
-    let relas: &'link mut [&'link [Rela]] = storage.with_arena(|arena| {
-        // SAFETY: one slice pointer pair is smaller than the corresponding
-        // Shdr in the already-valid section table.
-        unsafe { arena.slice_trusted_len(headers.sections.len(), &[] as &[Rela]) }
-    });
-    let mut alloc_rela_count = 0usize;
-    let nsyms = symbols.symbols.len() as u32;
-    if has_relocations {
-        for shdr in headers.sections {
-            if shdr.sh_type != SHT_RELA {
-                continue;
-            }
-            let count = (shdr.sh_size / size_of::<Rela>() as u64) as usize;
-            let secrelas: &'link [Rela] =
-                aligned_slice::<Rela>(storage, headers.data, shdr.sh_offset, count, "relocations")
-                    .with_context(|| format!("{name}: bad relocation section"))?;
-            let target = shdr.sh_info as usize;
-            if target < headers.sections.len()
-                && headers.sections[target].sh_flags & SHF_ALLOC != 0
-                && let Some(bad) = secrelas.iter().find(|r| r.sym() >= nsyms)
-            {
-                bail!(
-                    "{name}: relocation references symbol {} but the table has {}",
-                    bad.sym(),
-                    nsyms
-                );
-            }
-            if target < headers.sections.len() {
-                if headers.sections[target].sh_flags & SHF_ALLOC != 0 {
-                    alloc_rela_count -= relas[target].len();
-                    alloc_rela_count += secrelas.len();
-                }
-                relas[target] = secrelas;
-            }
-        }
-    }
-    Ok((&*relas, alloc_rela_count))
 }
 
 type DecompressedSections<'link> = rustc_hash::FxHashMap<u32, (&'link [u8], u64)>;
@@ -797,8 +738,14 @@ fn object_parse_impl<'link>(
     };
     let symbols = parse_symbol_tables(storage, name, headers, &scan)?;
     reject_slim_lto(name, symbols, scan.has_lto, options.allow_slim_lto)?;
-    let (relas, alloc_rela_count) =
-        parse_relocations(storage, name, headers, symbols, scan.has_relocations)?;
+    let (relas, alloc_rela_count) = bald_input_relocations::parse(
+        storage,
+        name,
+        headers.data,
+        headers.sections,
+        symbols.symbols.len(),
+        scan.has_relocations,
+    )?;
     let decompressed = parse_compressed_sections(storage, name, headers, scan.has_compressed)?;
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(

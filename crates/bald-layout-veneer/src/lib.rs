@@ -250,27 +250,45 @@ fn preceding_shift(groups: &IslandSection, offset: u64) -> u64 {
         .sum()
 }
 
-/// Return the target's offset only when its address belongs unambiguously to
-/// the source output section. Overlapping linker-script sections must be
-/// treated like cross-section calls: their relative movement is not known.
-fn local_target_offset(
-    outsecs: &[OutputSection],
-    source: OutputSectionId,
-    target: u64,
-) -> Option<u64> {
-    let mut containing = None;
-    for (index, section) in outsecs.iter().enumerate() {
-        if section.flags & SHF_ALLOC != 0
-            && target >= section.addr
-            && target < section.addr.saturating_add(section.size)
-        {
-            if containing.is_some() {
-                return None;
+/// Count allocated sections containing an address with two binary searches.
+/// Debug outputs can contain many thousands of sections; rescanning all of
+/// them for each branch makes thunk planning quadratic in the input size.
+struct AllocatedRanges {
+    starts: Vec<u64>,
+    ends: Vec<u64>,
+}
+
+impl AllocatedRanges {
+    fn new(outsecs: &[OutputSection]) -> Self {
+        let mut starts = Vec::new();
+        let mut ends = Vec::new();
+        for section in outsecs {
+            let end = section.addr.saturating_add(section.size);
+            if section.flags & SHF_ALLOC != 0 && section.addr < end {
+                starts.push(section.addr);
+                ends.push(end);
             }
-            containing = Some(OutputSectionId::from_usize_unchecked(index));
         }
+        starts.sort_unstable();
+        ends.sort_unstable();
+        Self { starts, ends }
     }
-    (containing == Some(source)).then(|| target - outsecs[source.index()].addr)
+
+    fn unique(&self, target: u64) -> bool {
+        let begun = self.starts.partition_point(|&start| start <= target);
+        let ended = self.ends.partition_point(|&end| end <= target);
+        begun - ended == 1
+    }
+
+    /// Overlapping script sections must still be treated as cross-section
+    /// calls because their relative movement is not known.
+    fn local_target_offset(&self, source: &OutputSection, target: u64) -> Option<u64> {
+        (source.flags & SHF_ALLOC != 0
+            && target >= source.addr
+            && target < source.addr.saturating_add(source.size)
+            && self.unique(target))
+        .then(|| target - source.addr)
+    }
 }
 
 /// Build a grow-only thunk plan in a single forward scan of each executable
@@ -283,6 +301,7 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
         ));
     }
     let calls = calls(files, layout)?;
+    let allocated = AllocatedRanges::new(layout.outsecs);
     let mut by_section = vec![Vec::<usize>::new(); layout.outsecs.len()];
     for (index, call) in calls.iter().enumerate() {
         by_section[call.out_sec.index()].push(index);
@@ -317,7 +336,7 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
             let first_offset = first.site.checked_sub(osec.addr).ok_or_else(|| {
                 bald_error::internal("aarch64 branch site precedes its output section")
             })?;
-            let group_position = candidates
+            let mut group_position = candidates
                 .iter()
                 .copied()
                 .take_while(|&position| {
@@ -336,48 +355,65 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
                     )
                 })?;
 
-            let mut next = cursor;
-            while next < indices.len() && calls[indices[next]].site - osec.addr < group_position {
-                next += 1;
-            }
-            // All calls in a batch see the same already-finalized groups, so
-            // their relocation decisions are data-parallel.
-            let needed_calls: Vec<usize> = indices[cursor..next]
-                .par_iter()
-                .copied()
-                .filter(|&call_index| {
-                    let call = calls[call_index];
-                    let site_offset = call.site - osec.addr;
-                    // Destinations before the leading cursor have their final
-                    // address: every group which can move them is already
-                    // fixed. Everything else is conservatively thunked.
-                    let known_direct = local_target_offset(layout.outsecs, output, call.target)
-                        .filter(|&target_offset| target_offset < group_position)
-                        .is_some_and(|target_offset| {
-                            let final_site = call.site + preceding_shift(&section, site_offset);
-                            let final_target = osec.addr
-                                + target_offset
-                                + preceding_shift(&section, target_offset);
-                            in_range(final_site, final_target, range as i64)
-                        });
-                    !known_direct
-                })
-                .collect();
+            let (next, needed_calls, count) = loop {
+                let mut next = cursor;
+                while next < indices.len() && calls[indices[next]].site - osec.addr < group_position
+                {
+                    next += 1;
+                }
+                // All calls in a batch see the same already-finalized groups, so
+                // their relocation decisions are data-parallel.
+                let needed_calls: Vec<usize> = indices[cursor..next]
+                    .par_iter()
+                    .copied()
+                    .filter(|&call_index| {
+                        let call = calls[call_index];
+                        let site_offset = call.site - osec.addr;
+                        // Destinations before the leading cursor have their final
+                        // address: every group which can move them is already
+                        // fixed. Everything else is conservatively thunked.
+                        let known_direct = allocated
+                            .local_target_offset(osec, call.target)
+                            .filter(|&target_offset| target_offset < group_position)
+                            .is_some_and(|target_offset| {
+                                let final_site = call.site + preceding_shift(&section, site_offset);
+                                let final_target = osec.addr
+                                    + target_offset
+                                    + preceding_shift(&section, target_offset);
+                                in_range(final_site, final_target, range as i64)
+                            });
+                        !known_direct
+                    })
+                    .collect();
 
-            if !needed_calls.is_empty() {
                 let targets: BTreeMap<u64, ()> = needed_calls
                     .iter()
                     .map(|&call_index| (calls[call_index].target, ()))
                     .collect();
                 let count = targets.len();
                 let bytes = count as u64 * VENEER_SIZE;
-                if bytes > margin {
+                if bytes <= margin {
+                    break (next, needed_calls, count);
+                }
+                // A dense batch can need more stubs than its reserved gap.
+                // Move the boundary earlier and split it instead of rejecting
+                // a valid image. Each retry strictly shortens the batch.
+                let midpoint = first_offset + (group_position - first_offset) / 2;
+                let earlier = candidates.partition_point(|&position| position <= midpoint);
+                let Some(&position) = earlier
+                    .checked_sub(1)
+                    .and_then(|i| candidates.get(i))
+                    .filter(|&&p| p > first_offset)
+                else {
                     return Err(anyhow::anyhow!(
                         "aarch64 thunk group at {:#x} needs {bytes} bytes, exceeding its \
-                         {margin}-byte reserved margin",
+                         {margin}-byte reserved margin with no earlier input boundary",
                         osec.addr + group_position,
                     ));
-                }
+                };
+                group_position = position;
+            };
+            if !needed_calls.is_empty() {
                 let group = section.positions.len();
                 section.positions.push(group_position);
                 section.counts.push(count);
@@ -506,4 +542,27 @@ pub fn finalize(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AllocatedRanges;
+
+    #[test]
+    fn range_index_preserves_half_open_overlap_semantics() {
+        let ranges = [(0, 10), (10, 20), (12, 15), (12, 15), (30, u64::MAX)];
+        let mut index = AllocatedRanges {
+            starts: ranges.iter().map(|&(start, _)| start).collect(),
+            ends: ranges.iter().map(|&(_, end)| end).collect(),
+        };
+        index.starts.sort_unstable();
+        index.ends.sort_unstable();
+        for target in (0..40).chain([u64::MAX - 1, u64::MAX]) {
+            let count = ranges
+                .iter()
+                .filter(|&&(start, end)| start <= target && target < end)
+                .count();
+            assert_eq!(index.unique(target), count == 1, "address {target}");
+        }
+    }
 }

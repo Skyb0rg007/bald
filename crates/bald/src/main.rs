@@ -560,7 +560,8 @@ fn run() -> std::result::Result<(), CliFailure> {
         record_dependencies,
         parsed.elf.linking.verbose,
         input_remap,
-    );
+    )
+    .with_sysroot(parsed.elf.linking.sysroot.as_deref());
     let output_transaction = OutputTransaction::default();
     let execution = bald_elf_driver::LinkExecution {
         runtime: bald_elf_prepare::LinkRuntime {
@@ -900,10 +901,10 @@ fn link<'arg: 'link, 'link>(
             };
         }
         InputFormat::Elf => {
-            if !args.common.llvm_options.is_empty() || args.macho.lto_adapter.is_some() {
+            if args.macho.lto_adapter.is_some() {
                 return Err(bald_error::message(
                     ErrorKind::UnsupportedFeature,
-                    "use --plugin-opt for ELF LTO backend options",
+                    "--lto-adapter is not supported for ELF; use --plugin to select the LTO plugin",
                 ));
             }
         }

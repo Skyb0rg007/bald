@@ -671,7 +671,9 @@ fn expand_input_script<'link>(
         let resolved = if let Some(lib) = entry.path.strip_prefix("-l") {
             find_library(context.input, lib, context.lib_dirs, context.static_mode)?
         } else {
-            let direct = PathBuf::from(&entry.path);
+            let direct = context
+                .input
+                .script_input_path(Path::new(path), Path::new(&entry.path));
             if direct.is_absolute() {
                 probe(context.input, direct).unwrap_or_else(|path| path)
             } else {

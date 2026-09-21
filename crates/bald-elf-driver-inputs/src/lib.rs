@@ -227,12 +227,12 @@ pub fn check_shlib_undefined<'link>(
     if !dynamic_linker.is_empty()
         && let Some(parent) = Path::new(dynamic_linker).parent()
     {
-        dirs.push(parent.to_path_buf());
+        dirs.push(input_context.system_path(parent));
     }
     dirs.extend(
         ["/lib64", "/usr/lib64", "/lib", "/usr/lib"]
             .iter()
-            .map(PathBuf::from),
+            .map(|path| input_context.system_path(Path::new(path))),
     );
     let mut seen: rustc_hash::FxHashSet<Vec<u8>> =
         retained.iter().map(|name| name.to_vec()).collect();
@@ -314,12 +314,9 @@ pub fn check_shlib_undefined<'link>(
                 }
             });
         let Some(path) = found else {
-            // ld warns and carries on; whatever it could not rule out is
-            // reported below on its own.
-            diagnostics.warn(format_args!(
-                "{text}, needed by {from}, not found (try -rpath-link)"
-            ));
-            continue;
+            // An unavailable dependency may supply any remaining import.
+            // Like mold and lld, only diagnose a complete dependency closure.
+            return Ok(());
         };
         let Ok(data) = mmap_input(input_context, &path) else {
             continue;

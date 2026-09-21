@@ -34,6 +34,9 @@ pub(super) fn handle<'a>(
             "{arg}: empty or invalid LLVM option"
         );
         state.common.llvm_options.push(option.to_owned());
+        // ELF uses the linker-plugin interface; native Mach-O/PE LTO uses
+        // common.llvm_options. Keep ELF aliases interleaved with -plugin-opt.
+        state.elf_link.plugin_opts.push(option.to_owned());
         return Ok(true);
     }
     if let Some(level) = arg
@@ -54,6 +57,7 @@ pub(super) fn handle<'a>(
             .llvm_options
             .retain(|option| !matches!(option.as_str(), "-O0" | "-O1" | "-O2" | "-O3"));
         state.common.llvm_options.push(format!("-O{level}"));
+        state.elf_link.plugin_opts.push(format!("O{level}"));
         return Ok(true);
     }
     Ok(false)

@@ -1,0 +1,15 @@
+[package]
+name = "bald-input-relocations"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-binary-read = { path = "../bald-binary-read" }
+bald-input-storage = { path = "../bald-input-storage" }
+
+[lints]
+workspace = true

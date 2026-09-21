@@ -42,6 +42,9 @@ def main():
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--require-wins", action="store_true")
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--large-cpp-suite", choices=["mold-readme", "article"],
+                        default="mold-readme")
+    parser.add_argument("--reference", type=Path, help="large-C++ export reference linker")
     args = parser.parse_args()
     destination = args.output_dir.resolve()
     destination.mkdir(parents=True, exist_ok=True)
@@ -101,6 +104,8 @@ def main():
         command = [
             sys.executable,
             str(ROOT / "bench-large-cpp.py"),
+            "--suite",
+            args.large_cpp_suite,
             "--inputs",
             str(args.large_cpp_inputs.resolve()),
             "--bald",
@@ -110,6 +115,8 @@ def main():
             "--json",
             str(large),
         ]
+        if args.reference:
+            command.extend(["--reference", str(args.reference.resolve())])
         for rival in args.rival:
             command.extend(["--rival", rival])
         subprocess.run(command, check=True)

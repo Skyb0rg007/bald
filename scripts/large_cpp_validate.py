@@ -1,9 +1,33 @@
 """Untimed application smoke checks for the large-C++ corpus."""
 
+import platform
 import re
+import struct
 import subprocess
 
 from bench_env import controlled_environment
+
+
+def optional_reference_exports(workload):
+    """Known linker-generated export differences in the pinned corpus."""
+    names = {"_end", "_edata", "__bss_start"}
+    if workload in ("tensorflow-debug", "tensorflow-release"):
+        # TensorFlow's version script localizes these boundaries. GNU ld and
+        # Mold honor it; LLD 22 synthesizes exported boundaries afterwards.
+        # Keep this exception specific to the two audited corpus inputs.
+        names |= {"__start_linkarr_upb_AllExts", "__stop_linkarr_upb_AllExts"}
+    return names
+
+
+def elf_identity(output):
+    """Compare ABI identity without requiring target execution on this host."""
+    with output.open("rb") as source:
+        header = source.read(20)
+    if (len(header) != 20 or header[:4] != b"\x7fELF"
+            or header[4] not in (1, 2) or header[5] not in (1, 2)):
+        raise ValueError("unsupported ELF header")
+    kind, machine = struct.unpack_from("<HH" if header[5] == 1 else ">HH", header, 16)
+    return {"class": header[4], "endianness": header[5], "type": kind, "machine": machine}
 
 
 def runtime_environment(workload, cwd, root):
@@ -32,17 +56,27 @@ def runtime_environment(workload, cwd, root):
 
 
 def smoke(workload, output, env, root):
+    identity = elf_identity(output)
+    host_machine = {"x86_64": 62, "aarch64": 183}.get(platform.machine())
+    if identity["machine"] != host_machine:
+        return {"status": "not-run", "reason": "cross-target output", "elf_identity": identity}
+    # Firefox/LibreOffice/PyTorch/TensorFlow bundles link libraries, and Chromium
+    # requires its application runtime. Never execute a DSO as an executable.
+    if not workload.startswith(("clang-", "blender-", "godot-")):
+        return {"status": "not-run", "reason": "requires application runtime",
+                "elf_identity": identity}
     result = subprocess.run(
         [str(output), "--version"], env=env, capture_output=True, text=True, timeout=30
     )
     record = {
+        "status": "passed" if result.returncode == 0 else "failed",
         "exit_code": result.returncode,
         "stdout": result.stdout,
         "stderr": result.stderr,
     }
     if result.returncode:
         raise RuntimeError(f"{workload} runtime smoke failed: {record}")
-    if workload == "clang-release":
+    if workload.startswith("clang-"):
         source = root / "smoke.c"
         executable = root / "smoke"
         source.write_text("int main(void) { volatile int x=6; return x*7 != 42; }\n")
@@ -67,7 +101,7 @@ def smoke(workload, output, env, root):
     return record
 
 
-def validate_reused_bytes(command, cwd, output, env):
+def validate_reused_bytes(command, cwd, output, env, *, require_same_inode=True):
     """A full link must overwrite stale bytes, including section padding."""
     from bench_manifest import sha256
 
@@ -83,8 +117,10 @@ def validate_reused_bytes(command, cwd, output, env):
     subprocess.run(command, cwd=cwd, env=env, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300)
     final = output.stat()
-    if (stat.st_dev, stat.st_ino) != (final.st_dev, final.st_ino):
+    retained = (stat.st_dev, stat.st_ino) == (final.st_dev, final.st_ino)
+    if require_same_inode and not retained:
         raise RuntimeError("poisoned reused output inode was replaced")
     if sha256(output, fresh=True) != expected:
         raise RuntimeError("reused output retains stale bytes or differs from the fresh link")
-    return {"sha256": expected, "bytes": stat.st_size, "poisoned_reuse": "passed"}
+    return {"sha256": expected, "bytes": stat.st_size, "poisoned_reuse": "passed",
+            "inode_retained": retained}

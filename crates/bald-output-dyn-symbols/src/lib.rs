@@ -209,7 +209,14 @@ pub fn write_symbols<'link>(
             ),
             bald_resolve_types::Definition::LinkerDefined => (
                 (STB_GLOBAL << 4) | STT_NOTYPE,
-                SHN_ABS,
+                bald_resolve_types::start_stop_target(g.name)
+                    .and_then(|name| {
+                        layout
+                            .outsecs
+                            .iter()
+                            .position(|section| section.name.as_ref() == name)
+                    })
+                    .map_or(SHN_ABS, |section| sec_shndx[section]),
                 0,
                 g.value.resolved_value(),
             ),

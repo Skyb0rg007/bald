@@ -28,7 +28,7 @@ are the catalog.
 | Qualify the final changes on the full captured-app corpus | `uv run --script scripts/bench-captured-apps.py --help` | 144 links from 133 projects; [latest ext4 comparison](results/ext4-qualification-2026-09-20/README.md). |
 | Run the complete application corpus | `uv run --script scripts/bench-corpus.py --help` | Requires captured applications plus the fixed 16-case large-C++ matrix; `--require-wins` rejects any loss, inconclusive interval, or recorded error. |
 | Prepare large C++ inputs | `uv run --script scripts/prepare-large-cpp-corpus.py --help` | Verifies the pinned archive and writes a content-addressed input manifest. |
-| Compare large C++ workloads | `uv run --script scripts/bench-large-cpp.py --help` | Four workloads, fresh/reused output, fork/no-fork; runtime, export, hash, inode and poisoned-output checks. |
+| Compare large C++ workloads | `uv run --script scripts/bench-large-cpp.py --help` | 21 Mold README workloads (legacy article suite: four), fresh/existing output, fork/no-fork; runtime, export, hash, inode behavior and poisoned-output checks. Supports verified resume. |
 | Diagnose a Bald candidate on large C++ inputs | `uv run --script scripts/bench-article.py --help` | Paired same-output candidate/control measurements. |
 | Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers, including native-engine Reld when present. |
 | Measure section-ordering effects | `uv run --script scripts/bench-section-ordering.py --help` | Compare SQLite/Lua startup, runtime, compressed size and full-link time; [recorded results](results/section-ordering-2026-09-19/README.md). |
@@ -295,3 +295,14 @@ Additional WebAssembly acceptance tools:
 - `test-wasm-package-isolated.py --runtime-lib-dir DIR`: test with an older Linux userspace's libraries and loader.
 - `bench-wasm-captured.py`: reuse isolated-link measurement on identical captured Emscripten inputs.
 - `wasm-lto-archive-corpus.py`: prepare a mostly-unused bitcode archive for memory/performance checks.
+
+### Mold README workload coverage
+
+`prepare-large-cpp-corpus.py` and `bench-large-cpp.py` default to the full
+21-workload Mold README suite (84 fresh/reuse × fork/no-fork cells), including
+ARM64 Chromium and Firefox. `bench-corpus.py` includes this full group.
+Use `--suite article` on preparation and the individual runner for the previous
+four-workload group. See [the benchmark guide](../BENCHMARKS.md) for input
+provenance, reference-linker selection, runtime-check limits and the win gate.
+Run `python3 scripts/test-bench-mold-readme.py` and
+`python3 scripts/test-large-cpp-corpus.py` to check the harness.

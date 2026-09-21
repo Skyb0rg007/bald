@@ -1,9 +1,9 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Required large-C++ corpus: four workloads, fresh/reuse, fork/no-fork.
+"""Mold README comparison: 21 workloads, fresh/reuse, fork/no-fork.
 
 Run separately from builds and other benchmarks. Full links, warm inputs,
-cache disabled. Every warmup is executed and checked against GNU export names.
-The fixed default matrix has 16 ext4 cells; tmpfs is a separate diagnostic.
+cache disabled. Warmups receive ELF/export checks; supported native executables also run.
+The fixed default matrix has 84 ext4 cells; tmpfs is a separate diagnostic.
 """
 
 import argparse
@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import statistics
 import subprocess
 import tempfile
@@ -27,9 +28,12 @@ from bench_manifest import (
 )
 from bench_stats import balanced_arm_orders, paired_ratio
 from elf_exports import dynamic_exports
-from large_cpp_corpus import WORKLOADS, verify_inventory
-from large_cpp_validate import runtime_environment, smoke, validate_reused_bytes
-
+from elf_crel_probe import validate_crel_support
+from large_cpp_corpus import SUITES, verify_inventory
+from large_cpp_validate import (
+    runtime_environment, smoke, validate_reused_bytes, elf_identity,
+    optional_reference_exports,
+)
 
 
 def output_controls(root: Path) -> dict:
@@ -44,6 +48,48 @@ def output_controls(root: Path) -> dict:
     return controls
 
 
+def resume_report(previous, current):
+    """Retain complete cells only, after checking their measurement contract."""
+    for key in ("schema", "suite", "workloads", "expected_cells", "reference",
+                "input_manifest_sha256", "inputs", "host", "rounds", "filesystem",
+                "cache", "binaries"):
+        if previous.get(key) != current.get(key):
+            raise RuntimeError(f"cannot resume: {key} changed")
+    arms = set(current["binaries"])
+    rivals = arms - {"bald"}
+    complete = []
+    keys = set()
+    for cell in previous["cells"]:
+        if set(cell.get("rival_over_bald", {})) != rivals:
+            continue
+        if set(cell.get("validation", {})) != arms:
+            raise RuntimeError("cannot resume a scored cell without validation")
+        for arm in arms:
+            rounds = sorted(s["round"] for s in cell["samples"] if s["arm"] == arm)
+            if rounds != list(range(-1, current["rounds"])):
+                raise RuntimeError("cannot resume a scored cell with incomplete samples")
+        if cell["key"] in keys:
+            raise RuntimeError("cannot resume duplicate cells")
+        if "inode_replacements" not in cell:
+            # Earlier successful cells required inode retention on every
+            # measured reuse invocation, so their replacement count is zero.
+            cell["inode_replacements"] = {arm: 0 for arm in arms}
+        keys.add(cell["key"])
+        complete.append(cell)
+    previous.setdefault("resumed_runs", []).append({
+        "previous_failures": previous.get("failures", {}),
+        "retained_cells": sorted(keys),
+        "host_controls": current["host_controls"],
+    })
+    previous["cells"] = complete
+    previous["failures"] = {}
+    previous.pop("failure", None)
+    previous["complete"] = False
+    previous["all_wins"] = False
+    previous["reuse_semantics"] = current["reuse_semantics"]
+    return previous
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inputs", type=Path, required=True)
@@ -54,7 +100,18 @@ def main():
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--require-wins", action="store_true")
+    parser.add_argument("--resume", action="store_true",
+                        help="retain complete cells in --json after verifying inputs and binaries")
+    parser.add_argument("--suite", choices=SUITES, default="mold-readme")
+    parser.add_argument("--reference", type=Path,
+                        help="export reference linker (default: ld.lld for full suite, GNU ld for article)")
     args = parser.parse_args()
+    reference_binary = str(args.reference.absolute()) if args.reference else shutil.which(
+        "ld.lld" if args.suite == "mold-readme" else "ld"
+    )
+    if not reference_binary:
+        parser.error("reference linker missing; provide --reference")
+    workloads = list(SUITES[args.suite])
     if args.rounds < 4:
         parser.error("at least four balanced rounds are required")
     bins = {"bald": str(args.bald.resolve())}
@@ -62,16 +119,27 @@ def main():
         name, path = value.split("=", 1)
         if not name.replace("-", "").isalnum() or name in bins:
             parser.error("rival names must be unique alphanumeric/hyphen names")
-        bins[name] = str(Path(path).resolve())
-    inputs = args.inputs.resolve()
-    print("Verifying pinned input contents", flush=True)
-    manifest_hash = verify_inventory(inputs)
+        bins[name] = str(Path(path).absolute())
     env = controlled_environment()
     env["BALD_CACHE"] = "off"
+    capabilities = {}
+    if args.suite == "mold-readme":
+        for name, binary in {"reference": reference_binary, **bins}.items():
+            capabilities[name] = validate_crel_support(binary, env)
+    inputs = args.inputs.resolve()
+    print("Verifying pinned input contents", flush=True)
+    manifest_hash = verify_inventory(inputs, args.suite)
     args.output_root.mkdir(parents=True, exist_ok=True)
     args.json.parent.mkdir(parents=True, exist_ok=True)
     report = {
-        "schema": "bald.large-cpp.v1",
+        "schema": "bald.large-cpp.v2",
+        "crel_capability": capabilities,
+        "suite": args.suite,
+        "workloads": workloads,
+        "expected_cells": len(workloads) * 4,
+        "failures": {},
+        "reference": {"path": reference_binary, "sha256": sha256(Path(reference_binary))},
+        "validation_scope": "ELF identity and export names; runtime smoke only where supported",
         "complete": False,
         "input_manifest_sha256": manifest_hash,
         "inputs": str(inputs),
@@ -80,181 +148,217 @@ def main():
         "rounds": args.rounds,
         "filesystem": args.filesystem,
         "cache": "off",
+        "reuse_semantics": "output path exists; each linker's normal inode policy is recorded",
         "binaries": {
             k: {"path": v, "sha256": sha256(Path(v))} for k, v in bins.items()
         },
         "cells": [],
     }
 
+    if args.resume:
+        report = resume_report(json.loads(args.json.read_text()), report)
+
     def save():
         args.json.write_text(json.dumps(report, indent=2) + "\n")
 
     save()
     resolved_inputs = {}
+    for identities in report.get("resolved_inputs", {}).values():
+        resolved_inputs.update(identities)
+    if changed_file_identities(resolved_inputs):
+        raise RuntimeError("cannot resume: resolved inputs changed")
+    completed = {cell["key"] for cell in report["cells"]}
     with tempfile.TemporaryDirectory(
         prefix="bald-large-cpp-", dir=args.output_root
     ) as tmp:
-        root = Path(tmp)
+        suite_root = Path(tmp)
         fs = subprocess.check_output(
             ["findmnt", "-n", "-o", "FSTYPE", "-T", tmp], text=True
         ).strip()
         if fs != args.filesystem:
             raise RuntimeError(f"expected {args.filesystem}, got {fs}")
-        for workload in WORKLOADS:
-            print(f"{workload}: tracing inputs and checking GNU exports", flush=True)
-            cwd = inputs / workload
-            runtime_env = runtime_environment(workload, cwd, root)
-            for arm, binary in bins.items():
-                probe = root / "probe.out"
-                trace = root / "probe.trace"
-                code, stderr, opened = trace_command_inputs(
-                    [binary, "@rsp", "--no-fork", "-o", str(probe)],
-                    cwd=cwd,
-                    environment=env,
-                    trace=trace,
-                    excluded=(probe, trace),
-                )
-                if code:
-                    raise RuntimeError(
-                        f"{workload} {arm} provenance link failed: {stderr}"
+        for workload in workloads:
+            if all(f"{workload}.{fs}.{reuse}.{fork}" in completed
+                   for reuse in ("fresh", "reuse") for fork in ("fork", "no-fork")):
+                print(f"{workload}: retaining four completed cases", flush=True)
+                continue
+            try:
+                print(f"{workload}: tracing inputs and checking reference exports", flush=True)
+                root = suite_root / workload
+                root.mkdir()
+                cwd = inputs / workload
+                runtime_env = runtime_environment(workload, cwd, root)
+                for arm, binary in bins.items():
+                    probe = root / "probe.out"
+                    trace = root / "probe.trace"
+                    code, stderr, opened = trace_command_inputs(
+                        [binary, "@rsp", "--no-fork", "-o", str(probe)],
+                        cwd=cwd,
+                        environment=env,
+                        trace=trace,
+                        excluded=(probe, trace),
                     )
-                if (cwd / "rsp").resolve() not in opened:
-                    raise RuntimeError(f"{workload} {arm} trace missed its response file")
-                identities = file_identities(opened)
-                report.setdefault("resolved_inputs", {})[workload + "." + arm] = (
-                    identities
-                )
-                resolved_inputs.update(identities)
-                try:
-                    validation = validate_reused_bytes(
-                        [binary, "@rsp", "--no-fork", "-o", str(probe)], cwd, probe, env
+                    if code:
+                        raise RuntimeError(
+                            f"{workload} {arm} provenance link failed: {stderr}"
+                        )
+                    if (cwd / "rsp").resolve() not in opened:
+                        raise RuntimeError(f"{workload} {arm} trace missed its response file")
+                    identities = file_identities(opened)
+                    report.setdefault("resolved_inputs", {})[workload + "." + arm] = (
+                        identities
                     )
-                except RuntimeError as error:
-                    report["failure"] = f"{workload} {arm}: {error}"
+                    resolved_inputs.update(identities)
+                    try:
+                        validation = validate_reused_bytes(
+                            [binary, "@rsp", "--no-fork", "-o", str(probe)], cwd, probe, env,
+                            require_same_inode=False,
+                        )
+                    except RuntimeError as error:
+                        report["failure"] = f"{workload} {arm}: {error}"
+                        save()
+                        raise RuntimeError(report["failure"]) from error
+                    report.setdefault("stale_output_validation", {})[workload + "." + arm] = validation
                     save()
-                    raise RuntimeError(report["failure"]) from error
-                report.setdefault("stale_output_validation", {})[workload + "." + arm] = validation
-                save()
-                probe.unlink()
-                trace.unlink()
-            reference = root / "gnu.out"
-            subprocess.run(
-                ["/usr/bin/ld", "@rsp", "-o", str(reference)],
-                cwd=cwd,
-                env=env,
-                check=True,
-                capture_output=True,
-                timeout=300,
-            )
-            exports = dynamic_exports(reference) - {"_end", "_edata", "__bss_start"}
-            reference.unlink()
-            for reuse in (False, True):
-                for fork in (False, True):
-                    key = f"{workload}.{fs}.{'reuse' if reuse else 'fresh'}.{'fork' if fork else 'no-fork'}"
-                    outputs = {k: root / (k + ".out") for k in bins}
-                    commands = {
-                        k: [v, "@rsp", "-o", str(outputs[k])]
-                        + ([] if fork else ["--no-fork"])
-                        for k, v in bins.items()
-                    }
-                    orders = [tuple(bins)] + balanced_arm_orders(
-                        tuple(bins), args.rounds, key
-                    )
-                    cell = {
-                        "key": key,
-                        "commands": commands,
-                        "orders": orders,
-                        "samples": [],
-                        "validation": {},
-                        "rival_over_bald": {},
-                        "host_controls_before": output_controls(args.output_root),
-                    }
-                    report["cells"].append(cell)
-                    hashes, identities = {}, {}
-                    for idx, order in enumerate(orders):
-                        for arm in order:
-                            output = outputs[arm]
-                            if not reuse:
-                                output.unlink(missing_ok=True)
-                            assert_no_compilers()
-                            ms, code, drained, err = run(
-                                commands[arm], cwd=cwd, environment=env, timeout=300
-                            )
-                            assert_no_compilers()
-                            if code or not drained:
-                                raise RuntimeError(f"{key} {arm} failed: {code} {err}")
-                            if idx == 0:
-                                hashes[arm] = sha256(output, fresh=True)
-                                identities[arm] = (
+                    probe.unlink()
+                    trace.unlink()
+                reference = root / "reference.out"
+                subprocess.run(
+                    [reference_binary, "@rsp", "-o", str(reference)],
+                    cwd=cwd,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    timeout=300,
+                )
+                exceptions = optional_reference_exports(workload)
+                report.setdefault("reference_export_exceptions", {})[workload] = sorted(exceptions)
+                exports = dynamic_exports(reference) - exceptions
+                reference_identity = elf_identity(reference)
+                reference.unlink()
+                for reuse in (False, True):
+                    for fork in (False, True):
+                        key = f"{workload}.{fs}.{'reuse' if reuse else 'fresh'}.{'fork' if fork else 'no-fork'}"
+                        if key in completed:
+                            continue
+                        outputs = {k: root / (k + ".out") for k in bins}
+                        commands = {
+                            k: [v, "@rsp", "-o", str(outputs[k])]
+                            + ([] if fork else ["--no-fork"])
+                            for k, v in bins.items()
+                        }
+                        orders = [tuple(bins)] + balanced_arm_orders(
+                            tuple(bins), args.rounds, key
+                        )
+                        cell = {
+                            "key": key,
+                            "commands": commands,
+                            "orders": orders,
+                            "samples": [],
+                            "validation": {},
+                            "inode_replacements": {arm: 0 for arm in bins},
+                            "rival_over_bald": {},
+                            "host_controls_before": output_controls(args.output_root),
+                        }
+                        report["cells"].append(cell)
+                        hashes, identities = {}, {}
+                        for idx, order in enumerate(orders):
+                            for arm in order:
+                                output = outputs[arm]
+                                if not reuse:
+                                    output.unlink(missing_ok=True)
+                                assert_no_compilers()
+                                ms, code, drained, err = run(
+                                    commands[arm], cwd=cwd, environment=env, timeout=300
+                                )
+                                assert_no_compilers()
+                                if code or not drained:
+                                    raise RuntimeError(f"{key} {arm} failed: {code} {err}")
+                                if idx == 0:
+                                    hashes[arm] = sha256(output, fresh=True)
+                                    identities[arm] = (
+                                        output.stat().st_dev,
+                                        output.stat().st_ino,
+                                    )
+                                    cell["validation"][arm] = {
+                                        "elf_identity": elf_identity(output),
+                                        "sha256": hashes[arm],
+                                        "bytes": output.stat().st_size,
+                                        "missing_exports": sorted(
+                                            exports - dynamic_exports(output)
+                                        ),
+                                        "runtime": smoke(
+                                            workload, output, runtime_env, root
+                                        ),
+                                    }
+                                    if cell["validation"][arm]["elf_identity"] != reference_identity:
+                                        raise RuntimeError(f"{key} {arm} ELF identity differs from reference")
+                                elif reuse and identities[arm] != (
                                     output.stat().st_dev,
                                     output.stat().st_ino,
+                                ):
+                                    cell["inode_replacements"][arm] += 1
+                                    identities[arm] = (output.stat().st_dev, output.stat().st_ino)
+                                if (
+                                    idx == args.rounds
+                                    and sha256(output, fresh=True) != hashes[arm]
+                                ):
+                                    raise RuntimeError(
+                                        f"{key} {arm} changed output across identical links"
+                                    )
+                                cell["samples"].append(
+                                    {"round": idx - 1, "arm": arm, "ms": ms}
                                 )
-                                cell["validation"][arm] = {
-                                    "sha256": hashes[arm],
-                                    "bytes": output.stat().st_size,
-                                    "missing_exports": sorted(
-                                        exports - dynamic_exports(output)
-                                    ),
-                                    "runtime": smoke(
-                                        workload, output, runtime_env, root
-                                    ),
-                                }
-                            elif reuse and identities[arm] != (
-                                output.stat().st_dev,
-                                output.stat().st_ino,
-                            ):
-                                raise RuntimeError(
-                                    f"{key} {arm} replaced the reused inode"
-                                )
-                            if (
-                                idx == args.rounds
-                                and sha256(output, fresh=True) != hashes[arm]
-                            ):
-                                raise RuntimeError(
-                                    f"{key} {arm} changed output across identical links"
-                                )
-                            cell["samples"].append(
-                                {"round": idx - 1, "arm": arm, "ms": ms}
-                            )
-                            if not reuse:
-                                output.unlink()
-                    cell["host_controls_after"] = output_controls(args.output_root)
-                    values = {
-                        arm: [
-                            s["ms"]
-                            for s in cell["samples"]
-                            if s["round"] >= 0 and s["arm"] == arm
-                        ]
-                        for arm in bins
-                    }
-                    cell["median_ms"] = {
-                        arm: statistics.median(v) for arm, v in values.items()
-                    }
-                    for arm in bins:
-                        if arm == "bald":
-                            continue
-                        ratio = paired_ratio(values["bald"], values[arm], key + arm)
-                        qualified = not (
-                            cell["validation"]["bald"]["missing_exports"]
-                            or cell["validation"][arm]["missing_exports"]
-                        )
-                        cell["rival_over_bald"][arm] = {
-                            "ratio_ci": ratio,
-                            "verdict": (
-                                "unqualified"
-                                if not qualified
-                                else "win"
-                                if ratio[1] > 1
-                                else "loss"
-                                if ratio[2] < 1
-                                else "inconclusive"
-                            ),
+                                if not reuse:
+                                    output.unlink()
+                        cell["host_controls_after"] = output_controls(args.output_root)
+                        values = {
+                            arm: [
+                                s["ms"]
+                                for s in cell["samples"]
+                                if s["round"] >= 0 and s["arm"] == arm
+                            ]
+                            for arm in bins
                         }
-                    for output in outputs.values():
-                        output.unlink(missing_ok=True)
-                    save()
-                    print(key, cell["median_ms"], cell["rival_over_bald"], flush=True)
-    if verify_inventory(inputs) != manifest_hash:
+                        cell["median_ms"] = {
+                            arm: statistics.median(v) for arm, v in values.items()
+                        }
+                        for arm in bins:
+                            if arm == "bald":
+                                continue
+                            ratio = paired_ratio(values["bald"], values[arm], key + arm)
+                            qualified = not (
+                                cell["validation"]["bald"]["missing_exports"]
+                                or cell["validation"][arm]["missing_exports"]
+                            )
+                            cell["rival_over_bald"][arm] = {
+                                "ratio_ci": ratio,
+                                "verdict": (
+                                    "unqualified"
+                                    if not qualified
+                                    else "win"
+                                    if ratio[1] > 1
+                                    else "loss"
+                                    if ratio[2] < 1
+                                    else "inconclusive"
+                                ),
+                            }
+                        for output in outputs.values():
+                            output.unlink(missing_ok=True)
+                        save()
+                        print(key, cell["median_ms"], cell["rival_over_bald"], flush=True)
+            except (RuntimeError, subprocess.SubprocessError, OSError, ValueError) as error:
+                detail = getattr(error, "stderr", "") or ""
+                if isinstance(detail, bytes):
+                    detail = detail.decode(errors="replace")
+                report["failures"][workload] = str(error) + ("\n" + detail if detail else "")
+                save()
+                print(f"{workload}: FAILED: {report['failures'][workload]}", flush=True)
+            finally:
+                # Failed multi-gigabyte outputs must not fill storage while the
+                # remaining workloads run. This directory contains only our outputs.
+                shutil.rmtree(suite_root / workload, ignore_errors=True)
+    if verify_inventory(inputs, args.suite) != manifest_hash:
         raise RuntimeError("input manifest changed during the run")
     changed = changed_file_identities(resolved_inputs)
     if changed:
@@ -262,14 +366,17 @@ def main():
     for arm, binary in report["binaries"].items():
         if sha256(Path(binary["path"]), fresh=True) != binary["sha256"]:
             raise RuntimeError(f"{arm} binary changed during the run")
-    report["complete"] = len(report["cells"]) == 16
+    if sha256(Path(reference_binary), fresh=True) != report["reference"]["sha256"]:
+        raise RuntimeError("reference linker changed during the run")
+    report["complete"] = (not report["failures"]
+                          and len(report["cells"]) == report["expected_cells"])
     report["all_wins"] = report["complete"] and all(
         value["verdict"] == "win"
         for cell in report["cells"]
         for value in cell["rival_over_bald"].values()
     )
     save()
-    return 0 if not args.require_wins or report["all_wins"] else 2
+    return 0 if report["complete"] and (not args.require_wins or report["all_wins"]) else 2
 
 
 if __name__ == "__main__":

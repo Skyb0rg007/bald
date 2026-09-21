@@ -213,7 +213,11 @@ impl<'a> TopParser for Parser<'a> {
                 continue;
             }
             let save = self.pos;
-            let w = self.word()?;
+            let rooted = self.eat("=");
+            let mut w = self.word()?;
+            if rooted {
+                w.insert(0, '=');
+            }
             if w == "AS_NEEDED" {
                 self.file_group(out, true)?;
                 continue;

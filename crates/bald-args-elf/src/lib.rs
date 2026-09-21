@@ -351,7 +351,7 @@ pub struct LinkingArgs {
     /// -plugin <path>: the LTO plugin shared object (GCC's liblto_plugin.so
     /// or LLVM's LLVMgold.so). collect2 passes this on every link.
     pub plugin: Option<String>,
-    /// -plugin-opt=<opt> arguments forwarded to the plugin verbatim.
+    /// Plugin options in command-line order, including `-mllvm` and `--lto-O` aliases.
     pub plugin_opts: Vec<String>,
 }
 
@@ -554,6 +554,8 @@ impl MemtagMode {
 /// three more.
 #[derive(Default)]
 pub struct ZFlags {
+    /// Reject links that require a COPY relocation.
+    pub no_copy_reloc: bool,
     /// DT_FLAGS_1 bits asked for by name (`-z nodelete`, `-z interpose`, ...).
     pub dt_flags_1: u64,
     /// DT_FLAGS bits that come with them (`-z origin` sets DF_ORIGIN too).

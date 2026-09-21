@@ -206,6 +206,8 @@ pub const SHT_PROGBITS: u32 = 1;
 pub const SHT_SYMTAB: u32 = 2;
 pub const SHT_STRTAB: u32 = 3;
 pub const SHT_RELA: u32 = 4;
+/// LLVM compact relocation tables (experimental ELF section type).
+pub const SHT_CREL: u32 = 0x4000_0014;
 /// Relocations without addends. None of bald's architectures use these for
 /// code, but LLVM's call-graph profile section names its symbols with one.
 pub const SHT_REL: u32 = 9;

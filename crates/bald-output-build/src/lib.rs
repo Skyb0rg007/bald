@@ -370,6 +370,11 @@ pub fn build_jobs<'link>(
     let validated = validate_job_inputs(files, layout)?;
     let starts_len = validated.starts_len;
     let record = record && cache_session.is_enabled();
+    // With split DWARF/orphan sections the file-by-output matrix can require
+    // hundreds of gigabytes while almost every entry is zero.
+    if nsec > 256 && starts_len > 1 << 20 {
+        return build_sparse_jobs(cache_session, files, layout, validated, record);
+    }
     #[repr(transparent)]
     #[derive(Clone, Copy)]
     struct InlineU32(u32);
@@ -578,6 +583,88 @@ pub fn build_jobs<'link>(
     // `total_jobs`, and each staged job advances exactly one cursor.
     let jobs = unsafe { jobs.assume_init() };
     Ok((jobs, spans))
+}
+
+/// Keep one record per real contribution when a dense prefix matrix is wasteful.
+fn build_sparse_jobs(
+    cache_session: cache::CacheRecorder<'_>,
+    files: &[FileRef<'_>],
+    layout: JobLayout<'_, '_>,
+    validated: ValidatedJobInputs,
+    record: bool,
+) -> Result<(Vec<Job>, Vec<JobSpan>)> {
+    let per_file: Vec<Vec<(OutputSectionId, Job)>> = files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, object)| {
+            let mut jobs = Vec::new();
+            let mut records = Vec::new();
+            for (si, section) in object.sections.iter().enumerate() {
+                let placement = &layout.placements[fi][si];
+                let Some(output_id) = placement.out_sec.output_section() else {
+                    continue;
+                };
+                let output = &layout.outsecs[output_id.index()];
+                let input = InputSectionId::from_usize_unchecked(fi, si);
+                if section.sh_type == SHT_NOBITS
+                    || section.sh_size == 0
+                    || output.is_nobits()
+                    || output.flags & SHF_COMPRESSED != 0
+                    || layout.icf_folded.contains(&input)
+                {
+                    continue;
+                }
+                let offset = output.offset + placement.offset;
+                let size = object.section_geometry(si).0 - layout.deletions.total(input);
+                jobs.push((
+                    output_id,
+                    Job {
+                        section: input,
+                        output: validated.output_range(offset, size),
+                        addr: output.addr + placement.offset,
+                    },
+                ));
+                if record {
+                    records.push(SectionCopyRecord::new(
+                        SectionId::from_usize_unchecked(si),
+                        offset,
+                        size,
+                    ));
+                }
+            }
+            if record && !records.is_empty() {
+                cache::record_jobs(cache_session, object.cache_record, records);
+            }
+            jobs
+        })
+        .collect();
+    let count: usize = per_file.iter().map(Vec::len).sum();
+    let mut grouped = Vec::with_capacity(count);
+    for mut jobs in per_file {
+        grouped.append(&mut jobs);
+    }
+    // Stable order inside a section is input-file order then input-section order,
+    // exactly as in the dense prefix/scatter path.
+    grouped.par_sort_unstable_by_key(|(output, job)| {
+        (
+            layout.outsecs[output.index()].offset,
+            output.index(),
+            job.section.file().index(),
+            job.section.section().index(),
+        )
+    });
+    let mut spans = Vec::new();
+    let mut begin = 0;
+    while begin < grouped.len() {
+        let output = grouped[begin].0;
+        let mut end = begin + 1;
+        while end < grouped.len() && grouped[end].0 == output {
+            end += 1;
+        }
+        spans.push(JobSpan::new(output, begin as u32, (end - begin) as u32));
+        begin = end;
+    }
+    Ok((grouped.into_iter().map(|(_, job)| job).collect(), spans))
 }
 
 #[derive(Clone, Copy)]

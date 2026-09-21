@@ -262,6 +262,7 @@ pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>
                             | bald_elf::SHT_STRTAB
                             | bald_elf::SHT_REL
                             | bald_elf::SHT_RELA
+                            | bald_elf::SHT_CREL
                             | bald_elf::SHT_GROUP
                             | bald_elf::SHT_SYMTAB_SHNDX
                             | bald_elf::SHT_LLVM_ADDRSIG

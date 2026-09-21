@@ -1,8 +1,8 @@
 //! Input-section naming, filtering, and warning policy.
 
 use bald_elf::{
-    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NULL, SHT_PROGBITS,
-    SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NULL,
+    SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::Shdr;
 use bald_input_types::{ObjectFile, incremental_slot_of};
@@ -372,6 +372,7 @@ pub fn name_irrelevant_type(sh_type: u32) -> bool {
             | SHT_SYMTAB
             | SHT_STRTAB
             | SHT_RELA
+            | SHT_CREL
             // SHT_REL: bald's architectures all use RELA, so the only REL
             // tables in their objects belong to something else — LLVM's
             // call-graph profile names its symbols with one. Copying it

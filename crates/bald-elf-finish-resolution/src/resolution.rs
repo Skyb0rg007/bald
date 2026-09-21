@@ -126,8 +126,6 @@ pub fn run<'link>(
                 undefined,
                 no_undefined: resolve.no_undefined,
                 unresolved: resolve.unresolved,
-                undef_action: resolve.undef_action,
-                ignore_unresolved: resolve.ignore_unresolved,
                 just_symbols: &just_symbols,
                 script_symbols: &script_symbols,
             },
@@ -223,7 +221,7 @@ pub fn run<'link>(
     let resolve_arm = resolve_arm?;
     let pre_core = pre_core?;
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
-    let (resolution, merge_roots) = match resolve_arm {
+    let (mut resolution, merge_roots) = match resolve_arm {
         ResolveArm::GcOverlapped { resolution, early } => {
             timer.phase("resolve");
             let merge_roots = bald_gc_mark::gc_finish(
@@ -248,6 +246,17 @@ pub fn run<'link>(
             (resolution, None)
         }
     };
+    resolve_run::diagnose_live_undefined(
+        diagnostics,
+        &mut resolution,
+        resolve_run::UndefinedDiagnosticInputs {
+            files,
+            discarded: &discarded,
+            unresolved: resolve.unresolved,
+            undef_action: resolve.undef_action,
+            ignore_unresolved: resolve.ignore_unresolved,
+        },
+    )?;
     if let Some(before) = before_gc {
         report_collected_sections(files, &before, &discarded);
     }

@@ -6,7 +6,7 @@
 //! hidden hot-path telemetry. The normal automatic router shares the lifecycle
 //! vocabulary below but never enables recording.
 
-use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHT_NOBITS, SHT_RELA};
+use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHT_CREL, SHT_NOBITS, SHT_RELA};
 use bald_input_types::{FileRef, LoadedFile, RawInput};
 use bald_timing::PhaseSample;
 use std::fmt::Write as _;
@@ -325,12 +325,15 @@ impl WorkloadRecord {
                 .saturating_add(file.comdat_groups.len() as u64);
             for section in file.sections {
                 let size = section.sh_size;
-                if section.sh_type == SHT_RELA {
-                    self.live.relocations = self
-                        .live
-                        .relocations
-                        .saturating_add(size / std::mem::size_of::<bald_elf_abi::Rela>() as u64);
-                }
+                let relocations = match section.sh_type {
+                    SHT_RELA => size / std::mem::size_of::<bald_elf_abi::Rela>() as u64,
+                    SHT_CREL => file
+                        .relas
+                        .get(section.sh_info as usize)
+                        .map_or(0, |relas| relas.len() as u64),
+                    _ => 0,
+                };
+                self.live.relocations = self.live.relocations.saturating_add(relocations);
                 if section.sh_flags & SHF_ALLOC != 0 {
                     self.live.alloc_sections += 1;
                     if section.sh_type != SHT_NOBITS {

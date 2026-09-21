@@ -30,9 +30,6 @@ pub struct ResolveInputs<'a, 'link> {
     pub undefined: &'a [String],
     pub no_undefined: bool,
     pub unresolved: bald_args_elf::Unresolved,
-    pub undef_action: bald_args_elf::UndefAction,
-    /// Names whose absence `--ignore-unresolved-symbol` suppresses.
-    pub ignore_unresolved: &'a [String],
     /// `--just-symbols` names and addresses borrowed from another program.
     pub just_symbols: &'a [(Vec<u8>, u64)],
     /// Names assigned by a linker script: `(name, PROVIDE, HIDDEN)`.
@@ -59,11 +56,12 @@ struct UndefinedBindingInputs<'a, 'link> {
 }
 
 #[derive(Clone, Copy)]
-struct UndefinedDiagnosticInputs<'a, 'link> {
-    files: &'a [FileRef<'link>],
-    unresolved: bald_args_elf::Unresolved,
-    undef_action: bald_args_elf::UndefAction,
-    ignore_unresolved: &'a [String],
+pub struct UndefinedDiagnosticInputs<'a, 'link> {
+    pub discarded: &'a [Option<Vec<bool>>],
+    pub files: &'a [FileRef<'link>],
+    pub unresolved: bald_args_elf::Unresolved,
+    pub undef_action: bald_args_elf::UndefAction,
+    pub ignore_unresolved: &'a [String],
 }
 
 struct MergedResolution<'link> {
@@ -241,12 +239,16 @@ fn inject_explicit_definitions<'link>(
                 }
                 global.strong_ref = Some(StrongReference::Forced);
             }
+            if global.rank == RANK_UNDEF {
+                // A command-line requirement survives collection of every
+                // object section that happened to reference the same name.
+                global.strong_ref = Some(StrongReference::Forced);
+            }
         }
     });
 }
 
 struct UndefinedClassification {
-    candidates: Vec<(GlobalId, StrongReference, u8)>,
     start_stop_defined: Vec<GlobalId>,
     strong_dynamic_references: Vec<GlobalId>,
 }
@@ -287,7 +289,6 @@ fn classify_undefined<'link>(
             })
             .contains(name)
     };
-    let mut candidates = Vec::new();
     let mut start_stop_defined = Vec::new();
     let mut strong_dynamic_references = Vec::new();
     for (index, global) in globals.iter_mut().enumerate() {
@@ -300,6 +301,9 @@ fn classify_undefined<'link>(
             global.def = Definition::LinkerDefined;
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
             global.def = Definition::LinkerDefined;
+            if global.visibility == 0 {
+                global.visibility = 3; // Encapsulation symbols bind locally (STV_PROTECTED).
+            }
             start_stop_defined.push(index);
         } else if (global.visibility == 0 || inputs.relocatable)
             && let Some(dynamic) = dso_lookup(global.name, weak_ref)
@@ -331,12 +335,9 @@ fn classify_undefined<'link>(
             if matches!(global.strong_ref, Some(StrongReference::File(_))) {
                 strong_dynamic_references.push(index);
             }
-        } else if let Some(file) = global.strong_ref {
-            candidates.push((index, file, global.visibility));
         }
     }
     UndefinedClassification {
-        candidates,
         start_stop_defined,
         strong_dynamic_references,
     }
@@ -413,8 +414,13 @@ fn diagnose_undefined<'link>(
         return;
     }
     let mut referenced: FxHashSet<GlobalId> = FxHashSet::default();
+    let mut discarded_references: FxHashSet<GlobalId> = FxHashSet::default();
     for (file_index, object) in inputs.files.iter().enumerate() {
         for section in 0..object.sections.len() {
+            let dead = object.sections[section].sh_flags & SHF_ALLOC == 0
+                || inputs.discarded[file_index]
+                    .as_ref()
+                    .is_some_and(|mask| mask[section]);
             let Ok(relocations) = object.relas_for(section) else {
                 continue;
             };
@@ -424,7 +430,11 @@ fn diagnose_undefined<'link>(
                     && let Some(&global) =
                         file_globals[file_index].get(symbol - object.first_global)
                 {
-                    referenced.insert(global);
+                    if dead {
+                        discarded_references.insert(global);
+                    } else {
+                        referenced.insert(global);
+                    }
                 }
             }
         }
@@ -437,16 +447,19 @@ fn diagnose_undefined<'link>(
         if global.rank != RANK_UNDEF {
             continue;
         }
+        if matches!(reference, StrongReference::File(_))
+            && !referenced.contains(&index)
+            && (visibility == 0 || discarded_references.contains(&index))
+        {
+            strong_dynamic_references.push(index);
+            continue;
+        }
         if visibility != 0 {
             errors.push(format!(
                 "{} symbol `{}` isn't defined",
                 visibility_name(visibility),
                 String::from_utf8_lossy(global.name)
             ));
-            continue;
-        }
-        if matches!(reference, StrongReference::File(_)) && !referenced.contains(&index) {
-            strong_dynamic_references.push(index);
             continue;
         }
         let referenced_by = match reference {
@@ -506,15 +519,13 @@ pub fn resolve_finish<'link>(
         undefined,
         no_undefined,
         unresolved,
-        undef_action,
-        ignore_unresolved,
         just_symbols,
         script_symbols,
     } = inputs;
     let MergedResolution {
         name_hash_keys,
         mut globals,
-        file_globals,
+        mut file_globals,
         mut shards,
         mut errors,
         positional_history,
@@ -533,10 +544,59 @@ pub fn resolve_finish<'link>(
         },
     );
 
+    // A default-version definition also satisfies unversioned references and
+    // explicit requests for that same version. Preserve the definition's own
+    // spelling for dynamic version metadata.
+    let defaults: Vec<_> = globals
+        .iter()
+        .enumerate()
+        .filter_map(|(index, global)| {
+            if !global.name.contains(&b'@') {
+                return None;
+            }
+            let at = global.name.iter().position(|&byte| byte == b'@')?;
+            if global.name.get(at + 1) != Some(&b'@') {
+                return None;
+            }
+            (global.rank != RANK_UNDEF).then_some((
+                GlobalId::from_usize_unchecked(index),
+                global.name,
+                at,
+                global.def,
+                global.value,
+                global.rank,
+            ))
+        })
+        .collect();
+    let mut aliases = rustc_hash::FxHashMap::default();
+    for (canonical, name, at, def, value, rank) in defaults {
+        let mut versioned = name.to_vec();
+        versioned.remove(at);
+        for alias in [&name[..at], versioned.as_slice()] {
+            if let Some(index) = lookup_gidx(&shards, name_hash_keys, alias) {
+                let global = &mut globals[index.index()];
+                if global.rank == RANK_UNDEF {
+                    global.def = def;
+                    global.value = value;
+                    global.rank = rank;
+                    aliases.insert(index, canonical);
+                }
+            }
+        }
+    }
+    if !aliases.is_empty() {
+        file_globals.par_iter_mut().for_each(|indices| {
+            for index in indices.iter_mut() {
+                if let Some(&canonical) = aliases.get(index) {
+                    *index = canonical;
+                }
+            }
+        });
+    }
+
     let UndefinedClassification {
-        candidates: undef_candidates,
         mut start_stop_defined,
-        mut strong_dynamic_references,
+        strong_dynamic_references,
     } = classify_undefined(
         &mut globals,
         UndefinedBindingInputs {
@@ -557,20 +617,6 @@ pub fn resolve_finish<'link>(
         &mut start_stop_defined,
         &mut errors,
     );
-    diagnose_undefined(
-        diagnostics,
-        undef_candidates,
-        &globals,
-        &file_globals,
-        UndefinedDiagnosticInputs {
-            files,
-            unresolved,
-            undef_action,
-            ignore_unresolved,
-        },
-        &mut strong_dynamic_references,
-        &mut errors,
-    );
 
     if !errors.is_empty() {
         // Shards resolve in parallel, so duplicate-symbol diagnostics can be
@@ -589,4 +635,44 @@ pub fn resolve_finish<'link>(
         positional_history,
         strong_dynamic_references,
     })
+}
+
+/// Diagnose references only after COMDAT selection and section garbage collection.
+pub fn diagnose_live_undefined<'link>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    resolution: &mut Resolution<'link>,
+    inputs: UndefinedDiagnosticInputs<'_, 'link>,
+) -> Result<()> {
+    let candidates = resolution
+        .globals
+        .iter()
+        .enumerate()
+        .filter_map(|(index, global)| {
+            if global.rank != RANK_UNDEF || !matches!(global.def, Definition::WeakUndef) {
+                return None;
+            }
+            global.strong_ref.map(|reference| {
+                (
+                    GlobalId::from_usize_unchecked(index),
+                    reference,
+                    global.visibility,
+                )
+            })
+        })
+        .collect();
+    let mut errors = Vec::new();
+    diagnose_undefined(
+        diagnostics,
+        candidates,
+        &resolution.globals,
+        &resolution.file_globals,
+        inputs,
+        &mut resolution.strong_dynamic_references,
+        &mut errors,
+    );
+    if !errors.is_empty() {
+        errors.sort();
+        bail!("{}", diagnostics.apply_error_limit(errors).join("\n"));
+    }
+    Ok(())
 }

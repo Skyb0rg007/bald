@@ -876,3 +876,43 @@ fn guard_modes_accumulate_and_can_be_disabled() {
     let args = p(&["/GUARD:CF,EHCONT", "/GUARD:NO", "input.obj"]).unwrap();
     assert!(!args.pe.guard_cf && !args.pe.guard_longjmp && !args.pe.guard_ehcont);
 }
+
+#[test]
+fn elf_mllvm_aliases_preserve_plugin_option_order() {
+    let args = p(&[
+        "--plugin-opt=-inline-threshold=10",
+        "-mllvm",
+        "-enable-machine-outliner=never",
+        "--mllvm=-inline-threshold=20",
+        "-mllvm=-inline-threshold=30",
+        "--mllvm",
+        "-inline-threshold=40",
+        "--lto-O0",
+        "--plugin-opt=O1",
+        "--lto-O=3",
+        "input.o",
+    ])
+    .unwrap();
+    assert_eq!(
+        args.elf.linking.plugin_opts,
+        [
+            "-inline-threshold=10",
+            "-enable-machine-outliner=never",
+            "-inline-threshold=20",
+            "-inline-threshold=30",
+            "-inline-threshold=40",
+            "O0",
+            "O1",
+            "O3",
+        ]
+    );
+    for options in [
+        vec!["-mllvm"],
+        vec!["--mllvm"],
+        vec!["-mllvm="],
+        vec!["--mllvm="],
+        vec!["-mllvm", "bad\0option"],
+    ] {
+        assert!(p(&options).is_err(), "{options:?}");
+    }
+}

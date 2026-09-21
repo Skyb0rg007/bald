@@ -51,7 +51,7 @@ class CorpusIntegrityTests(unittest.TestCase):
                 (root / name / "input.o").write_bytes(b"original")
             corpus.save_inventory(root)
             pinned = root / "pinned.gz"
-            pinned.write_bytes((root / "bald-corpus.json.gz").read_bytes())
+            pinned.write_bytes((root / corpus.inventory_name("article")).read_bytes())
             with patch.object(corpus, "PINNED_MANIFEST", pinned):
                 corpus.verify_inventory(root)
                 changed = root / corpus.WORKLOADS[0] / "input.o"
@@ -76,6 +76,11 @@ class CorpusIntegrityTests(unittest.TestCase):
                 validate_reused_bytes([sys.executable, "-c", "pass"], root, output, os.environ)
 
     def test_preparer_extracts_only_pinned_workloads_and_rejects_bad_archive(self):
+        for suite in corpus.SUITES:
+            with self.subTest(suite=suite):
+                self.check_preparer(suite)
+
+    def check_preparer(self, suite):
         spec = importlib.util.spec_from_file_location(
             "prepare_large_cpp", Path(__file__).with_name("prepare-large-cpp-corpus.py")
         )
@@ -84,7 +89,7 @@ class CorpusIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source"
-            for name in (*corpus.WORKLOADS, "unrelated"):
+            for name in (*corpus.SUITES[suite], "unrelated"):
                 (source / name).mkdir(parents=True)
                 (source / name / "rsp").write_bytes(b"input.o\n")
                 (source / name / "input.o").write_bytes(name.encode())
@@ -100,12 +105,13 @@ class CorpusIntegrityTests(unittest.TestCase):
             with (
                 patch.multiple(corpus, **identity),
                 patch.multiple(prepare, **identity),
-                patch.object(corpus, "PINNED_MANIFEST", pinned),
+                patch.object(corpus, "MOLD_MANIFEST" if suite == "mold-readme" else "PINNED_MANIFEST", pinned),
                 patch.object(
                     sys,
                     "argv",
                     [
                         "prepare",
+                        "--suite", suite,
                         "--archive",
                         str(archive),
                         "--destination",
@@ -113,12 +119,12 @@ class CorpusIntegrityTests(unittest.TestCase):
                     ],
                 ),
             ):
-                corpus.save_inventory(source)
-                pinned.write_bytes((source / "bald-corpus.json.gz").read_bytes())
+                corpus.save_inventory(source, suite)
+                pinned.write_bytes((source / corpus.inventory_name(suite)).read_bytes())
                 with contextlib.redirect_stdout(io.StringIO()):
                     prepare.main()
                 self.assertEqual(
-                    corpus.inventory(source), corpus.inventory(destination / "bench")
+                    corpus.inventory(source, suite), corpus.inventory(destination / "bench", suite)
                 )
                 self.assertFalse((destination / "bench" / "unrelated").exists())
                 archive.write_bytes(b"corrupted")

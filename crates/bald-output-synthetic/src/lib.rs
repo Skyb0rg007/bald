@@ -3,7 +3,7 @@
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{
     Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
-    NT_GNU_PROPERTY_TYPE_0,
+    NT_GNU_PROPERTY_TYPE_0, SHF_ALLOC, SHF_EXECINSTR,
 };
 use bald_elf_abi::{Elf32RangeError, REL32_SIZE, Rel32, Rela};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -193,11 +193,14 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
     // its (executable) output section.
     for veneer in layout.veneers {
         let (addr, target) = (veneer.address, veneer.target);
-        let Some(sec) = layout
-            .outsecs
-            .iter()
-            .find(|s| addr >= s.addr && addr < s.addr + s.size)
-        else {
+        // Large non-allocated debug sections also have address zero and can
+        // numerically cover a thunk address. They never own executable code.
+        let Some(sec) = layout.outsecs.iter().find(|s| {
+            s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
+                && !s.is_nobits()
+                && addr >= s.addr
+                && addr - s.addr < s.size
+        }) else {
             continue;
         };
         let o = (sec.offset + (addr - sec.addr)) as usize;
@@ -262,5 +265,46 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
         write32(out, o + 4, build_id.value as u32); // descsz
         write32(out, o + 8, NT_GNU_BUILD_ID); // type
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn veneers_ignore_debug_ranges_and_write_the_entire_stub() {
+        let section = |name: &[u8], flags, addr, offset, size| OutputSection {
+            name: name.into(),
+            flags,
+            sh_type: bald_elf::SHT_PROGBITS,
+            align: 4,
+            size,
+            entsize: 0,
+            addr,
+            lma: addr,
+            offset,
+            rank: 0,
+        };
+        // As in Chrome ARM64, the debug range precedes a later executable
+        // section in the internal table and numerically covers its address.
+        let sections = [
+            section(b".debug_gnu_pubnames", 0, 0, 64, 256),
+            section(b"malloc_hook", SHF_ALLOC | SHF_EXECINSTR, 128, 0, 32),
+        ];
+        let mut bytes = vec![0xa5; 320];
+        write_veneers(
+            &mut bytes,
+            VeneerLayout {
+                outsecs: &sections,
+                veneers: &[Veneer::new(128, 4096)],
+            },
+        );
+        let words: Vec<u32> = bytes[..16]
+            .chunks_exact(4)
+            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+            .collect();
+        assert_eq!(words, [0xb000_0010, 0x9100_0210, 0xd61f_0200, 0xd503_201f]);
+        assert!(bytes[16..].iter().all(|&byte| byte == 0xa5));
     }
 }

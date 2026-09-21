@@ -11,7 +11,7 @@ from large_cpp_corpus import (
     ARCHIVE_BYTES,
     ARCHIVE_MD5,
     ARCHIVE_URL,
-    WORKLOADS,
+    SUITES,
     save_inventory,
     verify_inventory,
 )
@@ -24,6 +24,7 @@ def main():
     parser.add_argument(
         "--download", action="store_true", help="download if archive is absent"
     )
+    parser.add_argument("--suite", choices=SUITES, default="mold-readme")
     args = parser.parse_args()
     if not args.archive.exists() and args.download:
         args.archive.parent.mkdir(parents=True, exist_ok=True)
@@ -39,14 +40,14 @@ def main():
             "destination must be empty to prevent mixing corpus versions"
         )
     args.destination.mkdir(parents=True, exist_ok=True)
-    print("Archive verified; extracting four workloads", flush=True)
+    print(f"Archive verified; extracting {len(SUITES[args.suite])} workloads", flush=True)
     with tarfile.open(args.archive, "r|gz") as archive:
         for member in archive:
             parts = PurePosixPath(member.name).parts
-            if len(parts) > 1 and parts[0] == "bench" and parts[1] in WORKLOADS:
+            if len(parts) > 1 and parts[0] == "bench" and parts[1] in SUITES[args.suite]:
                 archive.extract(member, args.destination, filter="data")
-    manifest = save_inventory(args.destination / "bench")
-    verify_inventory(args.destination / "bench")
+    manifest = save_inventory(args.destination / "bench", args.suite)
+    verify_inventory(args.destination / "bench", args.suite)
     print(f"Prepared {len(manifest['files'])} content-addressed files", flush=True)
 
 

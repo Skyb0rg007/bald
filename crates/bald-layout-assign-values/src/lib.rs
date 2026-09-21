@@ -343,7 +343,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     value
                 } else {
                     match global.name {
-                        b"__ehdr_start" | b"__executable_start" => self.layout.image.base,
+                        b"__ehdr_start" | b"__executable_start" | b"__dso_handle" => {
+                            self.layout.image.base
+                        }
                         b"_edata" | b"edata" => self.prep.file_backed_end,
                         b"etext" | b"_etext" | b"__etext" => self.prep.exec_end,
                         b"__bss_start" => self.prep.bss_start,

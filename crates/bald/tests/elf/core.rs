@@ -825,3 +825,61 @@ fn common_symbol_upgraded_by_archive_definition() {
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(31));
 }
+
+#[test]
+fn sysroot_applies_to_absolute_inputs_in_nested_library_scripts() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        &format!("{EXIT_HELPERS} extern int rooted(void); void _start(void) {{ exit(rooted()); }}"),
+        PLAIN,
+    );
+    let member = t.obj("rooted.c", "int rooted(void) { return 31; }", PLAIN);
+    let root = t.path("sdk");
+    let libdir = root.join("usr/lib");
+    std::fs::create_dir_all(&libdir).unwrap();
+    let archive = libdir.join("librooted.a");
+    assert!(
+        Command::new("ar")
+            .arg("rcs")
+            .arg(&archive)
+            .arg(member)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::write(libdir.join("librooted.so"), "GROUP ( /usr/lib/nested.ld )").unwrap();
+    std::fs::write(libdir.join("nested.ld"), "INPUT ( /usr/lib/librooted.a )").unwrap();
+    let outside = t.path("outside.ld");
+    let output = t.path("out");
+    for sysroot in ["sdk".to_string(), root.display().to_string()] {
+        for entry in ["-lrooted".to_string(), outside.display().to_string()] {
+            for target in [
+                archive.display().to_string(),
+                "=/usr/lib/librooted.a".into(),
+                "$SYSROOT/usr/lib/librooted.a".into(),
+            ] {
+                std::fs::write(&outside, format!("GROUP ( {target} )")).unwrap();
+                let result = Command::new(env!("CARGO_BIN_EXE_bald"))
+                    .current_dir(t.dir.path())
+                    .args(["--no-fork", "--sysroot", &sysroot, "-L=/usr/lib"])
+                    .arg(&main)
+                    .arg(&entry)
+                    .arg("-o")
+                    .arg(&output)
+                    .output()
+                    .unwrap();
+                assert!(
+                    result.status.success(),
+                    "{sysroot} {entry} {target}: {}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                assert_eq!(run(&output).status.code(), Some(31));
+            }
+        }
+    }
+}

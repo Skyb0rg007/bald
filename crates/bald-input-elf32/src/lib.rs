@@ -22,7 +22,7 @@ use anyhow::{Context, Result, bail};
 
 use bald_elf::{
     DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB,
-    EM_386, ET_DYN, ET_EXEC, ET_REL, EV_CURRENT, SHN_LORESERVE, SHN_XINDEX, SHT_DYNAMIC,
+    EM_386, ET_DYN, ET_EXEC, ET_REL, EV_CURRENT, SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC,
     SHT_DYNSYM, SHT_GROUP, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
     i386_rel_addend_width,
 };
@@ -165,6 +165,7 @@ pub fn widen<'link>(
                 }
                 new_entsize[i] = size_of::<Sym>() as u64;
             }
+            SHT_CREL => bail!("{name}: ELF32 CREL relocations are not supported"),
             SHT_REL | SHT_RELA => {
                 let raw = content(h)?;
                 let stride = if sh_type == SHT_REL { 8 } else { 12 };

@@ -672,8 +672,9 @@ fn check_unresolved(
         .unresolved
         .iter()
         .filter_map(|(name, demand)| {
+            // DSO-only imports are audited after dependency traversal, where
+            // unavailable transitive providers can be distinguished from errors.
             ((demand.regular && demand.regular_diagnostic && report_regular)
-                || (demand.dso && report_dso)
                 || (demand.regular
                     && !demand.regular_diagnostic
                     && bound_indirectly(name)

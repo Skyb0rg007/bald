@@ -1,6 +1,6 @@
 use rayon::prelude::*;
 
-use bald_elf::{Arch, SHF_EXECINSTR};
+use bald_elf::{Arch, SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
@@ -124,12 +124,14 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
         .iter()
         .filter_map(|veneer| {
             let addr = veneer.address;
-            let sec = layout
-                .outsecs
-                .iter()
-                .find(|s| addr >= s.addr && addr < s.addr + s.size)?;
+            let sec = layout.outsecs.iter().find(|s| {
+                s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
+                    && !s.is_nobits()
+                    && addr >= s.addr
+                    && addr - s.addr < s.size
+            })?;
             let at = (sec.offset + (addr - sec.addr)) as usize;
-            Some((at, at + 12))
+            Some((at, at + 16))
         })
         .collect();
     veneer_spans.sort_unstable();

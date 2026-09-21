@@ -308,6 +308,9 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         "defs" => z.no_undefined = true,
         "undefs" => z.no_undefined = false,
         "muldefs" => z.allow_multiple_def = true,
+        "nocopyreloc" => z.flags.no_copy_reloc = true,
+        // Dynamic relocations are already combined, with RELATIVE entries first.
+        "combreloc" => {}
         "nosectionheader" => z.no_section_headers = true,
         "sectionheader" => z.no_section_headers = false,
         s if s.starts_with("max-page-size=") => {

@@ -344,6 +344,16 @@ pub fn finish_link_expanded<'link>(
     .map_err(bald_error::Error::into_anyhow)?;
     timer.phase("layout");
 
+    if args.elf.linking.z_flags.no_copy_reloc
+        && layout
+            .dynamic
+            .info
+            .as_ref()
+            .is_some_and(|info| !info.metadata.copies.is_empty())
+    {
+        anyhow::bail!("-z nocopyreloc: input requires a COPY relocation; recompile with -fPIC");
+    }
+
     bald_elf_diagnostics::check(
         bald_elf_diagnostics::PostLayoutChecks {
             input_context,

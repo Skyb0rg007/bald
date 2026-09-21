@@ -229,6 +229,11 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let sec_range = |i: usize| -> Option<SectionView> {
         let sh = view.section(i)?;
         let sh_type = sh.section_type();
+        // Fixed-record relocation transplant cannot patch variable-length CREL.
+        // Fall back to a full link instead of treating relocation bytes as data.
+        if sh_type == 0x4000_0014 {
+            return None;
+        }
         let flags = sh.flags();
         if sh_type == SHT_NOBITS_ {
             return Some(SectionView {

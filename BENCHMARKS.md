@@ -318,11 +318,22 @@ Rejected variants and the non-reproduced early speedup are recorded separately.
 application corpus and the large-C++ group. Neither group is optional in this
 combined campaign. The individual runners remain useful for diagnostics.
 
-The new group contains the archived Clang release, Blender release/debug and
-Godot debug inputs from the Wild/Mold article, pinned to Zenodo record
-21882261 (archive MD5 `b0f80c0367464bc93df37dee8582ef9c`, 27,026,675,752 bytes).
-The content-addressed inventory is committed in `scripts/corpora/large-cpp.json.gz`;
-the large input files stay outside Git. Prepare them with:
+The large-C++ group defaults to all 21 workloads in
+[Mold's README](https://github.com/rui314/mold/blob/99d79c429bda8630330c806b33ca724a770ac637/README.md#benchmark):
+Blender, Chromium, Clang, ClickHouse, Firefox, Godot, LibreOffice, PyTorch and
+TensorFlow in debug/release, plus Chromium debug/release ARM64 and Firefox
+debug ARM64. Both host-machine tables use these same inputs; running on one
+host does not reproduce the other host's measurements. Artifact names use
+`chrome-{debug,release}-{x86_64,arm64}` and `libmergedlo.so-{debug,release}`.
+
+Inputs are pinned to [Zenodo record 21882261](https://zenodo.org/records/21882261)
+(archive MD5 `b0f80c0367464bc93df37dee8582ef9c`, 27,026,675,752 bytes).
+The full content inventory is committed in `scripts/corpora/mold-readme.json.gz`;
+the large files and the bundled container image stay outside Git. Preparation
+extracts only workload directories, excluding the container. The 21 workload
+directories contain 211,934 files and about 133.1 GiB of file data before
+filesystem overhead and benchmark outputs. The upstream artifact recommends 200 GiB free ext4 space and at least 64 GiB RAM (128 GiB
+recommended). Use a new empty destination:
 
 ```sh
 uv run --script scripts/prepare-large-cpp-corpus.py \
@@ -334,21 +345,47 @@ Compare shipping Bald with explicitly selected rivals:
 ```sh
 uv run --script scripts/bench-large-cpp.py \
   --inputs /path/to/corpus/bench --bald /path/to/bald \
-  --rival mold=/path/to/mold --rounds 12 --json /path/to/results.json
+  --rival mold=/path/to/mold --rounds 12 --require-wins \
+  --json /path/to/results.json
 ```
 
-The fixed matrix has 16 ext4 cases: all four workloads, fresh/reused output,
-and fork/no-fork. All are full links with warmed inputs and Bald's cache off.
+The default matrix has 84 ext4 cases: all 21 workloads, fresh/reused output,
+and fork/no-fork. Use `--suite article` with both the preparer and individual
+runner to retain the historical four-workload, 16-case regression matrix and
+its `scripts/corpora/large-cpp.json.gz` inventory. Existing four-workload input
+directories remain usable in that mode. The combined runner defaults to the
+full suite; `--large-cpp-suite article` selects the historical group. All are
+full links with warmed inputs and Bald's cache off.
 Fork mode is matched across all arms: both linkers use their fork-enabled
 defaults, or both receive `--no-fork`. Timing ends at the original process's
 exit in either mode. Any teardown descendants are drained outside the timed
 interval before the next sample; a retained stderr pipe cannot extend timing.
 The runner verifies the input inventory before and after measurement, records
 binary hashes and balanced round orders, checks same-arm output stability and
-reuse inode identity, executes warmup outputs, and audits numeric ELF exports
-against GNU ld. The linked Clang also compiles and runs a C program. Missing
-exports remain visible and cannot qualify as wins. Runtime checks are limited
-smoke checks, not complete upstream application suites.
+existing-output inode behavior, and audits ELF class, endianness, machine, output type
+and numeric dynamic export names against an independent reference. The full
+suite defaults to `ld.lld`, which can cross-link ARM64; `--reference PATH`
+selects another reference. It must support the corpus's LLVM CREL section type
+(`0x40000014`): LLD 22 works, while the system LLD 18 silently ignores these
+relocations. A small relocation probe now checks every candidate, rival and
+reference before any corpus links, so a zero exit status alone cannot qualify
+an unsupported linker. Preserve an `ld.lld` wrapper path when using Rust's bundled
+LLD; its invocation name selects the ELF flavor. Article mode retains GNU ld.
+The original response files (including ICF and GC flags) are passed unchanged.
+Reports list explicit reference export exceptions. Besides `_end`, `_edata`
+and `__bss_start`, the two pinned TensorFlow inputs exclude
+`__start_linkarr_upb_AllExts` and `__stop_linkarr_upb_AllExts`: their version
+script localizes these symbols in GNU ld, Mold and Bald, while LLD 22 exports
+them. Other section-boundary symbols remain subject to the export check.
+
+Native Clang, Blender and Godot outputs receive runtime smoke checks; Clang
+also compiles and runs a C program. Shared-library bundles and Chromium need
+additional application runtime assets, and cross-target outputs cannot run
+natively. Those cases explicitly record `runtime.status = "not-run"` with a
+reason. Their timing qualification establishes link/ELF/export checks only,
+not runtime correctness. Missing exports cannot qualify as wins. Unsupported
+inputs and reference failures are recorded per workload, and remaining
+workloads still run. Any failure keeps the report incomplete and exits nonzero.
 
 `--require-wins` fails unless every case has a qualified paired 95% interval
 favoring Bald. An inconclusive result is not a win. Reports preserve individual
@@ -380,8 +417,14 @@ Published summaries and selected evidence live under `scripts/results/`.
 Keep large raw reports in external durable storage.
 
 The large-C++ runner also poisons every byte of an existing output and requires
-an untimed full relink to reproduce the fresh output exactly, retaining its
-inode. This catches skipped clearing of stale section padding. Builds must
+an untimed full relink to reproduce the fresh output exactly. The full suite
+records whether each linker retains or replaces the inode: Mold normally
+replaces shared-library outputs. Reuse means the output path exists before
+the invocation; it does not override the linker's normal replacement policy.
+The byte comparison catches skipped clearing of stale section padding when
+the inode is retained. `--resume` keeps completed cells only after checking
+the input inventory, resolved inputs, binaries, host and measurement settings;
+unfinished and failed cases are retried. Builds must
 finish before measurement; both corpus runners reject detected compiler
 interference around timed samples.
 

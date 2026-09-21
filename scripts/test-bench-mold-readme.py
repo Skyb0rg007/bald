@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Full-matrix coverage, failure reporting and cross-target validation regressions."""
+
+import contextlib
+import gzip
+import importlib.util
+import io
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from large_cpp_corpus import (
+    ARTICLE_WORKLOADS, MOLD_WORKLOADS as WORKLOADS,
+    PINNED_MANIFEST as ARTICLE_MANIFEST, MOLD_MANIFEST as PINNED_MANIFEST,
+)
+from large_cpp_validate import elf_identity, smoke, optional_reference_exports, validate_reused_bytes
+
+
+def load_runner():
+    spec = importlib.util.spec_from_file_location(
+        "large_cpp_runner", Path(__file__).with_name("bench-large-cpp.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def elf(machine=62):
+    return b"\x7fELF\x02\x01\x01" + bytes(9) + struct.pack("<HH", 3, machine)
+
+
+class MoldReadmeTests(unittest.TestCase):
+    def test_atomic_output_replacement_preserves_bytes_but_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "out"
+            original = b"linked bytes"
+
+            def replace(command, **kwargs):
+                pending = root / "new"
+                pending.write_bytes(original)
+                pending.replace(output)
+
+            with patch("large_cpp_validate.subprocess.run", side_effect=replace):
+                output.write_bytes(original)
+                with self.assertRaisesRegex(RuntimeError, "inode was replaced"):
+                    validate_reused_bytes([], root, output, {})
+                result = validate_reused_bytes([], root, output, {}, require_same_inode=False)
+                self.assertFalse(result["inode_retained"])
+                self.assertEqual(result["poisoned_reuse"], "passed")
+
+    def test_resume_keeps_scored_cells_and_rejects_changed_binaries(self):
+        import copy
+        runner = load_runner()
+        _, report, _ = self.run_matrix()
+        previous = copy.deepcopy(report)
+        previous["cells"].append({"key": "unfinished", "rival_over_bald": {}})
+        previous["failures"] = {"firefox-debug": "old check failed"}
+        result = runner.resume_report(previous, report)
+        self.assertEqual(len(result["cells"]), 84)
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["failures"], {})
+        self.assertIn("firefox-debug", result["resumed_runs"][-1]["previous_failures"])
+        changed = copy.deepcopy(report)
+        changed["binaries"]["bald"]["sha256"] = "different"
+        with self.assertRaisesRegex(RuntimeError, "binaries changed"):
+            runner.resume_report(report, changed)
+        broken = copy.deepcopy(report)
+        broken["cells"][0]["samples"].pop()
+        with self.assertRaisesRegex(RuntimeError, "incomplete samples"):
+            runner.resume_report(broken, report)
+
+    def test_reference_boundary_exceptions_are_limited_to_tensorflow(self):
+        boundaries = {"__start_linkarr_upb_AllExts", "__stop_linkarr_upb_AllExts"}
+        for workload in WORKLOADS:
+            exceptions = optional_reference_exports(workload)
+            self.assertEqual(bool(exceptions & boundaries), workload.startswith("tensorflow-"))
+            self.assertNotIn("__start_items", exceptions)
+
+    def test_all_readme_rows_are_selected_once(self):
+        self.assertEqual(len(WORKLOADS), 21)
+        self.assertEqual(len(set(WORKLOADS)), 21)
+        self.assertTrue(set(ARTICLE_WORKLOADS) < set(WORKLOADS))
+        self.assertEqual({w for w in WORKLOADS if w.endswith("arm64")}, {
+            "chrome-debug-arm64", "chrome-release-arm64", "firefox-debug-arm64",
+        })
+        for program in ("blender", "clang", "clickhouse", "firefox", "godot",
+                        "libmergedlo.so", "pytorch", "tensorflow"):
+            self.assertTrue({program + "-debug", program + "-release"} <= set(WORKLOADS))
+
+    def test_pinned_manifest_covers_all_rows_and_preserves_article_inputs(self):
+        full = json.loads(gzip.decompress(PINNED_MANIFEST.read_bytes()))
+        article = json.loads(gzip.decompress(ARTICLE_MANIFEST.read_bytes()))
+        self.assertEqual({name.split("/")[0] for name in full["files"]}, set(WORKLOADS))
+        for workload in WORKLOADS:
+            self.assertIn(workload + "/rsp", full["files"])
+        for name, digest in article["files"].items():
+            self.assertEqual(full["files"][name], digest, name)
+
+    def test_shared_and_cross_outputs_are_not_executed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "lib.so"
+            output.write_bytes(elf())
+            with patch("large_cpp_validate.platform.machine", return_value="x86_64"), \
+                 patch("large_cpp_validate.subprocess.run") as execute:
+                result = smoke("firefox-debug", output, {}, root)
+                self.assertEqual(result["status"], "not-run")
+                output.write_bytes(elf(183))
+                self.assertEqual(elf_identity(output)["machine"], 183)
+                result = smoke("chrome-release-arm64", output, {}, root)
+                self.assertEqual(result["reason"], "cross-target output")
+                execute.assert_not_called()
+                output.write_bytes(b"not ELF")
+                with self.assertRaisesRegex(ValueError, "ELF"):
+                    smoke("firefox-debug", output, {}, root)
+
+    def test_crel_probe_checks_relocated_bytes_not_just_exit_status(self):
+        from elf_crel_probe import validate_crel_support
+
+        def linker(command, **kwargs):
+            data = bytearray(272)
+            data[:6] = b"\x7fELF\x02\x01"
+            struct.pack_into("<QQ", data, 24, 0x400108, 64)
+            struct.pack_into("<HH", data, 54, 56, 1)
+            struct.pack_into("<IIQQQQQQ", data, 64, 1, 6, 256, 0x400100, 0, 16, 16, 8)
+            struct.pack_into("<Q", data, 256, relocated)
+            Path(command[-1]).write_bytes(data)
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        for relocated in (0, 0x400108):
+            with patch("elf_crel_probe.subprocess.run", side_effect=linker):
+                if relocated:
+                    self.assertEqual(validate_crel_support("reference", {})["status"], "passed")
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "not applied"):
+                        validate_crel_support("reference", {})
+
+    def run_matrix(self, failing=None, ratio=(2.0, 1.9, 2.1), atomic_replacement=False,
+                   resume=False):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inputs = root / "inputs"
+            for workload in WORKLOADS:
+                (inputs / workload).mkdir(parents=True)
+                (inputs / workload / "rsp").write_text("--icf=all\ninput.o\n")
+            report_path = root / "report.json"
+            seen = []
+
+            def link(command, **kwargs):
+                cwd = kwargs.get("cwd")
+                if cwd and cwd.name == failing:
+                    raise subprocess.CalledProcessError(1, command, stderr=b"unsupported input")
+                output = Path(command[command.index("-o") + 1])
+                pending = output.with_suffix(".new") if atomic_replacement else output
+                pending.write_bytes(elf(183 if cwd and cwd.name.endswith("arm64") else 62))
+                if atomic_replacement:
+                    pending.replace(output)
+                return subprocess.CompletedProcess(command, 0)
+
+            def trace(command, **kwargs):
+                link(command, **kwargs)
+                kwargs["trace"].write_text("trace")
+                return 0, "", [kwargs["cwd"] / "rsp"]
+
+            def measure(command, **kwargs):
+                seen.append((kwargs["cwd"].name, tuple(command)))
+                link(command, **kwargs)
+                return 1.0, 0, True, ""
+
+            argv = ["bench", "--inputs", str(inputs), "--bald", sys.executable,
+                    "--rival", "mold=" + sys.executable, "--reference", sys.executable,
+                    "--output-root", str(root), "--rounds", "4", "--json", str(report_path),
+                    "--require-wins"]
+            with contextlib.ExitStack() as stack:
+                for name, value in {
+                    "verify_inventory": lambda *a: "pinned",
+                    "runtime_environment": lambda *a: {},
+                    "trace_command_inputs": trace,
+                    "dynamic_exports": lambda *a: {"exported"},
+                    "smoke": lambda *a: {"status": "passed"},
+                    "run": measure,
+                    "assert_no_compilers": lambda: None,
+                    "validate_crel_support": lambda *a: {"status": "passed"},
+                    "output_controls": lambda *a: {},
+                    "paired_ratio": lambda *a: ratio,
+                }.items():
+                    stack.enter_context(patch.object(runner, name, value))
+                stack.enter_context(patch.object(runner.subprocess, "run", side_effect=link))
+                stack.enter_context(patch.object(runner.subprocess, "check_output", return_value="ext4\n"))
+                stack.enter_context(patch.object(sys, "argv", argv))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                code = runner.main()
+                if resume:
+                    argv.append("--resume")
+                    seen.clear()
+                    code = runner.main()
+            report = json.loads(report_path.read_text())
+            self.assertTrue(all("@rsp" in command for _, command in seen))
+            return code, report, seen
+
+    def test_full_suite_has_84_cells_and_balanced_modes(self):
+        code, report, seen = self.run_matrix()
+        self.assertEqual(code, 0)
+        self.assertTrue(report["complete"])
+        self.assertTrue(report["all_wins"])
+        self.assertEqual(len(report["cells"]), 84)
+        self.assertEqual(report["expected_cells"], 84)
+        self.assertEqual({w for w, _ in seen}, set(WORKLOADS))
+        for workload in WORKLOADS:
+            self.assertEqual(len([c for c in report["cells"] if c["key"].startswith(workload + ".")]), 4)
+
+    def test_existing_output_cases_allow_and_record_atomic_replacement(self):
+        code, report, _ = self.run_matrix(atomic_replacement=True)
+        self.assertEqual(code, 0)
+        self.assertTrue(report["complete"])
+        for cell in report["cells"]:
+            expected = 4 if ".reuse." in cell["key"] else 0
+            self.assertEqual(cell["inode_replacements"], {"bald": expected, "mold": expected})
+
+    def test_resume_reads_saved_json_and_skips_completed_measurements(self):
+        code, report, seen = self.run_matrix(resume=True)
+        self.assertEqual(code, 0)
+        self.assertTrue(report["complete"])
+        self.assertEqual(len(report["cells"]), 84)
+        self.assertEqual(seen, [])
+
+    def test_failure_is_reported_and_other_workloads_still_run(self):
+        code, report, seen = self.run_matrix(failing=WORKLOADS[0])
+        self.assertEqual(code, 2)
+        self.assertFalse(report["complete"])
+        self.assertFalse(report["all_wins"])
+        self.assertIn("unsupported input", report["failures"][WORKLOADS[0]])
+        self.assertEqual({w for w, _ in seen}, set(WORKLOADS[1:]))
+
+    def test_inconclusive_cell_cannot_pass_win_gate(self):
+        code, report, _ = self.run_matrix(ratio=(1.0, 0.9, 1.1))
+        self.assertEqual(code, 2)
+        self.assertTrue(report["complete"])
+        self.assertFalse(report["all_wins"])
+
+
+if __name__ == "__main__":
+    unittest.main()

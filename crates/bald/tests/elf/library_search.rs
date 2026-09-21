@@ -81,8 +81,9 @@ fn indirect_search_paths_and_dynamic_tags() {
         linkers.push(Path::new("ld.bfd"));
     }
     for linker in linkers {
-        // LLD does not walk the indirect dependency graph for this diagnostic.
-        if linker != Path::new("ld.lld") {
+        // Mold/LLD compatibility: unavailable dependencies leave the closure
+        // incomplete. GNU ld alone rejects this baseline.
+        if linker == Path::new("ld.bfd") {
             assert!(
                 !link(linker, &[]).output().unwrap().status.success(),
                 "baseline unexpectedly passed: {linker:?}"

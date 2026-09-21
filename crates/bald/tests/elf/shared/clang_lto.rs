@@ -251,3 +251,44 @@ fn hidden_and_localized_lto_definitions_can_specialize() {
         }
     }
 }
+
+#[test]
+fn mllvm_options_reach_the_elf_lto_backend() {
+    if !elf_x86_64_host() || !clang_llvmgold_available() {
+        eprintln!("skipping: x86-64 Linux clang + LLVMgold.so not available");
+        return;
+    }
+    let t = TestDir::new();
+    let bdir = bald_as_ld(&t);
+    let source = t.path("backend.c");
+    std::fs::write(&source, "int main(void) { return 0; }\n").unwrap();
+    for mode in ["-flto=full", "-flto=thin"] {
+        let exe = t.path("backend.out");
+        let link = |option: &str| {
+            Command::new("clang")
+                .arg(format!("-fuse-ld={}", bdir.join("ld").display()))
+                .args([mode, "-Wl,--no-fork,--lto-O0,-mllvm"])
+                .arg(format!("-Wl,{option}"))
+                .arg(&source)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap()
+        };
+        let result = link("-enable-machine-outliner=never");
+        assert!(
+            result.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(run(&exe).status.code(), Some(0));
+        let result = link("-bald-test-unknown-backend-option");
+        assert!(!result.status.success());
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("bald-test-unknown-backend-option"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("Unknown command line argument"), "{stderr}");
+    }
+}

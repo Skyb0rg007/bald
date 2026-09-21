@@ -460,3 +460,48 @@ fn shared_lib_call26_routes_through_plt() {
         "bl bound directly to the local definition"
     );
 }
+
+#[test]
+fn dense_branch_batches_split_before_exhausting_thunk_space() {
+    if !tools() {
+        return;
+    }
+    let t = A::new();
+    let mut source = String::new();
+    for i in 0..100 {
+        source.push_str(&format!(
+            ".section .text.caller{i},\"ax\"\n.globl caller{i}\ncaller{i}: b target{i}\n"
+        ));
+    }
+    for i in 0..100 {
+        source.push_str(&format!(
+            ".section .text.target{i},\"ax\"\n.globl target{i}\ntarget{i}: mov x0,#7; ret\n"
+        ));
+    }
+    source.push_str(
+        ".section .text.start,\"ax\"\n.globl _start\n_start: bl caller0; mov x8,#93; svc #0\n",
+    );
+    let object = t.cc("dense.s", &source);
+    let exe = t.path("dense");
+    let result = link_with_range(&exe, &[&object], 256);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(veneers(&exe).len() > 10);
+    if Command::new("qemu-aarch64")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        assert_eq!(
+            Command::new("qemu-aarch64")
+                .arg(&exe)
+                .status()
+                .unwrap()
+                .code(),
+            Some(7)
+        );
+    }
+}

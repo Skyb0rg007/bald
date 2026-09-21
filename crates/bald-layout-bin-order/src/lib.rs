@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_call_graph_types::NamedCallGraphEdge;
-use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA};
+use bald_elf::{SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
@@ -152,7 +152,7 @@ pub fn collect_call_graph(
                     obj.name
                 );
                 let Some((rel_idx, rel)) = obj.sections.iter().enumerate().find(|(_, r)| {
-                    matches!(r.sh_type, SHT_REL | SHT_RELA) && r.sh_info as usize == idx
+                    matches!(r.sh_type, SHT_REL | SHT_RELA | SHT_CREL) && r.sh_info as usize == idx
                 }) else {
                     if !counts.is_empty() {
                         diagnostics.warn(format_args!(
@@ -165,7 +165,11 @@ pub fn collect_call_graph(
                 // ELF32 objects are normalized to ELF64 RELA by the input
                 // reader. Native ELF64 profiles normally use REL, even when
                 // the target's code relocations use RELA.
-                let raw = obj.section_bytes(rel_idx)?;
+                let raw = if rel.sh_type == SHT_CREL {
+                    bytemuck::cast_slice(obj.relas_for(idx)?)
+                } else {
+                    obj.section_bytes(rel_idx)?
+                };
                 let stride = if rel.sh_type == SHT_REL { 16 } else { 24 };
                 ensure!(
                     raw.len().is_multiple_of(2 * stride)

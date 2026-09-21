@@ -23,6 +23,7 @@ pub struct InputContext<'a> {
     record_dependencies: bool,
     verbose: bool,
     remap: Option<Remap>,
+    sysroot: Option<PathBuf>,
     random_mmap_input: std::sync::atomic::AtomicBool,
     cleanup_pool: std::sync::Mutex<Option<&'a rayon::ThreadPool>>,
     #[cfg(target_os = "linux")]
@@ -48,6 +49,7 @@ impl<'a> InputContext<'a> {
             record_dependencies,
             verbose,
             remap,
+            sysroot: None,
             random_mmap_input: std::sync::atomic::AtomicBool::new(false),
             cleanup_pool: std::sync::Mutex::new(None),
             #[cfg(target_os = "linux")]
@@ -70,6 +72,53 @@ impl<'a> InputContext<'a> {
 
     pub fn storage(&self) -> &'a LinkStorage {
         self.storage
+    }
+
+    /// Configure GNU linker-script path resolution without changing direct inputs.
+    pub fn with_sysroot(mut self, root: Option<&Path>) -> Self {
+        self.sysroot =
+            root.map(|root| std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()));
+        self
+    }
+
+    /// Resolve a target-system absolute path without consulting host libraries.
+    pub fn system_path(&self, path: &Path) -> PathBuf {
+        match (&self.sysroot, path.strip_prefix("/")) {
+            (Some(root), Ok(relative)) => root.join(relative),
+            _ => path.to_path_buf(),
+        }
+    }
+
+    /// Absolute INPUT/GROUP names in scripts inside the sysroot are rooted there.
+    /// Explicit `=` and `$SYSROOT` names request this even in outside scripts.
+    pub fn script_input_path(&self, script: &Path, input: &Path) -> PathBuf {
+        let text = input.to_string_lossy();
+        let forced = text
+            .strip_prefix('=')
+            .or_else(|| text.strip_prefix("${SYSROOT}"))
+            .or_else(|| text.strip_prefix("$SYSROOT"));
+        if let Some(tail) = forced {
+            return self
+                .sysroot
+                .as_deref()
+                .unwrap_or(Path::new("/"))
+                .join(tail.trim_start_matches('/'));
+        }
+        if input.is_absolute()
+            && let Some(root) = &self.sysroot
+        {
+            let inside = script
+                .canonicalize()
+                .ok()
+                .zip(root.canonicalize().ok())
+                .is_some_and(|(script, root)| script.starts_with(root));
+            if inside {
+                // Retain the configured path (including symlinks) so cache
+                // dependency checks observe a changed sysroot target.
+                return root.join(text.trim_start_matches('/'));
+            }
+        }
+        input.to_path_buf()
     }
 
     /// Retain a completed link's executor so input cleanup can reuse its workers.

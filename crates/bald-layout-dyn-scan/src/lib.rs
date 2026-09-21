@@ -120,6 +120,12 @@ pub fn scan_prepare(
             match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
+                    let definition_name = obj.sym_name(&obj.symbols[r.sym.index()]);
+                    if definition_name != g.name && definition_name.contains(&b'@') {
+                        // Lookup aliases for a default version share its
+                        // definition; only the canonical spelling is exported.
+                        return false;
+                    }
                     // --exclude-libs: definitions pulled from the named
                     // archives are treated as hidden for export purposes.
                     // After LTO the defining file is the plugin's own object,
@@ -136,6 +142,11 @@ pub fn scan_prepare(
                     matches!(g.visibility(), 0 | 3)
                 }
                 Definition::Common { .. } => matches!(g.visibility(), 0 | 3),
+                Definition::LinkerDefined
+                    if bald_resolve_types::start_stop_target(g.name).is_some() =>
+                {
+                    matches!(g.visibility(), 0 | 3)
+                }
                 // Linker-defined symbols (_GLOBAL_OFFSET_TABLE_, _end, …)
                 // are module-internal; real linkers keep them out of a
                 // shared library's exported dynsym.
