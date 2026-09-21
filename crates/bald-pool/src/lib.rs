@@ -186,9 +186,68 @@ pub fn threads(environment: bald_env::WorkerConfig, requested: Option<usize>) ->
     automatic_threads(TopologySnapshot::current())
 }
 
-/// Restrict automatic large-link placement before any worker pools exist.
-pub fn prefer_distinct_physical_cores() {
-    TopologySnapshot::prefer_distinct_physical_cores();
+/// Restrict eligible automatic non-GC links before any worker pools exist.
+pub fn prefer_output_placement(input_bytes: u64, output: &std::path::Path) {
+    let Some(route) = PRODUCTION.input_placement(input_bytes) else {
+        return;
+    };
+    if route.requires_reused_output
+        && !reusable_ext4_output_bytes(output)
+            .is_some_and(|bytes| route.accepts_reused_output(bytes))
+    {
+        return;
+    }
+    TopologySnapshot::prefer_distinct_physical_cores(route.cores);
+}
+
+fn reusable_ext4_output_bytes(path: &std::path::Path) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+        // This is only a scheduling hint. A replaced/truncated output is still
+        // opened and validated normally by the output transaction later.
+        if !reusable_placement_metadata(&std::fs::symlink_metadata(path).ok()?) {
+            return None;
+        }
+        // Probe the writer's read/write access without changing bytes. This
+        // also declines running executables (ETXTBSY), which require replacement.
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+            .open(path)
+            .ok()?;
+        let metadata = file.metadata().ok()?;
+        if !reusable_placement_metadata(&metadata) {
+            return None;
+        }
+        let mut information = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: fstatfs initializes the correctly sized record on success.
+        if unsafe { libc::fstatfs(file.as_raw_fd(), information.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        // SAFETY: the successful call above initialized the record.
+        (unsafe { information.assume_init() }.f_type == 0xef53).then_some(metadata.len())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reusable_placement_metadata(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // Match bald_output_io::reusable_metadata's executable-output rules,
+    // then exclude sparse files whose allocation still needs fresh work.
+    metadata.is_file()
+        && metadata.mode() & 0o7777 == 0o755
+        && metadata.nlink() == 1
+        && metadata
+            .blocks()
+            .checked_mul(512)
+            .is_some_and(|bytes| bytes >= metadata.len())
 }
 
 fn automatic_threads(topology: TopologySnapshot) -> usize {

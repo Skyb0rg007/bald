@@ -3988,6 +3988,7 @@ dependencies = [
  "bald-pool-topology",
  "bald-process-lifetime",
  "crossbeam-utils",
+ "libc",
  "rayon",
 ]
 

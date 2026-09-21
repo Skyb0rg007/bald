@@ -6,6 +6,19 @@
 //! tests exercise arbitrary host capacities without pretending that one host
 //! can reproduce another host's cache or memory system.
 
+/// Physical-core budget for an already-priced large, non-GC link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InputPlacement {
+    pub cores: usize,
+    pub requires_reused_output: bool,
+}
+
+impl InputPlacement {
+    pub fn accepts_reused_output(self, bytes: u64) -> bool {
+        self.requires_reused_output && ((128 << 20)..(512 << 20)).contains(&bytes)
+    }
+}
+
 /// A cheap workload description available before input expansion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Workload {
@@ -202,6 +215,13 @@ pub const PRODUCTION: RoutingPolicy = RoutingPolicy {
 };
 
 impl RoutingPolicy {
+    pub fn input_placement(self, bytes: u64) -> Option<InputPlacement> {
+        (bytes >= 512 << 20).then_some(InputPlacement {
+            cores: if bytes >= 2 << 30 { 32 } else { 16 },
+            requires_reused_output: bytes < 2 << 30,
+        })
+    }
+
     #[inline]
     pub fn is_byte_large(self, bytes: u64) -> bool {
         bytes >= self.pre.smt_link_bytes
@@ -368,14 +388,18 @@ impl RoutingPolicy {
         (workers > current_workers).then_some(workers)
     }
 
-    /// A complete mid-sized input census can repay one pool from the start,
-    /// avoiding the bootstrap/post transition chosen from a short prefix.
+    /// A complete input census can repay one pool from the start, avoiding
+    /// bootstrap/post transitions chosen from a short prefix.
     #[inline]
     pub fn full_input_single_pool(self, bytes: u64, capacity: usize) -> Option<usize> {
-        ((512 << 20)..(1 << 30))
-            .contains(&bytes)
-            .then_some(self.widths.expanded)
-            .filter(|&workers| capacity >= workers)
+        let workers = if bytes >= 2 << 30 {
+            32
+        } else if ((512 << 20)..(1 << 30)).contains(&bytes) {
+            self.widths.expanded
+        } else {
+            return None;
+        };
+        (capacity >= workers).then_some(workers)
     }
 
     /// Refine sustained multi-GiB work after its actual size is known.
@@ -456,6 +480,25 @@ impl RoutingPolicy {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn input_placement_separates_reused_mid_sized_and_giant_links() {
+        assert_eq!(PRODUCTION.input_placement((512 << 20) - 1), None);
+        for bytes in [512 << 20, (2 << 30) - 1] {
+            let route = PRODUCTION.input_placement(bytes).unwrap();
+            assert_eq!(route.cores, 16);
+            assert!(route.requires_reused_output);
+            assert!(!route.accepts_reused_output((128 << 20) - 1));
+            assert!(route.accepts_reused_output(128 << 20));
+            assert!(route.accepts_reused_output((512 << 20) - 1));
+            assert!(!route.accepts_reused_output(512 << 20));
+        }
+        for bytes in [2 << 30, u64::MAX] {
+            let route = PRODUCTION.input_placement(bytes).unwrap();
+            assert_eq!(route.cores, 32);
+            assert!(!route.requires_reused_output);
+        }
+    }
+
     #[test]
     fn small_pe_route_requires_known_small_bytes_and_spare_capacity() {
         for bytes in [None, Some((1 << 20) + 1), Some(u64::MAX)] {
@@ -610,13 +653,18 @@ mod tests {
 
     #[test]
     fn full_input_single_pool_requires_complete_volume_and_capacity() {
-        for bytes in [0, (512 << 20) - 1, 1 << 30, u64::MAX] {
+        for bytes in [0, (512 << 20) - 1, 1 << 30, (2 << 30) - 1] {
             assert_eq!(PRODUCTION.full_input_single_pool(bytes, 48), None);
         }
         for bytes in [512 << 20, (1 << 30) - 1] {
             assert_eq!(PRODUCTION.full_input_single_pool(bytes, 15), None);
             assert_eq!(PRODUCTION.full_input_single_pool(bytes, 16), Some(16));
             assert_eq!(PRODUCTION.full_input_single_pool(bytes, 48), Some(16));
+        }
+        for bytes in [2 << 30, u64::MAX] {
+            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 31), None);
+            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 32), Some(32));
+            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 48), Some(32));
         }
     }
 

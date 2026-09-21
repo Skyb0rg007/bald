@@ -63,3 +63,11 @@ matrix. It records 12 wins, no clear losses and four inconclusive reused-output
 cases against frozen Rust Mold; the all-wins goal remains open. See
 `combined-pgo-vs-mold.json` in the large-C++ record. This executable has no
 new old-corpus wall-time qualification.
+
+The reuse-aware placement refresh passes the unchanged original instruction
+gate (worst +1.4886%), all 144 captured correctness replays, 25 route checks
+and the full 32-pair large-C++ matrix. All sixteen required cells now win
+against frozen Rust Mold; `--require-wins` exits 0. The matrix and exact
+profile/source/executable identities are in `reuse-final-pgo-vs-mold.json`
+and the large-C++ record. These are known tuning workloads on the recorded
+host. A new old-corpus wall-time replay remains separate from this result.

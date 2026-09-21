@@ -423,8 +423,8 @@ fn run() -> std::result::Result<(), CliFailure> {
             .map(bald_elf_estimate::input_size_estimate)
             .fold(0u64, u64::saturating_add);
         full_input_bytes = Some(input_bytes);
-        if allow_automatic_route && input_bytes >= 2 << 30 {
-            pool::prefer_distinct_physical_cores();
+        if allow_automatic_route {
+            pool::prefer_output_placement(input_bytes, &parsed.common.output);
         }
         bald_memory_advice::configure(input_bytes);
         bald_bumpalloc::prefer_huge_pages();

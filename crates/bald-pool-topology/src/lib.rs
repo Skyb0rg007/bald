@@ -38,10 +38,11 @@ impl TopologySnapshot {
         placed_topology()
     }
 
-    /// Prefer up to 32 distinct physical cores on large homogeneous SMT hosts.
+    /// Prefer the requested budget of 16–32 physical cores on homogeneous SMT hosts.
     /// Call before creating workers, which inherit the calling thread's mask.
     /// Explicit thread choices and workload eligibility belong to the caller.
-    pub fn prefer_distinct_physical_cores() {
+    pub fn prefer_distinct_physical_cores(cores: usize) {
+        let _ = cores;
         #[cfg(target_os = "linux")]
         {
             // Hybrid placement has its own measured policy. Keep at least
@@ -55,7 +56,7 @@ impl TopologySnapshot {
             if logical_per_core(&current) <= 1 {
                 return;
             }
-            let Some(desired) = distinct_core_mask(&current, |cpu| {
+            let Some(desired) = distinct_core_mask(&current, cores.clamp(16, 32), |cpu| {
                 let path =
                     format!("/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list");
                 parse_cpu_list(&std::fs::read_to_string(path).ok()?)
@@ -264,6 +265,7 @@ fn parse_cpu_list(input: &str) -> Option<CpuMask> {
 #[cfg(target_os = "linux")]
 fn distinct_core_mask(
     current: &CpuMask,
+    maximum: usize,
     mut siblings: impl FnMut(usize) -> Option<CpuMask>,
 ) -> Option<CpuMask> {
     let mut selected = CpuMask::empty();
@@ -279,9 +281,8 @@ fn distinct_core_mask(
             return None;
         }
         selected.insert(cpu);
-        // The largest automatic writer pool uses 32 workers. Preserve room
-        // for overlap without spreading a smaller pool over every SMT sibling.
-        if selected.count() == 32 {
+        // The caller prices overlap needs and the output's allocation state.
+        if selected.count() == maximum {
             break;
         }
         for member in 0..libc::CPU_SETSIZE as usize {
@@ -464,7 +465,7 @@ mod tests {
     #[test]
     fn distinct_cores_stay_inside_the_inherited_mask() {
         let current = parse_cpu_list("1,3,8-9").unwrap();
-        let selected = distinct_core_mask(&current, |cpu| {
+        let selected = distinct_core_mask(&current, 32, |cpu| {
             parse_cpu_list(match cpu {
                 1 => "0-1",
                 3 => "2-3",
@@ -482,10 +483,10 @@ mod tests {
     #[test]
     fn incomplete_or_inconsistent_siblings_do_not_produce_a_mask() {
         let current = parse_cpu_list("0-3").unwrap();
-        assert!(distinct_core_mask(&current, |_| None).is_none());
-        assert!(distinct_core_mask(&current, |_| parse_cpu_list("1-3")).is_none());
+        assert!(distinct_core_mask(&current, 32, |_| None).is_none());
+        assert!(distinct_core_mask(&current, 32, |_| parse_cpu_list("1-3")).is_none());
         assert!(
-            distinct_core_mask(&current, |cpu| {
+            distinct_core_mask(&current, 32, |cpu| {
                 parse_cpu_list(if cpu == 0 { "0-1" } else { "1-3" })
             })
             .is_none()
@@ -496,7 +497,7 @@ mod tests {
     #[test]
     fn distinct_core_budget_keeps_at_most_32_cores() {
         let current = parse_cpu_list("0-79").unwrap();
-        let selected = distinct_core_mask(&current, |cpu| {
+        let selected = distinct_core_mask(&current, 32, |cpu| {
             parse_cpu_list(&format!("{}-{}", cpu & !1, (cpu & !1) + 1))
         })
         .unwrap();
@@ -504,6 +505,13 @@ mod tests {
         assert!(selected.is_subset_of(&current));
         assert!(selected.contains(62));
         assert!(!selected.contains(63) && !selected.contains(64));
+        let selected = distinct_core_mask(&current, 16, |cpu| {
+            parse_cpu_list(&format!("{}-{}", cpu & !1, (cpu & !1) + 1))
+        })
+        .unwrap();
+        assert_eq!(selected.count(), 16);
+        assert!(selected.is_subset_of(&current));
+        assert!(selected.contains(30) && !selected.contains(31) && !selected.contains(32));
     }
 
     #[cfg(target_os = "linux")]
@@ -512,7 +520,7 @@ mod tests {
         let before = CpuMask::current().unwrap();
         std::thread::spawn(|| {
             let before = CpuMask::current().unwrap();
-            TopologySnapshot::prefer_distinct_physical_cores();
+            TopologySnapshot::prefer_distinct_physical_cores(32);
             let after = CpuMask::current().unwrap();
             assert!(after.count() > 0 && after.is_subset_of(&before));
             assert!(after.count() == before.count() || (16..=32).contains(&after.count()));
