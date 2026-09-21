@@ -32,6 +32,8 @@ struct MergeFragmentKey {
 
 const _: [(); 12] = [(); std::mem::size_of::<MergeFragmentKey>()];
 
+type MergeStreams<'link> = Vec<(OutputSectionId, Vec<MergeWrite<'link>>)>;
+
 enum FragmentLiveness {
     Dense(Vec<Vec<Vec<u64>>>),
     Sparse(FxHashSet<MergeFragmentKey>),
@@ -642,34 +644,47 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     // maps; wholly-live streams already entered `merge_writes` above, and the
     // small-link writer walks fragment maps directly.
     if let Some(filtered_names) = filtered_names.filter(|_| many_merge_frags) {
-        for sh in 0..SHARDS {
-            for (ni, &outsec) in osec_of.iter().enumerate() {
-                if !filtered_names[ni] {
-                    continue;
-                }
-                let mut writes: Vec<MergeWrite<'link>> = Vec::new();
-                for (si, &section) in merge_inputs.iter().enumerate() {
-                    if representatives[si].index() != si || sec_ni[si].index() != ni {
+        // Shards own disjoint output ranges. Rebuild their streams in parallel,
+        // then append them in the original shard/name order for validation and
+        // deterministic output planning.
+        let rebuilt: Vec<Result<MergeStreams<'link>>> = (0..SHARDS)
+            .into_par_iter()
+            .map(|sh| {
+                let mut streams = Vec::new();
+                for (ni, &outsec) in osec_of.iter().enumerate() {
+                    if !filtered_names[ni] {
                         continue;
                     }
-                    let frags = &frag_tables[frag_table_of[si].index()];
-                    let (scan, offsets) = scanned[si];
-                    let data =
-                        files[section.file().index()].section_bytes(section.section().index())?;
-                    let first_write = writes.len();
-                    for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                        let f = frags[e.fi.index()];
-                        if !f.owned {
+                    let mut writes: Vec<MergeWrite<'link>> = Vec::new();
+                    for (si, &section) in merge_inputs.iter().enumerate() {
+                        if representatives[si].index() != si || sec_ni[si].index() != ni {
                             continue;
                         }
-                        let start = f.in_off as usize;
-                        let write =
-                            MergeWrite::new(&data[start..start + f.len as usize], f.out_off);
-                        // SAFETY: every record since `first_write` points into
-                        // this input section's `data` slice.
-                        unsafe { write.push_coalesced(&mut writes, first_write) };
+                        let frags = &frag_tables[frag_table_of[si].index()];
+                        let (scan, offsets) = scanned[si];
+                        let data = files[section.file().index()]
+                            .section_bytes(section.section().index())?;
+                        let first_write = writes.len();
+                        for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                            let f = frags[e.fi.index()];
+                            if !f.owned {
+                                continue;
+                            }
+                            let start = f.in_off as usize;
+                            let write =
+                                MergeWrite::new(&data[start..start + f.len as usize], f.out_off);
+                            // SAFETY: every record since `first_write` points into
+                            // this input section's `data` slice.
+                            unsafe { write.push_coalesced(&mut writes, first_write) };
+                        }
                     }
+                    streams.push((outsec, writes));
                 }
+                Ok(streams)
+            })
+            .collect();
+        for streams in rebuilt {
+            for (outsec, writes) in streams? {
                 merge_writes.push(outsec, writes, outsecs.secs[outsec.index()].size)?;
             }
         }

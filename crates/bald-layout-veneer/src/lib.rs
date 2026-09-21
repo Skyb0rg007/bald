@@ -307,7 +307,7 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
         by_section[call.out_sec.index()].push(index);
     }
     for indices in &mut by_section {
-        indices.sort_unstable_by_key(|&index| (calls[index].site, index));
+        indices.par_sort_unstable_by_key(|&index| (calls[index].site, index));
     }
 
     let range = range as u64;
