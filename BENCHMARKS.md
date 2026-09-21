@@ -284,6 +284,11 @@ ELF cgroup accounting.
 
 ## Required large-C++ corpus
 
+The [Mold follow-up profiles and screens](scripts/results/mold-followup-2026-09-21/README.md)
+compare current shipping binaries and independently test relocation prefetch
+and XXH3 merge hashing. All twelve plain-build comparisons are inconclusive;
+both candidates are rejected and production source/PGO remain unchanged.
+
 The [merge-table sizing qualification](scripts/results/merge-allocation-2026-09-21/README.md)
 retains all 16 clear wins over Mold in 48 pairs per cell, with matched fork
 modes. Selective distinct-count sizing saves 492 MiB (3.30%) peak RSS on
