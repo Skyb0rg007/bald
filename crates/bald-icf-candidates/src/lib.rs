@@ -50,6 +50,9 @@ pub fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<SectionId, Vec<FdeRef>>> 
         }
         let bytes = obj.section_bytes(ei).ok()?;
         let relas = obj.relas_for(ei).ok()?;
+        let relocations_sorted = relas
+            .windows(2)
+            .all(|pair| pair[0].r_offset <= pair[1].r_offset);
         let mut cies: FxHashMap<u32, u32> = FxHashMap::default(); // off -> len
         for entry in bald_eh_frame_read::records(bytes) {
             let record = match entry.ok()? {
@@ -86,6 +89,7 @@ pub fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<SectionId, Vec<FdeRef>>> 
                     len: record_len,
                     cie_off,
                     cie_len,
+                    relocations_sorted,
                 });
             }
         }
@@ -347,8 +351,24 @@ fn hash_cfi(obj: &ObjectFile, fdes: &[FdeRef], arch: Arch, seed: &mut u64) -> Op
     for fde in fdes {
         let bytes = obj.section_bytes(fde.eh_shndx.index()).ok()?;
         let relas = obj.relas_for(fde.eh_shndx.index()).ok()?;
-        hash_cfi_record(seed, bytes, relas, arch, fde.off, fde.len, true);
-        hash_cfi_record(seed, bytes, relas, arch, fde.cie_off, fde.cie_len, false);
+        hash_cfi_record(
+            seed,
+            bytes,
+            fde.relocations(relas, fde.off, fde.len),
+            arch,
+            fde.off,
+            fde.len,
+            true,
+        );
+        hash_cfi_record(
+            seed,
+            bytes,
+            fde.relocations(relas, fde.cie_off, fde.cie_len),
+            arch,
+            fde.cie_off,
+            fde.cie_len,
+            false,
+        );
     }
     Some(())
 }

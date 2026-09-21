@@ -110,6 +110,7 @@ fn masked_cfi_record(
 ) -> Option<Vec<u8>> {
     let bytes = obj.section_bytes(fde.eh_shndx.index()).ok()?;
     let relas = obj.relas_for(fde.eh_shndx.index()).ok()?;
+    let relas = fde.relocations(relas, offset, len);
     let start = offset as usize;
     let end = (start + len as usize).min(bytes.len());
     let mut masked = Vec::new();

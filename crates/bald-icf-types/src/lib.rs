@@ -88,6 +88,28 @@ pub struct FdeRef {
     pub len: u32,
     pub cie_off: u32,
     pub cie_len: u32,
+    /// Checked once for the whole unwind section, not once per record.
+    pub relocations_sorted: bool,
+}
+
+impl FdeRef {
+    /// Narrow a sorted section's relocations to this record. Unsorted sections
+    /// retain the full scan and the caller's existing offset filter.
+    pub fn relocations<'a>(
+        &self,
+        relas: &'a [bald_elf_abi::Rela],
+        offset: u32,
+        len: u32,
+    ) -> &'a [bald_elf_abi::Rela] {
+        if !self.relocations_sorted {
+            return relas;
+        }
+        let start = u64::from(offset);
+        let end = start + u64::from(len);
+        let first = relas.partition_point(|rela| rela.r_offset < start);
+        let last = relas.partition_point(|rela| rela.r_offset < end);
+        &relas[first..last]
+    }
 }
 
 /// For a reference at byte `off` into a SHF_MERGE section: the enclosing
@@ -117,5 +139,36 @@ pub fn merge_fragment<'link>(
         let ent = shdr.sh_entsize.max(1) as usize;
         let start = off / ent * ent;
         Some((bytes.get(start..start + ent)?, (off - start) as u64))
+    }
+}
+
+#[cfg(test)]
+mod relocation_range_tests {
+    use super::*;
+    #[test]
+    fn record_relocation_ranges_include_duplicates_and_keep_unsorted_fallback() {
+        let relas: Vec<_> = [1, 4, 4, 7, 8, 20]
+            .into_iter()
+            .map(|r_offset| bald_elf_abi::Rela {
+                r_offset,
+                r_info: 0,
+                r_addend: 0,
+            })
+            .collect();
+        let mut fde = FdeRef {
+            eh_shndx: SectionId::from_usize_unchecked(0),
+            off: 4,
+            len: 4,
+            cie_off: 0,
+            cie_len: 0,
+            relocations_sorted: true,
+        };
+        let offsets =
+            |slice: &[bald_elf_abi::Rela]| slice.iter().map(|r| r.r_offset).collect::<Vec<_>>();
+        assert_eq!(offsets(fde.relocations(&relas, 4, 4)), [4, 4, 7]);
+        assert!(fde.relocations(&relas, 4, 0).is_empty());
+        assert!(fde.relocations(&relas, 21, 4).is_empty());
+        fde.relocations_sorted = false;
+        assert_eq!(fde.relocations(&relas, 4, 4).len(), relas.len());
     }
 }
