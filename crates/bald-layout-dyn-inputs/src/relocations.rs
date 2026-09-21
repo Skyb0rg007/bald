@@ -130,6 +130,8 @@ pub fn count_got_relative_relocations(
         return 0;
     }
 
+    // Build membership once: large DSOs can have an import for every GOT slot.
+    let loader_slots = GlobalSet::from_slice(glob_dat.unwrap_or(&[]), global_flags.len());
     got.entries
         .iter()
         .filter(|&&(entry, _)| {
@@ -138,7 +140,7 @@ pub fn count_got_relative_relocations(
             };
             match target {
                 GotTarget::Global(gidx) => {
-                    let loader_fills_slot = glob_dat.is_some_and(|globals| globals.contains(&gidx));
+                    let loader_fills_slot = loader_slots.contains(&gidx);
                     !loader_fills_slot
                         && global_flags[gidx.index()] & bald_reloc_scan::GF_BASE_REL != 0
                 }

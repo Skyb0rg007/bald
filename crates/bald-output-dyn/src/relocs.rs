@@ -423,7 +423,9 @@ fn write_pie_relative(
             }
         }
     }
-    // Local GOT slots holding base-relative addresses.
+    // Local GOT slots holding base-relative addresses. Index imports once rather
+    // than scanning the entire import list for each slot.
+    let loader_slots = GlobalSet::from_slice(dynamic.glob_dat, resolution.globals.len());
     for &(entry, got_offset) in &layout.got.entries {
         let GotEntry::Addr(target) = entry else {
             continue;
@@ -431,7 +433,7 @@ fn write_pie_relative(
         let address = layout.got_addr + got_offset;
         let value = match target {
             GotTarget::Global(global_index) => {
-                if dynamic.glob_dat.contains(&global_index)
+                if loader_slots.contains(&global_index)
                     || layout.global_flags[global_index.index()] & bald_reloc_scan::GF_BASE_REL == 0
                 {
                     continue;
