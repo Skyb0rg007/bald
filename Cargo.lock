@@ -486,6 +486,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-error",
+ "memchr",
  "rustc-hash",
 ]
 
@@ -3369,6 +3370,16 @@ dependencies = [
  "bald-binary-read",
  "bald-dwarf-read",
  "bald-error",
+ "bald-output-gdb-symbols",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-gdb-symbols"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "rayon",
  "rustc-hash",
 ]

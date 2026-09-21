@@ -61,7 +61,7 @@ impl<'a> Reader<'a> {
     }
     pub fn cstr(&mut self) -> Result<&'a [u8]> {
         let remaining = self.bytes.remaining();
-        let end = remaining.iter().position(|&b| b == 0).ok_or_else(short)?;
+        let end = memchr::memchr(0, remaining).ok_or_else(short)?;
         let s = &remaining[..end];
         self.bytes.skip(end + 1).ok_or_else(short)?;
         Ok(s)

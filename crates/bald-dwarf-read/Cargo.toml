@@ -8,6 +8,7 @@ bald-binary-read = { path = "../bald-binary-read" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
+memchr.workspace = true
 
 [lints]
 workspace = true

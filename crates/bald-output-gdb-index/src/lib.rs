@@ -17,6 +17,7 @@
 //! table in it.
 
 use anyhow::{Context, Result, bail};
+use bald_output_gdb_symbols::Pub;
 use rayon::prelude::*;
 
 /// Everything the builder reads out of the image.
@@ -411,16 +412,6 @@ fn read_rnglists(
     Ok(out)
 }
 
-/// One `.debug_gnu_pubnames`/`pubtypes` entry.
-struct Pub<'a> {
-    name: &'a [u8],
-    /// gcc's attribute byte: symbol kind in bits 4-6, "static" in bit 7 —
-    /// which is exactly the layout the index's CU vector wants once it is
-    /// shifted into the top byte.
-    flags: u8,
-    unit_offset: u64,
-}
-
 fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
     let mut out = Vec::new();
     let mut p = 0usize;
@@ -631,31 +622,12 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
             ))
         })
         .collect::<Result<_>>()?;
-    let mut symbols: Vec<(&[u8], Vec<u32>)> = Vec::new();
-    let mut by_name: rustc_hash::FxHashMap<&[u8], usize> = Default::default();
-    for entry in &pubs {
-        let Some(&cu) = unit_index
-            .get(&entry.unit_offset)
-            .or_else(|| type_index.get(&entry.unit_offset))
-        else {
-            // A pubnames unit naming a compilation unit that is not in this
-            // image: a stale section, or one whose unit was discarded.
-            continue;
-        };
-        if cu > 0x00ff_ffff {
-            bail!(".gdb_index unit index exceeds its 24-bit symbol-table field");
-        }
-        let value = (u32::from(entry.flags) << 24) | cu;
-        let slot = *by_name.entry(entry.name).or_insert_with(|| {
-            symbols.push((entry.name, Vec::new()));
-            symbols.len() - 1
+    let mut symbols = bald_output_gdb_symbols::collect(&pubs, &unit_index, &type_index)?;
+    symbols
+        .par_iter_mut()
+        .for_each_init(rustc_hash::FxHashSet::default, |seen, (_, vector)| {
+            dedup_cu_vector(vector, seen);
         });
-        symbols[slot].1.push(value);
-    }
-    let mut seen_cus = rustc_hash::FxHashSet::default();
-    for (_, vector) in &mut symbols {
-        dedup_cu_vector(vector, &mut seen_cus);
-    }
 
     // gdb's open-addressed table, sized as lld sizes it so the two produce
     // the same slots for the same symbols.
@@ -676,8 +648,13 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
     let table_size_u32 =
         u32::try_from(table_size).context(".gdb_index hash table exceeds u32 slots")?;
     let mut slots: Vec<Option<usize>> = vec![None; table_size];
-    for (i, (name, _)) in symbols.iter().enumerate() {
-        let hash = symbol_hash(name);
+    // Hashing long C++ names is independent; keep only collision placement
+    // serial so the serialized table retains first-occurrence order.
+    let hashes: Vec<u32> = symbols
+        .par_iter()
+        .map(|(name, _)| symbol_hash(name))
+        .collect();
+    for (i, hash) in hashes.into_iter().enumerate() {
         let mask = table_size_u32 - 1;
         let mut index = hash & mask;
         let step = ((hash.wrapping_mul(17)) & mask) | 1;
@@ -710,7 +687,7 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
         }
     }
     let mut name_offset = vec![0u32; symbols.len()];
-    // `by_name` already made every symbol name unique.
+    // Grouping already made every symbol name unique.
     for (i, (name, _)) in symbols.iter().enumerate() {
         let at = u32::try_from(pool.len()).context(".gdb_index constant pool exceeds u32")?;
         name_offset[i] = at;

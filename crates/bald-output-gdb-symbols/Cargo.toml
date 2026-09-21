@@ -1,0 +1,12 @@
+[package]
+name = "bald-output-gdb-symbols"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true
