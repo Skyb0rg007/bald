@@ -3,8 +3,9 @@
 Reviewed against main `22830566`, on `consolidate-wasm-benchmarks`.
 This audit concerns the marginal coverage of workloads, not runner speed or
 sample budgets. The four previously consolidated Wasm pairs remain removed
-from the standard campaign. No additional workload removal is established by
-this review.
+from the standard campaign. Follow-up work removed RISC-V `gp-pairs-4096`,
+retaining its 512/16,384 endpoints: 18 required workloads instead of 19.
+The evidence below supports retaining several other consolidation candidates.
 
 ## Decision standard
 
@@ -30,7 +31,7 @@ regressions. No new link timings were collected for this audit.
 | Wasm regular / thin archives | Embedded archive members versus external member files. The September 16 many-core campaign found two thin-archive losses to LLD at 96 threads. | Keep thin-archive coverage; regular archives do not replace it. |
 | Wasm dense / mostly-dead | Traversal and retained-output work differ. The September 14 change reduced instructions on both yet left a confirmed eight-worker mostly-dead slowdown. | Keep live/dead graph regimes. |
 | Wasm 1 MiB / 16 MiB data | In the September 14 screen, one-worker 16 MiB time changed from 22.096 to 13.647 ms while 1 MiB changed from 2.290 to 2.309 ms. These are screen medians, not a new significance claim. | Historical evidence against substituting one size for the other. |
-| RISC-V `gp-pairs-512` / `gp-pairs-16384` | September 15 qualification found small-case regressions; September 16 independently exposed a giant-case loss against Mold at 96 threads. | Keep small and large regimes. The intermediate 4,096 size needs a separate marginal-value assessment. |
+| RISC-V `gp-pairs-512` / `gp-pairs-16384` | September 15 qualification found small-case regressions; September 16 independently exposed a giant-case loss against Mold at 96 threads. | Keep small and large regimes. The intermediate 4,096 size was removed after the follow-up audit below. |
 | RISC-V normal relaxation / `--no-relax-gp` | A September 17 candidate's only full-matrix instruction flags were the disabled-GP control, at five widths (ratios 1.033–1.057). | Keep the control: it caught a cost hidden by normal-mode improvements. |
 | RISC-V 64 / 256 C objects | September 17 recorded `c-64-gc` at 1.013 instructions while automatic `c-256-gc` was 1.0305, beyond the 1.03 guard. | Keep both sizes; this is observed differential sensitivity. |
 | Large C++ fresh / reused outputs | The September 20 Clang comparison reversed from a Bald win on fresh output to a loss with an existing output inode. | Keep both full-link modes. |
@@ -92,33 +93,37 @@ control: their dynamic dependencies differ (iperf3 includes SSL/crypto), and
 object/archive overlap excludes those DSOs. Shared runtime libraries can
 dominate the score. Do not use a byte-overlap cutoff to delete arbitrary apps.
 
-## Remaining hypotheses, not established coverage
+## Follow-up decisions (September 21)
 
-- Wasm `core-dense` / `dense`, `core-gc-heavy` / `mostly-dead`, and
-  `core-many-small` / `many-small`: generators differ in function count and
-  graph shape, but distinct regression sensitivity between each core/captured
-  pair has not been established. Retaining dense and dead regimes does not
-  automatically justify two versions of each.
-- Wasm `core-shared-memory` / `shared-memory`: the core case returns a constant
-  without data; the captured case has initialized shared data and an atomic
-  update. This is more than a renamed duplicate, but whether the empty-data
-  performance case adds value beyond ordinary startup remains unestablished.
-  Existing shared-memory correctness tests are not evidence that both timing
-  cases are necessary.
-- ELF/Wasm/RISC-V 25% archive extraction: an intermediate point adds coverage
-  only if it exposes behavior the sparse/dense endpoints miss. No general
-  argument that “three percentages are different” establishes that value.
-- RISC-V `gp-pairs-4096`: small/large controls have historical justification;
-  no unique failure or production crossover was established for the middle row.
-- Multiple full-LTO applications: compiler dominance is a cost observation,
-  not a redundancy proof. GCC/Clang, full/ThinLTO, plugins and different symbol
-  resolution patterns must be distinguished before selecting representatives.
-- The remaining 144 captured applications have not each earned a unique
-  coverage claim. No two rows have identical complete resolved-input content
-  multisets, but that is insufficient to justify keeping all 144 timing rows.
+The [reproducer and recorded evidence](results/benchmark-overlap-2026-09-21/README.md)
+audit historical warnings and compile matched input shapes on Clang 18.1.3.
+They do not run new performance samples or claim equivalence to the exact
+external historical object files.
 
-The next deletion decisions should concentrate on the `ripgrep-all` siblings,
-the core/captured Wasm pairs, and intermediate synthetic sizes/densities. These
-are bounded hypotheses about redundant coverage. Blanket deletion of Rust
-applications, smaller-size controls, or all repeated source programs is not
-supported by the evidence reviewed here.
+| Candidate | Evidence from the follow-up | Decision |
+| --- | --- | --- |
+| RISC-V `gp-pairs-4096` | 232 comparison verdicts in five archived campaigns, including candidate/control comparisons: no losses or recorded guard failures. Like both endpoints it has two input objects, over eight relocations, and uses indexed GP-pair lookup. The four-file batching rule also treats all three alike. No distinct 4,096-pair production boundary was found. | Remove the middle row. Retain both endpoints and both disabled-relaxation controls. This is a representative-suite decision, not proof against every future middle-size regression. |
+| Wasm `core-dense` / `dense` | Compiled input totals are 160,405 / 1,318,348 bytes, on opposite sides of the 262,144-byte eager parallel-parsing threshold. | Keep both serial/parallel parsing regimes. |
+| Wasm `core-many-small` / `many-small` | Compiled input totals are 24,629 / 686,516 bytes (101 / 256 objects), again straddling that threshold. | Keep both. |
+| Wasm `core-gc-heavy` / `mostly-dead` | Candidate 30, 48 workers: mostly-dead has confirmed 7.95%/5.06% primary/confirmation slowdowns; core-gc-heavy is inconclusive in both passes under the same conditions. | Keep the larger case: substituting the small case loses an observed warning. |
+| Wasm `core-archive-25pct` | Candidate 48, four workers: confirmed 6.20%/2.42% slowdowns while both 1% and 100% endpoints are inconclusive. | Keep the middle density. |
+| RISC-V `archive-256-25pct` | Rejected candidate 39 flagged instructions at 48 workers in both passes (1.212 / 1.316), and at 96 in confirmation. | Keep; it is an actual rejection witness, not just an interpolation point. This alone does not prove the warning was unique across all other cases. |
+| Wasm `core-shared-memory` / `shared-memory` | Candidate 46 automatic mode flags core shared-memory instructions at 1.0476 in primary; the data/atomic case remains around 1.0016. The flag does not repeat in confirmation, so it is weaker evidence than a confirmed loss. | Retain pending a controlled noise/equivalence check; do not delete a recorded guard observation merely because it is inconvenient. |
+| `rga_fzf` / `rga_preproc` versus `rga` | High content overlap remains, but external capture objects are absent locally. Existing standings are not candidate/control sensitivity measurements. | No deletion yet. Section/relocation and source-change replay remains necessary, as described above. |
+
+The parsing threshold and dispatch are in
+[EagerInputs](../crates/bald-wasm-inputs/src/inputs.rs). RISC-V lookup and batching
+are in [layout relaxation](../crates/bald-layout-relax/src/lib.rs).
+
+Regenerate RISC-V manifests after this change; an old 19-case manifest fails
+the exact population check. Historical reports remain unchanged. A complete
+eight-width RISC-V campaign now has 144 cells per pass instead of 152. The Wasm
+population remains 49 (392 cells); the newly compiled shape evidence argues
+against further pruning of its dense and many-small pairs.
+
+ELF `archive-25`, sparse vendor-SDK scale, and the rest of the captured
+applications remain unproven either way. No two captured rows have identical
+complete resolved-input content multisets, but that is insufficient to justify
+every timing row. Similarly, compiler dominance alone does not justify removing
+full-LTO integration cases. There is no claim that the entire remaining suite
+is irreducible.

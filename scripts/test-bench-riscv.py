@@ -9,8 +9,29 @@ from unittest.mock import patch
 
 SPEC=importlib.util.spec_from_file_location('riscv_bench',Path(__file__).with_name('bench-riscv.py'))
 MODULE=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(MODULE)
+PREP_SPEC=importlib.util.spec_from_file_location('riscv_prepare',Path(__file__).with_name('prepare-riscv-benchmarks.py'))
+PREP=importlib.util.module_from_spec(PREP_SPEC);PREP_SPEC.loader.exec_module(PREP)
 
 class ScorecardTests(unittest.TestCase):
+    def test_prepared_corpus_retains_endpoints_and_controls(self):
+        # Exercise the generator/consumer contract without a cross toolchain.
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            directory = Path(d) / 'corpus'
+            with patch.object(PREP, 'compile_source', return_value=Path('/fixture.o')), \
+                 patch.object(PREP, 'driver_arguments', return_value=['/fixture.o']), \
+                 patch.object(PREP, 'run', return_value=SimpleNamespace(stdout='test tool\n')):
+                PREP.prepare(directory)
+            cases = json.loads((directory / 'manifest.json').read_text())['cases']
+            MODULE.require_cases(cases)
+            self.assertEqual(len(cases), 18)
+            names = {case['name'] for case in cases}
+            self.assertTrue({'gp-pairs-512', 'gp-pairs-16384', 'gp-pairs-no-relax',
+                             'gp-pairs-no-relax-gp', 'archive-256-25pct'} <= names)
+            self.assertNotIn('gp-pairs-4096', names)
+            with self.assertRaisesRegex(ValueError, 'workloads'):
+                MODULE.require_cases(cases + [dict(name='gp-pairs-4096')])
+
     def test_all_named_workloads_are_required(self):
         cases = [dict(name=name) for name in MODULE.REQUIRED_CASES]
         MODULE.require_cases(cases)
