@@ -70,4 +70,7 @@ and the full 32-pair large-C++ matrix. All sixteen required cells now win
 against frozen Rust Mold; `--require-wins` exits 0. The matrix and exact
 profile/source/executable identities are in `reuse-final-pgo-vs-mold.json`
 and the large-C++ record. These are known tuning workloads on the recorded
-host. A new old-corpus wall-time replay remains separate from this result.
+host. The same executable’s twelve-round old-corpus replay records all 135
+non-LTO cases as wins, and full LTO as six wins plus three inconclusive cases,
+with no clear losses. See `reuse-final-captured-summary.json`; this does not
+establish all 144 individual cases as wins.
