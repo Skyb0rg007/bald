@@ -284,6 +284,11 @@ ELF cgroup accounting.
 
 ## Required large-C++ corpus
 
+The [input-size dispatch experiment](scripts/results/mold-dispatch-2026-09-21/README.md)
+tests selecting the prefetch/XXH3 bundle for a 2–8 GiB existing input census.
+Routing and cache-safety checks pass, but both dispatch implementations regress
+on Godot reuse and are rejected. Production runtime source/PGO stay unchanged.
+
 The [combined prefetch/XXH3 screen](scripts/results/mold-bundle-2026-09-21/README.md)
 uses 64 pairs per case: Godot reused-output improves, but Blender debug
 reused-output regresses. The bundle is rejected; runtime source/PGO stay unchanged.
