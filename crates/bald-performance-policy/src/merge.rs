@@ -7,6 +7,7 @@ pub struct MergePolicy {
     whole_dedup_min_sections: usize,
     whole_dedup_max_bytes: u64,
     long_compare_min_fragments: usize,
+    cardinality_min_fragments: usize,
     discovered_write_min_fragments: usize,
     discovered_write_chunk_fragments: usize,
 }
@@ -17,6 +18,7 @@ pub const PRODUCTION: MergePolicy = MergePolicy {
     whole_dedup_min_sections: 2_048,
     whole_dedup_max_bytes: 1 << 20,
     long_compare_min_fragments: 8 << 20,
+    cardinality_min_fragments: 32 << 20,
     discovered_write_min_fragments: 2_048,
     discovered_write_chunk_fragments: 512,
 };
@@ -45,6 +47,13 @@ impl MergePolicy {
     #[inline]
     pub fn long_compare(self, representative_fragments: usize, unique_heavy: bool) -> bool {
         representative_fragments >= self.long_compare_min_fragments && !unique_heavy
+    }
+
+    /// Estimation pays for its extra hash scan only at very large table sizes.
+    /// Smaller duplicate-heavy links retain sparse tables for cheaper probes.
+    #[inline]
+    pub fn estimate_cardinality(self, fragments: usize) -> bool {
+        fragments >= self.cardinality_min_fragments
     }
 
     #[inline]

@@ -1,0 +1,89 @@
+//! Distinct-fragment estimate for reserving large merge tables.
+//! Inspired by Mold's HyperLogLog sizing; estimates never determine identity.
+#[derive(Clone)]
+pub struct Cardinality {
+    registers: [u8; 512],
+}
+impl Default for Cardinality {
+    fn default() -> Self {
+        Self {
+            registers: [0; 512],
+        }
+    }
+}
+impl Cardinality {
+    #[inline]
+    pub fn insert(&mut self, mut hash: u64) {
+        // Fx hashes need avalanching for cardinality estimation, particularly
+        // after the caller partitions fragments on a fixed set of hash bits.
+        hash = (hash ^ (hash >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        hash = (hash ^ (hash >> 27)).wrapping_mul(0x94d049bb133111eb);
+        hash ^= hash >> 31;
+        let register = &mut self.registers[hash as usize & 511];
+        *register = (*register).max((hash | 511).leading_zeros() as u8 + 1);
+    }
+    pub fn capacity(&self) -> usize {
+        let zero = self.registers.iter().filter(|&&r| r == 0).count();
+        let sum: f64 = self
+            .registers
+            .iter()
+            .map(|&r| 2f64.powi(-i32::from(r)))
+            .sum();
+        let estimate = (0.7213 / (1.0 + 1.079 / 512.0)) * 512.0 * 512.0 / sum;
+        let estimate = if estimate <= 2.5 * 512.0 && zero != 0 {
+            512.0 * (512.0 / zero as f64).ln()
+        } else {
+            estimate
+        };
+        // Leave room for estimator error; the table still grows on demand.
+        (estimate * 1.1).ceil() as usize
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::Cardinality;
+    use std::hash::Hasher;
+    #[test]
+    fn duplicates_and_distinct_streams() {
+        for n in [0, 1, 100, 10_000, 100_000] {
+            let mut sketch = Cardinality::default();
+            for value in 0..n {
+                let mut h = rustc_hash::FxHasher::default();
+                h.write_u64(value);
+                for _ in 0..3 {
+                    sketch.insert(h.finish());
+                }
+            }
+            let estimate = sketch.capacity();
+            if n == 0 {
+                assert_eq!(estimate, 0);
+            } else {
+                assert!(
+                    (n as f64 * 0.8..=n as f64 * 1.3 + 1.0).contains(&(estimate as f64)),
+                    "{n}: {estimate}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn shard_conditioned_hashes_keep_useful_estimates() {
+        let mut sketches = vec![Cardinality::default(); 32];
+        let mut counts = [0usize; 32];
+        for value in 0..100_000u64 {
+            let mut h = rustc_hash::FxHasher::default();
+            h.write(format!("debug::Type<{value}>::method").as_bytes());
+            let hash = h.finish();
+            let shard = super::super::shard_of::<32>(hash);
+            counts[shard] += 1;
+            sketches[shard].insert(hash);
+            sketches[shard].insert(hash);
+        }
+        for (sketch, count) in sketches.iter().zip(counts) {
+            let estimate = sketch.capacity();
+            assert!(
+                (count * 8 / 10..=count * 13 / 10).contains(&estimate),
+                "{count}: {estimate}"
+            );
+        }
+    }
+}

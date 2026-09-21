@@ -284,6 +284,12 @@ ELF cgroup accounting.
 
 ## Required large-C++ corpus
 
+The [merge-table sizing qualification](scripts/results/merge-allocation-2026-09-21/README.md)
+retains all 16 clear wins over Mold in 48 pairs per cell, with matched fork
+modes. Selective distinct-count sizing saves 492 MiB (3.30%) peak RSS on
+Blender debug; eight incumbent comparisons establish no clear latency change.
+Rejected variants and the non-reproduced early speedup are recorded separately.
+
 `uv run --script scripts/bench-corpus.py --help` runs both the captured
 application corpus and the large-C++ group. Neither group is optional in this
 combined campaign. The individual runners remain useful for diagnostics.

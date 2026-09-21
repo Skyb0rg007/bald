@@ -1,6 +1,7 @@
 //! SHF_MERGE prescanning and initial fragment deduplication.
 
 use anyhow::Result;
+use bald_layout_bin_merge_core::cardinality::Cardinality;
 use bald_layout_bin_merge_core::long_table::Table as LongTable;
 use hashbrown::HashTable;
 use rayon::prelude::*;
@@ -363,6 +364,8 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     #[cfg(not(target_arch = "x86_64"))]
     let long_compare = false;
     let compact_merge_radix = long_compare;
+    let estimate_tables = long_compare
+        && bald_performance_policy::merge::PRODUCTION.estimate_cardinality(representative_frags);
     let initial_table_capacity: Vec<usize> = representative_frags_by_name
         .iter()
         .map(|&n| {
@@ -392,7 +395,24 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 .iter()
                 .map(|&n| HashTable::with_capacity(if long_compare { 0 } else { n }))
                 .collect();
-            let mut long_tables: Vec<_> = if long_compare {
+            let mut long_tables: Vec<_> = if estimate_tables {
+                // Estimate distinct content within each output name and shard.
+                // Repeated fragments should not inflate the reservation; a
+                // low estimate is safe because the exact table can grow.
+                let mut estimates = vec![Cardinality::default(); nnames];
+                for (si, &(scan, offsets)) in scanned.iter().enumerate() {
+                    if representatives[si].index() == si {
+                        let sketch = &mut estimates[sec_ni[si].index()];
+                        for fragment in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                            sketch.insert(fragment.h);
+                        }
+                    }
+                }
+                estimates
+                    .iter()
+                    .map(|e| LongTable::with_capacity(e.capacity()))
+                    .collect()
+            } else if long_compare {
                 initial_table_capacity
                     .iter()
                     .map(|&n| LongTable::with_capacity(n))
