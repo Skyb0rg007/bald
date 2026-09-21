@@ -1,0 +1,11 @@
+[package]
+name = "bald-pe-driver-directives"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-coff = { path = "../bald-coff" }
+anyhow.workspace = true
+
+[lints]
+workspace = true

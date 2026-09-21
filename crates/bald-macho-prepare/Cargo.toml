@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-eh-prune = { path = "../bald-macho-eh-prune" }
+bald-macho-literal-fold = { path = "../bald-macho-literal-fold" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true

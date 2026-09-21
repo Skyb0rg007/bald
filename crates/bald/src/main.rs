@@ -227,25 +227,9 @@ fn run() -> std::result::Result<(), CliFailure> {
             hash_byte(&mut strict, 0);
             hash_byte(&mut rename, 0);
         }
-        // The LINKER is an input to the link. Without this, upgrading bald
-        // and relinking unchanged sources takes the null path — the stored
-        // proof covers every input file, every library-search probe and the
-        // output's own stat, but said nothing about the binary that produced
-        // it — and the build keeps the PREVIOUS bald's output. Found the hard
-        // way: a change to which symbols reach .symtab appeared to produce
-        // nondeterministic output, when in fact the first link had null-linked
-        // to the old bytes.
-        //
-        // Identity is the executable's size and mtime, the same stat-based
-        // standard the cache already applies to input files (a rewrite with
-        // identical size AND identical nanosecond mtime is indistinguishable
-        // — documented in the trust boundary, and not a case that occurs for
-        // a compiler-produced binary).
-        // `current_exe`, not /proc/self/exe: there is no /proc on macOS, so
-        // this silently folded in nothing there and the exact failure the
-        // comment above describes — relinking with an upgraded bald and
-        // getting the previous binary's output — happened on every macOS
-        // build. Cost several debugging sessions before it was spotted.
+        // Include the linker executable's size and mtime so upgrades invalidate
+        // cached output. As with input files, identical size and mtime are
+        // indistinguishable within the cache's stat-based trust boundary.
         if let Some(identity) = exe_arg_identity {
             for v in identity {
                 for b in v.to_le_bytes() {
@@ -860,7 +844,7 @@ fn link<'arg: 'link, 'link>(
             };
         }
         InputFormat::Coff => {
-            let mut request = bald_pe_driver_relink::LinkRequest {
+            let mut request = bald_pe_driver_types::LinkRequest {
                 worker_route: pe_route,
                 inputs: &args.common.inputs,
                 lib_dirs: &args.common.lib_dirs,

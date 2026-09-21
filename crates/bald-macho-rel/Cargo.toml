@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-literal-fold = { path = "../bald-macho-literal-fold" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
@@ -12,7 +13,6 @@ bald-macho = { path = "../bald-macho" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-icf = { path = "../bald-macho-icf" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-rel-support = { path = "../bald-macho-rel-support" }
 bald-macho-rel-symbols = { path = "../bald-macho-rel-symbols" }

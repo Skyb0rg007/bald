@@ -3,7 +3,7 @@ use super::{
     instruction::{self, Sink},
 };
 use anyhow::Result;
-use bald_wasm_binary::binary::{Reader, sint, sint64, uint};
+use bald_wasm_binary::binary::{Reader, sint, uint};
 
 impl Sink for Decoded {
     fn byte(&mut self, value: u8) {
@@ -16,7 +16,7 @@ impl Sink for Decoded {
         sint(&mut self.bytes, value);
     }
     fn i64(&mut self, value: i64) {
-        sint64(&mut self.bytes, value);
+        bald_binary_write::write_sleb128(&mut self.bytes, value);
     }
     fn u32(&mut self, value: u32) {
         uint(&mut self.bytes, value);

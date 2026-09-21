@@ -1,0 +1,10 @@
+[package]
+name = "bald-pe-icf-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+
+[lints]
+workspace = true

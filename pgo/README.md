@@ -74,3 +74,11 @@ host. The same executable’s twelve-round old-corpus replay records all 135
 non-LTO cases as wins, and full LTO as six wins plus three inconclusive cases,
 with no clear losses. See `reuse-final-captured-summary.json`; this does not
 establish all 144 individual cases as wins.
+
+The main-integration refresh incorporates the crate splits and copy safety
+changes from `284e8ca0`, reuses the validated source slice in fresh copy jobs,
+and passes the unchanged instruction gate (worst +1.4008%). Its fixed
+32-pair article matrix has 15 wins, no clear losses and one inconclusive
+Godot reused/fork case; it does not renew the prior binary's all-wins result.
+See [main integration](../scripts/results/large-cpp-main-merge-2026-09-21/README.md)
+for the exact source/profile/binary identities and validation evidence.

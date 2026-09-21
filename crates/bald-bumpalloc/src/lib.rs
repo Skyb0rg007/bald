@@ -1,14 +1,8 @@
 //! Magazine global allocator: per-thread size-class free lists over a
 //! bump-carved region.
 //!
-//! glibc malloc's bookkeeping — arena locks, size bins, chunk
-//! consolidation, free-list surgery — measured ~18% of the instruction
-//! count of a small static link, almost all of it per-call overhead on
-//! small allocations. An earlier pure bump allocator (no free) won on
-//! instructions but lost the win
-//! to cold pages — never reusing memory marches linearly through the
-//! address space, so every allocation misses cache while glibc's
-//! recycled chunks stay hot. This design keeps both properties:
+//! Per-thread free lists reuse hot blocks while bump allocation supplies new
+//! blocks without per-allocation arena locking.
 //!
 //! - Allocation classes: 16-byte steps up to 2 KiB, then powers of two
 //!   up to 2 MiB on Windows, 8 MiB on Linux with huge pages enabled,
@@ -37,8 +31,7 @@
 //! `dealloc`/`realloc` route by owned address ranges and allocation layout. If the region reservation
 //! fails, allocations use the same outside-region paths. To benchmark
 //! against the system allocator, comment out the `#[global_allocator]`
-//! attribute in main.rs. The design was settled by an end-to-end A/B, not the
-//! allocator's instruction count alone.
+//! attribute in main.rs.
 
 use bald_alloc_pages::*;
 use std::alloc::{GlobalAlloc, Layout};

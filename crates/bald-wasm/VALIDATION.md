@@ -1,7 +1,5 @@
 # Wasm linker validation boundary
 
-Implemented 2026-09-18. Linking performs the mandatory checks below.
-
 The normal linker must safely consume its input, implement the linking ABI,
 and preserve validity when transforming valid supported objects. It need not
 prove that every copied function is a valid WebAssembly program. Full program
@@ -54,22 +52,16 @@ when only its interface is consumed. Unknown/malformed instructions still need
 rejection if an enabled transformation must decode them; do not conflate that
 with type-checking every function on every link.
 
-Full final-output validation, overlapped body validation, staged-output
-validation, whole shared-library validation and reparsing our own relocatable
-output solely as a self-check have been removed. The two first-party function
-validation crates and their output-publication plumbing have been deleted.
-
 The `validate` Cargo feature remains necessary for focused recursive-type
 validation in `InputTypes::read`. A parser replacement need not implement
 a general function validator.
 
 ## Independent checks and development coverage
 
-The shared-library reader now checks export indices in every namespace, duplicate
+The shared-library reader checks export indices in every namespace, duplicate
 export names, section order/uniqueness, function/code counts, function/tag type
-indices and global reference types before retaining interface entries. The full
-validator is no longer a prerequisite for safe table indexing. Unknown exact
-function exports remain unsupported.
+indices and global reference types before retaining interface entries. Unknown
+exact function exports remain unsupported.
 
 `InputTypes::read` still validates recursive type sections. GC relocation and
 passive-segment scans remain on the default path. These are linking operations,
@@ -87,23 +79,9 @@ temporary files.
 `wasm_input` fuzzing runs in the formats/CLI CI shard, with valid and malformed
 shared-library export seeds. The fork's differential oracle against checksummed
 upstream and application runtime checks remain independent correctness checks.
-No replacement general-purpose function validator was introduced.
 
 ## Evidence
 
-The [69-case audit](../../scripts/results/wasm-2026-09-18/validation-boundary/README.md)
-compares Bald's input parser, the production linker and LLD 22. In the pre-change audit, all six ordinary
-malformed-function cases were accepted by our input parser and LLD, then rejected
-by Bald's formerly mandatory final validator. Node rejects all six corresponding wasm32 LLD outputs.
-The same linker outcome holds for wasm64, without a runtime-validation claim.
-The cases cover underflow, wrong result type, bad local index, bad branch depth,
-unknown opcode and missing function end. These are outside the metadata and
-relocation checks needed for the ordinary copying path.
-
-Implementation checks (2026-09-18): 25 Rust contract tests, five link-contract
-tests, 46 GC tests per memory width, 2,694 malformed-input cases, and Emscripten
-partial/shared-library runtime tests passed. The 186-test integration run had nine
-skips and one transient executable-not-found error during a concurrent rebuild;
-that WASI test passed when rerun after the build. A 31-second fuzz smoke test
-completed 216,916 executions without a failure. Strict Clippy, the Windows cross
-check, the fuzz workspace check, and the 342-crate size check passed.
+The [validation-boundary audit](../../scripts/results/wasm-2026-09-18/validation-boundary/README.md)
+records the pre-change comparison with LLD and the implementation checks.
+See [TESTING.md](TESTING.md) for maintained test commands.

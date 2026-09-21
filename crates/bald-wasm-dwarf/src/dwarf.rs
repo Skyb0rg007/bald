@@ -28,8 +28,9 @@ impl SegmentLimits {
                 (objects[oi].code_element_refs.get(ci), &mut limits.elements),
             ] {
                 for &(offset, index) in refs.into_iter().flatten() {
-                    let mut reader =
-                        crate::binary::Reader::new(&objects[oi].code[ci].bytes[offset..]);
+                    let mut reader = bald_wasm_binary::binary::Reader::new(
+                        &objects[oi].code[ci].bytes[offset..],
+                    );
                     reader.u32()?;
                     let max = ((1u64 << (7 * reader.pos)) - 1).min(u64::from(u32::MAX)) as u32;
                     bounds

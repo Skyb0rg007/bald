@@ -77,13 +77,8 @@ python3 scripts/build-lto-adapter.py || exit 1
 echo
 
 echo "== test suite =="
-# NO `|| true` here. With `set -o pipefail` the pipeline reports cargo's
-# failure even when grep matched, so `|| true` ran `true` — and PIPESTATUS is
-# rebuilt by every foreground pipeline, so it became (0). suite_rc read 0 and
-# a FAILING suite printed "ALL GREEN". The script sets -u and -o pipefail but
-# not -e, so a non-zero pipeline here does not exit early on its own; the
-# `|| true` was never needed for that, only for suppressing an exit code
-# nothing was reading.
+# Capture Cargo's status immediately: later commands overwrite PIPESTATUS.
+# Without set -e, a failing pipeline still reaches the skip census below.
 cargo test --profile ci-test --locked -- --nocapture 2>&1 | tee "$LOG" \
     | grep -E "^(test result|running [0-9]+ tests|error)"
 suite_rc=${PIPESTATUS[0]}
@@ -125,10 +120,7 @@ if [ "$FULL" = 1 ]; then
     echo "== differential sweep (Mach-O ICF, 30 iterations, run with/without folding) =="
     uv run --managed-python --script scripts/difftest-macho-icf.py 30 || exit 1
     echo
-    # The fuzzers used to be manual, which is how the COFF reader reached
-    # round 161 with no fuzzer at all and six reachable panics in it. A short
-    # budget each is enough to catch a regression on the way in; the long
-    # soak-style runs stay manual. FUZZ_SECS raises the budget.
+    # Short per-fuzzer budgets catch regressions; FUZZ_SECS sets soak duration.
     echo "== fuzz sweep (${FUZZ_SECS}s per fuzzer) =="
     fuzz_fail=0
     for f in fuzz.py fuzz-semantic.py fuzz-relocatable.py fuzz-archive.py \

@@ -1,6 +1,6 @@
 //! Read only linking symbols until archive reachability selects a member.
-use crate::binary::Reader;
 use anyhow::{Context, Result, ensure};
+use bald_wasm_binary::binary::Reader;
 pub mod pending;
 use bald_wasm_sections::Sections;
 

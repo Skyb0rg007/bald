@@ -7,7 +7,8 @@ edition.workspace = true
 fuzzing = []
 
 [dependencies]
-bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-memory-types = { path = "../bald-wasm-memory-types" }
+bald-wasm-gc-types = { path = "../bald-wasm-gc-types" }
 bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }
 bald-wasm-args = { path = "../bald-wasm-args" }
 bald-wasm-image = { path = "../bald-wasm-image" }
@@ -30,7 +31,6 @@ bald-wasm-options = { path = "../bald-wasm-options" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
 hashbrown.workspace = true
 bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }

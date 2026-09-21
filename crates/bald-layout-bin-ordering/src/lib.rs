@@ -1,0 +1,459 @@
+use anyhow::Result;
+use rustc_hash::FxHashMap;
+
+use bald_arithmetic::align_up_pow2 as align_up;
+use bald_call_graph_sort as cgsort;
+use bald_call_graph_types::NamedCallGraphEdge;
+use bald_input_types::{FileRef, InputSectionId};
+use bald_layout_bin_names::{InitPriority, init_priority};
+use bald_layout_bin_order::{collect_call_graph, place_first, write_symbol_order};
+use bald_layout_bin_script::splitmix64;
+use bald_layout_merge_types::{LinkOrderTarget, OutputSectionId};
+use bald_layout_placement::{Deletions, Placement};
+use bald_layout_script_types::OutSecs;
+use bald_resolve_types::Resolution;
+
+pub fn sort_init_priority(
+    files: &[FileRef],
+    relocatable: bool,
+    scripted: bool,
+    deletions: &Deletions,
+    priority_inputs: &[InputSectionId],
+    outsecs: &mut OutSecs,
+    placements: &mut [&mut [Placement]],
+) {
+    // Constructor/destructor priority (GNU ld's SORT_BY_INIT_PRIORITY). Input
+    // sections `.init_array.<N>` / `.fini_array.<N>` must be laid out by their
+    // numeric suffix ascending, with the unsuffixed `.init_array`/`.fini_array`
+    // (default priority) last. The main loop concatenated them in input order;
+    // re-sort those two output sections here so a constructor(101) in a later
+    // object still runs before a constructor(200) in an earlier one.
+    // At most two output sections are priority-sorted, and most links have
+    // neither. Classification records their few contributors while it already
+    // has each input name hot; do not rediscover them here by walking all 245k
+    // placements in a mold self-link.
+    // Not in a relocatable link: there the priority sections keep their own
+    // names for the final link to sort, so nothing was recorded here — and
+    // this pass ends by ASSIGNING the section size from what it recorded, so
+    // running it with an empty contribution list zeroed a `.init_array` whose
+    // relocations were still emitted, and the runtime called a destructor
+    // where a constructor belonged.
+    let targets: Vec<OutputSectionId> = (0..outsecs.secs.len())
+        .map(OutputSectionId::from_usize_unchecked)
+        .filter(|&section| {
+            let n = &outsecs.secs[section.index()].name;
+            // Under a script, `KEEP(*(SORT_BY_NAME(.init_array.*)))` — or its
+            // absence — is the answer; this implicit sort would fight it and
+            // would resize the section from a contributor list the script's
+            // own routing never filled.
+            !relocatable
+                && !scripted
+                && (n.as_ref() == b".init_array" || n.as_ref() == b".fini_array")
+        })
+        .collect();
+    if !targets.is_empty() {
+        // There is at most one `.init_array` and one `.fini_array` output
+        // section (get_sec interns by name), so the per-placement test is two
+        // scalar compares held in registers. A `targets.iter().position()`
+        // here cost +0.7% instructions on the mold self-link — more than the
+        // second scan it removed — because the iterator and its bounds check
+        // run 245k times while the compare it replaced was one instruction.
+        let mut per_target: Vec<Vec<(InputSectionId, InitPriority)>> =
+            vec![Vec::new(); targets.len()];
+        // With one target both slots hold it, keeping the hot placement test
+        // to two direct typed-ID comparisons without an Option branch.
+        let t0 = targets[0];
+        let t1 = targets.get(1).copied().unwrap_or(t0);
+        debug_assert!(
+            targets.len() <= 2,
+            "priority-sorted output sections: {}",
+            targets.len()
+        );
+        for &section in priority_inputs {
+            let Some(os) = placements[section.file().index()][section.section().index()]
+                .out_sec
+                .output_section()
+            else {
+                continue;
+            };
+            if os != t0 && os != t1 {
+                continue;
+            }
+            let t = if os == t0 { 0 } else { 1 };
+            let obj = &files[section.file().index()];
+            let inm = obj.section_name(&obj.sections[section.section().index()]);
+            let oname = &outsecs.secs[os.index()].name;
+            per_target[t].push((section, init_priority(inm, oname)));
+        }
+        for (t, &output_section) in targets.iter().enumerate() {
+            let mut contribs = std::mem::take(&mut per_target[t]);
+            // Stable by construction: ties (same priority) keep command-line /
+            // section order via the (prio, file, shndx) key.
+            contribs.sort_by_key(|&(section, prio)| (prio, section));
+            let mut size = 0u64;
+            for &(section, _) in &contribs {
+                let (sec_size, a) =
+                    files[section.file().index()].section_geometry(section.section().index());
+                let sec_size = sec_size - deletions.total(section);
+                size = align_up(size, a);
+                placements[section.file().index()][section.section().index()].offset = size;
+                size += sec_size;
+            }
+            outsecs.secs[output_section.index()].size = size;
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "symbol ordering keeps phase state and independent policies explicit"
+)]
+pub fn apply_symbol_order(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    files: &[FileRef],
+    resolution: &Resolution,
+    relocatable: bool,
+    scripted: bool,
+    symbol_order: &[Vec<u8>],
+    warn_missing: bool,
+    deletions: &Deletions,
+    outsecs: &mut OutSecs,
+    placements: &mut [&mut [Placement]],
+) {
+    // --- `--symbol-ordering-file`: the sections defining the named symbols
+    // go first in their output section, in the order the file lists them.
+    // That is how a profile-driven build puts the hot functions next to each
+    // other; everything else keeps the order it had, behind them. A link
+    // without the flag tests one `is_empty` and moves on.
+    if !symbol_order.is_empty() && !relocatable && !scripted {
+        // Symbol -> the section that defines it, in the file's order.
+        let mut wanted: Vec<InputSectionId> = Vec::with_capacity(symbol_order.len());
+        let mut missing = 0usize;
+        for name in symbol_order {
+            let placed = resolution.lookup(name).and_then(|g| match g.def {
+                bald_resolve_types::Definition::Section(r) => {
+                    let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
+                    Some(InputSectionId::new(r.file, shndx))
+                }
+                _ => None,
+            });
+            match placed {
+                Some(p) if !wanted.contains(&p) => wanted.push(p),
+                Some(_) => {}
+                None => {
+                    missing += 1;
+                    if warn_missing {
+                        diagnostics.warn(format_args!(
+                            "symbol ordering file: no section defines `{}`",
+                            String::from_utf8_lossy(name)
+                        ));
+                    }
+                }
+            }
+        }
+        let _ = missing;
+        place_first(
+            &wanted,
+            files,
+            deletions,
+            &mut placements[..],
+            &mut outsecs.secs,
+        );
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "call-graph ordering keeps phase state and independent policies explicit"
+)]
+pub fn apply_call_graph_order(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    output_transaction: &bald_output_io::OutputTransaction,
+    files: &[FileRef],
+    resolution: &Resolution,
+    relocatable: bool,
+    scripted: bool,
+    profile_sort: bool,
+    text_edges: &[NamedCallGraphEdge],
+    print_order: Option<&std::path::Path>,
+    deletions: &Deletions,
+    outsecs: &mut OutSecs,
+    placements: &mut [&mut [Placement]],
+) -> Result<()> {
+    // --- Call-graph ordering. The objects of a profiled build carry the
+    // measured call counts in `.llvm.call-graph-profile`; a build without a
+    // profile can supply the same graph as text. Either way the hot chains
+    // are clustered and placed first, by the same pass the symbol ordering
+    // file uses.
+    let any_profile = profile_sort && files.iter().any(|f| f.has_cg_profile);
+    if (any_profile || !text_edges.is_empty()) && !relocatable && !scripted {
+        let edges = collect_call_graph(
+            diagnostics,
+            files,
+            resolution,
+            profile_sort,
+            text_edges,
+            placements,
+        )?;
+        if !edges.is_empty() {
+            // Every edge can introduce at most two nodes. Validate that upper
+            // bound once; the interning closure can then construct compact
+            // IDs without a branch for each newly discovered section.
+            if edges.len() > u32::MAX as usize / 2 {
+                return Err(bald_error::unsupported(
+                    "call graph has too many edges for u32 node IDs",
+                ));
+            }
+            // Compact node space: the graph names a few thousand sections
+            // out of a link's hundreds of thousands.
+            let mut index: FxHashMap<InputSectionId, cgsort::NodeId> = FxHashMap::default();
+            let mut nodes: Vec<InputSectionId> = Vec::new();
+            let mut sizes: Vec<u64> = Vec::new();
+            let mut node_of = |sec: InputSectionId,
+                               index: &mut FxHashMap<InputSectionId, cgsort::NodeId>|
+             -> cgsort::NodeId {
+                *index.entry(sec).or_insert_with(|| {
+                    nodes.push(sec);
+                    let (size, _) =
+                        files[sec.file().index()].section_geometry(sec.section().index());
+                    sizes.push(size);
+                    cgsort::NodeId::from_usize_unchecked(nodes.len() - 1)
+                })
+            };
+            let mut graph: Vec<cgsort::Edge> = Vec::with_capacity(edges.len());
+            for edge in &edges {
+                let from = node_of(edge.from, &mut index);
+                let to = node_of(edge.to, &mut index);
+                graph.push(cgsort::Edge {
+                    from,
+                    to,
+                    weight: edge.weight,
+                });
+            }
+            let order: Vec<InputSectionId> = cgsort::sort(&sizes, &graph)
+                .into_iter()
+                .map(|node| nodes[node.index()])
+                .collect();
+            if let Some(path) = print_order {
+                write_symbol_order(path, output_transaction, &order, files, resolution)?;
+            }
+            place_first(
+                &order,
+                files,
+                deletions,
+                &mut placements[..],
+                &mut outsecs.secs,
+            );
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "section ordering keeps phase state and independent policies explicit"
+)]
+pub fn apply_section_order(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    files: &[FileRef],
+    relocatable: bool,
+    scripted: bool,
+    section_order: bald_args_elf::SectionOrder,
+    deletions: &Deletions,
+    outsecs: &mut OutSecs,
+    placements: &mut [&mut [Placement]],
+) {
+    // --- `--reverse-sections` / `--shuffle-sections`: deliberately disturb
+    // the order of input sections inside their output section, which is how
+    // a build finds code that depends on an order nothing promised. Runs
+    // before the link-order pass, whose sections have an order that IS
+    // promised and is re-derived after this; the constructor arrays are left
+    // alone for the same reason — their order is a contract, not an
+    // accident.
+    if section_order != bald_args_elf::SectionOrder::Input && !relocatable {
+        if scripted {
+            diagnostics.warn(format_args!(
+                "--reverse-sections/--shuffle-sections: the script's order governs, leaving it alone"
+            ));
+        } else {
+            // Sections whose order is a contract, not an accident: the
+            // constructor arrays, the unwind table, and — the one that turns
+            // a shuffle into a crash rather than a finding — `.init` and
+            // `.fini`, which are not lists but a single function split across
+            // the crt files, prologue in one and epilogue in another.
+            let fixed = |name: &[u8]| {
+                matches!(
+                    name,
+                    b".init_array"
+                        | b".fini_array"
+                        | b".preinit_array"
+                        | b".eh_frame"
+                        | b".init"
+                        | b".fini"
+                )
+            };
+            let mut members: FxHashMap<OutputSectionId, Vec<(u64, InputSectionId)>> =
+                FxHashMap::default();
+            for (fi, file) in placements.iter().enumerate() {
+                for (shndx, p) in file.iter().enumerate() {
+                    if let Some(output_section) = p.out_sec.output_section()
+                        && !fixed(&outsecs.secs[output_section.index()].name)
+                    {
+                        members
+                            .entry(output_section)
+                            .or_default()
+                            .push((p.offset, InputSectionId::from_usize_unchecked(fi, shndx)));
+                    }
+                }
+            }
+            let mut secs: Vec<OutputSectionId> = members.keys().copied().collect();
+            secs.sort_unstable();
+            for output_section in secs {
+                let mut list = members.remove(&output_section).unwrap();
+                list.sort_unstable();
+                match section_order {
+                    bald_args_elf::SectionOrder::Reverse => list.reverse(),
+                    // A seeded shuffle: the same seed gives the same link, so
+                    // a program that misbehaves under one can be relinked
+                    // exactly. splitmix64 over (seed, section, position) —
+                    // no state to thread, and deterministic per element.
+                    bald_args_elf::SectionOrder::Shuffle(seed) => {
+                        let n = list.len();
+                        for i in (1..n).rev() {
+                            let j = (splitmix64(
+                                seed ^ ((output_section.get() as u64) << 32)
+                                    ^ (i as u64).wrapping_mul(0x9E37),
+                            ) % (i as u64 + 1)) as usize;
+                            list.swap(i, j);
+                        }
+                    }
+                    bald_args_elf::SectionOrder::Input => {}
+                }
+                let mut size = 0u64;
+                for &(_, input_section) in &list {
+                    let file = input_section.file();
+                    let section = input_section.section();
+                    let (sec_size, a) = files[file.index()].section_geometry(section.index());
+                    let sec_size = sec_size - deletions.total(input_section);
+                    size = align_up(size, a);
+                    placements[file.index()][section.index()].offset = size;
+                    size += sec_size;
+                }
+                outsecs.secs[output_section.index()].size = size;
+            }
+        }
+    }
+}
+
+pub fn apply_link_order(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    files: &[FileRef],
+    relocatable: bool,
+    deletions: &Deletions,
+    link_order_inputs: &[InputSectionId],
+    outsecs: &mut OutSecs,
+    placements: &mut [&mut [Placement]],
+) -> Vec<LinkOrderTarget> {
+    // --- SHF_LINK_ORDER: the flag says this section's place in the output
+    // must follow the place of the section its sh_link names. That is how
+    // `-fpatchable-function-entry` keeps its table parallel to the functions
+    // it describes: entry i of the table belongs to function i of the text,
+    // and a consumer walks them together. bald's natural order — by file,
+    // then by section index — already agrees with the text in a plain link,
+    // but ICF, a script's SORT_BY_*, or anything else that moves text apart
+    // would break the correspondence silently, so the order is made explicit
+    // here. Every link without such a section skips the whole pass.
+    let mut link_order_targets: Vec<LinkOrderTarget> = Vec::new();
+    if !link_order_inputs.is_empty() && !relocatable {
+        let mut by_out: FxHashMap<OutputSectionId, Vec<InputSectionId>> = FxHashMap::default();
+        for &section in link_order_inputs {
+            let p = &placements[section.file().index()][section.section().index()];
+            let Some(output_section) = p.out_sec.output_section() else {
+                continue; // dropped, or folded into another section
+            };
+            by_out.entry(output_section).or_default().push(section);
+        }
+        // How many sections landed in each of those output sections in
+        // total: reordering is only safe if the link-order inputs are all of
+        // them, which is how a compiler emits these but not something to
+        // assume. One pass over the placements, and only for a link that has
+        // such a section at all.
+        let mut total: FxHashMap<OutputSectionId, usize> =
+            by_out.keys().map(|&section| (section, 0usize)).collect();
+        for file in placements.iter() {
+            for p in file.iter() {
+                if let Some(output_section) = p.out_sec.output_section()
+                    && let Some(n) = total.get_mut(&output_section)
+                {
+                    *n += 1;
+                }
+            }
+        }
+        let mut outs: Vec<OutputSectionId> = by_out.keys().copied().collect();
+        outs.sort_unstable();
+        for out_idx in outs {
+            let mut contribs = by_out.remove(&out_idx).unwrap();
+            let name = String::from_utf8_lossy(&outsecs.secs[out_idx.index()].name).into_owned();
+            if total[&out_idx] != contribs.len() {
+                diagnostics.warn(format_args!(
+                    "{name}: mixes SHF_LINK_ORDER sections with ordinary ones; \
+                     leaving the input order alone"
+                ));
+                continue;
+            }
+            // Where the section this one describes ended up. A target that
+            // was dropped sorts last, as ld leaves such an entry at the end
+            // rather than dropping the description with it.
+            let target_of = |section: InputSectionId| -> Option<(OutputSectionId, u64)> {
+                let obj = &files[section.file().index()];
+                let link = obj.sections[section.section().index()].sh_link as usize;
+                let p = placements[section.file().index()].get(link)?;
+                p.out_sec
+                    .output_section()
+                    .map(|section| (section, p.offset))
+            };
+            // All of them must describe sections in ONE output section, or
+            // the single sh_link the header carries would be a lie.
+            let mut target_sec = None;
+            let mut mixed = false;
+            for &section in &contribs {
+                if let Some((t, _)) = target_of(section) {
+                    match target_sec {
+                        None => target_sec = Some(t),
+                        Some(prev) if prev != t => mixed = true,
+                        _ => {}
+                    }
+                }
+            }
+            if mixed {
+                diagnostics.warn(format_args!(
+                    "{name}: its SHF_LINK_ORDER sections point into several output sections"
+                ));
+            } else if let Some(t) = target_sec {
+                link_order_targets.push(LinkOrderTarget {
+                    section: out_idx,
+                    target: t,
+                });
+            }
+            contribs.sort_by_key(|&section| {
+                let target = target_of(section);
+                (
+                    target.is_none(),
+                    target.unwrap_or((OutputSectionId::from_u32(0), 0)),
+                    section,
+                )
+            });
+            let mut size = 0u64;
+            for &section in &contribs {
+                let (sec_size, a) =
+                    files[section.file().index()].section_geometry(section.section().index());
+                let sec_size = sec_size - deletions.total(section);
+                size = align_up(size, a);
+                placements[section.file().index()][section.section().index()].offset = size;
+                size += sec_size;
+            }
+            outsecs.secs[out_idx.index()].size = size;
+        }
+    }
+    link_order_targets
+}

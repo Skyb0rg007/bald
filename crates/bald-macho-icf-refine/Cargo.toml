@@ -1,0 +1,14 @@
+[package]
+name = "bald-macho-icf-refine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-icf-partition = { path = "../bald-icf-partition" }
+bald-macho-atoms = { path = "../bald-macho-atoms" }
+bald-macho-icf-types = { path = "../bald-macho-icf-types" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+
+[lints]
+workspace = true

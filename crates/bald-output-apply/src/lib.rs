@@ -114,75 +114,10 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
     let section_deletions = layout.deletions.section(job.section);
     let jump_flip = layout.x86_jump_flips.get(&job.section);
     let mut i = 0;
-    // Four things were tried in this loop and none paid. Recorded with their
-    // measurements so the next person spends the time elsewhere.
-    //
-    // 1. SOFTWARE PREFETCH of `relas[i + 16]`. These entries are the largest
-    //    single source of LL read misses in the link (12.2 MB, walked once by
-    //    the layout scan and again here). Paired A/B, n=25, on the write-phase
-    //    timer: W6 write 0.970 with the untouched `layout` control at 0.960;
-    //    W10 write 1.034, control 1.032. The stream is sequential, which the
-    //    hardware prefetcher already covers.
-    //
-    // 2. CARRYING THE SECTION BYTES in `Job` so the copy loop stops calling
-    //    `section_bytes`, whose `sh_type`/`sh_offset` reads are ~150k LL
-    //    misses here, 100% capacity. It works — those lines halve — but `Job`
-    //    grows 32 -> 48 bytes and the array is walked three times plus
-    //    scattered-written once: LL reads -63,011, LL writes +63,790, net
-    //    LLd +779 on a 6.56M baseline. Byte-identical, and a wash.
-    //
-    // 3. A PER-SYMBOL RESOLUTION CACHE, as wild keeps (`RelocationCache`).
-    //    The access pattern invites it: consecutive relocations name the same
-    //    symbol 66.5% of the time on a ripgrep link, 73.8% on a debug Rust one
-    //    (14.1% on the mold self-link). But `values` and `merge_sym` are dense
-    //    per-file arrays small enough to sit in L1, so the cache trades two
-    //    cheap hits for a data-dependent branch: ripgrep instructions +0.53%
-    //    with L1D stalls -2.2%, W10 instructions +0.16% with L1D stalls +3.7%
-    //    and cycles +2.0%. It loses hardest on the workload with the highest
-    //    hit rate. wild needs the cache because its resolution path is dearer;
-    //    bald's is already an array index.
-    //
-    // 4. HOISTING THE PC32/PLT32 ARM ahead of the `match` — those are 96% of
-    //    a C/C++ link's relocations. LLVM already compiles the shared arm
-    //    optimally: measured with `--tool=cachegrind --branch-sim=yes`,
-    //    mispredicts 2,925,251 before against 2,925,378 after, I refs
-    //    505,608,455 against 505,607,300.
-    //
-    // That run also shows there is no branch hotspot here: the link
-    // mispredicts 2.93M of 95.4M branches, and only 402k are indirect (at a
-    // 15.3% rate). The other 2.52M are conditional branches at 2.7% —
-    // diffuse across the program, not concentrated in this dispatch.
-    //
-    // Three more were considered against a W10 profile (1,675,532
-    // relocations, ~72 Ir each, 22% of the link) and closed without being
-    // built. The first is a soundness trap and the reason lives in another
-    // crate, so it is repeated here.
-    //
-    // 5. REPLACING THE `sym_idx >= values.len()` GUARD with `get_unchecked`,
-    //    on the theory that parse already validated symbol indices. It does
-    //    NOT, and this guard is load-bearing. `ObjectFile::parse_impl`
-    //    validates indices ONLY for relocations whose target has SHF_ALLOC;
-    //    non-alloc targets — the DWARF flood, 88% of all relocations on a -g
-    //    C++ link — are deliberately exempt precisely because this function,
-    //    gc's `target_of` and the -r rewriter each check per relocation.
-    //    Validating them eagerly at parse was measured at ~1M instructions
-    //    and ~65k cache misses per link and rejected. Removing the check
-    //    here would make 88% of relocations an unchecked index. Worth 2 Ir
-    //    per relocation (0.62% of W10) and not available.
-    //
-    // 6. FOLDING `R_X86_64_NONE` INTO THE MATCH to drop the pre-test (also
-    //    0.62%). The match's fallback bails on unknown types, so NONE needs
-    //    an explicit arm — but reaching it means first running the symbol
-    //    bounds check and the deferred-undefined test, so a NONE relocation
-    //    naming a deferred symbol would start failing links that link today.
-    //    The early `continue` is what makes NONE cost nothing but the test.
-    //
-    // 7. TIGHTENING `FRAG_BUCKET_SHIFT` to shorten the merge-fragment walk
-    //    (`map_offset_prepared`'s scan is 1.63% of W10, average 3 steps).
-    //    Swept 4..8 across W5/W6/W8/W10 rather than guessed: 6 is W10's true
-    //    minimum with both neighbours 0.4-0.6% worse, and no other value wins
-    //    anywhere by more than 0.29%. The table is at `FRAG_BUCKET_SHIFT`.
-    //    Closed — the constant is already right.
+    // Keep the symbol bounds check: parsing does not validate indices for
+    // non-allocated relocation targets such as DWARF. Skip NONE relocations
+    // before symbol checks, since their symbol fields need not resolve.
+    // Rejected performance experiments are recorded in docs/performance-notes.md.
     while i < relas.len() {
         let mut rela = if MERGE_FIRST {
             // SAFETY: the loop condition proves `i < relas.len()`.

@@ -3,9 +3,6 @@ pub mod select;
 
 use bald_wasm_options::Options;
 
-#[cfg(test)]
-use bald_wasm_binary::binary;
-
 use bald_wasm_definitions::definitions;
 
 use bald_wasm_lto::lto;

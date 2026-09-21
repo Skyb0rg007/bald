@@ -127,7 +127,7 @@ impl Placement {
 /// on every relocation (a large relaxed section has thousands of both).
 #[derive(Clone, PartialEq, Eq)]
 pub struct SectionDels {
-    pub dels: Vec<(u32, u32)>,
+    dels: Vec<(u32, u32)>,
     /// Input offsets of the low-part instructions whose high part was
     /// deleted, each with the base register it now reads from: `gp` (x3) for
     /// a small-data access, `tp` (x4) for a thread-local one. Sorted by
@@ -137,6 +137,17 @@ pub struct SectionDels {
 }
 
 impl SectionDels {
+    /// Deletion ranges are immutable so the cached prefix sums stay in sync.
+    ///
+    /// ```compile_fail
+    /// use bald_layout_placement::SectionDels;
+    /// let mut deletions = SectionDels::new(vec![(0, 2)]);
+    /// deletions.dels.clear();
+    /// ```
+    pub fn ranges(&self) -> &[(u32, u32)] {
+        &self.dels
+    }
+
     /// Remap a relocation stream without searching the same deletion ranges
     /// repeatedly. Backward offsets retain the random-access mapping semantics.
     pub fn remapper(&self) -> SectionRemapper<'_> {
@@ -153,12 +164,20 @@ impl SectionDels {
         Self::with_rebase(dels, Vec::new())
     }
 
+    /// Panics on unsorted, overlapping, or overflowing deletion ranges.
     pub fn with_rebase(dels: Vec<(u32, u32)>, rebase: Vec<(u32, u8)>) -> Self {
         let mut cum = Vec::with_capacity(dels.len() + 1);
         let mut acc = 0u32;
         cum.push(0);
-        for &(_, c) in &dels {
-            acc += c;
+        let mut end = 0;
+        for &(start, count) in &dels {
+            assert!(start >= end, "deletion ranges overlap or are not sorted");
+            end = start
+                .checked_add(count)
+                .expect("deletion range overflows u32");
+            acc = acc
+                .checked_add(count)
+                .expect("deleted byte count overflows u32");
             cum.push(acc);
         }
         SectionDels { dels, rebase, cum }
@@ -481,4 +500,34 @@ pub struct Segment {
     pub offset: u64,
     pub filesz: u64,
     pub memsz: u64,
+}
+
+#[cfg(test)]
+mod deletion_length_tests {
+    use super::*;
+
+    #[test]
+    fn totals_match_materialized_lengths() {
+        let id = InputSectionId::from_usize_unchecked(0, 1);
+        let bytes = [0; 32];
+        for ranges in [vec![], vec![(0, 32)], vec![(0, 2), (4, 0), (8, 4), (30, 2)]] {
+            let mut deletions = Deletions::default();
+            deletions.insert(id, SectionDels::new(ranges));
+            assert_eq!(
+                deletions.relaxed(id, &bytes).len(),
+                32 - deletions.total(id) as usize
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_ranges_before_publishing_totals() {
+        for ranges in [
+            vec![(4, 4), (6, 2)],
+            vec![(8, 1), (4, 1)],
+            vec![(u32::MAX, 1)],
+        ] {
+            assert!(std::panic::catch_unwind(|| SectionDels::new(ranges)).is_err());
+        }
+    }
 }

@@ -5,7 +5,7 @@ mod decode;
 pub mod global;
 mod instruction;
 use anyhow::{Context, Result, ensure};
-use bald_wasm_binary::binary::{Reader, sint64, uint};
+use bald_wasm_binary::binary::{Reader, uint};
 
 struct Reference {
     start: usize,
@@ -150,7 +150,7 @@ impl Expression {
                 symbol(reference.index)?
             };
             if reference.signed {
-                sint64(out, i64::from(index));
+                bald_binary_write::write_sleb128(out, i64::from(index));
             } else {
                 uint(out, index);
             }

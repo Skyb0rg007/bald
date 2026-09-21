@@ -1,24 +1,8 @@
-//! `-r` (relocatable) output for Mach-O: merge the inputs into one MH_OBJECT.
+//! `-r` (relocatable) Mach-O output merges sections, symbols and relocations
+//! into one `MH_OBJECT`. Weak definitions are deduplicated; relocations remain
+//! available for the final link.
 //!
-//! This is a different output mode, not a variation on the executable one.
-//! Nothing is resolved: inputs are concatenated by (segment, section) name,
-//! their relocations are KEPT and rewritten rather than applied, symbols are
-//! merged into one table with undefined and common symbols left for the final
-//! link, and the result is an `MH_OBJECT` with a single anonymous segment —
-//! the same shape an assembler emits.
-//!
-//! Placement is per ATOM, not per section: `split_atoms` (`--icf`'s pass,
-//! reused) cuts every input at its symbols first, so an atom IS a section by
-//! the time anything here runs. That is what lets a weak definition which
-//! loses the merge be left out entirely rather than carried along — six C++
-//! translation units instantiating the same templates went from 2.81x ld64's
-//! merged object to 1.12x, and a real 175-object C++ library (libLLVMSupport)
-//! from 1.06x to 1.004x. Concatenating whole sections could not do it: with no
-//! symbol left on them the duplicate bodies fused onto the atom before them,
-//! so not even `-dead_strip` could remove them later.
-//!
-//! The one genuinely delicate part is what a relocation's field holds, which
-//! differs by whether the relocation names a symbol or a section:
+//! Relocation fields differ depending on whether they name a symbol or section:
 //!
 //!   * `r_extern == 1` — the field is an ADDEND, independent of where anything
 //!     lands. Only `r_symbolnum` needs remapping to the merged symbol table.
@@ -34,27 +18,16 @@
 //! subtraction). A `SUBTRACTOR` contributes with the opposite sign, so a pair
 //! whose halves land in differently-shifted sections still nets out correctly.
 //!
-//! Field shapes that are NOT a plain integer — arm64's `PAGE21`/`PAGEOFF12`/
+//! Field shapes that are not a plain integer — arm64's `PAGE21`/`PAGEOFF12`/
 //! `BRANCH26`, where the value lives in instruction immediate bits — are
-//! rejected rather than corrupted. Clang and rustc never emit those in
-//! section-based form (a survey of 600 rustc objects found 1.36M section-based
-//! relocations, every one of them a non-pc-relative `UNSIGNED`), because
-//! `MH_SUBSECTIONS_VIA_SYMBOLS` output names its targets with symbols.
+//! rejected because this path does not implement those section-based encodings.
 //!
-//! What this deliberately does NOT do, neither of which changes what the
-//! output means:
+//! Partial output drops `LC_LINKER_OPTIMIZATION_HINT` and `LC_DATA_IN_CODE`.
+//! Dropping optimization hints can prevent instruction optimizations at the
+//! subsequent final link. Bald's arm64 final linker does consume these hints
+//! when they are present. Data-in-code metadata is not preserved by this path.
 //!
-//!   * `LC_LINKER_OPTIMIZATION_HINT` is dropped. LOHs are advisory: they let a
-//!     final link collapse an adrp/add pair it can prove is in range, so
-//!     losing them costs a little code quality and nothing else. bald does not
-//!     consume them in any output mode.
-//!   * `LC_DATA_IN_CODE` is dropped, which is again what the rest of bald does
-//!     with it. On the two architectures bald targets it is always empty
-//!     anyway: jump tables go in `__const` with relocations rather than inline
-//!     in `__text`, and across 1200 libcrypto and libLLVMSupport objects every
-//!     one of these commands had `datasize` 0.
-//!
-//! Identical C string literals ARE coalesced, which `S_CSTRING_LITERALS`
+//! Identical C string literals are coalesced, which `S_CSTRING_LITERALS`
 //! permits by definition. What is not coalesced is ordinary `__const` data:
 //! ld64 folds some of it, but that needs proof nothing depends on two
 //! constants having distinct addresses, and a partial object is exactly the

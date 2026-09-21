@@ -1,0 +1,296 @@
+#![forbid(unsafe_code)]
+use anyhow::{Context, Result, bail};
+use bald_wasm_binary::binary::{name, pointer, section, uint};
+use hashbrown::HashSet;
+use std::collections::{BTreeMap, BTreeSet};
+pub type Ref = (usize, usize);
+pub struct Input<'ctx, 'a> {
+    pub active: &'ctx Vec<bool>,
+    pub synthetic_globals: Vec<(String, bool)>,
+    pub stack_top: u64,
+    pub memory64: bool,
+    pub pointer_type: u8,
+    pub tls_base: u64,
+    pub tls_size: u64,
+    pub tls_alignment: u32,
+    pub live_globals: &'ctx BTreeSet<(usize, usize)>,
+    pub code_offsets: &'ctx bald_wasm_compress::compress::locations::Locations,
+    pub exports: BTreeMap<String, (usize, usize)>,
+    pub wrapper_ids: &'ctx hashbrown::HashMap<Ref, u32>,
+    pub global_imports: &'ctx Vec<bald_wasm_object::object::Import<'a>>,
+    pub want_ctors: bool,
+    pub ctors_id: u32,
+    pub runtime_exports: BTreeSet<String>,
+    pub tls_id: u32,
+    pub synthetic_global_ids: &'ctx hashbrown::HashMap<String, u32>,
+    pub emit_memory_init: bool,
+    pub init_memory_id: u32,
+    pub emit_global_relocs: bool,
+    pub global_relocs_id: u32,
+    pub data_relocs_id: u32,
+    pub tables: &'ctx bald_wasm_tables::tables::Tables<'a>,
+    pub table_functions: Vec<u64>,
+    pub passive_elements: &'ctx Vec<(usize, usize, &'ctx bald_wasm_const_expr::Element)>,
+    pub table64: bool,
+    pub imports: &'ctx Vec<(bald_wasm_object::object::Import<'a>, u32)>,
+    pub function_count: u32,
+    pub patcher: &'ctx bald_wasm_image_patch::Context<'ctx, 'a>,
+    pub output: &'ctx mut Vec<u8>,
+    pub p: &'ctx mut Vec<u8>,
+}
+pub fn emit(input: Input<'_, '_>) -> Result<usize> {
+    let Input {
+        active,
+        synthetic_globals,
+        stack_top,
+        memory64,
+        pointer_type,
+        tls_base,
+        tls_size,
+        tls_alignment,
+        live_globals,
+        code_offsets,
+        exports,
+        wrapper_ids,
+        global_imports,
+        want_ctors,
+        ctors_id,
+        runtime_exports,
+        tls_id,
+        synthetic_global_ids,
+        emit_memory_init,
+        init_memory_id,
+        emit_global_relocs,
+        global_relocs_id,
+        data_relocs_id,
+        tables,
+        table_functions,
+        passive_elements,
+        table64,
+        imports,
+        function_count,
+        patcher,
+        output,
+        p,
+    } = input;
+    let opts = patcher.opts;
+    let objects = patcher.objects;
+    let type_maps = patcher.type_maps;
+    let values = patcher.values;
+    let got = patcher.got;
+    let dynamic_got = patcher.dynamic_got;
+    let table_ids = patcher.table_ids;
+    let resolve = |r| patcher.resolve(r);
+    let is_stub = |v| patcher.is_stub(v);
+    let mut export_rows = Vec::new();
+    if let Some(name) = &opts.export_memory {
+        export_rows.push((name.clone(), 2, 0));
+    }
+    if opts.export_table {
+        export_rows.push((
+            "__indirect_function_table".into(),
+            1,
+            tables.indirect.unwrap(),
+        ));
+    }
+    let mut globals = Vec::<(u32, Vec<u8>)>::new();
+    for (name, mutable) in synthetic_globals {
+        let (mutable, value) = match name.as_str() {
+            "__stack_pointer" => (true, stack_top),
+            "__memory_base" => (mutable, 0),
+            "__table_base" => (mutable, opts.table_base),
+            "__tls_base" => (mutable, if opts.shared_memory { 0 } else { tls_base }),
+            "__tls_size" => (false, tls_size),
+            "__tls_align" => (
+                false,
+                if tls_size == 0 {
+                    0
+                } else {
+                    1u64 << tls_alignment
+                },
+            ),
+            _ => unreachable!(),
+        };
+        let mut init = Vec::new();
+        pointer(&mut init, value, memory64);
+        globals.push((u32::from(pointer_type) | (u32::from(mutable) << 8), init));
+    }
+    for &(oi, gi) in live_globals {
+        let chunk = &objects[oi].defined_globals[gi];
+        let patched = patcher.patch(oi, chunk, None, false, code_offsets)?;
+        let mut init = Vec::new();
+        let mut last = 0;
+        let relocated: HashSet<_> = objects[oi]
+            .relocs(chunk)
+            .iter()
+            .map(|rel| rel.offset)
+            .collect();
+        for reference in &objects[oi].global_refs[gi] {
+            if relocated.contains(&reference.start) {
+                continue;
+            }
+            init.extend_from_slice(&patched[last..reference.start]);
+            if reference.kind == 6 {
+                bald_binary_write::write_sleb128(
+                    &mut init,
+                    i64::from(
+                        *type_maps[oi]
+                            .get(reference.index as usize)
+                            .context("invalid initializer type index")?,
+                    ),
+                );
+            } else {
+                let si = objects[oi].initializer_symbol(reference)?;
+                uint(&mut init, values[&resolve((oi, si))].try_into()?);
+            }
+            last = reference.end;
+        }
+        init.extend_from_slice(&patched[last..]);
+        globals.push((
+            bald_wasm_value_types::remap_value(objects[oi].global_types[gi], &type_maps[oi])?,
+            init,
+        ));
+    }
+    let mut got_rows: Vec<_> = got
+        .iter()
+        .filter(|(r, _)| !dynamic_got.contains_key(r))
+        .collect();
+    got_rows.sort_unstable_by_key(|(_, index)| **index);
+    for (&r, _) in got_rows {
+        let mut value = values[&r];
+        if objects[r.0].symbols[r.1].kind == 0 {
+            value = if is_stub(value) { 0 } else { table_ids[&value] };
+        }
+        let mut init = Vec::new();
+        pointer(&mut init, value, memory64);
+        globals.push((
+            u32::from(pointer_type)
+                | (u32::from(
+                    opts.pic()
+                        || (opts.shared_memory && objects[r.0].symbols[r.1].flags & 0x100 != 0),
+                ) << 8),
+            init,
+        ));
+    }
+    for (name, r) in exports {
+        let s = &objects[r.0].symbols[r.1];
+        let value = *values.get(&r).context("missing export value")?;
+        match s.kind {
+            0 => export_rows.push((
+                name,
+                0,
+                wrapper_ids.get(&r).copied().unwrap_or(value.try_into()?),
+            )),
+            1 => {
+                let id = global_imports.len() as u32 + globals.len() as u32;
+                let mut init = Vec::new();
+                let value = if opts.pic() && s.flags & 0x100 != 0 {
+                    value - tls_base
+                } else {
+                    value
+                };
+                pointer(&mut init, value, memory64);
+                globals.push((u32::from(pointer_type), init));
+                export_rows.push((name, 3, id));
+            }
+            2 => export_rows.push((name, 3, value.try_into()?)),
+            4 => export_rows.push((name, 4, value.try_into()?)),
+            5 => export_rows.push((name, 1, value.try_into()?)),
+            _ => bail!("unsupported export {name}"),
+        }
+    }
+    if opts.pic() {
+        export_rows.push(("__wasm_apply_data_relocs".into(), 0, data_relocs_id));
+    }
+    if want_ctors && !export_rows.iter().any(|(n, _, _)| n == "__wasm_call_ctors") {
+        export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
+    }
+    for name in runtime_exports {
+        let (kind, index) = if name == "__wasm_init_tls" {
+            (0, tls_id)
+        } else {
+            (3, global_imports.len() as u32 + synthetic_global_ids[&name])
+        };
+        export_rows.push((name, kind, index));
+    }
+    let output_global_count = global_imports.len() + globals.len();
+    if !globals.is_empty() {
+        p.clear();
+        uint(p, globals.len() as u32);
+        for (ty, init) in globals {
+            bald_wasm_value_types::write_global(p, ty);
+            p.extend(init);
+        }
+        section(output, 6, p);
+    }
+    p.clear();
+    uint(p, export_rows.len() as u32);
+    for (n, k, i) in export_rows {
+        name(p, &n);
+        p.push(k);
+        uint(p, i);
+    }
+    section(output, 7, p);
+    if emit_memory_init {
+        p.clear();
+        uint(p, init_memory_id);
+        section(output, 8, p);
+    } else if emit_global_relocs {
+        p.clear();
+        uint(p, global_relocs_id);
+        section(output, 8, p);
+    }
+    let declare_functions = objects
+        .iter()
+        .enumerate()
+        .any(|(i, o)| active[i] && o.modern_types());
+    if !table_functions.is_empty() || declare_functions || !passive_elements.is_empty() {
+        p.clear();
+        uint(
+            p,
+            passive_elements.len() as u32
+                + u32::from(!table_functions.is_empty())
+                + u32::from(declare_functions),
+        );
+        for &(oi, _, element) in passive_elements {
+            element.write(p, &type_maps[oi], |si| {
+                Ok(values
+                    .get(&resolve((oi, si as usize)))
+                    .context("passive element references a discarded symbol")?
+                    .to_owned()
+                    .try_into()?)
+            })?;
+        }
+        if !table_functions.is_empty() {
+            let index = tables.indirect.unwrap();
+            uint(p, if index == 0 { 0 } else { 2 });
+            if index != 0 {
+                uint(p, index);
+            }
+            if opts.pic() {
+                p.push(0x23);
+                uint(p, if memory64 && !table64 { 3 } else { 1 });
+                p.push(0x0b);
+            } else {
+                pointer(p, opts.table_base, table64);
+            }
+            if index != 0 {
+                p.push(0);
+            }
+            uint(p, table_functions.len() as u32);
+            for f in table_functions {
+                uint(p, f.try_into()?);
+            }
+        }
+        if declare_functions {
+            uint(p, 3); // declarative function segment, no runtime table
+            p.push(0);
+            uint(p, imports.len() as u32 + function_count);
+            for i in 0..imports.len() as u32 + function_count {
+                uint(p, i);
+            }
+        }
+        section(output, 9, p);
+    }
+    Ok(output_global_count)
+}

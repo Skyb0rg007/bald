@@ -14,9 +14,9 @@ fn main() {
                 "structs" => bytes.extend([0x5f, 1, 0x7f, 0]),
                 "recursive" => {
                     bytes.extend([0x4e, 2, 0x5f, 1, 0x63]);
-                    binary::sint64(&mut bytes, i64::from(i * 2 + 1));
+                    bald_binary_write::write_sleb128(&mut bytes, i64::from(i * 2 + 1));
                     bytes.extend([0, 0x5f, 1, 0x63]);
-                    binary::sint64(&mut bytes, i64::from(i * 2));
+                    bald_binary_write::write_sleb128(&mut bytes, i64::from(i * 2));
                     bytes.push(0);
                 }
                 _ => {

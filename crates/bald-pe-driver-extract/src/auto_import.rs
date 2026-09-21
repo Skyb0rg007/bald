@@ -1,6 +1,10 @@
 //! Use ordinary weak aliases to select IAT providers and retain their sections.
-use super::*;
+use anyhow::{Context, Result};
+use bald_coff as coff;
+use bald_coff_archive as coff_archive;
+use bald_pe_extract_types::{ExtractionCache, ParsedCoff};
 use rustc_hash::FxHashSet;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub struct Aliases {

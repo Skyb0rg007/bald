@@ -1,5 +1,5 @@
 mod support;
-use bald_wasm_binary::binary::{Reader, sint64};
+use bald_wasm_binary::binary::Reader;
 use bald_wasm_value_types::*;
 
 fn compare(bytes: &[u8]) {
@@ -85,7 +85,7 @@ fn indexed_references_padding_and_limits_match_previous_decoder() {
         4_294_967_296,
     ] {
         let mut heap = Vec::new();
-        sint64(&mut heap, index);
+        bald_binary_write::write_sleb128(&mut heap, index);
         for width in heap.len()..=7 {
             let mut padded = heap.clone();
             while padded.len() < width {

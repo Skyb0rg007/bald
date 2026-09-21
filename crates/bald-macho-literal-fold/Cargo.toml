@@ -1,0 +1,13 @@
+[package]
+name = "bald-macho-literal-fold"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho-atoms = { path = "../bald-macho-atoms" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

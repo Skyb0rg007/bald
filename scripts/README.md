@@ -80,6 +80,8 @@ pinned checkout. Do not compare results collected during compiler builds.
 - `bench-*` measures a linker or transforms benchmark results. Shared Python
   process/argument helpers are `bench_env.py`, `bench_exec.py`,
   `bench_manifest.py`, `bench_rwargs.py`, and `bench_stats.py`.
+  `bench_corpus.py` owns the shared native diagnostic workloads; timing and
+  sampling policies stay in each harness.
 - `pgo-*` and `build-*pgo*` train, key, select, and consume optimization
   profiles. Their `test-pgo-*` files test that tooling itself.
 - `route-*`, `run-route-*`, `gen-route-*`, and `validate-*route*` capture,

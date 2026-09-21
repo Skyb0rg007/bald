@@ -1,5 +1,5 @@
 mod support;
-use bald_wasm_binary::binary::{Reader, sint, sint64, uint};
+use bald_wasm_binary::binary::{Reader, sint, uint};
 use bald_wasm_const_expr::{Element, Expression};
 use support::differential::compare;
 
@@ -30,7 +30,7 @@ fn fixtures() -> Vec<Vec<u8>> {
             if opcode == 0x41 {
                 sint(&mut bytes, value as i32);
             } else {
-                sint64(&mut bytes, value);
+                bald_binary_write::write_sleb128(&mut bytes, value);
             }
             bytes.push(0x0b);
             cases.push(bytes);

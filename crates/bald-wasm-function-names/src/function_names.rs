@@ -138,7 +138,7 @@ mod tests {
     }
     #[test]
     fn parallel_ranges_leave_imports_and_synthetic_names_intact() {
-        use crate::binary::{name, section};
+        use bald_wasm_binary::binary::{name, section};
         let mut bytes = b"\0asm\x01\0\0\0".to_vec();
         let mut linking = vec![];
         name(&mut linking, "linking");

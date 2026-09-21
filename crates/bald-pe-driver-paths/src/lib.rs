@@ -1,11 +1,8 @@
 use anyhow::{Context, Result};
 use bald_input_storage::par_collect_ok;
-#[cfg(test)]
-use bald_pe_driver_extract::ArchiveNames;
-use bald_pe_driver_extract::ParsedCoff;
+use bald_pe_extract_types::ParsedCoff;
 use rayon::prelude::*;
 
-use bald_pe_driver_relink::relink;
 /// Resolve the filename syntax used by `/DEFAULTLIB:` and `/NODEFAULTLIB:`.
 /// MSVC appends `.lib` when the directive has no extension. Bald's PE path is
 /// normally driven by MinGW-style GNU arguments, so retain its established
@@ -30,11 +27,11 @@ pub fn find_pe_default_library(
     }
     for dir in dirs {
         let candidate = dir.join(&path);
-        if relink::exists(recorder, &candidate) {
+        if bald_input_probe::exists(recorder, &candidate) {
             return Ok(candidate);
         }
     }
-    if relink::exists(recorder, &path) {
+    if bald_input_probe::exists(recorder, &path) {
         return Ok(path);
     }
 
@@ -46,11 +43,11 @@ pub fn find_pe_default_library(
         let mingw = format!("lib{stem}.a");
         for dir in dirs {
             let candidate = dir.join(&mingw);
-            if relink::exists(recorder, &candidate) {
+            if bald_input_probe::exists(recorder, &candidate) {
                 return Ok(candidate);
             }
         }
-        if relink::exists(recorder, std::path::Path::new(&mingw)) {
+        if bald_input_probe::exists(recorder, std::path::Path::new(&mingw)) {
             return Ok(std::path::PathBuf::from(mingw));
         }
     }
@@ -85,25 +82,6 @@ pub fn load_unique_inputs<'a>(
 mod input_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    #[test]
-    fn archive_names_preserve_borrows_and_owned_names_across_growth() {
-        let mut names = ArchiveNames::default();
-        let borrowed = b"borrowed";
-        let id = names.intern_borrowed(borrowed);
-        assert_eq!(names.intern(borrowed), id);
-        assert_eq!(names.intern_owned(borrowed.to_vec()), id);
-        for i in 0..1024 {
-            let name = format!("symbol_{i}").into_bytes();
-            let id = names.intern_owned(name.clone());
-            assert_eq!(names.lookup(&name), Some(id));
-            assert_eq!(names.intern(&name), id);
-        }
-        let entry = names.ids.iter().find(|entry| entry.id == id).unwrap();
-        assert!(matches!(entry.name, std::borrow::Cow::Borrowed(_)));
-        assert_eq!(entry.name.as_ptr(), borrowed.as_ptr());
-        assert_eq!(names.ids.len(), 1025);
-    }
 
     #[test]
     fn repeated_paths_share_one_read_but_retain_all_occurrences() {

@@ -2,7 +2,7 @@
 // Frozen production implementation from 0ed472c0, used only as an oracle.
 #[path = "old_types.rs"]
 pub mod old;
-use bald_wasm_binary::binary::{sint64, uint};
+use bald_wasm_binary::binary::uint;
 use bald_wasm_types::types::{InputTypes, Types};
 
 pub fn compare(bytes: &[u8]) {
@@ -77,7 +77,7 @@ pub fn structured(data: &[u8]) -> Vec<u8> {
         ];
         if v % 4 == 0 {
             out.push(if v & 4 == 0 { 0x63 } else { 0x64 });
-            sint64(out, i64::from(u32::from(b.byte()) % total));
+            bald_binary_write::write_sleb128(out, i64::from(u32::from(b.byte()) % total));
         } else if v % 4 == 1 {
             out.extend([0x64, values[b.byte() as usize % 12 + 5]]);
         } else {

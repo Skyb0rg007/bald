@@ -1,0 +1,23 @@
+[package]
+name = "bald-macho-driver-lto"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-archive-providers = { path = "../bald-archive-providers" }
+bald-error = { path = "../bald-error" }
+bald-input-load = { path = "../bald-input-load" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
+bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-driver-archive = { path = "../bald-macho-driver-archive" }
+bald-macho-driver-paths = { path = "../bald-macho-driver-paths" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-load-types = { path = "../bald-macho-load-types" }
+bald-macho-names = { path = "../bald-macho-names" }
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "bald-macho-icf-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-names = { path = "../bald-macho-names" }
+
+[lints]
+workspace = true

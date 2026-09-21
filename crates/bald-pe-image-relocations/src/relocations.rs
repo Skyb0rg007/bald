@@ -79,11 +79,7 @@ pub fn apply(
                 else {
                     continue;
                 };
-                // SAFETY: retained input sections and reserved range-thunk slots
-                // have disjoint placements; each object is visited by one worker.
-                let section = unsafe { output.range(job.file_start..job.file_end) };
                 apply_section(
-                    section,
                     output,
                     objects,
                     opts,
@@ -110,7 +106,6 @@ pub fn apply(
     reason = "the relocation job keeps its immutable link contexts explicit"
 )]
 fn apply_section(
-    file: &mut [u8],
     output: SharedMut<'_, u8>,
     objects: &[CoffObject<'_>],
     opts: RelocationOptions,
@@ -123,8 +118,12 @@ fn apply_section(
 ) -> Result<()> {
     let object = &objects[job.object];
     let source = object.section_data(&object.sections[job.section]);
-    debug_assert_eq!(file.len(), source.len());
-    bald_output_bytes::copy_bytes(file, source);
+    // SAFETY: section_job derives the destination length from this immutable
+    // source and checks image bounds. Both dispatch paths assign each retained
+    // section to one worker; finalized placements and thunk slots are disjoint.
+    let file = unsafe { output.range(job.file_start..job.file_end) };
+    // SAFETY: section_job used the same object's section_data length.
+    unsafe { bald_output_bytes::copy_bytes_unchecked(file, source) };
     let relocs = object.relocs(job.section);
     if relocs.len() == 0 {
         return Ok(());
@@ -294,12 +293,8 @@ fn apply_by_section(
     let results: Vec<Result<Vec<(u64, u16)>>> = jobs
         .par_iter()
         .map(|job| {
-            // SAFETY: retained input-section placements are disjoint. A job
-            // applies its relocations serially within that exclusive range.
-            let section = unsafe { output.range(job.file_start..job.file_end) };
             let mut base_relocations = Vec::new();
             apply_section(
-                section,
                 output,
                 objects,
                 opts,

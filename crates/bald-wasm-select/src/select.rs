@@ -1,7 +1,7 @@
-#[cfg(test)]
-use crate::binary::*;
 use crate::{Options, object::*};
 use anyhow::{Context, Result, ensure};
+#[cfg(test)]
+use bald_wasm_binary::binary::{blob, name, section, uint};
 use bald_wasm_definitions::definitions::Definitions;
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;

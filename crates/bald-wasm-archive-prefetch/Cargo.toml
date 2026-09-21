@@ -1,0 +1,18 @@
+[package]
+name = "bald-wasm-archive-prefetch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-archive-providers = { path = "../bald-archive-providers" }
+bald-wasm-archive = { path = "../bald-wasm-archive" }
+bald-wasm-inputs = { path = "../bald-wasm-inputs" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-parse = { path = "../bald-wasm-parse" }
+anyhow.workspace = true
+rayon.workspace = true
+hashbrown.workspace = true
+
+[lints]
+workspace = true

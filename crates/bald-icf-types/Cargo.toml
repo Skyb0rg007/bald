@@ -1,0 +1,11 @@
+[package]
+name = "bald-icf-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true

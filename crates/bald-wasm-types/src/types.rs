@@ -1,8 +1,8 @@
 //! Recursive type groups are the unit of type identity. References inside a
 //! group use relative member indices; references to earlier groups use their
 //! already-interned output indices. Never compare object-local indices as types.
-use crate::binary::{Reader, uint};
 use anyhow::{Context, Result, ensure};
+use bald_wasm_binary::binary::{Reader, uint};
 use bald_wasm_rec_types::{Composite, FuncType, SubType, encode_group, read_group};
 use hashbrown::HashSet;
 
@@ -80,7 +80,7 @@ impl InputTypes {
             let mut groups = hashbrown::HashMap::new();
             for group in &self.groups {
                 let mut key = Vec::new();
-                crate::binary::blob(&mut key, &group.shape);
+                bald_wasm_binary::binary::blob(&mut key, &group.shape);
                 for &dependency in &group.dependencies {
                     uint(&mut key, ids[dependency as usize]);
                 }
@@ -177,7 +177,7 @@ impl Types {
         // Linker-generated types are flat signatures. Use exactly the same
         // key as a dependency-free input group without parsing a tiny module.
         let mut key = Vec::new();
-        crate::binary::blob(&mut key, signature);
+        bald_wasm_binary::binary::blob(&mut key, signature);
         if let Some(&index) = self.table.get(&key) {
             return Ok(index);
         }
@@ -192,7 +192,7 @@ impl Types {
         let mut map = Vec::with_capacity(input.positions.len());
         for group in &input.groups {
             let mut key = Vec::new();
-            crate::binary::blob(&mut key, &group.shape);
+            bald_wasm_binary::binary::blob(&mut key, &group.shape);
             for &dependency in &group.dependencies {
                 uint(&mut key, map[dependency as usize]);
             }
@@ -298,7 +298,7 @@ mod tests {
             for mutable in [0, 1] {
                 for index in [0, 63, 64, 127, 128, 999_999] {
                     let mut bytes = vec![if nullable { 0x63 } else { 0x64 }];
-                    crate::binary::sint(&mut bytes, index);
+                    bald_wasm_binary::binary::sint(&mut bytes, index);
                     bytes.push(mutable);
                     let packed = read_global(&mut Reader::new(&bytes)).unwrap();
                     let mut output = Vec::new();

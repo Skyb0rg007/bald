@@ -5,29 +5,23 @@ edition.workspace = true
 
 [dependencies]
 bald-ar = { path = "../bald-ar" }
-bald-archive-providers = { path = "../bald-archive-providers" }
-bald-macho-dylib = { path = "../bald-macho-dylib" }
-bald-macho-read = { path = "../bald-macho-read" }
-bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
-bald-name-table = { path = "../bald-name-table" }
-bald-macho-driver-paths = { path = "../bald-macho-driver-paths" }
-anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-rayon.workspace = true
-rustc-hash.workspace = true
-bald-archive-extract = { path = "../bald-archive-extract" }
 bald-args-common = { path = "../bald-args-common" }
-bald-args-macho = { path = "../bald-args-macho" }
-bald-input-archive = { path = "../bald-input-archive" }
+bald-error = { path = "../bald-error" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-macho = { path = "../bald-macho" }
+bald-macho-driver-archive = { path = "../bald-macho-driver-archive" }
+bald-macho-driver-lto = { path = "../bald-macho-driver-lto" }
+bald-macho-driver-paths = { path = "../bald-macho-driver-paths" }
+bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-macho-fat = { path = "../bald-macho-fat" }
 bald-macho-input = { path = "../bald-macho-input" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-load-types = { path = "../bald-macho-load-types" }
+bald-macho-read = { path = "../bald-macho-read" }
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
 
 [lints]
 workspace = true

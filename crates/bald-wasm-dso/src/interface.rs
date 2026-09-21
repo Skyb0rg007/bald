@@ -1,7 +1,7 @@
 //! Interface records only. Limits and opaque table types retain the DSO reader's
 //! binary grammar; allocation and execution validity belong to the runtime.
-use crate::binary::Reader;
 use anyhow::{Result, bail, ensure};
+use bald_wasm_binary::binary::Reader;
 use bald_wasm_instructions::{skip_expression, skip_value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

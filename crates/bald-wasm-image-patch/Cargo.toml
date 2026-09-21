@@ -1,0 +1,20 @@
+[package]
+name = "bald-wasm-image-patch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-ragged-table = { path = "../bald-ragged-table" }
+bald-wasm-compress = { path = "../bald-wasm-compress" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-patch = { path = "../bald-wasm-patch" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-strings = { path = "../bald-wasm-strings" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+anyhow.workspace = true
+hashbrown.workspace = true
+
+[lints]
+workspace = true

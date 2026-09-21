@@ -843,7 +843,7 @@ mod tests {
                 .unwrap()
                 .as_ref()
                 .unwrap()
-                .dels,
+                .ranges(),
             [(8, 4)]
         );
         assert!(cache.reusable_plan(&[false, false]).is_none());

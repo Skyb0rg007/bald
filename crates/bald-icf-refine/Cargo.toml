@@ -1,0 +1,14 @@
+[package]
+name = "bald-icf-refine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-icf-partition = { path = "../bald-icf-partition" }
+bald-icf-relocations = { path = "../bald-icf-relocations" }
+bald-icf-types = { path = "../bald-icf-types" }
+bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true

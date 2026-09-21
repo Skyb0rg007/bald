@@ -1,20 +1,18 @@
 [package]
 name = "bald-icf"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-icf-relocations = { path = "../bald-icf-relocations" }
-bald-icf-partition = { path = "../bald-icf-partition" }
-bald-binary-read = { path = "../bald-binary-read" }
-anyhow.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-icf-candidates = { path = "../bald-icf-candidates" }
+bald-icf-refine = { path = "../bald-icf-refine" }
+bald-icf-types = { path = "../bald-icf-types" }
+bald-input-types = { path = "../bald-input-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf = { path = "../bald-elf" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-input-types = { path = "../bald-input-types" }
 
 [lints]
 workspace = true

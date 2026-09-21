@@ -10,8 +10,9 @@ use bald_fast_relink_probe::cached_fast_relink;
 use bald_input_load::InputContext;
 use bald_macho_core::{MachoOpts, OutputKind};
 use bald_macho_driver_dylibs::{DylibRequest, parse as parse_dylibs};
-use bald_macho_driver_load::{LoadRequest, LoadedInputs, load};
+use bald_macho_driver_load::load;
 use bald_macho_link as macho_layout;
+use bald_macho_load_types::{LoadRequest, LoadedInputs};
 use bald_output_io::{OutputMode, OutputTransaction, write_artifact, write_file};
 use bald_timing::Timer;
 

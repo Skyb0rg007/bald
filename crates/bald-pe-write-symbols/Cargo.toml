@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-section-plan = { path = "../bald-pe-section-plan" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-pe-names = { path = "../bald-pe-names" }
 rayon.workspace = true
@@ -14,7 +15,6 @@ bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }
 bald-pe-import = { path = "../bald-pe-import" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-write-sections = { path = "../bald-pe-write-sections" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
 
 [lints]

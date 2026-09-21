@@ -9,7 +9,7 @@ use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_merge_types::{MergeWrite, MergeWriteGroup, OutputSection};
 use bald_output_apply::apply_relocations;
 use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, RelocationLayout};
-use bald_output_bytes::copy_bytes;
+use bald_output_bytes::{copy_bytes, copy_bytes_unchecked};
 use bald_output_patch::DIGEST_CHUNK;
 use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
@@ -74,8 +74,12 @@ struct JobWriter<'a, 'link> {
     validated: ValidatedOutput,
 }
 
-impl JobWriter<'_, '_> {
-    fn run(&self, job: &Job, gap: Option<JobGap>) {
+impl<'link> JobWriter<'_, 'link> {
+    /// # Safety
+    /// The job length must equal the section's byte length minus its deletions.
+    /// Its output and gap ranges must be in bounds and disjoint from other jobs.
+    /// A supplied source must be this job's unrelaxed section bytes.
+    unsafe fn run(&self, job: &Job, gap: Option<JobGap>, source: Option<&'link [u8]>) {
         let start = job.output.start();
         let end = job.output.end();
         if let Some(gap) = gap {
@@ -96,11 +100,18 @@ impl JobWriter<'_, '_> {
         let result = (|| -> Result<()> {
             let object = &self.files[job.section.file().index()];
             let section_index = job.section.section().index();
-            let source = object.section_bytes(section_index)?;
-            copy_section_bytes(
-                destination,
-                &self.layout.deletions.relaxed(job.section, source),
-            );
+            let source = match source {
+                Some(source) => source,
+                None => object.section_bytes(section_index)?,
+            };
+            // SAFETY: the caller proved the job length. Immutable deletion
+            // ranges and checked totals preserve it when materializing bytes.
+            unsafe {
+                copy_section_bytes(
+                    destination,
+                    &self.layout.deletions.relaxed(job.section, source),
+                );
+            }
             apply_relocations(
                 job,
                 destination,
@@ -120,12 +131,15 @@ impl JobWriter<'_, '_> {
     }
 }
 
-fn copy_section_bytes(destination: &mut [u8], source: &[u8]) {
+/// # Safety
+/// Source and destination must have equal lengths.
+unsafe fn copy_section_bytes(destination: &mut [u8], source: &[u8]) {
     let workers = rayon::current_num_threads();
     let Some(chunk) =
         bald_output_policy::output::PRODUCTION.large_section_copy_chunk(source.len(), workers)
     else {
-        copy_bytes(destination, source);
+        // SAFETY: equal lengths are the caller's contract.
+        unsafe { copy_bytes_unchecked(destination, source) };
         return;
     };
     source
@@ -155,11 +169,12 @@ impl MergeWriter<'_> {
             let write_chunk = |writes: &[MergeWrite<'_>]| {
                 for write in writes {
                     let start = base + write.out_off as usize;
-                    let len = write.len as usize;
+                    let source = write.bytes();
+                    let len = source.len();
                     // SAFETY: dedup assigned each retained merge write a
                     // distinct in-bounds fragment range.
                     let destination = unsafe { self.output.range(start..start + len) };
-                    copy_bytes(destination, write.bytes());
+                    copy_bytes(destination, source);
                 }
             };
             if let Some(chunk) = split_chunk.filter(|&size| group.writes().len() > size * 2) {
@@ -173,7 +188,7 @@ impl MergeWriter<'_> {
             {
                 let (first, last) = group.first_and_last();
                 let first_byte = base + first.out_off as usize;
-                let end_byte = base + last.out_off as usize + last.len as usize;
+                let end_byte = base + last.out_off as usize + last.bytes().len();
                 let first_chunk = first_byte.div_ceil(DIGEST_CHUNK).max(1);
                 let end_chunk = (end_byte / DIGEST_CHUNK).min(digest.boundary_chunk);
                 hash_and_discard_chunks(
@@ -222,7 +237,9 @@ impl OrderedCopy<'_, '_, '_> {
         let run = || {
             pieces.par_iter().for_each(|&(span_index, start, end)| {
                 for job in &self.jobs[start..end] {
-                    self.writer.run(job, None);
+                    // SAFETY: run's preflight validated all retained jobs;
+                    // these chunks partition their non-overlapping ranges.
+                    unsafe { self.writer.run(job, None, None) };
                 }
                 if let Some(digest) = self.merge.early_digest {
                     self.digest_piece(digest, span_index, start, end, &pieces_left);
@@ -355,7 +372,11 @@ pub(super) fn run(
             .jobs
             .par_iter()
             .enumerate()
-            .for_each(|(index, job)| writer.run(job, request.plan.job_gaps.get(index).copied()));
+            .for_each(|(index, job)| {
+                // SAFETY: validate_jobs and validate_reused_gaps proved the
+                // source lengths and the disjoint output/gap ranges above.
+                unsafe { writer.run(job, request.plan.job_gaps.get(index).copied(), None) };
+            });
     } else if let Some(chunk_bytes) = request.plan.ordered_chunk_bytes {
         OrderedCopy {
             jobs: request.plan.jobs,
@@ -574,9 +595,9 @@ fn should_overlap_merge(
     )
 }
 
-fn run_fresh(
+fn run_fresh<'link>(
     cache_ref: cache::CacheRecorder<'_>,
-    writer: &JobWriter<'_, '_>,
+    writer: &JobWriter<'_, 'link>,
     merge: MergeWriter<'_>,
     overlap_merge: bool,
     prepared_covers_output: bool,
@@ -588,7 +609,7 @@ fn run_fresh(
     }
     let run = || -> Result<()> {
         let record = cache_ref.is_enabled();
-        let run_file = |file_index: usize, object: FileRef<'_>| -> Result<()> {
+        let run_file = |file_index: usize, object: FileRef<'link>| -> Result<()> {
             let placements =
                 writer.layout.placements.get(file_index).internal_context(
                     "internal error: copy job references missing placement table",
@@ -628,9 +649,8 @@ fn run_fresh(
                     continue;
                 }
                 let section_id = InputSectionId::from_usize_unchecked(file_index, section_index);
-                let size = object
-                    .section_geometry(section_index)
-                    .0
+                let source = object.section_bytes(section_index)?;
+                let size = (source.len() as u64)
                     .checked_sub(writer.layout.deletions.total(section_id))
                     .internal_context("internal error: relaxed bytes exceed input section size")?;
                 let relative_end = placement
@@ -661,7 +681,10 @@ fn run_fresh(
                         size,
                     ));
                 }
-                writer.run(&job, None);
+                // SAFETY: size came from the source byte slice minus checked
+                // deletion totals; range() checked bounds, and finalized live
+                // placements are disjoint across the per-file workers.
+                unsafe { writer.run(&job, None, Some(source)) };
             }
             if record && !file_jobs.is_empty() {
                 cache::record_jobs(cache_ref, object.cache_record, file_jobs);

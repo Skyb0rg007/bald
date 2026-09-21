@@ -79,7 +79,7 @@ link maps and tracing, diagnostics/dynamic signature policy, and advanced LTO co
 Reproduction archives and response quoting were also included in the final option audit.
 
 All LTO links require the matching shared LLVM helper described in the
-[README](README.md#llvm-resolution-worker). It uses LLVM's resolution API while
+[LTO reference](LTO.md). It uses LLVM's resolution API while
 bald retains input selection and final linking. A missing helper fails the link;
 there is no fallback that reduces optimization.
 

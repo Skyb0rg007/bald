@@ -1,6 +1,6 @@
 //! Startup for shared static memory. Ordinary data is initialized once across
 //! instances; TLS templates remain available for runtime-allocated thread areas.
-use crate::binary::{sint, sint64, uint};
+use bald_wasm_binary::binary::{sint, uint};
 
 #[derive(Clone)]
 pub struct Segment {
@@ -37,7 +37,7 @@ fn i32(out: &mut Vec<u8>, value: u32) {
 fn ptr(out: &mut Vec<u8>, value: u64, memory64: bool) {
     if memory64 {
         out.push(0x42);
-        sint64(out, value as i64);
+        bald_binary_write::write_sleb128(out, value as i64);
     } else {
         i32(out, value.try_into().expect("checked wasm32 address"));
     }

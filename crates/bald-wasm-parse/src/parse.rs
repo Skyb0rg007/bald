@@ -1,6 +1,6 @@
-use crate::binary::Reader;
 use crate::object::*;
 use anyhow::{Context, Result, bail, ensure};
+use bald_wasm_binary::binary::Reader;
 use bald_wasm_object::object::relocations::Relocations;
 pub fn parse<'a>(name: String, bytes: &'a [u8]) -> Result<Object<'a>> {
     parse_inner(name.clone(), bytes, false).with_context(|| name)

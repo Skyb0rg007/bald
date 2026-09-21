@@ -1,5 +1,5 @@
-use crate::binary::*;
 use anyhow::{Result, ensure};
+use bald_wasm_binary::binary::{Reader, uint};
 pub const INDIRECT: &str = "__indirect_function_table";
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TableType {
@@ -59,9 +59,9 @@ impl TableType {
             out,
             u32::from(self.maximum.is_some()) | (u32::from(self.wide) << 2),
         );
-        uint64(out, self.minimum);
+        bald_binary_write::write_uleb128(out, self.minimum);
         if let Some(max) = self.maximum {
-            uint64(out, max);
+            bald_binary_write::write_uleb128(out, max);
         }
     }
 }

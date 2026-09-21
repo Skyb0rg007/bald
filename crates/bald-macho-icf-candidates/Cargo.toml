@@ -1,0 +1,17 @@
+[package]
+name = "bald-macho-icf-candidates"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho = { path = "../bald-macho" }
+bald-macho-atoms = { path = "../bald-macho-atoms" }
+bald-macho-icf-types = { path = "../bald-macho-icf-types" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-names = { path = "../bald-macho-names" }
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

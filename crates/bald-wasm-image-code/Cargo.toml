@@ -1,0 +1,17 @@
+[package]
+name = "bald-wasm-image-code"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-compress = { path = "../bald-wasm-compress" }
+bald-wasm-emit = { path = "../bald-wasm-emit" }
+bald-wasm-image-patch = { path = "../bald-wasm-image-patch" }
+bald-wasm-inputs = { path = "../bald-wasm-inputs" }
+bald-wasm-segments = { path = "../bald-wasm-segments" }
+anyhow.workspace = true
+hashbrown.workspace = true
+
+[lints]
+workspace = true

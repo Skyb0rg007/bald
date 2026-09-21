@@ -1,0 +1,407 @@
+use bald_wasm_values::values::IndexedValues;
+
+use anyhow::{Result, ensure};
+use bald_wasm_binary::Ref;
+use bald_wasm_object::object::*;
+use bald_wasm_partial_types::{Plan, Resolution};
+use hashbrown::HashMap;
+use std::collections::BTreeSet;
+fn global_type(object: &Object, symbol: &Symbol) -> u32 {
+    if symbol.undefined() {
+        let import = &object.globals[symbol.index as usize];
+        // Base globals are immutable in the PIC ABI, even when older
+        // compiler objects declare them mutable. Normalize partial output
+        // too so mixed compiler versions can reach the final link.
+        if import.module == "env"
+            && matches!(
+                import.name,
+                "__memory_base" | "__table_base" | "__table_base32"
+            )
+        {
+            import.ty & 0xff
+        } else {
+            import.ty
+        }
+    } else {
+        object.global_types[symbol.index as usize - object.globals.len()]
+    }
+}
+fn tag_type(object: &Object, symbol: &Symbol) -> u32 {
+    if symbol.undefined() {
+        object.tag_imports[symbol.index as usize].ty
+    } else {
+        object.tags[symbol.index as usize - object.tag_imports.len()]
+    }
+}
+
+pub fn plan<'view, 'a>(
+    opts: &bald_wasm_options::Options,
+    objects: &'view [Object<'a>],
+    active: &[bool],
+    defs: &bald_wasm_definitions::definitions::Definitions<'a>,
+) -> Result<Plan<'view, 'a>> {
+    let live: Vec<_> = objects
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| active[*i])
+        .collect();
+    let memory64 = opts
+        .memory64
+        .unwrap_or_else(|| live.iter().any(|(_, o)| o.memory64));
+    ensure!(
+        live.iter().all(|(_, o)| o.memory64 == memory64),
+        "memory width mismatch in partial link"
+    );
+    let need_table = live.iter().any(|(_, o)| {
+        o.tables
+            .iter()
+            .any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
+            || o.global_refs.iter().flatten().any(|r| r.kind == 0)
+    });
+    let table64 = live.iter().any(|(_, o)| {
+        o.tables
+            .iter()
+            .any(|t| t.name == bald_wasm_types::table_type::INDIRECT && t.ty == 4)
+    });
+    let ptr_type = if memory64 { 0x7e } else { 0x7f };
+    let features = bald_wasm_features::features::collect(opts, objects, active)?;
+    let mut types = bald_wasm_types::types::Types::default();
+    let mut type_maps = vec![vec![]; objects.len()];
+    let mut canonical = defs.clone();
+    for &(oi, object) in &live {
+        type_maps[oi] = types.intern_input(&object.type_info)?;
+        for (si, s) in object
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.local() && s.kind != 3)
+        {
+            let old = canonical.entry(s.name).or_insert((oi, si));
+            if objects[old.0].symbols[old.1].undefined()
+                && objects[old.0].symbols[old.1].weak()
+                && !s.weak()
+            {
+                *old = (oi, si);
+            }
+        }
+    }
+    let resolution_cache = bald_wasm_values::values::ResolutionCache::new(
+        objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| if active[i] { o.symbols.len() } else { 0 }),
+    );
+    let resolve = |r: Ref| {
+        resolution_cache.resolve(r, || {
+            let s = &objects[r.0].symbols[r.1];
+            if s.local() || s.kind == 3 {
+                r
+            } else {
+                canonical[s.name]
+            }
+        })
+    };
+    let mut refs = BTreeSet::new();
+    let mut extra_flags = HashMap::<Ref, u32>::new();
+    for &(oi, object) in &live {
+        for (si, s) in object.symbols.iter().enumerate() {
+            let r = resolve((oi, si));
+            let other = &objects[r.0].symbols[r.1];
+            if objects[r.0].discarded(other) {
+                continue;
+            }
+            ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
+            let compatible = match s.kind {
+                0 => {
+                    bald_wasm_resolution::link::same_function_type(objects, (oi, si), r)?
+                        || (s.undefined() && !other.undefined() && !object.is_called_directly(si))
+                }
+                2 => bald_wasm_types::types::same_value(
+                    global_type(object, s),
+                    &object.type_info,
+                    global_type(&objects[r.0], other),
+                    &objects[r.0].type_info,
+                ),
+                4 => object.type_info.equivalent(
+                    tag_type(object, s),
+                    &objects[r.0].type_info,
+                    tag_type(&objects[r.0], other),
+                ),
+                5 => object.table_types[s.index as usize].compatible(
+                    &objects[r.0].table_types[other.index as usize],
+                    s.name,
+                    &object.type_info,
+                    &objects[r.0].type_info,
+                ),
+                _ => true,
+            };
+            ensure!(compatible, "symbol type mismatch for {}", s.name);
+            refs.insert(r);
+            *extra_flags.entry(r).or_default() |= s.flags & (0x4 | 0x20 | 0x80);
+        }
+    }
+    let refs: Vec<_> = refs
+        .into_iter()
+        .filter(|&(oi, si)| {
+            let s = &objects[oi].symbols[si];
+            s.kind != 3
+                || objects[oi]
+                    .custom
+                    .iter()
+                    .any(|c| c.section == s.index as usize && opts.keep_custom(&c.name))
+        })
+        .collect();
+    let tables = bald_wasm_tables::tables::Tables::layout(
+        objects,
+        &refs,
+        &type_maps,
+        need_table.then_some((
+            true,
+            bald_wasm_types::table_type::TableType {
+                element: 0x70,
+                wide: table64,
+                minimum: 0,
+                maximum: None,
+            },
+        )),
+    )?;
+    let symbol_ids = IndexedValues::from_entries(
+        objects.iter().map(|o| o.symbols.len()),
+        refs.iter().enumerate().map(|(i, &r)| (r, i as u32)),
+    );
+    let mut functions = vec![];
+    let mut globals = vec![];
+    let mut tags = vec![];
+    let mut data = vec![];
+    for &(oi, object) in &live {
+        functions.extend(
+            object
+                .code
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.discarded)
+                .map(|(i, _)| (oi, i)),
+        );
+        globals.extend(
+            object
+                .defined_globals
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.discarded)
+                .map(|(i, _)| (oi, i)),
+        );
+        tags.extend(
+            object
+                .discarded_tags
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| !**d)
+                .map(|(i, _)| (oi, i)),
+        );
+        data.extend(
+            object
+                .data
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.discarded)
+                .map(|(i, _)| (oi, i)),
+        );
+    }
+    let mut imports = Vec::<(u8, Import)>::new();
+    let mut counts = [0u32; 6];
+    let mut import_ids = HashMap::new();
+    let mut values = IndexedValues::<u32>::new(objects.iter().map(|o| o.symbols.len()));
+    for &r in &refs {
+        let object = &objects[r.0];
+        let s = &object.symbols[r.1];
+        if !s.undefined() || !matches!(s.kind, 0 | 2 | 4) {
+            continue;
+        }
+        let mut import = match s.kind {
+            0 => &object.imports,
+            2 => &object.globals,
+            _ => &object.tag_imports,
+        }[s.index as usize]
+            .clone();
+        if s.kind != 2 {
+            import.ty = type_maps[r.0][import.ty as usize];
+        } else {
+            import.ty =
+                bald_wasm_value_types::remap_value(global_type(object, s), &type_maps[r.0])?;
+        }
+        let key = (s.kind, import.module, import.name);
+        let (index, ty) = *import_ids.entry(key).or_insert_with(|| {
+            let index = counts[s.kind as usize];
+            counts[s.kind as usize] += 1;
+            imports.push((s.kind, import.clone()));
+            (index, import.ty)
+        });
+        ensure!(ty == import.ty, "import type mismatch for {}", s.name);
+        values.insert(r, index);
+    }
+    // GOT accesses have function/data symbols, rather than global symbols, in
+    // relocation metadata. Preserve the corresponding typed global imports.
+    let mut got = HashMap::new();
+    for &(oi, object) in &live {
+        for chunk in object
+            .code
+            .iter()
+            .chain(&object.data)
+            .chain(&object.defined_globals)
+            .filter(|c| !c.discarded)
+        {
+            for rel in object.relocs(chunk) {
+                if !matches!(rel.kind, 7 | 13) {
+                    continue;
+                }
+                let r = resolve((oi, rel.index()));
+                if matches!(rel.kind, 7 | 13) && matches!(objects[r.0].symbols[r.1].kind, 0 | 1) {
+                    got.entry(r).or_insert_with(|| {
+                        let index = counts[2];
+                        counts[2] += 1;
+                        let symbol = &objects[r.0].symbols[r.1];
+                        imports.push((
+                            2,
+                            Import {
+                                module: if symbol.kind == 0 {
+                                    "GOT.func"
+                                } else {
+                                    "GOT.mem"
+                                },
+                                name: symbol.name,
+                                ty: 0x100 | ptr_type,
+                            },
+                        ));
+                        index
+                    });
+                }
+            }
+        }
+    }
+    let function_ids = IndexedValues::from_entries(
+        objects.iter().map(|o| o.code.len()),
+        functions
+            .iter()
+            .enumerate()
+            .map(|(i, &r)| (r, counts[0] + i as u32)),
+    );
+    let global_ids = IndexedValues::from_entries(
+        objects.iter().map(|o| o.defined_globals.len()),
+        globals
+            .iter()
+            .enumerate()
+            .map(|(i, &r)| (r, counts[2] + i as u32)),
+    );
+    let tag_ids = IndexedValues::from_entries(
+        objects.iter().map(|o| o.tags.len()),
+        tags.iter()
+            .enumerate()
+            .map(|(i, &r)| (r, counts[4] + i as u32)),
+    );
+    let retained_dwarf = bald_wasm_dwarf::dwarf::protected_objects(
+        opts,
+        objects,
+        live.iter().map(|&(oi, _)| oi),
+        resolve,
+    );
+    let segment_limits =
+        bald_wasm_dwarf::dwarf::SegmentLimits::new(objects, &functions, &retained_dwarf)?;
+    let mut data_layout = bald_wasm_segments::segments::Partial::layout(opts, objects, &data)?;
+    bald_wasm_dwarf::dwarf::order_segments(&mut data_layout.groups, |group| {
+        group
+            .inputs
+            .iter()
+            .map(|key| segment_limits.data(key))
+            .min()
+            .unwrap_or(u32::MAX)
+    });
+    for (index, group) in data_layout.groups.iter().enumerate() {
+        for &key in &group.inputs {
+            data_layout.ids.insert(key, index.try_into()?);
+        }
+    }
+    let data_ids = &data_layout.ids;
+    let mut passive_elements: Vec<_> = live
+        .iter()
+        .flat_map(|&(oi, o)| o.runtime_elements().map(move |(ei, e)| (oi, ei, e)))
+        .collect();
+    bald_wasm_dwarf::dwarf::order_segments(&mut passive_elements, |&(oi, ei, _)| {
+        segment_limits.element(&(oi, ei))
+    });
+    let element_ids: HashMap<_, _> = passive_elements
+        .iter()
+        .enumerate()
+        .map(|(index, &(oi, ei, _))| ((oi, ei), index as u32))
+        .collect();
+    for &r in &refs {
+        let object = &objects[r.0];
+        let s = &object.symbols[r.1];
+        let value = if s.kind == 5 {
+            Some(tables.values[&r])
+        } else if s.undefined() || s.common() || s.absolute() {
+            None
+        } else {
+            match s.kind {
+                0 => Some(function_ids[&(r.0, s.index as usize - object.imports.len())]),
+                2 => Some(global_ids[&(r.0, s.index as usize - object.globals.len())]),
+                4 => Some(tag_ids[&(r.0, s.index as usize - object.tag_imports.len())]),
+                1 => Some(data_ids[&(r.0, s.index as usize)]),
+                _ => None,
+            }
+        };
+        if let Some(value) = value {
+            values.insert(r, value);
+        }
+    }
+    let mut code_locations = HashMap::new();
+    for &(oi, ci) in &functions {
+        let (body, location) = bald_wasm_segments::segments::rewrite_code(
+            &objects[oi],
+            ci,
+            objects[oi].code[ci].bytes,
+            |di| data_ids[&(oi, di)],
+            |ei| element_ids[&(oi, ei)],
+            false,
+        )?;
+        ensure!(
+            body.len() == objects[oi].code[ci].bytes.len() || !retained_dwarf[oi],
+            "{}: function {}: segment index growth ({} -> {} bytes) with retained DWARF is unsupported; use --strip-debug",
+            objects[oi].name,
+            objects[oi].imports.len() + ci,
+            objects[oi].code[ci].bytes.len(),
+            body.len(),
+        );
+        code_locations.insert((oi, ci), location);
+    }
+    Ok(Plan {
+        live,
+        memory64,
+        need_table,
+        table64,
+        features,
+        types,
+        type_maps,
+        refs,
+        extra_flags,
+        tables,
+        symbol_ids,
+        functions,
+        globals,
+        tags,
+        imports,
+        counts,
+        values,
+        got,
+        function_ids,
+        global_ids,
+        tag_ids,
+        data_layout,
+        passive_elements,
+        element_ids,
+        code_locations,
+        resolution: Resolution {
+            canonical,
+            cache: resolution_cache,
+        },
+    })
+}

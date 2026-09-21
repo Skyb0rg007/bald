@@ -1,8 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod image;
 
-use bald_wasm_binary::binary;
-
 use bald_wasm_emit::emit;
 
 use bald_wasm_resolution::link;

@@ -1,9 +1,9 @@
 //! Read the public interface of a shared module without treating its code/data
 //! as linkable object chunks. The runtime loader owns those definitions.
-use crate::binary::Reader;
 use crate::interface::ExternalKind;
 use crate::interface::{self, Import};
 use anyhow::{Context, Result, bail, ensure};
+use bald_wasm_binary::binary::Reader;
 use bald_wasm_instructions::skip_expression;
 use bald_wasm_sections::Sections;
 use std::collections::BTreeMap;

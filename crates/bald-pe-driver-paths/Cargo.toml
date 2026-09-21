@@ -4,8 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-pe-driver-extract = { path = "../bald-pe-driver-extract" }
-bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
+bald-input-probe = { path = "../bald-input-probe" }
+bald-pe-extract-types = { path = "../bald-pe-extract-types" }
 anyhow.workspace = true
 bald-input-storage = { path = "../bald-input-storage" }
 rayon.workspace = true

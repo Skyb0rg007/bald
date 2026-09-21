@@ -4,13 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-icf-partition = { path = "../bald-icf-partition" }
-rayon.workspace = true
-rustc-hash.workspace = true
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-macho = { path = "../bald-macho" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-icf-candidates = { path = "../bald-macho-icf-candidates" }
+bald-macho-icf-refine = { path = "../bald-macho-icf-refine" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-names = { path = "../bald-macho-names" }
 

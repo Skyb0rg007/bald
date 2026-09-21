@@ -10,9 +10,9 @@ use bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA;
 use bald_coff_types::IMAGE_SCN_MEM_EXECUTE;
 use bald_coff_types::IMAGE_SCN_MEM_READ;
 use bald_coff_types::IMAGE_SCN_MEM_WRITE;
+use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{DebugPlan, OutSec, codeview_guid};
 use bald_pe_write_reloc::arm64_branch_bits;
-use bald_pe_write_sections::SectionPlan;
 use bald_pe_write_types::{OutputSectionId, RelocationSite};
 
 use crate::{IdataSection, SyntheticOptions, exports::ExportPlan, imports::ImportPlan};

@@ -2,11 +2,11 @@
 //! code remain in the linker; partial links share the relocation encoder.
 
 use crate::Options;
-use crate::binary::*;
 use crate::object::Object;
 use crate::object::Reloc;
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::Ref;
+use bald_wasm_binary::binary::{Reader, blob, name, section, sint, uint, uint_bytes};
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
 
@@ -57,7 +57,7 @@ pub fn code_bodies(
                 .end
                 .checked_sub(range.start)
                 .context("invalid code body range")?;
-            let (header, header_len) = crate::binary::uint_bytes(size.try_into()?);
+            let (header, header_len) = uint_bytes(size.try_into()?);
             let header = &header[..header_len];
             ensure!(
                 cursor.checked_add(header.len()) == Some(range.start),
@@ -102,7 +102,7 @@ pub fn relocation_payload(section: u32, relocs: &[Reloc]) -> Result<Vec<u8>> {
         if matches!(rel.kind, 3..=5 | 8 | 9 | 11 | 21 | 23) {
             sint(&mut p, rel.addend.try_into()?);
         } else if matches!(rel.kind, 14..=17 | 22 | 25) {
-            sint64(&mut p, rel.addend);
+            bald_binary_write::write_sleb128(&mut p, rel.addend);
         }
     }
     Ok(p)
@@ -233,8 +233,8 @@ impl Final<'_, '_> {
                     if !s.undefined() {
                         let (segment, offset) = location.unwrap_or((0, value));
                         uint(&mut symtab, segment);
-                        uint64(&mut symtab, offset);
-                        uint64(&mut symtab, s.size);
+                        bald_binary_write::write_uleb128(&mut symtab, offset);
+                        bald_binary_write::write_uleb128(&mut symtab, s.size);
                     }
                 }
                 _ => anyhow::bail!("unsupported retained symbol kind {}", s.kind),

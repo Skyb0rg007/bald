@@ -139,8 +139,8 @@ fn compute_icf(
         return Ok(Vec::new());
     }
     let mode = match options.mode {
-        IcfArg::Safe => bald_icf::IcfMode::Safe,
-        IcfArg::All => bald_icf::IcfMode::All,
+        IcfArg::Safe => bald_icf_types::IcfMode::Safe,
+        IcfArg::All => bald_icf_types::IcfMode::All,
         IcfArg::None => unreachable!(),
     };
     let keep_unique = options

@@ -170,7 +170,7 @@ fn link_impl<'a>(
         timer.phase("wasm-partial-link");
         return result.map(Linked::new);
     }
-    let bald_wasm_gc::gc::Live {
+    let bald_wasm_gc_types::Live {
         linker_names,
         active,
         address_limit,
@@ -199,7 +199,7 @@ fn link_impl<'a>(
         types,
         void_type,
         want_ctors,
-    } = bald_wasm_gc::gc::run(bald_wasm_gc::gc::LiveInputs {
+    } = bald_wasm_gc::gc::run(bald_wasm_gc_types::LiveInputs {
         active,
         archive_pool,
         definition_stubs,
@@ -260,7 +260,7 @@ fn link_impl<'a>(
         linker_names,
     })?;
     let _resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(&objects, &defs, r));
-    let bald_wasm_memory::memory::Memory {
+    let bald_wasm_memory_types::Memory {
         active,
         address_limit,
         archive_pool,
@@ -299,7 +299,7 @@ fn link_impl<'a>(
         values,
         weak_functions,
         weak_start,
-    } = bald_wasm_memory::memory::run(bald_wasm_memory::memory::MemoryInputs {
+    } = bald_wasm_memory::memory::run(bald_wasm_memory_types::MemoryInputs {
         active,
         address_limit,
         archive_pool,

@@ -1,5 +1,5 @@
 //! Loader-time address fixups for position-independent libraries and executables.
-use crate::binary::{pointer, uint};
+use bald_wasm_binary::binary::{pointer, uint};
 
 pub struct Address {
     pub global: Option<u32>,

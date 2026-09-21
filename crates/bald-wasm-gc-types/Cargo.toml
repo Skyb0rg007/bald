@@ -1,0 +1,20 @@
+[package]
+name = "bald-wasm-gc-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-timing = { path = "../bald-timing" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-dso = { path = "../bald-wasm-dso" }
+bald-wasm-inputs = { path = "../bald-wasm-inputs" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+hashbrown.workspace = true
+
+[lints]
+workspace = true

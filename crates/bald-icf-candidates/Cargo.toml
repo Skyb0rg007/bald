@@ -1,0 +1,19 @@
+[package]
+name = "bald-icf-candidates"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+bald-eh-frame-read = { path = "../bald-eh-frame-read" }
+bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-icf-relocations = { path = "../bald-icf-relocations" }
+bald-icf-types = { path = "../bald-icf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true
