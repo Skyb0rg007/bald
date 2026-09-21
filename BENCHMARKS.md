@@ -284,6 +284,10 @@ ELF cgroup accounting.
 
 ## Required large-C++ corpus
 
+The [combined prefetch/XXH3 screen](scripts/results/mold-bundle-2026-09-21/README.md)
+uses 64 pairs per case: Godot reused-output improves, but Blender debug
+reused-output regresses. The bundle is rejected; runtime source/PGO stay unchanged.
+
 The [Mold follow-up profiles and screens](scripts/results/mold-followup-2026-09-21/README.md)
 compare current shipping binaries and independently test relocation prefetch
 and XXH3 merge hashing. All twelve plain-build comparisons are inconclusive;
