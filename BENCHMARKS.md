@@ -284,6 +284,16 @@ ELF cgroup accounting.
 
 ## Required large-C++ corpus
 
+The [inconclusive-optimization combinations](scripts/results/inconclusive-combinations-2026-09-21/README.md)
+test archive-scan sharing, a 48-worker/placement policy and stored-string
+prefetch in all eight combinations: 32 balanced rounds across all sixteen
+matched fork/output-mode cells, sharing one output inode for reuse. No bundle
+passes the no-regression rule. Wider workers improve Godot reuse/no-fork but
+regress Blender-debug fresh/no-fork. Archive sharing's approximately 0.9%
+exploratory aggregate gain receives a separate 48-pair confirmation, which
+finds a Blender-release reuse/fork regression. Runtime source and PGO remain
+unchanged; these plain-build experiments are not new Mold qualifications.
+
 The [input-size dispatch experiment](scripts/results/mold-dispatch-2026-09-21/README.md)
 tests selecting the prefetch/XXH3 bundle for a 2–8 GiB existing input census.
 Routing and cache-safety checks pass, but both dispatch implementations regress
