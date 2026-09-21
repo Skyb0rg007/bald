@@ -1,6 +1,7 @@
 //! SHF_MERGE prescanning and initial fragment deduplication.
 
 use anyhow::Result;
+use bald_layout_bin_merge_core::long_table::Table as LongTable;
 use hashbrown::HashTable;
 use rayon::prelude::*;
 
@@ -389,8 +390,16 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
             // and the full routing hash from every random-read entry.
             let mut tables: Vec<HashTable<DedupEntry>> = initial_table_capacity
                 .iter()
-                .map(|&n| HashTable::with_capacity(n))
+                .map(|&n| HashTable::with_capacity(if long_compare { 0 } else { n }))
                 .collect();
+            let mut long_tables: Vec<_> = if long_compare {
+                initial_table_capacity
+                    .iter()
+                    .map(|&n| LongTable::with_capacity(n))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let mut local = vec![0u64; nnames];
             let mut writes = many_merge_frags.then(|| {
                 initial_table_capacity
@@ -415,11 +424,23 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 let output = writes.as_mut().map(|w| &mut w[ni.index()]);
                 if long_compare && align == 1 {
                     dedup_fragment_slice_long::<false>(
-                        own, data, table, fragments, align, local, output,
+                        own,
+                        data,
+                        &mut long_tables[ni.index()],
+                        fragments,
+                        align,
+                        local,
+                        output,
                     );
                 } else if long_compare {
                     dedup_fragment_slice_long::<true>(
-                        own, data, table, fragments, align, local, output,
+                        own,
+                        data,
+                        &mut long_tables[ni.index()],
+                        fragments,
+                        align,
+                        local,
+                        output,
                     );
                 } else if align == 1 {
                     dedup_fragment_slice::<false>(

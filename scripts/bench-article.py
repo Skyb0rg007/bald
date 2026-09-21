@@ -36,6 +36,7 @@ def main():
     p.add_argument("--modes", default="fresh,reuse")
     p.add_argument("--filesystems", default="ext4,tmpfs")
     p.add_argument("--threads", type=int, default=0)
+    p.add_argument("--fork", action="store_true", help="enable fork mode for both arms")
     p.add_argument("--candidate-threads", type=int, default=None)
     p.add_argument("--allow-layout-change", action="store_true",
                    help="require runtime/export parity and per-arm determinism instead of cross-arm byte identity")
@@ -84,6 +85,8 @@ def main():
                 ) as temporary:
                     root = Path(temporary)
                     key = f"{workload}.{fs}.{mode}.t{a.threads or 'auto'}"
+                    if a.fork:
+                        key += ".fork"
                     actual_fs = subprocess.check_output(
                         ["findmnt", "-n", "-o", "FSTYPE", "-T", str(root)], text=True
                     ).strip()
@@ -103,7 +106,8 @@ def main():
                         else a.candidate_threads,
                     }
                     commands = {
-                        k: [v, "@rsp", "--no-fork", "-o", str(root / (k + ".out"))]
+                        k: [v, "@rsp", "-o", str(root / (k + ".out"))]
+                        + ([] if a.fork else ["--no-fork"])
                         + ([f"--threads={widths[k]}"] if widths[k] else [])
                         for k, v in bins.items()
                     }

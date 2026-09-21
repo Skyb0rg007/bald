@@ -1,5 +1,7 @@
 //! Shared representations and hot loops for SHF_MERGE processing.
 
+pub mod long_table;
+
 use core::mem::size_of;
 use std::hash::Hasher;
 use std::num::NonZeroU32;
@@ -281,7 +283,7 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
 pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
     own: &[FragScan],
     data: &'link [u8],
-    table: &mut HashTable<DedupEntry>,
+    table: &mut long_table::Table<'link>,
     output: SharedInit<'_, MergeFrag>,
     align: u64,
     local: &mut u64,
@@ -296,6 +298,9 @@ pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
     };
     let first_write = writes.as_ref().map_or(0, |writes| writes.len());
     for (index, &FragScan { h, fi, in_off, len }) in own.iter().enumerate() {
+        if let Some(next) = own.get(index + 8) {
+            table.prefetch(next.h);
+        }
         #[cfg(target_arch = "x86_64")]
         if let Some(next) = own.get(index + 8) {
             use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
@@ -316,41 +321,12 @@ pub fn dedup_fragment_slice_long<'link, const CHECK_ALIGN: bool>(
         // SAFETY: fresh scans construct the range and cached scans validate it.
         let frag =
             unsafe { std::slice::from_raw_parts(data.as_ptr().add(in_off as usize), len as usize) };
-        let (out, owned) = match table.entry(
-            h,
-            |e| {
-                e.len == len
-                    && (!CHECK_ALIGN || (e.out as u64) & (align - 1) == 0)
-                    && if len >= 32 {
-                        // SAFETY: both fragment ranges were validated and the
-                        // equal-length checks above prove both spans.
-                        unsafe { long_merge_fragment_equal(e.frag, frag.as_ptr(), len as usize) }
-                    } else {
-                        // SAFETY: the pointer addresses an input mapping that
-                        // lives for the whole link.
-                        unsafe { std::slice::from_raw_parts(e.frag, e.len as usize) == frag }
-                    }
-            },
-            rehash_dedup_entry,
-        ) {
-            hashbrown::hash_table::Entry::Occupied(o) => (o.get().out as u64, false),
-            hashbrown::hash_table::Entry::Vacant(vac) => {
-                let o = align_up(*local, align);
-                *local = o + len as u64;
-                vac.insert(DedupEntry {
-                    frag: frag.as_ptr(),
-                    len,
-                    out: o as u32,
-                });
-                if let Some(writes) = writes.as_mut() {
-                    let write = MergeWrite::new(frag, o as u32);
-                    // SAFETY: every record since `first_write` points into
-                    // this input section's `data` slice.
-                    unsafe { write.push_coalesced(writes, first_write) };
-                }
-                (o, true)
-            }
-        };
+        let (out, owned) = table.get_or_insert::<CHECK_ALIGN>(h, frag, align, local);
+        if owned && let Some(writes) = writes.as_mut() {
+            let write = MergeWrite::new(frag, out as u32);
+            // SAFETY: this call's records point into the same input section.
+            unsafe { write.push_coalesced(writes, first_write) };
+        }
         debug_assert!(fi.index() < output.len());
         // SAFETY: `fi < output.len`, and this shard is the only writer of this slot.
         unsafe {

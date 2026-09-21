@@ -82,3 +82,10 @@ and passes the unchanged instruction gate (worst +1.4008%). Its fixed
 Godot reused/fork case; it does not renew the prior binary's all-wins result.
 See [main integration](../scripts/results/large-cpp-main-merge-2026-09-21/README.md)
 for the exact source/profile/binary identities and validation evidence.
+
+The direct-merge-table refresh qualifies all sixteen large-C++ cells in one
+fixed 64-pair matrix against frozen Rust Mold. Godot reused/fork is now a
+clear win at 1.0332 [1.0117, 1.0440]. The original instruction gate, 144
+captured correctness replays and 126 ELF integration tests pass. See the
+[Godot reuse record](../scripts/results/godot-reuse-2026-09-21/README.md) for
+source/profile/executable identities, matched-fork syscall audit, and evidence.

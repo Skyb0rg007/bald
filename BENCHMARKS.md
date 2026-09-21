@@ -309,6 +309,10 @@ uv run --script scripts/bench-large-cpp.py \
 
 The fixed matrix has 16 ext4 cases: all four workloads, fresh/reused output,
 and fork/no-fork. All are full links with warmed inputs and Bald's cache off.
+Fork mode is matched across all arms: both linkers use their fork-enabled
+defaults, or both receive `--no-fork`. Timing ends at the original process's
+exit in either mode. Any teardown descendants are drained outside the timed
+interval before the next sample; a retained stderr pipe cannot extend timing.
 The runner verifies the input inventory before and after measurement, records
 binary hashes and balanced round orders, checks same-arm output stability and
 reuse inode identity, executes warmup outputs, and audits numeric ELF exports
@@ -324,8 +328,9 @@ four-thread scorecard and captured-corpus LTO strata retain their own contracts.
 
 `scripts/bench-article.py` remains the same-output Bald candidate/control
 microbenchmark for evaluating individual changes. These article inputs are now
-known regression workloads; they remain outside PGO training but are no longer
-unseen evaluation inputs.
+known regression workloads, and training with `BALD_LARGE_CPP_ROOT` includes
+them in PGO. They are not unseen evaluation inputs. This runner defaults to
+no-fork for both arms; `--fork` selects fork mode for both arms.
 
 Export audits use `scripts/elf_exports.py`. Do not parse readelf's whitespace
 columns: GNU-unique bindings and IFUNC types can shift them under System V OSABI.
