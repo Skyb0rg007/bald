@@ -21,7 +21,9 @@ pub enum Pattern {
     Suffix(String),
     /// `*` alone: everything.
     Any,
-    /// Anything else: `?`, character classes, several `*`s.
+    /// Literal runs separated only by stars; searched with byte substrings.
+    StarGlob(String),
+    /// Anything else: `?` or character classes.
     Glob(String),
 }
 
@@ -44,6 +46,9 @@ impl Pattern {
         if b[0] == b'*' && plain(&b[1..]) {
             return Pattern::Suffix(s[1..].to_string());
         }
+        if !b.iter().any(|c| matches!(c, b'?' | b'[')) {
+            return Pattern::StarGlob(s.to_string());
+        }
         Pattern::Glob(s.to_string())
     }
     pub fn matches(&self, name: &[u8]) -> bool {
@@ -52,6 +57,7 @@ impl Pattern {
             Pattern::Prefix(p) => name.starts_with(p.as_bytes()),
             Pattern::Suffix(p) => name.ends_with(p.as_bytes()),
             Pattern::Any => true,
+            Pattern::StarGlob(g) => star_glob_match(g.as_bytes(), name),
             Pattern::Glob(g) => glob_match(g.as_bytes(), name),
         }
     }
@@ -65,7 +71,11 @@ impl Pattern {
     /// The pattern's literal text, for callers indexing on its prefix.
     pub fn text(&self) -> &str {
         match self {
-            Pattern::Exact(s) | Pattern::Prefix(s) | Pattern::Suffix(s) | Pattern::Glob(s) => s,
+            Pattern::Exact(s)
+            | Pattern::Prefix(s)
+            | Pattern::Suffix(s)
+            | Pattern::StarGlob(s)
+            | Pattern::Glob(s) => s,
             Pattern::Any => "*",
         }
     }
@@ -303,6 +313,7 @@ impl VersionScript {
                         star_global = Some(i);
                     } else {
                         global = Some(i);
+                        break;
                     }
                 }
             }
@@ -312,6 +323,7 @@ impl VersionScript {
                         star_local = true;
                     } else {
                         local = true;
+                        break;
                     }
                 }
             }
@@ -378,6 +390,29 @@ impl From<&str> for ParseError {
     fn from(message: &str) -> Self {
         Self::Malformed(message.to_owned())
     }
+}
+
+/// Stars cannot consume bytes needed by the anchored prefix or suffix. Within
+/// that remaining range, the earliest match of each literal leaves the most
+/// room for all later literals, so no character-by-character backtracking is
+/// needed. Names are arbitrary bytes, as in the general matcher.
+fn star_glob_match(pat: &[u8], name: &[u8]) -> bool {
+    let mut pieces = pat.split(|&byte| byte == b'*');
+    let prefix = pieces.next().unwrap_or_default();
+    let suffix = pieces.next_back().unwrap_or_default();
+    let Some(mut remaining) = name
+        .strip_prefix(prefix)
+        .and_then(|s| s.strip_suffix(suffix))
+    else {
+        return false;
+    };
+    for piece in pieces.filter(|piece| !piece.is_empty()) {
+        let Some(at) = memchr::memmem::find(remaining, piece) else {
+            return false;
+        };
+        remaining = &remaining[at + piece.len()..];
+    }
+    true
 }
 
 /// Shell-style glob match supporting `*`, `?`, and `[...]` classes.
@@ -680,6 +715,40 @@ mod tests {
 
     fn node(index: usize) -> Option<ExportVersion> {
         Some(ExportVersion::Node(index))
+    }
+
+    #[test]
+    fn literal_star_patterns_match_general_globs() {
+        // Exhaustive short patterns and arbitrary-byte names cover anchoring,
+        // empty/repeated stars, overlapping literal runs and non-UTF-8 names.
+        let words = |alphabet: &[u8], limit: usize| {
+            let mut all = vec![Vec::new()];
+            let mut layer = vec![Vec::new()];
+            for _ in 0..limit {
+                layer = layer
+                    .iter()
+                    .flat_map(|word| {
+                        alphabet.iter().map(move |&b| {
+                            let mut next = word.clone();
+                            next.push(b);
+                            next
+                        })
+                    })
+                    .collect();
+                all.extend(layer.clone());
+            }
+            all
+        };
+        for pat in words(b"ab*", 5) {
+            let pattern = Pattern::parse(std::str::from_utf8(&pat).unwrap());
+            for name in words(&[b'a', b'b', 0xff], 4) {
+                assert_eq!(
+                    pattern.matches(&name),
+                    glob_match(&pat, &name),
+                    "pattern {pat:?}, name {name:?}"
+                );
+            }
+        }
     }
 
     #[test]
