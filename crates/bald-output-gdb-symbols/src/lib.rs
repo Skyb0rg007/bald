@@ -1,6 +1,8 @@
 //! Group GDB pubnames by symbol without serializing all name hashing.
 
+pub mod cu_vector;
 use anyhow::{Result, bail};
+use cu_vector::CuVector;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::Hasher;
@@ -12,7 +14,7 @@ pub struct Pub<'a> {
     pub unit_offset: u64,
 }
 
-type Symbol<'a> = (usize, &'a [u8], Vec<u32>);
+type Symbol<'a> = (usize, &'a [u8], CuVector);
 
 fn group<'a>(
     entries: impl Iterator<Item = (usize, &'a Pub<'a>)>,
@@ -32,7 +34,7 @@ fn group<'a>(
             bail!(".gdb_index unit index exceeds its 24-bit symbol-table field");
         }
         let slot = *by_name.entry(entry.name).or_insert_with(|| {
-            symbols.push((ordinal, entry.name, Vec::new()));
+            symbols.push((ordinal, entry.name, CuVector::default()));
             symbols.len() - 1
         });
         symbols[slot].2.push((u32::from(entry.flags) << 24) | cu);
@@ -46,7 +48,7 @@ pub fn collect<'a>(
     pubs: &'a [Pub<'a>],
     units: &FxHashMap<u64, u32>,
     types: &FxHashMap<u64, u32>,
-) -> Result<Vec<(&'a [u8], Vec<u32>)>> {
+) -> Result<Vec<(&'a [u8], CuVector)>> {
     const SHARDS: usize = 64;
     const CHUNK: usize = 4096;
     let mut symbols = if pubs.len() < 8192 {

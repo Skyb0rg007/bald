@@ -532,27 +532,6 @@ fn symbol_hash(name: &[u8]) -> u32 {
     r
 }
 
-/// Keep CU vectors in first-occurrence order, including distinct flag bytes
-/// for the same CU. Shared types can occur in thousands of units, so scanning
-/// the growing vector for every occurrence would make index building quadratic.
-/// Reuse one set across large vectors; small vectors need no hash allocation.
-fn dedup_cu_vector(vector: &mut Vec<u32>, seen: &mut rustc_hash::FxHashSet<u32>) {
-    if vector.len() <= 16 {
-        let mut unique = 0;
-        for i in 0..vector.len() {
-            let value = vector[i];
-            if !vector[..unique].contains(&value) {
-                vector[unique] = value;
-                unique += 1;
-            }
-        }
-        vector.truncate(unique);
-    } else {
-        seen.clear();
-        vector.retain(|value| seen.insert(*value));
-    }
-}
-
 /// Build the `.gdb_index` payload, or `None` when there is no DWARF to index.
 pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
     if sections.info.is_empty() {
@@ -657,7 +636,7 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
     symbols
         .par_iter_mut()
         .for_each_init(rustc_hash::FxHashSet::default, |seen, (_, vector)| {
-            dedup_cu_vector(vector, seen);
+            vector.dedup(seen);
         });
 
     // gdb's open-addressed table, sized as lld sizes it so the two produce
@@ -713,7 +692,7 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
                 .context(".gdb_index CU vector exceeds u32 entries")?
                 .to_le_bytes(),
         );
-        for value in vector {
+        for value in vector.as_slice() {
             pool.extend_from_slice(&value.to_le_bytes());
         }
     }
@@ -793,6 +772,7 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_output_gdb_symbols::cu_vector::dedup_cu_vector;
 
     #[test]
     fn pubnames_rejects_short_declared_unit() {
