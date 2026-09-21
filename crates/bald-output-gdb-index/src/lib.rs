@@ -412,79 +412,110 @@ fn read_rnglists(
     Ok(out)
 }
 
-fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
-    let mut out = Vec::new();
-    let mut p = 0usize;
-    while section.len().saturating_sub(p) >= 14 {
-        let start = p;
-        let mut r = Reader::at(section, p)?;
-        let mut offset_size = 4usize;
-        let mut unit_length = u64::from(r.u32()?);
-        if unit_length == 0xffff_ffff {
-            offset_size = 8;
-            unit_length = r.u64()?;
-        } else if unit_length >= 0xffff_fff0 {
+// Unit lengths let workers decode names independently without splitting a
+// string or changing the encounter order used by the symbol table.
+fn read_pubs(section: &[u8]) -> Result<Vec<Pub<'_>>> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while section.len().saturating_sub(start) >= 14 {
+        let mut reader = Reader::at(section, start)?;
+        let length = reader.u32()?;
+        let length = if length == u32::MAX {
+            reader.u64()?
+        } else if length >= 0xffff_fff0 {
             bail!("malformed DWARF: reserved pubnames unit length");
-        }
-        if unit_length == 0 {
+        } else {
+            u64::from(length)
+        };
+        if length == 0 {
             break;
         }
-        let unit_length =
-            usize::try_from(unit_length).context("DWARF pubnames unit length exceeds usize")?;
-        let end = r
+        let end = reader
             .bytes
             .position()
-            .checked_add(unit_length)
+            .checked_add(
+                usize::try_from(length).context("DWARF pubnames unit length exceeds usize")?,
+            )
             .ok_or_else(short)?;
-        if end > section.len() {
-            bail!("malformed DWARF: pubnames unit extends past the end of its section");
-        }
-        let bounded = section
-            .get(..end)
-            .context("malformed DWARF: pubnames unit extends past the end of its section")?;
-        r = Reader::at(bounded, r.bytes.position())?;
-        let _version = r.u16()?;
-        let unit_offset = if offset_size == 8 {
+        chunks.push(
+            section
+                .get(start..end)
+                .context("malformed DWARF: pubnames unit extends past the end of its section")?,
+        );
+        start = end;
+    }
+    let parsed: Vec<Vec<Pub<'_>>> = chunks
+        .par_iter()
+        .map(|section| read_pub_units(section))
+        .collect::<Result<_>>()?;
+    Ok(parsed.into_iter().flatten().collect())
+}
+
+fn read_pub_units<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
+    let mut out = Vec::new();
+    let mut r = Reader::at(section, 0)?;
+    let mut offset_size = 4usize;
+    let mut unit_length = u64::from(r.u32()?);
+    if unit_length == 0xffff_ffff {
+        offset_size = 8;
+        unit_length = r.u64()?;
+    } else if unit_length >= 0xffff_fff0 {
+        bail!("malformed DWARF: reserved pubnames unit length");
+    }
+    if unit_length == 0 {
+        return Ok(out);
+    }
+    let unit_length =
+        usize::try_from(unit_length).context("DWARF pubnames unit length exceeds usize")?;
+    let end = r
+        .bytes
+        .position()
+        .checked_add(unit_length)
+        .ok_or_else(short)?;
+    if end > section.len() {
+        bail!("malformed DWARF: pubnames unit extends past the end of its section");
+    }
+    let bounded = section
+        .get(..end)
+        .context("malformed DWARF: pubnames unit extends past the end of its section")?;
+    r = Reader::at(bounded, r.bytes.position())?;
+    let _version = r.u16()?;
+    let unit_offset = if offset_size == 8 {
+        r.u64()?
+    } else {
+        u64::from(r.u32()?)
+    };
+    let _unit_size = if offset_size == 8 {
+        r.u64()?
+    } else {
+        u64::from(r.u32()?)
+    };
+    if r.bytes.position() > end {
+        bail!("malformed DWARF: pubnames header exceeds its declared length");
+    }
+    let mut terminated = false;
+    while r.bytes.position() < end {
+        let die = if offset_size == 8 {
             r.u64()?
         } else {
             u64::from(r.u32()?)
         };
-        let _unit_size = if offset_size == 8 {
-            r.u64()?
-        } else {
-            u64::from(r.u32()?)
-        };
-        if r.bytes.position() > end {
-            bail!("malformed DWARF: pubnames header exceeds its declared length");
-        }
-        let mut terminated = false;
-        while r.bytes.position() < end {
-            let die = if offset_size == 8 {
-                r.u64()?
-            } else {
-                u64::from(r.u32()?)
-            };
-            if die == 0 {
-                terminated = true;
-                break;
-            }
-            let flags = r.u8()?;
-            let name = r.cstr()?;
-            if !name.is_empty() {
-                out.push(Pub {
-                    name,
-                    flags,
-                    unit_offset,
-                });
-            }
-        }
-        if !terminated {
-            bail!("malformed DWARF: pubnames unit has no terminator");
-        }
-        p = end;
-        if p <= start {
+        if die == 0 {
+            terminated = true;
             break;
         }
+        let flags = r.u8()?;
+        let name = r.cstr()?;
+        if !name.is_empty() {
+            out.push(Pub {
+                name,
+                flags,
+                unit_offset,
+            });
+        }
+    }
+    if !terminated {
+        bail!("malformed DWARF: pubnames unit has no terminator");
     }
     Ok(out)
 }
@@ -762,6 +793,13 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pubnames_rejects_short_declared_unit() {
+        let mut section = vec![0; 18];
+        section[..4].copy_from_slice(&2u32.to_le_bytes());
+        assert!(read_pubs(&section).is_err());
+    }
 
     #[test]
     fn cu_vectors_keep_first_occurrences_and_distinct_flags() {
