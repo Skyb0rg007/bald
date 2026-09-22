@@ -177,7 +177,7 @@ pub struct RelocationLayout<'a, 'link> {
     pub gp_addr: Option<u64>,
     pub x86_jump_flips: &'a FxHashMap<InputSectionId, bald_layout_types::X86JumpFlip>,
     pub branch_routes: Option<&'a FxHashMap<u64, u64>>,
-    pub veneer_route: &'a FxHashMap<u64, u64>,
+    pub veneer_route: &'a bald_veneer_routes::VeneerRoutes,
 }
 
 impl<'a, 'link> RelocationLayout<'a, 'link> {

@@ -2190,6 +2190,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-performance-policy",
+ "bald-veneer-routes",
  "rustc-hash",
 ]
 
@@ -2206,6 +2207,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-parallel-write",
+ "bald-veneer-routes",
  "rayon",
  "rustc-hash",
 ]
@@ -3164,6 +3166,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-veneer-routes",
  "rustc-hash",
 ]
 
@@ -4781,6 +4784,14 @@ dependencies = [
  "bald-output-io",
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-veneer-routes"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

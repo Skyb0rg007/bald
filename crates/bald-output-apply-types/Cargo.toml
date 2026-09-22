@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-veneer-routes = { path = "../bald-veneer-routes" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }

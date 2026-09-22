@@ -130,7 +130,7 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result
         }
     }
     if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
-        && let Some(&veneer) = layout.veneer_route.get(&(place as u64))
+        && let Some(veneer) = layout.veneer_route.get(place as u64)
     {
         branch_symbol = veneer as i64;
         branch_addend = 0;

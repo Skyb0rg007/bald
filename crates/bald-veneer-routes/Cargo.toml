@@ -1,0 +1,11 @@
+[package]
+name = "bald-veneer-routes"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

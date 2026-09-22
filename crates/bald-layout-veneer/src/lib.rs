@@ -25,8 +25,8 @@ use bald_layout_placement::EH_FRAME_SEC;
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
 use bald_layout_types::Veneer;
+use bald_veneer_routes::VeneerRoutes;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
 
 pub const VENEER_SIZE: u64 = 16;
 const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
@@ -315,31 +315,31 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
     }
     let calls = calls(files, layout)?;
     let allocated = AllocatedRanges::new(layout.outsecs);
-    // Calls grouped by output section, each group in (site, index) order.
-    // Packed keys keep the sort in contiguous memory instead of chasing
-    // `calls` from every comparison.
     if u32::try_from(calls.len()).is_err() {
         return Err(bald_error::unsupported(
             "more than 4 billion aarch64 branch relocations",
         ));
     }
-    let mut keys: Vec<u128> = calls
+    // Output sections holding calls, in section order. Each has few groups
+    // (Chrome: five across nine million calls), so every group selects its
+    // batch with one parallel pass instead of sorting all calls by site.
+    let mut outputs: Vec<OutputSectionId> = calls
         .par_iter()
-        .enumerate()
-        .map(|(index, call)| {
-            (u128::from(call.out_sec.get()) << 96) | (u128::from(call.site) << 32) | index as u128
+        .fold(Vec::new, |mut seen: Vec<OutputSectionId>, call| {
+            if !seen.contains(&call.out_sec) {
+                seen.push(call.out_sec);
+            }
+            seen
         })
-        .collect();
-    keys.par_sort_unstable();
-    // Gather once into that order; batches are then contiguous runs.
-    let ordered: Vec<(Call, usize)> = keys
-        .into_par_iter()
-        .map(|key| {
-            let index = (key as u32) as usize;
-            (calls[index], index)
-        })
-        .collect();
-    let by_section = ordered.chunk_by(|a, b| a.0.out_sec == b.0.out_sec);
+        .reduce(Vec::new, |mut left, right| {
+            for output in right {
+                if !left.contains(&output) {
+                    left.push(output);
+                }
+            }
+            left
+        });
+    outputs.sort_unstable_by_key(|output| output.get());
 
     let range = range as u64;
     let margin = REAL_THUNK_MARGIN.min(range / 2);
@@ -347,8 +347,7 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
     let mut planned_routes = vec![None; calls.len()];
     let mut sections = Vec::new();
 
-    for indices in by_section {
-        let output = indices[0].0.out_sec;
+    for output in outputs {
         let osec = &layout.outsecs[output.index()];
         let candidates = candidate_positions(layout, output);
         let mut section = IslandSection {
@@ -357,10 +356,23 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
             counts: Vec::new(),
         };
         let section_index = sections.len();
-        let mut cursor = 0usize;
+        // Calls below this offset belong to groups already placed.
+        let mut lower = 0u64;
 
-        while cursor < indices.len() {
-            let first = indices[cursor].0;
+        loop {
+            // The earliest remaining call, ties broken by relocation order.
+            let first = calls
+                .par_iter()
+                .enumerate()
+                .filter(|(_, call)| {
+                    call.out_sec == output && call.site.wrapping_sub(osec.addr) >= lower
+                })
+                .map(|(index, call)| (call.site, index))
+                .min();
+            let Some((_, first_index)) = first else {
+                break;
+            };
+            let first = calls[first_index];
             let first_offset = first.site.checked_sub(osec.addr).ok_or_else(|| {
                 bald_error::internal("aarch64 branch site precedes its output section")
             })?;
@@ -382,18 +394,20 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
                     )
                 })?;
 
-            let (next, needed_calls, count) = loop {
-                let mut next = cursor;
-                while next < indices.len() && indices[next].0.site - osec.addr < group_position {
-                    next += 1;
-                }
+            let (needed_calls, count) = loop {
                 // All calls in a batch see the same already-finalized groups, so
                 // their relocation decisions are data-parallel.
-                let needed_calls: Vec<(Call, usize)> = indices[cursor..next]
+                let needed_calls: Vec<u32> = calls
                     .par_iter()
-                    .copied()
-                    .filter(|&(call, _)| {
-                        let site_offset = call.site - osec.addr;
+                    .enumerate()
+                    .filter(|&(_, call)| {
+                        if call.out_sec != output {
+                            return false;
+                        }
+                        let site_offset = call.site.wrapping_sub(osec.addr);
+                        if site_offset < lower || site_offset >= group_position {
+                            return false;
+                        }
                         // Destinations before the leading cursor have their final
                         // address: every group which can move them is already
                         // fixed. Everything else is conservatively thunked.
@@ -409,18 +423,19 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
                             });
                         !known_direct
                     })
+                    .map(|(index, _)| index as u32)
                     .collect();
 
                 let mut targets: Vec<u64> = needed_calls
                     .par_iter()
-                    .map(|&(call, _)| call.target)
+                    .map(|&index| calls[index as usize].target)
                     .collect();
                 targets.par_sort_unstable();
                 targets.dedup();
                 let count = targets.len();
                 let bytes = count as u64 * VENEER_SIZE;
                 if bytes <= margin {
-                    break (next, needed_calls, count);
+                    break (needed_calls, count);
                 }
                 // A dense batch can need more stubs than its reserved gap.
                 // Move the boundary earlier and split it instead of rejecting
@@ -441,17 +456,20 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
                 group_position = position;
             };
             if !needed_calls.is_empty() {
-                let group = section.positions.len();
+                let island = IslandRef {
+                    section: section_index,
+                    group: section.positions.len(),
+                };
                 section.positions.push(group_position);
                 section.counts.push(count);
-                for (_, call_index) in needed_calls {
-                    planned_routes[call_index] = Some(IslandRef {
-                        section: section_index,
-                        group,
-                    });
-                }
+                let routes = bald_parallel_write::SharedMut::new(&mut planned_routes);
+                needed_calls.par_iter().for_each(|&index| {
+                    // SAFETY: each call index occurs once in one batch, and
+                    // batches are disjoint site ranges.
+                    unsafe { routes.write(index as usize, Some(island)) };
+                });
             }
-            cursor = next;
+            lower = group_position;
         }
         if !section.positions.is_empty() {
             sections.push(section);
@@ -535,11 +553,16 @@ type GroupRoutes = (Vec<(u64, u64)>, Vec<Veneer>);
 pub fn finalize(
     outsecs: &[OutputSection],
     veneers: &mut Vec<Veneer>,
-    veneer_route: &mut FxHashMap<u64, u64>,
+    veneer_route: &mut VeneerRoutes,
     islands: &Islands,
     route: &Route,
     range: i64,
 ) -> anyhow::Result<()> {
+    if !veneer_route.is_empty() {
+        return Err(bald_error::internal(
+            "aarch64 veneer redirects were finalized twice",
+        ));
+    }
     // Visit each group's branches in route order, which fixes the order in
     // which its targets take slots. Groups are independent.
     let mut order: Vec<usize> = (0..route.routes.len()).collect();
@@ -555,49 +578,75 @@ pub fn finalize(
         .collect();
     let groups = runs
         .into_par_iter()
-        .map(|run| -> anyhow::Result<GroupRoutes> {
-            let island = route.routes[run[0]].1;
-            let capacity = islands.sections[island.section].counts[island.group];
-            let base = islands.group_addr(outsecs, island)?;
-            let mut slots: FxHashMap<u64, u64> = FxHashMap::default();
-            let mut redirects = Vec::with_capacity(run.len());
-            for &index in run {
-                let (site, _, target) = route.routes[index];
-                let next = slots.len();
-                let address = match slots.entry(target) {
-                    std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        if next >= capacity {
-                            return Err(bald_error::internal(format!(
-                                "aarch64 thunk group reserved {capacity} entries but needs more"
-                            )));
-                        }
-                        *entry.insert(base + next as u64 * VENEER_SIZE)
-                    }
-                };
-                if !in_range(site, address, range) {
-                    return Err(bald_error::internal(format!(
-                        "aarch64 veneer at {address:#x} is out of range of the branch at {site:#x}"
-                    )));
-                }
-                redirects.push((site, address));
-            }
-            let mut entries: Vec<(u64, u64)> = slots.into_iter().collect();
-            entries.sort_unstable();
-            let group_veneers = entries
-                .into_iter()
-                .map(|(target, address)| Veneer::new(address, target))
-                .collect();
-            Ok((redirects, group_veneers))
-        })
+        .map(|run| group_routes(outsecs, islands, route, run, range))
         .collect::<Vec<_>>();
-    veneer_route.reserve(route.routes.len());
+    let mut redirects = Vec::with_capacity(route.routes.len());
     for group in groups {
-        let (redirects, group_veneers) = group?;
-        veneer_route.extend(redirects);
+        let (group_redirects, group_veneers) = group?;
+        redirects.extend(group_redirects);
         veneers.extend(group_veneers);
     }
+    *veneer_route = VeneerRoutes::from_pairs(&redirects);
     Ok(())
+}
+
+/// A group's targets take slots in order of their first branch in `run`.
+fn group_routes(
+    outsecs: &[OutputSection],
+    islands: &Islands,
+    route: &Route,
+    run: &[usize],
+    range: i64,
+) -> anyhow::Result<GroupRoutes> {
+    let island = route.routes[run[0]].1;
+    let capacity = islands.sections[island.section].counts[island.group];
+    let base = islands.group_addr(outsecs, island)?;
+    // (target, first position in run), one per target.
+    let mut firsts: Vec<(u64, usize)> = run
+        .par_iter()
+        .enumerate()
+        .map(|(position, &index)| (route.routes[index].2, position))
+        .collect();
+    firsts.par_sort_unstable();
+    firsts.dedup_by_key(|&mut (target, _)| target);
+    if firsts.len() > capacity {
+        return Err(bald_error::internal(format!(
+            "aarch64 thunk group reserved {capacity} entries but needs more"
+        )));
+    }
+    // Slot numbers follow first use; `firsts` stays sorted by target.
+    let mut by_first: Vec<(usize, usize)> = firsts
+        .par_iter()
+        .enumerate()
+        .map(|(rank, &(_, position))| (position, rank))
+        .collect();
+    by_first.par_sort_unstable();
+    let mut slots = vec![0u64; firsts.len()];
+    for (slot, &(_, rank)) in by_first.iter().enumerate() {
+        slots[rank] = base + slot as u64 * VENEER_SIZE;
+    }
+    let redirects: Vec<(u64, u64)> = run
+        .par_iter()
+        .map(|&index| {
+            let (site, _, target) = route.routes[index];
+            let rank = firsts.partition_point(|&(known, _)| known < target);
+            (site, slots[rank])
+        })
+        .collect();
+    if let Some(&(site, address)) = redirects
+        .par_iter()
+        .find_first(|&&(site, address)| !in_range(site, address, range))
+    {
+        return Err(bald_error::internal(format!(
+            "aarch64 veneer at {address:#x} is out of range of the branch at {site:#x}"
+        )));
+    }
+    let group_veneers = firsts
+        .iter()
+        .zip(&slots)
+        .map(|(&(target, _), &address)| Veneer::new(address, target))
+        .collect();
+    Ok((redirects, group_veneers))
 }
 
 #[cfg(test)]
