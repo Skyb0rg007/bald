@@ -7,7 +7,8 @@ use bald_icf_types::{Cand, CandidateId, FdeRef, IcfMode, Target, h, merge_fragme
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
+use std::hash::Hasher;
 const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 
 /// Address-significant section set for one file under `safe`: sections
@@ -278,6 +279,16 @@ fn relocation_target(
     })
 }
 
+/// Content hashes only route exact ICF comparisons. Hash contiguous bytes in
+/// machine-word blocks instead of running the scalar avalanche for every byte.
+fn hash_bytes(seed: &mut u64, bytes: &[u8]) {
+    if !bytes.is_empty() {
+        let mut hash = FxHasher::default();
+        hash.write(bytes);
+        *seed = h(*seed, hash.finish());
+    }
+}
+
 fn hash_relocation_stream(
     context: &RelocationContext<'_>,
     file: FileId,
@@ -294,18 +305,14 @@ fn hash_relocation_stream(
     for rela in relas {
         let offset = rela.r_offset as usize;
         let end = offset.min(bytes.len());
-        for &byte in &bytes[position.min(end)..end] {
-            *seed = h(*seed, byte as u64);
-        }
+        hash_bytes(seed, &bytes[position.min(end)..end]);
         *seed = h(*seed, preserved(context.arch, rela.rtype(), bytes, offset));
         position = position.max(offset + field(context.arch, rela.rtype()).0);
         *seed = h(*seed, rela.r_offset);
         *seed = h(*seed, rela.rtype() as u64);
         targets.push(relocation_target(context, file, obj, rela)?);
     }
-    for &byte in &bytes[position.min(bytes.len())..] {
-        *seed = h(*seed, byte as u64);
-    }
+    hash_bytes(seed, &bytes[position.min(bytes.len())..]);
     Some(())
 }
 
@@ -321,13 +328,14 @@ fn hash_cfi_record(
     let start = offset as usize;
     let end = (start + len as usize).min(bytes.len());
     let mut position = start;
-    let hash_bytes = |from: usize, to: usize, seed: &mut u64| {
-        for (index, &byte) in bytes.iter().enumerate().take(to).skip(from.min(to)) {
-            // The FDE's CIE back-pointer is self-relative and
-            // position-dependent.
-            if !(is_fde && index >= start + 4 && index < start + 8) {
-                *seed = h(*seed, byte as u64);
-            }
+    let hash_range = |from: usize, to: usize, seed: &mut u64| {
+        let from = from.min(to);
+        if is_fde && from < start + 8 && to > start + 4 {
+            // The self-relative CIE pointer is not part of fold identity.
+            hash_bytes(seed, &bytes[from..to.min(start + 4).max(from)]);
+            hash_bytes(seed, &bytes[from.max(start + 8).min(to)..to]);
+        } else {
+            hash_bytes(seed, &bytes[from..to]);
         }
     };
     for rela in relas {
@@ -335,7 +343,7 @@ fn hash_cfi_record(
         if relocation_offset < start || relocation_offset >= end {
             continue;
         }
-        hash_bytes(position, relocation_offset, seed);
+        hash_range(position, relocation_offset, seed);
         *seed = h(*seed, (relocation_offset - start) as u64);
         *seed = h(*seed, rela.rtype() as u64);
         *seed = h(
@@ -344,7 +352,7 @@ fn hash_cfi_record(
         );
         position = position.max(relocation_offset + field(arch, rela.rtype()).0);
     }
-    hash_bytes(position, end, seed);
+    hash_range(position, end, seed);
 }
 
 fn hash_cfi(obj: &ObjectFile, fdes: &[FdeRef], arch: Arch, seed: &mut u64) -> Option<()> {
@@ -422,9 +430,11 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
                         section.section(),
                         offset,
                     ) {
-                        Some((bytes, delta)) => bytes
-                            .iter()
-                            .fold(h(h(5, delta), extra), |hash, &byte| h(hash, byte as u64)),
+                        Some((bytes, delta)) => {
+                            let mut hash = h(h(5, delta), extra);
+                            hash_bytes(&mut hash, bytes);
+                            hash
+                        }
                         None => h(
                             h(
                                 h(
