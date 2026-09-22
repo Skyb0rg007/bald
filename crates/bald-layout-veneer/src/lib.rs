@@ -225,21 +225,28 @@ impl Plan {
     }
 }
 
-fn candidate_positions(layout: VeneerLayout<'_, '_>, output: OutputSectionId) -> Vec<u64> {
-    let mut positions: Vec<u64> = layout
+/// The last input-section boundary of `output` (or its end) strictly below
+/// `limit`. Planning asks this a few times per group, so a parallel scan
+/// beats collecting and sorting every boundary of a large section.
+fn boundary_below(
+    layout: VeneerLayout<'_, '_>,
+    output: OutputSectionId,
+    limit: u64,
+) -> Option<u64> {
+    let end = layout.outsecs[output.index()].size;
+    layout
         .placements
         .par_iter()
-        .flat_map_iter(|placements| {
+        .filter_map(|placements| {
             placements
                 .iter()
-                .filter(move |placement| placement.out_sec.output_section() == Some(output))
+                .filter(|placement| placement.out_sec.output_section() == Some(output))
                 .map(|placement| placement.offset)
+                .filter(|&offset| offset < limit)
+                .max()
         })
-        .collect();
-    positions.push(layout.outsecs[output.index()].size);
-    positions.par_sort_unstable();
-    positions.dedup();
-    positions
+        .max()
+        .max((end < limit).then_some(end))
 }
 
 fn preceding_shift(groups: &IslandSection, offset: u64) -> u64 {
@@ -351,7 +358,6 @@ pub fn plan(
 
     for output in outputs {
         let osec = &layout.outsecs[output.index()];
-        let candidates = candidate_positions(layout, output);
         let mut section = IslandSection {
             output,
             positions: Vec::new(),
@@ -381,10 +387,7 @@ pub fn plan(
             // The farthest boundary strictly after the first site and within
             // the leading reach.
             let reach = first_offset.saturating_add(leading_reach);
-            let mut group_position = candidates
-                [..candidates.partition_point(|&position| position < reach)]
-                .last()
-                .copied()
+            let mut group_position = boundary_below(layout, output, reach)
                 .filter(|&position| position > first_offset)
                 .ok_or_else(|| {
                     anyhow::anyhow!(
@@ -438,11 +441,8 @@ pub fn plan(
                 // Move the boundary earlier and split it instead of rejecting
                 // a valid image. Each retry strictly shortens the batch.
                 let midpoint = first_offset + (group_position - first_offset) / 2;
-                let earlier = candidates.partition_point(|&position| position <= midpoint);
-                let Some(&position) = earlier
-                    .checked_sub(1)
-                    .and_then(|i| candidates.get(i))
-                    .filter(|&&p| p > first_offset)
+                let Some(position) =
+                    boundary_below(layout, output, midpoint + 1).filter(|&p| p > first_offset)
                 else {
                     return Err(anyhow::anyhow!(
                         "aarch64 thunk group at {:#x} needs {bytes} bytes, exceeding its \
