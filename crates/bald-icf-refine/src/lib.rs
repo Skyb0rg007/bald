@@ -100,6 +100,9 @@ fn streams_equal(
         == right_bytes.get(position.min(right_bytes.len())..)
 }
 
+/// Append one CFI record to `masked`, with each relocated field replaced by
+/// its offset, type and preserved bits, and an FDE's CIE pointer omitted.
+/// Returns false when the record's section cannot be read.
 fn masked_cfi_record(
     obj: &ObjectFile,
     fde: &FdeRef,
@@ -107,19 +110,28 @@ fn masked_cfi_record(
     len: u32,
     is_fde: bool,
     arch: Arch,
-) -> Option<Vec<u8>> {
-    let bytes = obj.section_bytes(fde.eh_shndx.index()).ok()?;
-    let relas = obj.relas_for(fde.eh_shndx.index()).ok()?;
+    masked: &mut Vec<u8>,
+) -> bool {
+    let Ok(bytes) = obj.section_bytes(fde.eh_shndx.index()) else {
+        return false;
+    };
+    let Ok(relas) = obj.relas_for(fde.eh_shndx.index()) else {
+        return false;
+    };
     let relas = fde.relocations(relas, offset, len);
     let start = offset as usize;
     let end = (start + len as usize).min(bytes.len());
-    let mut masked = Vec::new();
     let mut position = start;
     let push_bytes = |from: usize, to: usize, masked: &mut Vec<u8>| {
-        for (index, &byte) in bytes.iter().enumerate().take(to).skip(from.min(to)) {
-            if !(is_fde && index >= start + 4 && index < start + 8) {
-                masked.push(byte);
-            }
+        let to = to.min(bytes.len());
+        let from = from.min(to);
+        if is_fde {
+            // An FDE's CIE pointer (bytes 4..8) depends on section layout.
+            let (hole_start, hole_end) = (start + 4, start + 8);
+            masked.extend_from_slice(&bytes[from..to.min(hole_start).max(from)]);
+            masked.extend_from_slice(&bytes[from.max(hole_end).min(to)..to]);
+        } else {
+            masked.extend_from_slice(&bytes[from..to]);
         }
     };
     for rela in relas {
@@ -127,7 +139,7 @@ fn masked_cfi_record(
         if relocation_offset < start || relocation_offset >= end {
             continue;
         }
-        push_bytes(position, relocation_offset, &mut masked);
+        push_bytes(position, relocation_offset, masked);
         masked.extend_from_slice(&(relocation_offset - start).to_le_bytes());
         masked.extend_from_slice(&rela.rtype().to_le_bytes());
         masked.extend_from_slice(
@@ -135,8 +147,53 @@ fn masked_cfi_record(
         );
         position = position.max(relocation_offset + field(arch, rela.rtype()).0);
     }
-    push_bytes(position, end, &mut masked);
-    Some(masked)
+    push_bytes(position, end, masked);
+    true
+}
+
+thread_local! {
+    /// Reused record buffers: ICF compares hundreds of thousands of FDEs.
+    static CFI_BUFFERS: std::cell::RefCell<(Vec<u8>, Vec<u8>)> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// Whether two CFI records are readable and equal once masked.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "both records keep their object, FDE and extent explicit"
+)]
+fn cfi_records_equal(
+    left_object: &ObjectFile,
+    left_fde: &FdeRef,
+    left: (u32, u32),
+    right_object: &ObjectFile,
+    right_fde: &FdeRef,
+    right: (u32, u32),
+    is_fde: bool,
+    arch: Arch,
+) -> bool {
+    CFI_BUFFERS.with(|buffers| {
+        let (left_masked, right_masked) = &mut *buffers.borrow_mut();
+        left_masked.clear();
+        right_masked.clear();
+        masked_cfi_record(
+            left_object,
+            left_fde,
+            left.0,
+            left.1,
+            is_fde,
+            arch,
+            left_masked,
+        ) && masked_cfi_record(
+            right_object,
+            right_fde,
+            right.0,
+            right.1,
+            is_fde,
+            arch,
+            right_masked,
+        ) && left_masked == right_masked
+    })
 }
 
 fn targets_equal(files: &[FileRef], classes: &[u32], left: &Target, right: &Target) -> bool {
@@ -212,43 +269,25 @@ fn candidates_equal(
         return false;
     }
     for (left_fde, right_fde) in left.fdes.iter().zip(&right.fdes) {
-        let left_record = masked_cfi_record(
+        if !cfi_records_equal(
             left_object,
             left_fde,
-            left_fde.off,
-            left_fde.len,
-            true,
-            arch,
-        );
-        let right_record = masked_cfi_record(
+            (left_fde.off, left_fde.len),
             right_object,
             right_fde,
-            right_fde.off,
-            right_fde.len,
+            (right_fde.off, right_fde.len),
             true,
             arch,
-        );
-        let left_cie = masked_cfi_record(
+        ) || !cfi_records_equal(
             left_object,
             left_fde,
-            left_fde.cie_off,
-            left_fde.cie_len,
-            false,
-            arch,
-        );
-        let right_cie = masked_cfi_record(
+            (left_fde.cie_off, left_fde.cie_len),
             right_object,
             right_fde,
-            right_fde.cie_off,
-            right_fde.cie_len,
+            (right_fde.cie_off, right_fde.cie_len),
             false,
             arch,
-        );
-        if left_record.is_none()
-            || left_record != right_record
-            || left_cie.is_none()
-            || left_cie != right_cie
-        {
+        ) {
             return false;
         }
     }
