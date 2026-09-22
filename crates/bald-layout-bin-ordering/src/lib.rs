@@ -1,4 +1,5 @@
 use anyhow::Result;
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -435,14 +436,21 @@ pub fn apply_link_order(
                     target: t,
                 });
             }
-            contribs.sort_by_key(|&section| {
-                let target = target_of(section);
-                (
-                    target.is_none(),
-                    target.unwrap_or((OutputSectionId::from_u32(0), 0)),
-                    section,
-                )
-            });
+            // Keys are unique (the section is last), so an unstable parallel
+            // sort of precomputed keys gives the same order.
+            let mut keyed: Vec<_> = contribs
+                .par_iter()
+                .map(|&section| {
+                    let target = target_of(section);
+                    (
+                        target.is_none(),
+                        target.unwrap_or((OutputSectionId::from_u32(0), 0)),
+                        section,
+                    )
+                })
+                .collect();
+            keyed.par_sort_unstable();
+            contribs = keyed.into_iter().map(|(_, _, section)| section).collect();
             let mut size = 0u64;
             for &section in &contribs {
                 let (sec_size, a) =

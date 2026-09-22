@@ -426,31 +426,50 @@ fn diagnose_undefined<'link>(
     if candidates.is_empty() {
         return;
     }
-    let mut referenced: FxHashSet<GlobalId> = FxHashSet::default();
-    let mut discarded_references: FxHashSet<GlobalId> = FxHashSet::default();
-    for (file_index, object) in inputs.files.iter().enumerate() {
-        for section in 0..object.sections.len() {
-            let dead = object.sections[section].sh_flags & SHF_ALLOC == 0
-                || inputs.discarded[file_index]
-                    .as_ref()
-                    .is_some_and(|mask| mask[section]);
-            let Ok(relocations) = object.relas_for(section) else {
-                continue;
-            };
-            for relocation in relocations {
-                let symbol = bald_input_types::SymbolId::from_u32(relocation.sym()).index();
-                if symbol >= object.first_global
-                    && let Some(&global) =
-                        file_globals[file_index].get(symbol - object.first_global)
-                {
-                    if dead {
-                        discarded_references.insert(global);
-                    } else {
-                        referenced.insert(global);
+    // Only candidate globals matter. Mark them, then find their live and
+    // discarded references with one parallel pass over each file's
+    // relocations.
+    let mut candidate = vec![false; globals.len()];
+    for &(index, _, _) in &candidates {
+        candidate[index.index()] = true;
+    }
+    let per_file: Vec<(Vec<GlobalId>, Vec<GlobalId>)> = inputs
+        .files
+        .par_iter()
+        .enumerate()
+        .map(|(file_index, object)| {
+            let (mut live, mut dead_refs) = (Vec::new(), Vec::new());
+            for section in 0..object.sections.len() {
+                let dead = object.sections[section].sh_flags & SHF_ALLOC == 0
+                    || inputs.discarded[file_index]
+                        .as_ref()
+                        .is_some_and(|mask| mask[section]);
+                let Ok(relocations) = object.relas_for(section) else {
+                    continue;
+                };
+                for relocation in relocations {
+                    let symbol = bald_input_types::SymbolId::from_u32(relocation.sym()).index();
+                    if symbol >= object.first_global
+                        && let Some(&global) =
+                            file_globals[file_index].get(symbol - object.first_global)
+                        && candidate[global.index()]
+                    {
+                        if dead {
+                            dead_refs.push(global);
+                        } else {
+                            live.push(global);
+                        }
                     }
                 }
             }
-        }
+            (live, dead_refs)
+        })
+        .collect();
+    let mut referenced: FxHashSet<GlobalId> = FxHashSet::default();
+    let mut discarded_references: FxHashSet<GlobalId> = FxHashSet::default();
+    for (live, dead_refs) in per_file {
+        referenced.extend(live);
+        discarded_references.extend(dead_refs);
     }
     let mut warnings = Vec::new();
     let mut reports = Vec::new();
