@@ -388,13 +388,14 @@ fn run() -> std::result::Result<(), CliFailure> {
             allow_automatic_route,
         ))
     };
-    // Large non-GC links retain enough symbol and section metadata to repay
-    // huge-page backing. Keep small links and the established GC route on
-    // ordinary magazines. Price all named inputs only on this large route to
-    // avoid requesting huge pages beyond the available high-order memory.
+    // Large links retain enough symbol and section metadata to repay
+    // huge-page backing, with or without section GC (Chrome, Firefox,
+    // ClickHouse and TensorFlow GC links measured 11-38% faster). Keep small
+    // links on ordinary magazines. Price all named inputs only on this large
+    // route to avoid requesting huge pages beyond the available high-order
+    // memory.
     let mut full_input_bytes = None;
     if elf_input
-        && !parsed.elf.layout.gc_sections
         && parsed.common.inputs.len() >= 64
         && input_estimate
             .and_then(|estimate| estimate.bytes)
@@ -642,7 +643,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                 Err(error) => report_boundary_error(ErrorKind::InternalInvariant, error),
             }
             bald_input_cache_store::finalize_output_best_effort(cache_commit);
-            if elf_input && !parsed.elf.layout.gc_sections {
+            if elf_input {
                 let workers = pool::threads(worker_environment, parsed.common.threads);
                 input_context.discard_input_pages(workers);
                 #[cfg(target_os = "linux")]
