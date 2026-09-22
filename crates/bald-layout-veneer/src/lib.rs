@@ -173,6 +173,21 @@ impl Islands {
         Ok(outsecs[section.output.index()].addr + position + shift)
     }
 
+    /// Whether the entries the exact route leaves unused are too few to
+    /// repay another layout: under 1/256 of the thunked sections' size
+    /// (Chrome and Firefox ARM64 leave 0.01-0.2%). They stay as padding.
+    pub fn slack_is_negligible(&self, route: &Route, outsecs: &[OutputSection]) -> bool {
+        let reserved: usize = self.sections.iter().flat_map(|s| s.counts.iter()).sum();
+        let needed: usize = route.counts.iter().flatten().sum();
+        let unused = reserved.saturating_sub(needed) as u64 * VENEER_SIZE;
+        let sections: u64 = self
+            .sections
+            .iter()
+            .map(|section| outsecs[section.output.index()].size)
+            .sum();
+        unused.saturating_mul(256) <= sections
+    }
+
     /// Return a layout with unused pessimistic entries removed. `None` means
     /// the exact scan filled every reservation and no second build is needed.
     pub fn shrink_to(&self, route: &Route) -> anyhow::Result<Option<Self>> {
@@ -316,11 +331,15 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
         })
         .collect();
     keys.par_sort_unstable();
-    let ordered: Vec<usize> = keys
+    // Gather once into that order; batches are then contiguous runs.
+    let ordered: Vec<(Call, usize)> = keys
         .into_par_iter()
-        .map(|key| (key as u32) as usize)
+        .map(|key| {
+            let index = (key as u32) as usize;
+            (calls[index], index)
+        })
         .collect();
-    let by_section = ordered.chunk_by(|&a, &b| calls[a].out_sec == calls[b].out_sec);
+    let by_section = ordered.chunk_by(|a, b| a.0.out_sec == b.0.out_sec);
 
     let range = range as u64;
     let margin = REAL_THUNK_MARGIN.min(range / 2);
@@ -329,7 +348,7 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
     let mut sections = Vec::new();
 
     for indices in by_section {
-        let output = calls[indices[0]].out_sec;
+        let output = indices[0].0.out_sec;
         let osec = &layout.outsecs[output.index()];
         let candidates = candidate_positions(layout, output);
         let mut section = IslandSection {
@@ -341,7 +360,7 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
         let mut cursor = 0usize;
 
         while cursor < indices.len() {
-            let first = calls[indices[cursor]];
+            let first = indices[cursor].0;
             let first_offset = first.site.checked_sub(osec.addr).ok_or_else(|| {
                 bald_error::internal("aarch64 branch site precedes its output section")
             })?;
@@ -365,17 +384,15 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
 
             let (next, needed_calls, count) = loop {
                 let mut next = cursor;
-                while next < indices.len() && calls[indices[next]].site - osec.addr < group_position
-                {
+                while next < indices.len() && indices[next].0.site - osec.addr < group_position {
                     next += 1;
                 }
                 // All calls in a batch see the same already-finalized groups, so
                 // their relocation decisions are data-parallel.
-                let needed_calls: Vec<usize> = indices[cursor..next]
+                let needed_calls: Vec<(Call, usize)> = indices[cursor..next]
                     .par_iter()
                     .copied()
-                    .filter(|&call_index| {
-                        let call = calls[call_index];
+                    .filter(|&(call, _)| {
                         let site_offset = call.site - osec.addr;
                         // Destinations before the leading cursor have their final
                         // address: every group which can move them is already
@@ -396,7 +413,7 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
 
                 let mut targets: Vec<u64> = needed_calls
                     .par_iter()
-                    .map(|&call_index| calls[call_index].target)
+                    .map(|&(call, _)| call.target)
                     .collect();
                 targets.par_sort_unstable();
                 targets.dedup();
@@ -427,7 +444,7 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
                 let group = section.positions.len();
                 section.positions.push(group_position);
                 section.counts.push(count);
-                for call_index in needed_calls {
+                for (_, call_index) in needed_calls {
                     planned_routes[call_index] = Some(IslandRef {
                         section: section_index,
                         group,

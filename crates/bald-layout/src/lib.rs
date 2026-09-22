@@ -464,7 +464,9 @@ fn compute_inner<'link>(
 
     // Now that every address is known, discard pessimistic entries and
     // recompute layout once. Shrinking cannot make any displacement longer.
-    if let Some(shrunk) = islands.shrink_to(&route)? {
+    if let Some(shrunk) = islands.shrink_to(&route)?
+        && !islands.slack_is_negligible(&route, &layout.sections.outsecs)
+    {
         islands = shrunk;
         layout = island_build(
             diagnostics,
