@@ -4546,6 +4546,7 @@ dependencies = [
  "bald-resolve-shards",
  "bald-resolve-types",
  "bytemuck",
+ "memchr",
  "rayon",
  "rustc-hash",
 ]

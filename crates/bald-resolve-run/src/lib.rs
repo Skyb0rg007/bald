@@ -300,11 +300,15 @@ fn classify_undefined<'link>(
     };
     let mut start_stop_defined = Vec::new();
     let mut strong_dynamic_references = Vec::new();
-    for (index, global) in globals.iter_mut().enumerate() {
+    // Undefined globals are sparse; find them without a serial scan.
+    let undefined: Vec<usize> = globals
+        .par_iter()
+        .enumerate()
+        .filter_map(|(index, global)| (global.rank == RANK_UNDEF).then_some(index))
+        .collect();
+    for index in undefined {
+        let global = &mut globals[index];
         let index = GlobalId::from_usize_unchecked(index);
-        if global.rank != RANK_UNDEF {
-            continue;
-        }
         let weak_ref = global.strong_ref.is_none();
         if is_linker_defined(global.name) {
             global.def = Definition::LinkerDefined;
@@ -557,13 +561,10 @@ pub fn resolve_finish<'link>(
     // explicit requests for that same version. Preserve the definition's own
     // spelling for dynamic version metadata.
     let defaults: Vec<_> = globals
-        .iter()
+        .par_iter()
         .enumerate()
         .filter_map(|(index, global)| {
-            if !global.name.contains(&b'@') {
-                return None;
-            }
-            let at = global.name.iter().position(|&byte| byte == b'@')?;
+            let at = memchr::memchr(b'@', global.name)?;
             if global.name.get(at + 1) != Some(&b'@') {
                 return None;
             }

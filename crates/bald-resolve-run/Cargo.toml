@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-resolve-shards = { path = "../bald-resolve-shards" }
 anyhow.workspace = true
+memchr.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 bytemuck.workspace = true
