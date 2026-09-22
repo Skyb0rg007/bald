@@ -556,8 +556,13 @@ impl LayoutPrepopulate {
                 return Ok(None);
             }
         };
+        // Faulting existing pages writable serializes on the file's page-cache
+        // lock; beyond eight workers the extra spinning only takes cores from
+        // the link (Chrome x86-64 debug 0.915 against 32 workers).
         let workers = if reused && len < 512 << 20 {
             1
+        } else if reused {
+            workers.clamp(1, 8)
         } else {
             workers.clamp(1, 32)
         };
