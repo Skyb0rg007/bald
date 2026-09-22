@@ -45,7 +45,12 @@ impl CuVector {
                     self.0 = Storage::Heap(heap);
                 }
             }
-            Storage::Heap(values) => values.push(value),
+            // A repeat of the previous entry can never be a first occurrence.
+            Storage::Heap(values) => {
+                if values.last() != Some(&value) {
+                    values.push(value);
+                }
+            }
         }
     }
     pub fn as_slice(&self) -> &[u32] {

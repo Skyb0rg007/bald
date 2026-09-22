@@ -110,7 +110,7 @@ pub fn collect<'a>(
     cus: &FxHashMap<u64, u32>,
     types: &FxHashMap<u64, u32>,
 ) -> Result<Vec<(&'a [u8], CuVector)>> {
-    const SHARDS: usize = 64;
+    const SHARDS: usize = 256;
     const CHUNK: usize = 16384;
     let total: usize = units.iter().map(Vec::len).sum();
     if total < 2 * CHUNK {
@@ -157,12 +157,57 @@ pub fn collect<'a>(
         })
         .collect();
     drop(buckets);
-    let mut symbols = bald_parallel_write::par_flatten(grouped);
-    symbols.par_sort_unstable_by_key(|entry| entry.0);
-    Ok(symbols
+    Ok(in_first_occurrence_order(grouped, total))
+}
+
+/// Merge shard results into first-occurrence order without sorting: a bit
+/// per occurrence marks each symbol's first ordinal, and word popcount
+/// prefixes give every symbol its rank.
+fn in_first_occurrence_order<'a>(
+    grouped: Vec<Vec<Symbol<'a>>>,
+    total: usize,
+) -> Vec<(&'a [u8], CuVector)> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let words: Vec<AtomicU64> = (0..total.div_ceil(64))
         .into_par_iter()
-        .map(|(_, name, values)| (name, values))
-        .collect())
+        .map(|_| AtomicU64::new(0))
+        .collect();
+    grouped.par_iter().for_each(|shard| {
+        for &(ordinal, _, _) in shard {
+            words[ordinal / 64].fetch_or(1 << (ordinal % 64), Ordering::Relaxed);
+        }
+    });
+    let words: Vec<u64> = words.into_par_iter().map(AtomicU64::into_inner).collect();
+    const BLOCK: usize = 4096;
+    let block_counts: Vec<usize> = words
+        .par_chunks(BLOCK)
+        .map(|block| block.iter().map(|word| word.count_ones() as usize).sum())
+        .collect();
+    let mut starts = Vec::with_capacity(words.len());
+    let mut rank = 0usize;
+    for (block, &count) in words.chunks(BLOCK).zip(&block_counts) {
+        let mut at = rank;
+        for word in block {
+            starts.push(at);
+            at += word.count_ones() as usize;
+        }
+        rank += count;
+    }
+    let count = rank;
+    let mut out: Vec<(&'a [u8], CuVector)> = Vec::with_capacity(count);
+    let slots = bald_parallel_write::SharedInit::new(&mut out.spare_capacity_mut()[..count]);
+    grouped.into_par_iter().for_each(|shard| {
+        for (ordinal, name, values) in shard {
+            let below = words[ordinal / 64] & ((1u64 << (ordinal % 64)) - 1);
+            let rank = starts[ordinal / 64] + below.count_ones() as usize;
+            // SAFETY: ordinals are unique across shards, so every rank is a
+            // distinct slot below `count`, written exactly once.
+            unsafe { slots.write(rank, (name, values)) };
+        }
+    });
+    // SAFETY: every one of the `count` marked ordinals wrote its slot.
+    unsafe { out.set_len(count) };
+    out
 }
 
 #[cfg(test)]

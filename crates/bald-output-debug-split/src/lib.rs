@@ -574,11 +574,14 @@ pub fn add_section(data: &[u8], drop_names: &[&[u8]], name: &[u8], body: &[u8]) 
 
 /// A replacement for the non-allocated tail of a finished ELF image.
 ///
-/// `at..` may be overwritten and then truncated to `at + bytes.len()`. The
-/// three ELF-header fields are patched only after the tail is safely written.
+/// `at..` may be overwritten with `head`, the new section's `body_len` body
+/// bytes and `rest`, and truncated after `rest`. The three ELF-header fields
+/// are patched only after the tail is safely written.
 pub struct SectionTail {
     pub at: u64,
-    pub bytes: Vec<u8>,
+    pub head: Vec<u8>,
+    pub body_len: usize,
+    pub rest: Vec<u8>,
     pub section_headers: u64,
     pub section_count: u16,
     pub section_names: u16,
@@ -595,7 +598,7 @@ pub fn add_section_tail(
     data: &[u8],
     drop_names: &[&[u8]],
     name: &[u8],
-    body: &[u8],
+    body_len: usize,
 ) -> Result<SectionTail> {
     if name.contains(&0) {
         bail!("ELF extra-section name contains a NUL byte");
@@ -659,37 +662,27 @@ pub fn add_section_tail(
         u32::try_from(shstrtab.len()).context("ELF section-name table exceeds u32")?;
     shstrtab.extend_from_slice(b".shstrtab\0");
 
+    // The body is written by the caller between `head` and `rest`; `rest`
+    // offsets are absolute, counting the body.
+    let head = vec![0u8; usize::try_from((4 - at % 4) % 4).context("ELF padding exceeds usize")?];
+    let body_offset = at
+        .checked_add(head.len() as u64)
+        .context("ELF extra-section offset overflows u64")?;
+    let rest_base = body_offset
+        .checked_add(u64::try_from(body_len).context("ELF extra-section size exceeds u64")?)
+        .context("ELF tail offset overflows u64")?;
     let mut bytes = Vec::with_capacity(
-        body.len()
-            .checked_add(shstrtab.len())
-            .and_then(|size| size.checked_add(section_count as usize * SHDR_SIZE))
-            .and_then(|size| size.checked_add(16))
+        shstrtab
+            .len()
+            .checked_add(section_count as usize * SHDR_SIZE)
+            .and_then(|size| size.checked_add(8))
             .context("ELF tail size overflows usize")?,
     );
-    let align_absolute = |bytes: &mut Vec<u8>, align: u64| -> Result<()> {
-        let absolute = at
-            .checked_add(u64::try_from(bytes.len()).context("ELF tail size exceeds u64")?)
-            .context("ELF tail offset overflows u64")?;
-        let padding = (align - absolute % align) % align;
-        let new_len = bytes
-            .len()
-            .checked_add(usize::try_from(padding).context("ELF padding exceeds usize")?)
-            .context("ELF tail padding overflows usize")?;
-        bytes.resize(new_len, 0);
-        Ok(())
-    };
-
-    align_absolute(&mut bytes, 4)?;
-    let body_offset = at
-        .checked_add(u64::try_from(bytes.len()).context("ELF tail size exceeds u64")?)
-        .context("ELF extra-section offset overflows u64")?;
-    bytes.extend_from_slice(body);
-    let shstrtab_offset = at
-        .checked_add(u64::try_from(bytes.len()).context("ELF tail size exceeds u64")?)
-        .context("ELF section-name offset overflows u64")?;
+    let shstrtab_offset = rest_base;
     bytes.extend_from_slice(&shstrtab);
-    align_absolute(&mut bytes, 8)?;
-    let section_headers = at
+    let padding = (8 - (rest_base + bytes.len() as u64) % 8) % 8;
+    bytes.resize(bytes.len() + padding as usize, 0);
+    let section_headers = rest_base
         .checked_add(u64::try_from(bytes.len()).context("ELF tail size exceeds u64")?)
         .context("ELF section-header offset overflows u64")?;
 
@@ -759,7 +752,7 @@ pub fn add_section_tail(
         0,
         0,
         body_offset,
-        u64::try_from(body.len()).context("ELF extra-section size exceeds u64")?,
+        u64::try_from(body_len).context("ELF extra-section size exceeds u64")?,
         0,
         0,
         4,
@@ -781,7 +774,9 @@ pub fn add_section_tail(
 
     Ok(SectionTail {
         at,
-        bytes,
+        head,
+        body_len,
+        rest: bytes,
         section_headers,
         section_count,
         section_names,
@@ -916,10 +911,13 @@ mod tests {
         );
     }
 
-    fn apply_tail(mut elf: Vec<u8>, tail: SectionTail) -> Vec<u8> {
+    fn apply_tail(mut elf: Vec<u8>, tail: SectionTail, body: &[u8]) -> Vec<u8> {
+        assert_eq!(body.len(), tail.body_len);
         let at = usize::try_from(tail.at).unwrap();
-        elf.resize(at + tail.bytes.len(), 0);
-        elf[at..].copy_from_slice(&tail.bytes);
+        elf.truncate(at);
+        elf.extend_from_slice(&tail.head);
+        elf.extend_from_slice(body);
+        elf.extend_from_slice(&tail.rest);
         elf[40..48].copy_from_slice(&tail.section_headers.to_le_bytes());
         elf[60..62].copy_from_slice(&tail.section_count.to_le_bytes());
         elf[62..64].copy_from_slice(&tail.section_names.to_le_bytes());
@@ -934,9 +932,9 @@ mod tests {
         // both the new body and the untouched original string table readable.
         let elf = add_section(&minimal_elf(1, 0), &[], b".old", b"old body").unwrap();
         let old_shoff = read_u64_le(&elf, 40).unwrap();
-        let tail = add_section_tail(&elf, &[b".old"], b".new", b"new body").unwrap();
+        let tail = add_section_tail(&elf, &[b".old"], b".new", b"new body".len()).unwrap();
         assert_eq!(tail.at, old_shoff);
-        let rewritten = apply_tail(elf, tail);
+        let rewritten = apply_tail(elf, tail, b"new body");
         assert_eq!(section(&rewritten, b".old").unwrap(), None);
         assert_eq!(
             section(&rewritten, b".new").unwrap(),

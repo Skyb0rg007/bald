@@ -95,22 +95,44 @@ fn add_gdb_index_in_place(
             b".gdb_index",
         ],
         b".gdb_index",
-        &index,
+        index.len(),
     )?;
     drop(image);
 
-    file.seek(SeekFrom::Start(tail.at))
-        .context("cannot seek to the ELF metadata tail")?;
-    file.write_all(&tail.bytes)
-        .with_context(|| format!("cannot write .gdb_index to {}", output.display()))?;
+    let tail_len = tail.head.len() + tail.body_len + tail.rest.len();
     let length = tail
         .at
-        .checked_add(
-            u64::try_from(tail.bytes.len()).context("rewritten ELF tail size exceeds u64")?,
-        )
+        .checked_add(u64::try_from(tail_len).context("rewritten ELF tail size exceeds u64")?)
         .context("rewritten ELF size overflows u64")?;
     file.set_len(length)
         .with_context(|| format!("cannot resize {} after .gdb_index", output.display()))?;
+    // Map just the new tail and copy the index from a few threads: one
+    // buffered write serializes the whole copy, while many writers only
+    // contend on the file's page-cache lock.
+    let page = 4096u64;
+    let map_start = tail.at / page * page;
+    let skip = usize::try_from(tail.at - map_start).context("ELF tail offset exceeds usize")?;
+    // SAFETY: the linker owns the output; the range lies within the file
+    // just resized and no other mapping of it is live.
+    let mut map = unsafe {
+        memmap2::MmapOptions::new()
+            .offset(map_start)
+            .len(skip + tail_len)
+            .map_mut(&file)
+    }
+    .with_context(|| format!("cannot map {} to write .gdb_index", output.display()))?;
+    let (head, rest) = map[skip..].split_at_mut(tail.head.len());
+    head.copy_from_slice(&tail.head);
+    let (body, trailer) = rest.split_at_mut(tail.body_len);
+    trailer.copy_from_slice(&tail.rest);
+    const WRITERS: usize = 8;
+    let chunk = index.len().div_ceil(WRITERS).max(1 << 20);
+    std::thread::scope(|scope| {
+        for (out, bytes) in body.chunks_mut(chunk).zip(index.chunks(chunk)) {
+            scope.spawn(move || out.copy_from_slice(bytes));
+        }
+    });
+    drop(map);
     for (offset, bytes) in [
         (40, tail.section_headers.to_le_bytes().to_vec()),
         (60, tail.section_count.to_le_bytes().to_vec()),
