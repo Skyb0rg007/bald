@@ -98,8 +98,33 @@ pub fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<SectionId, Vec<FdeRef>>> 
     Some(map)
 }
 
+/// Candidate id of every input section, stored densely per file.
+pub struct CandidateIds {
+    /// First slot of each file's sections in `ids`.
+    starts: Vec<usize>,
+    /// Candidate id per section, or `u32::MAX` for a non-candidate.
+    ids: Vec<u32>,
+}
+
+impl CandidateIds {
+    #[inline]
+    pub fn get(&self, section: InputSectionId) -> Option<CandidateId> {
+        let start = *self.starts.get(section.file().index())?;
+        let end = self
+            .starts
+            .get(section.file().index() + 1)
+            .copied()
+            .unwrap_or(self.ids.len());
+        let slot = start + section.section().index();
+        (slot < end)
+            .then(|| self.ids[slot])
+            .filter(|&id| id != u32::MAX)
+            .map(|id| CandidateId::from_usize_unchecked(id as usize))
+    }
+}
+
 pub struct CandidateLocations {
-    pub ids: FxHashMap<InputSectionId, CandidateId>,
+    pub ids: CandidateIds,
     pub order: Vec<InputSectionId>,
 }
 
@@ -157,17 +182,47 @@ pub fn collect_candidates(
                 .collect()
         })
         .collect();
-    let mut cand_id: FxHashMap<InputSectionId, CandidateId> = FxHashMap::default();
-    let mut order: Vec<InputSectionId> = Vec::new();
-    for (fi, secs) in per_file.iter().enumerate() {
-        for &si in secs {
-            let section = InputSectionId::new(FileId::from_usize_unchecked(fi), si);
-            cand_id.insert(section, CandidateId::from_usize_unchecked(order.len()));
-            order.push(section);
-        }
+    // Number candidates in file order and fill each file's dense slots in
+    // parallel.
+    let mut starts = Vec::with_capacity(files.len());
+    let mut first_ids = Vec::with_capacity(files.len());
+    let (mut slots, mut candidates) = (0usize, 0usize);
+    for (obj, secs) in files.iter().zip(&per_file) {
+        starts.push(slots);
+        first_ids.push(candidates);
+        slots += obj.sections.len();
+        candidates += secs.len();
     }
+    let mut ids = vec![u32::MAX; slots];
+    let mut rest = ids.as_mut_slice();
+    let mut file_slots = Vec::with_capacity(files.len());
+    for obj in files {
+        let (head, tail) = std::mem::take(&mut rest).split_at_mut(obj.sections.len());
+        file_slots.push(head);
+        rest = tail;
+    }
+    file_slots
+        .into_par_iter()
+        .zip(&per_file)
+        .zip(&first_ids)
+        .for_each(|((slots, secs), &first)| {
+            for (offset, si) in secs.iter().enumerate() {
+                slots[si.index()] = (first + offset) as u32;
+            }
+        });
+    let order = bald_parallel_write::par_flatten(
+        per_file
+            .into_par_iter()
+            .enumerate()
+            .map(|(fi, secs)| {
+                secs.into_iter()
+                    .map(|si| InputSectionId::new(FileId::from_usize_unchecked(fi), si))
+                    .collect()
+            })
+            .collect(),
+    );
     CandidateLocations {
-        ids: cand_id,
+        ids: CandidateIds { starts, ids },
         order,
     }
 }
@@ -206,7 +261,7 @@ pub struct CandidateContext<'a> {
 pub struct RelocationContext<'a> {
     pub files: &'a [FileRef<'a>],
     pub resolution: &'a Resolution<'a>,
-    pub candidate_ids: &'a FxHashMap<InputSectionId, CandidateId>,
+    pub candidate_ids: &'a CandidateIds,
     pub arch: Arch,
 }
 
@@ -254,8 +309,8 @@ fn relocation_target(
     Some(match section_target {
         Ok((target, value, is_section)) => {
             let anchor = value.wrapping_add(addend);
-            match context.candidate_ids.get(&target) {
-                Some(&candidate) => Target::Cand(candidate, anchor),
+            match context.candidate_ids.get(target) {
+                Some(candidate) => Target::Cand(candidate, anchor),
                 None => {
                     let section =
                         &context.files[target.file().index()].sections[target.section().index()];

@@ -1034,6 +1034,7 @@ dependencies = [
  "bald-icf-relocations",
  "bald-icf-types",
  "bald-input-types",
+ "bald-parallel-write",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
