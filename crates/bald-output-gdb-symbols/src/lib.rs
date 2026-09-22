@@ -74,12 +74,15 @@ fn entries<'a>(
     Ok(())
 }
 
-fn group<'a, 'e>(entries: impl Iterator<Item = &'e Entry<'a>>) -> Vec<Symbol<'a>>
+/// `capacity` bounds the distinct names. Reserving it up front keeps large
+/// shards from repeatedly growing allocations outside Bald's magazines,
+/// which extends allocator heaps under the process-wide mmap lock.
+fn group<'a, 'e>(entries: impl Iterator<Item = &'e Entry<'a>>, capacity: usize) -> Vec<Symbol<'a>>
 where
     'a: 'e,
 {
-    let mut symbols: Vec<Symbol<'a>> = Vec::new();
-    let mut by_name: HashTable<(u64, usize)> = HashTable::new();
+    let mut symbols: Vec<Symbol<'a>> = Vec::with_capacity(capacity);
+    let mut by_name: HashTable<(u64, usize)> = HashTable::with_capacity(capacity);
     for entry in entries {
         let slot = match by_name.entry(
             entry.hash,
@@ -113,7 +116,7 @@ pub fn collect<'a>(
     if total < 2 * CHUNK {
         let mut all = Vec::with_capacity(total);
         entries(units, 0, cus, types, |entry| all.push(entry))?;
-        return Ok(group(all.iter())
+        return Ok(group(all.iter(), all.len())
             .into_iter()
             .map(|(_, name, values)| (name, values))
             .collect());
@@ -145,7 +148,13 @@ pub fn collect<'a>(
     // Each shard sees its entries in batch order, hence in ordinal order.
     let grouped: Vec<Vec<Symbol<'a>>> = (0..SHARDS)
         .into_par_iter()
-        .map(|shard| group(buckets.iter().flat_map(|batch| batch[shard].iter())))
+        .map(|shard| {
+            let capacity = buckets.iter().map(|batch| batch[shard].len()).sum();
+            group(
+                buckets.iter().flat_map(|batch| batch[shard].iter()),
+                capacity,
+            )
+        })
         .collect();
     drop(buckets);
     let mut symbols = concat(grouped);
@@ -189,7 +198,7 @@ mod tests {
     ) -> Vec<(&'a [u8], CuVector)> {
         let mut all = Vec::new();
         entries(units, 0, cus, types, |entry| all.push(entry)).unwrap();
-        group(all.iter())
+        group(all.iter(), all.len())
             .into_iter()
             .map(|(_, name, values)| (name, values))
             .collect()
@@ -215,7 +224,7 @@ mod tests {
                 value: 0x1000_0007,
             })
             .collect();
-        let symbols = group(all.iter());
+        let symbols = group(all.iter(), 0);
         assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].1, b"one");
         assert_eq!(symbols[1].1, b"two");

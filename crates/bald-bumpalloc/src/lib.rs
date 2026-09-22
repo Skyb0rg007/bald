@@ -42,9 +42,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Full Windows application links can exceed 8 GiB of small allocations;
 /// keep these in magazines instead of spilling into the serialized NT heap.
 /// Windows acquires 2 MiB magazines on demand, using large pages when allowed.
-#[cfg(windows)]
+// Linux debug links exceed 8 GiB too (Chrome's x86-64 debug link does), and
+// everything past the reservation fell back to allocator heaps that grow
+// under the process-wide mmap lock.
+#[cfg(any(windows, all(target_os = "linux", target_pointer_width = "64")))]
 const REGION: usize = 1 << 36;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, all(target_os = "linux", target_pointer_width = "64"))))]
 const REGION: usize = 1 << 33;
 /// Smallest reservation worth using before giving up on the region.
 const REGION_MIN: usize = 1 << 26;

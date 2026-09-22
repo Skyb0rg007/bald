@@ -160,7 +160,8 @@ fn canonical_vectors(symbols: &[(&[u8], CuVector)], count: u32) -> Vec<u32> {
         .collect();
     let canonical: Vec<AtomicU32> = (0..count).into_par_iter().map(AtomicU32::new).collect();
     (0..SHARDS).into_par_iter().for_each(|shard| {
-        let mut firsts: HashTable<(u64, u32)> = HashTable::new();
+        let capacity = buckets.iter().map(|batch| batch[shard].len()).sum();
+        let mut firsts: HashTable<(u64, u32)> = HashTable::with_capacity(capacity);
         for &(hash, i) in buckets.iter().flat_map(|batch| batch[shard].iter()) {
             let values = symbols[i as usize].1.as_slice();
             let first = *firsts
@@ -176,7 +177,10 @@ fn canonical_vectors(symbols: &[(&[u8], CuVector)], count: u32) -> Vec<u32> {
             }
         }
     });
-    canonical.into_par_iter().map(AtomicU32::into_inner).collect()
+    canonical
+        .into_par_iter()
+        .map(AtomicU32::into_inner)
+        .collect()
 }
 
 /// Exclusive prefix sums of `size(i)` for `0..len`, followed by the total.
