@@ -512,6 +512,11 @@ pub struct ObjectFile<'link> {
     /// so a 2-aligned member's rela tables are aligned once rather than
     /// re-cast on every access. Arena-backed: one table per file, never freed.
     pub relas: &'link [&'link [Rela]],
+    /// Non-allocated sections' CREL tables, decoded on first use (sorted by
+    /// target section; their `relas` slots are empty).
+    pub lazy_relas: &'link [bald_input_relocations::lazy::LazyRelocations<'link>],
+    /// Storage that receives lazily decoded relocation tables.
+    pub storage: &'link bald_input_storage::LinkStorage,
     /// Number of relocations whose target has SHF_ALLOC. Accumulated while
     /// the parser installs the per-section relocation slices, so GC can size
     /// its edge builder without walking every section a second time.
@@ -786,8 +791,55 @@ impl<'link> ObjectFile<'link> {
 
     /// Relocations targeting section `idx`, if any. Precomputed at parse, so
     /// this is a plain slice index (and already aligned for 2-aligned members).
+    /// A non-allocated section's CREL table is decoded and kept on first use.
     pub fn relas_for(&self, idx: usize) -> Result<&'link [Rela]> {
-        Ok(self.relas.get(idx).copied().unwrap_or(&[]))
+        let relas = self.relas.get(idx).copied().unwrap_or(&[]);
+        match self.lazy_relas_for(idx) {
+            Some(lazy) if relas.is_empty() => lazy
+                .decoded(self.storage)
+                .with_context(|| format!("{}: section {idx}", self.name)),
+            _ => Ok(relas),
+        }
+    }
+
+    /// Relocations for one pass over section `idx`: a lazily decoded table
+    /// uses this thread's scratch buffer instead of being retained.
+    pub fn relas_scratch(
+        &self,
+        idx: usize,
+    ) -> Result<bald_input_relocations::lazy::ScratchRelocations<'link>> {
+        let relas = self.relas.get(idx).copied().unwrap_or(&[]);
+        match self.lazy_relas_for(idx) {
+            Some(lazy) if relas.is_empty() => lazy
+                .scratch()
+                .with_context(|| format!("{}: section {idx}", self.name)),
+            _ => Ok(bald_input_relocations::lazy::ScratchRelocations::Kept(
+                relas,
+            )),
+        }
+    }
+
+    /// Number of relocations targeting section `idx`, without decoding.
+    pub fn relocation_count(&self, idx: usize) -> usize {
+        let relas = self.relas.get(idx).copied().unwrap_or(&[]);
+        match self.lazy_relas_for(idx) {
+            Some(lazy) if relas.is_empty() => lazy.count(),
+            _ => relas.len(),
+        }
+    }
+
+    #[inline]
+    fn lazy_relas_for(
+        &self,
+        idx: usize,
+    ) -> Option<&'link bald_input_relocations::lazy::LazyRelocations<'link>> {
+        if self.lazy_relas.is_empty() {
+            return None;
+        }
+        self.lazy_relas
+            .binary_search_by_key(&idx, |table| table.target as usize)
+            .ok()
+            .map(|index| &self.lazy_relas[index])
     }
 }
 

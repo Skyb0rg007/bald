@@ -60,7 +60,7 @@ impl<'link> MergePipeline<'link> {
                         continue;
                     }
                     let data = obj.section_bytes(shndx)?;
-                    if !is_mergeable(shdr, data, !obj.relas_for(shndx)?.is_empty()) {
+                    if !is_mergeable(shdr, data, obj.relocation_count(shndx) != 0) {
                         continue;
                     }
                     let section = SectionId::from_usize_unchecked(shndx);

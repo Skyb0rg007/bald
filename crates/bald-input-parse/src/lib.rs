@@ -738,7 +738,11 @@ fn object_parse_impl<'link>(
     };
     let symbols = parse_symbol_tables(storage, name, headers, &scan)?;
     reject_slim_lto(name, symbols, scan.has_lto, options.allow_slim_lto)?;
-    let (relas, alloc_rela_count) = bald_input_relocations::parse(
+    let bald_input_relocations::Parsed {
+        relas,
+        alloc_rela_count,
+        lazy: lazy_relas,
+    } = bald_input_relocations::parse(
         storage,
         name,
         headers.data,
@@ -806,6 +810,8 @@ fn object_parse_impl<'link>(
             shndx_ext: symbols.shndx_ext,
             first_global: symbols.first_global,
             relas,
+            lazy_relas,
+            storage,
             alloc_rela_count,
             comdat_groups: comdats.groups,
             comdat_order: comdats.order,

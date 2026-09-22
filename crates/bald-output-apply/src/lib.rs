@@ -92,7 +92,9 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
     src: &'link [u8],
 ) -> Result<()> {
     let shndx = job.section.section().index();
-    let relas = obj.relas_for(shndx)?;
+    // Debug sections' CREL tables decode into a reused buffer here.
+    let relas = obj.relas_scratch(shndx)?;
+    let relas = &*relas;
     let values = &layout.values[job.section.file().index()];
     // Resliced to `values.len()` (equal by construction) so the shared
     // `sym_idx < values.len()` guard also elides this table's bounds check.

@@ -327,10 +327,7 @@ impl WorkloadRecord {
                 let size = section.sh_size;
                 let relocations = match section.sh_type {
                     SHT_RELA => size / std::mem::size_of::<bald_elf_abi::Rela>() as u64,
-                    SHT_CREL => file
-                        .relas
-                        .get(section.sh_info as usize)
-                        .map_or(0, |relas| relas.len() as u64),
+                    SHT_CREL => file.relocation_count(section.sh_info as usize) as u64,
                     _ => 0,
                 };
                 self.live.relocations = self.live.relocations.saturating_add(relocations);

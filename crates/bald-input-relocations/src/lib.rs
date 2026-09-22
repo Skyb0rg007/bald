@@ -1,9 +1,20 @@
 //! Normalize ELF relocation tables into the linker's checked RELA representation.
 mod crel;
+pub mod lazy;
 use anyhow::{Context, Result, bail};
 use bald_elf::{SHF_ALLOC, SHT_CREL, SHT_RELA};
 use bald_elf_abi::{Rela, Shdr};
 use bald_input_storage::LinkStorage;
+use lazy::LazyRelocations;
+
+/// Parsed relocation tables: per-section decoded slices, the count of those
+/// targeting SHF_ALLOC sections, and non-allocated CREL tables left encoded
+/// (sorted by target; their `relas` slot is empty).
+pub struct Parsed<'link> {
+    pub relas: &'link [&'link [Rela]],
+    pub alloc_rela_count: usize,
+    pub lazy: &'link [LazyRelocations<'link>],
+}
 
 pub fn parse<'link>(
     storage: &'link LinkStorage,
@@ -12,7 +23,7 @@ pub fn parse<'link>(
     sections: &'link [Shdr],
     symbol_count: usize,
     has_relocations: bool,
-) -> Result<(&'link [&'link [Rela]], usize)> {
+) -> Result<Parsed<'link>> {
     // Map each section to its RELA section so relocation application can
     // find relocations in O(1) per section. Symbol indices are validated
     // up front ONLY for relocations targeting SHF_ALLOC sections: those
@@ -32,6 +43,7 @@ pub fn parse<'link>(
         unsafe { arena.slice_trusted_len(sections.len(), &[] as &[Rela]) }
     });
     let mut alloc_rela_count = 0usize;
+    let mut lazy: Vec<LazyRelocations<'link>> = Vec::new();
     let nsyms = symbol_count as u32;
     if has_relocations {
         for shdr in sections {
@@ -54,11 +66,22 @@ pub fn parse<'link>(
                         .with_context(|| format!("{name}: bad CREL section"))?;
                     let invalid = || format!("{name}: invalid CREL relocation table");
                     let count = crel::count(bytes).with_context(invalid)?;
+                    let target = shdr.sh_info as usize;
+                    if count > 0
+                        && target < sections.len()
+                        && sections[target].sh_flags & SHF_ALLOC == 0
+                    {
+                        // Non-allocated targets skip symbol validation (see
+                        // above), so nothing needs the records before use.
+                        lazy.retain(|table| table.target as usize != target);
+                        relas[target] = &[];
+                        lazy.push(LazyRelocations::new(target as u32, bytes, count));
+                        continue;
+                    }
                     let out = storage.with_arena(|arena| arena.slice_uninit::<Rela>(count));
                     let max_symbol = crel::decode_into(bytes, out).with_context(invalid)?;
                     // SAFETY: decode_into initialized every record.
                     let decoded: &'link [Rela] = unsafe { &*(out as *mut [_] as *const [Rela]) };
-                    let target = shdr.sh_info as usize;
                     if count > 0
                         && max_symbol >= nsyms
                         && target < sections.len()
@@ -79,12 +102,14 @@ pub fn parse<'link>(
                             alloc_rela_count += decoded.len();
                         }
                         relas[target] = decoded;
+                        lazy.retain(|table| table.target as usize != target);
                     }
                     continue;
                 }
                 _ => continue,
             };
             let target = shdr.sh_info as usize;
+            lazy.retain(|table| table.target as usize != target);
             if target < sections.len()
                 && sections[target].sh_flags & SHF_ALLOC != 0
                 && let Some(bad) = secrelas.iter().find(|r| r.sym() >= nsyms)
@@ -104,5 +129,15 @@ pub fn parse<'link>(
             }
         }
     }
-    Ok((&*relas, alloc_rela_count))
+    lazy.sort_unstable_by_key(|table| table.target);
+    let lazy: &'link [LazyRelocations<'link>] = if lazy.is_empty() {
+        &[]
+    } else {
+        storage.retain(lazy).as_slice()
+    };
+    Ok(Parsed {
+        relas: &*relas,
+        alloc_rela_count,
+        lazy,
+    })
 }
