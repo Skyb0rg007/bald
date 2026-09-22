@@ -12,7 +12,7 @@ use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
     SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
     is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section,
-    name_irrelevant_type, output_name_from, section_disposition,
+    DebugOutput, name_irrelevant_type, output_name_from, section_disposition,
 };
 use bald_layout_bin_script::ContribRank;
 use bald_layout_placement::Deletions;
@@ -256,7 +256,7 @@ pub fn classify_all<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
-    strip_debug: bool,
+    strip_debug: DebugOutput,
     script: Option<&bald_script_sections::Sections>,
 ) -> Result<Option<PreClass<'link>>> {
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
@@ -275,7 +275,7 @@ fn prepass_file<'link>(
     storage: &'link LinkStorage,
     obj: &ObjectFile<'link>,
     comdat_mask: Option<&[bool]>,
-    strip_debug: bool,
+    strip_debug: DebugOutput,
     script: Option<&bald_script_sections::Sections>,
 ) -> Result<PreFile<'link>> {
     const PACKED_SECTION_LIMIT: usize = 1 << 24;
@@ -643,7 +643,7 @@ pub fn classify_file<'link>(
     file: FileId,
     obj: &ObjectFile<'link>,
     comdat_mask: Option<&[bool]>,
-    strip_debug: bool,
+    strip_debug: DebugOutput,
     deletions: &Deletions,
     incremental: bool,
     script: Option<&bald_script_sections::Sections>,

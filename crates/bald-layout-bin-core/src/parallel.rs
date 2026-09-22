@@ -44,7 +44,7 @@ pub(super) fn bin<'link>(
     pre: Option<PreClass<'link>>,
     prescanned_in: Option<MergePreparation<'_, 'link>>,
 ) -> Result<BinCore<'link>> {
-    let strip_debug = opts.strip_debug;
+    let strip_debug = opts.debug;
     let execstack = opts.execstack;
     let script = opts.script;
     let mut outsecs = OutSecs::default();

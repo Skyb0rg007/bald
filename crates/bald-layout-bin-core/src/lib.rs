@@ -14,7 +14,7 @@ use bald_layout_placement::Deletions;
 
 #[derive(Clone, Copy)]
 pub struct BinOptions<'a> {
-    pub strip_debug: bool,
+    pub debug: bald_layout_bin_names::DebugOutput,
     pub execstack: Option<bool>,
     pub relocatable: bool,
     pub script: Option<&'a bald_script_sections::Sections>,

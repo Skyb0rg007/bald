@@ -63,6 +63,8 @@ pub struct SectionOptions<'a> {
     pub compress_debug: bald_args_elf::DebugCompress,
     pub compress_sections: Vec<(bald_version_script::Pattern, bald_args_elf::DebugCompress)>,
     pub strip_debug: bool,
+    /// `--gdb-index` reads GNU pubnames/pubtypes directly from inputs.
+    pub omit_gnu_pubnames: bool,
     pub strip_all: bool,
     pub discard_locals: bool,
     pub gc_sections: bool,

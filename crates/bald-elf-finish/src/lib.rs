@@ -187,7 +187,10 @@ pub fn finish_link_expanded<'link>(
             },
             pre_layout: resolution::PreLayoutOptions {
                 enabled: !args.elf.output_kind.is_relocatable(),
-                strip_debug: args.common.strip_debug || args.common.strip_all,
+                strip_debug: bald_layout_bin_names::DebugOutput::new(
+                    args.common.strip_debug || args.common.strip_all,
+                    bald_elf_link_options::omit_gnu_pubnames(args, arch),
+                ),
                 prescan_merges: args.elf.layout.gc_sections || args.common.icf != IcfArg::None,
                 script: args.elf.script.script_sections.as_deref(),
             },
@@ -280,6 +283,7 @@ pub fn finish_link_expanded<'link>(
                 args.elf.diagnostics.gdb_index,
                 args.elf.diagnostics.separate_debug_file.as_deref(),
                 output_transaction,
+                None,
             )?;
             timer.phase("debug-split");
         }
@@ -466,15 +470,26 @@ pub fn finish_link_expanded<'link>(
             prepared_output: layout_prepopulate,
         })
     };
-    if let Some(workers) = write_workers {
+    // Pubnames omitted from the output are read from the inputs while the
+    // image is written; they need only final symbol values.
+    let collect_pubs = || {
+        bald_elf_link_options::omit_gnu_pubnames(args, arch)
+            .then(|| {
+                bald_output_gdb_inputs::collect(&files, &discarded, &layout.symbols.values, arch)
+            })
+            .transpose()
+    };
+    let (written, input_pubs) = if let Some(workers) = write_workers {
         let pool = ProcessLifetime::new(build_primed_route_pool(
             workers,
             arch == bald_elf::Arch::Riscv64,
         )?);
-        pool.value().install(write)?;
+        rayon::join(|| pool.value().install(write), collect_pubs)
     } else {
-        write()?;
-    }
+        rayon::join(write, collect_pubs)
+    };
+    written?;
+    let input_pubs = input_pubs?;
     // --oformat binary: the ELF that was just written is the source of the
     // image, not the deliverable.
     if args.elf.optimization.oformat_binary {
@@ -488,6 +503,7 @@ pub fn finish_link_expanded<'link>(
             args.elf.diagnostics.gdb_index,
             args.elf.diagnostics.separate_debug_file.as_deref(),
             output_transaction,
+            input_pubs.as_ref(),
         )?;
         timer.phase("debug-split");
     }

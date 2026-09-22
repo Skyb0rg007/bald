@@ -33,7 +33,7 @@ pub struct GcOptions<'a> {
 #[derive(Clone, Copy)]
 pub struct PreLayoutOptions<'a> {
     pub enabled: bool,
-    pub strip_debug: bool,
+    pub strip_debug: bald_layout_bin_names::DebugOutput,
     pub prescan_merges: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
 }

@@ -1,0 +1,214 @@
+//! GNU pubnames/pubtypes units read directly from relocated inputs.
+//!
+//! An in-place `--gdb-index` needs only each unit's names and the output
+//! `.debug_info` offset of its compilation unit. The latter is the single
+//! relocated header field, so the units can be taken from the input sections
+//! instead of being written to the output and read back.
+
+use anyhow::{Context, Result, bail};
+use bald_elf::{
+    Arch, R_AARCH64_ABS32, R_AARCH64_ABS64, R_RISCV_32, R_RISCV_64, R_X86_64_32, R_X86_64_64,
+};
+use bald_elf_abi::Rela;
+use bald_input_types::{FileRef, ObjectFile, SymbolId, SymbolValue};
+use bald_layout_bin_names::{
+    DebugOutput, SectionDisposition, decompressed_debug_suffix, is_gnu_pubnames_section,
+    name_irrelevant_type, section_disposition,
+};
+use rayon::prelude::*;
+
+/// One complete unit, including its length field, and the relocated offset of
+/// the unit it describes within the output `.debug_info`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PubUnit<'a> {
+    pub bytes: &'a [u8],
+    pub unit_offset: u64,
+}
+
+/// Units in the order the omitted output sections would have contained them.
+#[derive(Default)]
+pub struct InputPubs<'a> {
+    pub names: Vec<PubUnit<'a>>,
+    pub types: Vec<PubUnit<'a>>,
+}
+
+impl InputPubs<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty() && self.types.is_empty()
+    }
+}
+
+/// Collect every pubnames/pubtypes unit that `OmitGnuPubnames` dropped.
+pub fn collect<'link>(
+    files: &[FileRef<'link>],
+    discarded: &[Option<Vec<bool>>],
+    values: &[&[SymbolValue]],
+    arch: Arch,
+) -> Result<InputPubs<'link>> {
+    let per_file = files
+        .par_iter()
+        .enumerate()
+        .map(|(file, obj)| {
+            file_units(
+                obj,
+                discarded.get(file).and_then(Option::as_deref),
+                values.get(file).copied().unwrap_or(&[]),
+                arch,
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut pubs = InputPubs::default();
+    let mut types = Vec::new();
+    for result in per_file {
+        let (names, file_types) = result?;
+        pubs.names.extend(names);
+        types.push(file_types);
+    }
+    pubs.types = types.into_iter().flatten().collect();
+    Ok(pubs)
+}
+
+type FileUnits<'link> = (Vec<PubUnit<'link>>, Vec<PubUnit<'link>>);
+
+fn file_units<'link>(
+    obj: &ObjectFile<'link>,
+    discarded: Option<&[bool]>,
+    values: &[SymbolValue],
+    arch: Arch,
+) -> Result<FileUnits<'link>> {
+    let mut names = Vec::new();
+    let mut types = Vec::new();
+    for (index, shdr) in obj.sections.iter().enumerate() {
+        if name_irrelevant_type(shdr.sh_type) || discarded.is_some_and(|mask| mask[index]) {
+            continue;
+        }
+        let raw = obj.section_name(shdr);
+        let suffix = decompressed_debug_suffix(obj, index, raw);
+        let is_types = match suffix {
+            Some(b"gnu_pubnames") => false,
+            Some(b"gnu_pubtypes") => true,
+            Some(_) => continue,
+            None if is_gnu_pubnames_section(raw) => raw == b".debug_gnu_pubtypes",
+            None => continue,
+        };
+        let name: &[u8] = if is_types {
+            b".debug_gnu_pubtypes"
+        } else {
+            b".debug_gnu_pubnames"
+        };
+        // Exactly the sections that the omission policy dropped from layout.
+        if !matches!(
+            section_disposition(shdr, name, DebugOutput::Keep),
+            SectionDisposition::Placed
+        ) || !matches!(
+            section_disposition(shdr, name, DebugOutput::OmitGnuPubnames),
+            SectionDisposition::Dropped
+        ) {
+            continue;
+        }
+        let bytes = obj.section_bytes(index)?;
+        let relas = obj.relas_for(index)?;
+        let out = if is_types { &mut types } else { &mut names };
+        section_units(obj, bytes, relas, values, arch, out)?;
+    }
+    Ok((names, types))
+}
+
+/// Split one section into units, stopping where the output reader would have
+/// stopped: at a zero length or a tail too short to hold a unit header.
+fn section_units<'link>(
+    obj: &ObjectFile<'link>,
+    bytes: &'link [u8],
+    relas: &[Rela],
+    values: &[SymbolValue],
+    arch: Arch,
+    out: &mut Vec<PubUnit<'link>>,
+) -> Result<()> {
+    let sorted = relas.is_sorted_by_key(|rela| rela.r_offset);
+    let mut start = 0usize;
+    while bytes.len().saturating_sub(start) >= 14 {
+        let word = |at: usize, width: usize| -> Result<u64> {
+            let field = bytes
+                .get(at..at + width)
+                .context("malformed DWARF: truncated pubnames unit header")?;
+            let mut raw = [0u8; 8];
+            raw[..width].copy_from_slice(field);
+            Ok(u64::from_le_bytes(raw))
+        };
+        let (length, header, width) = match word(start, 4)? {
+            0xffff_ffff => (word(start + 4, 8)?, 12, 8),
+            length if length >= 0xffff_fff0 => {
+                bail!("malformed DWARF: reserved pubnames unit length")
+            }
+            length => (length, 4, 4),
+        };
+        if length == 0 {
+            break;
+        }
+        let end = usize::try_from(length)
+            .ok()
+            .and_then(|length| (start + header).checked_add(length))
+            .filter(|&end| end <= bytes.len())
+            .context("malformed DWARF: pubnames unit extends past the end of its section")?;
+        // The version precedes the `.debug_info` offset.
+        let field = start + header + 2;
+        let raw = word(field, width)?;
+        let unit_offset = match find(relas, sorted, field as u64) {
+            Some(rela) => relocated(obj, rela, values, arch, width)?,
+            None => raw,
+        };
+        out.push(PubUnit {
+            bytes: &bytes[start..end],
+            unit_offset,
+        });
+        start = end;
+    }
+    Ok(())
+}
+
+fn find(relas: &[Rela], sorted: bool, offset: u64) -> Option<&Rela> {
+    if sorted {
+        let first = relas.partition_point(|rela| rela.r_offset < offset);
+        relas.get(first).filter(|rela| rela.r_offset == offset)
+    } else {
+        relas.iter().find(|rela| rela.r_offset == offset)
+    }
+}
+
+fn relocated(
+    obj: &ObjectFile<'_>,
+    rela: &Rela,
+    values: &[SymbolValue],
+    arch: Arch,
+    width: usize,
+) -> Result<u64> {
+    let expected = match (arch, width) {
+        (Arch::X86_64, 4) => R_X86_64_32,
+        (Arch::X86_64, 8) => R_X86_64_64,
+        (Arch::Aarch64, 4) => R_AARCH64_ABS32,
+        (Arch::Aarch64, 8) => R_AARCH64_ABS64,
+        (Arch::Riscv64, 4) => R_RISCV_32,
+        (Arch::Riscv64, 8) => R_RISCV_64,
+        _ => bail!("{}: unsupported .debug_gnu_pubnames target", obj.name),
+    };
+    if rela.rtype() != expected {
+        bail!(
+            "{}: unsupported relocation {} for a .debug_gnu_pubnames unit offset",
+            obj.name,
+            bald_elf::rtype_name(rela.rtype())
+        );
+    }
+    let symbol = SymbolId::from_u32(rela.sym()).index();
+    let value = values
+        .get(symbol)
+        .and_then(|value| value.get())
+        .with_context(|| format!("{}: undefined symbol in .debug_gnu_pubnames", obj.name))?
+        .wrapping_add_signed(rela.r_addend);
+    if width == 4 {
+        u32::try_from(value)
+            .map(u64::from)
+            .with_context(|| format!("{}: .debug_gnu_pubnames offset out of range", obj.name))
+    } else {
+        Ok(value)
+    }
+}

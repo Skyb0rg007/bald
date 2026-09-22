@@ -1,11 +1,13 @@
 use anyhow::{Context, Result};
 use bald_output_debug_split as debug_split;
 use bald_output_gdb_index as gdb_index;
+use bald_output_gdb_inputs::InputPubs;
 use std::io::{Seek, SeekFrom, Write};
 
 fn build_gdb_index(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     image: &[u8],
+    input_pubs: Option<&InputPubs<'_>>,
 ) -> Result<Option<Vec<u8>>> {
     let section =
         |name: &[u8]| -> Result<&[u8]> { Ok(debug_split::section(image, name)?.unwrap_or(&[])) };
@@ -25,13 +27,17 @@ fn build_gdb_index(
         ));
         return Ok(None);
     }
-    if sections.pubnames.is_empty() && sections.pubtypes.is_empty() {
+    let no_pubs = match input_pubs {
+        Some(input) => input.is_empty(),
+        None => sections.pubnames.is_empty() && sections.pubtypes.is_empty(),
+    };
+    if no_pubs {
         diagnostics.warn(format_args!(
             "--gdb-index: the inputs have no .debug_gnu_pubnames \
              (compile with -ggnu-pubnames); the index has no symbol table"
         ));
     }
-    gdb_index::build(&sections)
+    gdb_index::build(&sections, input_pubs)
 }
 
 /// Add `.gdb_index` without reading and rewriting the whole output. Only the
@@ -40,6 +46,7 @@ fn build_gdb_index(
 fn add_gdb_index_in_place(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     output: &std::path::Path,
+    input_pubs: Option<&InputPubs<'_>>,
 ) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -51,7 +58,7 @@ fn add_gdb_index_in_place(
     // concurrently resize it.
     let image = unsafe { memmap2::MmapOptions::new().map(&file) }
         .with_context(|| format!("cannot map {} to build .gdb_index", output.display()))?;
-    let Some(index) = build_gdb_index(diagnostics, &image)? else {
+    let Some(index) = build_gdb_index(diagnostics, &image, input_pubs)? else {
         return Ok(());
     };
     let tail = debug_split::add_section_tail(
@@ -98,14 +105,15 @@ pub fn post_process_debug(
     add_gdb_index: bool,
     separate_debug_file: Option<&std::path::Path>,
     output_transaction: &bald_output_io::OutputTransaction,
+    input_pubs: Option<&InputPubs<'_>>,
 ) -> Result<()> {
     if add_gdb_index && separate_debug_file.is_none() {
-        return add_gdb_index_in_place(diagnostics, output);
+        return add_gdb_index_in_place(diagnostics, output, input_pubs);
     }
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;
-    if add_gdb_index && let Some(index) = build_gdb_index(diagnostics, &image)? {
+    if add_gdb_index && let Some(index) = build_gdb_index(diagnostics, &image, None)? {
         image = debug_split::add_section(
             &image,
             &[

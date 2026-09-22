@@ -17,7 +17,8 @@
 //! table in it.
 
 use anyhow::{Context, Result, bail};
-use bald_output_gdb_symbols::Pub;
+use bald_output_gdb_inputs::InputPubs;
+use bald_output_gdb_symbols::{Pub, table};
 use rayon::prelude::*;
 
 /// Everything the builder reads out of the image.
@@ -414,7 +415,7 @@ fn read_rnglists(
 
 // Unit lengths let workers decode names independently without splitting a
 // string or changing the encounter order used by the symbol table.
-fn read_pubs(section: &[u8]) -> Result<Vec<Pub<'_>>> {
+fn read_pubs(section: &[u8]) -> Result<Vec<Vec<Pub<'_>>>> {
     let mut chunks = Vec::new();
     let mut start = 0;
     while section.len().saturating_sub(start) >= 14 {
@@ -444,14 +445,15 @@ fn read_pubs(section: &[u8]) -> Result<Vec<Pub<'_>>> {
         );
         start = end;
     }
-    let parsed: Vec<Vec<Pub<'_>>> = chunks
+    chunks
         .par_iter()
-        .map(|section| read_pub_units(section))
-        .collect::<Result<_>>()?;
-    Ok(parsed.into_iter().flatten().collect())
+        .map(|section| read_pub_units(section, None))
+        .collect()
 }
 
-fn read_pub_units<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
+/// Decode one unit. Input units carry the relocated `.debug_info` offset
+/// separately; output units already contain it.
+fn read_pub_units(section: &[u8], relocated: Option<u64>) -> Result<Vec<Pub<'_>>> {
     let mut out = Vec::new();
     let mut r = Reader::at(section, 0)?;
     let mut offset_size = 4usize;
@@ -485,6 +487,7 @@ fn read_pub_units<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
     } else {
         u64::from(r.u32()?)
     };
+    let unit_offset = relocated.unwrap_or(unit_offset);
     let _unit_size = if offset_size == 8 {
         r.u64()?
     } else {
@@ -520,20 +523,11 @@ fn read_pub_units<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
     Ok(out)
 }
 
-/// gdb's index hash: `r = r * 67 + tolower(c) - 113`, over the whole name.
-fn symbol_hash(name: &[u8]) -> u32 {
-    let mut r = 0u32;
-    for &c in name {
-        r = r
-            .wrapping_mul(67)
-            .wrapping_add(u32::from(c.to_ascii_lowercase()))
-            .wrapping_sub(113);
-    }
-    r
-}
-
 /// Build the `.gdb_index` payload, or `None` when there is no DWARF to index.
-pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
+pub fn build(
+    sections: &DebugSections<'_>,
+    input_pubs: Option<&InputPubs<'_>>,
+) -> Result<Option<Vec<u8>>> {
     if sections.info.is_empty() {
         return Ok(None);
     }
@@ -592,7 +586,15 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
                 })
                 .collect::<Result<Vec<_>>>()
         },
-        || -> Result<Vec<Pub<'_>>> {
+        || -> Result<Vec<Vec<Pub<'_>>>> {
+            if let Some(input) = input_pubs {
+                return input
+                    .names
+                    .par_iter()
+                    .chain(input.types.par_iter())
+                    .map(|unit| read_pub_units(unit.bytes, Some(unit.unit_offset)))
+                    .collect();
+            }
             let (pubnames, pubtypes) = rayon::join(
                 || read_pubs(sections.pubnames),
                 || read_pubs(sections.pubtypes),
@@ -602,7 +604,7 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
             Ok(pubs)
         },
     );
-    let addresses: Vec<(u64, u64, u32)> = address_batches?.into_iter().flatten().collect();
+    let address_batches = address_batches?;
     let pubs = pubs?;
 
     // The symbol table. A name can come from several units, and each
@@ -638,73 +640,7 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
         .for_each_init(rustc_hash::FxHashSet::default, |seen, (_, vector)| {
             vector.dedup(seen);
         });
-
-    // gdb's open-addressed table, sized as lld sizes it so the two produce
-    // the same slots for the same symbols.
-    let mut table_size = 1024usize;
-    let required_load = symbols
-        .len()
-        .checked_mul(4)
-        .context(".gdb_index symbol-table load factor overflows usize")?;
-    while table_size
-        .checked_mul(3)
-        .context(".gdb_index hash-table size overflows usize")?
-        < required_load
-    {
-        table_size = table_size
-            .checked_mul(2)
-            .context(".gdb_index hash-table size overflows usize")?;
-    }
-    let table_size_u32 =
-        u32::try_from(table_size).context(".gdb_index hash table exceeds u32 slots")?;
-    let mut slots: Vec<Option<usize>> = vec![None; table_size];
-    // Hashing long C++ names is independent; keep only collision placement
-    // serial so the serialized table retains first-occurrence order.
-    let hashes: Vec<u32> = symbols
-        .par_iter()
-        .map(|(name, _)| symbol_hash(name))
-        .collect();
-    for (i, hash) in hashes.into_iter().enumerate() {
-        let mask = table_size_u32 - 1;
-        let mut index = hash & mask;
-        let step = ((hash.wrapping_mul(17)) & mask) | 1;
-        while slots[usize::try_from(index).context(".gdb_index slot exceeds usize")?].is_some() {
-            index = index.wrapping_add(step) & mask;
-        }
-        slots[usize::try_from(index).context(".gdb_index slot exceeds usize")?] = Some(i);
-    }
-
-    // The constant pool holds the CU vectors first and then the names, which
-    // is the order gdb's own writer uses.
-    let mut pool: Vec<u8> = Vec::new();
-    let mut vector_offset = vec![0u32; symbols.len()];
-    let mut seen_vectors: rustc_hash::FxHashMap<&[u32], u32> = Default::default();
-    for (i, (_, vector)) in symbols.iter().enumerate() {
-        if let Some(&at) = seen_vectors.get(vector.as_slice()) {
-            vector_offset[i] = at;
-            continue;
-        }
-        let at = u32::try_from(pool.len()).context(".gdb_index constant pool exceeds u32")?;
-        vector_offset[i] = at;
-        seen_vectors.insert(vector.as_slice(), at);
-        pool.extend_from_slice(
-            &u32::try_from(vector.len())
-                .context(".gdb_index CU vector exceeds u32 entries")?
-                .to_le_bytes(),
-        );
-        for value in vector.as_slice() {
-            pool.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    let mut name_offset = vec![0u32; symbols.len()];
-    // Grouping already made every symbol name unique.
-    for (i, (name, _)) in symbols.iter().enumerate() {
-        let at = u32::try_from(pool.len()).context(".gdb_index constant pool exceeds u32")?;
-        name_offset[i] = at;
-        pool.extend_from_slice(name);
-        pool.push(0);
-    }
-    u32::try_from(pool.len()).context(".gdb_index constant pool exceeds u32")?;
+    let plan = table::plan(&symbols)?;
 
     const HEADER: usize = 6 * 4;
     let cu_offset = HEADER;
@@ -714,18 +650,27 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
             .and_then(|size| start.checked_add(size))
             .with_context(|| format!(".gdb_index {what} range overflows usize"))
     };
+    let address_count = address_batches.iter().map(Vec::len).sum();
     let tu_offset = table_end(cu_offset, cus.len(), 16, "compilation-unit table")?;
     let addr_offset = table_end(tu_offset, tus.len(), 24, "type-unit table")?;
-    let sym_offset = table_end(addr_offset, addresses.len(), 20, "address table")?;
-    let pool_offset = table_end(sym_offset, table_size, 8, "symbol table")?;
+    let sym_offset = table_end(addr_offset, address_count, 20, "address table")?;
+    let pool_offset = table_end(sym_offset, plan.table_size(), 8, "symbol table")?;
     let total_size = pool_offset
-        .checked_add(pool.len())
+        .checked_add(plan.pool_size())
         .context(".gdb_index size overflows usize")?;
     let offset_u32 = |offset, what| {
         u32::try_from(offset).with_context(|| format!(".gdb_index {what} offset exceeds u32"))
     };
 
-    let mut out = Vec::with_capacity(total_size);
+    let mut out = vec![0u8; total_size];
+    let (units_out, rest) = out.split_at_mut(addr_offset);
+    let (addresses_out, rest) = rest.split_at_mut(sym_offset - addr_offset);
+    let (table_out, pool_out) = rest.split_at_mut(pool_offset - sym_offset);
+    let mut at = 0;
+    let mut put = |bytes: &[u8]| {
+        units_out[at..at + bytes.len()].copy_from_slice(bytes);
+        at += bytes.len();
+    };
     for value in [
         7u32,
         offset_u32(cu_offset, "compilation-unit table")?,
@@ -734,45 +679,45 @@ pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
         offset_u32(sym_offset, "symbol table")?,
         offset_u32(pool_offset, "constant pool")?,
     ] {
-        out.extend_from_slice(&value.to_le_bytes());
+        put(&value.to_le_bytes());
     }
     for unit in &cus {
-        out.extend_from_slice(&unit.offset.to_le_bytes());
-        out.extend_from_slice(&unit.length.to_le_bytes());
+        put(&unit.offset.to_le_bytes());
+        put(&unit.length.to_le_bytes());
     }
     for (unit, _) in &tus {
-        out.extend_from_slice(&unit.offset.to_le_bytes());
-        out.extend_from_slice(&unit.type_offset.to_le_bytes());
-        out.extend_from_slice(&unit.type_signature.unwrap_or(0).to_le_bytes());
+        put(&unit.offset.to_le_bytes());
+        put(&unit.type_offset.to_le_bytes());
+        put(&unit.type_signature.unwrap_or(0).to_le_bytes());
     }
-    for (low, high, cu) in &addresses {
-        out.extend_from_slice(&low.to_le_bytes());
-        out.extend_from_slice(&high.to_le_bytes());
-        out.extend_from_slice(&cu.to_le_bytes());
+    let mut address_parts = Vec::with_capacity(address_batches.len());
+    let mut remaining = addresses_out;
+    for batch in &address_batches {
+        let (part, rest) = std::mem::take(&mut remaining).split_at_mut(batch.len() * 20);
+        address_parts.push((part, batch));
+        remaining = rest;
     }
-    for slot in &slots {
-        match slot {
-            Some(i) => {
-                out.extend_from_slice(&name_offset[*i].to_le_bytes());
-                out.extend_from_slice(&vector_offset[*i].to_le_bytes());
-            }
-            None => out.extend_from_slice(&[0u8; 8]),
-        }
-    }
-    out.extend_from_slice(&pool);
-    if out.len() != total_size {
-        bail!(
-            ".gdb_index plan reserved {total_size} bytes, but serialization produced {}",
-            out.len()
-        );
-    }
+    rayon::join(
+        || {
+            address_parts.into_par_iter().for_each(|(part, batch)| {
+                for (entry, (low, high, cu)) in part.chunks_exact_mut(20).zip(batch) {
+                    entry[..8].copy_from_slice(&low.to_le_bytes());
+                    entry[8..16].copy_from_slice(&high.to_le_bytes());
+                    entry[16..].copy_from_slice(&cu.to_le_bytes());
+                }
+            })
+        },
+        || table::write(&plan, &symbols, table_out, pool_out),
+    );
     Ok(Some(out))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_output_gdb_inputs::PubUnit;
     use bald_output_gdb_symbols::cu_vector::dedup_cu_vector;
+    use bald_output_gdb_symbols::table::symbol_hash;
 
     #[test]
     fn pubnames_rejects_short_declared_unit() {
@@ -834,14 +779,49 @@ mod tests {
         pubtypes.extend(pub_unit(39, 0x90)); // Same CU, different flags.
         pubtypes.extend(pub_unit(40, 0x10)); // Stale unit, omitted.
         expected.push(0x9000_0000 | 39);
-        let index = build(&DebugSections {
+        let sections = DebugSections {
             info: &info,
             pubnames: &pubnames,
             pubtypes: &pubtypes,
             ..DebugSections::default()
-        })
-        .unwrap()
-        .unwrap();
+        };
+        let index = build(&sections, None).unwrap().unwrap();
+        // Input units carry their relocated offset beside unrelocated bytes.
+        let unrelocated = |section: &[u8]| {
+            let mut units = Vec::new();
+            let mut at = 0;
+            while at < section.len() {
+                let len = u32::from_le_bytes(section[at..at + 4].try_into().unwrap()) as usize;
+                let offset = u32::from_le_bytes(section[at + 6..at + 10].try_into().unwrap());
+                let mut bytes = section[at..at + 4 + len].to_vec();
+                bytes[6..10].fill(0);
+                units.push((bytes, u64::from(offset)));
+                at += 4 + len;
+            }
+            units
+        };
+        let (names, types) = (unrelocated(&pubnames), unrelocated(&pubtypes));
+        fn units(units: &[(Vec<u8>, u64)]) -> Vec<PubUnit<'_>> {
+            units
+                .iter()
+                .map(|(bytes, unit_offset)| PubUnit {
+                    bytes,
+                    unit_offset: *unit_offset,
+                })
+                .collect()
+        }
+        let input = InputPubs {
+            names: units(&names),
+            types: units(&types),
+        };
+        let without_sections = DebugSections {
+            info: &info,
+            ..DebugSections::default()
+        };
+        assert_eq!(
+            build(&without_sections, Some(&input)).unwrap().unwrap(),
+            index
+        );
         let word = |at| u32::from_le_bytes(index[at..at + 4].try_into().unwrap()) as usize;
         let pool = word(20);
         let slot = word(16) + (symbol_hash(b"shared") as usize & 1023) * 8;

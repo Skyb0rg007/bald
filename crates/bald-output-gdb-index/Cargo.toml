@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-gdb-inputs = { path = "../bald-output-gdb-inputs" }
 bald-output-gdb-symbols = { path = "../bald-output-gdb-symbols" }
 bald-dwarf-read = { path = "../bald-dwarf-read" }
 bald-binary-read = { path = "../bald-binary-read" }

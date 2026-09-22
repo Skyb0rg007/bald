@@ -19,7 +19,7 @@ use bald_layout_bin_merge_core::{
     MergeInputId, SMALL_MERGE_OFFSETS, SMALL_MERGE_SHARDS, ScanSec, ScannedSections,
     ScannedSectionsAny, shard_of,
 };
-use bald_layout_bin_names::{is_placed, name_irrelevant_type, output_name};
+use bald_layout_bin_names::{DebugOutput, is_placed, name_irrelevant_type, output_name};
 use bald_parallel_write::assume_init_prefix;
 
 /// Large-shard fragment scans completed beside archive-member parsing. The
@@ -56,7 +56,7 @@ impl<'link> MergePipeline<'link> {
                         continue;
                     }
                     let name = obj.section_name(shdr);
-                    if !is_placed(shdr, name, self.strip_debug) {
+                    if !is_placed(shdr, name, DebugOutput::new(self.strip_debug, false)) {
                         continue;
                     }
                     let data = obj.section_bytes(shndx)?;

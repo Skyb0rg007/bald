@@ -35,7 +35,7 @@ pub(super) fn bin<'link>(
     opts: BinOptions<'_>,
     deletions: &Deletions,
 ) -> Result<BinCore<'link>> {
-    let strip_debug = opts.strip_debug;
+    let strip_debug = opts.debug;
     let execstack = opts.execstack;
     let relocatable = opts.relocatable;
     let script = opts.script;

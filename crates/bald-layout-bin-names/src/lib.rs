@@ -302,6 +302,34 @@ pub fn is_linker_ir_section(name: &[u8]) -> bool {
     name.starts_with(b".gnu.lto_") || name == b".llvmbc" || name == b".llvmcmd"
 }
 
+/// Which non-allocated debug inputs reach the output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DebugOutput {
+    #[default]
+    Keep,
+    /// An in-place `--gdb-index` reads GNU pubnames/pubtypes from the inputs,
+    /// so those sections need no output bytes.
+    OmitGnuPubnames,
+    Strip,
+}
+
+impl DebugOutput {
+    pub const fn new(strip_debug: bool, omit_gnu_pubnames: bool) -> Self {
+        if strip_debug {
+            Self::Strip
+        } else if omit_gnu_pubnames {
+            Self::OmitGnuPubnames
+        } else {
+            Self::Keep
+        }
+    }
+}
+
+#[inline]
+pub fn is_gnu_pubnames_section(name: &[u8]) -> bool {
+    name == b".debug_gnu_pubnames" || name == b".debug_gnu_pubtypes"
+}
+
 #[derive(Clone, Copy)]
 pub enum SectionDisposition<'link> {
     Placed,
@@ -316,7 +344,7 @@ pub enum SectionDisposition<'link> {
 pub fn section_disposition<'link>(
     shdr: &Shdr,
     name: &'link [u8],
-    strip_debug: bool,
+    debug: DebugOutput,
 ) -> SectionDisposition<'link> {
     // All three callers reject name-irrelevant types before fetching `name`.
     debug_assert!(!name_irrelevant_type(shdr.sh_type));
@@ -343,16 +371,22 @@ pub fn section_disposition<'link>(
     if let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice()) {
         return SectionDisposition::LinkWarning(symbol);
     }
-    if strip_debug && (name.starts_with(b".debug_") || name.starts_with(b".zdebug_")) {
-        return SectionDisposition::Dropped;
+    match debug {
+        DebugOutput::Strip if name.starts_with(b".debug_") || name.starts_with(b".zdebug_") => {
+            return SectionDisposition::Dropped;
+        }
+        DebugOutput::OmitGnuPubnames if is_gnu_pubnames_section(name) => {
+            return SectionDisposition::Dropped;
+        }
+        _ => {}
     }
     SectionDisposition::Placed
 }
 
 #[inline]
-pub fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
+pub fn is_placed(shdr: &Shdr, name: &[u8], debug: DebugOutput) -> bool {
     matches!(
-        section_disposition(shdr, name, strip_debug),
+        section_disposition(shdr, name, debug),
         SectionDisposition::Placed
     )
 }

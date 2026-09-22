@@ -23,6 +23,20 @@ pub struct LinkOptionsInputs<'a> {
     pub rpath: Option<&'a str>,
 }
 
+/// An in-place `--gdb-index` on a RELA target reads GNU pubnames/pubtypes
+/// from the inputs, so their bytes need not be written and read back.
+pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool {
+    args.elf.diagnostics.gdb_index
+        && args.elf.diagnostics.separate_debug_file.is_none()
+        && !args.elf.output_kind.is_relocatable()
+        && !args.common.strip_debug
+        && !args.common.strip_all
+        && matches!(
+            arch,
+            bald_elf::Arch::X86_64 | bald_elf::Arch::Aarch64 | bald_elf::Arch::Riscv64
+        )
+}
+
 pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let LinkOptionsInputs {
         tuning,
@@ -183,6 +197,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 .collect()
         },
         strip_debug: args.common.strip_debug || args.common.strip_all,
+        omit_gnu_pubnames: omit_gnu_pubnames(args, arch),
         strip_all: args.common.strip_all,
         discard_locals: args.common.discard_locals,
         gc_sections: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),

@@ -28,7 +28,10 @@ where
     'opts: 'a,
 {
     bald_layout_bin_core::BinOptions {
-        strip_debug: opts.sections.strip_debug,
+        debug: bald_layout_bin_names::DebugOutput::new(
+            opts.sections.strip_debug,
+            opts.sections.omit_gnu_pubnames,
+        ),
         execstack: opts.image.execstack,
         relocatable: opts.image.relocatable,
         script: opts.script.sections,

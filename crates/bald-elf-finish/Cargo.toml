@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-gdb-inputs = { path = "../bald-output-gdb-inputs" }
+bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-output-binary = { path = "../bald-output-binary" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-output-policy = { path = "../bald-output-policy" }
