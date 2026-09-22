@@ -27,7 +27,56 @@ pub fn is_small_dynamic_link(
     ESTIMATE_POLICY.small_dynamic_link(inputs, direct_files, dynamic_libraries, direct_file_bytes)
 }
 
+/// Sizes priced once for one command line's inputs, keyed by the address
+/// range of that input slice. Large links consult the size of every input
+/// several times during startup routing.
+struct PrimedSizes {
+    start: usize,
+    bytes: Vec<u64>,
+}
+
+static PRIMED: std::sync::OnceLock<PrimedSizes> = std::sync::OnceLock::new();
+
+/// Price every input of a long command line once, in parallel, so later
+/// `input_size_estimate` calls on the same slice need no stat. Short command
+/// lines keep direct pricing.
+pub fn prime_input_sizes(inputs: &[Input]) {
+    const MIN_INPUTS: usize = 256;
+    const WORKERS: usize = 16;
+    if inputs.len() < MIN_INPUTS || PRIMED.get().is_some() {
+        return;
+    }
+    let mut bytes = vec![0u64; inputs.len()];
+    let chunk = inputs.len().div_ceil(WORKERS);
+    std::thread::scope(|scope| {
+        for (out, inputs) in bytes.chunks_mut(chunk).zip(inputs.chunks(chunk)) {
+            scope.spawn(move || {
+                for (out, input) in out.iter_mut().zip(inputs) {
+                    *out = price(input);
+                }
+            });
+        }
+    });
+    let _ = PRIMED.set(PrimedSizes {
+        start: inputs.as_ptr() as usize,
+        bytes,
+    });
+}
+
 pub fn input_size_estimate(input: &Input) -> u64 {
+    if let Some(primed) = PRIMED.get() {
+        let offset = (input as *const Input as usize).wrapping_sub(primed.start);
+        let index = offset / std::mem::size_of::<Input>();
+        if offset.is_multiple_of(std::mem::size_of::<Input>())
+            && let Some(&bytes) = primed.bytes.get(index)
+        {
+            return bytes;
+        }
+    }
+    price(input)
+}
+
+fn price(input: &Input) -> u64 {
     match &input.kind {
         InputKind::File(path) => std::fs::metadata(path.as_ref())
             .map(|metadata| metadata.len())

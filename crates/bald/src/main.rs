@@ -383,6 +383,9 @@ fn run() -> std::result::Result<(), CliFailure> {
     let input_estimate = if defer_pool || fixed_macho_pool || pe_route.is_some() {
         None
     } else {
+        if elf_input {
+            bald_elf_estimate::prime_input_sizes(&parsed.common.inputs);
+        }
         Some(bald_elf_estimate::input_bytes_estimate(
             &parsed.common.inputs,
             allow_automatic_route,
