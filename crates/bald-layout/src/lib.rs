@@ -411,7 +411,10 @@ fn compute_inner<'link>(
     }
     let range = retry.aarch64_branch_range;
     let mut layout = layout;
-    if !veneer::has_out_of_range(
+    // Plan every executable output section with a single forward scan. Calls
+    // whose final destination is not known at the scan cursor reserve a slot
+    // pessimistically, making the first thunked build grow-only and safe.
+    let Some(veneer_plan) = veneer::plan(
         files,
         veneer::VeneerLayout {
             outsecs: &layout.sections.outsecs,
@@ -419,27 +422,15 @@ fn compute_inner<'link>(
             values: &layout.symbols.values,
         },
         range,
-    )? {
+    )?
+    else {
         return Ok(layout);
-    }
+    };
     // This layout is only a planning input now. Duplicates carry no merge
     // write plan; move the real one into the state the final retry consumes.
     if let Some(base) = retained.as_mut() {
         base.bin.merge_writes = std::mem::take(&mut layout.sections.merge_writes);
     }
-
-    // Plan every executable output section with a single forward scan. Calls
-    // whose final destination is not known at the scan cursor reserve a slot
-    // pessimistically, making the first thunked build grow-only and safe.
-    let veneer_plan = veneer::plan(
-        files,
-        veneer::VeneerLayout {
-            outsecs: &layout.sections.outsecs,
-            placements: &layout.sections.placements,
-            values: &layout.symbols.values,
-        },
-        range,
-    )?;
     let mut islands = veneer_plan.islands().clone();
     let mut layout = island_build(
         diagnostics,

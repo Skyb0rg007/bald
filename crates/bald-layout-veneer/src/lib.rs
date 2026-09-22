@@ -102,18 +102,6 @@ fn calls(files: &[FileRef], layout: VeneerLayout<'_, '_>) -> anyhow::Result<Vec<
     ))
 }
 
-/// Whether the island-free layout has any branch that requires thunk
-/// planning. The ordinary AArch64 link, like every x86-64 link, stops here.
-pub fn has_out_of_range(
-    files: &[FileRef],
-    layout: VeneerLayout<'_, '_>,
-    range: i64,
-) -> anyhow::Result<bool> {
-    Ok(calls(files, layout)?
-        .into_iter()
-        .any(|call| !in_range(call.site, call.target, range)))
-}
-
 /// One executable output section containing thunk groups. Positions are
 /// offsets in the island-free section; counts are the reserved entries.
 #[derive(Clone)]
@@ -307,13 +295,26 @@ impl AllocatedRanges {
 /// Build a grow-only thunk plan in a single forward scan of each executable
 /// output section. A real link keeps 1 MiB for each group's entries; the
 /// synthetic small-range tests reserve half their range instead.
-pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyhow::Result<Plan> {
+///
+/// `None` means the island-free layout has no out-of-range branch: the
+/// ordinary AArch64 link, like every x86-64 link, needs no thunks.
+pub fn plan(
+    files: &[FileRef],
+    layout: VeneerLayout<'_, '_>,
+    range: i64,
+) -> anyhow::Result<Option<Plan>> {
     if range <= 0 {
         return Err(bald_error::internal(
             "aarch64 branch range must be positive",
         ));
     }
     let calls = calls(files, layout)?;
+    if !calls
+        .par_iter()
+        .any(|call| !in_range(call.site, call.target, range))
+    {
+        return Ok(None);
+    }
     let allocated = AllocatedRanges::new(layout.outsecs);
     if u32::try_from(calls.len()).is_err() {
         return Err(bald_error::unsupported(
@@ -476,10 +477,10 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
         }
     }
 
-    Ok(Plan {
+    Ok(Some(Plan {
         islands: Islands { sections },
         routes: planned_routes,
-    })
+    }))
 }
 
 /// Exact routing result for a concrete layout.
@@ -525,10 +526,20 @@ pub fn route(
             Ok((call.site, island, call.target))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    // Each group needs one entry per distinct target.
-    let mut distinct: Vec<(usize, usize, u64)> = routes
+    // Each group needs one entry per distinct target. Number groups densely
+    // so one packed key sorts (group, target) in contiguous memory.
+    let mut first_group = Vec::with_capacity(plan.islands.sections.len());
+    let mut groups = 0u64;
+    for section in &plan.islands.sections {
+        first_group.push(groups);
+        groups += section.positions.len() as u64;
+    }
+    let mut distinct: Vec<u128> = routes
         .par_iter()
-        .map(|&(_, island, target)| (island.section, island.group, target))
+        .map(|&(_, island, target)| {
+            let group = first_group[island.section] + island.group as u64;
+            (u128::from(group) << 64) | u128::from(target)
+        })
         .collect();
     distinct.par_sort_unstable();
     distinct.dedup();
@@ -538,8 +549,13 @@ pub fn route(
         .iter()
         .map(|section| vec![0; section.positions.len()])
         .collect();
-    for (section, group, _) in distinct {
-        counts[section][group] += 1;
+    let mut section = 0;
+    for key in distinct {
+        let group = (key >> 64) as u64;
+        while section + 1 < first_group.len() && first_group[section + 1] <= group {
+            section += 1;
+        }
+        counts[section][(group - first_group[section]) as usize] += 1;
     }
     Ok(Route { counts, routes })
 }
