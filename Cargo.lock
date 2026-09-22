@@ -1298,6 +1298,7 @@ dependencies = [
  "memmap2",
  "rayon",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]

@@ -14,5 +14,8 @@ bald-input-name = { path = "../bald-input-name" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-input-storage = { path = "../bald-input-storage" }
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

@@ -198,7 +198,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
                 .parent()
                 .unwrap_or_else(|| Path::new("."))
                 .join(&*name);
-            bald_input_load::mmap_input_meta(context, &member_path)
+            bald_input_load::mmap_input_meta_hinted(context, &member_path, size)
                 .with_context(|| format!("{archive_name}: thin archive member"))?
                 .0
         } else {

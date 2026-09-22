@@ -257,10 +257,30 @@ pub fn mmap_input_meta<'link>(
     mmap_input_meta_mode(context, path, false)
 }
 
+/// Like `mmap_input_meta`, with an expected size (a thin archive member's
+/// header size) that sizes the stat-free optimistic read. The file's own
+/// size still decides: a larger file falls back to the ordinary path.
+pub fn mmap_input_meta_hinted<'link>(
+    context: &InputContext<'link>,
+    path: &Path,
+    size_hint: usize,
+) -> Result<(&'link [u8], u64)> {
+    mmap_input_meta_impl(context, path, false, Some(size_hint))
+}
+
 pub fn mmap_input_meta_mode<'link>(
     context: &InputContext<'link>,
     path: &Path,
     prefer_known_len: bool,
+) -> Result<(&'link [u8], u64)> {
+    mmap_input_meta_impl(context, path, prefer_known_len, None)
+}
+
+fn mmap_input_meta_impl<'link>(
+    context: &InputContext<'link>,
+    path: &Path,
+    prefer_known_len: bool,
+    size_hint: Option<usize>,
 ) -> Result<(&'link [u8], u64)> {
     let path = &*remapped(context, path);
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
@@ -279,7 +299,7 @@ pub fn mmap_input_meta_mode<'link>(
         0
     };
     let known_len = meta.as_ref().and_then(|m| usize::try_from(m.len()).ok());
-    let data = mmap_opened(context, path, &file, known_len, meta.as_ref())?;
+    let data = mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
     // Null-link ledger: every file the link consumes, with the identity the
     // next invocation will re-check (see cache::try_null_link).
     cache::note_input(
@@ -319,7 +339,18 @@ fn mmap_opened<'link>(
     path: &Path,
     file: &File,
     known_len: Option<usize>,
+    metadata: Option<&std::fs::Metadata>,
+) -> Result<&'link [u8]> {
+    mmap_opened_hinted(context, path, file, known_len, metadata, None)
+}
+
+fn mmap_opened_hinted<'link>(
+    context: &InputContext<'link>,
+    path: &Path,
+    file: &File,
+    known_len: Option<usize>,
     _metadata: Option<&std::fs::Metadata>,
+    size_hint: Option<usize>,
 ) -> Result<&'link [u8]> {
     if context.record_dependencies {
         context
@@ -378,7 +409,12 @@ fn mmap_opened<'link>(
         // read is abandoned: rewinding it would have to zero the bytes pread
         // just dirtied before the arena can safely reuse them.
         None => context.storage().with_arena(|arena| {
-            let probe = bald_performance_policy::input::PRODUCTION.optimistic_read_bytes();
+            let policy = bald_performance_policy::input::PRODUCTION;
+            let probe = size_hint
+                .filter(|&hint| policy.read_known_length(hint))
+                .map_or(policy.optimistic_read_bytes(), |hint| {
+                    hint.max(policy.optimistic_read_bytes())
+                });
             let buf = arena.alloc(probe + 1);
             let n = read_full(file, buf)?;
             if n <= probe {
@@ -533,6 +569,28 @@ mod tests {
     use super::*;
     use std::os::fd::FromRawFd;
     use std::os::unix::fs::FileExt;
+
+    #[test]
+    fn size_hints_never_change_the_bytes_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = LinkStorage::new();
+        let context = InputContext::new(
+            &storage,
+            cache::CacheHandles::new(None).recorder(),
+            false,
+            false,
+            None,
+        );
+        for len in [0usize, 100, 4096, 70_000, 300_000] {
+            let path = dir.path().join(format!("f{len}"));
+            let bytes: Vec<u8> = (0..len).map(|i| (i * 7 + len) as u8).collect();
+            std::fs::write(&path, &bytes).unwrap();
+            for hint in [0, len / 2, len, len + 1, 2 * len + 10, 200_000] {
+                let (data, _) = mmap_input_meta_hinted(&context, &path, hint).unwrap();
+                assert_eq!(data, bytes.as_slice(), "len {len} hint {hint}");
+            }
+        }
+    }
 
     #[test]
     fn repeated_large_inputs_share_bytes_but_preserve_occurrences_and_identity() {
