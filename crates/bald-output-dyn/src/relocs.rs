@@ -1,5 +1,6 @@
 use anyhow::Result;
 use bald_error::InternalErrorExt as _;
+use rayon::prelude::*;
 
 use bald_elf::{Arch, STT_SECTION};
 use bald_elf_abi::Rela;
@@ -355,6 +356,111 @@ fn write_tls(
     Ok(())
 }
 
+/// One input file's discoveries, in its own site order: base-relative
+/// records destined for the `.rela.dyn` prefix and symbolic references
+/// written after it.
+#[derive(Default)]
+struct FileRelocations {
+    relative: Vec<Rela>,
+    symbolic: Vec<(u64, u32, i64)>,
+}
+
+fn pie_file_relocations(
+    file_index: usize,
+    object: &FileRef,
+    resolution: &Resolution,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
+    relr_active: bool,
+) -> Result<FileRelocations> {
+    let mut found = FileRelocations::default();
+    for &site in &layout.abs64_sites[file_index] {
+        let section_index = site.section().index();
+        let placement = &layout.placements[file_index][section_index];
+        let output_section = &layout.outsecs[placement.out_sec.output_index()];
+        let relocation = &object.relas_for(section_index)?[site.relocation().index()];
+        let address = output_section.addr + placement.offset + relocation.r_offset;
+        let target = InputSymbolId::new(
+            bald_input_types::FileId::from_usize_unchecked(file_index),
+            bald_input_types::SymbolId::from_u32(relocation.sym()),
+        );
+        if bald_reloc::base_relative_target_cached(object, resolution, layout.global_flags, target)
+        {
+            let symbol_id = bald_input_types::SymbolId::from_u32(relocation.sym());
+            let symbol = &object.symbols[symbol_id.index()];
+            let effective_section = object.sym_real_section(symbol_id.index());
+            let value = match effective_section {
+                Some(section_index)
+                    if symbol.sym_type() == STT_SECTION
+                        && layout.placements[file_index][section_index.index()].out_sec
+                            == MERGE_SEC =>
+                {
+                    let placement = &layout.placements[file_index][section_index.index()];
+                    layout.merge[placement.merge_map().index()]
+                        .map_addr(
+                            layout.outsecs,
+                            symbol.st_value.wrapping_add(relocation.r_addend as u64),
+                        )
+                        .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
+                }
+                _ => layout.values[file_index][symbol_id.index()]
+                    .resolved_value()
+                    .wrapping_add(relocation.r_addend as u64),
+            };
+            if !relr_active {
+                found.relative.push(Rela {
+                    r_offset: address,
+                    r_info: layout.arch.r_relative() as u64,
+                    r_addend: value as i64,
+                });
+            }
+        } else if let Some(global_index) =
+            bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
+        {
+            found
+                .symbolic
+                .push((address, global_index.get(), relocation.r_addend));
+        }
+    }
+    Ok(found)
+}
+
+/// Write per-file record runs back to back from `offset`, in file order.
+/// 64-bit records are self-contained, so disjoint runs are written in
+/// parallel; 32-bit REL records also store addends into section bytes and
+/// keep the serial writer.
+fn put_relocation_runs(
+    out: &mut [u8],
+    layout: RelocationLayout<'_, '_>,
+    runs: &[FileRelocations],
+    offset: &mut usize,
+) -> Result<()> {
+    if layout.arch.is_32bit() {
+        for relocation in runs.iter().flat_map(|run| &run.relative) {
+            put_reloc(out, layout.arch, layout.outsecs, offset, *relocation)?;
+        }
+        return Ok(());
+    }
+    const STRIDE: usize = core::mem::size_of::<Rela>();
+    let total: usize = runs.iter().map(|run| run.relative.len()).sum();
+    let end = offset
+        .checked_add(total * STRIDE)
+        .filter(|&end| end <= out.len())
+        .internal_context("internal error: relative relocations overrun .rela.dyn")?;
+    let mut region = &mut out[*offset..end];
+    let mut pieces = Vec::with_capacity(runs.len());
+    for run in runs {
+        let (head, rest) = region.split_at_mut(run.relative.len() * STRIDE);
+        pieces.push((head, &run.relative));
+        region = rest;
+    }
+    pieces.into_par_iter().for_each(|(bytes, relocations)| {
+        bytes.copy_from_slice(bytemuck::cast_slice(relocations));
+    });
+    *offset = end;
+    Ok(())
+}
+
 fn write_pie_relative(
     out: &mut [u8],
     files: &[FileRef],
@@ -364,65 +470,18 @@ fn write_pie_relative(
     relative_offset: &mut usize,
 ) -> Result<Vec<(u64, u32, i64)>> {
     let relr_active = dynamic.relr_dyn_sec.is_some();
-    let mut symbolic = Vec::new();
-    for (file_index, object) in files.iter().enumerate() {
-        for &site in &layout.abs64_sites[file_index] {
-            let section_index = site.section().index();
-            let placement = &layout.placements[file_index][section_index];
-            let output_section = &layout.outsecs[placement.out_sec.output_index()];
-            let relocation = &object.relas_for(section_index)?[site.relocation().index()];
-            let address = output_section.addr + placement.offset + relocation.r_offset;
-            let target = InputSymbolId::new(
-                bald_input_types::FileId::from_usize_unchecked(file_index),
-                bald_input_types::SymbolId::from_u32(relocation.sym()),
-            );
-            if bald_reloc::base_relative_target_cached(
-                object,
-                resolution,
-                layout.global_flags,
-                target,
-            ) {
-                let symbol_id = bald_input_types::SymbolId::from_u32(relocation.sym());
-                let symbol = &object.symbols[symbol_id.index()];
-                let effective_section = object.sym_real_section(symbol_id.index());
-                let value = match effective_section {
-                    Some(section_index)
-                        if symbol.sym_type() == STT_SECTION
-                            && layout.placements[file_index][section_index.index()].out_sec
-                                == MERGE_SEC =>
-                    {
-                        let placement = &layout.placements[file_index][section_index.index()];
-                        layout.merge[placement.merge_map().index()]
-                            .map_addr(
-                                layout.outsecs,
-                                symbol.st_value.wrapping_add(relocation.r_addend as u64),
-                            )
-                            .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
-                    }
-                    _ => layout.values[file_index][symbol_id.index()]
-                        .resolved_value()
-                        .wrapping_add(relocation.r_addend as u64),
-                };
-                if !relr_active {
-                    put_reloc(
-                        out,
-                        layout.arch,
-                        layout.outsecs,
-                        relative_offset,
-                        Rela {
-                            r_offset: address,
-                            r_info: layout.arch.r_relative() as u64,
-                            r_addend: value as i64,
-                        },
-                    )?;
-                }
-            } else if let Some(global_index) =
-                bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
-            {
-                symbolic.push((address, global_index.get(), relocation.r_addend));
-            }
-        }
-    }
+    let runs = files
+        .par_iter()
+        .enumerate()
+        .map(|(file_index, object)| {
+            pie_file_relocations(file_index, object, resolution, layout, dynamic, relr_active)
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+    put_relocation_runs(out, layout, &runs, relative_offset)?;
+    let symbolic =
+        bald_parallel_write::par_flatten(runs.into_iter().map(|run| run.symbolic).collect());
     // Local GOT slots holding base-relative addresses. Index imports once rather
     // than scanning the entire import list for each slot.
     let loader_slots = GlobalSet::from_slice(dynamic.glob_dat, resolution.globals.len());
@@ -467,44 +526,57 @@ fn write_pie_relative(
     Ok(symbolic)
 }
 
+fn non_pie_file_symbolic(
+    file_index: usize,
+    object: &FileRef,
+    resolution: &Resolution,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
+) -> Result<Vec<(u64, u32, i64)>> {
+    let mut symbolic = Vec::new();
+    for &site in &layout.abs64_sites[file_index] {
+        let section_index = site.section().index();
+        let placement = &layout.placements[file_index][section_index];
+        let output_section = &layout.outsecs[placement.out_sec.output_index()];
+        let relocation = &object.relas_for(section_index)?[site.relocation().index()];
+        let target = InputSymbolId::new(
+            bald_input_types::FileId::from_usize_unchecked(file_index),
+            bald_input_types::SymbolId::from_u32(relocation.sym()),
+        );
+        let Some(global_index) =
+            bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
+        else {
+            continue;
+        };
+        if bald_reloc::base_relative_target_cached(object, resolution, layout.global_flags, target)
+        {
+            continue;
+        }
+        symbolic.push((
+            output_section.addr + placement.offset + relocation.r_offset,
+            global_index.get(),
+            relocation.r_addend,
+        ));
+    }
+    Ok(symbolic)
+}
+
 fn collect_non_pie_symbolic(
     files: &[FileRef],
     resolution: &Resolution,
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
 ) -> Result<Vec<(u64, u32, i64)>> {
-    let mut symbolic = Vec::new();
-    for (file_index, object) in files.iter().enumerate() {
-        for &site in &layout.abs64_sites[file_index] {
-            let section_index = site.section().index();
-            let placement = &layout.placements[file_index][section_index];
-            let output_section = &layout.outsecs[placement.out_sec.output_index()];
-            let relocation = &object.relas_for(section_index)?[site.relocation().index()];
-            let target = InputSymbolId::new(
-                bald_input_types::FileId::from_usize_unchecked(file_index),
-                bald_input_types::SymbolId::from_u32(relocation.sym()),
-            );
-            let Some(global_index) =
-                bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)
-            else {
-                continue;
-            };
-            if bald_reloc::base_relative_target_cached(
-                object,
-                resolution,
-                layout.global_flags,
-                target,
-            ) {
-                continue;
-            }
-            symbolic.push((
-                output_section.addr + placement.offset + relocation.r_offset,
-                global_index.get(),
-                relocation.r_addend,
-            ));
-        }
-    }
-    Ok(symbolic)
+    let runs = files
+        .par_iter()
+        .enumerate()
+        .map(|(file_index, object)| {
+            non_pie_file_symbolic(file_index, object, resolution, layout, dynamic)
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+    Ok(bald_parallel_write::par_flatten(runs))
 }
 
 pub(super) fn write_relr(

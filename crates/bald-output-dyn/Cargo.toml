@@ -8,6 +8,9 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 bald-output-dyn-tables = { path = "../bald-output-dyn-tables" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
+bald-parallel-write = { path = "../bald-parallel-write" }
+bytemuck.workspace = true
+rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-relr = { path = "../bald-elf-relr" }

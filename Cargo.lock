@@ -3328,9 +3328,12 @@ dependencies = [
  "bald-output-dyn-symbols",
  "bald-output-dyn-tables",
  "bald-output-plt",
+ "bald-parallel-write",
  "bald-reloc",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "bytemuck",
+ "rayon",
 ]
 
 [[package]]
