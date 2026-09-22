@@ -8,8 +8,8 @@ static ARENA: AtomicUsize = AtomicUsize::new(usize::MAX);
 #[cfg(any(target_os = "linux", test))]
 const HUGE: usize = 2 << 20;
 
-/// Configure before link workers start. Large links reserve a sixth of the
-/// observed high-order free memory for arenas and a twelfth for the global
+/// Configure before link workers start. Large links reserve a third of the
+/// observed high-order free memory for arenas and a sixth for the global
 /// allocator. This is a conservative snapshot, not a promise that other
 /// processes cannot consume it.
 pub fn configure(input_bytes: u64) {
@@ -26,11 +26,14 @@ pub fn configure(input_bytes: u64) {
             // working set fits in a quarter of high-order memory. Beyond that,
             // output page cache and small-page faults split the remaining
             // free blocks, and unbounded advice turns into synchronous
-            // compaction. Cap all advice at a quarter of free huge memory.
+            // compaction. Cap all advice at half of free huge memory: small
+            // pages cost a fault each and, at exit, an LRU-locked free each
+            // (Chrome debug holds 15 GiB). Three quarters stalled arm64
+            // Chrome debug on compaction; a quarter left most links slower.
             if input_bytes / 2 <= bytes as u64 / 4 {
                 return;
             }
-            let total = bytes / 4;
+            let total = bytes / 2;
             HEAP.store(total / 3 / HUGE * HUGE, Ordering::Relaxed);
             ARENA.store(total * 2 / 3 / HUGE * HUGE, Ordering::Relaxed);
         }
