@@ -6,7 +6,9 @@ use bald_elf_abi::Sym;
 use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
-use bald_resolve_lazy_table::{LazyMatch, LazyTable, build_lazy_table, raise_definition_state};
+use bald_resolve_lazy_table::{
+    EntryRef, LazyMatch, LazyTable, build_lazy_table, raise_definition_state,
+};
 use bald_resolve_types::{name_confirm, name_hash};
 
 use bald_resolve_extract_types::ExtractionInput;
@@ -21,28 +23,22 @@ const REAL_DEF: u8 = 3;
 
 type Cause<'link> = (&'link [u8], WhyReferrer);
 
-#[repr(C)]
+/// A queued reference, already resolved to its extraction-table entry.
+/// Names absent from the table can never extract a member and are not queued.
 #[derive(Clone, Copy)]
-struct QueueEntry {
-    hash: u64,
-    confirm: u64,
-    name_len: u32,
+struct QueueEntry<'table> {
+    entry: EntryRef<'table>,
     upgrade_common: bool,
 }
 
-impl QueueEntry {
-    fn new(hash: u64, confirm: u64, name_len: u32, upgrade_common: bool) -> Self {
+impl<'table> QueueEntry<'table> {
+    fn new(entry: EntryRef<'table>, upgrade_common: bool) -> Self {
         Self {
-            hash,
-            confirm,
-            name_len,
+            entry,
             upgrade_common,
         }
     }
 }
-
-const _: [(); std::mem::size_of::<(u64, u64, u32, bool)>()] =
-    [(); std::mem::size_of::<QueueEntry>()];
 
 #[derive(Clone, Copy)]
 struct DefinitionSeed<'table> {
@@ -66,7 +62,7 @@ impl<'table> DefinitionSeed<'table> {
 
 struct FileSeed<'link, 'table> {
     definitions: Vec<DefinitionSeed<'table>>,
-    queue: Vec<QueueEntry>,
+    queue: Vec<QueueEntry<'table>>,
     /// Lockstep with `queue`, and populated only under --why-extract.
     names: Vec<&'link [u8]>,
 }
@@ -81,9 +77,9 @@ impl FileSeed<'_, '_> {
     }
 }
 
-struct Worklist<'link> {
-    lazy: LazyTable,
-    queue: Vec<QueueEntry>,
+struct Worklist<'link, 'table> {
+    lazy: &'table LazyTable,
+    queue: Vec<QueueEntry<'table>>,
     causes: Vec<Cause<'link>>,
     live: Vec<bool>,
 }
@@ -122,8 +118,18 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let lazy_metadata = collect_lazy_metadata(files, pre);
     let lazy = build_lazy_table(files, &lazy_metadata);
+    // Resolve every lazy member's symbols against the table in parallel; the
+    // serial drain then follows entries instead of probing names.
+    let resolved = resolve_lazy_members(
+        name_hash_keys,
+        files,
+        &lazy_metadata,
+        &lazy,
+        &rename,
+        !wrap_rename.is_empty(),
+    );
     let mut worklist = Worklist {
-        lazy,
+        lazy: &lazy,
         queue: Vec::new(),
         causes: Vec::new(),
         live,
@@ -132,7 +138,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let file_seeds = collect_eager_seeds(
         name_hash_keys,
         files,
-        &worklist.lazy,
+        worklist.lazy,
         &rename,
         !wrap_rename.is_empty(),
         want_why,
@@ -140,15 +146,13 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     merge_file_seeds(
         file_seeds,
         want_why,
-        &worklist.lazy,
         &mut worklist.queue,
         &mut worklist.causes,
     );
     drain_with_pipeline(
         storage,
-        name_hash_keys,
         files,
-        &lazy_metadata,
+        &resolved,
         &rename,
         want_why,
         Pipeline {
@@ -201,17 +205,19 @@ fn seed_command_line<'link>(
     name_hash_keys: &NameHashKeys,
     undefined: &[String],
     want_why: bool,
-    worklist: &mut Worklist<'link>,
+    worklist: &mut Worklist<'link, '_>,
 ) {
     // GNU does not apply --wrap to option-level -u names.
     for name in undefined {
         let name: &'link [u8] = storage.retain(name.clone().into_bytes());
-        worklist.queue.push(QueueEntry::new(
+        let Some(entry) = worklist.lazy.entry(
             name_hash(name),
             name_confirm(name_hash_keys, name),
-            name.len() as u32,
-            false,
-        ));
+            name.len(),
+        ) else {
+            continue;
+        };
+        worklist.queue.push(QueueEntry::new(entry, false));
         if want_why {
             worklist.causes.push((name, WhyReferrer::CommandLine));
         }
@@ -306,10 +312,10 @@ fn collect_object_seed<'link, 'table, R>(
             let symbol = &object.symbols[first_global + index];
             let (name, hash, confirm) =
                 object.sym_name_hashed2_at(name_hash_keys, first_global + index);
-            let Some(target) = lazy.find(hash, confirm, name.len()) else {
+            let Some(target) = lazy.entry(hash, confirm, name.len()) else {
                 continue;
             };
-            record_object_hit(symbol, name, hash, confirm, target, want_why, seed);
+            record_object_hit(symbol, name, target, want_why, seed);
         }
         return;
     }
@@ -327,10 +333,10 @@ fn collect_object_seed<'link, 'table, R>(
         if !lazy.may_contain(hash) {
             continue;
         }
-        let Some(target) = lazy.find(hash, confirm, name.len()) else {
+        let Some(target) = lazy.entry(hash, confirm, name.len()) else {
             continue;
         };
-        record_object_hit(symbol, name, hash, confirm, target, want_why, seed);
+        record_object_hit(symbol, name, target, want_why, seed);
     }
 }
 
@@ -338,25 +344,21 @@ fn collect_object_seed<'link, 'table, R>(
 fn record_object_hit<'link, 'table>(
     symbol: &Sym,
     name: &'link [u8],
-    hash: u64,
-    confirm: u64,
-    target: LazyMatch<'table>,
+    target: EntryRef<'table>,
     want_why: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) {
     if symbol.is_undef() {
         if symbol.binding() != STB_WEAK {
-            seed.queue
-                .push(QueueEntry::new(hash, confirm, name.len() as u32, false));
+            seed.queue.push(QueueEntry::new(target, false));
             if want_why {
                 seed.names.push(name);
             }
         }
     } else if symbol.is_common() {
         seed.definitions
-            .push(DefinitionSeed::new(target, COMMON_DEF));
-        seed.queue
-            .push(QueueEntry::new(hash, confirm, name.len() as u32, true));
+            .push(DefinitionSeed::new(target.as_match(), COMMON_DEF));
+        seed.queue.push(QueueEntry::new(target, true));
         if want_why {
             seed.names.push(name);
         }
@@ -366,7 +368,8 @@ fn record_object_hit<'link, 'table>(
         } else {
             REAL_DEF
         };
-        seed.definitions.push(DefinitionSeed::new(target, state));
+        seed.definitions
+            .push(DefinitionSeed::new(target.as_match(), state));
     }
 }
 
@@ -393,9 +396,8 @@ fn collect_summary_seed<'link, 'table, R>(
             && let Some(renamed) = rename(name)
         {
             let (hash, confirm) = (name_hash(renamed), name_confirm(name_hash_keys, renamed));
-            if lazy.find(hash, confirm, renamed.len()).is_some() {
-                seed.queue
-                    .push(QueueEntry::new(hash, confirm, renamed.len() as u32, false));
+            if let Some(entry) = lazy.entry(hash, confirm, renamed.len()) {
+                seed.queue.push(QueueEntry::new(entry, false));
                 if want_why {
                     seed.names.push(renamed);
                 }
@@ -409,27 +411,27 @@ fn collect_summary_seed<'link, 'table, R>(
             LazySym::Def(name) => (name, WEAK_DEF, false),
             LazySym::StrongDef(name) => (name, REAL_DEF, false),
         };
-        let Some(target) = lazy.find(meta.h, meta.c, name.len()) else {
+        let Some(target) = lazy.entry(meta.h, meta.c, name.len()) else {
             continue;
         };
         match *symbol {
             LazySym::StrongUndef(_) => {
-                seed.queue
-                    .push(QueueEntry::new(meta.h, meta.c, name.len() as u32, false));
+                seed.queue.push(QueueEntry::new(target, false));
                 if want_why {
                     seed.names.push(name);
                 }
             }
             LazySym::Common(_) => {
-                seed.definitions.push(DefinitionSeed::new(target, state));
-                seed.queue
-                    .push(QueueEntry::new(meta.h, meta.c, name.len() as u32, upgrade));
+                seed.definitions
+                    .push(DefinitionSeed::new(target.as_match(), state));
+                seed.queue.push(QueueEntry::new(target, upgrade));
                 if want_why {
                     seed.names.push(name);
                 }
             }
             LazySym::Def(_) | LazySym::StrongDef(_) => {
-                seed.definitions.push(DefinitionSeed::new(target, state));
+                seed.definitions
+                    .push(DefinitionSeed::new(target.as_match(), state));
             }
             LazySym::WeakUndef(_) => unreachable!(),
         }
@@ -453,11 +455,10 @@ fn collect_dso_definitions<'link, 'table>(
     }
 }
 
-fn merge_file_seeds<'link>(
-    file_seeds: Vec<FileSeed<'link, '_>>,
+fn merge_file_seeds<'link, 'table>(
+    file_seeds: Vec<FileSeed<'link, 'table>>,
     want_why: bool,
-    lazy: &LazyTable,
-    queue: &mut Vec<QueueEntry>,
+    queue: &mut Vec<QueueEntry<'table>>,
     causes: &mut Vec<Cause<'link>>,
 ) {
     // Definition states form a monotone max lattice, so this fold is order
@@ -469,9 +470,7 @@ fn merge_file_seeds<'link>(
     }
     for (file_index, file) in file_seeds.iter().enumerate() {
         for (symbol_index, entry) in file.queue.iter().enumerate() {
-            let state = lazy
-                .state_and_members(entry.hash, entry.confirm, entry.name_len as usize)
-                .map_or(NO_DEF, |(state, _, _)| state);
+            let (state, _, _) = entry.entry.state_and_members();
             let keep = if entry.upgrade_common {
                 state != REAL_DEF
             } else {
@@ -490,77 +489,135 @@ fn merge_file_seeds<'link>(
     }
 }
 
-fn scan_member<'link, R>(
+/// Every lazy member's symbols, resolved against the extraction table in
+/// symbol order. Undefined names are resolved after --wrap renaming.
+struct ResolvedMembers<'table> {
+    starts: Vec<usize>,
+    entries: Vec<Option<EntryRef<'table>>>,
+}
+
+impl<'table> ResolvedMembers<'table> {
+    fn member(&self, index: usize) -> &[Option<EntryRef<'table>>] {
+        &self.entries[self.starts[index]..self.starts[index + 1]]
+    }
+}
+
+fn resolve_lazy_members<'link, 'table, T, R>(
     name_hash_keys: &NameHashKeys,
+    files: &[T],
+    lazy_metadata: &[(&'link [GsymMeta], usize)],
+    lazy: &'table LazyTable,
+    rename: &R,
+    has_wrap: bool,
+) -> ResolvedMembers<'table>
+where
+    T: ExtractionInput<'link>,
+    R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
+{
+    let mut starts = Vec::with_capacity(files.len() + 1);
+    let mut total = 0usize;
+    for &(metadata, _) in lazy_metadata {
+        starts.push(total);
+        total += metadata.len();
+    }
+    starts.push(total);
+    let mut entries = vec![None; total];
+    let mut rest = entries.as_mut_slice();
+    let mut slots = Vec::with_capacity(files.len());
+    for &(metadata, _) in lazy_metadata {
+        let (head, tail) = std::mem::take(&mut rest).split_at_mut(metadata.len());
+        slots.push(head);
+        rest = tail;
+    }
+    slots
+        .into_par_iter()
+        .zip(files)
+        .zip(lazy_metadata)
+        .for_each(|((slots, file), &(metadata, _))| {
+            let ExtractionView::Summary {
+                syms, lazy: true, ..
+            } = file.extraction_view()
+            else {
+                return;
+            };
+            for ((slot, symbol), meta) in slots.iter_mut().zip(syms).zip(metadata) {
+                *slot = match *symbol {
+                    LazySym::WeakUndef(_) => None,
+                    LazySym::StrongUndef(name) if has_wrap => match rename(name) {
+                        Some(renamed) => lazy.entry(
+                            name_hash(renamed),
+                            name_confirm(name_hash_keys, renamed),
+                            renamed.len(),
+                        ),
+                        None => lazy.entry(meta.h, meta.c, name.len()),
+                    },
+                    LazySym::StrongUndef(name)
+                    | LazySym::Common(name)
+                    | LazySym::Def(name)
+                    | LazySym::StrongDef(name) => lazy.entry(meta.h, meta.c, name.len()),
+                };
+            }
+        });
+    ResolvedMembers { starts, entries }
+}
+
+fn scan_member<'link, 'table, R>(
     symbols: &[LazySym<'link>],
-    metadata: &[GsymMeta],
+    resolved: &[Option<EntryRef<'table>>],
     rename: &R,
     want_why: bool,
     referrer: WhyReferrer,
-    worklist: &mut Worklist<'link>,
+    worklist: &mut Worklist<'link, 'table>,
 ) -> Result<()>
 where
     R: Fn(&[u8]) -> Option<&'link [u8]>,
 {
-    debug_assert_eq!(symbols.len(), metadata.len());
-    for (symbol, meta) in symbols.iter().zip(metadata) {
+    debug_assert_eq!(symbols.len(), resolved.len());
+    let defined = |entry: Option<EntryRef<'table>>| entry.ok_or_else(missing_lazy_definition);
+    for (symbol, &entry) in symbols.iter().zip(resolved) {
         match *symbol {
             LazySym::StrongUndef(name) => {
-                let (name, hash, confirm) = match rename(name) {
-                    Some(renamed) => (
-                        renamed,
-                        name_hash(renamed),
-                        name_confirm(name_hash_keys, renamed),
-                    ),
-                    None => (name, meta.h, meta.c),
+                // A name absent from the table can never extract a member.
+                let Some(entry) = entry else {
+                    continue;
                 };
-                worklist
-                    .queue
-                    .push(QueueEntry::new(hash, confirm, name.len() as u32, false));
+                worklist.queue.push(QueueEntry::new(entry, false));
                 if want_why {
-                    worklist.causes.push((name, referrer));
+                    worklist
+                        .causes
+                        .push((rename(name).unwrap_or(name), referrer));
                 }
             }
             LazySym::WeakUndef(_) => {}
             LazySym::Common(name) => {
-                worklist
-                    .lazy
-                    .raise_existing(meta.h, meta.c, name.len(), COMMON_DEF)?;
-                worklist
-                    .queue
-                    .push(QueueEntry::new(meta.h, meta.c, name.len() as u32, true));
+                let entry = defined(entry)?;
+                raise_definition_state(entry.state(), COMMON_DEF);
+                worklist.queue.push(QueueEntry::new(entry, true));
                 if want_why {
                     worklist.causes.push((name, referrer));
                 }
             }
-            LazySym::Def(name) => {
-                worklist
-                    .lazy
-                    .raise_existing(meta.h, meta.c, name.len(), WEAK_DEF)?;
-            }
-            LazySym::StrongDef(name) => {
-                worklist
-                    .lazy
-                    .raise_existing(meta.h, meta.c, name.len(), REAL_DEF)?;
-            }
+            LazySym::Def(_) => raise_definition_state(defined(entry)?.state(), WEAK_DEF),
+            LazySym::StrongDef(_) => raise_definition_state(defined(entry)?.state(), REAL_DEF),
         }
     }
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the extraction worklist keeps independent pipeline capabilities explicit"
-)]
-fn drain_with_pipeline<'link, T, R>(
+#[cold]
+#[inline(never)]
+fn missing_lazy_definition() -> anyhow::Error {
+    bald_error::internal("lazy definition is missing from its extraction table")
+}
+
+fn drain_with_pipeline<'link, 'table, T, R>(
     storage: &'link bald_input_storage::LinkStorage,
-    name_hash_keys: &NameHashKeys,
     files: &[T],
-    lazy_metadata: &[(&'link [GsymMeta], usize)],
+    resolved: &ResolvedMembers<'table>,
     rename: &R,
     want_why: bool,
     pipeline: Pipeline<'_, 'link>,
-    worklist: &mut Worklist<'link>,
+    worklist: &mut Worklist<'link, 'table>,
 ) -> Result<()>
 where
     T: ExtractionInput<'link>,
@@ -575,9 +632,8 @@ where
         Some(parsed) => rayon::scope(|scope| {
             let mut extracted_bytes = 0usize;
             drain(
-                name_hash_keys,
                 files,
-                lazy_metadata,
+                resolved,
                 rename,
                 want_why,
                 why,
@@ -599,9 +655,8 @@ where
             )
         }),
         None => drain(
-            name_hash_keys,
             files,
-            lazy_metadata,
+            resolved,
             rename,
             want_why,
             why,
@@ -611,18 +666,13 @@ where
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the extraction worklist keeps independent callbacks and state explicit"
-)]
-fn drain<'link, T, R, S>(
-    name_hash_keys: &NameHashKeys,
+fn drain<'link, 'table, T, R, S>(
     files: &[T],
-    lazy_metadata: &[(&'link [GsymMeta], usize)],
+    resolved: &ResolvedMembers<'table>,
     rename: &R,
     want_why: bool,
     mut why: Option<&mut Vec<WhyExtract<'link>>>,
-    worklist: &mut Worklist<'link>,
+    worklist: &mut Worklist<'link, 'table>,
     mut spawn: S,
 ) -> Result<()>
 where
@@ -634,13 +684,7 @@ where
     while queue_head < worklist.queue.len() {
         let entry = worklist.queue[queue_head];
         queue_head += 1;
-        let Some((state, any_member, real_member)) =
-            worklist
-                .lazy
-                .state_and_members(entry.hash, entry.confirm, entry.name_len as usize)
-        else {
-            continue;
-        };
+        let (state, any_member, real_member) = entry.entry.state_and_members();
         let member = if entry.upgrade_common {
             if state != COMMON_DEF {
                 continue;
@@ -677,9 +721,8 @@ where
         } = files[member_index].extraction_view()
         {
             scan_member(
-                name_hash_keys,
                 syms,
-                lazy_metadata[member_index].0,
+                resolved.member(member_index),
                 rename,
                 want_why,
                 WhyReferrer::File(FileId::from_usize_unchecked(member_index)),

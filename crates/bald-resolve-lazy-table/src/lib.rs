@@ -49,6 +49,35 @@ struct LazyEntry {
     state: std::sync::atomic::AtomicU8,
 }
 
+/// A resolved table entry. The table is never restructured while drained, so
+/// a worklist can carry entries instead of re-probing names.
+#[derive(Clone, Copy)]
+pub struct EntryRef<'table>(&'table LazyEntry);
+
+impl<'table> EntryRef<'table> {
+    #[inline]
+    pub fn state(self) -> &'table std::sync::atomic::AtomicU8 {
+        &self.0.state
+    }
+
+    #[inline]
+    pub fn state_and_members(self) -> (u8, MemberIndex, Option<MemberIndex>) {
+        (
+            self.0.state.load(std::sync::atomic::Ordering::Relaxed),
+            self.0.any_member,
+            self.0.real_member,
+        )
+    }
+
+    #[inline]
+    pub fn as_match(self) -> LazyMatch<'table> {
+        LazyMatch {
+            state: &self.0.state,
+            member: self.0.any_member,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct LazyMatch<'table> {
     pub state: &'table std::sync::atomic::AtomicU8,
@@ -87,6 +116,18 @@ impl LazyTable {
                 state: &entry.state,
                 member: entry.any_member,
             })
+    }
+
+    #[inline]
+    pub fn entry(&self, hash: u64, confirm: u64, name_len: usize) -> Option<EntryRef<'_>> {
+        if !self.may_contain(hash) {
+            return None;
+        }
+        self.shards[(hash as usize) & self.shard_mask]
+            .find(confirm, |entry| {
+                same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
+            })
+            .map(EntryRef)
     }
 
     #[inline]
