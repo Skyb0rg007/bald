@@ -74,7 +74,7 @@ pub fn compute(
         .collect();
     let classes = refine_classes(files, &candidates, arch);
     Ok(classes
-        .iter()
+        .par_iter()
         .enumerate()
         .filter(|&(i, &representative)| i != representative as usize)
         .map(|(i, &representative)| {

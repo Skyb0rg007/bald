@@ -2,6 +2,7 @@
 use bald_parallel_write::SharedMut;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 /// Refinement only splits existing classes.
 /// Input classes must name the earliest node in each exact initial partition;
@@ -13,7 +14,7 @@ use rustc_hash::FxHashMap;
 /// affected class: visiting only individual affected nodes could split equals.
 pub fn refine_classes<D: Iterator<Item = usize>>(
     mut classes: Vec<u32>,
-    dependencies: impl Fn(usize) -> D,
+    dependencies: impl Fn(usize) -> D + Sync,
     hash: impl Fn(usize, &[u32]) -> u64 + Sync,
     equal: impl Fn(usize, usize, &[u32]) -> bool + Sync,
 ) -> Vec<u32> {
@@ -55,29 +56,44 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
     }
     // A compact reverse adjacency index avoids one allocation per candidate.
     // Initial singletons can never change or split, so omit both their incoming
-    // and outgoing work. Repeated edges are harmless; class scheduling dedups.
-    let mut offsets = vec![0usize; n + 1];
-    for &node in &active {
+    // and outgoing work. Repeated edges are harmless; class scheduling dedups,
+    // and the order within one target's dependents never matters: scheduling
+    // visits whole classes and sorts the next active set. Both passes over the
+    // edges therefore run in parallel.
+    let live_target = |target: usize| sizes[classes[target] as usize] > 1;
+    let counts: Vec<AtomicU32> = (0..=n).into_par_iter().map(|_| AtomicU32::new(0)).collect();
+    active.par_iter().for_each(|&node| {
         for target in dependencies(node) {
-            if sizes[classes[target] as usize] > 1 {
-                offsets[target + 1] += 1;
+            if live_target(target) {
+                counts[target + 1].fetch_add(1, Ordering::Relaxed);
             }
         }
-    }
+    });
+    let mut offsets: Vec<usize> = counts
+        .into_par_iter()
+        .map(|count| count.into_inner() as usize)
+        .collect();
     for i in 0..n {
         offsets[i + 1] += offsets[i];
     }
-    let mut dependents = vec![0u32; offsets[n]];
-    let mut cursors = offsets[..n].to_vec();
-    for &node in &active {
+    let slots: Vec<AtomicU32> = (0..offsets[n])
+        .into_par_iter()
+        .map(|_| AtomicU32::new(0))
+        .collect();
+    let cursors: Vec<AtomicUsize> = offsets[..n]
+        .par_iter()
+        .map(|&offset| AtomicUsize::new(offset))
+        .collect();
+    active.par_iter().for_each(|&node| {
         for target in dependencies(node) {
-            if sizes[classes[target] as usize] > 1 {
-                dependents[cursors[target]] = node as u32;
-                cursors[target] += 1;
+            if live_target(target) {
+                let at = cursors[target].fetch_add(1, Ordering::Relaxed);
+                slots[at].store(node as u32, Ordering::Relaxed);
             }
         }
-    }
+    });
     drop(cursors);
+    let dependents: Vec<u32> = slots.into_par_iter().map(AtomicU32::into_inner).collect();
     drop(sizes);
     // Intrusive membership lists let a split rebuild only the classes visited
     // in this round. Every active class contains all its current members.
