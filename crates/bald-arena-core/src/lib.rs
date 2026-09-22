@@ -296,6 +296,8 @@ pub struct AlignArena {
     /// arenas give every worker its own head, so linking a value is a plain
     /// worker-local pointer update rather than a contended atomic operation.
     drops: std::cell::Cell<*const DropHead>,
+    /// Blocks this arena has mapped for its owner; sizes the next block.
+    blocks: std::cell::Cell<u32>,
 }
 
 impl AlignArena {
@@ -310,6 +312,8 @@ impl AlignArena {
     /// block takes a single fault instead (when THP is available; otherwise
     /// it degrades to ordinary pages with no correctness impact).
     const BLOCK: usize = 2 * 1024 * 1024;
+    /// Largest block growth step: 2 MiB << 4 = 32 MiB.
+    const MAX_BLOCK_SHIFT: u32 = 4;
     pub const fn new() -> Self {
         let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
         AlignArena {
@@ -317,6 +321,7 @@ impl AlignArena {
             cur: std::cell::Cell::new(dangling),
             end: std::cell::Cell::new(dangling),
             drops: std::cell::Cell::new(std::ptr::null()),
+            blocks: std::cell::Cell::new(0),
         }
     }
 
@@ -328,6 +333,7 @@ impl AlignArena {
             self.cur.set(dangling);
             self.end.set(dangling);
             self.drops.set(std::ptr::null());
+            self.blocks.set(0);
         }
     }
 
@@ -372,7 +378,14 @@ impl AlignArena {
         len: usize,
         need: usize,
     ) -> &'link mut [u8] {
-        let block = Self::map_block(storage, need.max(Self::BLOCK));
+        // Each block costs an mmap, alignment trims and advice, all under
+        // the process-wide mmap_lock that every other worker's page faults
+        // wait on. Double a busy arena's blocks up to 32 MiB: a 19k-input
+        // link mapped ~1,000 2 MiB blocks. Untouched tails cost no memory.
+        let blocks = self.blocks.get();
+        self.blocks.set(blocks.saturating_add(1));
+        let block_size = Self::BLOCK << blocks.min(Self::MAX_BLOCK_SHIFT);
+        let block = Self::map_block(storage, need.max(block_size));
         let start = block.bytes.as_mut_ptr();
         self.drops.set(block.drops);
         // SAFETY: fresh block of at least `need` bytes.
