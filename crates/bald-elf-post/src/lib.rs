@@ -40,6 +40,25 @@ fn build_gdb_index(
     gdb_index::build(&sections, input_pubs)
 }
 
+/// The end of an ELF64 image whose section-header table is its last part.
+fn elf64_end(image: &[u8]) -> Result<u64> {
+    let word = |at: usize, width: usize| -> Result<u64> {
+        let bytes = image.get(at..at + width).context("truncated ELF header")?;
+        let mut raw = [0u8; 8];
+        raw[..width].copy_from_slice(bytes);
+        Ok(u64::from_le_bytes(raw))
+    };
+    let (shoff, entsize, mut count) = (word(40, 8)?, word(58, 2)?, word(60, 2)?);
+    if count == 0 && shoff != 0 {
+        // Extended numbering keeps the count in section 0's sh_size.
+        count = word(usize::try_from(shoff)? + 32, 8)?;
+    }
+    count
+        .checked_mul(entsize)
+        .and_then(|size| shoff.checked_add(size))
+        .context("ELF section-header table overflows u64")
+}
+
 /// Add `.gdb_index` without reading and rewriting the whole output. Only the
 /// DWARF pages touched by the builder are faulted through the mapping; the
 /// resulting non-allocated section replaces the old ELF metadata tail.
@@ -59,6 +78,13 @@ fn add_gdb_index_in_place(
     let image = unsafe { memmap2::MmapOptions::new().map(&file) }
         .with_context(|| format!("cannot map {} to build .gdb_index", output.display()))?;
     let Some(index) = build_gdb_index(diagnostics, &image, input_pubs)? else {
+        // The writer may have kept a longer reused file for this step.
+        let end = elf64_end(&image)?;
+        drop(image);
+        if file.metadata()?.len() > end {
+            file.set_len(end)
+                .with_context(|| format!("cannot resize {}", output.display()))?;
+        }
         return Ok(());
     };
     let tail = debug_split::add_section_tail(

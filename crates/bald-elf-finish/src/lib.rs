@@ -468,6 +468,7 @@ pub fn finish_link_expanded<'link>(
             dynamic_linker: &args.elf.layout.dynamic_linker,
             debug_blobs: &debug_blobs,
             prepared_output: layout_prepopulate,
+            tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),
         })
     };
     // Pubnames omitted from the output are read from the inputs while the

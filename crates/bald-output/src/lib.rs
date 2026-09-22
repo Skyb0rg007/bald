@@ -131,6 +131,8 @@ pub struct WriteRequest<'a, 'link> {
     /// and `build_jobs` skips them, so nothing else writes those bytes.
     pub debug_blobs: &'a [DebugBlob],
     pub prepared_output: Option<LayoutPrepopulate>,
+    /// A post-link step rewrites the ELF tail and sets the final length.
+    pub tail_follows: bool,
 }
 
 struct SectionNames {
@@ -605,6 +607,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
         dynamic_linker: interp_path,
         debug_blobs,
         prepared_output,
+        tail_follows,
     } = request;
     let retained_merge_bytes = retained_merge_output_bytes(layout.sections.merge_writes.groups());
     let streaming_route = cfg!(target_os = "linux")
@@ -754,7 +757,14 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
         shoff + shnum * shdr_size(layout.target.arch)
     };
 
-    file.set_len(total_size)?;
+    // Shrinking a reused output truncates its dirty page cache, which ext4
+    // flushes synchronously first. When a post-link step rewrites the tail
+    // (an in-place .gdb_index), keep the longer file: that step sets the
+    // final length, normally the previous run's, and the bytes past
+    // `total_size` are never read as part of this image.
+    if !(reused && tail_follows && file.metadata()?.len() > total_size) {
+        file.set_len(total_size)?;
+    }
     let MappedOutput {
         mut map,
         prepared_covers_output,
