@@ -391,11 +391,22 @@ impl RoutingPolicy {
     /// A complete input census can repay one pool from the start, avoiding
     /// bootstrap/post transitions chosen from a short prefix.
     #[inline]
-    pub fn full_input_single_pool(self, bytes: u64, capacity: usize) -> Option<usize> {
-        // 1-2 GiB inputs used to fall back to staged routing, which kept
-        // Chrome's release links at 16 workers; 32 measured 15% faster there.
+    pub fn full_input_single_pool(
+        self,
+        bytes: u64,
+        inputs: usize,
+        capacity: usize,
+    ) -> Option<usize> {
+        // Staged routing kept 1-2 GiB Chrome release links at 16 workers; 32
+        // measured 15% faster. Tens of thousands of small objects keep 40
+        // busy (1-7% faster); byte-heavy links of that shape lose to memory
+        // bandwidth (Chrome debug, 5.6 GiB: 4-11% slower at 40).
         let workers = if bytes >= 1 << 30 {
-            32
+            if inputs >= 16_384 && bytes < 4 << 30 {
+                40
+            } else {
+                32
+            }
         } else if bytes >= 512 << 20 {
             self.widths.expanded
         } else {
@@ -654,19 +665,50 @@ mod tests {
     }
 
     #[test]
+    fn many_small_inputs_widen_the_full_input_pool() {
+        for bytes in [1 << 30, (4 << 30) - 1] {
+            assert_eq!(
+                PRODUCTION.full_input_single_pool(bytes, 16_384, 48),
+                Some(40)
+            );
+        }
+        assert_eq!(
+            PRODUCTION.full_input_single_pool(4 << 30, 19_000, 48),
+            Some(32)
+        );
+        assert_eq!(
+            PRODUCTION.full_input_single_pool(2 << 30, 16_383, 48),
+            Some(32)
+        );
+        assert_eq!(PRODUCTION.full_input_single_pool(2 << 30, 19_000, 39), None);
+    }
+
+    #[test]
     fn full_input_single_pool_requires_complete_volume_and_capacity() {
         for bytes in [0, (512 << 20) - 1] {
-            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 48), None);
+            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 1_000, 48), None);
         }
         for bytes in [512 << 20, (1 << 30) - 1] {
-            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 15), None);
-            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 16), Some(16));
-            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 48), Some(16));
+            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 1_000, 15), None);
+            assert_eq!(
+                PRODUCTION.full_input_single_pool(bytes, 1_000, 16),
+                Some(16)
+            );
+            assert_eq!(
+                PRODUCTION.full_input_single_pool(bytes, 1_000, 48),
+                Some(16)
+            );
         }
         for bytes in [1 << 30, (2 << 30) - 1, 2 << 30, u64::MAX] {
-            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 31), None);
-            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 32), Some(32));
-            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 48), Some(32));
+            assert_eq!(PRODUCTION.full_input_single_pool(bytes, 1_000, 31), None);
+            assert_eq!(
+                PRODUCTION.full_input_single_pool(bytes, 1_000, 32),
+                Some(32)
+            );
+            assert_eq!(
+                PRODUCTION.full_input_single_pool(bytes, 1_000, 48),
+                Some(32)
+            );
         }
     }
 

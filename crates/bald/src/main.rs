@@ -417,10 +417,14 @@ fn run() -> std::result::Result<(), CliFailure> {
         bald_memory_advice::configure(input_bytes);
         bald_bumpalloc::prefer_huge_pages();
     }
-    let sized_threads = parsed
-        .common
-        .threads
-        .or_else(|| pool::full_input_single_workers(worker_environment, None, full_input_bytes));
+    let sized_threads = parsed.common.threads.or_else(|| {
+        pool::full_input_single_workers(
+            worker_environment,
+            None,
+            full_input_bytes,
+            parsed.common.inputs.len(),
+        )
+    });
     let automatic_route = input_estimate.and_then(|estimate| {
         elf_input
             .then(|| {

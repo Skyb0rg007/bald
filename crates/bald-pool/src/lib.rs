@@ -288,13 +288,14 @@ pub fn full_input_single_workers(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,
     bytes: Option<u64>,
+    inputs: usize,
 ) -> Option<usize> {
     if !allows_automatic_route(environment, requested) {
         return None;
     }
     let bytes = bytes?;
-    PRODUCTION.full_input_single_pool(bytes, usize::MAX)?;
-    PRODUCTION.full_input_single_pool(bytes, TopologySnapshot::current().physical_cores())
+    PRODUCTION.full_input_single_pool(bytes, inputs, usize::MAX)?;
+    PRODUCTION.full_input_single_pool(bytes, inputs, TopologySnapshot::current().physical_cores())
 }
 
 pub fn build_sized(
@@ -493,12 +494,17 @@ mod tests {
         let automatic = bald_env::WorkerConfig::default();
         for requested in [0, 1, 4, 16, 32, 96] {
             assert_eq!(
-                super::full_input_single_workers(automatic, Some(requested), Some(768 << 20)),
+                super::full_input_single_workers(
+                    automatic,
+                    Some(requested),
+                    Some(768 << 20),
+                    1_000,
+                ),
                 None
             );
         }
         assert_eq!(
-            super::full_input_single_workers(automatic, None, None),
+            super::full_input_single_workers(automatic, None, None, 1_000),
             None
         );
     }
