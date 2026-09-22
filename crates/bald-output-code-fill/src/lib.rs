@@ -87,12 +87,14 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     if jumbled.iter().any(|&j| j) {
         fills.retain(|&(sec, _, _)| !jumbled[sec.index()]);
         let mut pieces: Vec<(OutputSectionId, u64, u64)> = per_file
-            .iter()
-            .flatten()
-            .copied()
-            .filter(|&(sec, _, _)| jumbled[sec.index()])
+            .par_iter()
+            .flat_map_iter(|file| {
+                file.iter()
+                    .copied()
+                    .filter(|&(sec, _, _)| jumbled[sec.index()])
+            })
             .collect();
-        pieces.sort_unstable();
+        pieces.par_sort_unstable();
         let mut current: Option<(OutputSectionId, u64)> = None;
         for (s, off, size) in pieces {
             if current.is_none_or(|(section, _)| section != s) {
