@@ -1,0 +1,17 @@
+[package]
+name = "bald-input-libsearch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-load = { path = "../bald-input-load" }
+rustc-hash.workspace = true
+
+[dev-dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -9,6 +9,7 @@ use bald_error::{ErrorKind, ResultExt as _};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 
+use bald_input_libsearch::{LibrarySearch, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
 #[cfg(test)]
 use bald_input_name::{NameHashContext, c_str_hash, c_str_hash2, name_bytes_hash, name_confirm};
@@ -90,7 +91,7 @@ struct ExpansionPath<'link> {
 
 struct ExpansionContext<'work, 'link> {
     input: &'work InputContext<'link>,
-    lib_dirs: &'work [PathBuf],
+    libraries: &'work LibrarySearch<'work>,
     static_mode: bool,
     prefer_known_len: bool,
 }
@@ -103,8 +104,11 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     prefer_known_len: bool,
     collect_stats: bool,
 ) -> Result<ExpandedInputs<'link>> {
-    let paths: Vec<ExpansionPath<'link>> = inputs
-        .iter()
+    // Library search probes the filesystem; resolve inputs in parallel and
+    // report the first failure in command-line order.
+    let libraries = LibrarySearch::new(lib_dirs);
+    let paths: Vec<Result<ExpansionPath<'link>>> = inputs
+        .par_iter()
         .map(|input| {
             // A -l resolves static-only under the global -static or a positional
             // -Bstatic region; a directly-named file is taken as given
@@ -116,12 +120,8 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                     (retain_string(input_context.storage(), p.clone()), None)
                 }
                 InputKind::Lib(name) => {
-                    let resolved = find_library(
-                        input_context,
-                        name,
-                        lib_dirs,
-                        static_mode || input.link_static,
-                    )?;
+                    let resolved =
+                        libraries.find(input_context, name, static_mode || input.link_static)?;
                     // -lfoo and -l:filename name a searched library rather
                     // than directly naming the path found below a -L entry.
                     // If it is a DSO without DT_SONAME, GNU records
@@ -158,10 +158,11 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 lazy: input.lazy && !input.whole_archive,
             })
         })
-        .collect::<Result<_>>()?;
+        .collect();
+    let paths = paths.into_iter().collect::<Result<Vec<_>>>()?;
     let context = ExpansionContext {
         input: input_context,
-        lib_dirs,
+        libraries: &libraries,
         static_mode,
         prefer_known_len,
     };
@@ -669,7 +670,9 @@ fn expand_input_script<'link>(
     let mut object_bytes = 0u64;
     for entry in entries {
         let resolved = if let Some(lib) = entry.path.strip_prefix("-l") {
-            find_library(context.input, lib, context.lib_dirs, context.static_mode)?
+            context
+                .libraries
+                .find(context.input, lib, context.static_mode)?
         } else {
             let direct = context
                 .input
@@ -679,7 +682,8 @@ fn expand_input_script<'link>(
             } else {
                 probe(context.input, parent.join(&entry.path)).unwrap_or_else(|_| {
                     context
-                        .lib_dirs
+                        .libraries
+                        .dirs()
                         .iter()
                         .map(|dir| dir.join(&entry.path))
                         .find_map(|candidate| probe(context.input, candidate).ok())
@@ -833,53 +837,6 @@ fn detect_kind(data: &[u8]) -> Kind {
 /// `exists`, with failed probes fed to the null-link ledger: `-l`
 /// resolution is a function of which candidate paths exist, so a file
 /// APPEARING at an earlier-probed path must defeat the null link.
-fn probe(input_context: &InputContext<'_>, path: PathBuf) -> std::result::Result<PathBuf, PathBuf> {
-    if path.exists() {
-        Ok(path)
-    } else {
-        // --verbose: the misses are the interesting half — this is the trace
-        // someone reads to find out why a -l did not resolve to the library
-        // they meant.
-        if input_context.verbose() {
-            eprintln!("bald: attempt to open {} failed", path.display());
-        }
-        cache::note_miss(input_context.cache_recorder(), &path);
-        Err(path)
-    }
-}
-
-fn find_library(
-    input_context: &InputContext<'_>,
-    name: &str,
-    dirs: &[PathBuf],
-    static_mode: bool,
-) -> Result<PathBuf> {
-    // "-l:exact_filename" searches for the literal name.
-    if let Some(exact) = name.strip_prefix(':') {
-        for dir in dirs {
-            if let Ok(path) = probe(input_context, dir.join(exact)) {
-                return Ok(path);
-            }
-        }
-        bail!("cannot find -l{name}");
-    }
-    // GNU search order per directory: lib<name>.so then lib<name>.a
-    // (reversed under -static, which forbids .so entirely).
-    for dir in dirs {
-        if !static_mode && let Ok(so) = probe(input_context, dir.join(format!("lib{name}.so"))) {
-            return Ok(so);
-        }
-        if let Ok(a) = probe(input_context, dir.join(format!("lib{name}.a"))) {
-            return Ok(a);
-        }
-    }
-    bail!(
-        "cannot find -l{name} (searched {} director{})",
-        dirs.len(),
-        if dirs.len() == 1 { "y" } else { "ies" }
-    );
-}
-
 #[cfg(test)]
 mod hash_tests {
     use super::*;

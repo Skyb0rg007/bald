@@ -1097,6 +1097,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-dedup",
  "bald-input-elf32",
+ "bald-input-libsearch",
  "bald-input-load",
  "bald-input-name",
  "bald-input-parse",
@@ -1268,6 +1269,18 @@ dependencies = [
  "bald-macho",
  "bald-macho-fat",
  "bald-macho-read",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-input-libsearch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-input-cache-state",
+ "bald-input-load",
+ "bald-input-storage",
+ "rustc-hash",
  "tempfile",
 ]
 
