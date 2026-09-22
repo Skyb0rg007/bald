@@ -20,27 +20,18 @@ use bald_layout_script_types::OutSecs;
 use bald_ragged_table::RaggedTable;
 use bald_resolve_types::{Definition, Resolution};
 
-/// Identity of one deduplicated fragment before GC compacts shard-local
-/// offsets. The layout matches the old `(name, shard, offset)` tuple.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct MergeFragmentKey {
-    name: MergeNameId,
-    shard: u32,
-    offset: u32,
-}
-
-const _: [(); 12] = [(); std::mem::size_of::<MergeFragmentKey>()];
-
 type MergeStreams<'link> = Vec<(OutputSectionId, Vec<MergeWrite<'link>>)>;
 
-enum FragmentLiveness {
-    Dense(Vec<Vec<Vec<u64>>>),
-    Sparse(FxHashSet<MergeFragmentKey>),
+/// Deduplicated-fragment liveness for one content shard, keyed by canonical
+/// output name and old shard-local offset. Shards are disjoint, so each is
+/// filled and queried by its own worker.
+enum ShardLiveness {
+    Dense(Vec<Vec<u64>>),
+    Sparse(FxHashSet<(MergeNameId, u32)>),
 }
 
-impl FragmentLiveness {
-    fn new<const OFFSETS: usize>(pd: &PreDedupN<'_, OFFSETS>, whole: &[bool]) -> Self {
+impl ShardLiveness {
+    fn new_all<const OFFSETS: usize>(pd: &PreDedupN<'_, OFFSETS>, whole: &[bool]) -> Vec<Self> {
         let bytes: u64 = pd
             .shards
             .iter()
@@ -57,11 +48,12 @@ impl FragmentLiveness {
             .sum();
         // A bit per possible byte offset avoids repeated hashing for dense
         // string pools. Keep sparse lookup for unusually long fragments.
-        if bytes <= 64 << 20 && bytes <= fragments as u64 * 128 {
-            Self::Dense(
-                pd.shards
-                    .iter()
-                    .map(|shard| {
+        let dense = bytes <= 64 << 20 && bytes <= fragments as u64 * 128;
+        pd.shards
+            .iter()
+            .map(|shard| {
+                if dense {
+                    Self::Dense(
                         shard
                             .sizes
                             .iter()
@@ -73,35 +65,32 @@ impl FragmentLiveness {
                                     vec![0; size.div_ceil(64) as usize]
                                 }
                             })
-                            .collect()
-                    })
-                    .collect(),
-            )
-        } else {
-            Self::Sparse(FxHashSet::default())
-        }
+                            .collect(),
+                    )
+                } else {
+                    Self::Sparse(FxHashSet::default())
+                }
+            })
+            .collect()
     }
 
-    fn insert(&mut self, key: MergeFragmentKey) {
+    fn insert(&mut self, name: MergeNameId, offset: u32) {
         match self {
-            Self::Dense(shards) => {
-                shards[key.shard as usize][key.name.index()][key.offset as usize / 64] |=
-                    1 << (key.offset % 64);
+            Self::Dense(names) => {
+                names[name.index()][offset as usize / 64] |= 1 << (offset % 64);
             }
             Self::Sparse(set) => {
-                set.insert(key);
+                set.insert((name, offset));
             }
         }
     }
 
-    fn contains(&self, key: &MergeFragmentKey) -> bool {
+    fn contains(&self, name: MergeNameId, offset: u32) -> bool {
         match self {
-            Self::Dense(shards) => {
-                shards[key.shard as usize][key.name.index()][key.offset as usize / 64]
-                    & (1 << (key.offset % 64))
-                    != 0
+            Self::Dense(names) => {
+                names[name.index()][offset as usize / 64] & (1 << (offset % 64)) != 0
             }
-            Self::Sparse(set) => set.contains(key),
+            Self::Sparse(set) => set.contains(&(name, offset)),
         }
     }
 }
@@ -340,58 +329,50 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
 
     // Convert occurrence liveness to deduplicated-fragment liveness. The key
     // is (canonical output name, content shard, old shard-local offset): one
-    // live duplicate therefore keeps its single shared output copy.
-    let mut live_unique = FragmentLiveness::new(pd, &wholly_live_names);
-    for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
-        if wholly_live_names[pd.sec_ni[si].index()] {
-            continue;
-        }
-        let frags = pd.fragments(si);
-        for sh in 0..SHARDS {
-            for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                if live[si][e.fi.index()] {
-                    live_unique.insert(MergeFragmentKey {
-                        name: pd.sec_ni[si],
-                        shard: sh as u32,
-                        offset: frags[e.fi.index()].out_off,
-                    });
+    // live duplicate therefore keeps its single shared output copy. Every
+    // pass below touches one content shard's fragments per worker.
+    let mut live_unique = ShardLiveness::new_all(pd, &wholly_live_names);
+    let pd_view = &*pd;
+    let (owners, kept) = live_unique
+        .par_iter_mut()
+        .enumerate()
+        .map(|(sh, shard_live)| {
+            for (si, &(scan, offsets)) in pd_view.scanned.iter().enumerate() {
+                let name = pd_view.sec_ni[si];
+                if wholly_live_names[name.index()] {
+                    continue;
+                }
+                let frags = pd_view.fragments(si);
+                for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                    if live[si][e.fi.index()] {
+                        shard_live.insert(name, frags[e.fi.index()].out_off);
+                    }
                 }
             }
-        }
-    }
-
-    let mut owners = 0usize;
-    let mut kept = 0usize;
-    for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
-        if pd.representatives[si].index() != si {
-            continue;
-        }
-        let name = pd.sec_ni[si];
-        if wholly_live_names[name.index()] {
-            continue;
-        }
-        let frags = pd.fragments(si);
-        for sh in 0..SHARDS {
-            for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                let f = frags[e.fi.index()];
-                if f.owned {
-                    owners += 1;
-                    kept += live_unique.contains(&MergeFragmentKey {
-                        name,
-                        shard: sh as u32,
-                        offset: f.out_off,
-                    }) as usize;
+            let (mut owners, mut kept) = (0usize, 0usize);
+            for (si, &(scan, offsets)) in pd_view.scanned.iter().enumerate() {
+                let name = pd_view.sec_ni[si];
+                if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
+                    continue;
+                }
+                let frags = pd_view.fragments(si);
+                for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                    let f = frags[e.fi.index()];
+                    if f.owned {
+                        owners += 1;
+                        kept += shard_live.contains(name, f.out_off) as usize;
+                    }
                 }
             }
-        }
-    }
+            (owners, kept)
+        })
+        .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
     if kept == owners {
         return Ok(None);
     }
 
     // Reassign compact shard-local offsets in the original owner order, then
     // rewrite every duplicate's map through the same table.
-    let mut remap: FxHashMap<MergeFragmentKey, u32> = FxHashMap::default();
     // Fragment GC replaces every shard's size table. Move the old tables
     // into the compaction workspace instead of copying them; they are put
     // back after the fragment offsets have been rewritten.
@@ -400,71 +381,67 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         .iter_mut()
         .map(|shard| std::mem::take(&mut shard.sizes))
         .collect();
-    for sizes in &mut new_sizes {
-        for (ni, size) in sizes.iter_mut().enumerate() {
-            if !wholly_live_names[ni] {
-                *size = 0;
+    let pd_view = &*pd;
+    let remaps: Vec<FxHashMap<(MergeNameId, u32), u32>> = new_sizes
+        .par_iter_mut()
+        .zip(&live_unique)
+        .enumerate()
+        .map(|(sh, (sizes, shard_live))| {
+            for (ni, size) in sizes.iter_mut().enumerate() {
+                if !wholly_live_names[ni] {
+                    *size = 0;
+                }
             }
-        }
-    }
-    for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
-        if pd.representatives[si].index() != si {
-            continue;
-        }
-        let name = pd.sec_ni[si];
-        if wholly_live_names[name.index()] {
-            continue;
-        }
-        let section = merge_inputs[si];
-        let align = files[section.file().index()].sections[section.section().index()]
-            .sh_addralign
-            .max(1);
-        let frags = pd.fragments(si);
-        for sh in 0..SHARDS {
-            for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                let f = frags[e.fi.index()];
-                let key = MergeFragmentKey {
-                    name,
-                    shard: sh as u32,
-                    offset: f.out_off,
-                };
-                if !f.owned || !live_unique.contains(&key) {
+            let mut remap = FxHashMap::default();
+            for (si, &(scan, offsets)) in pd_view.scanned.iter().enumerate() {
+                let name = pd_view.sec_ni[si];
+                if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
                     continue;
                 }
-                let local = &mut new_sizes[sh][name.index()];
-                let new = align_up(*local, align);
-                *local = new + f.len as u64;
-                remap.insert(key, new as u32);
+                let section = merge_inputs[si];
+                let align = files[section.file().index()].sections[section.section().index()]
+                    .sh_addralign
+                    .max(1);
+                let frags = pd_view.fragments(si);
+                for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                    let f = frags[e.fi.index()];
+                    if !f.owned || !shard_live.contains(name, f.out_off) {
+                        continue;
+                    }
+                    let local = &mut sizes[name.index()];
+                    let new = align_up(*local, align);
+                    *local = new + f.len as u64;
+                    remap.insert((name, f.out_off), new as u32);
+                }
             }
-        }
-    }
-    for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
-        if pd.representatives[si].index() != si {
-            continue;
-        }
-        let name = pd.sec_ni[si];
-        if wholly_live_names[name.index()] {
-            continue;
-        }
-        let table = pd.frag_table_of[si].index();
-        let frags = &mut pd.frag_tables[table];
-        for sh in 0..SHARDS {
-            for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                let f = &mut frags[e.fi.index()];
-                match remap.get(&MergeFragmentKey {
-                    name,
-                    shard: sh as u32,
-                    offset: f.out_off,
-                }) {
-                    Some(&new) => f.out_off = new,
-                    None => {
-                        f.out_off = 0;
-                        f.owned = false;
+            remap
+        })
+        .collect();
+    drop(live_unique);
+    let (scanned, sec_ni, representatives) = (&pd.scanned, &pd.sec_ni, &pd.representatives);
+    pd.frag_tables
+        .par_iter_mut()
+        .zip(&pd.frag_table_sections)
+        .for_each(|(frags, &owner)| {
+            let si = owner.index();
+            let name = sec_ni[si];
+            if representatives[si].index() != si || wholly_live_names[name.index()] {
+                return;
+            }
+            let (scan, offsets) = scanned[si];
+            for (sh, remap) in remaps.iter().enumerate() {
+                for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                    let f = &mut frags[e.fi.index()];
+                    match remap.get(&(name, f.out_off)) {
+                        Some(&new) => f.out_off = new,
+                        None => {
+                            f.out_off = 0;
+                            f.owned = false;
+                        }
                     }
                 }
             }
-        }
-    }
+        });
     for (sh, sizes) in new_sizes.into_iter().enumerate() {
         pd.shards[sh].sizes = sizes;
         // Coalesced runs for a compacted name cannot be filtered safely, but
