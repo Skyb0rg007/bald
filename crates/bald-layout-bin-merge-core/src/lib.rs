@@ -221,12 +221,34 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
     // validated `data` mapping, whereas two unrelated mappings may happen to
     // be adjacent in the virtual address space.
     let first_write = writes.as_ref().map_or(0, |writes| writes.len());
+    // Empty C strings are by far the most repeated fragment (Godot: 150k of
+    // one shard's 185k), and they all route to one shard. Remember the
+    // one-byte fragment this call last resolved so repeats skip the probe.
+    let mut last_byte: Option<(u8, u32)> = None;
     for &FragScan { h, fi, in_off, len } in own {
         debug_assert!(in_off as usize + len as usize <= data.len());
         // Fresh scans construct each range while walking `data`; cached scans
         // validate it once at decode.
         let frag =
             unsafe { std::slice::from_raw_parts(data.as_ptr().add(in_off as usize), len as usize) };
+        if len == 1
+            && let Some((byte, out)) = last_byte
+            && frag[0] == byte
+        {
+            // SAFETY: `fi < output.len`, and this shard is the only writer.
+            unsafe {
+                output.write(
+                    fi.index(),
+                    MergeFrag {
+                        in_off,
+                        out_off: out,
+                        len,
+                        owned: false,
+                    },
+                );
+            }
+            continue;
+        }
         let (out, owned) = match table.entry(
             h,
             |e| {
@@ -260,6 +282,9 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
                 (o, true)
             }
         };
+        if len == 1 {
+            last_byte = Some((frag[0], out as u32));
+        }
         debug_assert!(fi.index() < output.len());
         // SAFETY: `fi < output.len`, and this shard is the only writer of this slot.
         unsafe {
