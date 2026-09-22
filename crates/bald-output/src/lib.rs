@@ -590,11 +590,13 @@ fn discard_output_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
     false
 }
 
-pub fn write(request: WriteRequest<'_, '_>) -> bald_error::Result<()> {
+pub fn write(
+    request: WriteRequest<'_, '_>,
+) -> bald_error::Result<Option<bald_output_unmap::PendingUnmap>> {
     write_inner(request).with_kind(ErrorKind::InternalInvariant)
 }
 
-fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
+fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap::PendingUnmap>> {
     let WriteRequest {
         output_transaction,
         storage,
@@ -879,17 +881,19 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<()> {
     // racy — the benchmark harness caught it immediately.
     //
     // On Linux, fresh outputs discard the completed mapping's PTEs in
-    // parallel before the final unmap. Reused outputs use the ordinary unmap:
-    // separate parallel advice adds overhead on their already-populated pages. MADV_DONTNEED on a shared file mapping keeps the page-cache
-    // contents (including dirty output bytes); it only drops this process's
-    // translations. The final drop below still releases the inode writecount
-    // before the caller is notified, while having far fewer PTEs left to tear
-    // down serially.
+    // parallel first (MADV_DONTNEED keeps the dirty page-cache bytes); reused
+    // outputs' populated pages only pay extra for that advice. The drop below
+    // still releases the writecount before the caller is notified. When
+    // .gdb_index is built from this image next, the caller joins a background
+    // teardown after that build instead.
+    if tail_follows {
+        return Ok(Some(bald_output_unmap::discard_in_background(map)));
+    }
     if !reused {
         discard_output_pages(out, streaming_write);
     }
     drop(map);
-    Ok(())
+    Ok(None)
 }
 
 #[cfg(test)]

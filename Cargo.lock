@@ -3072,6 +3072,7 @@ dependencies = [
  "bald-output-policy",
  "bald-output-prepare",
  "bald-output-tail",
+ "bald-output-unmap",
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-resolve-types",
@@ -3600,6 +3601,14 @@ dependencies = [
  "bytemuck",
  "libc",
  "rayon",
+]
+
+[[package]]
+name = "bald-output-unmap"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "memmap2",
 ]
 
 [[package]]

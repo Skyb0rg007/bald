@@ -1,0 +1,95 @@
+//! Background teardown of a completed writable output mapping.
+//!
+//! Unmapping a multi-GiB output marks every written page dirty again under
+//! the file's page-cache lock, one page at a time. When the link still has
+//! parallel work after the write (building `.gdb_index` from the image),
+//! that serial teardown can run beside it instead of before it.
+
+use memmap2::MmapMut;
+
+/// A completed output mapping being discarded on another thread. The mapping
+/// holds the file's write count, so the owner must be joined (or dropped,
+/// which joins) before the output is reported complete: a build that then
+/// executes the output would otherwise see ETXTBSY.
+pub struct PendingUnmap(Option<std::thread::JoinHandle<()>>);
+
+impl PendingUnmap {
+    /// Wait until the mapping is gone.
+    pub fn join(mut self) {
+        self.wait();
+    }
+
+    fn wait(&mut self) {
+        if let Some(handle) = self.0.take() {
+            // The thread only issues advice and unmaps; a panic there leaves
+            // nothing to recover, and the mapping is gone either way.
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for PendingUnmap {
+    fn drop(&mut self) {
+        self.wait();
+    }
+}
+
+/// Drop `map` on a new thread. Its translations are discarded in bounded
+/// chunks first: each chunk holds the process's mmap lock only for reading,
+/// so another thread can map the finished file between chunks.
+pub fn discard_in_background(map: MmapMut) -> PendingUnmap {
+    let handle = std::thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        {
+            const CHUNK: usize = 64 << 20;
+            let base = map.as_ptr() as usize;
+            let len = map.len();
+            let mut offset = 0;
+            while offset < len {
+                let bytes = CHUNK.min(len - offset);
+                // SAFETY: a page-aligned range inside this owned mapping.
+                // MADV_DONTNEED on a shared file mapping keeps the page-cache
+                // contents, dirty output bytes included; it only drops this
+                // process's translations, which nothing else uses.
+                unsafe {
+                    libc::madvise(
+                        (base + offset) as *mut libc::c_void,
+                        bytes,
+                        libc::MADV_DONTNEED,
+                    );
+                }
+                offset += bytes;
+            }
+        }
+        drop(map);
+    });
+    PendingUnmap(Some(handle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::discard_in_background;
+
+    #[test]
+    fn written_bytes_survive_background_discard() {
+        let dir = std::env::temp_dir().join(format!("bald-unmap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        file.set_len(3 << 20).unwrap();
+        let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
+        for (index, byte) in map.iter_mut().enumerate() {
+            *byte = (index % 251) as u8;
+        }
+        discard_in_background(map).join();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.iter().enumerate().all(|(i, &b)| b == (i % 251) as u8));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

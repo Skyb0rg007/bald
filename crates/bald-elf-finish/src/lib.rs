@@ -489,7 +489,7 @@ pub fn finish_link_expanded<'link>(
     } else {
         rayon::join(write, collect_pubs)
     };
-    written?;
+    let pending_unmap = written?;
     let input_pubs = input_pubs?;
     // --oformat binary: the ELF that was just written is the source of the
     // image, not the deliverable.
@@ -507,6 +507,10 @@ pub fn finish_link_expanded<'link>(
             input_pubs.as_ref(),
         )?;
         timer.phase("debug-split");
+    }
+    // The output mapping must be gone before the link reports completion.
+    if let Some(pending) = pending_unmap {
+        pending.join();
     }
 
     // Let the plugin delete its temporary object files now the output exists.
