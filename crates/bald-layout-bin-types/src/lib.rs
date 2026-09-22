@@ -48,33 +48,42 @@ pub struct Bin<'link> {
 
 impl<'link> Bin<'link> {
     /// Duplicate a finished binning for another address assignment. Only the
-    /// placement tables live in link storage; everything else is owned.
+    /// placement tables live in link storage; everything else is owned. The
+    /// merge write plan is not copied: address assignment only carries it
+    /// into the layout, so a caller retrying layout moves the real plan into
+    /// whichever duplicate becomes final.
     pub fn duplicate(&self, storage: &'link bald_input_storage::LinkStorage) -> Self {
-        let placements = self
-            .placements
-            .iter()
-            .map(|table| {
-                storage.with_arena(|arena| {
-                    let fill = Placement {
-                        out_sec: bald_layout_placement::DROPPED,
-                        offset: 0,
-                    };
-                    let copy = arena.slice(table.len(), fill);
-                    copy.copy_from_slice(table);
-                    copy
-                })
-            })
-            .collect();
+        use rayon::prelude::*;
+        let (placements, merge) = rayon::join(
+            || {
+                self.placements
+                    .par_iter()
+                    .map(|table| {
+                        storage.with_arena(|arena| {
+                            let fill = Placement {
+                                out_sec: bald_layout_placement::DROPPED,
+                                offset: 0,
+                            };
+                            let copy = arena.slice(table.len(), fill);
+                            copy.copy_from_slice(table);
+                            copy
+                        })
+                    })
+                    .collect()
+            },
+            || {
+                self.merge
+                    .par_iter()
+                    .map(|map| map.duplicate(storage))
+                    .collect()
+            },
+        );
         Self {
             outsecs: self.outsecs.clone(),
             placements,
-            merge: self
-                .merge
-                .iter()
-                .map(|map| map.duplicate(storage))
-                .collect(),
+            merge,
             merge_inputs: self.merge_inputs.clone(),
-            merge_writes: self.merge_writes.clone(),
+            merge_writes: MergeWritePlan::default(),
             many_merge_frags: self.many_merge_frags,
             common_offsets: self.common_offsets.clone(),
             common_sec: self.common_sec,

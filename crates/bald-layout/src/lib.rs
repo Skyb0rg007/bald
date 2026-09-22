@@ -410,6 +410,7 @@ fn compute_inner<'link>(
         return Ok(layout);
     }
     let range = retry.aarch64_branch_range;
+    let mut layout = layout;
     if !veneer::has_out_of_range(
         files,
         veneer::VeneerLayout {
@@ -420,6 +421,11 @@ fn compute_inner<'link>(
         range,
     )? {
         return Ok(layout);
+    }
+    // This layout is only a planning input now. Duplicates carry no merge
+    // write plan; move the real one into the state the final retry consumes.
+    if let Some(base) = retained.as_mut() {
+        base.bin.merge_writes = std::mem::take(&mut layout.sections.merge_writes);
     }
 
     // Plan every executable output section with a single forward scan. Calls
@@ -480,6 +486,9 @@ fn compute_inner<'link>(
             range,
             &veneer_plan,
         )?;
+    } else if let Some(base) = retained.take() {
+        // The first thunked layout is final; give it the real write plan.
+        layout.sections.merge_writes = base.bin.merge_writes;
     }
     veneer::finalize(
         &layout.sections.outsecs,

@@ -277,24 +277,31 @@ fn classify_undefined<'link>(
     let mut have_section = |name: &[u8]| -> bool {
         alloc_section_names
             .get_or_insert_with(|| {
-                let mut names = FxHashSet::default();
-                for object in inputs.files {
-                    for section in object.sections {
-                        if section.sh_flags & SHF_ALLOC != 0 {
-                            let name = object.section_name(section);
-                            // start_stop_target accepts only C identifiers. Most
-                            // function/data sections begin with '.', so avoid
-                            // hashing and retaining names that cannot match.
-                            if name
-                                .first()
-                                .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
-                            {
-                                names.insert(name);
+                // Debug links have millions of sections; name them in parallel.
+                let per_file: Vec<Vec<&'link [u8]>> = inputs
+                    .files
+                    .par_iter()
+                    .map(|object| {
+                        let mut names = Vec::new();
+                        for section in object.sections {
+                            if section.sh_flags & SHF_ALLOC != 0 {
+                                let name = object.section_name(section);
+                                // start_stop_target accepts only C identifiers.
+                                // Most function/data sections begin with '.', so
+                                // avoid hashing and retaining names that cannot
+                                // match.
+                                if name
+                                    .first()
+                                    .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+                                {
+                                    names.push(name);
+                                }
                             }
                         }
-                    }
-                }
-                names
+                        names
+                    })
+                    .collect();
+                per_file.into_iter().flatten().collect()
             })
             .contains(name)
     };

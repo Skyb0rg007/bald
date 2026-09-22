@@ -1861,6 +1861,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
+ "rayon",
 ]
 
 [[package]]

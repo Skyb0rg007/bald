@@ -216,7 +216,6 @@ impl<'link> MergeWrite<'link> {
     }
 }
 
-#[derive(Clone)]
 pub struct MergeWriteGroup<'link> {
     pub outsec: OutputSectionId,
     writes: Vec<MergeWrite<'link>>,
@@ -255,7 +254,7 @@ impl<'link> MergeWriteGroup<'link> {
 /// disjoint, and contained by their output sections. Keeping the groups
 /// behind this capability lets the output hot path use unchecked disjoint
 /// slices without re-walking every write after layout has finished.
-#[derive(Clone)]
+#[derive(Default)]
 pub struct MergeWritePlan<'link> {
     groups: Vec<MergeWriteGroup<'link>>,
 }
