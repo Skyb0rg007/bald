@@ -15,6 +15,15 @@ type MappingKey = (u64, u64, u64, i64, i64, i64, i64);
 #[cfg(target_os = "linux")]
 type SharedMapping<'a> = std::sync::Arc<std::sync::Mutex<Option<&'a [u8]>>>;
 
+#[cfg(target_os = "linux")]
+const LOAD_SHARDS: usize = 64;
+
+#[cfg(target_os = "linux")]
+fn load_shard(key: &impl std::hash::Hash) -> usize {
+    use std::hash::{BuildHasher, BuildHasherDefault};
+    BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(key) as usize % LOAD_SHARDS
+}
+
 /// Per-invocation state needed specifically while opening inputs.
 pub struct InputContext<'a> {
     storage: &'a LinkStorage,
@@ -26,11 +35,17 @@ pub struct InputContext<'a> {
     sysroot: Option<PathBuf>,
     random_mmap_input: std::sync::atomic::AtomicBool,
     cleanup_pool: std::sync::Mutex<Option<&'a rayon::ThreadPool>>,
+    // Both tables are touched once per mapped input by every loading worker;
+    // shard them so a debug link's thousands of large inputs do not queue on
+    // one mutex.
     #[cfg(target_os = "linux")]
-    mapped_inputs: std::sync::Mutex<Vec<&'a Mmap>>,
+    mapped_inputs: [std::sync::Mutex<Vec<&'a Mmap>>; LOAD_SHARDS],
     #[cfg(target_os = "linux")]
-    shared_mappings: std::sync::Mutex<rustc_hash::FxHashMap<MappingKey, SharedMapping<'a>>>,
+    shared_mappings:
+        [std::sync::Mutex<rustc_hash::FxHashMap<MappingKey, SharedMapping<'a>>>; LOAD_SHARDS],
     read_medium_windows_inputs: std::sync::atomic::AtomicBool,
+    /// Known-length inputs up to this size are read instead of mapped.
+    read_cutoff: usize,
 }
 
 impl<'a> InputContext<'a> {
@@ -53,11 +68,21 @@ impl<'a> InputContext<'a> {
             random_mmap_input: std::sync::atomic::AtomicBool::new(false),
             cleanup_pool: std::sync::Mutex::new(None),
             #[cfg(target_os = "linux")]
-            mapped_inputs: std::sync::Mutex::new(Vec::new()),
+            mapped_inputs: std::array::from_fn(|_| std::sync::Mutex::new(Vec::new())),
             #[cfg(target_os = "linux")]
-            shared_mappings: std::sync::Mutex::new(rustc_hash::FxHashMap::default()),
+            shared_mappings: std::array::from_fn(|_| {
+                std::sync::Mutex::new(rustc_hash::FxHashMap::default())
+            }),
             read_medium_windows_inputs: std::sync::atomic::AtomicBool::new(false),
+            read_cutoff: bald_performance_policy::input::PRODUCTION.read_cutoff(None),
         }
+    }
+
+    /// Size the read-versus-map cutoff from the link's total input size.
+    pub fn with_read_cutoff(mut self, total_input_bytes: Option<u64>) -> Self {
+        self.read_cutoff =
+            bald_performance_policy::input::PRODUCTION.read_cutoff(total_input_bytes);
+        self
     }
 
     #[inline]
@@ -136,7 +161,11 @@ impl<'a> InputContext<'a> {
         let _ = requested_workers;
         #[cfg(target_os = "linux")]
         {
-            let mappings = self.mapped_inputs.lock().unwrap_or_else(|p| p.into_inner());
+            let mappings: Vec<&Mmap> = self
+                .mapped_inputs
+                .iter()
+                .flat_map(|shard| shard.lock().unwrap_or_else(|p| p.into_inner()).clone())
+                .collect();
             // Below this scale, extra madvise calls and worker startup can
             // cost more than the ordinary teardown they replace.
             let mapped_bytes = mappings
@@ -391,19 +420,17 @@ fn mmap_opened_hinted<'link>(
         // Passing a known length to MmapOptions below suppresses its fstat;
         // below the cutoff it also turns the old probe+EOF read into one
         // exact read.
-        Some(len) if bald_performance_policy::input::PRODUCTION.read_known_length(len) => {
-            context.storage().with_arena(|arena| {
-                let buf = arena.alloc(len);
-                let n = read_full(file, buf)?;
-                if n != len {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::UnexpectedEof,
-                        "input changed size while being read",
-                    ));
-                }
-                Ok(Some(arena.shrink_last(buf, n, n)))
-            })
-        }
+        Some(len) if len <= context.read_cutoff => context.storage().with_arena(|arena| {
+            let buf = arena.alloc(len);
+            let n = read_full(file, buf)?;
+            if n != len {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "input changed size while being read",
+                ));
+            }
+            Ok(Some(arena.shrink_last(buf, n, n)))
+        }),
         Some(_) => Ok(None),
         // Tiny-object-shaped links avoid a stat entirely. A failed optimistic
         // read is abandoned: rewinding it would have to zero the bytes pread
@@ -411,7 +438,7 @@ fn mmap_opened_hinted<'link>(
         None => context.storage().with_arena(|arena| {
             let policy = bald_performance_policy::input::PRODUCTION;
             let probe = size_hint
-                .filter(|&hint| policy.read_known_length(hint))
+                .filter(|&hint| hint <= context.read_cutoff)
                 .map_or(policy.optimistic_read_bytes(), |hint| {
                     hint.max(policy.optimistic_read_bytes())
                 });
@@ -454,8 +481,7 @@ fn mmap_opened_hinted<'link>(
             meta.ctime(),
             meta.ctime_nsec(),
         );
-        let slot = context
-            .shared_mappings
+        let slot = context.shared_mappings[load_shard(&key)]
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .entry(key)
@@ -526,8 +552,7 @@ fn map_large<'link>(
     let mmap = context.storage().retain(mmap);
     #[cfg(target_os = "linux")]
     if mmap.len() >= 64 << 10 {
-        context
-            .mapped_inputs
+        context.mapped_inputs[load_shard(&(mmap.as_ptr() as usize))]
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .push(mmap);
@@ -647,7 +672,14 @@ mod tests {
         assert_eq!(data.as_ptr() as usize, pointers[0]);
         let unknown_length = mmap_opened(&context, Path::new("alias"), &alias, None, None).unwrap();
         assert_eq!(unknown_length.as_ptr(), data.as_ptr());
-        assert_eq!(context.mapped_inputs.lock().unwrap().len(), 1);
+        assert_eq!(
+            context
+                .mapped_inputs
+                .iter()
+                .map(|m| m.lock().unwrap().len())
+                .sum::<usize>(),
+            1
+        );
         assert_eq!(
             context.dependencies(),
             [PathBuf::from("first"), PathBuf::from("alias")]
@@ -673,7 +705,14 @@ mod tests {
         .unwrap();
         assert_eq!(grown.len(), 2 << 20);
         assert_ne!(grown.as_ptr(), data.as_ptr());
-        assert_eq!(context.mapped_inputs.lock().unwrap().len(), 3);
+        assert_eq!(
+            context
+                .mapped_inputs
+                .iter()
+                .map(|m| m.lock().unwrap().len())
+                .sum::<usize>(),
+            3
+        );
     }
 
     #[test]
@@ -698,7 +737,7 @@ mod tests {
                 false,
                 None,
             );
-            context.mapped_inputs.lock().unwrap().push(&map);
+            context.mapped_inputs[0].lock().unwrap().push(&map);
             for workers in [1, 4, 16] {
                 for (i, &offset) in positions.iter().enumerate() {
                     assert_eq!(map[offset as usize], i as u8 + 17);

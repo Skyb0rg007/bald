@@ -565,7 +565,8 @@ fn run() -> std::result::Result<(), CliFailure> {
         parsed.elf.linking.verbose,
         input_remap,
     )
-    .with_sysroot(parsed.elf.linking.sysroot.as_deref());
+    .with_sysroot(parsed.elf.linking.sysroot.as_deref())
+    .with_read_cutoff(full_input_bytes);
     let output_transaction = OutputTransaction::default();
     let execution = bald_elf_driver::LinkExecution {
         runtime: bald_elf_prepare::LinkRuntime {
