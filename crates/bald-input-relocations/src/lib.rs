@@ -52,10 +52,35 @@ pub fn parse<'link>(
                 SHT_CREL => {
                     let bytes = bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
                         .with_context(|| format!("{name}: bad CREL section"))?;
-                    storage.retain(
-                        crel::decode(bytes)
-                            .with_context(|| format!("{name}: invalid CREL relocation table"))?,
-                    )
+                    let invalid = || format!("{name}: invalid CREL relocation table");
+                    let count = crel::count(bytes).with_context(invalid)?;
+                    let out = storage.with_arena(|arena| arena.slice_uninit::<Rela>(count));
+                    let max_symbol = crel::decode_into(bytes, out).with_context(invalid)?;
+                    // SAFETY: decode_into initialized every record.
+                    let decoded: &'link [Rela] = unsafe { &*(out as *mut [_] as *const [Rela]) };
+                    let target = shdr.sh_info as usize;
+                    if count > 0
+                        && max_symbol >= nsyms
+                        && target < sections.len()
+                        && sections[target].sh_flags & SHF_ALLOC != 0
+                    {
+                        bail!(
+                            "{name}: relocation references symbol {} but the table has {}",
+                            decoded
+                                .iter()
+                                .find(|r| r.sym() >= nsyms)
+                                .map_or(max_symbol, Rela::sym),
+                            nsyms
+                        );
+                    }
+                    if target < sections.len() {
+                        if sections[target].sh_flags & SHF_ALLOC != 0 {
+                            alloc_rela_count -= relas[target].len();
+                            alloc_rela_count += decoded.len();
+                        }
+                        relas[target] = decoded;
+                    }
+                    continue;
                 }
                 _ => continue,
             };

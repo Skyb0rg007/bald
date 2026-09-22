@@ -1,21 +1,35 @@
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::Rela;
+use std::mem::MaybeUninit;
+
+/// Record count of a CREL table, validated against its size.
+pub(super) fn count(bytes: &[u8]) -> Result<usize> {
+    let mut rest = bytes;
+    let header = leb(&mut rest, false)?;
+    let count = usize::try_from(header >> 3).context("CREL count exceeds address space")?;
+    // Every record consumes at least one byte. Check before allocating.
+    if count > rest.len() {
+        bail!("truncated CREL records");
+    }
+    Ok(count)
+}
 
 // LLVM Object/ELF.h decodeCrel: the header carries count, addend presence,
 // and offset scale. Records delta-code offset, symbol, type, and addend.
-pub(super) fn decode(mut bytes: &[u8]) -> Result<Vec<Rela>> {
+/// Decode into `out`, which must hold exactly `count(bytes)` records, and
+/// return the largest symbol index seen.
+pub(super) fn decode_into(mut bytes: &[u8], out: &mut [MaybeUninit<Rela>]) -> Result<u32> {
     let header = leb(&mut bytes, false)?;
     let count = usize::try_from(header >> 3).context("CREL count exceeds address space")?;
-    // Every record consumes at least one byte. Check before allocating.
-    if count > bytes.len() {
-        bail!("truncated CREL records");
+    if count != out.len() {
+        bail!("CREL record count changed");
     }
     let addends = header & 4 != 0;
     let flags = if addends { 3 } else { 2 };
     let scale = (header & 3) as u32;
     let (mut offset, mut symbol, mut kind, mut addend) = (0u64, 0u32, 0u32, 0u64);
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
+    let mut max_symbol = 0u32;
+    for slot in out {
         let (&first, rest) = bytes.split_first().context("truncated CREL record")?;
         bytes = rest;
         let mut delta = u64::from(first & 0x7f) >> flags;
@@ -25,6 +39,7 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Vec<Rela>> {
         offset = offset.wrapping_add(delta);
         if first & 1 != 0 {
             symbol = symbol.wrapping_add(leb(&mut bytes, true)? as u32);
+            max_symbol = max_symbol.max(symbol);
         }
         if first & 2 != 0 {
             kind = kind.wrapping_add(leb(&mut bytes, true)? as u32);
@@ -32,7 +47,7 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Vec<Rela>> {
         if addends && first & 4 != 0 {
             addend = addend.wrapping_add(leb(&mut bytes, true)?);
         }
-        out.push(Rela {
+        slot.write(Rela {
             r_offset: offset.wrapping_shl(scale),
             r_info: (u64::from(symbol) << 32) | u64::from(kind),
             r_addend: addend as i64,
@@ -41,10 +56,38 @@ pub(super) fn decode(mut bytes: &[u8]) -> Result<Vec<Rela>> {
     if !bytes.is_empty() {
         bail!("trailing bytes in CREL table");
     }
-    Ok(out)
+    Ok(max_symbol)
 }
 
+#[cfg(test)]
+fn decode(bytes: &[u8]) -> Result<Vec<Rela>> {
+    let mut out = vec![MaybeUninit::uninit(); count(bytes)?];
+    decode_into(bytes, &mut out)?;
+    // SAFETY: decode_into initialized every record or returned an error.
+    Ok(out
+        .into_iter()
+        .map(|rela| unsafe { rela.assume_init() })
+        .collect())
+}
+
+#[inline]
 fn leb(bytes: &mut &[u8], signed: bool) -> Result<u64> {
+    // Most deltas fit one byte.
+    if let Some((&byte, rest)) = bytes.split_first()
+        && byte & 0x80 == 0
+    {
+        *bytes = rest;
+        let mut value = u64::from(byte);
+        if signed && byte & 0x40 != 0 {
+            value |= u64::MAX << 7;
+        }
+        return Ok(value);
+    }
+    leb_long(bytes, signed)
+}
+
+#[cold]
+fn leb_long(bytes: &mut &[u8], signed: bool) -> Result<u64> {
     let mut value = 0u64;
     for shift in (0..70).step_by(7) {
         let (&byte, rest) = bytes.split_first().context("truncated CREL LEB128 value")?;
