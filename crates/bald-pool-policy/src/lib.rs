@@ -392,9 +392,11 @@ impl RoutingPolicy {
     /// bootstrap/post transitions chosen from a short prefix.
     #[inline]
     pub fn full_input_single_pool(self, bytes: u64, capacity: usize) -> Option<usize> {
-        let workers = if bytes >= 2 << 30 {
+        // 1-2 GiB inputs used to fall back to staged routing, which kept
+        // Chrome's release links at 16 workers; 32 measured 15% faster there.
+        let workers = if bytes >= 1 << 30 {
             32
-        } else if ((512 << 20)..(1 << 30)).contains(&bytes) {
+        } else if bytes >= 512 << 20 {
             self.widths.expanded
         } else {
             return None;
@@ -653,7 +655,7 @@ mod tests {
 
     #[test]
     fn full_input_single_pool_requires_complete_volume_and_capacity() {
-        for bytes in [0, (512 << 20) - 1, 1 << 30, (2 << 30) - 1] {
+        for bytes in [0, (512 << 20) - 1] {
             assert_eq!(PRODUCTION.full_input_single_pool(bytes, 48), None);
         }
         for bytes in [512 << 20, (1 << 30) - 1] {
@@ -661,7 +663,7 @@ mod tests {
             assert_eq!(PRODUCTION.full_input_single_pool(bytes, 16), Some(16));
             assert_eq!(PRODUCTION.full_input_single_pool(bytes, 48), Some(16));
         }
-        for bytes in [2 << 30, u64::MAX] {
+        for bytes in [1 << 30, (2 << 30) - 1, 2 << 30, u64::MAX] {
             assert_eq!(PRODUCTION.full_input_single_pool(bytes, 31), None);
             assert_eq!(PRODUCTION.full_input_single_pool(bytes, 32), Some(32));
             assert_eq!(PRODUCTION.full_input_single_pool(bytes, 48), Some(32));
