@@ -41,12 +41,11 @@ struct TransactionState {
 
 /// Exact output files owned by one link invocation.
 ///
-/// Successful links retain their established direct-write path: no copy and
-/// no mandatory temporary inode. On failure, only an inode recorded after a
-/// successful open is removed. An old output which had to be renamed aside is
-/// restored instead of discarded. Superseded files are kept until the parent
-/// has observed success because unlinking a large resident image can otherwise
-/// dominate the visible link time.
+/// Successful links retain their established direct-write path: no copy and no mandatory temporary
+/// inode. On failure, only an inode recorded after a successful open is removed. An old output
+/// which had to be renamed aside is restored instead of discarded. Superseded files are kept until
+/// the parent has observed success because unlinking a large resident image can otherwise dominate
+/// the visible link time.
 #[derive(Default)]
 pub struct OutputTransaction(std::sync::Mutex<TransactionState>);
 
@@ -231,12 +230,11 @@ pub enum OutputMode {
 /// Write a fully assembled output through the same ownership protocol as the
 /// mmap writer.
 ///
-/// Modern Windows copies large local outputs through a mapping in parallel.
-/// Other hosts retain one serial `write_all`. Mach-O measurements on
-/// a 60 MB image found parallel `pwrite` 12.9% slower and parallel buffer
-/// assembly 8.9% slower. A writable output mmap was byte-correct but macOS
-/// refused to execute the signed vnode. Keep the single-allocation, single-
-/// write path on those hosts.
+/// Modern Windows copies large local outputs through a mapping in parallel. Other hosts retain one
+/// serial `write_all`. Mach-O measurements on a 60 MB image found parallel `pwrite` 12.9% slower
+/// and parallel buffer assembly 8.9% slower. A writable output mmap was byte-correct but macOS
+/// refused to execute the signed vnode. Keep the single-allocation, single- write path on those
+/// hosts.
 pub fn write_file(
     path: &Path,
     bytes: &[u8],
@@ -363,11 +361,10 @@ fn windows_image_mapping_supported() -> bool {
     })
 }
 
-/// Restrict mapped outputs to local NTFS/ReFS volumes. Keep WriteFile for
-/// network/shared-folder drivers, where mapping/rename coherence can differ.
-/// Executable mappings additionally require the fixed Windows kernel version.
-/// LLVM documents the older Windows executable-only flush workaround here:
-/// https://github.com/llvm/llvm-project/blob/main/llvm/lib/Support/Windows/Path.inc
+/// Restrict mapped outputs to local NTFS/ReFS volumes. Keep WriteFile for network/shared-folder
+/// drivers, where mapping/rename coherence can differ. Executable mappings additionally require the
+/// fixed Windows kernel version. LLVM documents the older Windows executable-only flush workaround
+/// here: https://github.com/llvm/llvm-project/blob/main/llvm/lib/Support/Windows/Path.inc
 #[cfg(windows)]
 fn windows_local_mapping(path: &Path, file: &std::fs::File) -> bool {
     use std::os::windows::{ffi::OsStrExt, io::AsRawHandle};
@@ -556,15 +553,13 @@ impl LayoutPrepopulate {
                 return Ok(None);
             }
         };
-        // Faulting existing pages writable serializes on the file's page-cache
-        // lock; beyond eight workers the extra spinning only takes cores from
-        // the link (Chrome x86-64 debug 0.915 against 32 workers).
+        // Reused pages dirty under one page-cache lock: past eight workers the
+        // spinning only takes cores from the link (Chrome debug 0.915 vs 32).
+        let cap = if reused { 8 } else { 32 };
         let workers = if reused && len < 512 << 20 {
             1
-        } else if reused {
-            workers.clamp(1, 8)
         } else {
-            workers.clamp(1, 32)
+            workers.clamp(1, cap)
         };
         #[cfg(target_os = "linux")]
         let workers = if streaming_supported {
@@ -663,10 +658,9 @@ fn remove_if_same_file(path: &Path, identity: FileIdentity) {
     }
 }
 
-/// Rename any existing output aside (an O_TRUNC open would stall while the
-/// kernel frees every resident page) and open a fresh inode; the aside file
-/// is deleted after the parent process has been released. See the caller's
-/// join: this runs concurrently with symbol collection.
+/// Rename any existing output aside (an O_TRUNC open would stall while the kernel frees every
+/// resident page) and open a fresh inode; the aside file is deleted after the parent process has
+/// been released. See the caller's join: this runs concurrently with symbol collection.
 pub fn open_output(path: &Path, transaction: &OutputTransaction) -> Result<(std::fs::File, bool)> {
     open_output_mode(path, transaction, OutputMode::Executable, true)
 }
