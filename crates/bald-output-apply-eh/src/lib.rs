@@ -13,8 +13,8 @@ use bald_input_cache_types::FdeOutputSlot;
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::{EhFrames, Frag};
-use rayon::prelude::*;
 use bald_output_apply_util::{write32, write64};
+use rayon::prelude::*;
 
 /// riscv in-place label-difference arithmetic used in `.eh_frame` CFI.
 #[derive(Clone, Copy)]

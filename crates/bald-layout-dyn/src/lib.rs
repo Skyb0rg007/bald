@@ -64,6 +64,7 @@ pub struct DynamicOutputOptions<'a> {
 }
 
 /// Everything phase 2 decides.
+#[derive(Clone)]
 pub struct DynShape {
     pub got: GotTable,
     pub iplt: IpltTable,

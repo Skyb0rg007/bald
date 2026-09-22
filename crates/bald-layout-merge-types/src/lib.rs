@@ -76,6 +76,7 @@ pub struct MergeRoot {
 
 const _: [(); 16] = [(); std::mem::size_of::<MergeRoot>()];
 
+#[derive(Clone)]
 pub struct OutputSection {
     pub name: Box<[u8]>,
     pub flags: u64,
@@ -215,6 +216,7 @@ impl<'link> MergeWrite<'link> {
     }
 }
 
+#[derive(Clone)]
 pub struct MergeWriteGroup<'link> {
     pub outsec: OutputSectionId,
     writes: Vec<MergeWrite<'link>>,
@@ -253,6 +255,7 @@ impl<'link> MergeWriteGroup<'link> {
 /// disjoint, and contained by their output sections. Keeping the groups
 /// behind this capability lets the output hot path use unchecked disjoint
 /// slices without re-walking every write after layout has finished.
+#[derive(Clone)]
 pub struct MergeWritePlan<'link> {
     groups: Vec<MergeWriteGroup<'link>>,
 }
@@ -432,6 +435,19 @@ pub struct FragMap<'link> {
     /// pay the build for nothing — measured +7M instructions on the mold
     /// link when this was built eagerly.
     bucket: LinkBucket<'link>,
+}
+
+impl<'link> FragMap<'link> {
+    /// The same map with its lazy lookup accelerator not yet built.
+    pub fn duplicate(&self, storage: &'link LinkStorage) -> Self {
+        FragMap {
+            outsec: self.outsec,
+            frags: self.frags,
+            whole_owner: self.whole_owner,
+            compact_bucket: self.compact_bucket,
+            bucket: LinkBucket::new(storage),
+        }
+    }
 }
 
 impl<'link> FragMap<'link> {

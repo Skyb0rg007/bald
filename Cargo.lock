@@ -1839,6 +1839,7 @@ dependencies = [
 name = "bald-layout-bin-types"
 version = "0.1.0"
 dependencies = [
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-classify",
  "bald-layout-bin-merge-dedup",
@@ -2186,6 +2187,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-parallel-write",
  "rayon",
  "rustc-hash",
 ]
@@ -3400,6 +3402,7 @@ name = "bald-output-gdb-symbols"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-parallel-write",
  "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
@@ -3578,6 +3581,9 @@ dependencies = [
 [[package]]
 name = "bald-parallel-write"
 version = "0.1.0"
+dependencies = [
+ "rayon",
+]
 
 [[package]]
 name = "bald-pdb-incremental"

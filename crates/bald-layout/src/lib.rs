@@ -355,16 +355,39 @@ fn compute_inner<'link>(
     // The vast majority of links (and every x86-64 link) end here. Only this
     // first pass may consume precomputed layout work (built concurrently
     // with resolution in main) — relax/thunk re-layouts change its inputs.
-    let layout = build(
+    let prepared = prepare(
         diagnostics,
         cache,
         &plan.build_inputs,
         &plan.build_options,
         resolution,
-        None,
-        Deletions::default(),
+        &Deletions::default(),
         pre,
         relr_size_hint,
+    )?;
+    // Thunk retries reuse binning and shape. Only an image at least half a
+    // branch range long can contain an out-of-range call.
+    let mut retained = (retry.arch == Arch::Aarch64
+        && prepared
+            .bin
+            .outsecs
+            .secs
+            .iter()
+            .filter(|section| section.flags & SHF_ALLOC != 0)
+            .map(|section| section.size)
+            .sum::<u64>()
+            .saturating_mul(2)
+            >= retry.aarch64_branch_range.unsigned_abs())
+    .then(|| prepared.duplicate(plan.build_inputs.storage));
+    let layout = finish(
+        diagnostics,
+        cache,
+        &plan.build_inputs,
+        &plan.build_options,
+        resolution,
+        prepared,
+        None,
+        Deletions::default(),
     )?;
     if retry.arch == Arch::X86_64 && retry.optimize_bb_jumps {
         return relax_basic_blocks(diagnostics, cache, plan, resolution, layout, relr_size_hint);
@@ -412,15 +435,14 @@ fn compute_inner<'link>(
         range,
     )?;
     let mut islands = veneer_plan.islands().clone();
-    let mut layout = build(
+    let mut layout = island_build(
         diagnostics,
         cache,
-        &plan.build_inputs,
-        &plan.build_options,
+        plan,
         resolution,
-        Some(&islands),
-        Deletions::default(),
-        None,
+        &mut retained,
+        &islands,
+        false,
         relr_size_hint,
     )?;
     let mut route = veneer::route(
@@ -438,15 +460,14 @@ fn compute_inner<'link>(
     // recompute layout once. Shrinking cannot make any displacement longer.
     if let Some(shrunk) = islands.shrink_to(&route)? {
         islands = shrunk;
-        layout = build(
+        layout = island_build(
             diagnostics,
             cache,
-            &plan.build_inputs,
-            &plan.build_options,
+            plan,
             resolution,
-            Some(&islands),
-            Deletions::default(),
-            None,
+            &mut retained,
+            &islands,
+            true,
             relr_size_hint,
         )?;
         route = veneer::route(
@@ -469,6 +490,48 @@ fn compute_inner<'link>(
         range,
     )?;
     Ok(layout)
+}
+
+/// Lay out again with thunk islands, reusing the retained binning and shape
+/// when available. `last` lets the final retry consume the retained state.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the layout phase boundary keeps independent retry state explicit"
+)]
+fn island_build<'link>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
+    plan: &LayoutPlan<'_, 'link>,
+    resolution: &mut Resolution<'link>,
+    retained: &mut Option<Prepared<'link>>,
+    islands: &veneer::Islands,
+    last: bool,
+    relr_size_hint: u64,
+) -> Result<Layout<'link>> {
+    let prepared = match retained {
+        Some(base) if !last => base.duplicate(plan.build_inputs.storage),
+        Some(_) => retained.take().expect("retained layout state"),
+        None => prepare(
+            diagnostics,
+            cache,
+            &plan.build_inputs,
+            &plan.build_options,
+            resolution,
+            &Deletions::default(),
+            None,
+            relr_size_hint,
+        )?,
+    };
+    finish(
+        diagnostics,
+        cache,
+        &plan.build_inputs,
+        &plan.build_options,
+        resolution,
+        prepared,
+        Some(islands),
+        Deletions::default(),
+    )
 }
 
 fn relax_basic_blocks<'link>(
@@ -586,9 +649,27 @@ impl<T: Clone + Eq> RelaxationCycle<T> {
     }
 }
 
-/// One full layout pass. `islands` opens thunk-group gaps in executable output
-/// sections at the given per-boundary slot counts (present only while
-/// resolving out-of-range branches; the fast path passes None and adds none).
+/// Everything layout decides before addresses: binning, the relocation
+/// scan's dynamic shape and the rebuilt `.eh_frame`. aarch64 thunk islands
+/// only shift executable placements, so retries can reuse this state.
+struct Prepared<'link> {
+    bin: bald_layout_bin_types::Bin<'link>,
+    shape: bald_layout_dyn::DynShape,
+}
+
+impl<'link> Prepared<'link> {
+    fn duplicate(&self, storage: &'link bald_input_storage::LinkStorage) -> Self {
+        Self {
+            bin: self.bin.duplicate(storage),
+            shape: self.shape.clone(),
+        }
+    }
+}
+
+/// Lay out once: bin, shape, then assign addresses. `islands` inserts
+/// range-extension thunk slots into executable sections at the given
+/// per-boundary slot counts (present only while resolving out-of-range
+/// branches; the fast path passes None and adds none).
 #[expect(
     clippy::too_many_arguments,
     reason = "the layout phase boundary keeps independent retry state explicit"
@@ -604,6 +685,42 @@ fn build<'link>(
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
     relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
+    let prepared = prepare(
+        diagnostics,
+        cache,
+        inputs,
+        options,
+        resolution,
+        &deletions,
+        pre,
+        relr_size_hint,
+    )?;
+    finish(
+        diagnostics,
+        cache,
+        inputs,
+        options,
+        resolution,
+        prepared,
+        islands,
+        deletions,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the layout phase boundary keeps independent retry state explicit"
+)]
+fn prepare<'link>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
+    inputs: &BuildInputs<'_, 'link>,
+    options: &BuildOptions<'_>,
+    resolution: &Resolution<'link>,
+    deletions: &Deletions,
+    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+    relr_size_hint: u64,
+) -> Result<Prepared<'link>> {
     let BuildInputs {
         storage,
         output_transaction,
@@ -611,13 +728,12 @@ fn build<'link>(
         dsos,
         discarded,
         merge_roots,
-        folds,
+        folds: _,
     } = *inputs;
     let bin_core = options.bin_core;
     let bin_finish = options.bin_finish;
     let scan_options = options.scan;
     let dynamic_options = options.dynamic;
-    let assign_options = options.assign;
     let eh_frame_hdr = options.eh_frame_hdr;
     let bin_inputs = bald_layout_bin::BinInputs {
         storage,
@@ -628,7 +744,7 @@ fn build<'link>(
         resolution,
         core_options: bin_core,
         finish_options: bin_finish,
-        deletions: &deletions,
+        deletions,
         merge_roots,
     };
     // The relocation scan reads only each placement's `out_sec` and the
@@ -637,66 +753,56 @@ fn build<'link>(
     // never those fields of existing ones. Snapshot the flags, hand the scan
     // raw views of the placement slices (arena-backed, so the addresses are
     // stable across the move into the other arm), and run both concurrently.
-    // Island re-layouts (aarch64 thunk retries) mutate the bin between
-    // binning and shape, so they take the sequential path.
-    let (mut bin, shape_pre) = if islands.is_none() {
-        // Dynamic symbol preparation needs final resolution but no section
-        // placement. Run it with bin_core so the later scan arm contains only
-        // the live-section relocation walk, shortening the placement-dependent
-        // critical path.
-        let (core, scan_prepare) = rayon::join(
-            || match pre {
-                Some(bald_layout_bin_types::PreLayout::Core(c)) => Ok(*c),
-                Some(bald_layout_bin_types::PreLayout::Pre(pre)) => {
-                    let bald_layout_bin_types::PreLayoutPrescan { class, merge } = *pre;
-                    bald_layout_bin_core::bin_core(
-                        storage,
-                        cache,
-                        files,
-                        discarded,
-                        bin_core,
-                        &deletions,
-                        Some(class),
-                        Some(bald_layout_bin_core::MergePreparation::Deduplicated(merge)),
-                    )
-                }
-                None => bald_layout_bin_core::bin_core(
-                    storage, cache, files, discarded, bin_core, &deletions, None, None,
-                ),
-            },
-            || bald_layout_dyn_scan::scan_prepare(files, dsos, resolution, scan_options.prepare),
-        );
-        let core = core?;
-        let scan_prepare = scan_prepare?;
-        let flags: Vec<u64> = core.outsecs.secs.iter().map(|s| s.flags).collect();
-        let views: Vec<(usize, usize)> = core
-            .placements
-            .iter()
-            .map(|p| (p.as_ptr() as usize, p.len()))
-            .collect();
-        let (bin_res, scan_res) = rayon::join(
-            || bald_layout_bin::bin_finish(bin_inputs, core),
-            || {
-                bald_layout_dyn_scan::scan_pre(
+    // Dynamic symbol preparation needs final resolution but no section
+    // placement. Run it with bin_core so the later scan arm contains only
+    // the live-section relocation walk, shortening the placement-dependent
+    // critical path.
+    let (core, scan_prepare) = rayon::join(
+        || match pre {
+            Some(bald_layout_bin_types::PreLayout::Core(c)) => Ok(*c),
+            Some(bald_layout_bin_types::PreLayout::Pre(pre)) => {
+                let bald_layout_bin_types::PreLayoutPrescan { class, merge } = *pre;
+                bald_layout_bin_core::bin_core(
+                    storage,
+                    cache,
                     files,
-                    dsos,
-                    resolution,
-                    &views,
-                    &flags,
-                    scan_options,
-                    Some(scan_prepare),
+                    discarded,
+                    bin_core,
+                    deletions,
+                    Some(class),
+                    Some(bald_layout_bin_core::MergePreparation::Deduplicated(merge)),
                 )
-            },
-        );
-        (bin_res?, Some(scan_res?))
-    } else {
-        debug_assert!(pre.is_none());
-        let bin = bald_layout_bin::bin_sections(bin_inputs, discarded, None)?;
-        (bin, None)
-    };
-    if let Some(isl) = islands {
-        isl.apply(&mut bin);
-    }
+            }
+            None => bald_layout_bin_core::bin_core(
+                storage, cache, files, discarded, bin_core, deletions, None, None,
+            ),
+        },
+        || bald_layout_dyn_scan::scan_prepare(files, dsos, resolution, scan_options.prepare),
+    );
+    let core = core?;
+    let scan_prepare = scan_prepare?;
+    let flags: Vec<u64> = core.outsecs.secs.iter().map(|s| s.flags).collect();
+    let views: Vec<(usize, usize)> = core
+        .placements
+        .iter()
+        .map(|p| (p.as_ptr() as usize, p.len()))
+        .collect();
+    let (bin_res, scan_res) = rayon::join(
+        || bald_layout_bin::bin_finish(bin_inputs, core),
+        || {
+            bald_layout_dyn_scan::scan_pre(
+                files,
+                dsos,
+                resolution,
+                &views,
+                &flags,
+                scan_options,
+                Some(scan_prepare),
+            )
+        },
+    );
+    let mut bin = bin_res?;
+    let shape_pre = Some(scan_res?);
     // Dynamic-shape construction and .eh_frame reconstruction share no
     // mutable state: the former appends output sections, while the latter
     // only reads the already-final placements. They used to run one after
@@ -749,13 +855,34 @@ fn build<'link>(
         }
     }
     shape.eh = eh;
+    Ok(Prepared { bin, shape })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the layout phase boundary keeps independent retry state explicit"
+)]
+fn finish<'link>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
+    inputs: &BuildInputs<'_, 'link>,
+    options: &BuildOptions<'_>,
+    resolution: &mut Resolution<'link>,
+    prepared: Prepared<'link>,
+    islands: Option<&veneer::Islands>,
+    deletions: Deletions,
+) -> Result<Layout<'link>> {
+    let Prepared { mut bin, shape } = prepared;
+    if let Some(isl) = islands {
+        isl.apply(&mut bin);
+    }
     // --icf: every phase so far treated folded sections as discarded (no
     // copy jobs, no GOT/PLT demands, duplicate FDEs dropped). From here on
     // their symbols must resolve INTO the representative: overwrite each
     // folded placement with its representative's, so address assignment,
     // symbol values, and the symtab writers need no fold awareness at all.
     // Representatives are never themselves folded, so order is free.
-    for fold in folds {
+    for fold in inputs.folds {
         let removed = fold.removed();
         let representative = fold.representative();
         let rep = bin.placements[representative.file().index()][representative.section().index()];
@@ -763,12 +890,12 @@ fn build<'link>(
     }
     assign_addresses(
         bald_layout_assign::AssignInputs {
-            storage,
+            storage: inputs.storage,
             diagnostics,
-            files,
-            options: assign_options,
+            files: inputs.files,
+            options: options.assign,
             deletions,
-            folds,
+            folds: inputs.folds,
             incremental_recording: bald_input_cache_state::incremental_enabled(cache.read()),
         },
         resolution,

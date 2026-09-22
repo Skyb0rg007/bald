@@ -655,7 +655,7 @@ pub fn diagnose_live_undefined<'link>(
 ) -> Result<()> {
     let candidates = resolution
         .globals
-        .iter()
+        .par_iter()
         .enumerate()
         .filter_map(|(index, global)| {
             if global.rank != RANK_UNDEF || !matches!(global.def, Definition::WeakUndef) {

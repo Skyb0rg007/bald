@@ -10,9 +10,9 @@ use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
-    SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
-    is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section,
-    DebugOutput, name_irrelevant_type, output_name_from, section_disposition,
+    DebugOutput, SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible,
+    incremental_slot, is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section,
+    name_irrelevant_type, output_name_from, section_disposition,
 };
 use bald_layout_bin_script::ContribRank;
 use bald_layout_placement::Deletions;

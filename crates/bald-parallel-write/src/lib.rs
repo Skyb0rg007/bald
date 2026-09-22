@@ -334,8 +334,42 @@ pub unsafe fn assume_init_mut<T>(slots: &mut [MaybeUninit<T>]) -> &mut [T] {
     unsafe { std::slice::from_raw_parts_mut(slots.as_mut_ptr().cast::<T>(), slots.len()) }
 }
 
+/// Concatenate `parts` in order, moving each part on its own worker. A
+/// serial flatten of large per-file or per-shard results copies every
+/// element on one thread and repeatedly grows the destination.
+pub fn par_flatten<T: Send>(parts: Vec<Vec<T>>) -> Vec<T> {
+    use rayon::prelude::*;
+    let total = parts.iter().map(Vec::len).sum();
+    let mut out: Vec<T> = Vec::with_capacity(total);
+    let mut rest = &mut out.spare_capacity_mut()[..total];
+    let mut slots = Vec::with_capacity(parts.len());
+    for part in &parts {
+        let (head, tail) = rest.split_at_mut(part.len());
+        slots.push(head);
+        rest = tail;
+    }
+    slots.into_par_iter().zip(parts).for_each(|(slot, part)| {
+        for (slot, value) in slot.iter_mut().zip(part) {
+            slot.write(value);
+        }
+    });
+    // SAFETY: the disjoint slots cover exactly `total` elements, and each
+    // slot received one value from the part of the same length.
+    unsafe { out.set_len(total) };
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn par_flatten_preserves_order_and_moves_owned_values() {
+        let parts: Vec<Vec<String>> = (0..50)
+            .map(|part| (0..part % 7).map(|i| format!("{part}.{i}")).collect())
+            .collect();
+        let expected: Vec<String> = parts.iter().flatten().cloned().collect();
+        assert_eq!(super::par_flatten(parts), expected);
+    }
+
     use super::*;
 
     #[test]

@@ -156,7 +156,7 @@ pub struct ReplayOut {
 }
 
 /// Output sections plus the name → index map used to bin into them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct OutSecs {
     pub secs: Vec<OutputSection>,
     pub by_name: FxHashMap<Vec<u8>, OutputSectionId>,
@@ -221,6 +221,7 @@ impl OutSecs {
 }
 
 /// One parsed .eh_frame record (CIE or FDE) placed in the rebuilt section.
+#[derive(Clone)]
 pub struct Frag {
     pub section: InputSectionId,
     /// Offset of this record within the input section.
@@ -232,6 +233,7 @@ pub struct Frag {
     pub kind: FragKind,
 }
 
+#[derive(Clone, Copy)]
 pub enum FragKind {
     Cie,
     Fde {
@@ -242,7 +244,7 @@ pub enum FragKind {
     },
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct EhFrames {
     pub frags: Vec<Frag>,
     /// Total output .eh_frame size (including the 4-byte terminator).

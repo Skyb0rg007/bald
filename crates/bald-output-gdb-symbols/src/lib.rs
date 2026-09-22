@@ -157,34 +157,12 @@ pub fn collect<'a>(
         })
         .collect();
     drop(buckets);
-    let mut symbols = concat(grouped);
+    let mut symbols = bald_parallel_write::par_flatten(grouped);
     symbols.par_sort_unstable_by_key(|entry| entry.0);
     Ok(symbols
         .into_par_iter()
         .map(|(_, name, values)| (name, values))
         .collect())
-}
-
-/// Move the shard vectors into one vector without a serial copy.
-fn concat<T: Send>(parts: Vec<Vec<T>>) -> Vec<T> {
-    let total = parts.iter().map(Vec::len).sum();
-    let mut out: Vec<T> = Vec::with_capacity(total);
-    let mut rest = &mut out.spare_capacity_mut()[..total];
-    let mut slots = Vec::with_capacity(parts.len());
-    for part in &parts {
-        let (head, tail) = rest.split_at_mut(part.len());
-        slots.push(head);
-        rest = tail;
-    }
-    slots.into_par_iter().zip(parts).for_each(|(slot, part)| {
-        for (slot, value) in slot.iter_mut().zip(part) {
-            slot.write(value);
-        }
-    });
-    // SAFETY: the disjoint slots cover exactly `total` elements, and each
-    // slot received one value from the part of the same length.
-    unsafe { out.set_len(total) };
-    out
 }
 
 #[cfg(test)]

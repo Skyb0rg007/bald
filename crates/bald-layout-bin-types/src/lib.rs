@@ -46,6 +46,51 @@ pub struct Bin<'link> {
     pub has_eh_frame: bool,
 }
 
+impl<'link> Bin<'link> {
+    /// Duplicate a finished binning for another address assignment. Only the
+    /// placement tables live in link storage; everything else is owned.
+    pub fn duplicate(&self, storage: &'link bald_input_storage::LinkStorage) -> Self {
+        let placements = self
+            .placements
+            .iter()
+            .map(|table| {
+                storage.with_arena(|arena| {
+                    let fill = Placement {
+                        out_sec: bald_layout_placement::DROPPED,
+                        offset: 0,
+                    };
+                    let copy = arena.slice(table.len(), fill);
+                    copy.copy_from_slice(table);
+                    copy
+                })
+            })
+            .collect();
+        Self {
+            outsecs: self.outsecs.clone(),
+            placements,
+            merge: self
+                .merge
+                .iter()
+                .map(|map| map.duplicate(storage))
+                .collect(),
+            merge_inputs: self.merge_inputs.clone(),
+            merge_writes: self.merge_writes.clone(),
+            many_merge_frags: self.many_merge_frags,
+            common_offsets: self.common_offsets.clone(),
+            common_sec: self.common_sec,
+            script_plans: self.script_plans.clone(),
+            script_dots: self.script_dots.clone(),
+            script_data: self.script_data.clone(),
+            script_fills: self.script_fills.clone(),
+            link_order_targets: self.link_order_targets.clone(),
+            metadata: self.metadata.clone(),
+            stack_exec: self.stack_exec,
+            link_warnings: self.link_warnings.clone(),
+            has_eh_frame: self.has_eh_frame,
+        }
+    }
+}
+
 /// What main managed to precompute concurrently with resolution, for the
 /// first layout pass. Non-gc links get the whole BinCore (discard masks
 /// are final before resolve); gc-sections links get the name-heavy

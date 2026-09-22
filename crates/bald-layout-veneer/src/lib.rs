@@ -99,11 +99,9 @@ fn calls(files: &[FileRef], layout: VeneerLayout<'_, '_>) -> anyhow::Result<Vec<
         })
         .collect();
 
-    let mut all = Vec::new();
-    for file in by_file {
-        all.extend(file?);
-    }
-    Ok(all)
+    Ok(bald_parallel_write::par_flatten(
+        by_file.into_iter().collect::<anyhow::Result<Vec<_>>>()?,
+    ))
 }
 
 /// Whether the island-free layout has any branch that requires thunk
@@ -457,42 +455,50 @@ pub fn route(
             "aarch64 branch relocation order changed during thunk layout",
         ));
     }
-    let mut targets: Vec<Vec<BTreeMap<u64, ()>>> = plan
+    let routes = calls
+        .par_iter()
+        .zip(&plan.routes)
+        .filter(|(call, _)| !in_range(call.site, call.target, range))
+        .map(|(call, planned)| {
+            let island = planned.ok_or_else(|| {
+                bald_error::internal(format!(
+                    "aarch64 branch at {:#x} became out of range after its batch was finalized",
+                    call.site,
+                ))
+            })?;
+            let section =
+                plan.islands.sections.get(island.section).ok_or_else(|| {
+                    bald_error::internal("aarch64 thunk plan lost an output section")
+                })?;
+            if section.output != call.out_sec {
+                return Err(bald_error::internal(
+                    "aarch64 thunk plan routed a branch through another output section",
+                ));
+            }
+            Ok((call.site, island, call.target))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    // Each group needs one entry per distinct target.
+    let mut distinct: Vec<(usize, usize, u64)> = routes
+        .par_iter()
+        .map(|&(_, island, target)| (island.section, island.group, target))
+        .collect();
+    distinct.par_sort_unstable();
+    distinct.dedup();
+    let mut counts: Vec<Vec<usize>> = plan
         .islands
         .sections
         .iter()
-        .map(|section| vec![BTreeMap::new(); section.positions.len()])
+        .map(|section| vec![0; section.positions.len()])
         .collect();
-    let mut routes = Vec::new();
-    for (index, call) in calls.into_iter().enumerate() {
-        if in_range(call.site, call.target, range) {
-            continue;
-        }
-        let island = plan.routes[index].ok_or_else(|| {
-            bald_error::internal(format!(
-                "aarch64 branch at {:#x} became out of range after its batch was finalized",
-                call.site,
-            ))
-        })?;
-        let section = plan
-            .islands
-            .sections
-            .get(island.section)
-            .ok_or_else(|| bald_error::internal("aarch64 thunk plan lost an output section"))?;
-        if section.output != call.out_sec {
-            return Err(bald_error::internal(
-                "aarch64 thunk plan routed a branch through another output section",
-            ));
-        }
-        targets[island.section][island.group].insert(call.target, ());
-        routes.push((call.site, island, call.target));
+    for (section, group, _) in distinct {
+        counts[section][group] += 1;
     }
-    let counts = targets
-        .into_iter()
-        .map(|section| section.into_iter().map(|group| group.len()).collect())
-        .collect();
     Ok(Route { counts, routes })
 }
+
+/// One thunk group's (site, veneer) redirects and its veneers by target.
+type GroupRoutes = (Vec<(u64, u64)>, Vec<Veneer>);
 
 /// Materialize the exact veneer tables and site-to-veneer redirects for the
 /// final layout. Unused capacity is harmless padding; exact reachability and
@@ -505,41 +511,62 @@ pub fn finalize(
     route: &Route,
     range: i64,
 ) -> anyhow::Result<()> {
-    let mut slots: Vec<Vec<BTreeMap<u64, u64>>> = islands
-        .sections
-        .iter()
-        .map(|section| vec![BTreeMap::new(); section.positions.len()])
+    // Visit each group's branches in route order, which fixes the order in
+    // which its targets take slots. Groups are independent.
+    let mut order: Vec<usize> = (0..route.routes.len()).collect();
+    order.par_sort_by_key(|&index| {
+        let (_, island, _) = route.routes[index];
+        (island.section, island.group)
+    });
+    let runs: Vec<&[usize]> = order
+        .chunk_by(|&a, &b| {
+            let (a, b) = (route.routes[a].1, route.routes[b].1);
+            (a.section, a.group) == (b.section, b.group)
+        })
         .collect();
-
-    for &(site, island, target) in &route.routes {
-        let group = &mut slots[island.section][island.group];
-        let address = if let Some(&address) = group.get(&target) {
-            address
-        } else {
+    let groups = runs
+        .into_par_iter()
+        .map(|run| -> anyhow::Result<GroupRoutes> {
+            let island = route.routes[run[0]].1;
             let capacity = islands.sections[island.section].counts[island.group];
-            if group.len() >= capacity {
-                return Err(bald_error::internal(format!(
-                    "aarch64 thunk group reserved {capacity} entries but needs more"
-                )));
+            let base = islands.group_addr(outsecs, island)?;
+            let mut slots: FxHashMap<u64, u64> = FxHashMap::default();
+            let mut redirects = Vec::with_capacity(run.len());
+            for &index in run {
+                let (site, _, target) = route.routes[index];
+                let next = slots.len();
+                let address = match slots.entry(target) {
+                    std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        if next >= capacity {
+                            return Err(bald_error::internal(format!(
+                                "aarch64 thunk group reserved {capacity} entries but needs more"
+                            )));
+                        }
+                        *entry.insert(base + next as u64 * VENEER_SIZE)
+                    }
+                };
+                if !in_range(site, address, range) {
+                    return Err(bald_error::internal(format!(
+                        "aarch64 veneer at {address:#x} is out of range of the branch at {site:#x}"
+                    )));
+                }
+                redirects.push((site, address));
             }
-            let address = islands.group_addr(outsecs, island)? + group.len() as u64 * VENEER_SIZE;
-            group.insert(target, address);
-            address
-        };
-        if !in_range(site, address, range) {
-            return Err(bald_error::internal(format!(
-                "aarch64 veneer at {address:#x} is out of range of the branch at {site:#x}"
-            )));
-        }
-        veneer_route.insert(site, address);
-    }
-
-    for section in slots {
-        for group in section {
-            for (&target, &address) in &group {
-                veneers.push(Veneer::new(address, target));
-            }
-        }
+            let mut entries: Vec<(u64, u64)> = slots.into_iter().collect();
+            entries.sort_unstable();
+            let group_veneers = entries
+                .into_iter()
+                .map(|(target, address)| Veneer::new(address, target))
+                .collect();
+            Ok((redirects, group_veneers))
+        })
+        .collect::<Vec<_>>();
+    veneer_route.reserve(route.routes.len());
+    for group in groups {
+        let (redirects, group_veneers) = group?;
+        veneer_route.extend(redirects);
+        veneers.extend(group_veneers);
     }
     Ok(())
 }

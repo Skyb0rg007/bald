@@ -64,7 +64,7 @@ impl GotEntry {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct GotTable {
     /// Byte offset of each entry within .got.
     pub offsets: FxHashMap<GotEntry, u64>,
@@ -96,10 +96,9 @@ impl GotTable {
     pub fn offset_of(&self, entry: GotEntry) -> u64 {
         self.offsets[&entry]
     }
-    /// Per-global byte offset of each global's `Addr` slot, indexed by global
-    /// index (`None` where a global has no `Addr` slot). Built once from
-    /// the entry list so the apply pass can skip the per-relocation hash lookup
-    /// for the common GOTPCREL-slot case.
+    /// Per-global byte offset of each global's `Addr` slot, indexed by global index (`None` where a
+    /// global has no `Addr` slot). Built once from the entry list so the apply pass can skip the
+    /// per-relocation hash lookup for the common GOTPCREL-slot case.
     pub fn global_addr_offsets(&self, num_globals: usize) -> Option<Vec<Option<GotOffset>>> {
         let mut v = vec![None; num_globals];
         for (entry, off) in &self.entries {
@@ -161,8 +160,7 @@ impl PltSlotId {
 pub struct DynStringOffset(u32);
 
 impl DynStringOffset {
-    /// Construct after the dynamic-string subphase has bounded its final
-    /// table size.
+    /// Construct after the dynamic-string subphase has bounded its final table size.
     #[inline(always)]
     pub const fn from_usize_unchecked(offset: usize) -> Self {
         debug_assert!(offset <= u32::MAX as usize);
@@ -185,8 +183,7 @@ impl DynStringOffset {
 pub struct CopyRelocationId(u32);
 
 impl CopyRelocationId {
-    /// Construct after import classification has bounded its COPY-relocation
-    /// collection.
+    /// Construct after import classification has bounded its COPY-relocation collection.
     #[inline(always)]
     pub const fn from_usize_unchecked(index: usize) -> Self {
         debug_assert!(index <= u32::MAX as usize);
@@ -220,15 +217,14 @@ pub struct CopyRelocation {
 
 const _: [(); 16] = [(); std::mem::size_of::<CopyRelocation>()];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct IpltTable {
     pub slots: FxHashMap<GotTarget, IpltSlotId>,
     pub keys: Vec<GotTarget>,
 }
 
-/// Synthetic sections that always exist as a pair when a link references an
-/// IFUNC. The relocation section is absent when its records are routed into a
-/// dynamic relocation table instead.
+/// Synthetic sections that always exist as a pair when a link references an IFUNC. The relocation
+/// section is absent when its records are routed into a dynamic relocation table instead.
 #[derive(Clone, Copy)]
 pub struct IfuncSections {
     pub iplt: OutputSectionId,
@@ -252,9 +248,8 @@ impl IpltTable {
 pub const IPLT_ENTRY_SIZE: u64 = 16;
 pub const PLT_ENTRY_SIZE: u64 = 16;
 
-/// The output sections that make a regular PLT usable. Keeping them in one
-/// value prevents layout from publishing PLT code without its loader slots
-/// or relocation records.
+/// The output sections that make a regular PLT usable. Keeping them in one value prevents layout
+/// from publishing PLT code without its loader slots or relocation records.
 #[derive(Clone, Copy, Debug)]
 pub struct PltSections {
     pub code: OutputSectionId,
@@ -362,9 +357,9 @@ impl NoteSegment {
 
 const _: [(); 32] = [(); std::mem::size_of::<NoteSegment>()];
 
-/// Dynamic symbol and loader metadata built before synthetic output sections
-/// are assigned. Keeping this phase separate means required section ids do
-/// not need placeholder values.
+/// Dynamic symbol and loader metadata built before synthetic output sections are assigned. Keeping
+/// this phase separate means required section ids do not need placeholder values.
+#[derive(Clone)]
 pub struct DynamicMetadata {
     /// Target architecture (PLT encoding, dynamic reloc types).
     pub arch: Arch,
@@ -372,18 +367,16 @@ pub struct DynamicMetadata {
     /// never baked in as a canonical-PLT/COPY value; it is left to a symbolic
     /// dynamic relocation for pointer equality across the process).
     pub shared: bool,
-    /// Exports of this shared library that a loaded definition may interpose
-    /// (empty for executables and under -Bsymbolic): references to them stay
-    /// loader-mediated exactly like DSO imports.
+    /// Exports of this shared library that a loaded definition may interpose (empty for executables
+    /// and under -Bsymbolic): references to them stay loader-mediated exactly like DSO imports.
     pub preemptible: GlobalSet,
     /// gidx per PLT entry, in slot order (entry i sits after PLT0).
     pub plt_syms: Vec<GlobalId>,
     pub plt_map: FxHashMap<GlobalId, PltSlotId>,
-    /// gidx whose PLT entry an executable publishes as the symbol's dynamic
-    /// value (the canonical-PLT protocol). Only imports whose *address* is
-    /// taken qualify: to the loader an undefined symbol carrying a non-zero
-    /// value is a definition, so publishing one for an ordinary call hands
-    /// every other object in the process this executable's stub.
+    /// gidx whose PLT entry an executable publishes as the symbol's dynamic value (the
+    /// canonical-PLT protocol). Only imports whose *address* is taken qualify: to the loader an
+    /// undefined symbol carrying a non-zero value is a definition, so publishing one for an
+    /// ordinary call hands every other object in the process this executable's stub.
     pub canonical_plts: GlobalSet,
     /// gidx whose GOT slot holds 0 and gets an R_X86_64_GLOB_DAT.
     pub glob_dat: Vec<GlobalId>,
@@ -397,17 +390,14 @@ pub struct DynamicMetadata {
     pub abs_imports: Vec<GlobalId>,
     /// gidx per dynsym entry (dynsym index = position + 1).
     pub dynsyms: Vec<GlobalId>,
-    /// Sparse (type, size) corrections for undefined dynsyms whose actual
-    /// retained provider differs from resolution's first DSO, or whose type
-    /// comes only from a retained direct DSO reference.
+    /// Sparse (type, size) corrections for undefined dynsyms whose actual retained provider differs
+    /// from resolution's first DSO, or whose type comes only from a retained direct DSO reference.
     pub dynsym_undef_overrides: FxHashMap<GlobalId, (u8, u64)>,
-    /// Optional (SysV ELF hash, GNU hash) cache per non-null dynsym entry,
-    /// including copy aliases. Large export tables build it while appending
-    /// dynstr; ordinary dynamic links leave it empty.
+    /// Optional (SysV ELF hash, GNU hash) cache per non-null dynsym entry, including copy aliases.
+    /// Large export tables build it while appending dynstr; ordinary dynamic links leave it empty.
     pub dynsym_hashes: Vec<DynamicSymbolHash>,
-    /// Dynsym index by global index. Ordinary links retain the sparse map;
-    /// huge export tables use a dense vector to avoid building a second
-    /// six-figure hash table.
+    /// Dynsym index by global index. Ordinary links retain the sparse map; huge export tables use a
+    /// dense vector to avoid building a second six-figure hash table.
     pub dynsym_map: DynsymMap,
     pub dynstr: Vec<u8>,
     /// Dynstr offset per entry in `dynsyms`, in the same order.
@@ -432,9 +422,8 @@ pub struct DynamicMetadata {
     pub gnu_hash_symoffset: DynamicSymbolId,
     /// Number of exported symbols in .gnu.hash (copies + aliases).
     pub gnu_hash_nexports: u32,
-    /// Symbol versioning. versym has one u16 per .dynsym entry (incl. null);
-    /// verneeds groups needed versions by DSO. Empty when no import carries a
-    /// version.
+    /// Symbol versioning. versym has one u16 per .dynsym entry (incl. null); verneeds groups needed
+    /// versions by DSO. Empty when no import carries a version.
     pub versym: Vec<u16>,
     pub verneeds: Vec<VerNeed>,
     /// Version definitions from --version-script (export side). Includes the
@@ -445,6 +434,7 @@ pub struct DynamicMetadata {
 /// Synthetic output sections and loader flags assigned after dynamic metadata
 /// is complete. Required section ids are plain values because this type cannot
 /// be constructed before those sections exist.
+#[derive(Clone)]
 pub struct DynamicLayout {
     /// DT_FLAGS value (DF_BIND_NOW | DF_SYMBOLIC | DF_STATIC_TLS); 0 = omit.
     pub dt_flags: u64,
@@ -481,8 +471,8 @@ pub struct DynamicLayout {
     pub dyn_count: u64,
 }
 
-/// Complete dynamic-link layout. Only created once both construction phases
-/// have succeeded.
+/// Complete dynamic-link layout. Only created once both construction phases have succeeded.
+#[derive(Clone)]
 pub struct DynInfo {
     pub metadata: DynamicMetadata,
     pub layout: DynamicLayout,
@@ -490,10 +480,9 @@ pub struct DynInfo {
 
 /// Membership set over resolution-global indices.
 ///
-/// Ordinary dynamic links retain sparse sets. Large shared libraries can
-/// carry hundreds of thousands of exports or preemptible definitions; a hash
-/// table for almost every global is slower and much larger than one dense
-/// membership byte. Dense clones share that immutable bitmap.
+/// Ordinary dynamic links retain sparse sets. Large shared libraries can carry hundreds of
+/// thousands of exports or preemptible definitions; a hash table for almost every global is slower
+/// and much larger than one dense membership byte. Dense clones share that immutable bitmap.
 #[derive(Clone)]
 pub enum GlobalSet {
     Sparse(FxHashSet<GlobalId>),
@@ -551,6 +540,7 @@ impl GlobalSet {
     }
 }
 
+#[derive(Clone)]
 pub enum DynsymMap {
     Sparse(FxHashMap<GlobalId, DynamicSymbolId>),
     Dense(Vec<DynamicSymbolId>),
@@ -594,6 +584,7 @@ impl DynsymMap {
 }
 
 /// One .gnu.version_d (Verdef) record we define for our own exports.
+#[derive(Clone)]
 pub struct VerDef {
     /// Assigned version index (1 = base, 2.. = named nodes).
     pub ndx: u16,
@@ -607,11 +598,13 @@ pub struct VerDef {
 }
 
 /// One .gnu.version_r (Verneed) entry: a DSO and the versions we need from it.
+#[derive(Clone)]
 pub struct VerNeed {
     pub soname_off: DynStringOffset,
     pub auxes: Vec<VersionRequirement>,
 }
 
+#[derive(Clone)]
 pub struct VersionRequirement {
     pub hash: u32,
     pub index: u16,
@@ -693,9 +686,8 @@ pub struct ScriptLayout {
     /// Each MEMORY region a script declared and how much of it the link
     /// spent. For `--print-memory-usage`.
     pub script_regions: Vec<MemoryRegionUsage>,
-    /// The program header table a script's PHDRS command declared. When it
-    /// is present the writer emits exactly this — the script decided the
-    /// segments, their types and their order.
+    /// The program header table a script's PHDRS command declared. When it is present the writer
+    /// emits exactly this — the script decided the segments, their types and their order.
     pub script_phdrs: Option<Vec<Phdr>>,
 }
 
@@ -723,17 +715,15 @@ pub struct SectionLayout<'link> {
     pub merge: Vec<FragMap<'link>>,
     /// Input keys parallel to `merge`, for whole-map iteration in the writer.
     pub merge_inputs: Vec<InputSectionId>,
-    /// For large SHF_MERGE populations, unique fragments in the exact order
-    /// the content shards assigned their output offsets. Each group streams
-    /// one contiguous shard of one output section; small links leave this
-    /// empty and use the fragment maps directly.
+    /// For large SHF_MERGE populations, unique fragments in the exact order the content shards
+    /// assigned their output offsets. Each group streams one contiguous shard of one output
+    /// section; small links leave this empty and use the fragment maps directly.
     pub merge_writes: MergeWritePlan<'link>,
     /// Large fragment populations are dominated by merge-section-symbol
     /// relocations, so their apply loop can test the marker before loading a
     /// symbol value that would immediately be overwritten.
     pub many_merge_frags: bool,
-    /// Output sections that carry SHF_LINK_ORDER, with the output section
-    /// their `sh_link` names.
+    /// Output sections that carry SHF_LINK_ORDER, with the output section their `sh_link` names.
     pub link_order_targets: Vec<LinkOrderTarget>,
     /// `.gnu.warning.SYM` records discovered while input sections were
     /// already being classified. Diagnostics consume these directly instead
@@ -747,15 +737,13 @@ pub struct SyntheticLayout {
     pub got_addr: u64,
     /// The address code means by `_GLOBAL_OFFSET_TABLE_`.
     ///
-    /// On i386 that is `.got.plt`, not `.got`: the psABI reserves the first
-    /// three words of the table the PLT reads for the loader, and every PIC
-    /// stub addresses its slot as an offset from there — so `.got` sits
-    /// immediately below it and its entries are reached at NEGATIVE offsets.
+    /// On i386 that is `.got.plt`, not `.got`: the psABI reserves the first three words of the
+    /// table the PLT reads for the loader, and every PIC stub addresses its slot as an offset from
+    /// there — so `.got` sits immediately below it and its entries are reached at NEGATIVE offsets.
     /// Everywhere else it is `.got` itself.
     pub got_base: u64,
-    /// Per-global byte offset of each global's `Addr` GOT slot, indexed by
-    /// global index. Lets the apply pass resolve
-    /// the common GOTPCREL-slot case with a single indexed load instead of
+    /// Per-global byte offset of each global's `Addr` GOT slot, indexed by global index. Lets the
+    /// apply pass resolve the common GOTPCREL-slot case with a single indexed load instead of
     /// re-hashing a `GotEntry` per relocation.
     pub got_addr_off_global: Vec<Option<GotOffset>>,
     pub eh: EhFrames,
@@ -768,9 +756,8 @@ pub struct SyntheticLayout {
     pub iplt_resolvers: Vec<u64>,
     pub ifunc_sections: Option<IfuncSections>,
     pub tls: Option<TlsInfo>,
-    /// x86-64 thread pointer for the executable's TLS block: TP points just
-    /// past the (aligned) end of the block; variables sit at negative
-    /// offsets. 0 when there is no TLS.
+    /// x86-64 thread pointer for the executable's TLS block: TP points just past the (aligned) end
+    /// of the block; variables sit at negative offsets. 0 when there is no TLS.
     pub tp_addr: u64,
     /// riscv64's `__global_pointer$`, when the link defines it: the anchor a
     /// gp-relative access is measured from. `None` on every other target,
@@ -863,9 +850,9 @@ pub struct SymbolLayout<'link> {
     pub merge_sym: Vec<&'link [bool]>,
 }
 
-/// A synthetic metadata section and the payload reserved for it. Keeping the
-/// two in one value makes it impossible for phase transitions to retain one
-/// without the other.
+/// A synthetic metadata section and the payload reserved for it. Keeping the two in one value makes
+/// it impossible for phase transitions to retain one without the other.
+#[derive(Clone)]
 pub struct MetadataSection<T> {
     pub section: OutputSectionId,
     pub value: T,
@@ -880,6 +867,7 @@ impl<T> MetadataSection<T> {
 
 /// Metadata fixed during binning and moved unchanged through later layout
 /// phases. `None` means both the synthetic section and its payload are absent.
+#[derive(Clone)]
 pub struct MetadataLayout {
     /// Build-ID note and the descriptor to write into it (kind + length).
     pub build_id: Option<MetadataSection<bald_args_elf::BuildId>>,
@@ -941,10 +929,9 @@ mod placement_target_tests {
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn grouping_adds_at_most_two_words_to_the_flat_layout() {
-        // The predecessor's 71 flat fields occupied 2,040 bytes. Link-warning
-        // collection and branch optimizations added a Vec and two maps. Count
-        // those in the flat baseline so this guard still measures grouping
-        // padding rather than subsequent phase state.
+        // The predecessor's 71 flat fields occupied 2,040 bytes. Link-warning collection and branch
+        // optimizations added a Vec and two maps. Count those in the flat baseline so this guard
+        // still measures grouping padding rather than subsequent phase state.
         const ORIGINAL_FLAT_LAYOUT_SIZE: usize = 2_040;
         const FLAT_LAYOUT_SIZE: usize = ORIGINAL_FLAT_LAYOUT_SIZE
             + std::mem::size_of::<Vec<LinkWarning<'static>>>()
