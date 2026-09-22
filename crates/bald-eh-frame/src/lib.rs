@@ -196,14 +196,19 @@ pub fn collect<'link>(
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
 ) -> Result<EhFrames> {
-    let mut sections: Vec<InputSectionId> = Vec::new();
-    for (file_idx, pl) in placements.iter().enumerate() {
-        for (shndx, placement) in pl.iter().enumerate() {
-            if placement.out_sec == EH_FRAME_SEC {
-                sections.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
-            }
-        }
-    }
+    let sections: Vec<InputSectionId> = bald_parallel_write::par_flatten(
+        placements
+            .par_iter()
+            .enumerate()
+            .map(|(file_idx, pl)| {
+                pl.iter()
+                    .enumerate()
+                    .filter(|(_, placement)| placement.out_sec == EH_FRAME_SEC)
+                    .map(|(shndx, _)| InputSectionId::from_usize_unchecked(file_idx, shndx))
+                    .collect()
+            })
+            .collect(),
+    );
 
     let parsed: Vec<Result<(Vec<Rec>, Vec<CieKey<'link>>)>> = sections
         .par_iter()
@@ -213,62 +218,152 @@ pub fn collect<'link>(
                 .with_context(|| format!("{}: bad .eh_frame", obj.name))
         })
         .collect();
+    let mut parsed = parsed.into_iter().collect::<Result<Vec<_>>>()?;
 
-    let mut eh = EhFrames::default();
+    // Records keep section order. Only CIE deduplication is order-dependent,
+    // and each section has few CIEs: count every section's FDEs in parallel,
+    // assign fragment indices and offsets with a serial walk over CIEs only,
+    // then emit each section's fragments into its own slice in parallel.
+    struct Counts {
+        fdes: usize,
+        fde_bytes: u64,
+        /// FDEs preceding each CIE, in record order.
+        before_cies: Vec<usize>,
+    }
+    let counts: Vec<Counts> = parsed
+        .par_iter()
+        .map(|(recs, _)| {
+            let mut counts = Counts {
+                fdes: 0,
+                fde_bytes: 0,
+                before_cies: Vec::new(),
+            };
+            for rec in recs {
+                if rec.is_cie {
+                    counts.before_cies.push(counts.fdes);
+                } else {
+                    counts.fdes += 1;
+                    counts.fde_bytes += u64::from(rec.len);
+                }
+            }
+            counts
+        })
+        .collect();
+
+    struct SectionPlan {
+        first: usize,
+        out_off: u64,
+        len: usize,
+        /// Each CIE's input offset, fragment and whether this section emits it.
+        cies: Vec<(u32, EhFrameFragmentId, bool)>,
+    }
     let mut cie_dedup: FxHashMap<CieKey<'link>, EhFrameFragmentId> = FxHashMap::default();
-    // Input offset of each kept-or-deduped CIE to its frag index, per section.
-    let mut local_cies: FxHashMap<u32, EhFrameFragmentId> = FxHashMap::default();
-    for (&section, parsed) in sections.iter().zip(parsed) {
-        let (recs, keys) = parsed?;
-        let mut keys: Vec<Option<CieKey<'link>>> = keys.into_iter().map(Some).collect();
-        local_cies.clear();
-        for rec in recs {
-            let Rec {
-                in_off,
-                len,
-                payload,
-                pc_enc,
-                is_cie,
-            } = rec;
-            if is_cie {
-                let key = keys
-                    .get_mut(payload as usize)
-                    .and_then(Option::take)
-                    .context("CIE record has no deduplication key")?;
-                let frag_idx = match cie_dedup.entry(key) {
-                    std::collections::hash_map::Entry::Occupied(e) => *e.get(),
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        let idx = EhFrameFragmentId::try_from_usize(eh.frags.len())
-                            .context("too many rebuilt .eh_frame records")?;
-                        eh.frags.push(Frag {
-                            section,
-                            in_off,
-                            len,
-                            out_off: eh.size,
-                            kind: FragKind::Cie,
-                        });
-                        eh.size += len as u64;
-                        e.insert(idx);
-                        idx
-                    }
-                };
-                local_cies.insert(in_off, frag_idx);
-            } else {
-                let &cie = local_cies
-                    .get(&payload)
-                    .with_context(|| format!("FDE at {in_off}: CIE not found"))?;
-                eh.frags.push(Frag {
-                    section,
-                    in_off,
-                    len,
-                    out_off: eh.size,
-                    kind: FragKind::Fde { cie, pc_enc },
-                });
-                eh.size += len as u64;
-                eh.fde_count += 1;
+    let mut plans = Vec::with_capacity(parsed.len());
+    let (mut frag_count, mut size, mut fde_count) = (0usize, 0u64, 0usize);
+    for ((recs, keys), counts) in parsed.iter_mut().zip(&counts) {
+        let (first, out_off) = (frag_count, size);
+        let (mut emitted, mut emitted_bytes) = (0usize, 0u64);
+        let mut keys: Vec<Option<CieKey<'link>>> =
+            std::mem::take(keys).into_iter().map(Some).collect();
+        let mut cies = Vec::with_capacity(counts.before_cies.len());
+        for (rec, &fdes_before) in recs
+            .iter()
+            .filter(|rec| rec.is_cie)
+            .zip(&counts.before_cies)
+        {
+            let key = keys
+                .get_mut(rec.payload as usize)
+                .and_then(Option::take)
+                .context("CIE record has no deduplication key")?;
+            match cie_dedup.entry(key) {
+                std::collections::hash_map::Entry::Occupied(e) => {
+                    cies.push((rec.in_off, *e.get(), false));
+                }
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let idx = EhFrameFragmentId::try_from_usize(first + fdes_before + emitted)
+                        .context("too many rebuilt .eh_frame records")?;
+                    e.insert(idx);
+                    cies.push((rec.in_off, idx, true));
+                    emitted += 1;
+                    emitted_bytes += u64::from(rec.len);
+                }
             }
         }
+        let len = counts.fdes + emitted;
+        frag_count = first + len;
+        size = out_off + counts.fde_bytes + emitted_bytes;
+        fde_count += counts.fdes;
+        plans.push(SectionPlan {
+            first,
+            out_off,
+            len,
+            cies,
+        });
     }
+
+    let mut frags: Vec<Frag> = Vec::with_capacity(frag_count);
+    let mut rest = &mut frags.spare_capacity_mut()[..frag_count];
+    let mut slots = Vec::with_capacity(plans.len());
+    for plan in &plans {
+        debug_assert_eq!(plan.first, frag_count - rest.len());
+        let (head, tail) = rest.split_at_mut(plan.len);
+        slots.push(head);
+        rest = tail;
+    }
+    let written = slots
+        .into_par_iter()
+        .zip(&sections)
+        .zip(&parsed)
+        .zip(&plans)
+        .map(|(((slot, &section), (recs, _)), plan)| -> Result<()> {
+            let (mut at, mut out_off, mut seen_cies) = (0usize, plan.out_off, 0usize);
+            for rec in recs {
+                let kind = if rec.is_cie {
+                    let (_, _, emits) = plan.cies[seen_cies];
+                    seen_cies += 1;
+                    if !emits {
+                        continue;
+                    }
+                    FragKind::Cie
+                } else {
+                    // Only CIEs that precede an FDE can own it.
+                    let cie = plan.cies[..seen_cies]
+                        .iter()
+                        .find(|&&(in_off, _, _)| in_off == rec.payload)
+                        .map(|&(_, idx, _)| idx)
+                        .with_context(|| format!("FDE at {}: CIE not found", rec.in_off))?;
+                    FragKind::Fde {
+                        cie,
+                        pc_enc: rec.pc_enc,
+                    }
+                };
+                slot[at].write(Frag {
+                    section,
+                    in_off: rec.in_off,
+                    len: rec.len,
+                    out_off,
+                    kind,
+                });
+                at += 1;
+                out_off += u64::from(rec.len);
+            }
+            if at != slot.len() {
+                bail!("rebuilt .eh_frame record count changed");
+            }
+            Ok(())
+        })
+        .collect::<Vec<_>>();
+    for result in written {
+        result?;
+    }
+    // SAFETY: every section wrote exactly its planned slice (checked above),
+    // and the slices partition the first `frag_count` elements.
+    unsafe { frags.set_len(frag_count) };
+    let mut eh = EhFrames {
+        frags,
+        size,
+        fde_count,
+    };
     if !eh.frags.is_empty() {
         eh.size += 4; // null terminator record
     }

@@ -527,6 +527,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-parallel-write",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
