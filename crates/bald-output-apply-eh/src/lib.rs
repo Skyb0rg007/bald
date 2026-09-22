@@ -12,7 +12,8 @@ use bald_input_cache_state as cache;
 use bald_input_cache_types::FdeOutputSlot;
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_script_types::EhFrames;
+use bald_layout_script_types::{EhFrames, Frag};
+use rayon::prelude::*;
 use bald_output_apply_util::{write32, write64};
 
 /// riscv in-place label-difference arithmetic used in `.eh_frame` CFI.
@@ -118,52 +119,45 @@ pub struct EhLayout<'a, 'link> {
     pub values: &'a [&'link [SymbolValue]],
 }
 
-pub fn write_eh_frame<'link>(
-    cache_session: cache::CacheRecorder<'_>,
-    out: &mut [u8],
-    files: &[FileRef<'link>],
-    layout: EhLayout<'_, 'link>,
-) -> Result<()> {
-    let Some(eh_sec) = layout.eh_sec else {
-        return Ok(());
-    };
-    let osec = &layout.outsecs[eh_sec.index()];
-    if layout.eh.size > osec.size {
-        bail!(
-            ".eh_frame plan requires {:#x} bytes, but its output section has {:#x}",
-            layout.eh.size,
-            osec.size
-        );
-    }
-    let eh_start = usize::try_from(osec.offset).context(".eh_frame offset exceeds usize")?;
-    let eh_size = usize::try_from(layout.eh.size).context(".eh_frame size exceeds usize")?;
-    let eh_end = eh_start
-        .checked_add(eh_size)
-        .context(".eh_frame output range overflows usize")?;
-    out.get(eh_start..eh_end)
-        .context(".eh_frame output range exceeds the image")?;
-    osec.addr
-        .checked_add(layout.eh.size)
-        .context(".eh_frame address range overflows u64")?;
-    let mut fde_table: Vec<(u64, u64)> = Vec::with_capacity(layout.eh.fde_count);
-    // Incremental recording: remember where each FDE record landed in the
-    // output so a later relink can copy a drifted FDE body (pc_range, CFI
-    // deltas) in place.
-    let recording = cache::incremental_enabled(cache_session.read());
-    let mut fde_slots: Vec<Vec<FdeOutputSlot>> = if recording {
-        vec![Vec::new(); files.len()]
-    } else {
-        Vec::new()
-    };
+struct FragContext<'a, 'b, 'link> {
+    files: &'a [FileRef<'link>],
+    layout: &'a EhLayout<'b, 'link>,
+    osec: &'a OutputSection,
+    recording: bool,
+}
 
-    for frag in &layout.eh.frags {
+#[derive(Default)]
+struct WrittenRun {
+    fdes: Vec<(u64, u64)>,
+    slots: Vec<(usize, FdeOutputSlot)>,
+}
+
+/// Copy and relocate one ascending run of records. `run` begins at output
+/// `.eh_frame` offset `base` and contains every byte of those records.
+fn write_run(
+    context: &FragContext<'_, '_, '_>,
+    frags: &[Frag],
+    base: usize,
+    run: &mut [u8],
+) -> Result<WrittenRun> {
+    let FragContext {
+        files,
+        layout,
+        osec,
+        recording,
+    } = *context;
+    let mut written = WrittenRun::default();
+    for frag in frags {
         let obj = &files[frag.section.file().index()];
         let bytes = bald_eh_frame::frag_bytes(files, frag)?;
-        let relative_offset = frag.out_off as usize;
-        debug_assert!(relative_offset + bytes.len() <= eh_size);
-        let dst_off = eh_start + relative_offset;
+        let dst_off = (frag.out_off as usize)
+            .checked_sub(base)
+            .context(".eh_frame record precedes its output run")?;
         let frag_addr = osec.addr + frag.out_off;
-        out[dst_off..dst_off + bytes.len()].copy_from_slice(bytes);
+        run.get_mut(dst_off..dst_off + bytes.len())
+            .context(".eh_frame record exceeds its output run")?
+            .copy_from_slice(bytes);
+        let out = &mut *run;
 
         let values = &layout.values[frag.section.file().index()];
         for rela in bald_eh_frame::relas_for_frag(obj, frag)? {
@@ -299,13 +293,107 @@ pub fn write_eh_frame<'link>(
                 }
             }
             if !empty_fde {
-                fde_table.push((pc, frag_addr));
+                written.fdes.push((pc, frag_addr));
             }
 
             if recording {
-                fde_slots[frag.section.file().index()]
-                    .push(FdeOutputSlot::new(frag.in_off, osec.offset + frag.out_off));
+                written.slots.push((
+                    frag.section.file().index(),
+                    FdeOutputSlot::new(frag.in_off, osec.offset + frag.out_off),
+                ));
             }
+        }
+    }
+    Ok(written)
+}
+
+pub fn write_eh_frame<'link>(
+    cache_session: cache::CacheRecorder<'_>,
+    out: &mut [u8],
+    files: &[FileRef<'link>],
+    layout: EhLayout<'_, 'link>,
+) -> Result<()> {
+    let Some(eh_sec) = layout.eh_sec else {
+        return Ok(());
+    };
+    let osec = &layout.outsecs[eh_sec.index()];
+    if layout.eh.size > osec.size {
+        bail!(
+            ".eh_frame plan requires {:#x} bytes, but its output section has {:#x}",
+            layout.eh.size,
+            osec.size
+        );
+    }
+    let eh_start = usize::try_from(osec.offset).context(".eh_frame offset exceeds usize")?;
+    let eh_size = usize::try_from(layout.eh.size).context(".eh_frame size exceeds usize")?;
+    let eh_end = eh_start
+        .checked_add(eh_size)
+        .context(".eh_frame output range overflows usize")?;
+    out.get(eh_start..eh_end)
+        .context(".eh_frame output range exceeds the image")?;
+    osec.addr
+        .checked_add(layout.eh.size)
+        .context(".eh_frame address range overflows u64")?;
+    // Incremental recording: remember where each FDE record landed in the
+    // output so a later relink can copy a drifted FDE body (pc_range, CFI
+    // deltas) in place.
+    let recording = cache::incremental_enabled(cache_session.read());
+    let frags = &layout.eh.frags;
+    let eh_out = &mut out[eh_start..eh_end];
+    // Records normally occupy ascending, disjoint output ranges. That lets
+    // fixed runs of records own disjoint slices of `.eh_frame`; anything
+    // else keeps the single serial run over the whole section.
+    let disjoint = frags.windows(2).all(|pair| {
+        pair[0]
+            .out_off
+            .checked_add(u64::from(pair[0].len))
+            .is_some_and(|end| end <= pair[1].out_off)
+    }) && frags.last().is_none_or(|frag| {
+        frag.out_off
+            .checked_add(u64::from(frag.len))
+            .is_some_and(|end| end <= layout.eh.size)
+    });
+    const RUN: usize = 4096;
+    let mut runs: Vec<(&[Frag], usize, &mut [u8])> = Vec::new();
+    if disjoint && frags.len() > RUN {
+        let mut rest = eh_out;
+        let mut base = 0usize;
+        for chunk in frags.chunks(RUN) {
+            let first = chunk[0].out_off as usize;
+            let end = chunk
+                .last()
+                .map(|frag| frag.out_off as usize + frag.len as usize)
+                .unwrap_or(first);
+            let (_, tail) = std::mem::take(&mut rest).split_at_mut(first - base);
+            let (run, tail) = tail.split_at_mut(end - first);
+            runs.push((chunk, first, run));
+            rest = tail;
+            base = end;
+        }
+    } else {
+        runs.push((frags, 0, eh_out));
+    }
+    let context = FragContext {
+        files,
+        layout: &layout,
+        osec,
+        recording,
+    };
+    let results = runs
+        .into_par_iter()
+        .map(|(chunk, base, run)| write_run(&context, chunk, base, run))
+        .collect::<Vec<_>>();
+    let mut fde_table: Vec<(u64, u64)> = Vec::with_capacity(layout.eh.fde_count);
+    let mut fde_slots: Vec<Vec<FdeOutputSlot>> = if recording {
+        vec![Vec::new(); files.len()]
+    } else {
+        Vec::new()
+    };
+    for result in results {
+        let written = result?;
+        fde_table.extend(written.fdes);
+        for (file, slot) in written.slots {
+            fde_slots[file].push(slot);
         }
     }
 
@@ -351,16 +439,21 @@ pub fn write_eh_frame<'link>(
     let fde_count =
         u32::try_from(fde_table.len()).context(".eh_frame_hdr contains more than u32::MAX FDEs")?;
     write32(header, 8, fde_count);
-    fde_table.sort_unstable();
-    for (i, (pc, fde)) in fde_table.iter().enumerate() {
-        let pc = signed32(pc.wrapping_sub(hdr.addr) as i64)
-            .context("FDE address is out of .eh_frame_hdr's signed 32-bit range")?;
-        let fde = signed32(fde.wrapping_sub(hdr.addr) as i64)
-            .context("FDE record is out of .eh_frame_hdr's signed 32-bit range")?;
-        write32(header, 12 + i * 8, pc);
-        write32(header, 16 + i * 8, fde);
-    }
-    Ok(())
+    fde_table.par_sort_unstable();
+    header[12..]
+        .par_chunks_mut(8 * 4096)
+        .zip(fde_table.par_chunks(4096))
+        .try_for_each(|(entries, table)| -> Result<()> {
+            for (i, (pc, fde)) in table.iter().enumerate() {
+                let pc = signed32(pc.wrapping_sub(hdr.addr) as i64)
+                    .context("FDE address is out of .eh_frame_hdr's signed 32-bit range")?;
+                let fde = signed32(fde.wrapping_sub(hdr.addr) as i64)
+                    .context("FDE record is out of .eh_frame_hdr's signed 32-bit range")?;
+                write32(entries, i * 8, pc);
+                write32(entries, 4 + i * 8, fde);
+            }
+            Ok(())
+        })
 }
 
 #[cfg(test)]
