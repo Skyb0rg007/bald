@@ -301,8 +301,25 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
     let calls = calls(files, layout)?;
     let allocated = AllocatedRanges::new(layout.outsecs);
     // Calls grouped by output section, each group in (site, index) order.
-    let mut ordered: Vec<usize> = (0..calls.len()).collect();
-    ordered.par_sort_unstable_by_key(|&index| (calls[index].out_sec, calls[index].site, index));
+    // Packed keys keep the sort in contiguous memory instead of chasing
+    // `calls` from every comparison.
+    if u32::try_from(calls.len()).is_err() {
+        return Err(bald_error::unsupported(
+            "more than 4 billion aarch64 branch relocations",
+        ));
+    }
+    let mut keys: Vec<u128> = calls
+        .par_iter()
+        .enumerate()
+        .map(|(index, call)| {
+            (u128::from(call.out_sec.get()) << 96) | (u128::from(call.site) << 32) | index as u128
+        })
+        .collect();
+    keys.par_sort_unstable();
+    let ordered: Vec<usize> = keys
+        .into_par_iter()
+        .map(|key| (key as u32) as usize)
+        .collect();
     let by_section = ordered.chunk_by(|&a, &b| calls[a].out_sec == calls[b].out_sec);
 
     let range = range as u64;

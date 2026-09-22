@@ -73,6 +73,8 @@ pub fn compute(
         .map(|&section| build_candidate(&context, section))
         .collect();
     let classes = refine_classes(files, &candidates, arch);
+    // Millions of candidate records own small vectors; free them in parallel.
+    rayon::spawn(move || candidates.into_par_iter().for_each(drop));
     Ok(classes
         .par_iter()
         .enumerate()
