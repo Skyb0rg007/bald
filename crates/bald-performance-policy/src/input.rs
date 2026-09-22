@@ -8,7 +8,7 @@ pub struct InputPolicy {
 
 pub const PRODUCTION: InputPolicy = InputPolicy {
     optimistic_read_max_bytes: 4 << 10,
-    known_read_max_bytes: 16 << 10,
+    known_read_max_bytes: 256 << 10,
 };
 
 impl InputPolicy {
