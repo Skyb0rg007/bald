@@ -85,8 +85,10 @@ pub fn start_layout_prepopulate(
     }
     // A large existing output supplies a concrete page estimate even when
     // a few archives hide the link's scale from command-line shape heuristics.
-    if !gc_sections
-        && inputs.len() >= 64
+    // Section GC does not change that: Chrome's GC links otherwise reached
+    // the write with every page unprepared, and faulting workers contended
+    // on the file's dirty-page lock (arm64 release 5% slower).
+    if inputs.len() >= 64
         && let Ok(metadata) = std::fs::symlink_metadata(output)
         && metadata.len() >= 512 << 20
     {
