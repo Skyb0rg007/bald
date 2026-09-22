@@ -16,8 +16,6 @@
 //! no longer needed and layout is recomputed once. This grow-then-shrink
 //! scheme avoids the traditional whole-layout fixed point.
 
-use std::collections::BTreeMap;
-
 use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_bin_types::Bin;
@@ -145,7 +143,7 @@ impl Islands {
             if total == 0 {
                 continue;
             }
-            for placements in &mut bin.placements {
+            bin.placements.par_iter_mut().for_each(|placements| {
                 for placement in placements.iter_mut() {
                     if placement.out_sec.output_section() != Some(section.output) {
                         continue;
@@ -155,7 +153,7 @@ impl Islands {
                         .partition_point(|&position| position <= placement.offset);
                     placement.offset += prefix[groups];
                 }
-            }
+            });
             bin.outsecs.secs[section.output.index()].size += total;
         }
     }
@@ -224,16 +222,18 @@ impl Plan {
 }
 
 fn candidate_positions(layout: VeneerLayout<'_, '_>, output: OutputSectionId) -> Vec<u64> {
-    let mut positions = Vec::new();
-    for placements in layout.placements {
-        for placement in placements.iter() {
-            if placement.out_sec.output_section() == Some(output) {
-                positions.push(placement.offset);
-            }
-        }
-    }
+    let mut positions: Vec<u64> = layout
+        .placements
+        .par_iter()
+        .flat_map_iter(|placements| {
+            placements
+                .iter()
+                .filter(move |placement| placement.out_sec.output_section() == Some(output))
+                .map(|placement| placement.offset)
+        })
+        .collect();
     positions.push(layout.outsecs[output.index()].size);
-    positions.sort_unstable();
+    positions.par_sort_unstable();
     positions.dedup();
     positions
 }
@@ -300,13 +300,10 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
     }
     let calls = calls(files, layout)?;
     let allocated = AllocatedRanges::new(layout.outsecs);
-    let mut by_section = vec![Vec::<usize>::new(); layout.outsecs.len()];
-    for (index, call) in calls.iter().enumerate() {
-        by_section[call.out_sec.index()].push(index);
-    }
-    for indices in &mut by_section {
-        indices.par_sort_unstable_by_key(|&index| (calls[index].site, index));
-    }
+    // Calls grouped by output section, each group in (site, index) order.
+    let mut ordered: Vec<usize> = (0..calls.len()).collect();
+    ordered.par_sort_unstable_by_key(|&index| (calls[index].out_sec, calls[index].site, index));
+    let by_section = ordered.chunk_by(|&a, &b| calls[a].out_sec == calls[b].out_sec);
 
     let range = range as u64;
     let margin = REAL_THUNK_MARGIN.min(range / 2);
@@ -314,12 +311,9 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
     let mut planned_routes = vec![None; calls.len()];
     let mut sections = Vec::new();
 
-    for (output_index, indices) in by_section.into_iter().enumerate() {
-        if indices.is_empty() {
-            continue;
-        }
-        let output = OutputSectionId::from_usize_unchecked(output_index);
-        let osec = &layout.outsecs[output_index];
+    for indices in by_section {
+        let output = calls[indices[0]].out_sec;
+        let osec = &layout.outsecs[output.index()];
         let candidates = candidate_positions(layout, output);
         let mut section = IslandSection {
             output,
@@ -334,15 +328,14 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
             let first_offset = first.site.checked_sub(osec.addr).ok_or_else(|| {
                 bald_error::internal("aarch64 branch site precedes its output section")
             })?;
+            // The farthest boundary strictly after the first site and within
+            // the leading reach.
+            let reach = first_offset.saturating_add(leading_reach);
             let mut group_position = candidates
-                .iter()
-                .copied()
-                .take_while(|&position| {
-                    position <= first_offset
-                        || position.saturating_sub(first_offset) < leading_reach
-                })
-                .filter(|&position| position > first_offset)
+                [..candidates.partition_point(|&position| position < reach)]
                 .last()
+                .copied()
+                .filter(|&position| position > first_offset)
                 .ok_or_else(|| {
                     anyhow::anyhow!(
                         "aarch64 branch at {:#x} to {:#x} is out of range and no thunk \
@@ -384,10 +377,12 @@ pub fn plan(files: &[FileRef], layout: VeneerLayout<'_, '_>, range: i64) -> anyh
                     })
                     .collect();
 
-                let targets: BTreeMap<u64, ()> = needed_calls
-                    .iter()
-                    .map(|&call_index| (calls[call_index].target, ()))
+                let mut targets: Vec<u64> = needed_calls
+                    .par_iter()
+                    .map(|&call_index| calls[call_index].target)
                     .collect();
+                targets.par_sort_unstable();
+                targets.dedup();
                 let count = targets.len();
                 let bytes = count as u64 * VENEER_SIZE;
                 if bytes <= margin {
