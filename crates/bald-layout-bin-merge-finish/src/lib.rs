@@ -3,6 +3,7 @@
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
@@ -97,7 +98,7 @@ impl ShardLiveness {
 
 /// The shared tail of binning: init/fini priority ordering, SHF_MERGE dedup,
 /// common allocation, property-note merging and the build-id reservation.
-fn mark_merge_fragment(frags: &[MergeFrag], live: &mut [bool], in_off: u64) -> bool {
+fn mark_merge_fragment(frags: &[MergeFrag], live: &[AtomicBool], in_off: u64) -> bool {
     let i = frags.partition_point(|f| f.in_off as u64 <= in_off);
     let Some(i) = i.checked_sub(1) else {
         return false;
@@ -106,7 +107,7 @@ fn mark_merge_fragment(frags: &[MergeFrag], live: &mut [bool], in_off: u64) -> b
     if in_off - f.in_off as u64 >= f.len as u64 {
         return false;
     }
-    live[i] = true;
+    live[i].store(true, Ordering::Relaxed);
     true
 }
 
@@ -168,15 +169,18 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     }
     // Wholly retained names never enter liveness filtering. In particular,
     // debug-string pools need no per-occurrence mark arrays.
-    let mut live: Vec<Vec<bool>> = pd
+    // Marking is idempotent, so roots are applied from many workers.
+    let live: Vec<Vec<AtomicBool>> = pd
         .scanned
-        .iter()
+        .par_iter()
         .enumerate()
         .map(|(si, (scan, _))| {
             if wholly_live_names[pd.sec_ni[si].index()] {
                 Vec::new()
             } else {
-                vec![whole_inputs[si]; scan.len()]
+                (0..scan.len())
+                    .map(|_| AtomicBool::new(whole_inputs[si]))
+                    .collect()
             }
         })
         .collect();
@@ -217,18 +221,18 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             roots
         })
         .collect();
-    for roots in symbol_roots {
-        for (si, offset) in roots {
-            mark_merge_fragment(pd.fragments(si), &mut live[si], offset);
+    symbol_roots.par_iter().for_each(|roots| {
+        for &(si, offset) in roots {
+            mark_merge_fragment(pd.fragments(si), &live[si], offset);
         }
-    }
+    });
     // Relocations in discarded allocated sections do not keep their target;
     // every other allocated site does. Section GC has already streamed these
     // relocations into a compact root list; consume that list when available
     // instead of resolving and reparsing the whole link here. The GC
     // precompute carries `.eh_frame` roots alongside its FDE skeleton too, so
     // the raw scan remains only as a fallback for callers without a precompute.
-    let mut mark_root = |source_obj: &ObjectFile, target: InputSectionId, in_off: i128| {
+    let mark_root = |source_obj: &ObjectFile, target: InputSectionId, in_off: i128| {
         if !(0..=u64::MAX as i128).contains(&in_off) {
             return Ok(());
         }
@@ -240,7 +244,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             return Ok(());
         }
         let frags = pd.fragments(si);
-        if !mark_merge_fragment(frags, &mut live[si], in_off as u64) {
+        if !mark_merge_fragment(frags, &live[si], in_off as u64) {
             let target_obj = files[target.file().index()];
             bail!(
                 "{}: live relocation references offset {:#x} outside merge section {}",
@@ -253,25 +257,31 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
         Ok(())
     };
-    if let Some(roots) = merge_roots {
-        for root in roots {
-            let source_obj = files[root.file.index()];
-            let source = root.source_section.index();
-            let Some(placement) = placements[root.file.index()].get(source) else {
-                continue;
-            };
-            if placement.out_sec == DROPPED || source_obj.sections[source].sh_flags & SHF_ALLOC == 0
-            {
-                continue;
-            }
-            mark_root(
-                source_obj,
-                InputSectionId::new(root.file, root.target_section),
-                root.offset as i128,
-            )?;
-        }
+    if let Some(roots) = merge_roots
+        && let Some(error) = roots
+            .par_iter()
+            .map(|root| {
+                let source_obj = files[root.file.index()];
+                let source = root.source_section.index();
+                let Some(placement) = placements[root.file.index()].get(source) else {
+                    return Ok(());
+                };
+                if placement.out_sec == DROPPED
+                    || source_obj.sections[source].sh_flags & SHF_ALLOC == 0
+                {
+                    return Ok(());
+                }
+                mark_root(
+                    source_obj,
+                    InputSectionId::new(root.file, root.target_section),
+                    root.offset as i128,
+                )
+            })
+            .find_first(Result::is_err)
+    {
+        return error.map(|()| None);
     }
-    let mut scan_source = |fi: usize, obj: &ObjectFile, source: usize| -> Result<()> {
+    let scan_source = |fi: usize, obj: &ObjectFile, source: usize| -> Result<()> {
         for rela in obj.relas_for(source)? {
             let input_sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
             let target = if input_sym < obj.first_global {
@@ -316,15 +326,24 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
         Ok(())
     };
-    if merge_roots.is_none() {
-        for (fi, obj) in files.iter().enumerate() {
-            for (source, placement) in placements[fi].iter().enumerate() {
-                if placement.out_sec == DROPPED || obj.sections[source].sh_flags & SHF_ALLOC == 0 {
-                    continue;
+    if merge_roots.is_none()
+        && let Some(error) = files
+            .par_iter()
+            .enumerate()
+            .map(|(fi, obj)| {
+                for (source, placement) in placements[fi].iter().enumerate() {
+                    if placement.out_sec == DROPPED
+                        || obj.sections[source].sh_flags & SHF_ALLOC == 0
+                    {
+                        continue;
+                    }
+                    scan_source(fi, obj, source)?;
                 }
-                scan_source(fi, obj, source)?;
-            }
-        }
+                Ok(())
+            })
+            .find_first(Result::is_err)
+    {
+        return error.map(|()| None);
     }
 
     // Convert occurrence liveness to deduplicated-fragment liveness. The key
@@ -344,7 +363,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 }
                 let frags = pd_view.fragments(si);
                 for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                    if live[si][e.fi.index()] {
+                    if live[si][e.fi.index()].load(Ordering::Relaxed) {
                         shard_live.insert(name, frags[e.fi.index()].out_off);
                     }
                 }
