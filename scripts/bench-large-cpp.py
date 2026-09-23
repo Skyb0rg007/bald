@@ -36,8 +36,7 @@ from elf_exports import dynamic_exports
 from elf_crel_probe import validate_crel_support
 from large_cpp_corpus import SUITES, verify_inventory
 from large_cpp_validate import (
-    runtime_environment, smoke, validate_reused_bytes, elf_identity, poison_output,
-    check_poisoned,
+    runtime_environment, smoke, validate_reused_bytes, elf_identity,
     optional_reference_exports, output_digest,
 )
 
@@ -45,9 +44,11 @@ from large_cpp_validate import (
 # Rounds for a close case; a decided one stops at an earlier four-round block.
 ROUNDS = 12
 # Paired-interval distance from parity at which a case is decided early, by
-# the round of the check. More rounds give a tighter interval, so a smaller
-# margin suffices later.
-EARLY_STOP_MARGINS = {4: 0.10, 8: 0.05}
+# the round of the check; each check ends a block that puts every arm in every
+# position equally often. After two rounds the interval spans both paired
+# ratios, so only a lead far beyond timing noise decides then; more rounds
+# give a tighter interval and need less margin.
+EARLY_STOP_MARGINS = {2: 0.25, 4: 0.10, 8: 0.05}
 
 
 def output_controls(root: Path) -> dict:
@@ -82,7 +83,8 @@ def resume_report(previous, current):
         last = cell.get("early_stop_round", current["rounds"])
         for arm in arms:
             rounds = sorted(s["round"] for s in cell["samples"] if s["arm"] == arm)
-            if rounds != list(range(-1, last)):
+            # Only a workload's first case has a warm-up (round -1).
+            if rounds not in (list(range(-1, last)), list(range(last))):
                 raise RuntimeError("cannot resume a scored cell with incomplete samples")
         if cell["key"] in keys:
             raise RuntimeError("cannot resume duplicate cells")
@@ -291,6 +293,7 @@ def main():
                 # Per arm, the digest of its first validated output: the other
                 # cells link the same bytes, whose checks cannot differ.
                 validated = {}
+                ran_cases = 0
                 reference_key = pinned_key("reference", report["reference"]["sha256"], workload)
                 if reference_key not in pinned_results:
                     reference = root / "reference.out"
@@ -325,7 +328,12 @@ def main():
                             + ([] if fork else ["--no-fork"])
                             for k, v in bins.items()
                         }
-                        orders = [tuple(bins)] + balanced_arm_orders(
+                        # Only the first case of a workload needs a warm-up:
+                        # later cases start with warm inputs and existing
+                        # outputs. It is also the traced provenance link.
+                        warm = not ran_cases
+                        ran_cases += 1
+                        orders = [tuple(bins)] * warm + balanced_arm_orders(
                             tuple(bins), ROUNDS, key
                         )
                         cell = {
@@ -340,24 +348,25 @@ def main():
                         }
                         report["cells"].append(cell)
                         cell_started = time.monotonic()
-                        hashes, identities = {}, {}
-                        # A case whose every paired interval clears 1 by the
-                        # margin is decided; it stops at a complete four-round
-                        # block, which keeps every arm in every position equally
-                        # often. Close cases run all rounds.
-                        stops = set(EARLY_STOP_MARGINS)
+                        hashes = {}
+                        # A reused case's outputs exist from the case before, so
+                        # every timed link's inode policy is observed.
+                        identities = {
+                            arm: (output.stat().st_dev, output.stat().st_ino)
+                            for arm, output in outputs.items()
+                            if reuse and output.exists()
+                        }
                         for idx, order in enumerate(orders):
+                            timed = idx + 1 - warm
+                            last = idx == len(orders) - 1
                             for arm in order:
                                 output = outputs[arm]
                                 if not reuse:
                                     output.unlink(missing_ok=True)
-                                poisoned = None
-                                if reuse and idx == 0 and arm in unchecked and output.exists():
-                                    poisoned = poison_output(output)
                                 # Checking before every link also covers the
-                                # previous one; the cell's last is checked below.
+                                # previous one; the case's last is checked below.
                                 assert_no_compilers()
-                                if idx == 0 and arm in untraced:
+                                if warm and idx == 0 and arm in untraced:
                                     trace = root / f"{arm}.trace"
                                     code, err, opened = trace_command_inputs(
                                         commands[arm], cwd=cwd, environment=env,
@@ -372,27 +381,13 @@ def main():
                                     )
                                 if code or not drained:
                                     raise RuntimeError(f"{key} {arm} failed: {code} {err}")
-                                try:
-                                    if poisoned is not None:
-                                        checked(arm, check_poisoned(
-                                            output, poisoned, require_same_inode=False
-                                        ))
-                                    elif reuse and idx == 0 and arm in unchecked:
-                                        # No earlier output to poison (a resumed run).
-                                        checked(arm, validate_reused_bytes(
-                                            commands[arm], cwd, output, env,
-                                            require_same_inode=False,
-                                        ))
-                                except RuntimeError as error:
-                                    report["failure"] = f"{workload} {arm}: {error}"
-                                    save()
-                                    raise RuntimeError(report["failure"]) from error
+                                inode = (output.stat().st_dev, output.stat().st_ino)
+                                if reuse and identities.get(arm, inode) != inode:
+                                    cell["inode_replacements"][arm] += 1
+                                identities[arm] = inode
                                 if idx == 0:
+                                    # Validation follows the link, outside its timing.
                                     hashes[arm] = output_digest(output)
-                                    identities[arm] = (
-                                        output.stat().st_dev,
-                                        output.stat().st_ino,
-                                    )
                                     first = validated.get(arm)
                                     if first is not None and first[0] == hashes[arm]:
                                         cell["validation"][arm] = dict(
@@ -413,33 +408,24 @@ def main():
                                         validated[arm] = (hashes[arm], cell["validation"][arm], key)
                                     if cell["validation"][arm]["elf_identity"] != reference_identity:
                                         raise RuntimeError(f"{key} {arm} ELF identity differs from reference")
-                                elif reuse and identities[arm] != (
-                                    output.stat().st_dev,
-                                    output.stat().st_ino,
-                                ):
-                                    cell["inode_replacements"][arm] += 1
-                                    identities[arm] = (output.stat().st_dev, output.stat().st_ino)
-                                if (
-                                    idx == ROUNDS
-                                    and output_digest(output) != hashes[arm]
-                                ):
+                                if last and output_digest(output) != hashes[arm]:
                                     raise RuntimeError(
                                         f"{key} {arm} changed output across identical links"
                                     )
                                 cell["samples"].append(
-                                    {"round": idx - 1, "arm": arm, "ms": ms}
+                                    {"round": timed - 1, "arm": arm, "ms": ms}
                                 )
                                 # The last output stays for the stability check
-                                # and for a following reused cell.
-                                if not reuse and idx not in stops and idx < ROUNDS:
+                                # and for a following reused case.
+                                if not reuse and timed not in EARLY_STOP_MARGINS and not last:
                                     output.unlink()
-                            if idx in stops:
+                            if timed in EARLY_STOP_MARGINS:
                                 times = {
                                     arm: [s["ms"] for s in cell["samples"]
                                           if s["round"] >= 0 and s["arm"] == arm]
                                     for arm in bins
                                 }
-                                margin = EARLY_STOP_MARGINS[idx]
+                                margin = EARLY_STOP_MARGINS[timed]
                                 decisive = all(
                                     ci[1] >= 1 + margin or ci[2] <= 1 - margin
                                     for ci in (
@@ -453,9 +439,22 @@ def main():
                                             raise RuntimeError(
                                                 f"{key} {arm} changed output across identical links"
                                             )
-                                    cell["early_stop_round"] = idx
+                                    cell["early_stop_round"] = timed
                                     break
                         assert_no_compilers()
+                        # The first reused case ends with the stale-output
+                        # check: poison each unchecked arm's output and relink
+                        # over it, untimed.
+                        for arm in sorted(unchecked) if reuse else ():
+                            try:
+                                checked(arm, validate_reused_bytes(
+                                    commands[arm], cwd, outputs[arm], env,
+                                    require_same_inode=False,
+                                ))
+                            except (RuntimeError, subprocess.CalledProcessError) as error:
+                                report["failure"] = f"{workload} {arm}: {error}"
+                                save()
+                                raise RuntimeError(report["failure"]) from error
                         cell["host_controls_after"] = output_controls(args.output_root)
                         values = {
                             arm: [

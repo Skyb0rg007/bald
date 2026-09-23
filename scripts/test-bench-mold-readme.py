@@ -222,11 +222,14 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(report["expected_cells"], 84)
         self.assertEqual({w for w, _ in seen}, set(WORKLOADS))
         # A decisive case stops after its first balanced block.
-        self.assertTrue(all(cell["early_stop_round"] == 4 for cell in report["cells"]))
-        # Each workload's first warm-up per arm is the traced provenance link.
-        self.assertEqual(len(seen), 84 * 2 * 5 - 21 * 2)
+        self.assertTrue(all(cell["early_stop_round"] == 2 for cell in report["cells"]))
+        # Only a workload's first case warms up, with the traced provenance
+        # link; every timed link goes through the runner.
+        self.assertEqual(len(seen), 84 * 2 * 2)
         self.assertEqual(self.traced, 21 * 2)
-        # The first reused warm-up relinks over a poisoned earlier output.
+        self.assertEqual(sum(s["round"] == -1 for c in report["cells"] for s in c["samples"]),
+                         21 * 2)
+        # The first reused case ends by relinking over poisoned outputs.
         self.assertEqual(len(report["stale_output_validation"]), 21 * 2)
         self.assertTrue(all(value["poisoned_reuse"] == "passed"
                             for value in report["stale_output_validation"].values()))
@@ -241,7 +244,7 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(report["complete"])
         for cell in report["cells"]:
-            expected = 4 if ".reuse." in cell["key"] else 0
+            expected = 2 if ".reuse." in cell["key"] else 0
             self.assertEqual(cell["inode_replacements"], {"bald": expected, "mold": expected})
 
     def test_resume_reads_saved_json_and_skips_completed_measurements(self):
@@ -266,7 +269,7 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertFalse(report["all_wins"])
         # A close case runs every round.
         self.assertFalse(any("early_stop_round" in cell for cell in report["cells"]))
-        self.assertEqual(len(seen), 84 * 2 * 13 - 21 * 2)
+        self.assertEqual(len(seen), 84 * 2 * 12)
 
 
     def test_rerun_reuses_pinned_rival_setup_and_checks_bald_again(self):

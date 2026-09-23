@@ -387,10 +387,11 @@ not runtime correctness. Missing exports cannot qualify as wins. Unsupported
 inputs and reference failures are recorded per workload, and remaining
 workloads still run. Any failure keeps the report incomplete and exits nonzero.
 
-A close case runs twelve rounds. After each complete four-round block (every arm in
-every position equally often), a case whose paired 95% interval for every rival
-clears parity by 10% after four rounds, or by 5% after eight, in either
-direction is decided and stops; its report
+A close case runs twelve rounds. After two, four and eight rounds (each a block
+with every arm in every position equally often), a case whose paired 95%
+interval for every rival clears parity by 25%, 10% or 5% respectively, in
+either direction, is decided and stops. After two rounds the interval spans
+both paired ratios, so only a lead far beyond timing noise decides then. Its report
 records `early_stop_round`. Close cases run every round, and output stability
 is still checked on the last round run. Most cases win by far more than the
 margin, so this removes most of a full run's links without touching the ones
@@ -426,11 +427,12 @@ Published summaries and selected evidence live under `scripts/results/`.
 Keep large raw reports in external durable storage.
 
 The large-C++ runner also poisons every byte of an existing output and requires
-an untimed full relink to reproduce the fresh output exactly. That relink is
-the first reused case's warm-up, over the previous case's output, and the
-first warm-up of each workload is the traced provenance link, so neither needs
-a link of its own. An output byte-identical to one already validated for the
-same arm and workload carries that validation instead of repeating it. The full suite
+an untimed full relink to reproduce the fresh output exactly; that relink ends
+the first reused case. Only a workload's first case has a warm-up round, which
+is also the traced provenance link: later cases start with warm inputs and
+existing outputs, and validate each arm's first output after its timed link.
+An output byte-identical to one already validated for the same arm and
+workload carries that validation instead of repeating it. The full suite
 records whether each linker retains or replaces the inode: Mold normally
 replaces shared-library outputs. Reuse means the output path exists before
 the invocation; it does not override the linker's normal replacement policy.
