@@ -171,6 +171,7 @@ fn link_inner<'arg: 'link, 'link>(
             args.common.threads,
             args.common.inputs.len(),
             input_estimate.bytes,
+            &args.common.output,
         )
     } else {
         automatic_route

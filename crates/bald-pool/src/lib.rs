@@ -107,6 +107,7 @@ pub fn automatic_route(
     requested: Option<usize>,
     inputs: usize,
     bytes: Option<u64>,
+    output: &std::path::Path,
 ) -> Option<AutomaticRoute> {
     if !allows_automatic_route(environment, requested) {
         return None;
@@ -117,8 +118,34 @@ pub fn automatic_route(
     // Capture the kernel-reported mask after heterogeneous-core placement.
     // Failed placement therefore routes from the original allowed CPUs rather
     // than a performance-core count that was never actually applied.
-    let capacity = TopologySnapshot::place_on_performance_cores().worker_capacity();
-    automatic_route_for_capacity(inputs, bytes, capacity)
+    let topology = TopologySnapshot::place_on_performance_cores();
+    let capacity = topology.worker_capacity();
+    let route = automatic_route_for_capacity(inputs, bytes, capacity)?;
+    let widest = PRODUCTION.cap_default_workers(capacity, topology.logical_per_core());
+    // Probe the output only for the shapes that would use it.
+    Some(
+        reused_output_route(route, bytes, widest)
+            .filter(|_| reusable_ext4_output_bytes(output).is_some())
+            .unwrap_or(route),
+    )
+}
+
+/// Widen a route for inputs of at least 256 MiB when its output is reused:
+/// rewriting existing pages scales with workers, allocating a fresh output's
+/// does not. Godot release (404 MB) otherwise gets the 12-worker byte-large
+/// width; 24 measured 5.5% faster reused and 3% slower fresh.
+fn reused_output_route(
+    route: AutomaticRoute,
+    bytes: Option<u64>,
+    widest: usize,
+) -> Option<AutomaticRoute> {
+    (bytes.is_some_and(|bytes| bytes >= 256 << 20) && widest > route.post_workers).then_some(
+        AutomaticRoute {
+            post_workers: widest,
+            late_post: None,
+            ..route
+        },
+    )
 }
 
 /// Whether invocation-level controls leave the automatic router authoritative.
@@ -489,6 +516,19 @@ pub fn build_seeded(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn only_large_routes_widen_for_a_reused_output() {
+        let godot = automatic_route_for_capacity(143, Some(404 << 20), 48).unwrap();
+        assert_eq!(godot.post_workers, 12);
+        let widened = reused_output_route(godot, Some(404 << 20), 24).unwrap();
+        assert_eq!((widened.post_workers, widened.late_post), (24, None));
+        assert_eq!(reused_output_route(godot, Some(404 << 20), 12), None);
+        let smaller = automatic_route_for_capacity(143, Some(200 << 20), 48).unwrap();
+        assert_eq!(reused_output_route(smaller, Some(200 << 20), 24), None);
+    }
+
     #[test]
     fn full_input_single_pool_preserves_user_worker_choices() {
         let automatic = bald_env::WorkerConfig::default();

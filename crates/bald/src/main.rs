@@ -447,6 +447,7 @@ fn run() -> std::result::Result<(), CliFailure> {
                             sized_threads,
                             parsed.common.inputs.len(),
                             estimate.bytes,
+                            &parsed.common.output,
                         )
                     })
                     .flatten()
