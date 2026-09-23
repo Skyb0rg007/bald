@@ -64,6 +64,18 @@ def wait_for_process_group(process_group: int, timeout: float = 30.0) -> bool:
     return False
 
 
+# Signal readiness on the first descriptor, wait for "G" on the second, then
+# replace the shell with the command, closing both.
+_LAUNCHER = """
+ready=$1 go=$2
+shift 2
+eval "printf R >&$ready; exec $ready>&-"
+eval "read -r signal <&$go; exec $go<&-"
+[ "$signal" = G ] || exit 126
+exec "$@"
+"""
+
+
 def run(
     command: list[str],
     *,
@@ -82,30 +94,26 @@ def run(
     ready_r, ready_w = os.pipe()
     go_r, go_w = os.pipe()
     with tempfile.TemporaryFile(mode="w+") as error_file:
-        pid = os.fork()
-        if pid == 0:
-            try:
-                os.close(ready_r)
-                os.close(go_w)
-                os.setpgid(0, 0)
-                devnull = os.open(os.devnull, os.O_WRONLY)
-                os.dup2(devnull, 1)
-                os.dup2(error_file.fileno(), 2)
-                if devnull > 2:
-                    os.close(devnull)
-                os.chdir(cwd)
-                os.write(ready_w, b"R")
-                os.close(ready_w)
-                if os.read(go_r, 1) != b"G":
-                    os._exit(126)
-                os.close(go_r)
-                os.execvpe(command[0], command, environment)
-            except BaseException as error:
-                try:
-                    os.write(2, f"benchmark child: {error}\n".encode())
-                finally:
-                    os._exit(127)
-
+        # The command starts from a small shell, not a fork of this process:
+        # execve first tears down the image it replaces, inside the timed
+        # interval, and a harness holding gigabytes made every link ~45 ms
+        # slower. subprocess spawns the shell with vfork, copying no pages.
+        try:
+            child = subprocess.Popen(
+                ["/bin/sh", "-c", _LAUNCHER, "launcher", str(ready_w), str(go_r), *command],
+                cwd=cwd,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=error_file,
+                pass_fds=(ready_w, go_r),
+                process_group=0,
+            )
+        except OSError as error:
+            for fd in (ready_r, ready_w, go_r, go_w):
+                os.close(fd)
+            return 0.0, 127, False, f"launcher failed: {error}"
+        pid = child.pid
         os.close(ready_w)
         os.close(go_r)
         ready = os.read(ready_r, 1)
@@ -113,7 +121,8 @@ def run(
         if ready != b"R":
             os.close(go_w)
             _, status = os.waitpid(pid, 0)
-            return 0.0, os.waitstatus_to_exitcode(status), False, "launcher failed"
+            child.returncode = os.waitstatus_to_exitcode(status)
+            return 0.0, child.returncode, False, "launcher failed"
 
         started = time.perf_counter_ns()
         os.write(go_w, b"G")
@@ -161,6 +170,8 @@ def run(
                 pass
             _, status = os.waitpid(pid, 0)
         elapsed_ms = (time.perf_counter_ns() - started) / 1e6
+        # Reaped above; keep Popen from tracking the pid.
+        child.returncode = os.waitstatus_to_exitcode(status)
         drained = wait_for_process_group(pid)
         if not drained:
             try:
