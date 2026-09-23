@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
@@ -27,7 +27,9 @@ type MergeStreams<'link> = Vec<(OutputSectionId, Vec<MergeWrite<'link>>)>;
 /// output name and old shard-local offset. Shards are disjoint, so each is
 /// filled and queried by its own worker.
 enum ShardLiveness {
-    Dense(Vec<Vec<u64>>),
+    /// One bit per shard-local byte offset. Atomic words let every worker
+    /// mark any shard, so marking runs per input section.
+    Dense(Vec<Vec<AtomicU64>>),
     Sparse(FxHashSet<(MergeNameId, u32)>),
 }
 
@@ -63,7 +65,7 @@ impl ShardLiveness {
                                 if whole[name] {
                                     Vec::new()
                                 } else {
-                                    vec![0; size.div_ceil(64) as usize]
+                                    (0..size.div_ceil(64)).map(|_| AtomicU64::new(0)).collect()
                                 }
                             })
                             .collect(),
@@ -77,19 +79,27 @@ impl ShardLiveness {
 
     fn insert(&mut self, name: MergeNameId, offset: u32) {
         match self {
-            Self::Dense(names) => {
-                names[name.index()][offset as usize / 64] |= 1 << (offset % 64);
-            }
+            Self::Dense(_) => self.mark(name, offset),
             Self::Sparse(set) => {
                 set.insert((name, offset));
             }
         }
     }
 
+    /// Mark a dense shard from any worker.
+    fn mark(&self, name: MergeNameId, offset: u32) {
+        if let Self::Dense(names) = self {
+            names[name.index()][offset as usize / 64]
+                .fetch_or(1 << (offset % 64), Ordering::Relaxed);
+        }
+    }
+
     fn contains(&self, name: MergeNameId, offset: u32) -> bool {
         match self {
             Self::Dense(names) => {
-                names[name.index()][offset as usize / 64] & (1 << (offset % 64)) != 0
+                names[name.index()][offset as usize / 64].load(Ordering::Relaxed)
+                    & (1 << (offset % 64))
+                    != 0
             }
             Self::Sparse(set) => set.contains(&(name, offset)),
         }
@@ -352,40 +362,91 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     // pass below touches one content shard's fragments per worker.
     let mut live_unique = ShardLiveness::new_all(pd, &wholly_live_names);
     let pd_view = &*pd;
-    let (owners, kept) = live_unique
-        .par_iter_mut()
-        .enumerate()
-        .map(|(sh, shard_live)| {
-            for (si, &(scan, offsets)) in pd_view.scanned.iter().enumerate() {
+    let dense = live_unique
+        .iter()
+        .all(|shard| matches!(shard, ShardLiveness::Dense(_)));
+    let (owners, kept) = if dense {
+        // Per input section instead of per shard: every worker participates,
+        // and no shard walks the whole section list for its own slices.
+        let live_unique = &live_unique;
+        pd_view
+            .scanned
+            .par_iter()
+            .enumerate()
+            .for_each(|(si, &(scan, offsets))| {
                 let name = pd_view.sec_ni[si];
                 if wholly_live_names[name.index()] {
-                    continue;
+                    return;
                 }
                 let frags = pd_view.fragments(si);
-                for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                    if live[si][e.fi.index()].load(Ordering::Relaxed) {
-                        shard_live.insert(name, frags[e.fi.index()].out_off);
+                for (sh, shard_live) in live_unique.iter().enumerate() {
+                    for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                        if live[si][e.fi.index()].load(Ordering::Relaxed) {
+                            shard_live.mark(name, frags[e.fi.index()].out_off);
+                        }
                     }
                 }
-            }
-            let (mut owners, mut kept) = (0usize, 0usize);
-            for (si, &(scan, offsets)) in pd_view.scanned.iter().enumerate() {
+            });
+        pd_view
+            .scanned
+            .par_iter()
+            .enumerate()
+            .map(|(si, &(scan, offsets))| {
                 let name = pd_view.sec_ni[si];
                 if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
-                    continue;
+                    return (0, 0);
                 }
                 let frags = pd_view.fragments(si);
-                for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                    let f = frags[e.fi.index()];
-                    if f.owned {
-                        owners += 1;
-                        kept += shard_live.contains(name, f.out_off) as usize;
+                let (mut owners, mut kept) = (0usize, 0usize);
+                for (sh, shard_live) in live_unique.iter().enumerate() {
+                    for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                        let f = frags[e.fi.index()];
+                        if f.owned {
+                            owners += 1;
+                            kept += shard_live.contains(name, f.out_off) as usize;
+                        }
                     }
                 }
-            }
-            (owners, kept)
-        })
-        .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+                (owners, kept)
+            })
+            .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+    } else {
+        live_unique
+            .par_iter_mut()
+            .enumerate()
+            .map(|(sh, shard_live)| {
+                for (si, &(scan, offsets)) in pd_view.scanned.iter().enumerate() {
+                    let name = pd_view.sec_ni[si];
+                    if wholly_live_names[name.index()] {
+                        continue;
+                    }
+                    let frags = pd_view.fragments(si);
+                    for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                        if live[si][e.fi.index()].load(Ordering::Relaxed) {
+                            shard_live.insert(name, frags[e.fi.index()].out_off);
+                        }
+                    }
+                }
+                let (mut owners, mut kept) = (0usize, 0usize);
+                for (si, &(scan, offsets)) in pd_view.scanned.iter().enumerate() {
+                    let name = pd_view.sec_ni[si];
+                    if pd_view.representatives[si].index() != si || wholly_live_names[name.index()]
+                    {
+                        continue;
+                    }
+                    let frags = pd_view.fragments(si);
+                    for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                        let f = frags[e.fi.index()];
+                        if f.owned {
+                            owners += 1;
+                            kept += shard_live.contains(name, f.out_off) as usize;
+                        }
+                    }
+                }
+                (owners, kept)
+            })
+            .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+    };
     if kept == owners {
         return Ok(None);
     }
