@@ -427,22 +427,31 @@ fn compute_inner<'link>(
     // Plan every executable output section with a single forward scan. Calls
     // whose final destination is not known at the scan cursor reserve a slot
     // pessimistically, making the first thunked build grow-only and safe.
-    let Some(veneer_plan) = veneer::plan(
-        files,
-        veneer::VeneerLayout {
-            outsecs: &layout.sections.outsecs,
-            placements: &layout.sections.placements,
-            values: &layout.symbols.values,
-        },
-        range,
-    )?
-    else {
-        // Every branch reaches: finish the stripped planning layout for real.
-        if retained.is_none() {
-            return Ok(layout);
-        }
-        let islands = veneer::Islands::default();
-        return island_build(
+    // Branches far inside the range are left out; should one still leave it,
+    // routing says so and every branch is planned instead.
+    let planning = layout;
+    let mut skip_near = true;
+    let (veneer_plan, mut islands, mut layout, mut route) = loop {
+        let Some(veneer_plan) =
+            veneer::plan(files, veneer_view(&planning), range, skip_near)?
+        else {
+            // Every branch reaches: finish the stripped planning layout for real.
+            if retained.is_none() {
+                return Ok(planning);
+            }
+            let islands = veneer::Islands::default();
+            return island_build(
+                diagnostics,
+                cache,
+                plan,
+                resolution,
+                &mut retained,
+                &islands,
+                relr_size_hint,
+            );
+        };
+        let islands = veneer_plan.islands().clone();
+        let layout = island_build(
             diagnostics,
             cache,
             plan,
@@ -450,28 +459,13 @@ fn compute_inner<'link>(
             &mut retained,
             &islands,
             relr_size_hint,
-        );
+        )?;
+        if let Some(route) = veneer::route(files, veneer_view(&layout), range, &veneer_plan)? {
+            break (veneer_plan, islands, layout, route);
+        }
+        skip_near = false;
     };
-    let mut islands = veneer_plan.islands().clone();
-    let mut layout = island_build(
-        diagnostics,
-        cache,
-        plan,
-        resolution,
-        &mut retained,
-        &islands,
-        relr_size_hint,
-    )?;
-    let mut route = veneer::route(
-        files,
-        veneer::VeneerLayout {
-            outsecs: &layout.sections.outsecs,
-            placements: &layout.sections.placements,
-            values: &layout.symbols.values,
-        },
-        range,
-        &veneer_plan,
-    )?;
+    drop(planning);
 
     // Now that every address is known, discard pessimistic entries and
     // recompute layout once. Shrinking cannot make any displacement longer.
@@ -488,16 +482,8 @@ fn compute_inner<'link>(
             &islands,
             relr_size_hint,
         )?;
-        route = veneer::route(
-            files,
-            veneer::VeneerLayout {
-                outsecs: &layout.sections.outsecs,
-                placements: &layout.sections.placements,
-                values: &layout.symbols.values,
-            },
-            range,
-            &veneer_plan,
-        )?;
+        route = veneer::route(files, veneer_view(&layout), range, &veneer_plan)?
+            .ok_or_else(|| bald_error::internal("shrinking aarch64 thunks lengthened a branch"))?;
     }
     veneer::finalize(
         &layout.sections.outsecs,
@@ -508,6 +494,14 @@ fn compute_inner<'link>(
         range,
     )?;
     Ok(layout)
+}
+
+fn veneer_view<'view, 'link>(layout: &'view Layout<'link>) -> veneer::VeneerLayout<'view, 'link> {
+    veneer::VeneerLayout {
+        outsecs: &layout.sections.outsecs,
+        placements: &layout.sections.placements,
+        values: &layout.symbols.values,
+    }
 }
 
 /// Lay out again with thunk islands, consuming the retained binning and

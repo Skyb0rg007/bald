@@ -33,6 +33,11 @@ use rustc_hash::FxHashMap;
 
 pub const VENEER_SIZE: u64 = 16;
 const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
+/// A branch shorter than the range by an eighth of it (16 MiB) stays in
+/// range however far the planned islands and section alignment move its
+/// ends (Chrome plans three to seven 1 MiB islands). Routing detects a
+/// violation and the caller then plans every branch.
+const NEAR_SLACK_SHIFT: u32 = 3;
 
 #[derive(Clone, Copy)]
 pub struct VeneerLayout<'view, 'link> {
@@ -234,6 +239,8 @@ struct IslandRef {
 /// Pessimistic grow plan and the group selected for each branch relocation.
 pub struct Plan {
     islands: Islands,
+    /// Branches that could not leave the range were left unplanned.
+    skipped_near: bool,
     groups: Vec<IslandRef>,
     /// One plus the index in `groups` of each call's group, or zero.
     routes: Vec<u32>,
@@ -358,6 +365,7 @@ pub fn plan(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
     range: i64,
+    skip_near: bool,
 ) -> anyhow::Result<Option<Plan>> {
     if range <= 0 {
         return Err(bald_error::internal(
@@ -382,9 +390,15 @@ pub fn plan(
     // Output sections holding calls, in section order. Each has few groups
     // (Chrome: five across nine million calls), so every group selects its
     // batch with one parallel pass instead of sorting all calls by site.
+    let near_limit = if skip_near {
+        (range as u64) - ((range as u64) >> NEAR_SLACK_SHIFT)
+    } else {
+        0
+    };
+    let far = |call: &Call| call.target.abs_diff(call.site) >= near_limit;
     let mut outputs: Vec<OutputSectionId> = by_file
         .par_iter()
-        .flat_map_iter(|calls| calls.iter())
+        .flat_map_iter(|calls| calls.iter().filter(|call| far(call)))
         .fold(Vec::new, |mut seen: Vec<OutputSectionId>, call| {
             if !seen.contains(&call.out_sec) {
                 seen.push(call.out_sec);
@@ -408,7 +422,7 @@ pub fn plan(
     let mut planned_routes: Vec<u32> = (0..total).into_par_iter().map(|_| 0).collect();
     let mut groups = Vec::new();
     let mut sections = Vec::new();
-    let bins = bins::Bins::new(&by_file, &outputs, layout.outsecs);
+    let bins = bins::Bins::new(&by_file, &outputs, layout.outsecs, far);
 
     for output in outputs {
         let osec = &layout.outsecs[output.index()];
@@ -522,6 +536,7 @@ pub fn plan(
 
     Ok(Some(Plan {
         islands: Islands { sections },
+        skipped_near: skip_near,
         groups,
         routes: planned_routes,
     }))
@@ -543,12 +558,13 @@ struct RoutedGroup {
 
 /// Scan a concrete layout and retain only branches that are actually out of
 /// range. Each one uses the forward group chosen during pessimistic planning.
+/// `None` means a branch the plan skipped as near went out of range.
 pub fn route(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
     range: i64,
     plan: &Plan,
-) -> anyhow::Result<Route> {
+) -> anyhow::Result<Option<Route>> {
     let by_file = calls(files, layout)?;
     let total: usize = by_file.iter().map(Vec::len).sum();
     if total != plan.routes.len() {
@@ -559,7 +575,7 @@ pub fn route(
     // Chunks bucket their branches by planned group, so each group's
     // branches stay in relocation order without sorting them all.
     let size = total.div_ceil(rayon::current_num_threads()).max(1 << 14);
-    let mut parts = call_chunks(&by_file, size)
+    let parts = call_chunks(&by_file, size)
         .into_par_iter()
         .map(|(files, base)| {
             let mut buckets = vec![Vec::new(); plan.groups.len()];
@@ -567,6 +583,9 @@ pub fn route(
             for (call, &planned) in calls.zip(&plan.routes[base..]) {
                 if in_range(call.site, call.target, range) {
                     continue;
+                }
+                if planned == 0 && plan.skipped_near {
+                    return Ok(None);
                 }
                 let group = (planned as usize)
                     .checked_sub(1)
@@ -589,9 +608,12 @@ pub fn route(
                 }
                 buckets[group].push((call.site, call.target));
             }
-            Ok(buckets)
+            Ok(Some(buckets))
         })
-        .collect::<anyhow::Result<Vec<_>>>()?;
+        .collect::<anyhow::Result<Option<Vec<_>>>>()?;
+    let Some(mut parts) = parts else {
+        return Ok(None);
+    };
     let mut by_group: Vec<Vec<Vec<(u64, u64)>>> = vec![Vec::new(); plan.groups.len()];
     for part in &mut parts {
         for (group, branches) in by_group.iter_mut().zip(part.drain(..)) {
@@ -618,7 +640,7 @@ pub fn route(
     for group in &groups {
         counts[group.island.section][group.island.group] = group.targets.len();
     }
-    Ok(Route { counts, groups })
+    Ok(Some(Route { counts, groups }))
 }
 
 /// A group's distinct targets, ordered by their first branch. A group has

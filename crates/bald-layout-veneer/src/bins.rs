@@ -31,6 +31,7 @@ impl Bins {
         by_file: &[Vec<Call>],
         outputs: &[OutputSectionId],
         outsecs: &[OutputSection],
+        keep: impl Fn(&Call) -> bool + Sync,
     ) -> Self {
         let mut ranks = vec![u32::MAX; outsecs.len()];
         let mut runs = Vec::with_capacity(outputs.len());
@@ -53,7 +54,7 @@ impl Bins {
             .par_iter()
             .map(|(files, _)| {
                 let mut histogram = vec![0usize; bins];
-                for call in by_file[files.clone()].iter().flatten() {
+                for call in by_file[files.clone()].iter().flatten().filter(|c| keep(c)) {
                     histogram[bin(call)] += 1;
                 }
                 histogram
@@ -70,13 +71,17 @@ impl Bins {
             }
         }
         bounds.push(at);
-        let mut order: Vec<Binned> = Vec::with_capacity(total);
-        let out = bald_parallel_write::SharedInit::new(&mut order.spare_capacity_mut()[..total]);
+        let kept = at;
+        let mut order: Vec<Binned> = Vec::with_capacity(kept);
+        let out = bald_parallel_write::SharedInit::new(&mut order.spare_capacity_mut()[..kept]);
         chunks
             .par_iter()
             .zip(cursors)
             .for_each(|((files, base), mut cursor)| {
                 for (offset, call) in by_file[files.clone()].iter().flatten().enumerate() {
+                    if !keep(call) {
+                        continue;
+                    }
                     let slot = &mut cursor[bin(call)];
                     let binned = Binned {
                         site: call.site,
@@ -90,7 +95,7 @@ impl Bins {
                 }
             });
         // SAFETY: the cursor ranges cover every slot, each written once.
-        unsafe { order.set_len(total) };
+        unsafe { order.set_len(kept) };
         Self {
             runs,
             ranks,
