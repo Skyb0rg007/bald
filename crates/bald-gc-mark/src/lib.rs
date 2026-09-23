@@ -116,22 +116,25 @@ fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [Optio
 /// Binning later filters the source section against final placements, after
 /// ICF has added its own discard decisions.
 fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
-    let mut roots = Vec::with_capacity(pre.merge_refs.iter().map(|refs| refs.len()).sum());
-    for (fi, refs) in pre.merge_refs.iter().enumerate() {
-        for merge_ref in refs {
-            let source = merge_ref.source.index();
-            if discarded[fi].as_deref().is_some_and(|mask| mask[source]) {
-                continue;
-            }
-            roots.push(MergeRoot {
-                file: FileId::from_usize_unchecked(fi),
-                source_section: merge_ref.source,
-                target_section: merge_ref.target_section,
-                offset: merge_ref.offset,
-            });
-        }
-    }
-    roots
+    // Per file in parallel (Chrome: 2.8M roots), flattened in file order.
+    let per_file: Vec<Vec<MergeRoot>> = pre
+        .merge_refs
+        .par_iter()
+        .enumerate()
+        .map(|(fi, refs)| {
+            let mask = discarded[fi].as_deref();
+            refs.iter()
+                .filter(|merge_ref| !mask.is_some_and(|mask| mask[merge_ref.source.index()]))
+                .map(|merge_ref| MergeRoot {
+                    file: FileId::from_usize_unchecked(fi),
+                    source_section: merge_ref.source,
+                    target_section: merge_ref.target_section,
+                    offset: merge_ref.offset,
+                })
+                .collect()
+        })
+        .collect();
+    bald_parallel_write::par_flatten(per_file)
 }
 
 /// One .eh_frame FDE's conditional edge: a live function keeps its LSDA

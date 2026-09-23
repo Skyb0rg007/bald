@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-parallel-write = { path = "../bald-parallel-write" }
 bald-gc-edges = { path = "../bald-gc-edges" }
 bald-resolve-shards = { path = "../bald-resolve-shards" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }

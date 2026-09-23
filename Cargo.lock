@@ -950,6 +950,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-merge-types",
+ "bald-parallel-write",
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-sections",
