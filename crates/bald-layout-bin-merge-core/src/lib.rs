@@ -19,7 +19,9 @@ use bald_parallel_write::SharedInit;
 /// low bits select hashbrown's initial bucket and its SIMD tag uses the top
 /// seven. Keeping the shard selector independent preserves both sources of
 /// entropy inside each shard.
-pub const SMALL_MERGE_SHARDS: usize = 8;
+// Small links run with about twelve workers; sixteen shards measured faster
+// than eight there (Godot release 3%), since hot names skew shards.
+pub const SMALL_MERGE_SHARDS: usize = 16;
 pub const SMALL_MERGE_OFFSETS: usize = SMALL_MERGE_SHARDS + 1;
 // Large debug links run this phase with twelve workers. Sixteen shards leave
 // an imbalanced 12+4 wave; 32 make the last wave half-sized while retaining
