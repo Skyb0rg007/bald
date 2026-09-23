@@ -175,9 +175,15 @@ fn run() -> std::result::Result<(), CliFailure> {
     // path tokens with an impossible UTF-8 marker. The cache still proves
     // every renamed file's bytes before using it; this identity merely proves
     // that all non-file arguments and every input position stayed fixed.
-    let exe_arg_identity = std::env::current_exe()
-        .and_then(std::fs::metadata)
-        .ok()
+    // The argument hashes key only the relink cache. Hashing a large command
+    // line byte by byte costs milliseconds (Chrome: 1.9 MB of arguments), so
+    // skip it when the cache is disabled.
+    let cache_mode = bald_env::cache();
+    let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
+    let exe_arg_identity = hash_arguments
+        .then(std::env::current_exe)
+        .and_then(Result::ok)
+        .and_then(|exe| std::fs::metadata(exe).ok())
         .map(|m| {
             #[cfg(unix)]
             {
@@ -190,7 +196,9 @@ fn run() -> std::result::Result<(), CliFailure> {
                 [m.file_size(), m.last_write_time() * 100, m.creation_time()]
             }
         });
-    let (args_hash, rename_args_hash) = {
+    let (args_hash, rename_args_hash) = if !hash_arguments {
+        (0, 0)
+    } else {
         let mut strict = 0xCBF2_9CE4_8422_2325u64;
         let mut rename = strict;
         let hash_byte =
@@ -546,7 +554,6 @@ fn run() -> std::result::Result<(), CliFailure> {
             (args_hash, rename_args_hash)
         };
     let cache_session = if input_format != InputFormat::Coff || parsed.elf.linking.incremental {
-        let cache_mode = bald_env::cache();
         bald_input_cache_state::open_for_output(
             link_storage,
             &cache_mode,
