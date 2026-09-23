@@ -58,11 +58,14 @@ fn main() {
     }
     #[cfg(target_os = "linux")]
     if let Some((storage, workers)) = EXIT_STORAGE.get() {
-        // SAFETY: run returned after all link jobs, reports and scoped drops.
-        // ProcessLifetime retains idle pools and storage; nothing reads their
-        // arena data again, and this call never returns to link code. A
-        // deferred output teardown finishes beside the arena discard.
-        unsafe { storage.exit_after_arena_cleanup(*workers, bald_output_unmap::join_deferred) }
+        // A loaded plugin may need exit handlers, which a heap discard skips.
+        let plugin = bald_dynamic_library::library::any_opened();
+        let heap = bald_bumpalloc::carved_range().filter(|_| !plugin);
+        // SAFETY: all link jobs, reports and scoped drops are done; retained
+        // pools and storage are never read again. Deferred teardown joins.
+        unsafe {
+            storage.exit_after_arena_cleanup(*workers, heap, bald_output_unmap::join_deferred)
+        }
     }
 }
 

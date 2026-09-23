@@ -5,6 +5,13 @@ use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::ptr::NonNull;
 
+static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether any library was loaded; its exit handlers must then run.
+pub fn any_opened() -> bool {
+    OPENED.load(std::sync::atomic::Ordering::Acquire)
+}
+
 pub struct DynamicLibrary(NonNull<c_void>);
 impl DynamicLibrary {
     pub fn open(path: &Path) -> Result<Self> {
@@ -33,6 +40,7 @@ impl DynamicLibrary {
                 )
             }
         };
+        OPENED.fetch_or(!handle.is_null(), std::sync::atomic::Ordering::AcqRel);
         NonNull::new(handle).map(Self).with_context(|| {
             #[cfg(unix)]
             let error = {

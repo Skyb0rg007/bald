@@ -32,6 +32,7 @@ dependencies = [
  "bald-args-types",
  "bald-bumpalloc",
  "bald-coff",
+ "bald-dynamic-library",
  "bald-elf",
  "bald-elf-driver",
  "bald-elf-driver-inputs",

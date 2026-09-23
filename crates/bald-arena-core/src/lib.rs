@@ -158,12 +158,21 @@ impl StorageOwner {
     }
 
     /// Reclaim anonymous arena pages in parallel, then terminate successfully.
+    /// `heap`, the global allocator's carved region, is reclaimed too when
+    /// every other thread is asleep; the process then exits without running
+    /// destructors or exit handlers.
     /// # Safety
     /// All link work, reports, persistence and scoped destructors must be done.
     /// No thread may subsequently access arena contents. The owner and mapping
     /// metadata must remain retained outside the arenas until process exit.
+    /// After `before_exit`, nothing but this exit may use the heap region.
     #[cfg(target_os = "linux")]
-    pub unsafe fn exit_after_arena_cleanup(&self, workers: usize, before_exit: impl FnOnce()) -> ! {
+    pub unsafe fn exit_after_arena_cleanup(
+        &self,
+        workers: usize,
+        heap: Option<(usize, usize)>,
+        before_exit: impl FnOnce(),
+    ) -> ! {
         assert!(self.is_one_shot());
         let mut chunks = Vec::new();
         let mut bytes = 0usize;
@@ -183,37 +192,15 @@ impl StorageOwner {
             }
             next = mapping.next.load(std::sync::atomic::Ordering::Relaxed);
         }
-        if bytes >= 256 << 20 {
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let limit = if bytes < 2 << 30 { 4 } else { 16 };
-            let workers = workers.clamp(1, limit).min(chunks.len());
-            let discard = || loop {
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(&(address, len)) = chunks.get(index) else {
-                    break;
-                };
-                // SAFETY: disjoint anonymous page-aligned ranges; the caller
-                // promises that their contents are never reused.
-                unsafe {
-                    libc::madvise(address as *mut _, len, libc::MADV_DONTNEED);
-                }
-            };
-            // Start together: a thread spawned after advice has begun maps
-            // its stack only once the running chunk releases the mmap lock.
-            let start = std::sync::Barrier::new(workers);
-            let run = || {
-                start.wait();
-                discard();
-            };
-            std::thread::scope(|scope| {
-                for _ in 1..workers {
-                    scope.spawn(run);
-                }
-                run();
-            });
+        let heap = heap.filter(|(start, end)| end.saturating_sub(*start) >= 256 << 20);
+        let total = bytes.saturating_add(heap.map_or(0, |(start, end)| end - start));
+        if bytes < 256 << 20 && heap.is_none() {
+            before_exit();
+            std::process::exit(0)
         }
-        before_exit();
-        std::process::exit(0)
+        let workers = workers.clamp(1, if total < 2 << 30 { 4 } else { 16 });
+        // SAFETY: forwarded from this function's contract.
+        unsafe { exit::discard_and_exit(&chunks, workers, heap, before_exit) }
     }
 
     pub fn retain_ptr<'link, T: Send + 'link>(&'link self, value: T) -> std::ptr::NonNull<T> {
@@ -290,6 +277,8 @@ impl Drop for StorageOwnerInner {
 /// per input file), and the borrow-flag bookkeeping plus the take/split_at
 /// slice reconstruction measured ~50 instructions per call — for a pointer
 /// bump. `Cell<*mut u8>` gets the fast path down to load/compare/store.
+mod exit;
+
 pub struct AlignArena {
     /// Link owner whose block `cur..end` belongs to. A new link resets these
     /// pointers before allocating, so sequential in-process links cannot

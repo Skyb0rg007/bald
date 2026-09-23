@@ -42,9 +42,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Full Windows application links can exceed 8 GiB of small allocations;
 /// keep these in magazines instead of spilling into the serialized NT heap.
 /// Windows acquires 2 MiB magazines on demand, using large pages when allowed.
-// Linux debug links exceed 8 GiB too (Chrome's x86-64 debug link does), and
-// everything past the reservation fell back to allocator heaps that grow
-// under the process-wide mmap lock.
+// Linux debug links exceed 8 GiB too (Chrome's x86-64 debug link does); past
+// the reservation, allocator heaps grew under the process-wide mmap lock.
 #[cfg(any(windows, all(target_os = "linux", target_pointer_width = "64")))]
 const REGION: usize = 1 << 36;
 #[cfg(not(any(windows, all(target_os = "linux", target_pointer_width = "64"))))]
@@ -124,8 +123,7 @@ fn magazine_size(size: usize) -> bool {
 #[inline]
 pub fn configure_one_shot_process() {
     // glibc can mmap large allocations and trim freed heap pages. Retaining
-    // them until process exit avoids repeatedly faulting the same work buffers.
-    // Other platforms retain their allocator's existing policy.
+    // them until exit avoids refaulting work buffers (other platforms: as is).
     #[cfg(target_os = "linux")]
     unsafe {
         libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 30);
@@ -160,6 +158,12 @@ pub fn prefer_huge_pages() {
             retire_current_magazine();
         }
     }
+}
+
+/// The carved magazine region (a failed carve can leave TOP past END).
+pub fn carved_range() -> Option<(usize, usize)> {
+    let top = TOP.load(Ordering::Relaxed).min(END.load(Ordering::Relaxed));
+    ready().then(|| (BASE.load(Ordering::Relaxed), top))
 }
 
 #[cfg(target_os = "linux")]
