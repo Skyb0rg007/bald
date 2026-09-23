@@ -254,7 +254,10 @@ impl MemoryPolicy {
 
     #[inline]
     pub fn streaming_prepopulate(self, mib: usize) -> bool {
-        mib >= 512
+        // 64 MiB estimate steps put mid-size links (PyTorch, Clang and
+        // Firefox release) here; they keep the streaming route they had at
+        // the old 512 MiB floor (PyTorch: 4% slower without it).
+        mib >= 256
     }
 
     #[inline]
