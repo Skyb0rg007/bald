@@ -96,7 +96,8 @@ pub fn start_layout_prepopulate(
             || (inputs.len() < 256 && metadata.len() >= 32 << 20))
     {
         let len = usize::try_from(metadata.len().min(8 << 30)).unwrap_or(usize::MAX & !4095);
-        if let Some(prepared) = LayoutPrepopulate::start(output, len, 16, false)? {
+        let workers = if len < 512 << 20 { 4 } else { 16 };
+        if let Some(prepared) = LayoutPrepopulate::start(output, len, workers, false)? {
             return Ok((Some(prepared), false));
         }
     }

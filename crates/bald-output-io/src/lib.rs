@@ -556,7 +556,9 @@ impl LayoutPrepopulate {
         // Reused pages dirty under one page-cache lock: past eight workers the
         // spinning only takes cores from the link (Chrome debug 0.915 vs 32).
         let cap = if reused { 8 } else { 32 };
-        let workers = if reused && len < 512 << 20 {
+        // Wide requests are sized for fresh outputs; a short link can ask
+        // for a few (Godot release: one left half its output unprepared).
+        let workers = if reused && len < 512 << 20 && workers > 4 {
             1
         } else {
             workers.clamp(1, cap)
