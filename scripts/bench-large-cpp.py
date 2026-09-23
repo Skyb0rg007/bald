@@ -36,6 +36,10 @@ from large_cpp_validate import (
 )
 
 
+# Paired-interval distance from parity at which a case is decided early.
+EARLY_STOP_MARGIN = 0.10
+
+
 def output_controls(root: Path) -> dict:
     controls = linux_host_controls()
     space = os.statvfs(root)
@@ -97,7 +101,9 @@ def main():
     parser.add_argument("--rival", action="append", required=True, metavar="NAME=PATH")
     parser.add_argument("--output-root", type=Path, default=Path("/tmp"))
     parser.add_argument("--filesystem", choices=["ext4", "tmpfs"], default="ext4")
-    parser.add_argument("--rounds", type=int, default=12)
+    parser.add_argument("--rounds", type=int, default=12,
+                        help="maximum rounds; decisive cases stop at a balanced block")
+
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--require-wins", action="store_true")
     parser.add_argument("--resume", action="store_true",
@@ -146,6 +152,7 @@ def main():
         "host": platform.uname()._asdict(),
         "host_controls": output_controls(args.output_root),
         "rounds": args.rounds,
+        "early_stop_margin": EARLY_STOP_MARGIN,
         "filesystem": args.filesystem,
         "cache": "off",
         "reuse_semantics": "output path exists; each linker's normal inode policy is recorded",
@@ -262,6 +269,11 @@ def main():
                         }
                         report["cells"].append(cell)
                         hashes, identities = {}, {}
+                        # A case whose every paired interval clears 1 by the
+                        # margin is decided; it stops at a complete four-round
+                        # block, which keeps every arm in every position equally
+                        # often. Close cases run all rounds.
+                        stops = set(range(4, args.rounds, 4))
                         for idx, order in enumerate(orders):
                             for arm in order:
                                 output = outputs[arm]
@@ -309,8 +321,30 @@ def main():
                                 cell["samples"].append(
                                     {"round": idx - 1, "arm": arm, "ms": ms}
                                 )
-                                if not reuse:
+                                if not reuse and idx not in stops:
                                     output.unlink()
+                            if idx in stops:
+                                times = {
+                                    arm: [s["ms"] for s in cell["samples"]
+                                          if s["round"] >= 0 and s["arm"] == arm]
+                                    for arm in bins
+                                }
+                                margin = EARLY_STOP_MARGIN
+                                decisive = all(
+                                    ci[1] >= 1 + margin or ci[2] <= 1 - margin
+                                    for ci in (
+                                        paired_ratio(times["bald"], times[arm], key + arm)
+                                        for arm in bins if arm != "bald"
+                                    )
+                                )
+                                if decisive:
+                                    for arm, output in outputs.items():
+                                        if sha256(output, fresh=True) != hashes[arm]:
+                                            raise RuntimeError(
+                                                f"{key} {arm} changed output across identical links"
+                                            )
+                                    cell["early_stop_round"] = idx
+                                    break
                         cell["host_controls_after"] = output_controls(args.output_root)
                         values = {
                             arm: [

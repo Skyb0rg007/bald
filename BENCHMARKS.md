@@ -387,6 +387,14 @@ not runtime correctness. Missing exports cannot qualify as wins. Unsupported
 inputs and reference failures are recorded per workload, and remaining
 workloads still run. Any failure keeps the report incomplete and exits nonzero.
 
+`--rounds` is a maximum. After each complete four-round block (every arm in
+every position equally often), a case whose paired 95% interval for every rival
+clears parity by 10% in either direction is decided and stops; its report
+records `early_stop_round`. Close cases run every round, and output stability
+is still checked on the last round run. Most cases win by far more than the
+margin, so this removes most of a full run's links without touching the ones
+that decide qualification.
+
 `--require-wins` fails unless every case has a qualified paired 95% interval
 favoring Bald. An inconclusive result is not a win. Reports preserve individual
 losses; there is no aggregate that hides a losing output mode. `--filesystem
