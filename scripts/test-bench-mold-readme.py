@@ -252,5 +252,22 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(len(seen), 84 * 2 * 13)
 
 
+    def test_persisted_digests_are_reused_only_for_unchanged_files(self):
+        import bench_manifest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.o"
+            cache = Path(tmp) / "digests.json.gz"
+            source.write_bytes(b"first")
+            first = bench_manifest.sha256(source)
+            bench_manifest.save_digest_cache(cache)
+            bench_manifest._FILE_DIGESTS.clear()
+            bench_manifest.load_digest_cache(cache)
+            with patch.object(bench_manifest.hashlib, "sha256", side_effect=AssertionError):
+                self.assertEqual(bench_manifest.sha256(source), first)
+            source.write_bytes(b"second")
+            self.assertNotEqual(bench_manifest.sha256(source), first)
+
+
 if __name__ == "__main__":
     unittest.main()

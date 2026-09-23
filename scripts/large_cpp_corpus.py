@@ -39,7 +39,8 @@ def inventory(root, suite="article"):
             raise RuntimeError(f"missing required corpus workload: {workload}")
         for path in sorted((root / workload).rglob("*")):
             if path.is_file():
-                result[str(path.relative_to(root))] = sha256(path, fresh=True)
+                # Unchanged identities reuse verified digests (bench_manifest).
+                result[str(path.relative_to(root))] = sha256(path)
     return result
 
 

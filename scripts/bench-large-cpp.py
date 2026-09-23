@@ -15,11 +15,14 @@ import shutil
 import statistics
 import subprocess
 import tempfile
+import time
 
 from bench_host import assert_no_compilers
 from bench_env import controlled_environment
 from bench_exec import run
 from bench_manifest import (
+    load_digest_cache,
+    save_digest_cache,
     sha256,
     trace_command_inputs,
     file_identities,
@@ -133,8 +136,15 @@ def main():
         for name, binary in {"reference": reference_binary, **bins}.items():
             capabilities[name] = validate_crel_support(binary, env)
     inputs = args.inputs.resolve()
+    # Re-hashing the whole 133 GB corpus took minutes at each end of a run;
+    # digests persist beside it, keyed by unchanged file identity.
+    digest_cache = inputs / ".bald-digest-cache.json.gz"
+    load_digest_cache(digest_cache)
     print("Verifying pinned input contents", flush=True)
+    started = time.monotonic()
     manifest_hash = verify_inventory(inputs, args.suite)
+    save_digest_cache(digest_cache)
+    timing = {"verify_inputs_s": round(time.monotonic() - started, 1)}
     args.output_root.mkdir(parents=True, exist_ok=True)
     args.json.parent.mkdir(parents=True, exist_ok=True)
     report = {
@@ -160,6 +170,7 @@ def main():
             k: {"path": v, "sha256": sha256(Path(v))} for k, v in bins.items()
         },
         "cells": [],
+        "timing": timing,
     }
 
     if args.resume:
@@ -189,6 +200,7 @@ def main():
                    for reuse in ("fresh", "reuse") for fork in ("fork", "no-fork")):
                 print(f"{workload}: retaining four completed cases", flush=True)
                 continue
+            workload_started = time.monotonic()
             try:
                 print(f"{workload}: tracing inputs and checking reference exports", flush=True)
                 root = suite_root / workload
@@ -237,6 +249,9 @@ def main():
                     check=True,
                     capture_output=True,
                     timeout=300,
+                )
+                report["timing"].setdefault(workload, {})["setup_s"] = round(
+                    time.monotonic() - workload_started, 1
                 )
                 exceptions = optional_reference_exports(workload)
                 report.setdefault("reference_export_exceptions", {})[workload] = sorted(exceptions)
@@ -389,9 +404,13 @@ def main():
                 save()
                 print(f"{workload}: FAILED: {report['failures'][workload]}", flush=True)
             finally:
+                report["timing"].setdefault(workload, {})["total_s"] = round(
+                    time.monotonic() - workload_started, 1
+                )
                 # Failed multi-gigabyte outputs must not fill storage while the
                 # remaining workloads run. This directory contains only our outputs.
                 shutil.rmtree(suite_root / workload, ignore_errors=True)
+    started = time.monotonic()
     if verify_inventory(inputs, args.suite) != manifest_hash:
         raise RuntimeError("input manifest changed during the run")
     changed = changed_file_identities(resolved_inputs)
@@ -402,6 +421,8 @@ def main():
             raise RuntimeError(f"{arm} binary changed during the run")
     if sha256(Path(reference_binary), fresh=True) != report["reference"]["sha256"]:
         raise RuntimeError("reference linker changed during the run")
+    save_digest_cache(digest_cache)
+    report["timing"]["final_checks_s"] = round(time.monotonic() - started, 1)
     report["complete"] = (not report["failures"]
                           and len(report["cells"]) == report["expected_cells"])
     report["all_wins"] = report["complete"] and all(

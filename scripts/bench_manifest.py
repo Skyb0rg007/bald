@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -24,6 +26,28 @@ def _stat_identity(metadata: os.stat_result) -> tuple[int, int, int, int, int]:
         metadata.st_mtime_ns,
         metadata.st_ctime_ns,
     )
+
+
+def load_digest_cache(path: Path) -> None:
+    """Seed the digest cache from a previous run's verified hashes.
+
+    An entry is reused only while the file keeps its device, inode, size,
+    mtime and ctime. Any write updates ctime, which an unprivileged process
+    cannot set back, so an unchanged identity proves unchanged content.
+    """
+    try:
+        entries = json.loads(gzip.decompress(path.read_bytes()))
+    except (OSError, ValueError):
+        return
+    for name, (identity, digest) in entries.items():
+        _FILE_DIGESTS.setdefault(Path(name), (tuple(identity), digest))
+
+
+def save_digest_cache(path: Path) -> None:
+    entries = {str(name): [list(identity), digest] for name, (identity, digest) in _FILE_DIGESTS.items()}
+    temporary = path.with_suffix(".tmp")
+    temporary.write_bytes(gzip.compress(json.dumps(entries).encode(), mtime=0))
+    temporary.replace(path)
 
 
 def sha256(path: Path, *, fresh: bool = False) -> str:
@@ -191,7 +215,7 @@ def changed_file_identities(
         path = Path(path_text)
         try:
             size = path.stat().st_size
-            digest = sha256(path, fresh=True)
+            digest = sha256(path)
         except (OSError, RuntimeError):
             changed.append(path_text)
             continue
