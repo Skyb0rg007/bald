@@ -69,6 +69,18 @@ impl<'table> EntryRef<'table> {
         )
     }
 
+    /// Hint that this entry is about to be read. The drain follows entries in
+    /// queue order, which scatters them across the table.
+    #[inline(always)]
+    pub fn prefetch(self) {
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: a prefetch hint for a live reference; it never faults.
+        unsafe {
+            use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+            _mm_prefetch((self.0 as *const LazyEntry).cast(), _MM_HINT_T0);
+        }
+    }
+
     #[inline]
     pub fn as_match(self) -> LazyMatch<'table> {
         LazyMatch {

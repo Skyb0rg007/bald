@@ -574,13 +574,22 @@ where
 {
     debug_assert_eq!(symbols.len(), resolved.len());
     let defined = |entry: Option<EntryRef<'table>>| entry.ok_or_else(missing_lazy_definition);
-    for (symbol, &entry) in symbols.iter().zip(resolved) {
+    for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
+        if let Some(Some(ahead)) = resolved.get(index + 8) {
+            ahead.prefetch();
+        }
         match *symbol {
             LazySym::StrongUndef(name) => {
                 // A name absent from the table can never extract a member.
                 let Some(entry) = entry else {
                     continue;
                 };
+                // Definition states only rise and members only become live,
+                // so an entry the drain would already skip is never queued.
+                let (state, any_member, _) = entry.state_and_members();
+                if state != NO_DEF || worklist.live[any_member.index()] {
+                    continue;
+                }
                 worklist.queue.push(QueueEntry::new(entry, false));
                 if want_why {
                     worklist
@@ -682,6 +691,9 @@ where
 {
     let mut queue_head = 0usize;
     while queue_head < worklist.queue.len() {
+        if let Some(ahead) = worklist.queue.get(queue_head + 16) {
+            ahead.entry.prefetch();
+        }
         let entry = worklist.queue[queue_head];
         queue_head += 1;
         let (state, any_member, real_member) = entry.entry.state_and_members();
