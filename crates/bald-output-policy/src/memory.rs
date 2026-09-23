@@ -29,7 +29,10 @@ pub const PRODUCTION: MemoryPolicy = MemoryPolicy {
     sparse_min_total_bytes: 96 << 20,
     giant_min_inputs: 200,
     giant_endpoint_inputs: 96,
-    giant_min_tail_bytes: 128 << 20,
+    // Chrome release arm64's tail is 123 MiB (x86-64: 129 MiB); left
+    // unprepared, its fresh output faulted every page under page-cache
+    // lock contention. No other benchmark tail falls below 185 MiB.
+    giant_min_tail_bytes: 96 << 20,
     giant_min_total_bytes: 192 << 20,
 };
 

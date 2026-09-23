@@ -92,7 +92,7 @@ fn output_prepopulation_requires_a_substantial_runtime_tail() {
     assert_eq!(
         MEMORY_POLICY.layout_prepopulate_input_bytes(300, |index| {
             probes.set(probes.get() + 1);
-            if index == 299 { (128 << 20) - 1 } else { 0 }
+            if index == 299 { (96 << 20) - 1 } else { 0 }
         }),
         None
     );
