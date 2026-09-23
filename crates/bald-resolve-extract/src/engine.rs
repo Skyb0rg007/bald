@@ -442,31 +442,40 @@ fn merge_file_seeds<'link, 'table>(
     causes: &mut Vec<Cause<'link>>,
 ) {
     // Definition states form a monotone max lattice, so this fold is order
-    // independent. Queue seeds remain in file/symbol order.
-    for file in &file_seeds {
+    // independent and runs per file in parallel. Queue seeds remain in
+    // file/symbol order: each file filters its own after every definition.
+    file_seeds.par_iter().for_each(|file| {
         for definition in &file.definitions {
             definition.apply();
         }
-    }
-    for (file_index, file) in file_seeds.iter().enumerate() {
-        for (symbol_index, entry) in file.queue.iter().enumerate() {
-            let (state, _, _) = entry.entry.state_and_members();
-            let keep = if entry.upgrade_common {
-                state != REAL_DEF
-            } else {
-                state == NO_DEF
-            };
-            if keep {
-                queue.push(*entry);
-                if want_why {
-                    causes.push((
-                        file.names[symbol_index],
-                        WhyReferrer::File(FileId::from_usize_unchecked(file_index)),
-                    ));
+    });
+    let kept: Vec<(Vec<QueueEntry<'table>>, Vec<Cause<'link>>)> = file_seeds
+        .par_iter()
+        .enumerate()
+        .map(|(file_index, file)| {
+            let referrer = WhyReferrer::File(FileId::from_usize_unchecked(file_index));
+            let mut entries = Vec::new();
+            let mut file_causes = Vec::new();
+            for (symbol_index, entry) in file.queue.iter().enumerate() {
+                let (state, _, _) = entry.entry.state_and_members();
+                let keep = if entry.upgrade_common {
+                    state != REAL_DEF
+                } else {
+                    state == NO_DEF
+                };
+                if keep {
+                    entries.push(*entry);
+                    if want_why {
+                        file_causes.push((file.names[symbol_index], referrer));
+                    }
                 }
             }
-        }
-    }
+            (entries, file_causes)
+        })
+        .collect();
+    let (entries, file_causes): (Vec<_>, Vec<_>) = kept.into_iter().unzip();
+    queue.extend(bald_parallel_write::par_flatten(entries));
+    causes.extend(bald_parallel_write::par_flatten(file_causes));
 }
 
 /// Every lazy member's symbols, resolved against the extraction table in

@@ -4541,6 +4541,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
+ "bald-parallel-write",
  "bald-performance-policy",
  "bald-resolve-extract-drain",
  "bald-resolve-extract-types",
