@@ -27,20 +27,31 @@ impl VeneerRoutes {
     /// Build from (site, veneer) pairs. A repeated site keeps its last pair,
     /// as sequential insertion would.
     pub fn from_pairs(pairs: &[(u64, u64)]) -> Self {
-        if pairs.len() < PARALLEL_MIN {
+        Self::from_parts(&[pairs])
+    }
+
+    /// Build from the concatenation of `parts`, without copying them into
+    /// one list first.
+    pub fn from_parts<P: AsRef<[(u64, u64)]> + Sync>(parts: &[P]) -> Self {
+        let len: usize = parts.iter().map(|part| part.as_ref().len()).sum();
+        if len < PARALLEL_MIN {
             let mut shards = vec![FxHashMap::default(); SHARDS];
-            for &(site, veneer) in pairs {
+            for &(site, veneer) in parts.iter().flat_map(|part| part.as_ref()) {
                 shards[shard_of(site)].insert(site, veneer);
             }
             return Self { shards };
         }
         // Bucket fixed-size chunks by shard, then fill each shard from the
         // chunks in order.
-        let buckets: Vec<Vec<Vec<(u64, u64)>>> = pairs
-            .par_chunks(PARALLEL_MIN)
+        let chunks: Vec<&[(u64, u64)]> = parts
+            .iter()
+            .flat_map(|part| part.as_ref().chunks(PARALLEL_MIN))
+            .collect();
+        let buckets: Vec<Vec<Vec<(u64, u64)>>> = chunks
+            .par_iter()
             .map(|chunk| {
                 let mut buckets = vec![Vec::new(); SHARDS];
-                for &(site, veneer) in chunk {
+                for &(site, veneer) in *chunk {
                     buckets[shard_of(site)].push((site, veneer));
                 }
                 buckets

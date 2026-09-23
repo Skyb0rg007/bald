@@ -427,7 +427,9 @@ fn compute_inner<'link>(
         return Ok(layout);
     };
     // This layout is only a planning input now. Duplicates carry no merge
-    // write plan; move the real one into the state the final retry consumes.
+    // write plan; move the real one into the retained state, which the
+    // thunked build consumes: copying every placement again for the rare
+    // shrink retry cost more than preparing that retry from scratch.
     if let Some(base) = retained.as_mut() {
         base.bin.merge_writes = std::mem::take(&mut layout.sections.merge_writes);
     }
@@ -439,7 +441,6 @@ fn compute_inner<'link>(
         resolution,
         &mut retained,
         &islands,
-        false,
         relr_size_hint,
     )?;
     let mut route = veneer::route(
@@ -466,7 +467,6 @@ fn compute_inner<'link>(
             resolution,
             &mut retained,
             &islands,
-            true,
             relr_size_hint,
         )?;
         route = veneer::route(
@@ -479,9 +479,6 @@ fn compute_inner<'link>(
             range,
             &veneer_plan,
         )?;
-    } else if let Some(base) = retained.take() {
-        // The first thunked layout is final; give it the real write plan.
-        layout.sections.merge_writes = base.bin.merge_writes;
     }
     veneer::finalize(
         &layout.sections.outsecs,
@@ -494,12 +491,8 @@ fn compute_inner<'link>(
     Ok(layout)
 }
 
-/// Lay out again with thunk islands, reusing the retained binning and shape
-/// when available. `last` lets the final retry consume the retained state.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the layout phase boundary keeps independent retry state explicit"
-)]
+/// Lay out again with thunk islands, consuming the retained binning and
+/// shape when available.
 fn island_build<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRecorder<'link>,
@@ -507,12 +500,10 @@ fn island_build<'link>(
     resolution: &mut Resolution<'link>,
     retained: &mut Option<Prepared<'link>>,
     islands: &veneer::Islands,
-    last: bool,
     relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
-    let prepared = match retained {
-        Some(base) if !last => base.duplicate(plan.build_inputs.storage),
-        Some(_) => retained.take().expect("retained layout state"),
+    let prepared = match retained.take() {
+        Some(prepared) => prepared,
         None => prepare(
             diagnostics,
             cache,

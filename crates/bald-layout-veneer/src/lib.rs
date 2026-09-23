@@ -16,6 +16,8 @@
 //! no longer needed and layout is recomputed once. This grow-then-shrink
 //! scheme avoids the traditional whole-layout fixed point.
 
+mod bins;
+
 use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_bin_types::Bin;
@@ -40,7 +42,7 @@ pub struct VeneerLayout<'view, 'link> {
 }
 
 #[derive(Clone, Copy)]
-struct Call {
+pub(crate) struct Call {
     out_sec: OutputSectionId,
     site: u64,
     target: u64,
@@ -216,7 +218,9 @@ struct IslandRef {
 /// Pessimistic grow plan and the group selected for each branch relocation.
 pub struct Plan {
     islands: Islands,
-    routes: Vec<Option<IslandRef>>,
+    groups: Vec<IslandRef>,
+    /// One plus the index in `groups` of each call's group, or zero.
+    routes: Vec<u32>,
 }
 
 impl Plan {
@@ -353,8 +357,10 @@ pub fn plan(
     let range = range as u64;
     let margin = REAL_THUNK_MARGIN.min(range / 2);
     let leading_reach = range - margin;
-    let mut planned_routes = vec![None; calls.len()];
+    let mut planned_routes = vec![0u32; calls.len()];
+    let mut groups = Vec::new();
     let mut sections = Vec::new();
+    let bins = bins::Bins::new(&calls, &outputs, layout.outsecs);
 
     for output in outputs {
         let osec = &layout.outsecs[output.index()];
@@ -369,14 +375,12 @@ pub fn plan(
 
         loop {
             // The earliest remaining call, ties broken by relocation order.
-            let first = calls
-                .par_iter()
-                .enumerate()
-                .filter(|(_, call)| {
-                    call.out_sec == output && call.site.wrapping_sub(osec.addr) >= lower
-                })
-                .map(|(index, call)| (call.site, index))
-                .min();
+            let first = bins.from(output, lower).find_map(|bin| {
+                bin.iter()
+                    .map(|&index| (calls[index as usize].site, index as usize))
+                    .filter(|&(site, _)| site.wrapping_sub(osec.addr) >= lower)
+                    .min()
+            });
             let Some((_, first_index)) = first else {
                 break;
             };
@@ -402,13 +406,11 @@ pub fn plan(
             let (needed_calls, count) = loop {
                 // All calls in a batch see the same already-finalized groups, so
                 // their relocation decisions are data-parallel.
-                let needed_calls: Vec<u32> = calls
+                let needed_calls: Vec<u32> = bins
+                    .between(output, lower, group_position)
                     .par_iter()
-                    .enumerate()
+                    .map(|&index| (index, &calls[index as usize]))
                     .filter(|&(_, call)| {
-                        if call.out_sec != output {
-                            return false;
-                        }
                         let site_offset = call.site.wrapping_sub(osec.addr);
                         if site_offset < lower || site_offset >= group_position {
                             return false;
@@ -428,7 +430,7 @@ pub fn plan(
                             });
                         !known_direct
                     })
-                    .map(|(index, _)| index as u32)
+                    .map(|(index, _)| index)
                     .collect();
 
                 let count =
@@ -459,11 +461,13 @@ pub fn plan(
                 };
                 section.positions.push(group_position);
                 section.counts.push(count);
+                groups.push(island);
+                let id = groups.len() as u32;
                 let routes = bald_parallel_write::SharedMut::new(&mut planned_routes);
                 needed_calls.par_iter().for_each(|&index| {
                     // SAFETY: each call index occurs once in one batch, and
                     // batches are disjoint site ranges.
-                    unsafe { routes.write(index as usize, Some(island)) };
+                    unsafe { routes.write(index as usize, id) };
                 });
             }
             lower = group_position;
@@ -475,6 +479,7 @@ pub fn plan(
 
     Ok(Some(Plan {
         islands: Islands { sections },
+        groups,
         routes: planned_routes,
     }))
 }
@@ -482,7 +487,15 @@ pub fn plan(
 /// Exact routing result for a concrete layout.
 pub struct Route {
     counts: Vec<Vec<usize>>,
-    routes: Vec<(u64, IslandRef, u64)>,
+    groups: Vec<RoutedGroup>,
+}
+
+/// One planned thunk group's out-of-range (site, target) branches, in
+/// relocation order across `parts`, and its targets in order of first use.
+struct RoutedGroup {
+    island: IslandRef,
+    parts: Vec<Vec<(u64, u64)>>,
+    targets: Vec<u64>,
 }
 
 /// Scan a concrete layout and retain only branches that are actually out of
@@ -499,53 +512,100 @@ pub fn route(
             "aarch64 branch relocation order changed during thunk layout",
         ));
     }
-    let routes = calls
-        .par_iter()
-        .zip(&plan.routes)
-        .filter(|(call, _)| !in_range(call.site, call.target, range))
-        .map(|(call, planned)| {
-            let island = planned.ok_or_else(|| {
-                bald_error::internal(format!(
-                    "aarch64 branch at {:#x} became out of range after its batch was finalized",
-                    call.site,
-                ))
-            })?;
-            let section =
-                plan.islands.sections.get(island.section).ok_or_else(|| {
+    // Chunks bucket their branches by planned group, so each group's
+    // branches stay in relocation order without sorting them all.
+    let chunk = calls
+        .len()
+        .div_ceil(rayon::current_num_threads())
+        .max(1 << 14);
+    let mut parts = calls
+        .par_chunks(chunk)
+        .zip(plan.routes.par_chunks(chunk))
+        .map(|(calls, planned)| {
+            let mut buckets = vec![Vec::new(); plan.groups.len()];
+            for (call, &planned) in calls.iter().zip(planned) {
+                if in_range(call.site, call.target, range) {
+                    continue;
+                }
+                let group = (planned as usize)
+                    .checked_sub(1)
+                    .filter(|&group| group < plan.groups.len())
+                    .ok_or_else(|| {
+                        bald_error::internal(format!(
+                            "aarch64 branch at {:#x} became out of range after its batch was \
+                             finalized",
+                            call.site,
+                        ))
+                    })?;
+                let island = plan.groups[group];
+                let section = plan.islands.sections.get(island.section).ok_or_else(|| {
                     bald_error::internal("aarch64 thunk plan lost an output section")
                 })?;
-            if section.output != call.out_sec {
-                return Err(bald_error::internal(
-                    "aarch64 thunk plan routed a branch through another output section",
-                ));
+                if section.output != call.out_sec {
+                    return Err(bald_error::internal(
+                        "aarch64 thunk plan routed a branch through another output section",
+                    ));
+                }
+                buckets[group].push((call.site, call.target));
             }
-            Ok((call.site, island, call.target))
+            Ok(buckets)
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    // Each group needs one entry per distinct target. Number groups densely
-    // so one packed key sorts (group, target) in contiguous memory.
-    let mut first_group = Vec::with_capacity(plan.islands.sections.len());
-    let mut groups = 0u64;
-    for section in &plan.islands.sections {
-        first_group.push(groups);
-        groups += section.positions.len() as u64;
+    let mut by_group: Vec<Vec<Vec<(u64, u64)>>> = vec![Vec::new(); plan.groups.len()];
+    for part in &mut parts {
+        for (group, branches) in by_group.iter_mut().zip(part.drain(..)) {
+            if !branches.is_empty() {
+                group.push(branches);
+            }
+        }
     }
-    let distinct = distinct_keys(&routes, |&(_, island, target)| {
-        let group = first_group[island.section] + island.group as u64;
-        (u128::from(group) << 64) | u128::from(target)
-    });
+    let groups: Vec<RoutedGroup> = by_group
+        .into_par_iter()
+        .zip(&plan.groups)
+        .map(|(parts, &island)| RoutedGroup {
+            island,
+            targets: first_use_targets(&parts),
+            parts,
+        })
+        .collect();
     let mut counts: Vec<Vec<usize>> = plan
         .islands
         .sections
         .iter()
         .map(|section| vec![0; section.positions.len()])
         .collect();
-    for key in distinct {
-        let group = (key >> 64) as u64;
-        let section = first_group.partition_point(|&first| first <= group) - 1;
-        counts[section][(group - first_group[section]) as usize] += 1;
+    for group in &groups {
+        counts[group.island.section][group.island.group] = group.targets.len();
     }
-    Ok(Route { counts, routes })
+    Ok(Route { counts, groups })
+}
+
+/// A group's distinct targets, ordered by their first branch. A group has
+/// few distinct targets (Chrome: under 20k for 1.4M calls), so each part
+/// records its targets' first positions and parts merge in order.
+fn first_use_targets(parts: &[Vec<(u64, u64)>]) -> Vec<u64> {
+    let locals: Vec<Vec<(u64, usize)>> = parts
+        .par_iter()
+        .map(|part| {
+            let mut seen: FxHashMap<u64, usize> = FxHashMap::default();
+            for (offset, &(_, target)) in part.iter().enumerate() {
+                seen.entry(target).or_insert(offset);
+            }
+            seen.into_iter().collect()
+        })
+        .collect();
+    let mut firsts: FxHashMap<u64, (usize, usize)> = FxHashMap::default();
+    for (part, local) in locals.into_iter().enumerate() {
+        for (target, offset) in local {
+            firsts.entry(target).or_insert((part, offset));
+        }
+    }
+    let mut by_first: Vec<((usize, usize), u64)> = firsts
+        .into_iter()
+        .map(|(target, first)| (first, target))
+        .collect();
+    by_first.sort_unstable();
+    by_first.into_iter().map(|(_, target)| target).collect()
 }
 
 /// The distinct keys of `items`. Thunk groups have few distinct targets
@@ -591,94 +651,49 @@ pub fn finalize(
             "aarch64 veneer redirects were finalized twice",
         ));
     }
-    // Visit each group's branches in route order, which fixes the order in
-    // which its targets take slots. Groups are independent.
-    let mut order: Vec<usize> = (0..route.routes.len()).collect();
-    order.par_sort_by_key(|&index| {
-        let (_, island, _) = route.routes[index];
-        (island.section, island.group)
-    });
-    let runs: Vec<&[usize]> = order
-        .chunk_by(|&a, &b| {
-            let (a, b) = (route.routes[a].1, route.routes[b].1);
-            (a.section, a.group) == (b.section, b.group)
-        })
-        .collect();
-    let groups = runs
-        .into_par_iter()
-        .map(|run| group_routes(outsecs, islands, route, run, range))
+    // Groups are independent and already in (section, group) order.
+    let groups = route
+        .groups
+        .par_iter()
+        .map(|group| group_routes(outsecs, islands, group, range))
         .collect::<Vec<_>>();
-    let mut redirects = Vec::with_capacity(route.routes.len());
+    let mut redirects = Vec::with_capacity(groups.len());
     for group in groups {
         let (group_redirects, group_veneers) = group?;
-        redirects.extend(group_redirects);
+        redirects.push(group_redirects);
         veneers.extend(group_veneers);
     }
-    *veneer_route = VeneerRoutes::from_pairs(&redirects);
+    *veneer_route = VeneerRoutes::from_parts(&redirects);
     Ok(())
 }
 
-/// A group's targets take slots in order of their first branch in `run`.
+/// A group's targets take slots in order of their first branch.
 fn group_routes(
     outsecs: &[OutputSection],
     islands: &Islands,
-    route: &Route,
-    run: &[usize],
+    group: &RoutedGroup,
     range: i64,
 ) -> anyhow::Result<GroupRoutes> {
-    let island = route.routes[run[0]].1;
-    let capacity = islands.sections[island.section].counts[island.group];
-    let base = islands.group_addr(outsecs, island)?;
-    // A group has few distinct targets (Chrome: under 20k for 1.4M calls).
-    // Each chunk records its targets' first positions; chunks merged in
-    // order keep the earliest position of every target.
-    let chunk = run
-        .len()
-        .div_ceil(rayon::current_num_threads())
-        .max(1 << 14);
-    let locals: Vec<Vec<(u64, usize)>> = run
-        .par_chunks(chunk)
-        .enumerate()
-        .map(|(part, indices)| {
-            let mut seen: FxHashMap<u64, usize> = FxHashMap::default();
-            for (offset, &index) in indices.iter().enumerate() {
-                seen.entry(route.routes[index].2)
-                    .or_insert(part * chunk + offset);
-            }
-            seen.into_iter().collect()
-        })
-        .collect();
-    let mut firsts: FxHashMap<u64, usize> = FxHashMap::default();
-    for local in locals {
-        for (target, position) in local {
-            firsts
-                .entry(target)
-                .and_modify(|first| *first = (*first).min(position))
-                .or_insert(position);
-        }
+    if group.targets.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
     }
-    if firsts.len() > capacity {
+    let capacity = islands.sections[group.island.section].counts[group.island.group];
+    if group.targets.len() > capacity {
         return Err(bald_error::internal(format!(
             "aarch64 thunk group reserved {capacity} entries but needs more"
         )));
     }
-    // Slot numbers follow first use.
-    let mut by_first: Vec<(usize, u64)> = firsts
-        .into_iter()
-        .map(|(target, position)| (position, target))
-        .collect();
-    by_first.sort_unstable();
-    let slots: FxHashMap<u64, u64> = by_first
+    let base = islands.group_addr(outsecs, group.island)?;
+    let slots: FxHashMap<u64, u64> = group
+        .targets
         .iter()
         .enumerate()
-        .map(|(slot, &(_, target))| (target, base + slot as u64 * VENEER_SIZE))
+        .map(|(slot, &target)| (target, base + slot as u64 * VENEER_SIZE))
         .collect();
-    let redirects: Vec<(u64, u64)> = run
+    let redirects: Vec<(u64, u64)> = group
+        .parts
         .par_iter()
-        .map(|&index| {
-            let (site, _, target) = route.routes[index];
-            (site, slots[&target])
-        })
+        .flat_map_iter(|part| part.iter().map(|&(site, target)| (site, slots[&target])))
         .collect();
     if let Some(&(site, address)) = redirects
         .par_iter()
