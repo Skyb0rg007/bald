@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use bald_elf::{SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHT_NOBITS};
+use bald_elf::{Arch, SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHT_NOBITS};
 use bald_error::InternalErrorExt as _;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SectionCopyRecord;
@@ -79,18 +79,29 @@ impl<'link> JobWriter<'_, 'link> {
     /// The job length must equal the section's byte length minus its deletions.
     /// Its output and gap ranges must be in bounds and disjoint from other jobs.
     /// A supplied source must be this job's unrelaxed section bytes.
-    unsafe fn run(&self, job: &Job, gap: Option<JobGap>, source: Option<&'link [u8]>) {
+    /// A reused output's gaps are cleared, or given `code_fill`'s padding in
+    /// executable sections.
+    unsafe fn run(
+        &self,
+        job: &Job,
+        gap: Option<(JobGap, Option<Arch>)>,
+        source: Option<&'link [u8]>,
+    ) {
         let start = job.output.start();
         let end = job.output.end();
-        if let Some(gap) = gap {
+        if let Some((gap, code)) = gap {
+            let fill = |range: &mut [u8]| match code {
+                Some(arch) => bald_elf::code_fill(arch, range),
+                None => range.fill(0),
+            };
             // SAFETY: validated jobs and their recorded gaps form disjoint,
             // in-bounds ranges, and this worker owns this job.
             unsafe {
                 if gap.leading() > 0 {
-                    self.output.range(start - gap.leading()..start).fill(0);
+                    fill(self.output.range(start - gap.leading()..start));
                 }
                 if gap.trailing() > 0 {
-                    self.output.range(end..end + gap.trailing()).fill(0);
+                    fill(self.output.range(end..end + gap.trailing()));
                 }
             }
         }
@@ -367,16 +378,22 @@ pub(super) fn run(
         validated,
     };
     if request.mode.reused {
-        request
-            .plan
-            .jobs
-            .par_iter()
-            .enumerate()
-            .for_each(|(index, job)| {
-                // SAFETY: validate_jobs and validate_reused_gaps proved the
-                // source lengths and the disjoint output/gap ranges above.
-                unsafe { writer.run(job, request.plan.job_gaps.get(index).copied(), None) };
-            });
+        // Jobs pad their own gaps, so executable sections need no separate
+        // code-fill pass over bytes the jobs just wrote.
+        let arch = layout.code_fill().arch;
+        request.plan.spans.par_iter().for_each(|span| {
+            let section = &layout.relocation.outsecs[span.output_section.index()];
+            let code = (section.flags & SHF_EXECINSTR != 0).then_some(arch);
+            let range = span.range();
+            request.plan.jobs[range.clone()]
+                .par_iter()
+                .zip(&request.plan.job_gaps[range])
+                .for_each(|(job, &gap)| {
+                    // SAFETY: validate_jobs and validate_reused_gaps proved the
+                    // source lengths and the disjoint output/gap ranges above.
+                    unsafe { writer.run(job, Some((gap, code)), None) };
+                });
+        });
     } else if let Some(chunk_bytes) = request.plan.ordered_chunk_bytes {
         OrderedCopy {
             jobs: request.plan.jobs,
@@ -393,16 +410,6 @@ pub(super) fn run(
             overlap_merge,
             request.mode.prepared_covers_output,
         )?;
-    }
-    if request.mode.reused {
-        // SAFETY: all copy and merge workers have joined; code fill writes only
-        // gaps between their completed ranges.
-        let output = unsafe { output.as_mut_slice() };
-        bald_output_code_fill::write_code_fill(
-            output,
-            request.inputs.files,
-            request.inputs.layout.code_fill(),
-        );
     }
     Ok(CopyRun {
         overlap_merge,
