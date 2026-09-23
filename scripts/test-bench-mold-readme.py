@@ -200,6 +200,7 @@ class MoldReadmeTests(unittest.TestCase):
                 stack.enter_context(patch.object(sys, "argv", argv))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 code = runner.main()
+                self.traced = len(traced)
                 if resume:
                     argv.append("--resume")
                     seen.clear()
@@ -222,7 +223,16 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual({w for w, _ in seen}, set(WORKLOADS))
         # A decisive case stops after its first balanced block.
         self.assertTrue(all(cell["early_stop_round"] == 4 for cell in report["cells"]))
-        self.assertEqual(len(seen), 84 * 2 * 5)
+        # Each workload's first warm-up per arm is the traced provenance link.
+        self.assertEqual(len(seen), 84 * 2 * 5 - 21 * 2)
+        self.assertEqual(self.traced, 21 * 2)
+        # The first reused warm-up relinks over a poisoned earlier output.
+        self.assertEqual(len(report["stale_output_validation"]), 21 * 2)
+        self.assertTrue(all(value["poisoned_reuse"] == "passed"
+                            for value in report["stale_output_validation"].values()))
+        # Identical bytes carry the first case's validation.
+        self.assertEqual(sum("same_bytes_as" in cell["validation"]["bald"]
+                             for cell in report["cells"]), 21 * 3)
         for workload in WORKLOADS:
             self.assertEqual(len([c for c in report["cells"] if c["key"].startswith(workload + ".")]), 4)
 
@@ -256,7 +266,7 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertFalse(report["all_wins"])
         # A close case runs every round.
         self.assertFalse(any("early_stop_round" in cell for cell in report["cells"]))
-        self.assertEqual(len(seen), 84 * 2 * 13)
+        self.assertEqual(len(seen), 84 * 2 * 13 - 21 * 2)
 
 
     def test_rerun_reuses_pinned_rival_setup_and_checks_bald_again(self):

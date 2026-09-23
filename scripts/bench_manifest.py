@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import gzip
 import hashlib
 import json
@@ -13,7 +14,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 
-_FILE_DIGESTS: dict[Path, tuple[tuple[int, int, int, int, int], str]] = {}
+_FILE_DIGESTS: dict[str, tuple[tuple[int, int, int, int, int], str]] = {}
 _STRACE_RESULT = re.compile(r"= [0-9]+<(.+)>$")
 _PSEUDO_FILESYSTEMS = ("/proc/", "/sys/")
 
@@ -40,23 +41,52 @@ def load_digest_cache(path: Path) -> None:
     except (OSError, ValueError):
         return
     for name, (identity, digest) in entries.items():
-        _FILE_DIGESTS.setdefault(Path(name), (tuple(identity), digest))
+        _FILE_DIGESTS.setdefault(name, (tuple(identity), digest))
 
 
 def save_digest_cache(path: Path) -> None:
-    entries = {str(name): [list(identity), digest] for name, (identity, digest) in _FILE_DIGESTS.items()}
+    entries = {name: [list(identity), digest] for name, (identity, digest) in _FILE_DIGESTS.items()}
     temporary = path.with_suffix(".tmp")
     temporary.write_bytes(gzip.compress(json.dumps(entries).encode(), mtime=0))
     temporary.replace(path)
 
 
+@functools.lru_cache(maxsize=None)
+def _real_directory(directory: str) -> str:
+    parent, name = os.path.split(directory)
+    if not name or name in (".", "..") or os.path.islink(directory):
+        return os.path.realpath(directory)
+    return os.path.join(_real_directory(parent), name)
+
+
+def _resolve(path: str) -> str:
+    # Path.resolve checks every component in Python; for a corpus of 200k
+    # inputs that took minutes. A path whose last component is not a link
+    # resolves to its resolved parent plus that name, so each directory is
+    # checked once.
+    path = os.path.abspath(path)
+    directory, name = os.path.split(path)
+    if not name or os.path.islink(path):
+        return os.path.realpath(path)
+    return os.path.join(_real_directory(directory), name)
+
+
+def cached_digest(path: str, metadata: os.stat_result) -> str | None:
+    """The verified digest of `path`, whose current `metadata` the caller
+    read, if its identity is unchanged since it was hashed."""
+    cached = _FILE_DIGESTS.get(_resolve(path))
+    if cached is not None and cached[0] == _stat_identity(metadata):
+        return cached[1]
+    return None
+
+
 def sha256(path: Path, *, fresh: bool = False) -> str:
     """Hash a file, caching only while its kernel identity remains unchanged."""
-    path = path.resolve()
+    path = Path(_resolve(path))
     for _ in range(3):
         before = path.stat()
         identity = _stat_identity(before)
-        cached = _FILE_DIGESTS.get(path)
+        cached = _FILE_DIGESTS.get(str(path))
         if not fresh and cached is not None and cached[0] == identity:
             return cached[1]
         digest = hashlib.sha256()
@@ -71,7 +101,7 @@ def sha256(path: Path, *, fresh: bool = False) -> str:
             continue
         if identity == opened == after == path_after:
             value = digest.hexdigest()
-            _FILE_DIGESTS[path] = (identity, value)
+            _FILE_DIGESTS[str(path)] = (identity, value)
             return value
     raise RuntimeError(f"file changed while it was hashed: {path}")
 

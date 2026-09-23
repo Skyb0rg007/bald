@@ -7,6 +7,7 @@ The fixed default matrix has 84 ext4 cells; tmpfs is a separate diagnostic.
 """
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -35,7 +36,8 @@ from elf_exports import dynamic_exports
 from elf_crel_probe import validate_crel_support
 from large_cpp_corpus import SUITES, verify_inventory
 from large_cpp_validate import (
-    runtime_environment, smoke, validate_reused_bytes, elf_identity,
+    runtime_environment, smoke, validate_reused_bytes, elf_identity, poison_output,
+    check_poisoned,
     optional_reference_exports, output_digest,
 )
 
@@ -193,9 +195,9 @@ def main():
     # untimed work on every run. Their results persist per workload, keyed by
     # the binary, the pinned corpus, the controlled environment and the output
     # filesystem; Bald, which changes between runs, is always checked.
-    cache_path = inputs / ".bald-validation-cache.json"
+    cache_path = inputs / ".bald-validation-cache.json.gz"
     try:
-        pinned_results = json.loads(cache_path.read_text())
+        pinned_results = json.loads(gzip.decompress(cache_path.read_bytes()))
     except (OSError, ValueError):
         pinned_results = {}
     environment_key = hashlib.sha256(json.dumps(env, sort_keys=True).encode()).hexdigest()
@@ -207,7 +209,7 @@ def main():
     def remember(key, value):
         pinned_results[key] = value
         temporary = cache_path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(pinned_results))
+        temporary.write_bytes(gzip.compress(json.dumps(pinned_results).encode(), mtime=0))
         temporary.replace(cache_path)
 
     with tempfile.TemporaryDirectory(
@@ -231,56 +233,64 @@ def main():
                 root.mkdir()
                 cwd = inputs / workload
                 runtime_env = runtime_environment(workload, cwd, root)
-                for arm, binary in bins.items():
+                # Provenance tracing and the stale-output check need links of
+                # their own only for arms without a cached result, and even
+                # then reuse untimed cell links: the first warm-up runs under
+                # strace, and the first reused warm-up relinks over a poisoned
+                # copy of the previous cell's output.
+                untraced, unchecked, setup = set(), set(), {}
+                for arm in bins:
                     setup_key = pinned_key(
                         "setup", report["binaries"][arm]["sha256"], workload
                     )
                     cached = pinned_results.get(setup_key) if arm != "bald" else None
-                    if cached is not None:
-                        identities = cached["identities"]
-                        report.setdefault("resolved_inputs", {})[workload + "." + arm] = (
-                            identities
-                        )
-                        resolved_inputs.update(identities)
-                        report.setdefault("stale_output_validation", {})[
-                            workload + "." + arm
-                        ] = dict(cached["validation"], cached=True)
+                    if cached is None:
+                        untraced.add(arm)
+                        unchecked.add(arm)
+                        setup[arm] = {"key": setup_key}
                         continue
-                    probe = root / "probe.out"
-                    trace = root / "probe.trace"
-                    code, stderr, opened = trace_command_inputs(
-                        [binary, "@rsp", "--no-fork", "-o", str(probe)],
-                        cwd=cwd,
-                        environment=env,
-                        trace=trace,
-                        excluded=(probe, trace),
-                    )
-                    if code:
-                        raise RuntimeError(
-                            f"{workload} {arm} provenance link failed: {stderr}"
-                        )
-                    if (cwd / "rsp").resolve() not in opened:
-                        raise RuntimeError(f"{workload} {arm} trace missed its response file")
-                    identities = file_identities(opened)
+                    # Only the traced paths are kept: the digest cache gives
+                    # their current identities at the cost of a stat each.
+                    identities = file_identities(Path(path) for path in cached["inputs"])
                     report.setdefault("resolved_inputs", {})[workload + "." + arm] = (
                         identities
                     )
                     resolved_inputs.update(identities)
-                    try:
-                        validation = validate_reused_bytes(
-                            [binary, "@rsp", "--no-fork", "-o", str(probe)], cwd, probe, env,
-                            require_same_inode=False,
-                        )
-                    except RuntimeError as error:
-                        report["failure"] = f"{workload} {arm}: {error}"
-                        save()
-                        raise RuntimeError(report["failure"]) from error
-                    report.setdefault("stale_output_validation", {})[workload + "." + arm] = validation
-                    if arm != "bald":
-                        remember(setup_key, {"identities": identities, "validation": validation})
+                    report.setdefault("stale_output_validation", {})[
+                        workload + "." + arm
+                    ] = dict(cached["validation"], cached=True)
+
+                def traced(arm, code, stderr, opened):
+                    if code:
+                        raise RuntimeError(f"{workload} {arm} provenance link failed: {stderr}")
+                    if (cwd / "rsp").resolve() not in opened:
+                        raise RuntimeError(f"{workload} {arm} trace missed its response file")
+                    identities = file_identities(opened)
+                    report.setdefault("resolved_inputs", {})[workload + "." + arm] = identities
+                    resolved_inputs.update(identities)
+                    untraced.discard(arm)
+                    setup[arm]["identities"] = identities
+                    settled(arm)
+
+                def checked(arm, validation):
+                    report.setdefault("stale_output_validation", {})[
+                        workload + "." + arm
+                    ] = validation
+                    unchecked.discard(arm)
+                    setup[arm]["validation"] = validation
+                    settled(arm)
+
+                def settled(arm):
+                    if arm != "bald" and arm not in untraced and arm not in unchecked:
+                        remember(setup[arm]["key"], {
+                            "inputs": sorted(setup[arm]["identities"]),
+                            "validation": setup[arm]["validation"],
+                        })
                     save()
-                    probe.unlink()
-                    trace.unlink()
+
+                # Per arm, the digest of its first validated output: the other
+                # cells link the same bytes, whose checks cannot differ.
+                validated = {}
                 reference_key = pinned_key("reference", report["reference"]["sha256"], workload)
                 if reference_key not in pinned_results:
                     reference = root / "reference.out"
@@ -329,6 +339,7 @@ def main():
                             "host_controls_before": output_controls(args.output_root),
                         }
                         report["cells"].append(cell)
+                        cell_started = time.monotonic()
                         hashes, identities = {}, {}
                         # A case whose every paired interval clears 1 by the
                         # margin is decided; it stops at a complete four-round
@@ -340,30 +351,66 @@ def main():
                                 output = outputs[arm]
                                 if not reuse:
                                     output.unlink(missing_ok=True)
+                                poisoned = None
+                                if reuse and idx == 0 and arm in unchecked and output.exists():
+                                    poisoned = poison_output(output)
+                                # Checking before every link also covers the
+                                # previous one; the cell's last is checked below.
                                 assert_no_compilers()
-                                ms, code, drained, err = run(
-                                    commands[arm], cwd=cwd, environment=env, timeout=300
-                                )
-                                assert_no_compilers()
+                                if idx == 0 and arm in untraced:
+                                    trace = root / f"{arm}.trace"
+                                    code, err, opened = trace_command_inputs(
+                                        commands[arm], cwd=cwd, environment=env,
+                                        trace=trace, excluded=(output, trace),
+                                    )
+                                    trace.unlink(missing_ok=True)
+                                    traced(arm, code, err, opened)
+                                    ms, drained = None, True
+                                else:
+                                    ms, code, drained, err = run(
+                                        commands[arm], cwd=cwd, environment=env, timeout=300
+                                    )
                                 if code or not drained:
                                     raise RuntimeError(f"{key} {arm} failed: {code} {err}")
+                                try:
+                                    if poisoned is not None:
+                                        checked(arm, check_poisoned(
+                                            output, poisoned, require_same_inode=False
+                                        ))
+                                    elif reuse and idx == 0 and arm in unchecked:
+                                        # No earlier output to poison (a resumed run).
+                                        checked(arm, validate_reused_bytes(
+                                            commands[arm], cwd, output, env,
+                                            require_same_inode=False,
+                                        ))
+                                except RuntimeError as error:
+                                    report["failure"] = f"{workload} {arm}: {error}"
+                                    save()
+                                    raise RuntimeError(report["failure"]) from error
                                 if idx == 0:
                                     hashes[arm] = output_digest(output)
                                     identities[arm] = (
                                         output.stat().st_dev,
                                         output.stat().st_ino,
                                     )
-                                    cell["validation"][arm] = {
-                                        "elf_identity": elf_identity(output),
-                                        "digest": hashes[arm],
-                                        "bytes": output.stat().st_size,
-                                        "missing_exports": sorted(
-                                            exports - dynamic_exports(output)
-                                        ),
-                                        "runtime": smoke(
-                                            workload, output, runtime_env, root
-                                        ),
-                                    }
+                                    first = validated.get(arm)
+                                    if first is not None and first[0] == hashes[arm]:
+                                        cell["validation"][arm] = dict(
+                                            first[1], same_bytes_as=first[2]
+                                        )
+                                    else:
+                                        cell["validation"][arm] = {
+                                            "elf_identity": elf_identity(output),
+                                            "digest": hashes[arm],
+                                            "bytes": output.stat().st_size,
+                                            "missing_exports": sorted(
+                                                exports - dynamic_exports(output)
+                                            ),
+                                            "runtime": smoke(
+                                                workload, output, runtime_env, root
+                                            ),
+                                        }
+                                        validated[arm] = (hashes[arm], cell["validation"][arm], key)
                                     if cell["validation"][arm]["elf_identity"] != reference_identity:
                                         raise RuntimeError(f"{key} {arm} ELF identity differs from reference")
                                 elif reuse and identities[arm] != (
@@ -382,7 +429,9 @@ def main():
                                 cell["samples"].append(
                                     {"round": idx - 1, "arm": arm, "ms": ms}
                                 )
-                                if not reuse and idx not in stops:
+                                # The last output stays for the stability check
+                                # and for a following reused cell.
+                                if not reuse and idx not in stops and idx < ROUNDS:
                                     output.unlink()
                             if idx in stops:
                                 times = {
@@ -406,6 +455,7 @@ def main():
                                             )
                                     cell["early_stop_round"] = idx
                                     break
+                        assert_no_compilers()
                         cell["host_controls_after"] = output_controls(args.output_root)
                         values = {
                             arm: [
@@ -438,8 +488,13 @@ def main():
                                     else "inconclusive"
                                 ),
                             }
-                        for output in outputs.values():
-                            output.unlink(missing_ok=True)
+                        # Cases run fresh no-fork, fresh fork, reused no-fork,
+                        # reused fork; each reused case starts from the outputs
+                        # of the case before it.
+                        if reuse == fork:
+                            for output in outputs.values():
+                                output.unlink(missing_ok=True)
+                        cell["elapsed_s"] = round(time.monotonic() - cell_started, 1)
                         save()
                         print(key, cell["median_ms"], cell["rival_over_bald"], flush=True)
             except (RuntimeError, subprocess.SubprocessError, OSError, ValueError) as error:

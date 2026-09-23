@@ -132,6 +132,14 @@ def smoke(workload, output, env, root):
 
 def validate_reused_bytes(command, cwd, output, env, *, require_same_inode=True):
     """A full link must overwrite stale bytes, including section padding."""
+    poisoned = poison_output(output)
+    subprocess.run(command, cwd=cwd, env=env, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300)
+    return check_poisoned(output, poisoned, require_same_inode=require_same_inode)
+
+
+def poison_output(output):
+    """Overwrite a finished output with junk; return what a relink must restore."""
     expected = output_digest(output)
     stat = output.stat()
     remaining = stat.st_size
@@ -141,8 +149,12 @@ def validate_reused_bytes(command, cwd, output, env, *, require_same_inode=True)
             block = poison[:min(remaining, len(poison))]
             destination.write(block)
             remaining -= len(block)
-    subprocess.run(command, cwd=cwd, env=env, check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300)
+    return expected, stat
+
+
+def check_poisoned(output, poisoned, *, require_same_inode=True):
+    """After a relink over `poison_output`, the output must be restored exactly."""
+    expected, stat = poisoned
     final = output.stat()
     retained = (stat.st_dev, stat.st_ino) == (final.st_dev, final.st_ino)
     if require_same_inode and not retained:

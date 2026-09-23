@@ -3,10 +3,11 @@
 import gzip
 import json
 import os
+import stat
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from bench_manifest import sha256
+from bench_manifest import cached_digest, sha256
 
 ARTICLE_WORKLOADS = ("clang-release", "blender-release", "godot-debug", "blender-debug")
 # Directory names in the Zenodo artifact, including the README's cross-target rows.
@@ -35,16 +36,28 @@ def inventory_name(suite):
 
 
 def inventory(root, suite="article"):
-    paths = []
+    result, unhashed = {}, []
     for workload in SUITES[suite]:
         if not (root / workload / "rsp").is_file():
             raise RuntimeError(f"missing required corpus workload: {workload}")
-        paths += [path for path in sorted((root / workload).rglob("*")) if path.is_file()]
-    # Unchanged identities reuse verified digests (bench_manifest). Files
-    # hash in parallel: hashlib releases the interpreter lock.
+        for directory, _, names in os.walk(root / workload):
+            for name in names:
+                path = os.path.join(directory, name)
+                metadata = os.stat(path)
+                if not stat.S_ISREG(metadata.st_mode):
+                    continue
+                relative = os.path.relpath(path, root)
+                # Unchanged identities reuse verified digests (bench_manifest).
+                digest = cached_digest(path, metadata)
+                if digest is None:
+                    unhashed.append((relative, Path(path)))
+                else:
+                    result[relative] = digest
+    # The rest hash in parallel: hashlib releases the interpreter lock.
     with ThreadPoolExecutor(min(32, os.cpu_count() or 1)) as pool:
-        digests = pool.map(sha256, paths)
-    return {str(path.relative_to(root)): digest for path, digest in zip(paths, digests)}
+        digests = pool.map(sha256, [path for _, path in unhashed])
+    result.update((relative, digest) for (relative, _), digest in zip(unhashed, digests))
+    return result
 
 
 def save_inventory(root, suite="article"):

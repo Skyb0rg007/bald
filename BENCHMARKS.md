@@ -426,7 +426,11 @@ Published summaries and selected evidence live under `scripts/results/`.
 Keep large raw reports in external durable storage.
 
 The large-C++ runner also poisons every byte of an existing output and requires
-an untimed full relink to reproduce the fresh output exactly. The full suite
+an untimed full relink to reproduce the fresh output exactly. That relink is
+the first reused case's warm-up, over the previous case's output, and the
+first warm-up of each workload is the traced provenance link, so neither needs
+a link of its own. An output byte-identical to one already validated for the
+same arm and workload carries that validation instead of repeating it. The full suite
 records whether each linker retains or replaces the inode: Mold normally
 replaces shared-library outputs. Reuse means the output path exists before
 the invocation; it does not override the linker's normal replacement policy.
