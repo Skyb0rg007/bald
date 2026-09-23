@@ -66,6 +66,49 @@ pub fn discard_in_background(map: MmapMut) -> PendingUnmap {
     PendingUnmap(Some(handle))
 }
 
+/// Drop a finished output mapping's page translations before unmapping it.
+/// Discarding bounded chunks from two threads measured faster than one
+/// unmap of the whole range (godot: 18 -> 10 ms); more threads contend on
+/// the file's dirty-page lock that every written page takes here.
+pub fn discard_pages(out: &mut [u8]) {
+    #[cfg(target_os = "linux")]
+    {
+        const CHUNK: usize = 16 << 20;
+        const WORKERS: usize = 2;
+        let base = out.as_mut_ptr() as usize;
+        let len = out.len();
+        let chunks = len.div_ceil(CHUNK);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let discard = || {
+            loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if index >= chunks {
+                    break;
+                }
+                let start = index * CHUNK;
+                // SAFETY: page-aligned chunks of the caller's exclusively
+                // borrowed shared file mapping. MADV_DONTNEED keeps the
+                // page-cache contents; it only drops this process's PTEs.
+                unsafe {
+                    libc::madvise(
+                        (base + start) as *mut libc::c_void,
+                        CHUNK.min(len - start),
+                        libc::MADV_DONTNEED,
+                    );
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            for _ in 1..WORKERS.min(chunks) {
+                scope.spawn(discard);
+            }
+            discard();
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = out;
+}
+
 #[cfg(test)]
 mod tests {
     use super::discard_in_background;
@@ -90,6 +133,31 @@ mod tests {
         discard_in_background(map).join();
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.iter().enumerate().all(|(i, &b)| b == (i % 251) as u8));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn written_bytes_survive_chunked_discard() {
+        let dir = std::env::temp_dir().join(format!("bald-discard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        file.set_len(40 << 20).unwrap();
+        let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
+        for (index, byte) in map.iter_mut().enumerate() {
+            *byte = (index % 239) as u8;
+        }
+        super::discard_pages(&mut map);
+        assert!(map.iter().enumerate().all(|(i, &b)| b == (i % 239) as u8));
+        drop(map);
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.iter().enumerate().all(|(i, &b)| b == (i % 239) as u8));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

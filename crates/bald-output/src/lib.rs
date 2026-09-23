@@ -880,17 +880,17 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     // teardown child (tried, measured, reverted) made every "link then run"
     // racy — the benchmark harness caught it immediately.
     //
-    // On Linux, fresh outputs discard the completed mapping's PTEs in
-    // parallel first (MADV_DONTNEED keeps the dirty page-cache bytes); reused
-    // outputs' populated pages only pay extra for that advice. The drop below
-    // still releases the writecount before the caller is notified. When
-    // .gdb_index is built from this image next, the caller joins a background
-    // teardown after that build instead.
+    // On Linux the completed mapping's PTEs are discarded first (MADV_DONTNEED
+    // keeps the dirty page-cache bytes); the drop below still releases the
+    // writecount before the caller is notified. When .gdb_index is built from
+    // this image next, the caller joins a background teardown after it.
     if tail_follows {
         return Ok(Some(bald_output_unmap::discard_in_background(map)));
     }
     if !reused {
         discard_output_pages(out, streaming_write);
+    } else {
+        bald_output_unmap::discard_pages(out);
     }
     drop(map);
     Ok(None)
