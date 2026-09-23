@@ -62,8 +62,9 @@ impl Bins {
             }
         }
         bounds.push(at);
-        let mut order = vec![0u32; calls.len()];
-        let out = bald_parallel_write::SharedMut::new(&mut order);
+        let mut order: Vec<u32> = Vec::with_capacity(calls.len());
+        let out =
+            bald_parallel_write::SharedInit::new(&mut order.spare_capacity_mut()[..calls.len()]);
         calls
             .par_chunks(chunk)
             .zip(cursors)
@@ -77,6 +78,8 @@ impl Bins {
                     *slot += 1;
                 }
             });
+        // SAFETY: the cursor ranges cover every slot, each written once.
+        unsafe { order.set_len(calls.len()) };
         Self {
             runs,
             ranks,

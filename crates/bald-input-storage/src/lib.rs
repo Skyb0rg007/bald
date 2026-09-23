@@ -525,6 +525,21 @@ impl<'link> LinkArena<'_, 'link> {
         unsafe { self.slice_trusted_len_impl(len, bytes, fill) }
     }
 
+    /// Bump-allocate a copy of `source`, writing each element once.
+    pub fn copy_slice<T: Copy>(&mut self, source: &[T]) -> &'link mut [T] {
+        let copy = self.slice_uninit::<T>(source.len());
+        // SAFETY: `copy` is a fresh allocation of exactly `source.len()`
+        // elements, fully initialized by the copy before it is exposed.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                source.as_ptr(),
+                copy.as_mut_ptr().cast::<T>(),
+                source.len(),
+            );
+            &mut *(copy as *mut [std::mem::MaybeUninit<T>] as *mut [T])
+        }
+    }
+
     /// Bump-allocate and initialize a slice whose byte length was established by
     /// the caller from an already-valid input slice or another checked aggregate.
     ///

@@ -58,17 +58,7 @@ impl<'link> Bin<'link> {
             || {
                 self.placements
                     .par_iter()
-                    .map(|table| {
-                        storage.with_arena(|arena| {
-                            let fill = Placement {
-                                out_sec: bald_layout_placement::DROPPED,
-                                offset: 0,
-                            };
-                            let copy = arena.slice(table.len(), fill);
-                            copy.copy_from_slice(table);
-                            copy
-                        })
-                    })
+                    .map(|table| storage.with_arena(|arena| arena.copy_slice(table)))
                     .collect()
             },
             || {
