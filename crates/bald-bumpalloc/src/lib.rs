@@ -5,7 +5,7 @@
 //! blocks without per-allocation arena locking.
 //!
 //! - Allocation classes: 16-byte steps up to 2 KiB, then powers of two
-//!   up to 2 MiB on Windows, 8 MiB on Linux with huge pages enabled,
+//!   up to 2 MiB on Windows, 32 MiB on Linux with huge pages enabled,
 //!   and 128 KiB otherwise. Small classes use
 //!   per-thread intrusive LIFO free lists. On Windows, classes from
 //!   32 KiB upward share mutex-protected lists so worker-built buffers
@@ -25,7 +25,7 @@
 //!   otherwise allocates-copies-frees like any allocator.
 //! - Allocations at or above 2 MiB use independent VirtualAlloc reservations
 //!   on Windows; Linux with huge pages enabled uses the system allocator from
-//!   8 MiB, and other configurations from 128 KiB. Over-page alignments use
+//!   32 MiB, and other configurations from 128 KiB. Over-page alignments use
 //!   the system allocator on every platform.
 //!
 //! `dealloc`/`realloc` route by owned address ranges and allocation layout. If the region reservation
@@ -50,12 +50,12 @@ const REGION: usize = 1 << 36;
 const REGION: usize = 1 << 33;
 /// Smallest reservation worth using before giving up on the region.
 const REGION_MIN: usize = 1 << 26;
-// Wasm's opt-in huge-page policy can keep medium object tables in the same
-// advised magazines as smaller buffers. Other users keep SYS_BIG routing.
+// Medium buffers share the advised magazines the exit discards in parallel
+// (TensorFlow debug: -27% vs glibc's heaps). 64 MiB slowed godot debug 7%.
 #[cfg(target_os = "linux")]
-const MAGAZINE_LIMIT: usize = 8 << 20;
+const MAGAZINE_LIMIT: usize = 32 << 20;
 #[cfg(not(target_os = "linux"))]
-const MAGAZINE_LIMIT: usize = SYS_BIG;
+const MAGAZINE_LIMIT: usize = 64 << 20;
 /// 16-byte-step classes cover (0, 2 KiB]; power-of-two classes cover
 /// (2 KiB, MAGAZINE_LIMIT]. Class 0 is unused (size 0 never reaches alloc).
 const STEP_CLASSES: usize = 128; // 16, 32, ..., 2048
@@ -134,7 +134,7 @@ pub fn configure_one_shot_process() {
 /// Prefer transparent huge pages for this allocator's magazine reservation.
 /// This is an optional process-entry policy: failure leaves ordinary pages,
 /// and allocation ownership, recycling, alignment and release remain tracked by
-/// the same address-range checks. On Linux, buffers below 8 MiB may
+/// the same address-range checks. On Linux, buffers up to 32 MiB may
 /// use the advised magazine region too; reusable hosts retain default routing.
 pub fn prefer_huge_pages() {
     #[cfg(target_os = "linux")]
