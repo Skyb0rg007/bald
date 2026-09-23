@@ -3429,6 +3429,7 @@ name = "bald-output-gdb-symbols"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-dwarf-read",
  "bald-parallel-write",
  "hashbrown 0.15.5",
  "rayon",

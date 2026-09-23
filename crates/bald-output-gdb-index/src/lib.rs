@@ -18,7 +18,10 @@
 
 use anyhow::{Context, Result, bail};
 use bald_output_gdb_inputs::InputPubs;
-use bald_output_gdb_symbols::{Pub, table};
+use bald_output_gdb_symbols::table;
+
+/// An encoded pubnames unit and, for an input unit, its relocated unit offset.
+type PubUnit<'a> = (&'a [u8], Option<u64>);
 use rayon::prelude::*;
 
 /// Everything the builder reads out of the image.
@@ -415,7 +418,7 @@ fn read_rnglists(
 
 // Unit lengths let workers decode names independently without splitting a
 // string or changing the encounter order used by the symbol table.
-fn read_pubs(section: &[u8]) -> Result<Vec<Vec<Pub<'_>>>> {
+fn read_pubs(section: &[u8]) -> Result<Vec<PubUnit<'_>>> {
     let mut chunks = Vec::new();
     let mut start = 0;
     while section.len().saturating_sub(start) >= 14 {
@@ -438,89 +441,15 @@ fn read_pubs(section: &[u8]) -> Result<Vec<Vec<Pub<'_>>>> {
                 usize::try_from(length).context("DWARF pubnames unit length exceeds usize")?,
             )
             .ok_or_else(short)?;
-        chunks.push(
+        chunks.push((
             section
                 .get(start..end)
                 .context("malformed DWARF: pubnames unit extends past the end of its section")?,
-        );
+            None,
+        ));
         start = end;
     }
-    chunks
-        .par_iter()
-        .map(|section| read_pub_units(section, None))
-        .collect()
-}
-
-/// Decode one unit. Input units carry the relocated `.debug_info` offset
-/// separately; output units already contain it.
-fn read_pub_units(section: &[u8], relocated: Option<u64>) -> Result<Vec<Pub<'_>>> {
-    let mut out = Vec::new();
-    let mut r = Reader::at(section, 0)?;
-    let mut offset_size = 4usize;
-    let mut unit_length = u64::from(r.u32()?);
-    if unit_length == 0xffff_ffff {
-        offset_size = 8;
-        unit_length = r.u64()?;
-    } else if unit_length >= 0xffff_fff0 {
-        bail!("malformed DWARF: reserved pubnames unit length");
-    }
-    if unit_length == 0 {
-        return Ok(out);
-    }
-    let unit_length =
-        usize::try_from(unit_length).context("DWARF pubnames unit length exceeds usize")?;
-    let end = r
-        .bytes
-        .position()
-        .checked_add(unit_length)
-        .ok_or_else(short)?;
-    if end > section.len() {
-        bail!("malformed DWARF: pubnames unit extends past the end of its section");
-    }
-    let bounded = section
-        .get(..end)
-        .context("malformed DWARF: pubnames unit extends past the end of its section")?;
-    r = Reader::at(bounded, r.bytes.position())?;
-    let _version = r.u16()?;
-    let unit_offset = if offset_size == 8 {
-        r.u64()?
-    } else {
-        u64::from(r.u32()?)
-    };
-    let unit_offset = relocated.unwrap_or(unit_offset);
-    let _unit_size = if offset_size == 8 {
-        r.u64()?
-    } else {
-        u64::from(r.u32()?)
-    };
-    if r.bytes.position() > end {
-        bail!("malformed DWARF: pubnames header exceeds its declared length");
-    }
-    let mut terminated = false;
-    while r.bytes.position() < end {
-        let die = if offset_size == 8 {
-            r.u64()?
-        } else {
-            u64::from(r.u32()?)
-        };
-        if die == 0 {
-            terminated = true;
-            break;
-        }
-        let flags = r.u8()?;
-        let name = r.cstr()?;
-        if !name.is_empty() {
-            out.push(Pub {
-                name,
-                flags,
-                unit_offset,
-            });
-        }
-    }
-    if !terminated {
-        bail!("malformed DWARF: pubnames unit has no terminator");
-    }
-    Ok(out)
+    Ok(chunks)
 }
 
 /// Build the `.gdb_index` payload, or `None` when there is no DWARF to index.
@@ -553,10 +482,37 @@ pub fn build(
         tus.push((unit, true));
     }
 
-    // Unit range decoding and pubname decoding are independent. Range work is
+    // The symbol table. A name can come from several units, and each
+    // occurrence contributes one CU vector entry.
+    let unit_index: rustc_hash::FxHashMap<u64, u32> = cus
+        .iter()
+        .enumerate()
+        .map(|(i, u)| {
+            Ok((
+                u.offset,
+                u32::try_from(i).context(".gdb_index compilation-unit index exceeds u32")?,
+            ))
+        })
+        .collect::<Result<_>>()?;
+    let type_index: rustc_hash::FxHashMap<u64, u32> = tus
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, from_types))| !from_types)
+        .map(|(i, (u, _))| {
+            let index = cus
+                .len()
+                .checked_add(i)
+                .context(".gdb_index type-unit index overflows usize")?;
+            Ok((
+                u.offset,
+                u32::try_from(index).context(".gdb_index type-unit index exceeds u32")?,
+            ))
+        })
+        .collect::<Result<_>>()?;
+    // Unit range decoding and the symbol table are independent. Range work is
     // parallel per compilation unit; indexed collect and the final flatten
     // preserve the exact CU order used by the serialized table.
-    let (address_batches, pubs) = rayon::join(
+    let (address_batches, symbols) = rayon::join(
         || {
             cus.par_iter()
                 .enumerate()
@@ -586,61 +542,32 @@ pub fn build(
                 })
                 .collect::<Result<Vec<_>>>()
         },
-        || -> Result<Vec<Vec<Pub<'_>>>> {
-            if let Some(input) = input_pubs {
-                return input
+        || {
+            let pubs: Vec<PubUnit<'_>> = if let Some(input) = input_pubs {
+                input
                     .names
-                    .par_iter()
-                    .chain(input.types.par_iter())
-                    .map(|unit| read_pub_units(unit.bytes, Some(unit.unit_offset)))
-                    .collect();
-            }
-            let (pubnames, pubtypes) = rayon::join(
-                || read_pubs(sections.pubnames),
-                || read_pubs(sections.pubtypes),
-            );
-            let mut pubs = pubnames?;
-            pubs.extend(pubtypes?);
-            Ok(pubs)
+                    .iter()
+                    .chain(&input.types)
+                    .map(|unit| (unit.bytes, Some(unit.unit_offset)))
+                    .collect()
+            } else {
+                let mut pubs = read_pubs(sections.pubnames)?;
+                pubs.extend(read_pubs(sections.pubtypes)?);
+                pubs
+            };
+            let mut symbols =
+                bald_output_gdb_symbols::collect(pubs.as_slice(), &unit_index, &type_index)?;
+            symbols
+                .par_iter_mut()
+                .for_each_init(rustc_hash::FxHashSet::default, |seen, (_, vector)| {
+                    vector.dedup(seen);
+                });
+            let plan = table::plan(&symbols)?;
+            anyhow::Ok((symbols, plan))
         },
     );
     let address_batches = address_batches?;
-    let pubs = pubs?;
-
-    // The symbol table. A name can come from several units, and each
-    // occurrence contributes one CU vector entry.
-    let unit_index: rustc_hash::FxHashMap<u64, u32> = cus
-        .iter()
-        .enumerate()
-        .map(|(i, u)| {
-            Ok((
-                u.offset,
-                u32::try_from(i).context(".gdb_index compilation-unit index exceeds u32")?,
-            ))
-        })
-        .collect::<Result<_>>()?;
-    let type_index: rustc_hash::FxHashMap<u64, u32> = tus
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, from_types))| !from_types)
-        .map(|(i, (u, _))| {
-            let index = cus
-                .len()
-                .checked_add(i)
-                .context(".gdb_index type-unit index overflows usize")?;
-            Ok((
-                u.offset,
-                u32::try_from(index).context(".gdb_index type-unit index exceeds u32")?,
-            ))
-        })
-        .collect::<Result<_>>()?;
-    let mut symbols = bald_output_gdb_symbols::collect(&pubs, &unit_index, &type_index)?;
-    symbols
-        .par_iter_mut()
-        .for_each_init(rustc_hash::FxHashSet::default, |seen, (_, vector)| {
-            vector.dedup(seen);
-        });
-    let plan = table::plan(&symbols)?;
+    let (symbols, plan) = symbols?;
 
     const HEADER: usize = 6 * 4;
     let cu_offset = HEADER;
@@ -719,11 +646,17 @@ mod tests {
     use bald_output_gdb_symbols::cu_vector::dedup_cu_vector;
     use bald_output_gdb_symbols::table::symbol_hash;
 
+    fn decode_pubs(section: &[u8]) -> Result<()> {
+        let units = read_pubs(section)?;
+        let none = rustc_hash::FxHashMap::default();
+        bald_output_gdb_symbols::collect(units.as_slice(), &none, &none).map(drop)
+    }
+
     #[test]
     fn pubnames_rejects_short_declared_unit() {
         let mut section = vec![0; 18];
         section[..4].copy_from_slice(&2u32.to_le_bytes());
-        assert!(read_pubs(&section).is_err());
+        assert!(decode_pubs(&section).is_err());
     }
 
     #[test]
@@ -946,7 +879,7 @@ mod tests {
         pubs.push(b'x');
         pubs.push(0);
 
-        let error = read_pubs(&pubs).err().expect("pubnames must be rejected");
+        let error = decode_pubs(&pubs).expect_err("pubnames must be rejected");
         assert!(error.to_string().contains("section ends"), "{error}");
     }
 }

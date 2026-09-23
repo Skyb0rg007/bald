@@ -2,14 +2,17 @@
 
 pub mod cu_vector;
 pub mod table;
+pub mod units;
 use anyhow::{Result, bail};
 use cu_vector::CuVector;
 use hashbrown::HashTable;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::Hasher;
+use units::Units;
 
 /// One relocated GNU pubnames/pubtypes entry.
+#[derive(Clone, Copy)]
 pub struct Pub<'a> {
     pub name: &'a [u8],
     pub flags: u8,
@@ -18,33 +21,42 @@ pub struct Pub<'a> {
 
 type Symbol<'a> = (usize, &'a [u8], CuVector);
 
-/// One occurrence with its precomputed name hash and CU-vector value.
+/// One occurrence with its name hash, CU-vector value, and position among
+/// its batch's occurrences.
 struct Entry<'a> {
-    ordinal: usize,
-    hash: u64,
     name: &'a [u8],
+    hash: u32,
     value: u32,
+    local: u32,
 }
 
+/// The low half feeds shard-local tables; `shard_of` takes the top byte.
 fn name_hash(name: &[u8]) -> u64 {
     let mut hash = FxHasher::default();
     hash.write(name);
     hash.finish()
 }
 
-/// Resolve and hash the occurrences of `units[range]`, whose first entry has
-/// ordinal `base`, calling `emit` in encounter order. Stale unit references
-/// are skipped, exactly as in the serialized table.
-fn entries<'a>(
-    units: &'a [Vec<Pub<'a>>],
-    mut base: usize,
+fn table_hash(hash: u32) -> u64 {
+    // hashbrown indexes by low bits and fingerprints the top seven.
+    (u64::from(hash) << 32) | u64::from(hash)
+}
+
+/// Resolve and hash the occurrences of `range`, calling `emit` in encounter
+/// order and returning their count. Stale unit references are skipped,
+/// exactly as in the serialized table.
+fn entries<'a, U: Units<'a> + ?Sized>(
+    units: &U,
+    range: std::ops::Range<usize>,
     cus: &FxHashMap<u64, u32>,
     types: &FxHashMap<u64, u32>,
-    mut emit: impl FnMut(Entry<'a>),
-) -> Result<()> {
+    mut emit: impl FnMut(u64, Entry<'a>),
+) -> Result<u32> {
     let mut cached: Option<(u64, Option<u32>)> = None;
-    for unit in units {
-        for (offset, entry) in unit.iter().enumerate() {
+    let mut local = 0u32;
+    let mut failed = false;
+    for unit in range {
+        units.read(unit, |entry| {
             let cu = match cached {
                 Some((unit_offset, cu)) if unit_offset == entry.unit_offset => cu,
                 _ => {
@@ -57,43 +69,53 @@ fn entries<'a>(
                 }
             };
             let Some(cu) = cu else {
-                continue;
+                return;
             };
-            if cu > 0x00ff_ffff {
-                bail!(".gdb_index unit index exceeds its 24-bit symbol-table field");
-            }
-            emit(Entry {
-                ordinal: base + offset,
-                hash: name_hash(entry.name),
-                name: entry.name,
-                value: (u32::from(entry.flags) << 24) | cu,
-            });
+            failed |= cu > 0x00ff_ffff;
+            let hash = name_hash(entry.name);
+            emit(
+                hash,
+                Entry {
+                    name: entry.name,
+                    hash: hash as u32,
+                    value: (u32::from(entry.flags) << 24) | (cu & 0x00ff_ffff),
+                    local,
+                },
+            );
+            local += 1;
+        })?;
+        if failed {
+            bail!(".gdb_index unit index exceeds its 24-bit symbol-table field");
         }
-        base += unit.len();
     }
-    Ok(())
+    Ok(local)
 }
 
-/// `capacity` bounds the distinct names. Reserving it up front keeps large
-/// shards from repeatedly growing allocations outside Bald's magazines,
-/// which extends allocator heaps under the process-wide mmap lock.
-fn group<'a, 'e>(entries: impl Iterator<Item = &'e Entry<'a>>, capacity: usize) -> Vec<Symbol<'a>>
+/// `expected` estimates the distinct names; tables grow past it as needed.
+fn group<'a, 'e>(
+    entries: impl Iterator<Item = (usize, &'e Entry<'a>)>,
+    expected: usize,
+) -> Vec<Symbol<'a>>
 where
     'a: 'e,
 {
-    let mut symbols: Vec<Symbol<'a>> = Vec::with_capacity(capacity);
-    let mut by_name: HashTable<(u64, usize)> = HashTable::with_capacity(capacity);
-    for entry in entries {
+    let mut symbols: Vec<Symbol<'a>> = Vec::with_capacity(expected);
+    let mut by_name: HashTable<(u32, u32)> = HashTable::with_capacity(expected);
+    for (base, entry) in entries {
         let slot = match by_name.entry(
-            entry.hash,
-            |&(_, slot)| symbols[slot].1 == entry.name,
-            |&(hash, _)| hash,
+            table_hash(entry.hash),
+            |&(_, slot)| symbols[slot as usize].1 == entry.name,
+            |&(hash, _)| table_hash(hash),
         ) {
-            hashbrown::hash_table::Entry::Occupied(occupied) => occupied.get().1,
+            hashbrown::hash_table::Entry::Occupied(occupied) => occupied.get().1 as usize,
             hashbrown::hash_table::Entry::Vacant(vacant) => {
                 let slot = symbols.len();
-                symbols.push((entry.ordinal, entry.name, CuVector::default()));
-                vacant.insert((entry.hash, slot));
+                symbols.push((
+                    base + entry.local as usize,
+                    entry.name,
+                    CuVector::default(),
+                ));
+                vacant.insert((entry.hash, slot as u32));
                 slot
             }
         };
@@ -105,54 +127,63 @@ where
 /// Group every unit's occurrences by name. Both first-name order and each
 /// name's original CU order are preserved, so parallel grouping produces the
 /// same open-addressed table and pool bytes as a serial walk.
-pub fn collect<'a>(
-    units: &'a [Vec<Pub<'a>>],
+pub fn collect<'a, U: Units<'a> + ?Sized>(
+    units: &U,
     cus: &FxHashMap<u64, u32>,
     types: &FxHashMap<u64, u32>,
 ) -> Result<Vec<(&'a [u8], CuVector)>> {
     const SHARDS: usize = 256;
     const CHUNK: usize = 16384;
-    let total: usize = units.iter().map(Vec::len).sum();
-    if total < 2 * CHUNK {
-        let mut all = Vec::with_capacity(total);
-        entries(units, 0, cus, types, |entry| all.push(entry))?;
-        return Ok(group(all.iter(), all.len())
+    // Distinct names are a small fraction of C++ occurrences.
+    const EXPECTED_SHARE: usize = 8;
+    let count = units.count();
+    let weight: usize = (0..count).map(|unit| units.weight(unit)).sum();
+    if weight < 2 * CHUNK {
+        let mut all = Vec::new();
+        entries(units, 0..count, cus, types, |_, entry| all.push(entry))?;
+        return Ok(group(all.iter().map(|entry| (0, entry)), all.len())
             .into_iter()
             .map(|(_, name, values)| (name, values))
             .collect());
     }
     // Contiguous unit runs of roughly equal occurrence counts.
     let mut batches = Vec::new();
-    let (mut start, mut base, mut size) = (0, 0, 0);
-    for (index, unit) in units.iter().enumerate() {
-        size += unit.len();
-        if size >= CHUNK || index + 1 == units.len() {
-            batches.push((start..index + 1, base));
-            start = index + 1;
-            base += size;
+    let (mut start, mut size) = (0, 0);
+    for unit in 0..count {
+        size += units.weight(unit);
+        if size >= CHUNK || unit + 1 == count {
+            batches.push(start..unit + 1);
+            start = unit + 1;
             size = 0;
         }
     }
     let buckets = batches
         .into_par_iter()
-        .map(|(range, base)| {
+        .map(|range| {
             let mut buckets: [Vec<Entry<'_>>; SHARDS] = std::array::from_fn(|_| Vec::new());
-            entries(&units[range], base, cus, types, |entry| {
-                // Keep partition bits separate from hashbrown's low-bit
-                // bucket index and high-seven-bit control fingerprint.
-                buckets[(entry.hash >> 32) as usize % SHARDS].push(entry);
+            let count = entries(units, range, cus, types, |hash, entry| {
+                // Keep partition bits apart from the table's hash bits.
+                buckets[(hash >> 56) as usize % SHARDS].push(entry);
             })?;
-            Ok(buckets)
+            Ok((buckets, count as usize))
         })
         .collect::<Result<Vec<_>>>()?;
+    let mut bases = Vec::with_capacity(buckets.len());
+    let mut total = 0usize;
+    for (_, count) in &buckets {
+        bases.push(total);
+        total += count;
+    }
     // Each shard sees its entries in batch order, hence in ordinal order.
     let grouped: Vec<Vec<Symbol<'a>>> = (0..SHARDS)
         .into_par_iter()
         .map(|shard| {
-            let capacity = buckets.iter().map(|batch| batch[shard].len()).sum();
+            let size: usize = buckets.iter().map(|batch| batch.0[shard].len()).sum();
             group(
-                buckets.iter().flat_map(|batch| batch[shard].iter()),
-                capacity,
+                buckets.iter().zip(&bases).flat_map(|((batch, _), &base)| {
+                    batch[shard].iter().map(move |entry| (base, entry))
+                }),
+                size / EXPECTED_SHARE,
             )
         })
         .collect();
@@ -215,13 +246,13 @@ mod tests {
     use super::*;
 
     fn serial<'a>(
-        units: &'a [Vec<Pub<'a>>],
+        units: &[Vec<Pub<'a>>],
         cus: &FxHashMap<u64, u32>,
         types: &FxHashMap<u64, u32>,
     ) -> Vec<(&'a [u8], CuVector)> {
         let mut all = Vec::new();
-        entries(units, 0, cus, types, |entry| all.push(entry)).unwrap();
-        group(all.iter(), all.len())
+        entries(units, 0..units.len(), cus, types, |_, entry| all.push(entry)).unwrap();
+        group(all.iter().map(|entry| (0, entry)), all.len())
             .into_iter()
             .map(|(_, name, values)| (name, values))
             .collect()
@@ -241,13 +272,13 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(ordinal, entry)| Entry {
-                ordinal,
+                local: ordinal as u32,
                 hash: 0,
                 name: entry.name,
                 value: 0x1000_0007,
             })
             .collect();
-        let symbols = group(all.iter(), 0);
+        let symbols = group(all.iter().map(|entry| (0, entry)), 0);
         assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].1, b"one");
         assert_eq!(symbols[1].1, b"two");
@@ -283,7 +314,7 @@ mod tests {
                 .build()
                 .unwrap();
             assert_eq!(
-                pool.install(|| collect(&units, &cus, &types)).unwrap(),
+                pool.install(|| collect(units.as_slice(), &cus, &types)).unwrap(),
                 expected
             );
         }
@@ -297,6 +328,6 @@ mod tests {
             unit_offset: 3,
         }]];
         let cus = [(3, 0x0100_0000)].into_iter().collect();
-        assert!(collect(&units, &cus, &FxHashMap::default()).is_err());
+        assert!(collect(units.as_slice(), &cus, &FxHashMap::default()).is_err());
     }
 }

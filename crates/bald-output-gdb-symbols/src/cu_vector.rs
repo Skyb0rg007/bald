@@ -84,10 +84,35 @@ pub fn dedup_cu_vector(vector: &mut Vec<u32>, seen: &mut FxHashSet<u32>) {
             }
         }
         vector.truncate(unique);
-    } else {
+    } else if !increasing_runs_are_disjoint(vector) {
         seen.clear();
         vector.retain(|value| seen.insert(*value));
     }
+}
+
+/// Whether `vector`, ordered by unit and then flags, is one strictly
+/// increasing run or two disjoint ones. Values arrive in unit order, first
+/// from pubnames and then from pubtypes, so this proves most long vectors
+/// duplicate-free without hashing them.
+fn increasing_runs_are_disjoint(vector: &[u32]) -> bool {
+    let key = |value: u32| value.rotate_left(8);
+    let mut breaks = (1..vector.len()).filter(|&i| key(vector[i]) <= key(vector[i - 1]));
+    let Some(split) = breaks.next() else {
+        return true;
+    };
+    if breaks.next().is_some() {
+        return false;
+    }
+    let (mut first, mut second) = (vector[..split].iter(), vector[split..].iter());
+    let (mut a, mut b) = (first.next(), second.next());
+    while let (Some(&x), Some(&y)) = (a, b) {
+        match key(x).cmp(&key(y)) {
+            std::cmp::Ordering::Less => a = first.next(),
+            std::cmp::Ordering::Greater => b = second.next(),
+            std::cmp::Ordering::Equal => return false,
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -109,6 +134,29 @@ mod tests {
             }
             actual.dedup(&mut seen);
             assert_eq!(actual.as_slice(), expected);
+        }
+    }
+
+    #[test]
+    fn increasing_runs_are_checked_for_shared_values() {
+        let mut seen = FxHashSet::default();
+        let run = |cus: std::ops::Range<u32>, flags: u32| cus.map(move |cu| (flags << 24) | cu);
+        for (vector, expected_len) in [
+            (run(0..40, 0x30).collect::<Vec<_>>(), 40),
+            (run(0..40, 0x30).chain(run(0..40, 0x90)).collect(), 80),
+            (run(0..40, 0x30).chain(run(30..50, 0x30)).collect(), 50),
+            (run(0..40, 0x30).chain(run(0..5, 0x10)).chain(run(0..5, 0x10)).collect(), 45),
+        ] {
+            let mut expected = Vec::new();
+            for &value in &vector {
+                if !expected.contains(&value) {
+                    expected.push(value);
+                }
+            }
+            assert_eq!(expected.len(), expected_len);
+            let mut actual = vector;
+            dedup_cu_vector(&mut actual, &mut seen);
+            assert_eq!(actual, expected);
         }
     }
 }
