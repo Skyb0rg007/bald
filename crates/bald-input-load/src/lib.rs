@@ -174,13 +174,16 @@ impl<'a> InputContext<'a> {
             if mapped_bytes < 256 << 20 {
                 return;
             }
+            // Small enough that a few large archives do not leave one
+            // worker discarding their tail alone.
+            const CHUNK: usize = 32 << 20;
             let chunks: Vec<_> = mappings
                 .iter()
                 .flat_map(|map| {
-                    (0..map.len()).step_by(128 << 20).map(move |offset| {
+                    (0..map.len()).step_by(CHUNK).map(move |offset| {
                         (
                             map.as_ptr() as usize + offset,
-                            (map.len() - offset).min(128 << 20),
+                            (map.len() - offset).min(CHUNK),
                         )
                     })
                 })
