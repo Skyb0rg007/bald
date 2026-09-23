@@ -63,13 +63,27 @@ fn in_range(site: u64, target: u64, range: i64) -> bool {
 /// parallel, while indexed `collect` preserves the order needed to associate
 /// a call with its pessimistic plan after layout changes its address.
 fn calls(files: &[FileRef], layout: VeneerLayout<'_, '_>) -> anyhow::Result<Vec<Vec<Call>>> {
-    let by_file: Vec<anyhow::Result<Vec<Call>>> = files
-        .par_iter()
+    let mut by_file = Vec::new();
+    calls_into(files, layout, &mut by_file)?;
+    Ok(by_file)
+}
+
+/// Refill `by_file` with each file's branches, reusing its lists: routing
+/// after planning would otherwise allocate another 200 MB for Chrome.
+fn calls_into(
+    files: &[FileRef],
+    layout: VeneerLayout<'_, '_>,
+    by_file: &mut Vec<Vec<Call>>,
+) -> anyhow::Result<()> {
+    by_file.resize_with(files.len(), Vec::new);
+    by_file
+        .par_iter_mut()
+        .zip(files)
         .enumerate()
-        .map(|(file_idx, obj)| {
+        .map(|(file_idx, (calls, obj))| -> anyhow::Result<()> {
             let placements = &layout.placements[file_idx];
             let values = &layout.values[file_idx];
-            let mut calls = Vec::new();
+            calls.clear();
             for (shndx, placement) in placements.iter().enumerate() {
                 if placement.out_sec == DROPPED
                     || placement.out_sec == MERGE_SEC
@@ -101,11 +115,9 @@ fn calls(files: &[FileRef], layout: VeneerLayout<'_, '_>) -> anyhow::Result<Vec<
                     });
                 }
             }
-            Ok(calls)
+            Ok(())
         })
-        .collect();
-
-    by_file.into_iter().collect()
+        .collect()
 }
 
 /// Consecutive file ranges of about `size` calls each, with the index of
@@ -239,6 +251,8 @@ struct IslandRef {
 /// Pessimistic grow plan and the group selected for each branch relocation.
 pub struct Plan {
     islands: Islands,
+    /// Planning's per-file branch lists, refilled by routing.
+    calls: std::sync::Mutex<Vec<Vec<Call>>>,
     /// Branches that could not leave the range were left unplanned.
     skipped_near: bool,
     groups: Vec<IslandRef>,
@@ -536,6 +550,7 @@ pub fn plan(
 
     Ok(Some(Plan {
         islands: Islands { sections },
+        calls: std::sync::Mutex::new(by_file),
         skipped_near: skip_near,
         groups,
         routes: planned_routes,
@@ -565,7 +580,12 @@ pub fn route(
     range: i64,
     plan: &Plan,
 ) -> anyhow::Result<Option<Route>> {
-    let by_file = calls(files, layout)?;
+    let mut by_file = plan
+        .calls
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    calls_into(files, layout, &mut by_file)?;
+    let by_file = &*by_file;
     let total: usize = by_file.iter().map(Vec::len).sum();
     if total != plan.routes.len() {
         return Err(bald_error::internal(
@@ -575,7 +595,7 @@ pub fn route(
     // Chunks bucket their branches by planned group, so each group's
     // branches stay in relocation order without sorting them all.
     let size = total.div_ceil(rayon::current_num_threads()).max(1 << 14);
-    let parts = call_chunks(&by_file, size)
+    let parts = call_chunks(by_file, size)
         .into_par_iter()
         .map(|(files, base)| {
             let mut buckets = vec![Vec::new(); plan.groups.len()];
