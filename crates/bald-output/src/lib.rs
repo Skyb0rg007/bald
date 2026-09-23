@@ -557,39 +557,6 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
     }
 }
 
-fn discard_output_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
-    #[cfg(target_os = "linux")]
-    if OUTPUT_POLICY.parallel_page_discard(
-        _out.len(),
-        rayon::current_num_threads(),
-        _streaming_write,
-    ) {
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        if page > 0 {
-            let page = page as usize;
-            let base = _out.as_mut_ptr() as usize;
-            let len = _out.len();
-            let pages = len.div_ceil(page);
-            let parts = rayon::current_num_threads().min(pages);
-            (0..parts).into_par_iter().for_each(|i| {
-                let start = pages * i / parts * page;
-                let end = (pages * (i + 1) / parts * page).min(len);
-                if end > start {
-                    unsafe {
-                        libc::madvise(
-                            (base + start) as *mut libc::c_void,
-                            end - start,
-                            libc::MADV_DONTNEED,
-                        );
-                    }
-                }
-            });
-            return true;
-        }
-    }
-    false
-}
-
 pub fn write(
     request: WriteRequest<'_, '_>,
 ) -> bald_error::Result<Option<bald_output_unmap::PendingUnmap>> {
@@ -764,7 +731,16 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     // (an in-place .gdb_index), keep the longer file: that step sets the
     // final length, normally the previous run's, and the bytes past
     // `total_size` are never read as part of this image.
-    if !(reused && tail_follows && file.metadata()?.len() > total_size) {
+    // Truncating an estimate-prepared fresh output drops its dirty excess
+    // pages serially (Firefox release: 50 ms), so shrink beside the writes.
+    let current_len = file.metadata()?.len();
+    let shrink = (!reused && current_len > total_size)
+        .then(|| {
+            file.try_clone()
+                .map(|f| std::thread::spawn(move || f.set_len(total_size)))
+        })
+        .transpose()?;
+    if shrink.is_none() && !(reused && tail_follows && current_len > total_size) {
         file.set_len(total_size)?;
     }
     let MappedOutput {
@@ -841,6 +817,12 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         population,
     })?;
 
+    if let Some(shrink) = shrink {
+        shrink
+            .join()
+            .map_err(|_| anyhow::anyhow!("output truncation panicked"))??;
+    }
+
     write_auxiliary_content(
         out,
         layout.target.arch,
@@ -888,7 +870,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         return Ok(Some(bald_output_unmap::discard_in_background(map)));
     }
     if !reused {
-        discard_output_pages(out, streaming_write);
+        bald_output_unmap::discard_fresh_pages(out, streaming_write);
     } else {
         bald_output_unmap::discard_pages(out);
     }

@@ -3612,8 +3612,10 @@ dependencies = [
 name = "bald-output-unmap"
 version = "0.1.0"
 dependencies = [
+ "bald-output-policy",
  "libc",
  "memmap2",
+ "rayon",
 ]
 
 [[package]]

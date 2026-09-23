@@ -6,6 +6,8 @@
 //! that serial teardown can run beside it instead of before it.
 
 use memmap2::MmapMut;
+#[cfg(target_os = "linux")]
+use rayon::prelude::*;
 
 /// A completed output mapping being discarded on another thread. The mapping
 /// holds the file's write count, so the owner must be joined (or dropped,
@@ -129,6 +131,41 @@ pub fn discard_pages(out: &mut [u8]) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = out;
+}
+
+/// Drop a fresh output's translations from every worker when the policy
+/// expects that to beat unmapping it.
+pub fn discard_fresh_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
+    #[cfg(target_os = "linux")]
+    if bald_output_policy::output::PRODUCTION.parallel_page_discard(
+        _out.len(),
+        rayon::current_num_threads(),
+        _streaming_write,
+    ) {
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if page > 0 {
+            let page = page as usize;
+            let base = _out.as_mut_ptr() as usize;
+            let len = _out.len();
+            let pages = len.div_ceil(page);
+            let parts = rayon::current_num_threads().min(pages);
+            (0..parts).into_par_iter().for_each(|i| {
+                let start = pages * i / parts * page;
+                let end = (pages * (i + 1) / parts * page).min(len);
+                if end > start {
+                    unsafe {
+                        libc::madvise(
+                            (base + start) as *mut libc::c_void,
+                            end - start,
+                            libc::MADV_DONTNEED,
+                        );
+                    }
+                }
+            });
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

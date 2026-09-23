@@ -4,7 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-policy = { path = "../bald-output-policy" }
 libc.workspace = true
+rayon.workspace = true
 memmap2.workspace = true
 
 [lints]
