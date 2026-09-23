@@ -198,11 +198,18 @@ impl StorageOwner {
                     libc::madvise(address as *mut _, len, libc::MADV_DONTNEED);
                 }
             };
+            // Start together: a thread spawned after advice has begun maps
+            // its stack only once the running chunk releases the mmap lock.
+            let start = std::sync::Barrier::new(workers);
+            let run = || {
+                start.wait();
+                discard();
+            };
             std::thread::scope(|scope| {
                 for _ in 1..workers {
-                    scope.spawn(discard);
+                    scope.spawn(run);
                 }
-                discard();
+                run();
             });
         }
         before_exit();
