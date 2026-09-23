@@ -66,6 +66,28 @@ pub fn discard_in_background(map: MmapMut) -> PendingUnmap {
     PendingUnmap(Some(handle))
 }
 
+static DEFERRED: std::sync::Mutex<Vec<PendingUnmap>> = std::sync::Mutex::new(Vec::new());
+
+/// Keep `pending` running until [`join_deferred`]. Only for a process whose
+/// exit reports completion: until then the mapping holds the output's
+/// write count.
+pub fn defer_until_exit(pending: PendingUnmap) {
+    DEFERRED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(pending);
+}
+
+/// Wait for every deferred teardown.
+pub fn join_deferred() {
+    let pending = std::mem::take(
+        &mut *DEFERRED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    drop(pending);
+}
+
 /// Drop a finished output mapping's page translations before unmapping it.
 /// Discarding bounded chunks from two threads measured faster than one
 /// unmap of the whole range (godot: 18 -> 10 ms); more threads contend on

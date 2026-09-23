@@ -60,8 +60,9 @@ fn main() {
     if let Some((storage, workers)) = EXIT_STORAGE.get() {
         // SAFETY: run returned after all link jobs, reports and scoped drops.
         // ProcessLifetime retains idle pools and storage; nothing reads their
-        // arena data again, and this call never returns to link code.
-        unsafe { storage.exit_after_arena_cleanup(*workers) }
+        // arena data again, and this call never returns to link code. A
+        // deferred output teardown finishes beside the arena discard.
+        unsafe { storage.exit_after_arena_cleanup(*workers, bald_output_unmap::join_deferred) }
     }
 }
 

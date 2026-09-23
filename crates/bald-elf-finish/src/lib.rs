@@ -509,8 +509,14 @@ pub fn finish_link_expanded<'link>(
         timer.phase("debug-split");
     }
     // The output mapping must be gone before the link reports completion.
+    // Without a fork parent, exit reports it: the teardown can then finish
+    // beside the arena discard.
     if let Some(pending) = pending_unmap {
-        pending.join();
+        if !args.common.fork && input_context.storage().is_one_shot() {
+            bald_output_unmap::defer_until_exit(pending);
+        } else {
+            pending.join();
+        }
     }
 
     // Let the plugin delete its temporary object files now the output exists.

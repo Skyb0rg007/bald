@@ -163,7 +163,7 @@ impl StorageOwner {
     /// No thread may subsequently access arena contents. The owner and mapping
     /// metadata must remain retained outside the arenas until process exit.
     #[cfg(target_os = "linux")]
-    pub unsafe fn exit_after_arena_cleanup(&self, workers: usize) -> ! {
+    pub unsafe fn exit_after_arena_cleanup(&self, workers: usize, before_exit: impl FnOnce()) -> ! {
         assert!(self.is_one_shot());
         let mut chunks = Vec::new();
         let mut bytes = 0usize;
@@ -205,6 +205,7 @@ impl StorageOwner {
                 discard();
             });
         }
+        before_exit();
         std::process::exit(0)
     }
 

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-unmap = { path = "../bald-output-unmap" }
 bald-pe-driver-types = { path = "../bald-pe-driver-types" }
 bald-pool-policy = { path = "../bald-pool-policy" }
 bald-elf = { path = "../bald-elf" }
