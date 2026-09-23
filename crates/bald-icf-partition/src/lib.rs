@@ -177,7 +177,9 @@ pub fn partition(
     if n < 16384 || rayon::current_num_threads() == 1 {
         return partition_serial(n, hash, equal);
     }
-    const SHARDS: usize = 32;
+    // Hash groups are compared serially within a shard; Chrome's initial
+    // ICF round spent 20-50 ms in each of 32 shards on 40 workers.
+    const SHARDS: usize = 256;
     let batches: Vec<_> = (0..n)
         .into_par_iter()
         .chunks(16384)
@@ -185,7 +187,7 @@ pub fn partition(
             let mut shards: [Vec<(u64, u32)>; SHARDS] = std::array::from_fn(|_| Vec::new());
             for i in indices {
                 let hash = hash(i);
-                shards[(hash >> 59) as usize].push((hash, i as u32));
+                shards[(hash >> 56) as usize].push((hash, i as u32));
             }
             shards
         })
