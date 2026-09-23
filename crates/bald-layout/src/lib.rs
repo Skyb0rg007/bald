@@ -379,11 +379,18 @@ fn compute_inner<'link>(
             .saturating_mul(2)
             >= retry.aarch64_branch_range.unsigned_abs())
     .then(|| prepared.duplicate(plan.build_inputs.storage));
-    let layout = finish(
+    // A layout retained for thunk planning only needs addresses; the
+    // thunked (or, without out-of-range calls, repeated) build emits the
+    // symbol tables.
+    let assign = bald_layout_assign::AssignOptions {
+        strip_all: plan.build_options.assign.strip_all || retained.is_some(),
+        ..plan.build_options.assign
+    };
+    let mut layout = finish(
         diagnostics,
         cache,
         &plan.build_inputs,
-        &plan.build_options,
+        assign,
         resolution,
         prepared,
         None,
@@ -410,7 +417,13 @@ fn compute_inner<'link>(
         return Ok(layout);
     }
     let range = retry.aarch64_branch_range;
-    let mut layout = layout;
+    // This layout is only a planning input now. Duplicates carry no merge
+    // write plan; move the real one into the retained state, which the
+    // thunked build consumes: copying every placement again for the rare
+    // shrink retry cost more than preparing that retry from scratch.
+    if let Some(base) = retained.as_mut() {
+        base.bin.merge_writes = std::mem::take(&mut layout.sections.merge_writes);
+    }
     // Plan every executable output section with a single forward scan. Calls
     // whose final destination is not known at the scan cursor reserve a slot
     // pessimistically, making the first thunked build grow-only and safe.
@@ -424,15 +437,21 @@ fn compute_inner<'link>(
         range,
     )?
     else {
-        return Ok(layout);
+        // Every branch reaches: finish the stripped planning layout for real.
+        if retained.is_none() {
+            return Ok(layout);
+        }
+        let islands = veneer::Islands::default();
+        return island_build(
+            diagnostics,
+            cache,
+            plan,
+            resolution,
+            &mut retained,
+            &islands,
+            relr_size_hint,
+        );
     };
-    // This layout is only a planning input now. Duplicates carry no merge
-    // write plan; move the real one into the retained state, which the
-    // thunked build consumes: copying every placement again for the rare
-    // shrink retry cost more than preparing that retry from scratch.
-    if let Some(base) = retained.as_mut() {
-        base.bin.merge_writes = std::mem::take(&mut layout.sections.merge_writes);
-    }
     let mut islands = veneer_plan.islands().clone();
     let mut layout = island_build(
         diagnostics,
@@ -519,7 +538,7 @@ fn island_build<'link>(
         diagnostics,
         cache,
         &plan.build_inputs,
-        &plan.build_options,
+        plan.build_options.assign,
         resolution,
         prepared,
         Some(islands),
@@ -692,7 +711,7 @@ fn build<'link>(
         diagnostics,
         cache,
         inputs,
-        options,
+        options.assign,
         resolution,
         prepared,
         islands,
@@ -859,7 +878,7 @@ fn finish<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRecorder<'link>,
     inputs: &BuildInputs<'_, 'link>,
-    options: &BuildOptions<'_>,
+    assign: bald_layout_assign::AssignOptions<'_>,
     resolution: &mut Resolution<'link>,
     prepared: Prepared<'link>,
     islands: Option<&veneer::Islands>,
@@ -886,7 +905,7 @@ fn finish<'link>(
             storage: inputs.storage,
             diagnostics,
             files: inputs.files,
-            options: options.assign,
+            options: assign,
             deletions,
             folds: inputs.folds,
             incremental_recording: bald_input_cache_state::incremental_enabled(cache.read()),
