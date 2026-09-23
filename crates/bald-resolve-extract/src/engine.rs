@@ -16,29 +16,9 @@ use bald_resolve_extract_types::ExtractionView;
 use bald_resolve_extract_types::WhyExtract;
 use bald_resolve_extract_types::WhyReferrer;
 
-const NO_DEF: u8 = 0;
-const WEAK_DEF: u8 = 1;
-const COMMON_DEF: u8 = 2;
-const REAL_DEF: u8 = 3;
-
-type Cause<'link> = (&'link [u8], WhyReferrer);
-
-/// A queued reference, already resolved to its extraction-table entry.
-/// Names absent from the table can never extract a member and are not queued.
-#[derive(Clone, Copy)]
-struct QueueEntry<'table> {
-    entry: EntryRef<'table>,
-    upgrade_common: bool,
-}
-
-impl<'table> QueueEntry<'table> {
-    fn new(entry: EntryRef<'table>, upgrade_common: bool) -> Self {
-        Self {
-            entry,
-            upgrade_common,
-        }
-    }
-}
+use bald_resolve_extract_drain::{
+    COMMON_DEF, Cause, DrainState, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF,
+};
 
 #[derive(Clone, Copy)]
 struct DefinitionSeed<'table> {
@@ -561,64 +541,6 @@ where
     ResolvedMembers { starts, entries }
 }
 
-fn scan_member<'link, 'table, R>(
-    symbols: &[LazySym<'link>],
-    resolved: &[Option<EntryRef<'table>>],
-    rename: &R,
-    want_why: bool,
-    referrer: WhyReferrer,
-    worklist: &mut Worklist<'link, 'table>,
-) -> Result<()>
-where
-    R: Fn(&[u8]) -> Option<&'link [u8]>,
-{
-    debug_assert_eq!(symbols.len(), resolved.len());
-    let defined = |entry: Option<EntryRef<'table>>| entry.ok_or_else(missing_lazy_definition);
-    for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
-        if let Some(Some(ahead)) = resolved.get(index + 8) {
-            ahead.prefetch();
-        }
-        match *symbol {
-            LazySym::StrongUndef(name) => {
-                // A name absent from the table can never extract a member.
-                let Some(entry) = entry else {
-                    continue;
-                };
-                // Definition states only rise and members only become live,
-                // so an entry the drain would already skip is never queued.
-                let (state, any_member, _) = entry.state_and_members();
-                if state != NO_DEF || worklist.live[any_member.index()] {
-                    continue;
-                }
-                worklist.queue.push(QueueEntry::new(entry, false));
-                if want_why {
-                    worklist
-                        .causes
-                        .push((rename(name).unwrap_or(name), referrer));
-                }
-            }
-            LazySym::WeakUndef(_) => {}
-            LazySym::Common(name) => {
-                let entry = defined(entry)?;
-                raise_definition_state(entry.state(), COMMON_DEF);
-                worklist.queue.push(QueueEntry::new(entry, true));
-                if want_why {
-                    worklist.causes.push((name, referrer));
-                }
-            }
-            LazySym::Def(_) => raise_definition_state(defined(entry)?.state(), WEAK_DEF),
-            LazySym::StrongDef(_) => raise_definition_state(defined(entry)?.state(), REAL_DEF),
-        }
-    }
-    Ok(())
-}
-
-#[cold]
-#[inline(never)]
-fn missing_lazy_definition() -> anyhow::Error {
-    bald_error::internal("lazy definition is missing from its extraction table")
-}
-
 fn drain_with_pipeline<'link, 'table, T, R>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[T],
@@ -686,64 +608,45 @@ fn drain<'link, 'table, T, R, S>(
 ) -> Result<()>
 where
     T: ExtractionInput<'link>,
-    R: Fn(&[u8]) -> Option<&'link [u8]>,
+    R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
     S: FnMut(usize, &'link str, &'link [u8]),
 {
-    let mut queue_head = 0usize;
-    while queue_head < worklist.queue.len() {
-        if let Some(ahead) = worklist.queue.get(queue_head + 16) {
-            ahead.entry.prefetch();
-        }
-        let entry = worklist.queue[queue_head];
-        queue_head += 1;
-        let (state, any_member, real_member) = entry.entry.state_and_members();
-        let member = if entry.upgrade_common {
-            if state != COMMON_DEF {
-                continue;
+    let members = |index: usize| match files[index].extraction_view() {
+        ExtractionView::Summary {
+            syms, lazy: true, ..
+        } => Some((syms, resolved.member(index))),
+        _ => None,
+    };
+    bald_resolve_extract_drain::drain(
+        &members,
+        rename,
+        want_why,
+        DrainState {
+            queue: &mut worklist.queue,
+            causes: &mut worklist.causes,
+            live: &mut worklist.live,
+        },
+        |member, cause| {
+            if let Some(records) = why.as_deref_mut()
+                && let Some((symbol, referrer)) = cause
+            {
+                records.push(WhyExtract {
+                    member: FileId::from_usize_unchecked(member),
+                    referrer,
+                    symbol,
+                });
             }
-            real_member
-        } else {
-            if state != NO_DEF {
-                continue;
+            if let ExtractionView::Summary {
+                name,
+                data,
+                lazy: true,
+                ..
+            } = files[member].extraction_view()
+            {
+                spawn(member, name, data);
             }
-            Some(any_member)
-        };
-        let Some(member) = member else {
-            continue;
-        };
-        let member_index = member.index();
-        if worklist.live[member_index] {
-            continue;
-        }
-        worklist.live[member_index] = true;
-        if let Some(records) = why.as_deref_mut() {
-            let (symbol, referrer) = worklist.causes[queue_head - 1];
-            records.push(WhyExtract {
-                member: FileId::from_usize_unchecked(member_index),
-                referrer,
-                symbol,
-            });
-        }
-        if let ExtractionView::Summary {
-            syms,
-            name,
-            data,
-            lazy: true,
-            ..
-        } = files[member_index].extraction_view()
-        {
-            scan_member(
-                syms,
-                resolved.member(member_index),
-                rename,
-                want_why,
-                WhyReferrer::File(FileId::from_usize_unchecked(member_index)),
-                worklist,
-            )?;
-            spawn(member_index, name, data);
-        }
-    }
-    Ok(())
+        },
+    )
 }
 
 #[cfg(test)]

@@ -1,0 +1,160 @@
+//! Speculative draining must extract exactly what the serial drain does.
+
+use bald_input_name::NameHashContext;
+use bald_input_types::{GsymMeta, LazySym, LoadedFile};
+use bald_resolve_extract_drain::{DrainState, QueueEntry, drain_with_threshold};
+use bald_resolve_extract_types::WhyReferrer;
+use bald_resolve_lazy_table::{EntryRef, LazyTable, build_lazy_table};
+use bald_resolve_types::{name_confirm, name_hash};
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// A member's symbol kinds by symbol number.
+type Member = Vec<(u8, usize)>;
+
+fn scenario(seed: u64, members: usize, symbols: usize) -> (Vec<Member>, Vec<usize>) {
+    let mut rng = Rng(seed);
+    let mut out = Vec::new();
+    for _ in 0..members {
+        let mut member = Vec::new();
+        for _ in 0..1 + rng.below(6) {
+            // Many definers per name make conflicts common.
+            let kind = if rng.below(3) == 0 { 1 } else { 2 };
+            member.push((kind, rng.below(symbols as u64) as usize));
+        }
+        for _ in 0..rng.below(8) {
+            member.push((0, rng.below(symbols as u64) as usize));
+        }
+        member.sort_unstable_by_key(|&(_, symbol)| symbol);
+        member.dedup_by_key(|&mut (_, symbol)| symbol);
+        out.push(member);
+    }
+    let seeds = (0..6000)
+        .map(|_| rng.below(symbols as u64) as usize)
+        .collect();
+    (out, seeds)
+}
+
+fn run(
+    scenario: &(Vec<Member>, Vec<usize>),
+    names: &[Vec<u8>],
+    threshold: usize,
+) -> (Vec<bool>, Vec<(usize, Option<usize>)>) {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let (members, seeds) = scenario;
+    let meta_of = |symbol: usize| {
+        let name = &names[symbol];
+        GsymMeta {
+            len: name.len() as u32,
+            _pad: 0,
+            h: name_hash(name),
+            c: name_confirm(keys, name),
+        }
+    };
+    let syms: Vec<Vec<LazySym>> = members
+        .iter()
+        .map(|member| {
+            member
+                .iter()
+                .map(|&(kind, symbol)| match kind {
+                    0 => LazySym::StrongUndef(&names[symbol]),
+                    1 => LazySym::Def(&names[symbol]),
+                    _ => LazySym::StrongDef(&names[symbol]),
+                })
+                .collect()
+        })
+        .collect();
+    let metas: Vec<Vec<GsymMeta>> = members
+        .iter()
+        .map(|member| member.iter().map(|&(_, symbol)| meta_of(symbol)).collect())
+        .collect();
+    let files: Vec<LoadedFile> = syms
+        .iter()
+        .zip(&metas)
+        .map(|(syms, meta)| LoadedFile::Lazy {
+            name: "member",
+            data: &[],
+            syms,
+            meta,
+        })
+        .collect();
+    let lazy_metadata: Vec<(&[GsymMeta], usize)> = metas
+        .iter()
+        .map(|meta| (meta.as_slice(), meta.len()))
+        .collect();
+    let table: LazyTable = build_lazy_table(&files, &lazy_metadata);
+    let entry = |symbol: usize| {
+        let meta = meta_of(symbol);
+        table.entry(meta.h, meta.c, meta.len as usize)
+    };
+    let resolved: Vec<Vec<Option<EntryRef>>> = members
+        .iter()
+        .map(|member| member.iter().map(|&(_, symbol)| entry(symbol)).collect())
+        .collect();
+    let mut queue: Vec<QueueEntry> = seeds
+        .iter()
+        .filter_map(|&symbol| entry(symbol).map(|e| QueueEntry::new(e, false)))
+        .collect();
+    let mut causes: Vec<(&[u8], WhyReferrer)> = (0..queue.len())
+        .map(|index| {
+            (
+                names[index % names.len()].as_slice(),
+                WhyReferrer::CommandLine,
+            )
+        })
+        .collect();
+    let mut live = vec![false; members.len()];
+    let mut order = Vec::new();
+    let member_symbols = |index: usize| Some((syms[index].as_slice(), resolved[index].as_slice()));
+    drain_with_threshold(
+        &member_symbols,
+        &|_: &[u8]| None,
+        true,
+        DrainState {
+            queue: &mut queue,
+            causes: &mut causes,
+            live: &mut live,
+        },
+        |member, cause| {
+            let cause =
+                cause.map(|(name, _)| names.iter().position(|n| n.as_slice() == name).unwrap());
+            order.push((member, cause));
+        },
+        threshold,
+    )
+    .unwrap();
+    (live, order)
+}
+
+#[test]
+fn speculative_drains_match_the_serial_drain() {
+    for seed in 0..40 {
+        let symbols = 400 + (seed as usize % 7) * 150;
+        let names: Vec<Vec<u8>> = (0..symbols)
+            .map(|index| format!("symbol_{index}").into_bytes())
+            .collect();
+        let scenario = scenario(seed, 300 + seed as usize * 13, symbols);
+        let serial = run(&scenario, &names, usize::MAX);
+        let speculative = run(&scenario, &names, 0);
+        assert!(
+            serial.1.len() > 10,
+            "seed {seed} extracts too little to test"
+        );
+        assert_eq!(serial, speculative, "seed {seed}");
+    }
+}

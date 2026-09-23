@@ -4542,10 +4542,26 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-performance-policy",
+ "bald-resolve-extract-drain",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",
  "rayon",
+]
+
+[[package]]
+name = "bald-resolve-extract-drain"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+ "bald-input-name",
+ "bald-input-types",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-types",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

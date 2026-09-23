@@ -1,0 +1,20 @@
+[package]
+name = "bald-resolve-extract-drain"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-error = { path = "../bald-error" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+bald-input-name = { path = "../bald-input-name" }
+bald-resolve-types = { path = "../bald-resolve-types" }

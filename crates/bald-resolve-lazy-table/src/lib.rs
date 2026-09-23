@@ -81,6 +81,12 @@ impl<'table> EntryRef<'table> {
         }
     }
 
+    /// Identity of the table entry, stable while the table lives.
+    #[inline]
+    pub fn key(self) -> usize {
+        self.0 as *const LazyEntry as usize
+    }
+
     #[inline]
     pub fn as_match(self) -> LazyMatch<'table> {
         LazyMatch {
