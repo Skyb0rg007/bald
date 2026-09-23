@@ -493,24 +493,29 @@ fn fde_fixpoint(
     worklist: &mut Vec<InputSectionId>,
 ) {
     loop {
-        let mut changed = false;
-        for group in &fdes.groups {
-            for fde in &group.fdes {
-                if live.get(fde.func) {
+        // Millions of FDEs (Chrome: 2.4M) are rescanned each round. Marking
+        // is an atomic test-and-set and the live set is a closure, so the
+        // scan order cannot change the result.
+        let found: Vec<InputSectionId> = fdes
+            .groups
+            .par_iter()
+            .flat_map_iter(|group| {
+                group.fdes.iter().flat_map(move |fde| {
                     let start = fde.lsda_start as usize;
                     let end = start + fde.lsda_len as usize;
-                    for &target in &group.lsdas[start..end] {
-                        if live.mark(target) {
-                            worklist.push(target);
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
-        if !changed {
+                    let lsdas: &[InputSectionId] = if live.get(fde.func) {
+                        &group.lsdas[start..end]
+                    } else {
+                        &[]
+                    };
+                    lsdas.iter().copied().filter(|&target| live.mark(target))
+                })
+            })
+            .collect();
+        if found.is_empty() {
             break;
         }
+        worklist.extend(found);
         drain_pre(graph, live, worklist);
     }
 }
