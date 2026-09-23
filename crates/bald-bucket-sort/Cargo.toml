@@ -1,0 +1,10 @@
+[package]
+name = "bald-bucket-sort"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rayon.workspace = true
+
+[lints]
+workspace = true

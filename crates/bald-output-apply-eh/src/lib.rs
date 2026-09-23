@@ -439,7 +439,7 @@ pub fn write_eh_frame<'link>(
     let fde_count =
         u32::try_from(fde_table.len()).context(".eh_frame_hdr contains more than u32::MAX FDEs")?;
     write32(header, 8, fde_count);
-    fde_table.par_sort_unstable();
+    bald_bucket_sort::sort_by_position(&mut fde_table, |&(pc, _)| pc);
     header[12..]
         .par_chunks_mut(8 * 4096)
         .zip(fde_table.par_chunks(4096))

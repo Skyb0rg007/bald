@@ -89,18 +89,21 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     }
     if jumbled.iter().any(|&j| j) {
         fills.retain(|&(sec, _, _)| !jumbled[sec.index()]);
-        let mut pieces: Vec<(OutputSectionId, u64, u64)> = per_file
+        // Keyed by file position: sections occupy disjoint file ranges, so
+        // each section's pieces stay together, in offset order.
+        let mut pieces: Vec<(u64, u64, OutputSectionId)> = per_file
             .par_iter()
             .flat_map_iter(|file| {
                 file.found
                     .iter()
-                    .copied()
-                    .filter(|&(sec, _, _)| jumbled[sec.index()])
+                    .filter(|&&(sec, _, _)| jumbled[sec.index()])
+                    .map(|&(sec, off, size)| (layout.outsecs[sec.index()].offset + off, size, sec))
             })
             .collect();
-        pieces.par_sort_unstable();
+        bald_bucket_sort::sort_by_position(&mut pieces, |&(at, _, _)| at);
         let mut current: Option<(OutputSectionId, u64)> = None;
-        for (s, off, size) in pieces {
+        for (at, size, s) in pieces {
+            let off = at - layout.outsecs[s.index()].offset;
             if current.is_none_or(|(section, _)| section != s) {
                 if let Some((section, at)) = current
                     && layout.outsecs[section.index()].size > at

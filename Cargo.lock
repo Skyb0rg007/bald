@@ -389,6 +389,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-bucket-sort"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
 name = "bald-bumpalloc"
 version = "0.1.0"
 dependencies = [
@@ -3122,6 +3129,7 @@ name = "bald-output-apply-eh"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-bucket-sort",
  "bald-eh-frame",
  "bald-elf",
  "bald-error",
@@ -3251,6 +3259,7 @@ dependencies = [
 name = "bald-output-code-fill"
 version = "0.1.0"
 dependencies = [
+ "bald-bucket-sort",
  "bald-elf",
  "bald-input-types",
  "bald-layout-merge-types",

@@ -1,0 +1,117 @@
+//! Parallel sorting of items whose order follows a numeric position.
+//!
+//! `par_sort_unstable` partitions the whole slice on one thread before it
+//! splits, which leaves a million-item sort mostly serial. When each item has
+//! a position that its order is consistent with (an address, a file offset),
+//! distributing the items into position ranges is parallel throughout, and
+//! the small ranges then sort independently.
+use rayon::prelude::*;
+use std::mem::MaybeUninit;
+
+/// Below this, rayon's own sort is faster than distributing.
+const DIRECT: usize = 1 << 18;
+
+/// Sort `items` ascending. `position` must be monotonic in the order:
+/// `a < b` implies `position(a) <= position(b)`.
+pub fn sort_by_position<T: Ord + Copy + Send + Sync>(
+    items: &mut Vec<T>,
+    position: impl Fn(&T) -> u64 + Sync,
+) {
+    let n = items.len();
+    if n < DIRECT || rayon::current_num_threads() == 1 {
+        items.par_sort_unstable();
+        return;
+    }
+    let (low, high) = items
+        .par_iter()
+        .map(|item| {
+            let at = position(item);
+            (at, at)
+        })
+        .reduce(|| (u64::MAX, 0), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+    // About a thousand items per bucket.
+    let buckets = (n >> 10).next_power_of_two();
+    let span = u128::from(high - low) + 1;
+    let bucket = |item: &T| (u128::from(position(item) - low) * buckets as u128 / span) as usize;
+    let chunk = n.div_ceil(rayon::current_num_threads() * 4);
+    let mut counts: Vec<Vec<usize>> = items
+        .par_chunks(chunk)
+        .map(|chunk| {
+            let mut counts = vec![0; buckets];
+            for item in chunk {
+                counts[bucket(item)] += 1;
+            }
+            counts
+        })
+        .collect();
+    // Turn counts into each chunk's first destination in every bucket.
+    let mut starts = Vec::with_capacity(buckets + 1);
+    let mut at = 0;
+    for b in 0..buckets {
+        starts.push(at);
+        for counts in &mut counts {
+            let count = counts[b];
+            counts[b] = at;
+            at += count;
+        }
+    }
+    starts.push(n);
+    let mut sorted: Vec<MaybeUninit<T>> = Vec::with_capacity(n);
+    // SAFETY: MaybeUninit needs no initialization; the scatter below writes
+    // every index exactly once before `sorted` is read.
+    unsafe { sorted.set_len(n) };
+    let destination = sorted.as_mut_ptr() as usize;
+    items
+        .par_chunks(chunk)
+        .zip(counts.par_iter_mut())
+        .for_each(|(chunk, next)| {
+            for item in chunk {
+                let slot = &mut next[bucket(item)];
+                // SAFETY: the prefix sums give each chunk a disjoint run of
+                // indices in every bucket, all below `n`.
+                unsafe {
+                    (destination as *mut MaybeUninit<T>)
+                        .add(*slot)
+                        .write(MaybeUninit::new(*item))
+                };
+                *slot += 1;
+            }
+        });
+    let mut sorted = std::mem::ManuallyDrop::new(sorted);
+    // SAFETY: every index of `sorted` was written once above, and
+    // MaybeUninit<T> has T's layout.
+    *items = unsafe { Vec::from_raw_parts(sorted.as_mut_ptr().cast::<T>(), n, sorted.capacity()) };
+    let mut ranges = Vec::with_capacity(buckets);
+    let mut rest = items.as_mut_slice();
+    for b in 0..buckets {
+        let (range, tail) = rest.split_at_mut(starts[b + 1] - starts[b]);
+        ranges.push(range);
+        rest = tail;
+    }
+    ranges
+        .into_par_iter()
+        .for_each(|range| range.sort_unstable());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_a_plain_sort() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for (n, range) in [(10, 100), (400_000, 1 << 40), (300_000, 50), (500_000, 1)] {
+            let mut items: Vec<(u64, u64)> = (0..n).map(|_| (next() % range, next())).collect();
+            let mut expected = items.clone();
+            expected.sort_unstable();
+            sort_by_position(&mut items, |&(at, _)| at);
+            assert_eq!(items, expected);
+        }
+    }
+}
