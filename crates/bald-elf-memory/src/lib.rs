@@ -87,10 +87,13 @@ pub fn start_layout_prepopulate(
     // a few archives hide the link's scale from command-line shape heuristics.
     // Section GC does not change that: Chrome's GC links otherwise reached
     // the write with every page unprepared, and faulting workers contended
-    // on the file's dirty-page lock (arm64 release 5% slower).
-    if inputs.len() >= 64
-        && let Ok(metadata) = std::fs::symlink_metadata(output)
-        && metadata.len() >= 512 << 20
+    // on the file's dirty-page lock (arm64 release 5% slower). A link of few
+    // inputs has little input mapping for this advice to delay, so a smaller
+    // existing output starts early too (Godot release: 9% faster); with
+    // hundreds of inputs it slowed input loading more than it saved.
+    if let Ok(metadata) = std::fs::symlink_metadata(output)
+        && ((inputs.len() >= 64 && metadata.len() >= 512 << 20)
+            || (inputs.len() < 256 && metadata.len() >= 32 << 20))
     {
         let len = usize::try_from(metadata.len().min(8 << 30)).unwrap_or(usize::MAX & !4095);
         if let Some(prepared) = LayoutPrepopulate::start(output, len, 16, false)? {
