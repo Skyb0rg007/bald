@@ -7,6 +7,15 @@ use rayon::prelude::*;
 
 const SHIFT: u32 = 20;
 
+/// One branch in bin order, carried inline so that batch scans need not
+/// index a flattened call list.
+#[derive(Clone, Copy)]
+pub(crate) struct Binned {
+    pub(crate) site: u64,
+    pub(crate) target: u64,
+    pub(crate) index: u32,
+}
+
 pub(crate) struct Bins {
     /// Each planned output section's first bin and bin count.
     runs: Vec<(usize, usize)>,
@@ -14,12 +23,12 @@ pub(crate) struct Bins {
     ranks: Vec<u32>,
     /// `order[bounds[b]..bounds[b + 1]]` are bin `b`'s calls in call order.
     bounds: Vec<usize>,
-    order: Vec<u32>,
+    order: Vec<Binned>,
 }
 
 impl Bins {
     pub(crate) fn new(
-        calls: &[Call],
+        by_file: &[Vec<Call>],
         outputs: &[OutputSectionId],
         outsecs: &[OutputSection],
     ) -> Self {
@@ -37,15 +46,14 @@ impl Bins {
             let offset = call.site.wrapping_sub(outsecs[call.out_sec.index()].addr);
             first + ((offset >> SHIFT) as usize).min(count - 1)
         };
-        let chunk = calls
-            .len()
-            .div_ceil(rayon::current_num_threads())
-            .max(1 << 16);
-        let histograms: Vec<Vec<usize>> = calls
-            .par_chunks(chunk)
-            .map(|part| {
+        let total: usize = by_file.iter().map(Vec::len).sum();
+        let size = total.div_ceil(rayon::current_num_threads()).max(1 << 16);
+        let chunks = crate::call_chunks(by_file, size);
+        let histograms: Vec<Vec<usize>> = chunks
+            .par_iter()
+            .map(|(files, _)| {
                 let mut histogram = vec![0usize; bins];
-                for call in part {
+                for call in by_file[files.clone()].iter().flatten() {
                     histogram[bin(call)] += 1;
                 }
                 histogram
@@ -62,24 +70,27 @@ impl Bins {
             }
         }
         bounds.push(at);
-        let mut order: Vec<u32> = Vec::with_capacity(calls.len());
-        let out =
-            bald_parallel_write::SharedInit::new(&mut order.spare_capacity_mut()[..calls.len()]);
-        calls
-            .par_chunks(chunk)
+        let mut order: Vec<Binned> = Vec::with_capacity(total);
+        let out = bald_parallel_write::SharedInit::new(&mut order.spare_capacity_mut()[..total]);
+        chunks
+            .par_iter()
             .zip(cursors)
-            .enumerate()
-            .for_each(|(part, (calls, mut cursor))| {
-                for (offset, call) in calls.iter().enumerate() {
+            .for_each(|((files, base), mut cursor)| {
+                for (offset, call) in by_file[files.clone()].iter().flatten().enumerate() {
                     let slot = &mut cursor[bin(call)];
+                    let binned = Binned {
+                        site: call.site,
+                        target: call.target,
+                        index: (base + offset) as u32,
+                    };
                     // SAFETY: each chunk owns its cursor ranges, which
                     // partition `order`.
-                    unsafe { out.write(*slot, (part * chunk + offset) as u32) };
+                    unsafe { out.write(*slot, binned) };
                     *slot += 1;
                 }
             });
         // SAFETY: the cursor ranges cover every slot, each written once.
-        unsafe { order.set_len(calls.len()) };
+        unsafe { order.set_len(total) };
         Self {
             runs,
             ranks,
@@ -94,7 +105,7 @@ impl Bins {
     }
 
     /// Calls whose bins overlap offsets `lower..upper` of `output`.
-    pub(crate) fn between(&self, output: OutputSectionId, lower: u64, upper: u64) -> &[u32] {
+    pub(crate) fn between(&self, output: OutputSectionId, lower: u64, upper: u64) -> &[Binned] {
         let start = self.bounds[self.bin(output, lower)];
         let end = self.bounds[self.bin(output, upper.saturating_sub(1).max(lower)) + 1];
         &self.order[start..end]
@@ -105,7 +116,7 @@ impl Bins {
         &self,
         output: OutputSectionId,
         lower: u64,
-    ) -> impl Iterator<Item = &[u32]> + '_ {
+    ) -> impl Iterator<Item = &[Binned]> + '_ {
         let (first, count) = self.runs[self.ranks[output.index()] as usize];
         (self.bin(output, lower)..first + count)
             .map(|b| &self.order[self.bounds[b]..self.bounds[b + 1]])

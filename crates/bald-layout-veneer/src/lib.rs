@@ -57,7 +57,7 @@ fn in_range(site: u64, target: u64, range: i64) -> bool {
 /// Collect branch relocations in command-line order. Each file is scanned in
 /// parallel, while indexed `collect` preserves the order needed to associate
 /// a call with its pessimistic plan after layout changes its address.
-fn calls(files: &[FileRef], layout: VeneerLayout<'_, '_>) -> anyhow::Result<Vec<Call>> {
+fn calls(files: &[FileRef], layout: VeneerLayout<'_, '_>) -> anyhow::Result<Vec<Vec<Call>>> {
     let by_file: Vec<anyhow::Result<Vec<Call>>> = files
         .par_iter()
         .enumerate()
@@ -100,9 +100,25 @@ fn calls(files: &[FileRef], layout: VeneerLayout<'_, '_>) -> anyhow::Result<Vec<
         })
         .collect();
 
-    Ok(bald_parallel_write::par_flatten(
-        by_file.into_iter().collect::<anyhow::Result<Vec<_>>>()?,
-    ))
+    by_file.into_iter().collect()
+}
+
+/// Consecutive file ranges of about `size` calls each, with the index of
+/// their first call. Flattening Chrome's nine million calls cost more than
+/// walking them in place.
+fn call_chunks(by_file: &[Vec<Call>], size: usize) -> Vec<(std::ops::Range<usize>, usize)> {
+    let mut chunks = Vec::new();
+    let (mut start, mut base, mut count) = (0, 0, 0);
+    for (file, calls) in by_file.iter().enumerate() {
+        count += calls.len();
+        if count >= size || file + 1 == by_file.len() {
+            chunks.push((start..file + 1, base));
+            start = file + 1;
+            base += count;
+            count = 0;
+        }
+    }
+    chunks
 }
 
 /// One executable output section containing thunk groups. Positions are
@@ -348,15 +364,17 @@ pub fn plan(
             "aarch64 branch range must be positive",
         ));
     }
-    let calls = calls(files, layout)?;
-    if !calls
-        .par_iter()
-        .any(|call| !in_range(call.site, call.target, range))
-    {
+    let by_file = calls(files, layout)?;
+    let total: usize = by_file.iter().map(Vec::len).sum();
+    if !by_file.par_iter().any(|calls| {
+        calls
+            .iter()
+            .any(|call| !in_range(call.site, call.target, range))
+    }) {
         return Ok(None);
     }
     let allocated = AllocatedRanges::new(layout.outsecs);
-    if u32::try_from(calls.len()).is_err() {
+    if u32::try_from(total).is_err() {
         return Err(bald_error::unsupported(
             "more than 4 billion aarch64 branch relocations",
         ));
@@ -364,8 +382,9 @@ pub fn plan(
     // Output sections holding calls, in section order. Each has few groups
     // (Chrome: five across nine million calls), so every group selects its
     // batch with one parallel pass instead of sorting all calls by site.
-    let mut outputs: Vec<OutputSectionId> = calls
+    let mut outputs: Vec<OutputSectionId> = by_file
         .par_iter()
+        .flat_map_iter(|calls| calls.iter())
         .fold(Vec::new, |mut seen: Vec<OutputSectionId>, call| {
             if !seen.contains(&call.out_sec) {
                 seen.push(call.out_sec);
@@ -386,10 +405,10 @@ pub fn plan(
     let margin = REAL_THUNK_MARGIN.min(range / 2);
     let leading_reach = range - margin;
     // Zeroed in parallel: one thread faulting in every page took 10 ms.
-    let mut planned_routes: Vec<u32> = calls.par_iter().map(|_| 0).collect();
+    let mut planned_routes: Vec<u32> = (0..total).into_par_iter().map(|_| 0).collect();
     let mut groups = Vec::new();
     let mut sections = Vec::new();
-    let bins = bins::Bins::new(&calls, &outputs, layout.outsecs);
+    let bins = bins::Bins::new(&by_file, &outputs, layout.outsecs);
 
     for output in outputs {
         let osec = &layout.outsecs[output.index()];
@@ -406,14 +425,12 @@ pub fn plan(
             // The earliest remaining call, ties broken by relocation order.
             let first = bins.from(output, lower).find_map(|bin| {
                 bin.iter()
-                    .map(|&index| (calls[index as usize].site, index as usize))
-                    .filter(|&(site, _)| site.wrapping_sub(osec.addr) >= lower)
-                    .min()
+                    .filter(|call| call.site.wrapping_sub(osec.addr) >= lower)
+                    .min_by_key(|call| (call.site, call.index))
             });
-            let Some((_, first_index)) = first else {
+            let Some(first) = first else {
                 break;
             };
-            let first = calls[first_index];
             let first_offset = first.site.checked_sub(osec.addr).ok_or_else(|| {
                 bald_error::internal("aarch64 branch site precedes its output section")
             })?;
@@ -435,11 +452,10 @@ pub fn plan(
             let (needed_calls, count) = loop {
                 // All calls in a batch see the same already-finalized groups, so
                 // their relocation decisions are data-parallel.
-                let needed_calls: Vec<u32> = bins
+                let needed_calls: Vec<&bins::Binned> = bins
                     .between(output, lower, group_position)
                     .par_iter()
-                    .map(|&index| (index, &calls[index as usize]))
-                    .filter(|&(_, call)| {
+                    .filter(|call| {
                         let site_offset = call.site.wrapping_sub(osec.addr);
                         if site_offset < lower || site_offset >= group_position {
                             return false;
@@ -459,11 +475,9 @@ pub fn plan(
                             });
                         !known_direct
                     })
-                    .map(|(index, _)| index)
                     .collect();
 
-                let count =
-                    distinct_keys(&needed_calls, |&index| calls[index as usize].target).len();
+                let count = distinct_keys(&needed_calls, |call| call.target).len();
                 let bytes = count as u64 * VENEER_SIZE;
                 if bytes <= margin {
                     break (needed_calls, count);
@@ -493,10 +507,10 @@ pub fn plan(
                 groups.push(island);
                 let id = groups.len() as u32;
                 let routes = bald_parallel_write::SharedMut::new(&mut planned_routes);
-                needed_calls.par_iter().for_each(|&index| {
+                needed_calls.par_iter().for_each(|call| {
                     // SAFETY: each call index occurs once in one batch, and
                     // batches are disjoint site ranges.
-                    unsafe { routes.write(index as usize, id) };
+                    unsafe { routes.write(call.index as usize, id) };
                 });
             }
             lower = group_position;
@@ -535,24 +549,22 @@ pub fn route(
     range: i64,
     plan: &Plan,
 ) -> anyhow::Result<Route> {
-    let calls = calls(files, layout)?;
-    if calls.len() != plan.routes.len() {
+    let by_file = calls(files, layout)?;
+    let total: usize = by_file.iter().map(Vec::len).sum();
+    if total != plan.routes.len() {
         return Err(bald_error::internal(
             "aarch64 branch relocation order changed during thunk layout",
         ));
     }
     // Chunks bucket their branches by planned group, so each group's
     // branches stay in relocation order without sorting them all.
-    let chunk = calls
-        .len()
-        .div_ceil(rayon::current_num_threads())
-        .max(1 << 14);
-    let mut parts = calls
-        .par_chunks(chunk)
-        .zip(plan.routes.par_chunks(chunk))
-        .map(|(calls, planned)| {
+    let size = total.div_ceil(rayon::current_num_threads()).max(1 << 14);
+    let mut parts = call_chunks(&by_file, size)
+        .into_par_iter()
+        .map(|(files, base)| {
             let mut buckets = vec![Vec::new(); plan.groups.len()];
-            for (call, &planned) in calls.iter().zip(planned) {
+            let calls = by_file[files].iter().flatten();
+            for (call, &planned) in calls.zip(&plan.routes[base..]) {
                 if in_range(call.site, call.target, range) {
                     continue;
                 }
