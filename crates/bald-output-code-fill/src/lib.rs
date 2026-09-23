@@ -32,14 +32,15 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
                 .total(InputSectionId::from_usize_unchecked(fi, shndx))
     };
     // Reading each contribution's size touches its section header again,
-    // which is the expensive half; the files are walked in parallel and
-    // only the cursor over what they found is serial.
-    let per_file: Vec<Vec<(OutputSectionId, u64, u64)>> = layout
+    // which is the expensive half. Files are walked in parallel and find the
+    // gaps between their own contributions; only the cursor over each file's
+    // per-section extent is serial.
+    let per_file: Vec<FileFill> = layout
         .placements
         .par_iter()
         .enumerate()
         .map(|(fi, file)| {
-            let mut found = Vec::new();
+            let mut fill = FileFill::default();
             for (shndx, p) in file.iter().enumerate() {
                 let Some(section) = p.out_sec.output_section() else {
                     continue;
@@ -49,10 +50,10 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
                 }
                 let size = size_of(fi, shndx);
                 if size > 0 {
-                    found.push((section, p.offset, size));
+                    fill.add(section, p.offset, size);
                 }
             }
-            found
+            fill
         })
         .collect();
     let mut cursor = vec![0u64; layout.outsecs.len()];
@@ -62,14 +63,16 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     // fill over real code. Those few are collected and sorted below.
     let mut jumbled = vec![false; layout.outsecs.len()];
     let mut fills: Vec<(OutputSectionId, u64, u64)> = Vec::new();
-    for (sec, offset, size) in per_file.iter().flatten().copied() {
-        let at = &mut cursor[sec.index()];
-        if offset < *at {
-            jumbled[sec.index()] = true;
-        } else if offset > *at {
-            fills.push((sec, *at, offset - *at));
+    for file in &per_file {
+        for &(sec, first, end, local_jumbled) in &file.extents {
+            let at = &mut cursor[sec.index()];
+            if first < *at || local_jumbled {
+                jumbled[sec.index()] = true;
+            } else if first > *at {
+                fills.push((sec, *at, first - *at));
+            }
+            *at = (*at).max(end);
         }
-        *at = (*at).max(offset + size);
     }
     // The tail — the slack `--incremental` leaves after the last
     // contribution is padding too. Only for sections that received one:
@@ -89,7 +92,8 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
         let mut pieces: Vec<(OutputSectionId, u64, u64)> = per_file
             .par_iter()
             .flat_map_iter(|file| {
-                file.iter()
+                file.found
+                    .iter()
                     .copied()
                     .filter(|&(sec, _, _)| jumbled[sec.index()])
             })
@@ -137,12 +141,16 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
         })
         .collect();
     veneer_spans.sort_unstable();
+    let local_gaps = per_file.iter().flat_map(|file| &file.gaps);
+    let local_gaps: Vec<_> = local_gaps
+        .filter(|&&(sec, _, _)| !jumbled[sec.index()])
+        .collect();
     let output = bald_parallel_write::SharedMut::new(out);
     let out_len = output.len();
     let arch = layout.arch;
     let outsecs = &layout.outsecs;
     let veneer_spans = &veneer_spans;
-    fills.par_iter().for_each(|&(sec, offset, len)| {
+    let fill_gap = |&(sec, offset, len): &(OutputSectionId, u64, u64)| {
         let osec = &outsecs[sec.index()];
         let start = (osec.offset + offset) as usize;
         let end = (start + len as usize).min(out_len);
@@ -155,13 +163,46 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
                 bald_elf::code_fill(arch, slice);
             }
         };
-        for &(vs, ve) in veneer_spans {
-            if ve <= at || vs >= end {
-                continue;
+        // Veneer spans are sorted and disjoint, so their ends ascend too.
+        let first = veneer_spans.partition_point(|&(_, ve)| ve <= at);
+        for &(vs, ve) in &veneer_spans[first..] {
+            if vs >= end {
+                break;
             }
             fill(at, vs);
             at = at.max(ve);
         }
         fill(at, end);
-    });
+    };
+    rayon::join(
+        || fills.par_iter().for_each(fill_gap),
+        || local_gaps.par_iter().for_each(|gap| fill_gap(gap)),
+    );
+}
+
+/// One file's executable contributions, the gaps between them, and per
+/// output section its first offset, end, and whether it went backwards.
+#[derive(Default)]
+struct FileFill {
+    found: Vec<(OutputSectionId, u64, u64)>,
+    gaps: Vec<(OutputSectionId, u64, u64)>,
+    extents: Vec<(OutputSectionId, u64, u64, bool)>,
+}
+
+impl FileFill {
+    fn add(&mut self, section: OutputSectionId, offset: u64, size: u64) {
+        self.found.push((section, offset, size));
+        // A file contributes to very few executable output sections.
+        match self.extents.iter_mut().find(|extent| extent.0 == section) {
+            Some((_, _, at, jumbled)) => {
+                if offset < *at {
+                    *jumbled = true;
+                } else if offset > *at {
+                    self.gaps.push((section, *at, offset - *at));
+                }
+                *at = (*at).max(offset + size);
+            }
+            None => self.extents.push((section, offset, offset + size, false)),
+        }
+    }
 }
