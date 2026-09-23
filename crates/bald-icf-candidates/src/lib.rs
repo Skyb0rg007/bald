@@ -40,8 +40,24 @@ fn addrsig_sections(obj: &ObjectFile) -> Option<Vec<bool>> {
 /// Files whose .eh_frame does not parse cleanly return None — their
 /// sections are then ineligible (an FDE we cannot attribute could belong
 /// to any of them).
-pub fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<SectionId, Vec<FdeRef>>> {
-    let mut map: FxHashMap<SectionId, Vec<FdeRef>> = FxHashMap::default();
+/// A file's FDEs grouped by the section they describe, in record order.
+/// One sorted table replaces a small vector allocation per function.
+pub struct FdeIndex {
+    sections: Vec<u32>,
+    fdes: Vec<FdeRef>,
+}
+
+impl FdeIndex {
+    pub fn get(&self, section: SectionId) -> &[FdeRef] {
+        let key = section.index() as u32;
+        let start = self.sections.partition_point(|&s| s < key);
+        let end = start + self.sections[start..].partition_point(|&s| s == key);
+        &self.fdes[start..end]
+    }
+}
+
+pub fn fde_index(obj: &ObjectFile) -> Option<FdeIndex> {
+    let mut map: Vec<(u32, FdeRef)> = Vec::new();
     for (ei, shdr) in obj.sections.iter().enumerate() {
         if shdr.sh_type != SHT_PROGBITS
             || shdr.sh_size == 0
@@ -84,18 +100,24 @@ pub fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<SectionId, Vec<FdeRef>>> 
                     return None;
                 }
                 let target = obj.sym_real_section(si)?;
-                map.entry(target).or_default().push(FdeRef {
-                    eh_shndx: SectionId::from_usize_unchecked(ei),
-                    off: pos_u32,
-                    len: record_len,
-                    cie_off,
-                    cie_len,
-                    relocations_sorted,
-                });
+                map.push((
+                    target.index() as u32,
+                    FdeRef {
+                        eh_shndx: SectionId::from_usize_unchecked(ei),
+                        off: pos_u32,
+                        len: record_len,
+                        cie_off,
+                        cie_len,
+                        relocations_sorted,
+                    },
+                ));
             }
         }
     }
-    Some(map)
+    // Stable: each section keeps its FDEs in record order.
+    map.sort_by_key(|&(section, _)| section);
+    let (sections, fdes) = map.into_iter().unzip();
+    Some(FdeIndex { sections, fdes })
 }
 
 /// Candidate id of every input section, stored densely per file.
@@ -253,7 +275,7 @@ pub fn lsda_indexes<'link>(
 
 pub struct CandidateContext<'a> {
     pub relocations: RelocationContext<'a>,
-    pub fde_indexes: &'a [Option<FxHashMap<SectionId, Vec<FdeRef>>>],
+    pub fde_indexes: &'a [Option<FdeIndex>],
     pub lsda_indexes: &'a [(FxHashMap<&'a [u8], SectionId>, bool)],
 }
 
@@ -459,9 +481,8 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
     }
     let fdes = context.fde_indexes[file.index()]
         .as_ref()?
-        .get(&input)
-        .cloned()
-        .unwrap_or_default();
+        .get(input)
+        .to_vec();
     hash_cfi(obj, &fdes, relocations.arch, &mut seed)?;
     // Bucket by static relocation identities too, so many equal instruction
     // streams calling distinct external symbols do not require pairwise scans.

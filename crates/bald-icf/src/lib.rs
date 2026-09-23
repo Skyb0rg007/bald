@@ -24,11 +24,10 @@ use bald_icf_candidates::{
     lsda_indexes,
 };
 use bald_icf_refine::refine_classes;
-use bald_icf_types::{Cand, FdeRef, Folds, IcfMode};
-use bald_input_types::{FileRef, InputSectionId, SectionFold, SectionId};
+use bald_icf_types::{Cand, Folds, IcfMode};
+use bald_input_types::{FileRef, InputSectionId, SectionFold};
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
 pub fn compute(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
@@ -54,7 +53,7 @@ pub fn compute(
     // ".gcc_except_table.<suffix>" per file, keyed by suffix; the bare
     // ".gcc_except_table" (no -ffunction-sections) is unattributable, so
     // its presence makes the file's monolithic ".text" ineligible.
-    let fde_indexes: Vec<Option<FxHashMap<SectionId, Vec<FdeRef>>>> =
+    let fde_indexes: Vec<Option<bald_icf_candidates::FdeIndex>> =
         files.par_iter().map(|obj| fde_index(obj)).collect();
     let lsda_indexes = lsda_indexes(files);
     let context = CandidateContext {
