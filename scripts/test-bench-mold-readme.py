@@ -176,7 +176,7 @@ class MoldReadmeTests(unittest.TestCase):
 
             argv = ["bench", "--inputs", str(inputs), "--bald", sys.executable,
                     "--rival", "mold=" + sys.executable, "--reference", sys.executable,
-                    "--output-root", str(root), "--rounds", "4", "--json", str(report_path),
+                    "--output-root", str(root), "--json", str(report_path),
                     "--require-wins"]
             with contextlib.ExitStack() as stack:
                 for name, value in {
@@ -213,6 +213,9 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(len(report["cells"]), 84)
         self.assertEqual(report["expected_cells"], 84)
         self.assertEqual({w for w, _ in seen}, set(WORKLOADS))
+        # A decisive case stops after its first balanced block.
+        self.assertTrue(all(cell["early_stop_round"] == 4 for cell in report["cells"]))
+        self.assertEqual(len(seen), 84 * 2 * 5)
         for workload in WORKLOADS:
             self.assertEqual(len([c for c in report["cells"] if c["key"].startswith(workload + ".")]), 4)
 
@@ -240,10 +243,13 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual({w for w, _ in seen}, set(WORKLOADS[1:]))
 
     def test_inconclusive_cell_cannot_pass_win_gate(self):
-        code, report, _ = self.run_matrix(ratio=(1.0, 0.9, 1.1))
+        code, report, seen = self.run_matrix(ratio=(1.0, 0.9, 1.1))
         self.assertEqual(code, 2)
         self.assertTrue(report["complete"])
         self.assertFalse(report["all_wins"])
+        # A close case runs every round.
+        self.assertFalse(any("early_stop_round" in cell for cell in report["cells"]))
+        self.assertEqual(len(seen), 84 * 2 * 13)
 
 
 if __name__ == "__main__":

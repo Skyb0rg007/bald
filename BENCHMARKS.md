@@ -345,7 +345,7 @@ Compare shipping Bald with explicitly selected rivals:
 ```sh
 uv run --script scripts/bench-large-cpp.py \
   --inputs /path/to/corpus/bench --bald /path/to/bald \
-  --rival mold=/path/to/mold --rounds 12 --require-wins \
+  --rival mold=/path/to/mold --require-wins \
   --json /path/to/results.json
 ```
 
@@ -387,7 +387,7 @@ not runtime correctness. Missing exports cannot qualify as wins. Unsupported
 inputs and reference failures are recorded per workload, and remaining
 workloads still run. Any failure keeps the report incomplete and exits nonzero.
 
-`--rounds` is a maximum. After each complete four-round block (every arm in
+A close case runs twelve rounds. After each complete four-round block (every arm in
 every position equally often), a case whose paired 95% interval for every rival
 clears parity by 10% in either direction is decided and stops; its report
 records `early_stop_round`. Close cases run every round, and output stability

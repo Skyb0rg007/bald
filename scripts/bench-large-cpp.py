@@ -36,6 +36,8 @@ from large_cpp_validate import (
 )
 
 
+# Rounds for a close case; a decided one stops at an earlier four-round block.
+ROUNDS = 12
 # Paired-interval distance from parity at which a case is decided early.
 EARLY_STOP_MARGIN = 0.10
 
@@ -68,9 +70,11 @@ def resume_report(previous, current):
             continue
         if set(cell.get("validation", {})) != arms:
             raise RuntimeError("cannot resume a scored cell without validation")
+        # A decided case stopped at its recorded block; others ran every round.
+        last = cell.get("early_stop_round", current["rounds"])
         for arm in arms:
             rounds = sorted(s["round"] for s in cell["samples"] if s["arm"] == arm)
-            if rounds != list(range(-1, current["rounds"])):
+            if rounds != list(range(-1, last)):
                 raise RuntimeError("cannot resume a scored cell with incomplete samples")
         if cell["key"] in keys:
             raise RuntimeError("cannot resume duplicate cells")
@@ -101,8 +105,6 @@ def main():
     parser.add_argument("--rival", action="append", required=True, metavar="NAME=PATH")
     parser.add_argument("--output-root", type=Path, default=Path("/tmp"))
     parser.add_argument("--filesystem", choices=["ext4", "tmpfs"], default="ext4")
-    parser.add_argument("--rounds", type=int, default=12,
-                        help="maximum rounds; decisive cases stop at a balanced block")
 
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--require-wins", action="store_true")
@@ -118,8 +120,6 @@ def main():
     if not reference_binary:
         parser.error("reference linker missing; provide --reference")
     workloads = list(SUITES[args.suite])
-    if args.rounds < 4:
-        parser.error("at least four balanced rounds are required")
     bins = {"bald": str(args.bald.resolve())}
     for value in args.rival:
         name, path = value.split("=", 1)
@@ -151,7 +151,7 @@ def main():
         "inputs": str(inputs),
         "host": platform.uname()._asdict(),
         "host_controls": output_controls(args.output_root),
-        "rounds": args.rounds,
+        "rounds": ROUNDS,
         "early_stop_margin": EARLY_STOP_MARGIN,
         "filesystem": args.filesystem,
         "cache": "off",
@@ -255,7 +255,7 @@ def main():
                             for k, v in bins.items()
                         }
                         orders = [tuple(bins)] + balanced_arm_orders(
-                            tuple(bins), args.rounds, key
+                            tuple(bins), ROUNDS, key
                         )
                         cell = {
                             "key": key,
@@ -273,7 +273,7 @@ def main():
                         # margin is decided; it stops at a complete four-round
                         # block, which keeps every arm in every position equally
                         # often. Close cases run all rounds.
-                        stops = set(range(4, args.rounds, 4))
+                        stops = set(range(4, ROUNDS, 4))
                         for idx, order in enumerate(orders):
                             for arm in order:
                                 output = outputs[arm]
@@ -312,7 +312,7 @@ def main():
                                     cell["inode_replacements"][arm] += 1
                                     identities[arm] = (output.stat().st_dev, output.stat().st_ino)
                                 if (
-                                    idx == args.rounds
+                                    idx == ROUNDS
                                     and sha256(output, fresh=True) != hashes[arm]
                                 ):
                                     raise RuntimeError(

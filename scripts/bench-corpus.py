@@ -110,8 +110,6 @@ def main():
             str(args.large_cpp_inputs.resolve()),
             "--bald",
             str(args.bald.resolve()),
-            "--rounds",
-            str(args.rounds),
             "--json",
             str(large),
         ]
