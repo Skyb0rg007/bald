@@ -142,7 +142,7 @@ class MoldReadmeTests(unittest.TestCase):
                         validate_crel_support("reference", {})
 
     def run_matrix(self, failing=None, ratio=(2.0, 1.9, 2.1), atomic_replacement=False,
-                   resume=False):
+                   resume=False, rerun=False):
         runner = load_runner()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -164,7 +164,10 @@ class MoldReadmeTests(unittest.TestCase):
                     pending.replace(output)
                 return subprocess.CompletedProcess(command, 0)
 
+            traced = []
+
             def trace(command, **kwargs):
+                traced.append(command)
                 link(command, **kwargs)
                 kwargs["trace"].write_text("trace")
                 return 0, "", [kwargs["cwd"] / "rsp"]
@@ -201,6 +204,10 @@ class MoldReadmeTests(unittest.TestCase):
                     argv.append("--resume")
                     seen.clear()
                     code = runner.main()
+                if rerun:
+                    traced.clear()
+                    code = runner.main()
+                    self.traced = len(traced)
             report = json.loads(report_path.read_text())
             self.assertTrue(all("@rsp" in command for _, command in seen))
             return code, report, seen
@@ -251,6 +258,16 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertFalse(any("early_stop_round" in cell for cell in report["cells"]))
         self.assertEqual(len(seen), 84 * 2 * 13)
 
+
+    def test_rerun_reuses_pinned_rival_setup_and_checks_bald_again(self):
+        code, report, _ = self.run_matrix(rerun=True)
+        self.assertEqual(code, 0)
+        # Bald's provenance link alone runs again; the rival's is cached.
+        self.assertEqual(self.traced, len(WORKLOADS))
+        self.assertTrue(all(
+            bool(value.get("cached")) == (key.split(".")[-1] == "mold")
+            for key, value in report["stale_output_validation"].items()
+        ))
 
     def test_persisted_digests_are_reused_only_for_unchanged_files(self):
         import bench_manifest

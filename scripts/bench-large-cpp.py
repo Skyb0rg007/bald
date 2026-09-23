@@ -7,6 +7,7 @@ The fixed default matrix has 84 ext4 cells; tmpfs is a separate diagnostic.
 """
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -186,6 +187,27 @@ def main():
     if changed_file_identities(resolved_inputs):
         raise RuntimeError("cannot resume: resolved inputs changed")
     completed = {cell["key"] for cell in report["cells"]}
+    # Setup checks of pinned rival and reference binaries repeat identical
+    # untimed work on every run. Their results persist per workload, keyed by
+    # the binary, the pinned corpus, the controlled environment and the output
+    # filesystem; Bald, which changes between runs, is always checked.
+    cache_path = inputs / ".bald-validation-cache.json"
+    try:
+        pinned_results = json.loads(cache_path.read_text())
+    except (OSError, ValueError):
+        pinned_results = {}
+    environment_key = hashlib.sha256(json.dumps(env, sort_keys=True).encode()).hexdigest()
+
+    def pinned_key(kind, binary_sha256, workload):
+        return ":".join((kind, binary_sha256, workload, manifest_hash, environment_key,
+                         args.filesystem))
+
+    def remember(key, value):
+        pinned_results[key] = value
+        temporary = cache_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(pinned_results))
+        temporary.replace(cache_path)
+
     with tempfile.TemporaryDirectory(
         prefix="bald-large-cpp-", dir=args.output_root
     ) as tmp:
@@ -208,6 +230,20 @@ def main():
                 cwd = inputs / workload
                 runtime_env = runtime_environment(workload, cwd, root)
                 for arm, binary in bins.items():
+                    setup_key = pinned_key(
+                        "setup", report["binaries"][arm]["sha256"], workload
+                    )
+                    cached = pinned_results.get(setup_key) if arm != "bald" else None
+                    if cached is not None:
+                        identities = cached["identities"]
+                        report.setdefault("resolved_inputs", {})[workload + "." + arm] = (
+                            identities
+                        )
+                        resolved_inputs.update(identities)
+                        report.setdefault("stale_output_validation", {})[
+                            workload + "." + arm
+                        ] = dict(cached["validation"], cached=True)
+                        continue
                     probe = root / "probe.out"
                     trace = root / "probe.trace"
                     code, stderr, opened = trace_command_inputs(
@@ -238,26 +274,34 @@ def main():
                         save()
                         raise RuntimeError(report["failure"]) from error
                     report.setdefault("stale_output_validation", {})[workload + "." + arm] = validation
+                    if arm != "bald":
+                        remember(setup_key, {"identities": identities, "validation": validation})
                     save()
                     probe.unlink()
                     trace.unlink()
-                reference = root / "reference.out"
-                subprocess.run(
-                    [reference_binary, "@rsp", "-o", str(reference)],
-                    cwd=cwd,
-                    env=env,
-                    check=True,
-                    capture_output=True,
-                    timeout=300,
-                )
+                reference_key = pinned_key("reference", report["reference"]["sha256"], workload)
+                if reference_key not in pinned_results:
+                    reference = root / "reference.out"
+                    subprocess.run(
+                        [reference_binary, "@rsp", "-o", str(reference)],
+                        cwd=cwd,
+                        env=env,
+                        check=True,
+                        capture_output=True,
+                        timeout=300,
+                    )
+                    remember(reference_key, {
+                        "exports": sorted(dynamic_exports(reference)),
+                        "identity": elf_identity(reference),
+                    })
+                    reference.unlink()
                 report["timing"].setdefault(workload, {})["setup_s"] = round(
                     time.monotonic() - workload_started, 1
                 )
                 exceptions = optional_reference_exports(workload)
                 report.setdefault("reference_export_exceptions", {})[workload] = sorted(exceptions)
-                exports = dynamic_exports(reference) - exceptions
-                reference_identity = elf_identity(reference)
-                reference.unlink()
+                exports = set(pinned_results[reference_key]["exports"]) - exceptions
+                reference_identity = pinned_results[reference_key]["identity"]
                 for reuse in (False, True):
                     for fork in (False, True):
                         key = f"{workload}.{fs}.{'reuse' if reuse else 'fresh'}.{'fork' if fork else 'no-fork'}"
