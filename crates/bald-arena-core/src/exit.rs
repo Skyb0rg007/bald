@@ -11,6 +11,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const HEAP_CHUNK: usize = 64 << 20;
+/// Span of one page-middle-directory table, whose lock every huge-page zap
+/// in that span takes.
+const TABLE_SPAN: usize = 1 << 30;
 const MAX_WORKERS: usize = 16;
 const HEAP_WAIT: usize = 0;
 const HEAP_GO: usize = 1;
@@ -68,12 +71,19 @@ extern "C" fn worker(arg: *mut libc::c_void) -> *mut libc::c_void {
         };
     }
     let (start, end) = discard.heap;
+    // Consecutive claims fall in different tables rather than contending
+    // for one table's lock.
+    let per_table = TABLE_SPAN / HEAP_CHUNK;
+    let tables = (end - start).div_ceil(TABLE_SPAN);
     loop {
-        let at = start + discard.heap_next.fetch_add(1, Ordering::Relaxed) * HEAP_CHUNK;
-        if at >= end {
+        let claim = discard.heap_next.fetch_add(1, Ordering::Relaxed);
+        if claim >= tables * per_table {
             return std::ptr::null_mut();
         }
-        advise(at, HEAP_CHUNK.min(end - at));
+        let at = start + ((claim % tables) * per_table + claim / tables) * HEAP_CHUNK;
+        if at < end {
+            advise(at, HEAP_CHUNK.min(end - at));
+        }
     }
 }
 
@@ -130,6 +140,10 @@ pub(crate) unsafe fn discard_and_exit(
     }
     // SAFETY: `table` has room for every chunk.
     unsafe { std::ptr::copy_nonoverlapping(chunks.as_ptr(), table, chunks.len()) };
+    // SAFETY: `table` now holds `chunks.len()` initialized entries.
+    let ordered = unsafe { std::slice::from_raw_parts_mut(table, chunks.len()) };
+    // As for the heap: spread concurrent chunks across page-table locks.
+    ordered.sort_unstable_by_key(|&(address, _)| (address % TABLE_SPAN, address));
     let discard = Discard {
         chunks: table,
         chunk_count: chunks.len(),
