@@ -2,6 +2,8 @@
 
 import gzip
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from bench_manifest import sha256
@@ -33,15 +35,16 @@ def inventory_name(suite):
 
 
 def inventory(root, suite="article"):
-    result = {}
+    paths = []
     for workload in SUITES[suite]:
         if not (root / workload / "rsp").is_file():
             raise RuntimeError(f"missing required corpus workload: {workload}")
-        for path in sorted((root / workload).rglob("*")):
-            if path.is_file():
-                # Unchanged identities reuse verified digests (bench_manifest).
-                result[str(path.relative_to(root))] = sha256(path)
-    return result
+        paths += [path for path in sorted((root / workload).rglob("*")) if path.is_file()]
+    # Unchanged identities reuse verified digests (bench_manifest). Files
+    # hash in parallel: hashlib releases the interpreter lock.
+    with ThreadPoolExecutor(min(32, os.cpu_count() or 1)) as pool:
+        digests = pool.map(sha256, paths)
+    return {str(path.relative_to(root)): digest for path, digest in zip(paths, digests)}
 
 
 def save_inventory(root, suite="article"):

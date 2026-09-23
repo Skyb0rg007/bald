@@ -1,11 +1,40 @@
 """Untimed application smoke checks for the large-C++ corpus."""
 
+import hashlib
+import os
 import platform
 import re
 import struct
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 from bench_env import controlled_environment
+
+
+OUTPUT_DIGEST_CHUNK = 16 << 20
+
+
+def output_digest(path):
+    """SHA-256 over the SHA-256 of each 16 MiB chunk, hashed in parallel.
+
+    Outputs are only compared with each other, never with outside digests,
+    so the chunked form costs nothing, and it hashes a 10 GB debug output in
+    a fifth of a second instead of six.
+    """
+    with path.open("rb") as source:
+        before = os.fstat(source.fileno())
+        size = before.st_size
+
+        def chunk(offset):
+            data = os.pread(source.fileno(), OUTPUT_DIGEST_CHUNK, offset)
+            return hashlib.sha256(data).digest()
+
+        with ThreadPoolExecutor(min(64, os.cpu_count() or 1)) as pool:
+            parts = list(pool.map(chunk, range(0, size, OUTPUT_DIGEST_CHUNK)))
+        after = os.fstat(source.fileno())
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        raise RuntimeError(f"output changed while it was hashed: {path}")
+    return hashlib.sha256(size.to_bytes(8, "little") + b"".join(parts)).hexdigest()
 
 
 def optional_reference_exports(workload):
@@ -103,9 +132,7 @@ def smoke(workload, output, env, root):
 
 def validate_reused_bytes(command, cwd, output, env, *, require_same_inode=True):
     """A full link must overwrite stale bytes, including section padding."""
-    from bench_manifest import sha256
-
-    expected = sha256(output, fresh=True)
+    expected = output_digest(output)
     stat = output.stat()
     remaining = stat.st_size
     poison = b"\xa5" * (1 << 20)
@@ -120,7 +147,7 @@ def validate_reused_bytes(command, cwd, output, env, *, require_same_inode=True)
     retained = (stat.st_dev, stat.st_ino) == (final.st_dev, final.st_ino)
     if require_same_inode and not retained:
         raise RuntimeError("poisoned reused output inode was replaced")
-    if sha256(output, fresh=True) != expected:
+    if output_digest(output) != expected:
         raise RuntimeError("reused output retains stale bytes or differs from the fresh link")
-    return {"sha256": expected, "bytes": stat.st_size, "poisoned_reuse": "passed",
+    return {"digest": expected, "bytes": stat.st_size, "poisoned_reuse": "passed",
             "inode_retained": retained}

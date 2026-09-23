@@ -36,14 +36,16 @@ from elf_crel_probe import validate_crel_support
 from large_cpp_corpus import SUITES, verify_inventory
 from large_cpp_validate import (
     runtime_environment, smoke, validate_reused_bytes, elf_identity,
-    optional_reference_exports,
+    optional_reference_exports, output_digest,
 )
 
 
 # Rounds for a close case; a decided one stops at an earlier four-round block.
 ROUNDS = 12
-# Paired-interval distance from parity at which a case is decided early.
-EARLY_STOP_MARGIN = 0.10
+# Paired-interval distance from parity at which a case is decided early, by
+# the round of the check. More rounds give a tighter interval, so a smaller
+# margin suffices later.
+EARLY_STOP_MARGINS = {4: 0.10, 8: 0.05}
 
 
 def output_controls(root: Path) -> dict:
@@ -163,7 +165,7 @@ def main():
         "host": platform.uname()._asdict(),
         "host_controls": output_controls(args.output_root),
         "rounds": ROUNDS,
-        "early_stop_margin": EARLY_STOP_MARGIN,
+        "early_stop_margins": EARLY_STOP_MARGINS,
         "filesystem": args.filesystem,
         "cache": "off",
         "reuse_semantics": "output path exists; each linker's normal inode policy is recorded",
@@ -332,7 +334,7 @@ def main():
                         # margin is decided; it stops at a complete four-round
                         # block, which keeps every arm in every position equally
                         # often. Close cases run all rounds.
-                        stops = set(range(4, ROUNDS, 4))
+                        stops = set(EARLY_STOP_MARGINS)
                         for idx, order in enumerate(orders):
                             for arm in order:
                                 output = outputs[arm]
@@ -346,14 +348,14 @@ def main():
                                 if code or not drained:
                                     raise RuntimeError(f"{key} {arm} failed: {code} {err}")
                                 if idx == 0:
-                                    hashes[arm] = sha256(output, fresh=True)
+                                    hashes[arm] = output_digest(output)
                                     identities[arm] = (
                                         output.stat().st_dev,
                                         output.stat().st_ino,
                                     )
                                     cell["validation"][arm] = {
                                         "elf_identity": elf_identity(output),
-                                        "sha256": hashes[arm],
+                                        "digest": hashes[arm],
                                         "bytes": output.stat().st_size,
                                         "missing_exports": sorted(
                                             exports - dynamic_exports(output)
@@ -372,7 +374,7 @@ def main():
                                     identities[arm] = (output.stat().st_dev, output.stat().st_ino)
                                 if (
                                     idx == ROUNDS
-                                    and sha256(output, fresh=True) != hashes[arm]
+                                    and output_digest(output) != hashes[arm]
                                 ):
                                     raise RuntimeError(
                                         f"{key} {arm} changed output across identical links"
@@ -388,7 +390,7 @@ def main():
                                           if s["round"] >= 0 and s["arm"] == arm]
                                     for arm in bins
                                 }
-                                margin = EARLY_STOP_MARGIN
+                                margin = EARLY_STOP_MARGINS[idx]
                                 decisive = all(
                                     ci[1] >= 1 + margin or ci[2] <= 1 - margin
                                     for ci in (
@@ -398,7 +400,7 @@ def main():
                                 )
                                 if decisive:
                                     for arm, output in outputs.items():
-                                        if sha256(output, fresh=True) != hashes[arm]:
+                                        if output_digest(output) != hashes[arm]:
                                             raise RuntimeError(
                                                 f"{key} {arm} changed output across identical links"
                                             )

@@ -389,7 +389,8 @@ workloads still run. Any failure keeps the report incomplete and exits nonzero.
 
 A close case runs twelve rounds. After each complete four-round block (every arm in
 every position equally often), a case whose paired 95% interval for every rival
-clears parity by 10% in either direction is decided and stops; its report
+clears parity by 10% after four rounds, or by 5% after eight, in either
+direction is decided and stops; its report
 records `early_stop_round`. Close cases run every round, and output stability
 is still checked on the last round run. Most cases win by far more than the
 margin, so this removes most of a full run's links without touching the ones
