@@ -122,12 +122,13 @@ pub fn discard_pages(out: &mut [u8]) {
                 }
             }
         };
-        std::thread::scope(|scope| {
-            for _ in 1..WORKERS.min(chunks) {
-                scope.spawn(discard);
-            }
+        // A pool worker needs no new stack: spawning a thread maps one,
+        // which waits for the first chunk's advice to release the mmap lock.
+        if WORKERS.min(chunks) > 1 {
+            rayon::join(discard, discard);
+        } else {
             discard();
-        });
+        }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = out;
