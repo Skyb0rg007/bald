@@ -220,10 +220,14 @@ impl MemoryPolicy {
             .saturating_add(total_input_bytes.saturating_div(8))
             .saturating_add(32 << 20)
             .div_ceil(1 << 20);
-        let bucketed = predicted_mib
-            .div_ceil(256)
-            .saturating_mul(256)
-            .clamp(512, 2_048);
+        // Smaller estimates keep 64 MiB steps: truncating a prepared excess
+        // drops its dirty pages serially (Firefox release: 226 MiB image,
+        // 512 MiB previously prepared).
+        let bucketed = if predicted_mib < 448 {
+            predicted_mib.div_ceil(64).saturating_mul(64).max(256)
+        } else {
+            predicted_mib.div_ceil(256).saturating_mul(256).clamp(512, 2_048)
+        };
         if bucketed == 1_280 {
             1_024
         } else {

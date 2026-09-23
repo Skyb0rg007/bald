@@ -45,7 +45,7 @@ fn archive_rescue_stays_behind_the_existing_policy() {
 
 #[test]
 fn giant_output_reservation_tracks_total_input_volume() {
-    assert_eq!(MEMORY_POLICY.layout_prepopulate_mib(1 << 30), 512);
+    assert_eq!(MEMORY_POLICY.layout_prepopulate_mib(1 << 30), 448);
     assert_eq!(MEMORY_POLICY.layout_prepopulate_mib(2300 << 20), 1024);
     assert_eq!(MEMORY_POLICY.layout_prepopulate_mib(3 << 30), 1024);
     assert_eq!(MEMORY_POLICY.layout_prepopulate_mib(4600 << 20), 1792);
@@ -60,11 +60,11 @@ fn front_sparse_moderate_links_use_a_bounded_reservation() {
     );
     assert_eq!(
         MEMORY_POLICY.layout_prepopulate_mib_for_shape(395, 652_960_098, 2 << 20),
-        512
+        320
     );
     assert_eq!(
         MEMORY_POLICY.layout_prepopulate_mib_for_shape(500, 652_960_098, 973_568),
-        512
+        320
     );
     assert_eq!(
         MEMORY_POLICY.layout_prepopulate_mib_for_shape(395, 800 << 20, 973_568),
