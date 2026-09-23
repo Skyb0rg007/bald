@@ -2,7 +2,7 @@
 use bald_parallel_write::SharedMut;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 /// Refinement only splits existing classes.
 /// Input classes must name the earliest node in each exact initial partition;
@@ -20,11 +20,7 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
 ) -> Vec<u32> {
     let n = classes.len();
     assert!(u32::try_from(n).is_ok(), "partition node count exceeds u32");
-    let mut sizes = vec![0u32; n];
-    for &class in &classes {
-        sizes[class as usize] += 1;
-    }
-    let mut active: Vec<_> = (0..n).filter(|&i| sizes[classes[i] as usize] > 1).collect();
+    let (active, _) = shared_nodes(&classes);
     if active.is_empty() {
         return classes;
     }
@@ -36,21 +32,27 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
         |i| hash(active[i], &classes),
         |a, b| classes[active[a]] == classes[active[b]] && equal(active[a], active[b], &classes),
     );
-    let mut changed = false;
-    for (i, &node) in active.iter().enumerate() {
-        let class = active[next[i] as usize] as u32;
-        changed |= classes[node] != class;
-        classes[node] = class;
-    }
+    let view = SharedMut::new(&mut classes);
+    // Every node must be written, so no short-circuiting `any`.
+    let changed = active
+        .par_iter()
+        .enumerate()
+        .map(|(i, &node)| {
+            let class = active[next[i] as usize] as u32;
+            // SAFETY: active nodes are distinct, so each is read and written
+            // by this iteration only.
+            unsafe {
+                let changed = view.as_mut_ptr().add(node).read() != class;
+                view.write(node, class);
+                changed
+            }
+        })
+        .reduce(|| false, |a, b| a | b);
     if !changed {
         return classes;
     }
     drop(next);
-    sizes.fill(0);
-    for &class in &classes {
-        sizes[class as usize] += 1;
-    }
-    active.retain(|&i| sizes[classes[i] as usize] > 1);
+    let (mut active, live) = shared_nodes(&classes);
     if active.is_empty() {
         return classes;
     }
@@ -60,7 +62,7 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
     // and the order within one target's dependents never matters: scheduling
     // visits whole classes and sorts the next active set. Both passes over the
     // edges therefore run in parallel.
-    let live_target = |target: usize| sizes[classes[target] as usize] > 1;
+    let live_target = |target: usize| live[target];
     let counts: Vec<AtomicU32> = (0..=n).into_par_iter().map(|_| AtomicU32::new(0)).collect();
     active.par_iter().for_each(|&node| {
         for target in dependencies(node) {
@@ -73,9 +75,7 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
         .into_par_iter()
         .map(|count| count.into_inner() as usize)
         .collect();
-    for i in 0..n {
-        offsets[i + 1] += offsets[i];
-    }
+    prefix_sums(&mut offsets);
     let slots: Vec<AtomicU32> = (0..offsets[n])
         .into_par_iter()
         .map(|_| AtomicU32::new(0))
@@ -94,7 +94,7 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
     });
     drop(cursors);
     let dependents: Vec<u32> = slots.into_par_iter().map(AtomicU32::into_inner).collect();
-    drop(sizes);
+    drop(live);
     // Intrusive membership lists let a split rebuild only the classes visited
     // in this round. Every active class contains all its current members.
     let mut heads = vec![u32::MAX; n];
@@ -162,6 +162,59 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
         std::mem::swap(&mut active, &mut next_active);
     }
     classes
+}
+
+/// Nodes whose class has another member, in order, and that membership per
+/// node. A class is named by its earliest member, whose own class is itself,
+/// so any other node naming a class marks it shared.
+fn shared_nodes(classes: &[u32]) -> (Vec<usize>, Vec<bool>) {
+    let n = classes.len();
+    let shared: Vec<AtomicBool> = (0..n)
+        .into_par_iter()
+        .map(|_| AtomicBool::new(false))
+        .collect();
+    classes.par_iter().enumerate().for_each(|(node, &class)| {
+        let class = class as usize;
+        // Load first: a large class would otherwise contend on one line.
+        if node != class && !shared[class].load(Ordering::Relaxed) {
+            shared[class].store(true, Ordering::Relaxed);
+        }
+    });
+    let live: Vec<bool> = (0..n)
+        .into_par_iter()
+        .map(|node| classes[node] as usize != node || shared[node].load(Ordering::Relaxed))
+        .collect();
+    let active = (0..n).into_par_iter().filter(|&node| live[node]).collect();
+    (active, live)
+}
+
+/// Replace each value with the sum of it and every value before it.
+fn prefix_sums(values: &mut [usize]) {
+    const CHUNK: usize = 1 << 16;
+    let totals: Vec<usize> = values
+        .par_chunks_mut(CHUNK)
+        .map(|chunk| {
+            let mut sum = 0;
+            for value in chunk {
+                sum += *value;
+                *value = sum;
+            }
+            sum
+        })
+        .collect();
+    let mut base = 0;
+    let bases: Vec<usize> = totals
+        .iter()
+        .map(|total| {
+            let start = base;
+            base += total;
+            start
+        })
+        .collect();
+    values
+        .par_chunks_mut(CHUNK)
+        .zip(bases)
+        .for_each(|(chunk, base)| chunk.iter_mut().for_each(|value| *value += base));
 }
 
 /// Partition at most u32::MAX nodes by exact equality, using hashes as buckets.
