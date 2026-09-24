@@ -37,9 +37,10 @@ use anyhow::{Context, Result, bail};
 use bald_elf::{
     DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_WIDENED_ELF32, ELF_MAGIC, ELFCLASS32,
     ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EM_386, EM_ARM, EM_LOONGARCH, EM_RISCV, ET_DYN, ET_EXEC,
-    ET_REL, EV_CURRENT, SHF_COMPRESSED, SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC,
-    SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_GROUP, SHT_HASH,
-    SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    ET_REL, EV_CURRENT, SHF_ALLOC, SHF_COMPRESSED, SHN_LORESERVE, SHN_XINDEX, SHT_CREL,
+    SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
+    SHT_GROUP, SHT_HASH, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_STRTAB,
+    SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
 use bald_elf_byteorder::get32;
@@ -86,21 +87,63 @@ fn u32_at<const BE: bool>(d: &[u8], o: usize) -> Result<u32> {
     Ok(if BE { v.swap_bytes() } else { v })
 }
 
+/// Which section contents a widened image carries. Every section keeps its
+/// header either way; one whose content no reader of this image looks at
+/// is left empty rather than copied, since widening is a copy of the file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// An object to link: everything.
+    All,
+    /// An archive member being summarized for extraction: its symbol and
+    /// string tables (and any GCC LTO symbol table). A member that joins
+    /// the link is widened again, whole, when it is parsed.
+    Symbols,
+    /// A shared library to link against, which is read for its dynamic
+    /// symbols, `.dynamic` and version tables alone: its code, data and
+    /// debug information would be copied for nothing.
+    Dynamic,
+}
+
 /// Widen a 32-bit ELF relocatable object into the 64-bit object bald reads.
 ///
-/// Only ET_REL is handled: a 32-bit shared library or executable on the link
-/// line would be an input bald cannot use anyway.
+/// A shared library (or executable) widens too, for the tables a link
+/// against it reads.
 pub fn widen<'link>(
     storage: &'link LinkStorage,
     name: &str,
     data: &'link [u8],
 ) -> Result<&'link [u8]> {
+    widen_keeping(storage, name, data, Keep::All)
+}
+
+/// Transcode an archive member for its symbol summary: like `transcode`,
+/// but a 32-bit member's section contents other than its symbol and string
+/// tables stay behind. Most members of a C library are never extracted, and
+/// copying each one's code to read its symbols cost more than the scan.
+pub fn transcode_symbols<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+) -> Result<&'link [u8]> {
+    if data[4] == ELFCLASS32 {
+        widen_keeping(storage, name, data, Keep::Symbols)
+    } else {
+        be64::transcode(storage, name, data)
+    }
+}
+
+fn widen_keeping<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+    keep: Keep,
+) -> Result<&'link [u8]> {
     // One instantiation per byte order: the little-endian targets' widening
     // does not test the order per field.
     if data.len() > 5 && data[5] == ELFDATA2MSB {
-        widen_in::<true>(storage, name, data)
+        widen_in::<true>(storage, name, data, keep)
     } else {
-        widen_in::<false>(storage, name, data)
+        widen_in::<false>(storage, name, data, keep)
     }
 }
 
@@ -111,6 +154,7 @@ fn widen_in<'link, const BE: bool>(
     storage: &'link LinkStorage,
     name: &str,
     data: &'link [u8],
+    keep: Keep,
 ) -> Result<&'link [u8]> {
     const EHDR32: usize = 52;
     const SHDR32: usize = 40;
@@ -131,6 +175,11 @@ fn widen_in<'link, const BE: bool>(
     if !matches!(e_type, ET_REL | ET_DYN | ET_EXEC) {
         bail!("{name}: unexpected 32-bit ELF type {e_type}");
     }
+    let keep = if e_type == ET_DYN {
+        Keep::Dynamic
+    } else {
+        keep
+    };
     let e_machine = u16_at::<BE>(data, 18)?;
     // The 32-bit machines bald links big-endian: m68k, ppc32, and the
     // big-endian forms of ARM, RV32 and SH-4.
@@ -201,34 +250,113 @@ fn widen_in<'link, const BE: bool>(
         bald_binary_read::slice(data, off, size)
             .ok_or_else(|| anyhow::anyhow!("{name}: section content is outside the file"))
     };
+    // The section-name table, for the one kind of content a summary keeps
+    // by name.
+    let shstr = match keep {
+        Keep::Symbols => headers
+            .get(shstrndx)
+            .map(content)
+            .transpose()?
+            .unwrap_or(&[]),
+        Keep::All | Keep::Dynamic => &[],
+    };
+    let kept = |i: usize, h: &[u32; 10]| match keep {
+        Keep::All => true,
+        Keep::Symbols => {
+            matches!(h[1], SHT_SYMTAB | SHT_STRTAB | SHT_SYMTAB_SHNDX)
+                || shstr
+                    .get(h[0] as usize..)
+                    .is_some_and(|name| name.starts_with(b".gnu.lto_"))
+        }
+        Keep::Dynamic => match h[1] {
+            SHT_DYNSYM | SHT_DYNAMIC | SHT_GNU_VERSYM | SHT_GNU_VERDEF | SHT_GNU_VERNEED
+            | SHT_HASH | SHT_GNU_HASH => true,
+            // `.dynstr` is allocated; `.strtab` is not.
+            SHT_STRTAB => u64::from(h[2]) & SHF_ALLOC != 0 || i == shstrndx,
+            _ => false,
+        },
+    };
 
     // Lay the 64-bit image out: header, then each section's content in the
-    // order it already has, then the section header table.
-    let mut out: Vec<u8> = Vec::with_capacity(data.len() * 2 + 1024);
-    out.resize(size_of::<Ehdr>(), 0);
+    // order it already has, then the section header table. Sizes first, so
+    // the image is written once, straight into the arena.
     let mut new_off = vec![0u64; shnum];
     let mut new_size = vec![0u64; shnum];
     let mut new_type = vec![0u32; shnum];
     let mut new_entsize = vec![0u64; shnum];
+    let mut kept_content: Vec<&'link [u8]> = vec![&[]; shnum];
+    // This is an internal parse image, not the final ELF file. Its table
+    // records need native alignment, while sh_addralign remains the
+    // section's semantic alignment for final layout. Padding this byte
+    // buffer to an untrusted sh_addralign let a tiny ELF32 object demand
+    // gigabytes of transient storage before validation reached layout.
+    let mut len = size_of::<Ehdr>();
     for (i, h) in headers.iter().enumerate() {
-        let (sh_type, sh_info) = (h[1], h[7]);
+        let sh_type = h[1];
         new_type[i] = sh_type;
-        // This is an internal parse image, not the final ELF file. Its table
-        // records need native alignment, while sh_addralign remains the
-        // section's semantic alignment for final layout. Padding this byte
-        // buffer to an untrusted sh_addralign let a tiny ELF32 object demand
-        // gigabytes of transient storage before validation reached layout.
-        let align = 8u64;
-        let pad = (align - (out.len() as u64 % align)) % align;
-        out.resize(out.len() + pad as usize, 0);
-        new_off[i] = out.len() as u64;
-        match sh_type {
+        len = len.next_multiple_of(8);
+        new_off[i] = len as u64;
+        let raw = if kept(i, h) { content(h)? } else { &[] };
+        kept_content[i] = raw;
+        let (size, entsize) = match sh_type {
             SHT_SYMTAB | SHT_DYNSYM => {
-                let raw = content(h)?;
                 if raw.len() % SYM32 != 0 {
                     bail!("{name}: symbol table is not a whole number of entries");
                 }
-                for e in raw.chunks_exact(SYM32) {
+                (
+                    raw.len() / SYM32 * size_of::<Sym>(),
+                    size_of::<Sym>() as u64,
+                )
+            }
+            SHT_CREL => bail!("{name}: ELF32 CREL relocations are not supported"),
+            SHT_REL | SHT_RELA => {
+                let stride = if sh_type == SHT_REL { 8 } else { 12 };
+                if raw.len() % stride != 0 {
+                    bail!("{name}: relocation table is not a whole number of entries");
+                }
+                new_type[i] = SHT_RELA;
+                (
+                    raw.len() / stride * size_of::<Rela>(),
+                    size_of::<Rela>() as u64,
+                )
+            }
+            // .dynamic: eight-byte tag/value pairs become sixteen.
+            SHT_DYNAMIC => {
+                if !raw.len().is_multiple_of(8) {
+                    bail!("{name}: dynamic table is not a whole number of entries");
+                }
+                (raw.len() / 8 * size_of::<Dyn>(), size_of::<Dyn>() as u64)
+            }
+            SHT_NOBITS => (0, h[9] as u64),
+            // Group sections and the extended index table are arrays of u32
+            // at either width; everything else has no entry size the linker
+            // acts on.
+            SHT_GROUP | SHT_SYMTAB_SHNDX => (raw.len(), 4),
+            _ => (raw.len(), h[9] as u64),
+        };
+        new_entsize[i] = entsize;
+        new_size[i] = match sh_type {
+            SHT_NOBITS => h[5] as u64,
+            _ => size as u64,
+        };
+        len += size;
+    }
+    let shoff = len.next_multiple_of(8);
+    let total = shoff + shnum * size_of::<Shdr>();
+    // Zero-filled, so alignment padding needs no writes.
+    let out = storage.with_arena(|arena| arena.alloc(total));
+
+    for (i, h) in headers.iter().enumerate() {
+        let raw = kept_content[i];
+        let at = new_off[i] as usize;
+        let sh_type = h[1];
+        match sh_type {
+            SHT_SYMTAB | SHT_DYNSYM => {
+                let dst = &mut out[at..at + raw.len() / SYM32 * size_of::<Sym>()];
+                for (e, slot) in raw
+                    .chunks_exact(SYM32)
+                    .zip(dst.chunks_exact_mut(size_of::<Sym>()))
+                {
                     let sym = Sym {
                         st_name: u32_at::<BE>(e, 0)?,
                         st_info: e[12],
@@ -237,34 +365,35 @@ fn widen_in<'link, const BE: bool>(
                         st_value: u32_at::<BE>(e, 4)? as u64,
                         st_size: u32_at::<BE>(e, 8)? as u64,
                     };
-                    out.extend_from_slice(bytemuck::bytes_of(&sym));
+                    slot.copy_from_slice(bytemuck::bytes_of(&sym));
                 }
-                new_entsize[i] = size_of::<Sym>() as u64;
             }
-            SHT_CREL => bail!("{name}: ELF32 CREL relocations are not supported"),
             SHT_REL | SHT_RELA => {
-                let raw = content(h)?;
                 let stride = if sh_type == SHT_REL { 8 } else { 12 };
-                if raw.len() % stride != 0 {
-                    bail!("{name}: relocation table is not a whole number of entries");
+                // REL keeps its addend in the content, in the target's
+                // order and instruction encoding; big-endian REL is armeb's.
+                if BE && stride == 8 && !arm && !raw.is_empty() {
+                    bail!("{name}: big-endian REL relocations are not supported");
                 }
                 // The section these relocations apply to, whose bytes hold
                 // the addends.
-                let target = headers
-                    .get(sh_info as usize)
-                    .map(content)
-                    .transpose()?
-                    .unwrap_or(&[]);
-                for e in raw.chunks_exact(stride) {
+                let target = if raw.is_empty() {
+                    &[]
+                } else {
+                    headers
+                        .get(h[7] as usize)
+                        .map(content)
+                        .transpose()?
+                        .unwrap_or(&[])
+                };
+                let dst = &mut out[at..at + raw.len() / stride * size_of::<Rela>()];
+                for (e, slot) in raw
+                    .chunks_exact(stride)
+                    .zip(dst.chunks_exact_mut(size_of::<Rela>()))
+                {
                     let r_offset = u32_at::<BE>(e, 0)?;
                     let info = u32_at::<BE>(e, 4)?;
                     let (sym, rtype) = (info >> 8, info & 0xff);
-                    // REL keeps its addend in the content, in the target's
-                    // order and instruction encoding; big-endian REL is
-                    // armeb's.
-                    if BE && stride == 8 && !arm {
-                        bail!("{name}: big-endian REL relocations are not supported");
-                    }
                     let addend = if sh_addends {
                         if addend_in_place(rtype) {
                             let at = r_offset as usize;
@@ -279,43 +408,24 @@ fn widen_in<'link, const BE: bool>(
                         // ARM's addend is often an instruction immediate.
                         bald_elf_arm::rel_addend::<BE>(rtype, target, r_offset as usize)
                     } else {
-                        match i386_rel_addend_width(rtype) {
-                            None => 0,
-                            Some(w) => {
-                                let at = r_offset as usize;
-                                match w {
-                                    1 => target.get(at).map_or(0, |&b| b as i8 as i64),
-                                    2 => bald_binary_read::read_i16_le(target, at)
-                                        .map_or(0, |value| value as i64),
-                                    4 => bald_binary_read::read_i32_le(target, at)
-                                        .map_or(0, |value| value as i64),
-                                    // A relocation pointing outside its
-                                    // section is malformed; the parser will
-                                    // reject it in its own terms.
-                                    _ => 0,
-                                }
-                            }
-                        }
+                        i386_rel_addend(rtype, target, r_offset as usize)
                     };
                     let rela = Rela {
                         r_offset: r_offset as u64,
                         r_info: ((sym as u64) << 32) | rtype as u64,
                         r_addend: addend,
                     };
-                    out.extend_from_slice(bytemuck::bytes_of(&rela));
+                    slot.copy_from_slice(bytemuck::bytes_of(&rela));
                 }
-                new_type[i] = SHT_RELA;
-                new_entsize[i] = size_of::<Rela>() as u64;
             }
-            // .dynamic: eight-byte tag/value pairs become sixteen. The two
-            // tags whose VALUE is a structure size have to be restated at
-            // the width they now describe.
+            // The two tags whose VALUE is a structure size have to be
+            // restated at the width they now describe.
             SHT_DYNAMIC => {
-                let raw = content(h)?;
-                if !raw.len().is_multiple_of(8) {
-                    bail!("{name}: dynamic table is not a whole number of entries");
-                }
-                for e in raw.chunks_exact(8) {
+                let dst = &mut out[at..at + raw.len() / 8 * size_of::<Dyn>()];
+                for (e, slot) in raw
+                    .chunks_exact(8)
+                    .zip(dst.chunks_exact_mut(size_of::<Dyn>()))
+                {
                     let tag = u32_at::<BE>(e, 0)? as i32 as i64;
                     let mut val = u32_at::<BE>(e, 4)? as u64;
                     if tag == DT_SYMENT {
@@ -327,36 +437,19 @@ fn widen_in<'link, const BE: bool>(
                         d_tag: tag,
                         d_val: val,
                     };
-                    out.extend_from_slice(bytemuck::bytes_of(&d));
+                    slot.copy_from_slice(bytemuck::bytes_of(&d));
                 }
-                new_entsize[i] = size_of::<Dyn>() as u64;
             }
-            SHT_NOBITS => {
-                new_off[i] = out.len() as u64;
-            }
+            SHT_NOBITS => {}
             _ => {
-                let at = out.len();
-                out.extend_from_slice(content(h)?);
+                let dst = &mut out[at..at + raw.len()];
+                dst.copy_from_slice(raw);
                 if BE {
-                    swap_verbatim_table(&mut out[at..], sh_type, h[2]);
+                    swap_verbatim_table(dst, sh_type, h[2]);
                 }
-                // Group sections and the extended index table are arrays of
-                // u32 at either width; everything else has no entry size the
-                // linker acts on.
-                new_entsize[i] = match sh_type {
-                    SHT_GROUP | SHT_SYMTAB_SHNDX => 4,
-                    _ => h[9] as u64,
-                };
             }
         }
-        new_size[i] = match sh_type {
-            SHT_NOBITS => h[5] as u64,
-            _ => out.len() as u64 - new_off[i],
-        };
     }
-    let pad = (8 - (out.len() % 8)) % 8;
-    out.resize(out.len() + pad, 0);
-    let shoff = out.len() as u64;
     for (i, h) in headers.iter().enumerate() {
         let sh = Shdr {
             sh_name: h[0],
@@ -370,7 +463,8 @@ fn widen_in<'link, const BE: bool>(
             sh_addralign: h[8] as u64,
             sh_entsize: new_entsize[i],
         };
-        out.extend_from_slice(bytemuck::bytes_of(&sh));
+        let at = shoff + i * size_of::<Shdr>();
+        out[at..at + size_of::<Shdr>()].copy_from_slice(bytemuck::bytes_of(&sh));
     }
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
@@ -389,7 +483,7 @@ fn widen_in<'link, const BE: bool>(
         e_version: 1,
         e_entry: 0,
         e_phoff: 0,
-        e_shoff: shoff,
+        e_shoff: shoff as u64,
         e_flags,
         e_ehsize: size_of::<Ehdr>() as u16,
         e_phentsize: size_of::<Phdr>() as u16,
@@ -409,13 +503,23 @@ fn widen_in<'link, const BE: bool>(
     out[..size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&ehdr));
     // Section 0 carries the overflow counts when the 16-bit fields cannot.
     if shnum >= SHN_LORESERVE as usize {
-        let zero = shoff as usize;
-        out[zero + 32..zero + 40].copy_from_slice(&(shnum as u64).to_le_bytes());
-        out[zero + 40..zero + 44].copy_from_slice(&(shstrndx as u32).to_le_bytes());
+        out[shoff + 32..shoff + 40].copy_from_slice(&(shnum as u64).to_le_bytes());
+        out[shoff + 40..shoff + 44].copy_from_slice(&(shstrndx as u32).to_le_bytes());
     }
+    Ok(out)
+}
 
-    // Into the arena, where it lives as long as the mapped inputs do.
-    Ok(storage.with_arena(|arena| arena.aligned_copy(&out)))
+/// An i386 REL addend: the bytes the relocation will overwrite.
+fn i386_rel_addend(rtype: u32, target: &[u8], at: usize) -> i64 {
+    match i386_rel_addend_width(rtype) {
+        None => 0,
+        Some(1) => target.get(at).map_or(0, |&b| b as i8 as i64),
+        Some(2) => bald_binary_read::read_i16_le(target, at).map_or(0, |value| value as i64),
+        Some(4) => bald_binary_read::read_i32_le(target, at).map_or(0, |value| value as i64),
+        // A relocation pointing outside its section is malformed; the parser
+        // will reject it in its own terms.
+        Some(_) => 0,
+    }
 }
 
 /// The tables a 32-bit file carries at the width they have in a 64-bit one,
