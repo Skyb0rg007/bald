@@ -1392,13 +1392,11 @@ fn compatibility_flags_are_classified_by_effect() {
     ] {
         t.link_ok(&[flag]);
     }
-    for flag in ["--warn-backrefs"] {
-        let (_, out) = t.link(&[flag]);
-        assert!(
-            !out.status.success(),
-            "{flag} was silently accepted even though Bald does not implement it"
-        );
-    }
+    let (_, out) = t.link(&["--warn-backrefs"]);
+    assert!(
+        !out.status.success(),
+        "--warn-backrefs was silently accepted even though Bald does not implement it"
+    );
 }
 
 #[test]
