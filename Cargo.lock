@@ -4848,6 +4848,7 @@ dependencies = [
  "bald-layout-types",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "rayon",
  "rustc-hash",
 ]
 

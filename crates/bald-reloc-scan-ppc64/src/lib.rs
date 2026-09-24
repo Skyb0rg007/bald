@@ -234,11 +234,16 @@ fn ifunc_target(
 /// `flags & STO_PPC64_LOCAL_MASK` reads back as an st_other. The other
 /// targets leave these bits clear.
 pub fn record_local_entries(files: &[FileRef], resolution: &Resolution, flags: &mut [u8]) {
-    for (flag, global) in flags.iter_mut().zip(&resolution.globals) {
-        if let Definition::Section(r) = global.def {
-            *flag |= files[r.file.index()].symbols[r.sym.index()].st_other & STO_PPC64_LOCAL_MASK;
-        }
-    }
+    use rayon::prelude::*;
+    flags
+        .par_iter_mut()
+        .zip(&resolution.globals)
+        .for_each(|(flag, global)| {
+            if let Definition::Section(r) = global.def {
+                *flag |=
+                    files[r.file.index()].symbols[r.sym.index()].st_other & STO_PPC64_LOCAL_MASK;
+            }
+        });
 }
 
 #[doc(hidden)]

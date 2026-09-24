@@ -852,3 +852,115 @@ fn range_extension_thunks_bridge_far_calls() {
         p.expect(&exe, HELLO_OUT);
     }
 }
+
+/// A static PIE relocates itself: the cross glibc here has no static-PIE
+/// startup (`rcrt1.o`), so the program does it the way that startup would,
+/// from `_DYNAMIC`, then calls through and prints from relocated pointers.
+/// And `--emit-relocs` keeps the relocations of a program that still runs.
+#[test]
+fn static_pie_relocates_itself_and_emit_relocs_keeps_relocations() {
+    let Some(p) = setup() else { return };
+    let src = p.write("spie.c", SPIE);
+    let obj = p.t.path("spie.o");
+    let output = Command::new(GCC)
+        .args([
+            "-O2",
+            "-fPIE",
+            "-fno-stack-protector",
+            "-nostdlib",
+            "-c",
+            "-o",
+        ])
+        .arg(&obj)
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let exe = p.t.path("spie");
+    let output = Command::new(bald_test_support_base::bald_executable())
+        .args(["-static", "-pie", "--no-dynamic-linker", "-o"])
+        .arg(&exe)
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(tool(readelf(), &["-h"], &exe).contains("DYN (Position-Independent"));
+    assert!(
+        dynamic_relocations(&exe)
+            .iter()
+            .filter(|(kind, _)| kind == "R_PPC64_RELATIVE")
+            .count()
+            >= 2
+    );
+    p.expect(&exe, "static-pie ok");
+
+    let hello = p.write("hello.c", HELLO);
+    let exe = p.build("emit", GCC, &["-O2", "-Wl,--emit-relocs"], &[&hello]);
+    p.expect(&exe, HELLO_OUT);
+    assert!(tool(readelf(), &["-rW"], &exe).contains("R_PPC64_TOC16_HA"));
+}
+
+const SPIE: &str = r#"
+/* A freestanding static PIE that relocates itself, as glibc's rcrt1.o would. */
+typedef unsigned long u64;
+typedef struct { long tag; u64 val; } Dyn;
+typedef struct { u64 offset, info; long addend; } Rela;
+
+extern const Dyn _DYNAMIC[] __attribute__((visibility("hidden")));
+extern const char __ehdr_start[] __attribute__((visibility("hidden")));
+
+static long sys_write(long fd, const void *buf, u64 len) {
+    register long r0 __asm__("r0") = 4;
+    register long r3 __asm__("r3") = fd;
+    register long r4 __asm__("r4") = (long)buf;
+    register long r5 __asm__("r5") = (long)len;
+    __asm__ volatile("sc" : "+r"(r0), "+r"(r3), "+r"(r4), "+r"(r5) : : "memory", "cr0", "r6",
+                     "r7", "r8", "r9", "r10", "r11", "r12");
+    return r3;
+}
+
+static void sys_exit(long code) {
+    register long r0 __asm__("r0") = 1;
+    register long r3 __asm__("r3") = code;
+    __asm__ volatile("sc" : : "r"(r0), "r"(r3));
+    __builtin_unreachable();
+}
+
+static int answer(void) { return 42; }
+static const char message[] = "static-pie ok\n";
+/* Data holding addresses: each needs an R_PPC64_RELATIVE at run time. */
+int (*const table[])(void) = {answer};
+const char *const text = message;
+
+__attribute__((used)) void _start_c(void) {
+    u64 base = (u64)__ehdr_start;
+    const Rela *rela = 0;
+    u64 size = 0;
+    for (const Dyn *d = _DYNAMIC; d->tag; d++) {
+        if (d->tag == 7) rela = (const Rela *)(base + d->val);
+        if (d->tag == 8) size = d->val;
+    }
+    for (u64 i = 0; rela && i < size / sizeof(Rela); i++)
+        if ((rela[i].info & 0xffffffff) == 22)
+            *(u64 *)(base + rela[i].offset) = base + rela[i].addend;
+    const char *s = text;
+    u64 n = 0;
+    while (s[n]) n++;
+    sys_write(1, s, n);
+    sys_exit(table[0]() == 42 ? 0 : 1);
+}
+
+/* The kernel enters with r12 = the entry address: set r2 from it. */
+__asm__(".text\n.globl _start\n.type _start,@function\n_start:\n"
+        " addis 2,12,.TOC.-_start@ha\n addi 2,2,.TOC.-_start@l\n"
+        " .localentry _start,.-_start\n"
+        " li 0,0\n stdu 1,-64(1)\n bl _start_c\n nop\n");
+"#;

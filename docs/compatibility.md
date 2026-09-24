@@ -1014,7 +1014,14 @@ reader and an object whose e_flags say ELFv1 by name.
   synthetic archive member offered to every ppc64 link and taken only if
   something names one of them.
 - Default image base `0x10000000` and maximum page size 64 KiB, GNU ld's.
-  `--gc-sections`, `--icf`, `-r` and `--emit-relocs` work as elsewhere.
+  `--gc-sections`, `--icf`, `-r`, `--emit-relocs` and static PIE work as
+  elsewhere. `--emit-relocs` keeps the relocations of a rewritten TLS
+  sequence as the compiler wrote them (GNU ld rewrites them too).
+- **Not done:** GNU ld's `.toc` optimizations (turning an `addis`/`ld`
+  through a `.toc` entry into `addis`/`addi`, and dropping unused entries)
+  and lld's `pld` → `pla` relaxation, which mold does not do either; the
+  `__tls_get_addr_opt` fast path; and multiple TOCs for a `.got` and `.toc`
+  beyond the 64 KiB that small-model (`R_PPC64_TOC16_DS`) code can reach.
 
 The tests link real glibc C and C++ programs with the cross GCC driving bald
 and run them under `qemu-ppc64le`: static, PIE, non-PIE, lazily and eagerly
@@ -1024,8 +1031,10 @@ thrown across a library; LD_PRELOAD interposition of a library's call to its
 own export; copy relocations; `-Os` save/restore routines; `-r` output
 relinked by both bald and GNU ld; GC plus ICF; Power10 programs, static and
 dynamic, with PC-relative TLS rewritten in executables, and Power10 and TOC
-code calling each other directly (under `qemu -cpu power10`); and range
-thunks, with the branch range shrunk so ordinary programs need them. The
+code calling each other directly (under `qemu -cpu power10`); range
+thunks, with the branch range shrunk so ordinary programs need them; and a
+freestanding static PIE that relocates itself (the cross glibc has no
+static-PIE startup to test with). The
 symbolic dynamic relocations of each output match GNU ld's for the same
 inputs.
 
