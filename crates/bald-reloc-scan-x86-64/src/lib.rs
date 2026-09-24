@@ -239,6 +239,7 @@ impl Demands {
             ifunc_targets: self.ifuncs,
             imports: self.imports,
             absolute_sites: self.absolute,
+            notoc_plt: false,
         }
     }
 }

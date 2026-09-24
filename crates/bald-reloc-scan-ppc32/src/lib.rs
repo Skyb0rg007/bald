@@ -290,5 +290,6 @@ pub fn scan_file_ppc32(
         ifunc_targets: itargets,
         imports,
         absolute_sites: absolute,
+        notoc_plt: false,
     })
 }

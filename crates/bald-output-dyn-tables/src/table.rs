@@ -67,6 +67,8 @@ pub struct TableLayout<'a> {
     pub dt_flags: u64,
     pub dt_flags_1: u64,
     pub dyn_count: u64,
+    /// `DT_PPC64_OPT`'s `PPC64_OPT_MULTI_TOC` (see `DynamicMetadata`).
+    pub ppc64_multi_toc: bool,
 }
 
 #[inline]
@@ -232,7 +234,8 @@ pub fn write(
             // ELFv1 has no PLT optimizations to announce; GNU ld and mold
             // write no DT_PPC64_OPT there.
             if arch == Arch::Ppc64 {
-                push(&mut entries, bald_elf_ppc64::DT_PPC64_OPT, 0);
+                let opt = u64::from(layout.ppc64_multi_toc) * bald_elf_ppc64::PPC64_OPT_MULTI_TOC;
+                push(&mut entries, bald_elf_ppc64::DT_PPC64_OPT, opt);
             }
         }
     }

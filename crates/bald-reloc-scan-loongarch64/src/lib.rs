@@ -373,5 +373,6 @@ pub fn scan_file_loongarch64(
         ifunc_targets: itargets,
         imports,
         absolute_sites: abs64,
+        notoc_plt: false,
     })
 }

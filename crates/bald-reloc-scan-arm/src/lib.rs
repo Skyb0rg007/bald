@@ -212,5 +212,6 @@ pub fn scan_file_arm(
         ifunc_targets: itargets,
         imports,
         absolute_sites: absolute,
+        notoc_plt: false,
     })
 }

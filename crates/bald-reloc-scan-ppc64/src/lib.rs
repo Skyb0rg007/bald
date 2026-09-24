@@ -282,6 +282,7 @@ pub fn scan_file_ppc64<A: Abi>(
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
     let mut abs64 = Vec::new();
+    let mut ppc64_notoc_plt = false;
     let symbol_name =
         |si: usize| String::from_utf8_lossy(obj.sym_name(&obj.symbols[si])).into_owned();
     for (shndx, placement) in placements.iter().enumerate() {
@@ -361,6 +362,7 @@ pub fn scan_file_ppc64<A: Abi>(
                     }
                     if interposable && let Some(g) = gidx {
                         imports.push((g, ImportKind::PltCall));
+                        ppc64_notoc_plt |= rtype == R_PPC64_REL24_NOTOC;
                     }
                 }
                 R_PPC64_GOT16
@@ -474,5 +476,6 @@ pub fn scan_file_ppc64<A: Abi>(
         ifunc_targets: itargets,
         imports,
         absolute_sites: abs64,
+        notoc_plt: ppc64_notoc_plt,
     })
 }

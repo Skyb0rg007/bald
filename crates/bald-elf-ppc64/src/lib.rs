@@ -99,6 +99,9 @@ pub const DT_PPC64_GLINK: i64 = 0x7000_0000;
 /// for (`__tls_get_addr_opt`, local-entry calls). bald makes none, and says
 /// so with a zero, as GNU ld and lld do for such a link.
 pub const DT_PPC64_OPT: i64 = 0x7000_0003;
+/// `DT_PPC64_OPT` bit: calls may arrive with another TOC pointer in r2 (or,
+/// from Power10 code, none), so glibc binds no PLT call to a local entry.
+pub const PPC64_OPT_MULTI_TOC: u64 = 2;
 
 pub const R_PPC64_NONE: u32 = 0;
 pub const R_PPC64_ADDR32: u32 = 1;

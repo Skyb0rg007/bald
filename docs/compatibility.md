@@ -1127,9 +1127,12 @@ ELFv1 is refused by name.
 - **PLT.** `.plt` holds the stubs' shared `mtctr r12; bctr`, mold's
   lazy-binding resolver and one glink stub per entry; `DT_PPC64_GLINK`
   points 32 bytes before the first, where glibc looks, and the loader fills
-  `.got.plt` (the psABI's `.plt`) itself. `DT_PPC64_OPT` is 0: bald makes
-  neither the `__tls_get_addr_opt` nor the local-entry PLT optimization GNU
-  ld can. A PLT stub reads r2, so it is never a function's address: imports
+  `.got.plt` (the psABI's `.plt`) itself. bald makes neither the
+  `__tls_get_addr_opt` nor the local-entry PLT optimization GNU ld can, so
+  `DT_PPC64_OPT` is 0, except that an image with a Power10 call through the
+  PLT carries the multi-TOC bit (2), as GNU ld's does: glibc otherwise binds
+  a call within one module to the callee's local entry, which skips setting
+  up the r2 that Power10 code never holds. A PLT stub reads r2, so it is never a function's address: imports
   get no canonical PLT entry, and address references (the `.toc` pointers)
   take symbolic `R_PPC64_ADDR64` relocations, as GNU ld, lld and mold emit.
   Data a non-PIC access names directly is copy-relocated.
