@@ -1107,9 +1107,9 @@ match GNU ld's. Debian ships no SH `g++`, so C++ programs are not linked.
 **64-bit little-endian PowerPC, ELFv2 ABI** (`EM_PPC64`, e_flags ABI
 version 2; `-m elf64lppc`) links static, dynamic and position-independent
 executables, shared libraries and relocatable objects, and is inferred from
-the inputs like the other targets. Big-endian ppc64 and ELFv1 (function
-descriptors in `.opd`) are not targets: a big-endian input is refused by the
-reader and an object whose e_flags say ELFv1 by name.
+the inputs like the other targets. Big-endian ppc64 is the ELFv1 target
+described in the next section; a little-endian object whose e_flags say
+ELFv1 is refused by name.
 
 - **TOC.** `.TOC.` (what r2 holds) is `.got` + 0x8000, and `.got[0]` holds
   it, as the psABI reserves. Input `.toc` sections are placed directly after
@@ -1199,6 +1199,100 @@ freestanding static PIE that relocates itself (the cross glibc has no
 static-PIE startup to test with). The
 symbolic dynamic relocations of each output match GNU ld's for the same
 inputs.
+
+## ppc64 ELF (big-endian, ELFv1)
+
+**64-bit big-endian PowerPC, ELFv1 ABI** (`EM_PPC64` in a big-endian
+ELFCLASS64 file, e_flags ABI version 1 or 0; `-m elf64ppc`, or inferred from
+the inputs) links static and dynamic executables, PIE, shared libraries and
+relocatable objects from glibc C and C++ code. It is the ppc64le target's
+code generalized over byte order and ABI version — the relocation scan and
+writer, TLS rewrites, call planning and thunks are shared and monomorphized
+on the ABI, so the little-endian path is unchanged — plus what ELFv1 has of
+its own, following mold's `arch-ppc64v1.cc` and GNU ld where mold says
+nothing. Big-endian inputs are transcoded on the way in and every table
+written big-endian, as for s390x.
+
+- **Function descriptors.** A function symbol names its descriptor in
+  `.opd` (code address, TOC pointer, environment word), and that is the
+  value everything outside a call sees: function pointers and
+  `R_PPC64_ADDR64`, GOT slots, `.symtab` and `.dynsym`, `e_entry` (the
+  kernel reads the entry descriptor), and DT_INIT/DT_FINI, which name
+  `_init`'s and `_fini`'s descriptors by default (never the sections). A
+  `bl` to a function branches to the code the descriptor points at — the
+  value of the descriptor's own `R_PPC64_ADDR64`, in whichever object
+  defines it. mold discards the input `.opd` and synthesizes descriptors;
+  bald keeps the compiler's, and when it reads an object it splits `.opd`
+  into one section per descriptor (sharing the bytes, each with its slice of
+  `.rela.opd`) and moves references to `.opd`'s section symbol onto the
+  function at that descriptor. So garbage collection and ICF need no special
+  case: a descriptor lives while its function is named and keeps only that
+  function's code alive, and folded code keeps each function's descriptor,
+  so their addresses stay distinct. The descriptor's `R_PPC64_TOC` is
+  pointed at `.TOC.`, so it is relocated — and in a position-independent
+  output given an `R_PPC64_RELATIVE`, like the code word — as any absolute
+  reference is. A C++ object's COMDAT functions, whose descriptors clang
+  puts in the object's ungrouped `.opd`, are resolved to one definition like
+  any weak symbol. `DT_PPC64_OPD`/`DT_PPC64_OPDSZ` are not written; mold
+  does not write them either, and glibc does not read them.
+- **Calls and the PLT.** A call that leaves the module goes through a
+  16-byte stub that saves r2 at `40(r1)` and points r11 at the callee's
+  `.got.plt` slot (the psABI's `.plt`), then a shared tail loads the entry
+  and the callee's TOC pointer from it; the caller's `nop` becomes
+  `ld r2, 40(r1)`. `.got.plt` is one descriptor per import after a reserved
+  one, and the loader copies the callee's descriptor into it when it binds
+  (`R_PPC64_JMP_SLOT`). Lazy binding enters the glink stubs glibc points each
+  slot at (`li r0, index; b resolver`, or `lis`/`ori` from index 0x8000 on,
+  the strides glibc steps through), found 32 bytes past `DT_PPC64_GLINK`,
+  and mold's resolver loads `_dl_runtime_resolve`'s descriptor and the link
+  map from the reserved slot. No `DT_PPC64_OPT` is written, as GNU ld and
+  mold write none for ELFv1.
+- **IFUNC.** An IFUNC's address is its `.igot` descriptor slot, which an
+  `R_PPC64_JMP_IREL` has the loader (or static startup, through
+  `.rela.iplt`) fill with a copy of the descriptor the resolver returns;
+  calls go through an `.iplt` stub of the PLT stubs' shape. The resolver's
+  address is its own descriptor, which is what glibc calls. glibc does not
+  hold `JMP_IREL` back behind the other records the way it holds back
+  `IRELATIVE`, so bald writes them last in `.rela.dyn`, where a resolver
+  that reads a relocated pointer finds it done. An IFUNC a library exports
+  and also calls is bound inside the library, as on every target, and
+  exported as a plain function whose value is that descriptor (GNU ld leaves
+  it preemptible instead, so their dynamic relocations differ there).
+- **TOC, TLS, relocations, thunks**: as in the ppc64le section — `.TOC.` is
+  `.got` + 0x8000 with `.got[0]` holding it and `.toc` right after `.got`;
+  TLS is variant 1 with the same biases, and executables rewrite general-
+  and local-dynamic and initial-exec sequences to initial- and local-exec
+  as GNU ld does (mold's ELFv1 port does not relax); the same 16-bit TOC,
+  GOT, TP- and DTP-relative forms, `REL24`/`REL14`, `ADDR*`, `REL*`; TOC
+  long-branch range-extension thunks. ELFv1 has no local entry points and
+  no Power10 code: the PC-relative forms and `REL24_NOTOC` are refused by
+  name.
+- **`-Os` register save/restore routines** come from the same on-demand
+  member as on ppc64le, with big-endian code.
+- Default image base `0x10000000` and maximum page size 64 KiB, GNU ld's;
+  e_flags says ELFv1. `--gc-sections`, `--icf`, `-r` (whose output GNU ld
+  links), `--emit-relocs` and static PIE work.
+- **Not done:** big-endian ELFv2 (musl's ABI) is refused by name. Objects
+  from before binutils 2.20 that call through dot-symbols (`.foo`) to
+  another module are not supported. `--gdb-index` and
+  `--separate-debug-file` are refused as for every big-endian target, and
+  GNU ld's `.toc`/`.opd` optimizations are not made.
+
+The tests (`crates/bald/tests/ppc64be.rs`) link real glibc programs with the
+powerpc64 cross GCC driving bald and run them under `qemu-ppc64`: static,
+PIE and non-PIE, eagerly and lazily bound (every call through the resolver
+with `LD_BIND_NOT`); the descriptor conventions of `e_entry`, function
+symbols, DT_INIT and DT_FINI; a library with every TLS model, an IFUNC it
+calls and exports, and function pointers compared across the boundary,
+paired with GNU ld's libraries and executables in both directions and
+statically, with matching symbolic dynamic relocations; IFUNCs in static,
+PIE and lazily bound programs; `-Os` save/restore routines; `-r` output
+relinked by both linkers; per-function GC and ICF; C++ exceptions (compiled
+by clang, there being no big-endian g++ in the cross toolchain) within a
+program, across a library and through GC and ICF; LD_PRELOAD interposition
+of a library's call to its own export and a copy relocation; range thunks,
+with the branch range shrunk; and a freestanding static PIE whose entry
+descriptor the kernel relocates.
 
 ## s390x ELF (big-endian)
 

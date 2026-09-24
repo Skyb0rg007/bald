@@ -52,6 +52,18 @@ pub fn write(
                 got_addr: layout.got_addr,
             },
         ),
+        Arch::Ppc64V1 => bald_output_plt_ppc64::v1::write_plt(
+            out,
+            layout.symbols,
+            layout.dynsym_map,
+            bald_output_plt_ppc64::PltSections {
+                plt,
+                got_plt,
+                rela_plt,
+                header_size: sections.header_size,
+                got_addr: layout.got_addr,
+            },
+        ),
         Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => {
             // riscv .got.plt[0]/[1] are loader-filled (resolver, link_map),
             // left zero here; entry slots begin at [2].

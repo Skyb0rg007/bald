@@ -223,6 +223,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             // ld spells the little-endian ELFv2 target "elf64-powerpcle";
             // OUTPUT_ARCH says "powerpc:common64".
             bald_elf::Arch::Ppc64 => want.contains("powerpc"),
+            // And the big-endian one "elf64-powerpc".
+            bald_elf::Arch::Ppc64V1 => want.contains("powerpc") && !want.contains("powerpcle"),
             // GNU ld's "elf64-sparc", OUTPUT_ARCH(sparc:v9).
             bald_elf::Arch::Sparc64 => want.contains("sparc"),
             // "elf32-m68k", OUTPUT_ARCH(m68k).
@@ -300,6 +302,20 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             )));
         }
         2
+    } else if arch == bald_elf::Arch::Ppc64V1 {
+        // Big-endian ELFv2 exists (musl uses it), but it is not this target:
+        // its functions have no descriptors to call through.
+        if let Some(bad) = files
+            .iter()
+            .filter(|file| file.e_machine == arch.e_machine())
+            .find(|file| file.e_flags & bald_elf_ppc64::EF_PPC64_ABI == 2)
+        {
+            return Err(bald_error::unsupported(format!(
+                "{}: big-endian ppc64 ELFv2 objects are not supported (only ELFv1 is)",
+                bad.name
+            )));
+        }
+        1
     } else {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     };

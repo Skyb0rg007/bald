@@ -163,7 +163,7 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
                 _ => return None,
             }
         }
-        Arch::Ppc64 => match rt {
+        Arch::Ppc64 | Arch::Ppc64V1 => match rt {
             bald_elf_ppc64::R_PPC64_ADDR64 => EhReloc::Abs64,
             bald_elf_ppc64::R_PPC64_REL64 => EhReloc::Pc64,
             bald_elf_ppc64::R_PPC64_REL32 => EhReloc::Pc32,

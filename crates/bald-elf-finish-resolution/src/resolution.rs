@@ -33,6 +33,9 @@ pub struct GcOptions<'a> {
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub print_collected_sections: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
+    /// Symbols the output's header names besides the entry, which must
+    /// survive collection: ppc64 ELFv1's DT_INIT and DT_FINI descriptors.
+    pub roots: &'a [String],
 }
 
 #[derive(Clone, Copy)]
@@ -238,6 +241,13 @@ pub fn run<'link>(
     let resolve_arm = resolve_arm?;
     let pre_core = pre_core?;
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
+    let with_roots: Vec<String>;
+    let undefined = if gc.roots.is_empty() {
+        undefined
+    } else {
+        with_roots = undefined.iter().chain(gc.roots).cloned().collect();
+        &with_roots
+    };
     let (mut resolution, merge_roots) = match resolve_arm {
         ResolveArm::GcOverlapped { resolution, early } => {
             timer.phase("resolve");

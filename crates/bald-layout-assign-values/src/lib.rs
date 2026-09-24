@@ -18,7 +18,6 @@ use bald_layout_placement::EH_FRAME_SEC;
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_types::CopyRelocation;
 use bald_layout_types::GotTarget;
-use bald_layout_types::IPLT_ENTRY_SIZE;
 use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
@@ -217,9 +216,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 global_index,
                             )))
                 {
-                    global.value = SymbolValue::resolved(
-                        self.layout.synthetic.iplt_addr + slot.byte_offset(IPLT_ENTRY_SIZE),
-                    );
+                    global.value = SymbolValue::resolved(self.prep.ifunc_address(
+                        slot,
+                        self.layout.synthetic.iplt_addr,
+                        self.layout.synthetic.igot_addr,
+                    ));
                 }
                 if !self.prep.emit_symtab {
                     None
@@ -707,9 +708,11 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
                     SymbolId::from_usize_unchecked(index),
                 ))
             {
-                values[index] = SymbolValue::resolved(
-                    context.layout.synthetic.iplt_addr + slot.byte_offset(IPLT_ENTRY_SIZE),
-                );
+                values[index] = SymbolValue::resolved(context.prep.ifunc_address(
+                    slot,
+                    context.layout.synthetic.iplt_addr,
+                    context.layout.synthetic.igot_addr,
+                ));
             }
         }
         if !context.prep.emit_symtab

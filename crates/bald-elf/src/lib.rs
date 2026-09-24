@@ -58,6 +58,8 @@ pub enum Arch {
     LoongArch32,
     /// 64-bit PowerPC, little-endian ELFv2 (EM_PPC64).
     Ppc64,
+    /// 64-bit PowerPC, big-endian ELFv1: functions have descriptors (`.opd`).
+    Ppc64V1,
     /// SPARC V9 (EM_SPARCV9, ELFCLASS64, big-endian, RELA).
     Sparc64,
     /// Motorola 68000 family (EM_68K): big-endian ELFCLASS32, RELA.
@@ -102,7 +104,8 @@ impl Arch {
         }
     }
     /// The target an input names, byte order included: a machine bald links
-    /// in both orders has a variant for each.
+    /// in both orders has a variant for each (ppc64's big-endian one is
+    /// ELFv1).
     pub fn from_ident(m: u16, elf32: bool, big_endian: bool) -> Option<Arch> {
         let arch = Self::from_machine_class(m, elf32)?;
         let twin = match arch {
@@ -111,27 +114,32 @@ impl Arch {
             Arch::Riscv64 => Arch::Riscv64Be,
             Arch::Riscv32 => Arch::Riscv32Be,
             Arch::Sh4 => Arch::Sh4Be,
+            Arch::Ppc64 => Arch::Ppc64V1,
             other => other,
         };
         [arch, twin]
             .into_iter()
             .find(|arch| arch.big_endian() == big_endian)
     }
-    /// Whether the target is big-endian. Inputs arrive transcoded into
-    /// little-endian tables (their section contents keep the target's
-    /// order), and the writers byte-swap every structure they synthesize.
+    /// Whether the target is big-endian: inputs arrive transcoded into
+    /// little-endian tables, and writers byte-swap what they synthesize.
     pub const fn big_endian(self) -> bool {
         matches!(
             self,
             Arch::S390x
                 | Arch::Sparc64
                 | Arch::M68k
+                | Arch::Ppc64V1
                 | Arch::Aarch64Be
                 | Arch::ArmBe
                 | Arch::Riscv64Be
                 | Arch::Riscv32Be
                 | Arch::Sh4Be
         )
+    }
+    /// Either 64-bit PowerPC ABI, which share the TOC, relocations and stubs.
+    pub const fn is_ppc64(self) -> bool {
+        matches!(self, Arch::Ppc64 | Arch::Ppc64V1)
     }
     pub fn e_machine(self) -> u16 {
         match self {
@@ -143,7 +151,7 @@ impl Arch {
             Arch::Arm | Arch::ArmBe => EM_ARM,
             Arch::S390x => EM_S390,
             Arch::LoongArch64 | Arch::LoongArch32 => EM_LOONGARCH,
-            Arch::Ppc64 => ppc64::EM_PPC64,
+            Arch::Ppc64 | Arch::Ppc64V1 => ppc64::EM_PPC64,
             Arch::Sparc64 => sparc::EM_SPARCV9,
             Arch::M68k => m68k::EM_68K,
         }
@@ -211,7 +219,7 @@ impl Arch {
             // GNU ld's elf64loongarch and elf32loongarch text-segment starts.
             Arch::LoongArch64 => 0x1_2000_0000,
             Arch::LoongArch32 => 0x1_0000,
-            Arch::Ppc64 => 0x1000_0000,
+            Arch::Ppc64 | Arch::Ppc64V1 => 0x1000_0000,
             Arch::Sparc64 => 0x10_0000,
             Arch::M68k => 0x8000_0000,
             _ => 0x40_0000,
@@ -237,7 +245,8 @@ impl Arch {
             | Arch::ArmBe
             | Arch::Sh4
             | Arch::Sh4Be
-            | Arch::Ppc64 => 0x1_0000,
+            | Arch::Ppc64
+            | Arch::Ppc64V1 => 0x1_0000,
             Arch::LoongArch64 | Arch::LoongArch32 => 0x1_0000,
             Arch::Sparc64 | Arch::M68k => 0x2000,
         }
@@ -255,7 +264,7 @@ impl Arch {
             Arch::Arm | Arch::ArmBe => R_ARM_RELATIVE,
             Arch::S390x => R_390_RELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_RELATIVE,
-            Arch::Ppc64 => ppc64::R_PPC64_RELATIVE,
+            Arch::Ppc64 | Arch::Ppc64V1 => ppc64::R_PPC64_RELATIVE,
             Arch::Sparc64 => sparc::R_SPARC_RELATIVE,
             Arch::M68k => m68k::R_68K_RELATIVE,
         }
@@ -275,7 +284,7 @@ impl Arch {
             // LoongArch, like riscv64, fills an imported GOT slot with a
             // symbolic word relocation.
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
-            Arch::Ppc64 => ppc64::R_PPC64_GLOB_DAT,
+            Arch::Ppc64 | Arch::Ppc64V1 => ppc64::R_PPC64_GLOB_DAT,
             Arch::Sparc64 => sparc::R_SPARC_GLOB_DAT,
             Arch::M68k => m68k::R_68K_GLOB_DAT,
         }
@@ -290,7 +299,7 @@ impl Arch {
             Arch::Arm | Arch::ArmBe => R_ARM_JUMP_SLOT,
             Arch::S390x => R_390_JMP_SLOT,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_JUMP_SLOT,
-            Arch::Ppc64 => ppc64::R_PPC64_JMP_SLOT,
+            Arch::Ppc64 | Arch::Ppc64V1 => ppc64::R_PPC64_JMP_SLOT,
             Arch::Sparc64 => sparc::R_SPARC_JMP_SLOT,
             Arch::M68k => m68k::R_68K_JMP_SLOT,
         }
@@ -306,7 +315,7 @@ impl Arch {
             Arch::Arm | Arch::ArmBe => R_ARM_ABS32,
             Arch::S390x => R_390_64,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
-            Arch::Ppc64 => ppc64::R_PPC64_ADDR64,
+            Arch::Ppc64 | Arch::Ppc64V1 => ppc64::R_PPC64_ADDR64,
             Arch::Sparc64 => sparc::R_SPARC_64,
             Arch::M68k => m68k::R_68K_32,
         }
@@ -321,7 +330,7 @@ impl Arch {
             Arch::Arm | Arch::ArmBe => R_ARM_COPY,
             Arch::S390x => R_390_COPY,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_COPY,
-            Arch::Ppc64 => ppc64::R_PPC64_COPY,
+            Arch::Ppc64 | Arch::Ppc64V1 => ppc64::R_PPC64_COPY,
             Arch::Sparc64 => sparc::R_SPARC_COPY,
             Arch::M68k => m68k::R_68K_COPY,
         }
@@ -337,6 +346,7 @@ impl Arch {
             Arch::S390x => R_390_IRELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_IRELATIVE,
             Arch::Ppc64 => ppc64::R_PPC64_IRELATIVE,
+            Arch::Ppc64V1 => ppc64::R_PPC64_JMP_IREL, // descriptor slots
             Arch::Sparc64 => sparc::R_SPARC_IRELATIVE,
             Arch::M68k => m68k::R_68K_NONE, // no IFUNC: the scan refuses it
         }
@@ -354,7 +364,7 @@ impl Arch {
             Arch::Arm | Arch::ArmBe => R_ARM_TLS_TPOFF32,
             Arch::S390x => R_390_TLS_TPOFF,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tpoff(self.is_32bit()),
-            Arch::Ppc64 => ppc64::R_PPC64_TPREL64,
+            Arch::Ppc64 | Arch::Ppc64V1 => ppc64::R_PPC64_TPREL64,
             Arch::Sparc64 => sparc::R_SPARC_TLS_TPOFF64,
             Arch::M68k => m68k::R_68K_TLS_TPREL32,
         }
@@ -374,7 +384,7 @@ impl Arch {
             // s390x and m68k have no TLS descriptors; nothing asks for one.
             Arch::S390x | Arch::M68k => 0,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tlsdesc(self.is_32bit()),
-            Arch::Ppc64 | Arch::Sparc64 => ppc64::R_PPC64_NONE,
+            Arch::Ppc64 | Arch::Ppc64V1 | Arch::Sparc64 => ppc64::R_PPC64_NONE,
         }
     }
     /// Dynamic relocation writing the module id half of a general-dynamic
@@ -390,7 +400,7 @@ impl Arch {
             Arch::Arm | Arch::ArmBe => R_ARM_TLS_DTPMOD32,
             Arch::S390x => R_390_TLS_DTPMOD,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpmod(self.is_32bit()),
-            Arch::Ppc64 => ppc64::R_PPC64_DTPMOD64,
+            Arch::Ppc64 | Arch::Ppc64V1 => ppc64::R_PPC64_DTPMOD64,
             Arch::Sparc64 => sparc::R_SPARC_TLS_DTPMOD64,
             Arch::M68k => m68k::R_68K_TLS_DTPMOD32,
         }
@@ -407,7 +417,7 @@ impl Arch {
             Arch::Arm | Arch::ArmBe => R_ARM_TLS_DTPOFF32,
             Arch::S390x => R_390_TLS_DTPOFF,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpoff(self.is_32bit()),
-            Arch::Ppc64 => ppc64::R_PPC64_DTPREL64,
+            Arch::Ppc64 | Arch::Ppc64V1 => ppc64::R_PPC64_DTPREL64,
             Arch::Sparc64 => sparc::R_SPARC_TLS_DTPOFF64,
             Arch::M68k => m68k::R_68K_TLS_DTPREL32,
         }
@@ -422,7 +432,7 @@ impl Arch {
         match self {
             _ if self.is_riscv() => 0x800,
             // PowerPC's and m68k's bias is 0x8000, for 16-bit displacements.
-            Arch::Ppc64 | Arch::M68k => ppc64::DTP_OFFSET,
+            Arch::Ppc64 | Arch::Ppc64V1 | Arch::M68k => ppc64::DTP_OFFSET,
             _ => 0,
         }
     }
@@ -444,7 +454,7 @@ impl Arch {
             Arch::LoongArch64 | Arch::LoongArch32 => 32,
             // ppc64's tail and resolver; its lazy-binding stubs grow with the
             // PLT, so the section is sized by `plt_header_size` instead.
-            Arch::Ppc64 => 60,
+            Arch::Ppc64 | Arch::Ppc64V1 => 60,
             Arch::Sparc64 => sparc::PLT_HEADER_SIZE,
             Arch::M68k => 18,
         }
@@ -463,7 +473,7 @@ impl Arch {
     /// `_DYNAMIC`, and the three the s390x psABI keeps (`_DYNAMIC` first).
     pub const fn got_reserved(self) -> u64 {
         match self {
-            Arch::Ppc64 | Arch::Sparc64 => 1,
+            Arch::Ppc64 | Arch::Ppc64V1 | Arch::Sparc64 => 1,
             Arch::S390x => 3,
             _ => 0,
         }
@@ -513,14 +523,6 @@ pub const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 pub const SHT_LLVM_DEPENDENT_LIBRARIES: u32 = 0x6fff_4c04;
 /// RISC-V psABI object attributes (`.riscv.attributes`).
 pub const SHT_RISCV_ATTRIBUTES: u32 = 0x7000_0003;
-
-// RISC-V ELF header flags. RVC and TSO describe capabilities and merge by
-// union; the remaining public ABI fields must agree across every input.
-pub const EF_RISCV_RVC: u32 = 0x0001;
-pub const EF_RISCV_FLOAT_ABI: u32 = 0x0006;
-pub const EF_RISCV_RVE: u32 = 0x0008;
-pub const EF_RISCV_TSO: u32 = 0x0010;
-pub const EF_RISCV_RV64ILP32: u32 = 0x0020;
 
 // Section flags
 pub const SHF_WRITE: u64 = 1 << 0;

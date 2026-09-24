@@ -172,6 +172,16 @@ pub fn finish_link_expanded<'link>(
     })?;
     let arch = opts.target.arch;
     let e_flags = opts.target.e_flags;
+    // ELFv1's DT_INIT and DT_FINI name descriptors, not sections.
+    let v1_roots: Vec<String> = if arch == bald_elf::Arch::Ppc64V1 {
+        [&args.common.init, &args.elf.linking.fini]
+            .into_iter()
+            .zip(["_init", "_fini"])
+            .map(|(name, default)| name.as_deref().unwrap_or(default).to_owned())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let resolution::ResolutionOutput {
         mut discarded,
         mut resolution,
@@ -209,6 +219,7 @@ pub fn finish_link_expanded<'link>(
                     && args.elf.layout.gc_sections
                     && !args.elf.output_kind.is_relocatable(),
                 script: args.elf.script.script_sections.as_deref(),
+                roots: &v1_roots,
             },
             pre_layout: resolution::PreLayoutOptions {
                 enabled: !args.elf.output_kind.is_relocatable(),

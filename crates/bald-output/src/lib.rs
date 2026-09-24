@@ -342,7 +342,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         cache,
                         files,
                         resolution,
-                        layout: bald_output_content::ContentLayout::from_layout(layout),
+                        layout: bald_output_content::ContentLayout::from_layout(layout, files),
                     },
                     plan: bald_output_content::CopyPlan {
                         jobs: content_plan.jobs,

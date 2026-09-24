@@ -4,7 +4,8 @@ use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
 use bald_elf::{
-    Arch, SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
+    Arch, SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE,
+    STT_OBJECT, STT_TLS, plain_binding,
 };
 use bald_elf_abi::{Sym, Sym32};
 use bald_error::InternalErrorExt as _;
@@ -49,6 +50,24 @@ pub struct DynamicSymbols<'a> {
     pub canonical_plts: &'a GlobalSet,
     pub copy_aliases: &'a [CopyAlias],
     pub dynsym_sec: OutputSectionId,
+}
+
+/// Where an IFUNC's resolver is: its definition's address in the output.
+fn ifunc_resolver(
+    layout: &SymbolLayout<'_, '_>,
+    obj: &bald_input_types::ObjectFile,
+    r: bald_input_types::InputSymbolId,
+    sym: &Sym,
+) -> u64 {
+    layout
+        .placements
+        .get(r.file.index())
+        .zip(obj.sym_real_section(r.sym.index()))
+        .and_then(|(placements, section)| placements.get(section.index()))
+        .filter(|p| p.out_sec.output_section().is_some())
+        .map_or(0, |p| {
+            layout.outsecs[p.out_sec.output_index()].addr + p.offset + sym.st_value
+        })
 }
 
 pub fn write_symbols<'link>(
@@ -194,12 +213,16 @@ pub fn write_symbols<'link>(
                 } else {
                     g.value.resolved_value()
                 };
-                (
-                    plain_binding(sym.st_info, layout.gnu_unique),
-                    shndx,
-                    sym.st_size,
-                    value,
-                )
+                let mut info = plain_binding(sym.st_info, layout.gnu_unique);
+                // An IFUNC this module binds itself exports the address its
+                // own references use — its `.iplt` stub, or ppc64 ELFv1's
+                // `.igot` descriptor — which another module must call as a
+                // function, not as a resolver.
+                if sym.sym_type() == STT_GNU_IFUNC && value != ifunc_resolver(&layout, obj, r, sym)
+                {
+                    info = (info & 0xf0) | STT_FUNC;
+                }
+                (info, shndx, sym.st_size, value)
             }
             bald_resolve_types::Definition::Common { size, .. } => (
                 (STB_GLOBAL << 4) | STT_OBJECT,

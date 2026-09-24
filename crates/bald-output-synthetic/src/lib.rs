@@ -120,11 +120,24 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
     let igot = &layout.outsecs[sections.igot.index()];
     for (i, &resolver) in layout.resolvers.iter().enumerate() {
         let stub_addr = iplt.addr + i as u64 * 16;
-        // One slot per resolver, at the target's word size.
-        let word = layout.arch.word_size();
+        // One slot per resolver, at the target's word size — or an ELFv1
+        // descriptor, which the loader copies the resolver's choice into.
+        let word = match layout.arch {
+            Arch::Ppc64V1 => bald_elf_ppc64::V1_DESCRIPTOR,
+            _ => layout.arch.word_size(),
+        };
         let slot_addr = igot.addr + i as u64 * word;
         let stub = (iplt.offset + i as u64 * 16) as usize;
-        if layout.arch == Arch::Ppc64 {
+        if layout.arch == Arch::Ppc64V1 {
+            bald_output_plt_ppc64::v1::write_iplt_stub(
+                out,
+                iplt,
+                layout.resolvers.len(),
+                i,
+                slot_addr,
+                layout.got_base,
+            );
+        } else if layout.arch == Arch::Ppc64 {
             bald_output_plt_ppc64::write_iplt_stub(
                 out,
                 iplt,
@@ -244,8 +257,10 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
         // REL record's addend has to live, since REL has no
         // addend field of its own.
         let slot_off = (igot.offset + i as u64 * word) as usize;
+        // The resolver's address, in the first word of an ELFv1 descriptor.
         // In the target's order directly: on ARM the dynamic writer puts the
         // same value here concurrently, as the REL record's addend.
+        let word = word.min(layout.arch.word_size());
         let big = layout.arch.big_endian();
         bald_elf_byteorder::write(out, slot_off, word as usize, big, resolver);
         if let Some(rela_sec) = sections.rela_iplt {
@@ -290,7 +305,9 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
     // (up to ±4 GB). The file offset of each veneer address is found through
     // its (executable) output section.
     // ppc64's far thunks reach from r2, the TOC pointer (`.got` + 0x8000).
-    let toc = (layout.arch == Arch::Ppc64)
+    let toc = layout
+        .arch
+        .is_ppc64()
         .then(|| layout.outsecs.iter().find(|s| &*s.name == b".got"))
         .flatten()
         .map_or(0x8000, |got| got.addr + 0x8000);
@@ -302,6 +319,11 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
         if layout.arch.is_arm() {
             let code = bald_elf_arm::branch::thunk_code(addr, target, layout.arch.big_endian());
             out[o..o + 16].copy_from_slice(&code);
+            continue;
+        }
+        if layout.arch == Arch::Ppc64V1 {
+            let to = target & !(1 << 63 | 3);
+            out[o..o + 16].copy_from_slice(&bald_output_plt_ppc64::v1::thunk_code(to, toc));
             continue;
         }
         if layout.arch == Arch::Ppc64 {

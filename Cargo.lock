@@ -1451,9 +1451,11 @@ dependencies = [
  "bald-elf-byteorder",
  "bald-elf-i386",
  "bald-elf-m68k",
+ "bald-elf-ppc64",
  "bald-elf-sh4",
  "bald-elf-sparc64",
  "bald-error",
+ "bald-input-ppc64-opd",
  "bald-input-storage",
  "bytemuck",
 ]
@@ -1568,6 +1570,17 @@ dependencies = [
  "bald-input-types",
  "bytemuck",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-input-ppc64-opd"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-elf-ppc64",
+ "bytemuck",
 ]
 
 [[package]]
@@ -1787,6 +1800,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-ppc64",
  "bald-error",
  "bald-input-storage",
  "bald-input-types",
@@ -2135,6 +2149,7 @@ dependencies = [
  "bald-layout-dyn-common",
  "bald-layout-dyn-got",
  "bald-layout-dyn-info",
+ "bald-layout-dyn-init",
  "bald-layout-dyn-inputs",
  "bald-layout-dyn-scan",
  "bald-layout-dyn-select",
@@ -2195,6 +2210,17 @@ dependencies = [
  "bald-version-script",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-dyn-init"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "bald-layout-types",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -3829,6 +3855,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-byteorder",
+ "bald-elf-ppc64",
  "bald-elf-relr",
  "bald-error",
  "bald-input-cache-state",
@@ -4167,6 +4194,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-byteorder",
  "bald-elf-loongarch",
+ "bald-elf-ppc64",
  "bald-elf-sparc64",
  "bald-layout-merge-types",
  "bald-layout-script-types",
@@ -5090,6 +5118,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-ppc64",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",

@@ -1,9 +1,6 @@
 use anyhow::{Context, Result, bail};
 
-use bald_elf::{
-    EF_RISCV_FLOAT_ABI, EF_RISCV_RV64ILP32, EF_RISCV_RVC, EF_RISCV_RVE, EF_RISCV_TSO, SHN_COMMON,
-    SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL, STB_WEAK,
-};
+use bald_elf::{SHN_COMMON, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL, STB_WEAK};
 use bald_elf_abi::{Rela, Shdr, Sym};
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 
@@ -283,6 +280,14 @@ impl SectionFold {
 
 const _: [(); std::mem::size_of::<((u32, u32), (u32, u32))>()] =
     [(); std::mem::size_of::<SectionFold>()];
+
+// RISC-V ELF header flags. RVC and TSO describe capabilities and merge by
+// union; the remaining public ABI fields must agree across every input.
+const EF_RISCV_RVC: u32 = 0x0001;
+const EF_RISCV_FLOAT_ABI: u32 = 0x0006;
+const EF_RISCV_RVE: u32 = 0x0008;
+const EF_RISCV_TSO: u32 = 0x0010;
+const EF_RISCV_RV64ILP32: u32 = 0x0020;
 
 /// Merge RISC-V processor flags according to the ELF psABI. Capability bits
 /// accumulate, while fields that select an incompatible calling convention

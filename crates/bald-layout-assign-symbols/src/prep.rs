@@ -3,7 +3,7 @@ use rustc_hash::FxHashMap;
 use bald_elf::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHN_ABS};
 use bald_input_types::{GlobalId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{DynInfo, TlsInfo};
+use bald_layout_types::{DynInfo, IPLT_ENTRY_SIZE, IpltSlotId, TlsInfo};
 use bald_resolve_types::{Definition, Resolution};
 
 pub struct GlobalPrep {
@@ -22,6 +22,21 @@ pub struct GlobalPrep {
     /// output symbol: ppc64's local entry point, which a debugger or a later
     /// link against a relocatable output reads there. None elsewhere.
     pub other_mask: u8,
+    /// ppc64 ELFv1: an IFUNC's address is its `.igot` descriptor slot, a
+    /// function pointer the loader fills, rather than an `.iplt` stub.
+    pub ifunc_descriptors: bool,
+}
+
+impl GlobalPrep {
+    /// The canonical address of the IFUNC in `.iplt` slot `slot`.
+    #[inline]
+    pub fn ifunc_address(&self, slot: IpltSlotId, iplt_addr: u64, igot_addr: u64) -> u64 {
+        if self.ifunc_descriptors {
+            igot_addr + slot.byte_offset(bald_elf_ppc64::V1_DESCRIPTOR)
+        } else {
+            iplt_addr + slot.byte_offset(IPLT_ENTRY_SIZE)
+        }
+    }
 }
 
 pub struct GlobalPrepRequest<'a, 'link> {
@@ -172,5 +187,6 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         bss_shndx,
         tls_vaddr,
         other_mask: if arch == Arch::Ppc64 { 0xe0 } else { 0 },
+        ifunc_descriptors: arch == Arch::Ppc64V1,
     }
 }

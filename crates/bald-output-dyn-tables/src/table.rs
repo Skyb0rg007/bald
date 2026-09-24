@@ -213,7 +213,7 @@ pub fn write(
             if rel { DT_REL } else { DT_RELA } as u64,
         );
         push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr);
-        if arch == Arch::Ppc64
+        if arch.is_ppc64()
             && let Some(plt) = layout.sections.plt
         {
             push(
@@ -221,7 +221,11 @@ pub fn write(
                 bald_elf_ppc64::DT_PPC64_GLINK,
                 bald_elf_ppc64::dt_glink(section(plt).addr),
             );
-            push(&mut entries, bald_elf_ppc64::DT_PPC64_OPT, 0);
+            // ELFv1 has no PLT optimizations to announce; GNU ld and mold
+            // write no DT_PPC64_OPT there.
+            if arch == Arch::Ppc64 {
+                push(&mut entries, bald_elf_ppc64::DT_PPC64_OPT, 0);
+            }
         }
     }
     if let Some(version_sec) = layout.sections.gnu_version {

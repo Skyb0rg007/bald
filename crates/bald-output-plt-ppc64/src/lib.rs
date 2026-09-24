@@ -1,4 +1,4 @@
-//! ppc64 (ELFv2) PLT and IFUNC stubs.
+//! ppc64 PLT and IFUNC stubs: ELFv2's here, ELFv1's in `v1`.
 //!
 //! A ppc64 PLT stub is where a call leaves this module's TOC: it saves the
 //! caller's r2 in the ELFv2 TOC save slot (`24(r1)`), loads the target from
@@ -22,10 +22,12 @@ use bald_layout_merge_types::OutputSection;
 use bald_layout_types::DynsymMap;
 use bald_output_apply_util::write32;
 
-const TRAP: u32 = 0x7fe0_0008;
+pub mod v1;
+
+pub(crate) const TRAP: u32 = 0x7fe0_0008;
 
 /// `b` from `from` to `to`.
-fn branch(from: u64, to: u64) -> u32 {
+pub(crate) fn branch(from: u64, to: u64) -> u32 {
     0x4800_0000 | (to.wrapping_sub(from) as u32 & 0x03ff_fffc)
 }
 
