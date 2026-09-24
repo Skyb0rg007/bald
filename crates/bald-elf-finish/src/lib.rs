@@ -514,11 +514,11 @@ pub fn finish_link_expanded<'link>(
         output::write(output::WriteRequest {
             image_edits: bald_output_image_edits::ImageEdits {
                 rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
-                clear_dynamic_places: !bald_elf_link_options::apply_dynamic_relocs(args, arch),
                 arm_exidx: arch.is_arm(),
                 // Link options allow a big-endian ARM image only as BE8.
                 arm_be8: arch == bald_elf::Arch::ArmBe,
             },
+            apply_dynamic_relocs: bald_elf_link_options::apply_dynamic_relocs(args, arch),
             output_transaction,
             storage: input_context.storage(),
             cache: input_context.cache_recorder(),

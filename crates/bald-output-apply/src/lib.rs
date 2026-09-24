@@ -62,6 +62,74 @@ pub fn apply_relocations<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
+    apply_section(job, dst, obj, resolution, layout, src)?;
+    match layout.unapplied {
+        Some(unapplied) => clear_dynamic_places(job, dst, obj, resolution, layout, unapplied),
+        None => Ok(()),
+    }
+}
+
+/// `--no-apply-dynamic-relocs`: zero the words of this section that a RELA
+/// dynamic relocation fills, as soon as the section is written, so the
+/// build-id digest can still take it while the image is being copied.
+/// Exactly the sites `bald_output_dyn` writes a record for: base-relative
+/// ones in a PIE or library unless RELR takes them, and those bound to an
+/// interposable symbol.
+#[cold]
+fn clear_dynamic_places(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    unapplied: bald_output_apply_types::UnappliedPlaces<'_>,
+) -> Result<()> {
+    let Some(dynamic) = &layout.dynamic else {
+        return Ok(());
+    };
+    let (file, section) = (job.section.file(), job.section.section());
+    let sites = &unapplied.abs64_sites[file.index()];
+    let first = sites.partition_point(|site| site.section() < section);
+    let mut sites = sites[first..]
+        .iter()
+        .take_while(|site| site.section() == section)
+        .peekable();
+    if sites.peek().is_none() {
+        return Ok(());
+    }
+    let relas = obj.relas_for(section.index())?;
+    for site in sites {
+        let rela = &relas[site.relocation().index()];
+        let target = bald_input_types::InputSymbolId::new(
+            file,
+            bald_input_types::SymbolId::from_u32(rela.sym()),
+        );
+        let recorded = if bald_reloc::base_relative_target_cached(
+            obj,
+            resolution,
+            layout.global_flags,
+            target,
+        ) {
+            layout.pie && !unapplied.relr
+        } else {
+            bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
+        };
+        let at = rela.r_offset as usize;
+        if recorded && let Some(place) = dst.get_mut(at..at + 8) {
+            place.fill(0);
+        }
+    }
+    Ok(())
+}
+
+fn apply_section<'link>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &RelocationLayout<'_, 'link>,
+    src: &'link [u8],
+) -> Result<()> {
     // RISC-V processes a section as a unit (its PC-relative low parts must
     // look up the paired high part), so it takes an entirely separate path.
     if layout.arch.is_riscv() {

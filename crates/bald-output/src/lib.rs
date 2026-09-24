@@ -122,6 +122,9 @@ pub struct WriteRequest<'a, 'link> {
     pub layout: &'a Layout<'link>,
     pub strip_all: bool,
     pub image_edits: ImageEdits,
+    /// `--[no-]apply-dynamic-relocs`: whether a RELA dynamic relocation's
+    /// place also holds the value the loader will put there.
+    pub apply_dynamic_relocs: bool,
     pub dynamic_linker: &'a str,
     /// Pre-compressed `.debug_*` section blobs (Chdr + zlib stream), keyed by
     /// output-section index. Empty unless --compress-debug-sections=zlib. The
@@ -203,6 +206,7 @@ struct ParallelWriteInputs<'a, 'link> {
     layout: &'a Layout<'link>,
     interp_path: &'a str,
     image_edits: ImageEdits,
+    apply_dynamic_relocs: bool,
 }
 
 struct ContentWritePlan<'a> {
@@ -256,6 +260,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 layout,
                 interp_path,
                 image_edits,
+                apply_dynamic_relocs,
             },
         content: content_plan,
         tail: tail_plan,
@@ -342,7 +347,11 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         cache,
                         files,
                         resolution,
-                        layout: bald_output_content::ContentLayout::from_layout(layout, files),
+                        layout: bald_output_content::ContentLayout::from_layout(
+                            layout,
+                            files,
+                            apply_dynamic_relocs,
+                        ),
                     },
                     plan: bald_output_content::CopyPlan {
                         jobs: content_plan.jobs,
@@ -535,6 +544,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         layout,
         strip_all: strip,
         image_edits,
+        apply_dynamic_relocs,
         dynamic_linker: interp_path,
         debug_blobs,
         prepared_output,
@@ -736,6 +746,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
             layout,
             interp_path,
             image_edits,
+            apply_dynamic_relocs,
         },
         content: ContentWritePlan {
             jobs: &jobs,

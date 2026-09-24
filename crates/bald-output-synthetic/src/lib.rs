@@ -24,6 +24,9 @@ pub struct IpltLayout<'a> {
     pub got_base: u64,
     /// The output claims IBT, so an address-taken stub needs a landing pad.
     pub ibt: bool,
+    /// `--no-apply-dynamic-relocs`: the slots, which IRELATIVE fills, stay
+    /// zero.
+    pub unapplied: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -271,7 +274,9 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
         // same value here concurrently, as the REL record's addend.
         let word = word.min(layout.arch.word_size());
         let big = layout.arch.big_endian();
-        bald_elf_byteorder::write(out, slot_off, word as usize, big, resolver);
+        if !layout.unapplied {
+            bald_elf_byteorder::write(out, slot_off, word as usize, big, resolver);
+        }
         if let Some(rela_sec) = sections.rela_iplt {
             let rela = &layout.outsecs[rela_sec.index()];
             let r = Rela {
