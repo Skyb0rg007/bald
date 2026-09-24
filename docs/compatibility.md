@@ -660,6 +660,74 @@ binding and interposition, IFUNC/IRELATIVE, and C++ exceptions across a DSO;
 normalized dynamic symbols, relocations, dependencies, TLS, and RELRO metadata
 are checked alongside explicit runtime results.
 
+## ppc64le ELF
+
+**64-bit little-endian PowerPC, ELFv2 ABI** (`EM_PPC64`, e_flags ABI
+version 2; `-m elf64lppc`) links static, dynamic and position-independent
+executables, shared libraries and relocatable objects, and is inferred from
+the inputs like the other targets. Big-endian ppc64 and ELFv1 (function
+descriptors in `.opd`) are not targets: a big-endian input is refused by the
+reader and an object whose e_flags say ELFv1 by name.
+
+- **TOC.** `.TOC.` (what r2 holds) is `.got` + 0x8000, and `.got[0]` holds
+  it, as the psABI reserves. Input `.toc` sections are placed directly after
+  `.got` (both RELRO), within the 16-bit reach of r2. `.got` is writable and
+  sits with them even in a static link.
+- **Calls.** A `bl` to a function of the same module enters its local entry
+  point, from the definition's `STO_PPC64_LOCAL` bits, skipping the two
+  instructions that derive r2 from r12; the bits are kept on the output's
+  symbols. A call that leaves the module — an import, a preemptible export
+  of a shared library, an IFUNC — goes through a stub that saves r2 at
+  `24(r1)` and loads the target relative to r2, and the `nop` after the call
+  becomes `ld r2, 24(r1)`. A call to an undefined weak function branches to
+  itself (the guard around it never lets it run).
+- **PLT.** `.plt` holds the stubs' shared `mtctr r12; bctr`, mold's
+  lazy-binding resolver and one glink stub per entry; `DT_PPC64_GLINK`
+  points 32 bytes before the first, where glibc looks, and the loader fills
+  `.got.plt` (the psABI's `.plt`) itself. `DT_PPC64_OPT` is 0: bald makes
+  neither the `__tls_get_addr_opt` nor the local-entry PLT optimization GNU
+  ld can. A PLT stub reads r2, so it is never a function's address: imports
+  get no canonical PLT entry, and address references (the `.toc` pointers)
+  take symbolic `R_PPC64_ADDR64` relocations, as GNU ld, lld and mold emit.
+  Data a non-PIC access names directly is copy-relocated.
+- **TLS** is variant 1 with PowerPC's biases (TP = block + 0x7000, DTP =
+  block + 0x8000). Shared libraries keep general- and local-dynamic
+  sequences (`DTPMOD64`/`DTPREL64`). Executables rewrite them as GNU ld and
+  lld do, keyed on the `R_PPC64_TLSGD`/`R_PPC64_TLSLD`/`R_PPC64_TLS` marker
+  relocations: general-dynamic to initial-exec for a variable another module
+  may supply and to local-exec otherwise, local-dynamic and initial-exec to
+  local-exec. The Power10 PC-relative forms (`GOT_TLSGD_PCREL34` and
+  friends) are rewritten the same way. A section whose calls lack markers is
+  left as compiled.
+- **IFUNC** calls go through `.iplt` stubs of the PLT stubs' shape.
+  `IRELATIVE` records stay in `.rela.dyn` in every dynamic link: glibc's
+  ppc64 loader binds JMPREL lazily by index without reading it, so one there
+  would never run.
+- **Relocations** cover what GCC and binutils emit for the medium and small
+  code models: the 16-bit TOC, GOT, TP- and DTP-relative halves (`_LO`,
+  `_HI`, `_HA`, `_DS`, `_HIGH*`), `REL24`/`REL14`, `REL16*`, `ADDR16*`,
+  `ADDR32`/`ADDR64`, `REL32`/`REL64`, the inline-PLT markers, and the Power10
+  34-bit `PCREL34`, `GOT_PCREL34`, `PLT_PCREL34`, `TPREL34` and `DTPREL34`.
+  `.eh_frame` uses `REL32`/`ADDR64`/`REL64`. Anything else is refused by
+  name, as are local-exec forms in a shared library and absolute forms
+  against a shared library's function.
+- **`-Os` register save/restore routines** (`_savegpr0_N`, `_restgpr0_N`,
+  `_savegpr1_N`, `_restgpr1_N`, `_savefpr_N`, `_restfpr_N`, `_savevr_N`,
+  `_restvr_N`), which the psABI makes the linker provide, come from a
+  synthetic archive member offered to every ppc64 link and taken only if
+  something names one of them.
+- Default image base `0x10000000` and maximum page size 64 KiB, GNU ld's.
+  `--gc-sections`, `--icf`, `-r` and `--emit-relocs` work as elsewhere.
+
+The tests link real glibc C and C++ programs with the cross GCC driving bald
+and run them under `qemu-ppc64le`: static, PIE, non-PIE, lazily and eagerly
+bound; shared libraries with every TLS model, loaded by a bald-linked
+program; IFUNCs in static, PIE and lazily bound executables; C++ exceptions
+thrown across a library; LD_PRELOAD interposition of a library's call to its
+own export; copy relocations; `-Os` save/restore routines; `-r` output
+relinked by both bald and GNU ld; and GC plus ICF. The symbolic dynamic
+relocations of each output match GNU ld's for the same inputs.
+
 ## WebAssembly
 
 **Experimental wasm32/wasm64 WebAssembly** support is available through

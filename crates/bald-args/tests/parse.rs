@@ -434,6 +434,8 @@ fn emulation_and_unknown_flags() {
     // spelling it uses — aarch64 and riscv64 must be accepted, not just x86.
     assert!(p(&["-maarch64linux", "o.o"]).is_ok());
     assert!(p(&["-melf64lriscv", "o.o"]).is_ok());
+    assert!(p(&["-melf64lppc", "o.o"]).is_ok());
+    assert!(p(&["-m", "elf64ppc", "o.o"]).is_err()); // big-endian ELFv1, which bald has not
     assert!(p(&["-mfoobar", "o.o"]).is_err()); // still rejects unknown targets
     assert!(p(&["-b", "elf32-i386", "o.o"]).is_ok());
     let bundle = p(&["-bundle", "o.o"]).unwrap();
