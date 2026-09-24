@@ -533,7 +533,7 @@ fn diagnose_undefined<'link>(
         }
         let text = format!(
             "undefined symbol: {} (referenced by {})",
-            String::from_utf8_lossy(global.name),
+            diagnostics.symbol(global.name),
             referenced_by
         );
         match inputs.undef_action {

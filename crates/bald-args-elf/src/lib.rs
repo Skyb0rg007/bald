@@ -334,6 +334,9 @@ pub struct LinkingArgs {
     pub incremental: bool,
     /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
     pub force_common: bool,
+    /// `--sort-common[=ascending|descending]`: order common symbols by
+    /// alignment when allocating them, packing away the padding.
+    pub sort_common: SortCommon,
     /// `--dependent-libraries` (the default): add the libraries an object
     /// asks for in its `.deplibs` section, the way lld does.
     pub dependent_libraries: bool,
@@ -422,6 +425,8 @@ pub struct DiagnosticsArgs {
     pub error_execstack: bool,
     /// `--warn-textrel`: report an output that needs DT_TEXTREL.
     pub warn_textrel: bool,
+    /// `--warn-common`: report merged or overridden common symbols.
+    pub warn_common: bool,
     pub warn_rwx_segments: bool,
     pub error_rwx_segments: bool,
     /// `--print-archive-stats=FILE`: how many members each archive holds and
@@ -553,6 +558,17 @@ impl MemtagMode {
         }
     }
 }
+/// `--sort-common`: the alignment order common symbols are allocated in.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum SortCommon {
+    /// Input order.
+    #[default]
+    None,
+    Ascending,
+    /// ld's default for a bare `--sort-common`.
+    Descending,
+}
+
 /// `-z cet-report=`: how an input object missing a CET property is reported.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum CetReport {

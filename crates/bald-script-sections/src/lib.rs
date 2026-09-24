@@ -509,6 +509,9 @@ pub struct Sections {
     /// script, and answered here so the walks that ask `place` need no
     /// second question.
     discard_orphans: bool,
+    /// `-z common-page-size`: what `CONSTANT(COMMONPAGESIZE)` and
+    /// `DATA_SEGMENT_ALIGN` read.
+    common_page_size: u64,
     /// What any spec in the script could match, so `place` can reject a
     /// section against the whole script with one AND.
     bloom: u64,
@@ -550,6 +553,7 @@ impl Sections {
             aliases,
             phdrs,
             discard_orphans: false,
+            common_page_size: 0x1000,
             bloom,
             index,
         }
@@ -605,6 +609,14 @@ impl Sections {
     }
 
     /// `--orphan-handling=discard`: drop what no description claims.
+    pub fn common_page_size(&self) -> u64 {
+        self.common_page_size
+    }
+
+    pub fn set_common_page_size(&mut self, size: u64) {
+        self.common_page_size = size;
+    }
+
     pub fn set_discard_orphans(&mut self) {
         self.discard_orphans = true;
     }

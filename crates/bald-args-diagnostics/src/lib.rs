@@ -5,6 +5,7 @@ pub struct Diagnostics {
     warnings: AtomicU64,
     color: AtomicBool,
     quiet: AtomicBool,
+    demangle: AtomicBool,
     error_limit: AtomicUsize,
 }
 
@@ -14,6 +15,8 @@ impl Default for Diagnostics {
             warnings: AtomicU64::new(0),
             color: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
+            // ld and mold demangle symbol names in diagnostics by default.
+            demangle: AtomicBool::new(true),
             error_limit: AtomicUsize::new(20),
         }
     }
@@ -43,6 +46,20 @@ impl Diagnostics {
         self.quiet.store(true, Ordering::Relaxed);
     }
 
+    /// `--demangle` / `--no-demangle`.
+    pub fn set_demangle(&self, enabled: bool) {
+        self.demangle.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn demangles(&self) -> bool {
+        self.demangle.load(Ordering::Relaxed)
+    }
+
+    /// A symbol name as a diagnostic should show it.
+    pub fn symbol<'a>(&self, name: &'a [u8]) -> std::borrow::Cow<'a, str> {
+        symbol_name(name, self.demangles())
+    }
+
     pub fn warnings(&self) -> u64 {
         self.warnings.load(Ordering::Relaxed)
     }
@@ -66,4 +83,19 @@ impl Diagnostics {
         ));
         messages
     }
+}
+
+/// Render an ELF symbol name for a diagnostic: an Itanium (C++ or legacy
+/// Rust) name is demangled when `demangle` is set; anything that does not
+/// parse keeps its raw spelling.
+pub fn symbol_name(name: &[u8], demangle: bool) -> std::borrow::Cow<'_, str> {
+    if demangle
+        && name.starts_with(b"_Z")
+        && let Some(text) = cpp_demangle::Symbol::new(name)
+            .ok()
+            .and_then(|symbol| symbol.demangle().ok())
+    {
+        return std::borrow::Cow::Owned(text);
+    }
+    String::from_utf8_lossy(name)
 }

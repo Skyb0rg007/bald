@@ -43,10 +43,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 &s["--symbol-ordering-file=".len()..],
             )?
         }
-        "--color-diagnostics=never" => {}
-        s if s.starts_with("--color-diagnostics=") => {
-            bail!("{s} is not implemented: Bald emits plain-text diagnostics")
-        }
         s if s.starts_with("--lto-O")
             || s.starts_with("--lto=")
             || s.starts_with("--lto-partitions=")

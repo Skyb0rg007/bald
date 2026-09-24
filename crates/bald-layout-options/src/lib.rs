@@ -128,6 +128,7 @@ pub struct ScriptOptions<'a> {
     pub section_start: &'a [(String, u64)],
     pub sections: Option<&'a bald_script_sections::Sections>,
     pub force_common: bool,
+    pub sort_common: bald_args_elf::SortCommon,
 }
 
 /// Output-shaping options passed to layout (mostly derived from CLI flags).

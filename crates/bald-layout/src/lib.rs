@@ -58,6 +58,7 @@ pub fn bin_finish_options<'opts>(
         section_order: opts.sections.section_order,
         gc_sections: opts.sections.gc_sections,
         force_common: opts.script.force_common,
+        sort_common: opts.script.sort_common,
         package_metadata: opts.image.package_metadata,
         memtag_mode: opts.image.memtag_mode,
         memtag_heap: opts.image.memtag_heap,

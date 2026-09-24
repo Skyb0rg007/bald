@@ -171,6 +171,7 @@ pub fn finish_link_expanded<'link>(
                 undef_action: args.elf.linking.undef_action,
                 ignore_unresolved: &args.elf.linking.ignore_unresolved,
                 require_defined: &args.elf.dynamic.require_defined,
+                warn_common: args.elf.diagnostics.warn_common,
                 just_symbols: &args.elf.linking.just_symbols,
                 script: args.elf.script.script_sections.as_deref(),
             },

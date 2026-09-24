@@ -48,6 +48,7 @@ pub struct BinFinishOptions<'a> {
     pub section_order: bald_args_elf::SectionOrder,
     pub gc_sections: bool,
     pub force_common: bool,
+    pub sort_common: bald_args_elf::SortCommon,
     pub package_metadata: Option<&'a str>,
     pub memtag_mode: Option<bald_args_elf::MemtagMode>,
     pub memtag_heap: bool,
@@ -291,32 +292,44 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         // In a script-planned section the commons are a block the replay
         // reserves: their offsets are relative to it, and rebased once the
         // section's body has been laid out at a real address.
+        // `--sort-common` allocates by alignment, so the padding between
+        // commons collects in one place instead of after each small one.
+        let mut commons: Vec<(GlobalId, u64, u64)> = resolution
+            .globals
+            .iter()
+            .enumerate()
+            .filter_map(|(gidx, g)| match g.def {
+                Definition::Common { size, align } => {
+                    Some((GlobalId::from_usize_unchecked(gidx), size, align))
+                }
+                _ => None,
+            })
+            .collect();
+        match opts.sort_common {
+            bald_args_elf::SortCommon::None => {}
+            bald_args_elf::SortCommon::Ascending => commons.sort_by_key(|&(_, _, align)| align),
+            bald_args_elf::SortCommon::Descending => {
+                commons.sort_by_key(|&(_, _, align)| std::cmp::Reverse(align));
+            }
+        }
         if let Some(plan) = script_plans.iter_mut().find(|p| p.out_sec == bss) {
             let mut size = 0u64;
             let mut align = 1u64;
-            for (gidx, g) in resolution.globals.iter().enumerate() {
-                if let Definition::Common {
-                    size: csize,
-                    align: calign,
-                } = g.def
-                {
-                    align = align.max(calign);
-                    size = align_up(size, calign);
-                    common_offsets.push((GlobalId::from_usize_unchecked(gidx), size));
-                    size += csize;
-                }
+            for &(gidx, csize, calign) in &commons {
+                align = align.max(calign);
+                size = align_up(size, calign);
+                common_offsets.push((gidx, size));
+                size += csize;
             }
             outsecs.secs[bss.index()].align = outsecs.secs[bss.index()].align.max(align);
             plan.items.push(ScriptItem::Commons { align, size });
         } else {
-            for (gidx, g) in resolution.globals.iter().enumerate() {
-                if let Definition::Common { size, align } = g.def {
-                    let osec = &mut outsecs.secs[bss.index()];
-                    osec.align = osec.align.max(align);
-                    osec.size = align_up(osec.size, align);
-                    common_offsets.push((GlobalId::from_usize_unchecked(gidx), osec.size));
-                    osec.size += size;
-                }
+            for &(gidx, size, align) in &commons {
+                let osec = &mut outsecs.secs[bss.index()];
+                osec.align = osec.align.max(align);
+                osec.size = align_up(osec.size, align);
+                common_offsets.push((gidx, osec.size));
+                osec.size += size;
             }
         }
     }

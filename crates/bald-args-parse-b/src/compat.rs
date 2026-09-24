@@ -8,7 +8,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
             // Defaults or process-tuning hints that cannot change the image.
-            "--no-warn-common" | "--no-warn-mismatch"
+            "--no-warn-mismatch"
             | "--no-add-needed" | "--no-copy-dt-needed-entries"
             | "--no-ld-generated-unwind-info"
             // Advisory too: these ask the linker to trade memory for speed,
@@ -30,17 +30,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             | "--ld-generated-unwind-info" | "--map-whole-files" | "--no-map-whole-files"
             | "--no-ctf-variables"
             | "--no-print-map-locals"
-            | "--no-print-map-discarded"
-            | "--no-demangle" => {}
+            | "--no-print-map-discarded" => {}
             s if s.starts_with("--max-cache-size=")
                 || s.starts_with("-flto")
                 || s.starts_with("-fuse-ld=")
-                || s == "--demangle=none" => {}
-            "--warn-common" | "--warn-once" | "--sort-common"
-            | "--warn-backrefs" | "--warn-alternate-em"
-            | "--warn-constructors" | "--warn-section-align" | "--warn-multiple-gp"
+                => {}
+            "--warn-backrefs" | "--warn-alternate-em"
+            | "--warn-section-align" | "--warn-multiple-gp"
             | "--ctf-share-types" | "--ctf-variables"
-            | "--print-map-locals" | "--print-map-discarded" | "--demangle"
+            | "--print-map-locals" | "--print-map-discarded"
             | "-qmagic" | "--support-old-code" | "--traditional-format" => bail!(
                 "{arg} is not implemented: silently accepting it would change output layout or requested diagnostics"
             ),
@@ -49,9 +47,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             ),
             s if s.starts_with("--error-handling-script=") => bail!(
                 "{s} is not implemented: Bald cannot run an external diagnostic helper"
-            ),
-            s if s.starts_with("--demangle=") => bail!(
-                "{s} is not implemented: Bald emits symbol names without demangling"
             ),
             // -a archive|shared|default: HP-UX's spelling of -Bstatic and
             // -Bdynamic, and positional in the same way.

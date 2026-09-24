@@ -343,7 +343,7 @@ pub fn check_shlib_undefined<'link>(
         .map(|(name, from)| {
             format!(
                 "{from}: undefined reference to `{}'",
-                String::from_utf8_lossy(name)
+                diagnostics.symbol(name)
             )
         })
         .collect();

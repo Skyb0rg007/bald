@@ -17,6 +17,8 @@ pub struct ResolveOptions<'a> {
     pub undef_action: UndefAction,
     pub ignore_unresolved: &'a [String],
     pub require_defined: &'a [String],
+    /// `--warn-common`.
+    pub warn_common: bool,
     pub just_symbols: &'a [String],
     pub script: Option<&'a bald_script_sections::Sections>,
 }
@@ -140,6 +142,7 @@ pub fn run<'link>(
                 &discarded,
                 phase1,
                 resolve.allow_multiple_definitions,
+                diagnostics.demangles(),
             );
             match gc_work {
                 GcWork::Ready(gc_pre) if overlap_gc => {
@@ -261,6 +264,9 @@ pub fn run<'link>(
     )?;
     if let Some(before) = before_gc {
         report_collected_sections(files, &before, &discarded);
+    }
+    if resolve.warn_common {
+        crate::common::warn_common(diagnostics, files, &resolution);
     }
     Ok(ResolutionOutput {
         discarded,

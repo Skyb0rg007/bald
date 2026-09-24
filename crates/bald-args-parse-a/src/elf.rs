@@ -193,6 +193,20 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--no-error-execstack" => state.diagnostics.error_execstack = false,
         "--warn-textrel" | "--warn-shared-textrel" => state.diagnostics.warn_textrel = true,
+        "--warn-common" => state.diagnostics.warn_common = true,
+        "--no-warn-common" => state.diagnostics.warn_common = false,
+        "--sort-common" | "--sort-common=descending" => {
+            state.elf_link.sort_common = bald_args_elf::SortCommon::Descending;
+        }
+        "--sort-common=ascending" => {
+            state.elf_link.sort_common = bald_args_elf::SortCommon::Ascending
+        }
+        // bald reports each undefined symbol once already, and ld itself
+        // ignores constructor warnings for ELF.
+        "--warn-once" | "--warn-constructors" | "--no-warn-constructors" => {}
+        // A compiler-driver option mold also accepts when it leaks through.
+        "-nodefaultlibs" => {}
+        "--no-build-id" => state.elf_layout.build_id = None,
         "--no-warn-textrel" | "--no-warn-shared-textrel" => state.diagnostics.warn_textrel = false,
         "--warn-rwx-segments" => state.diagnostics.warn_rwx_segments = true,
         "--no-warn-rwx-segments" => state.diagnostics.warn_rwx_segments = false,

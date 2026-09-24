@@ -160,6 +160,9 @@ version = "0.1.0"
 [[package]]
 name = "bald-args-diagnostics"
 version = "0.1.0"
+dependencies = [
+ "cpp_demangle",
+]
 
 [[package]]
 name = "bald-args-elf"
@@ -4645,6 +4648,7 @@ name = "bald-resolve-shards"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-elf",
  "bald-input-name",
  "bald-input-storage",

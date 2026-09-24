@@ -65,7 +65,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             // them tentative. bald's own spelling is
             // --force-common-allocation.
             "--default-symver" => state.elf_link.default_symver = true,
-            "-d" | "-dc" | "-dp" | "--define-common" => state.elf_link.force_common = true,
+            "-d" | "-dc" | "-dp" | "--dc" | "--dp" | "--define-common" => state.elf_link.force_common = true,
             "--no-define-common" => state.elf_link.inhibit_common = true,
             // The default: locals are kept unless -X/-x says otherwise.
             "--discard-none" => {}

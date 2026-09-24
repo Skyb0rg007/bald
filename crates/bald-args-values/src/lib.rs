@@ -214,6 +214,7 @@ pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
 pub fn canonical_option(arg: &str) -> Option<String> {
     /// Arms spelled with ONE dash: fold `--x` down to `-x`.
     const TO_SINGLE: &[&str] = &[
+        "assert",
         "Bstatic",
         "Bdynamic",
         "Bshareable",
@@ -309,8 +310,9 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         "undefs" => z.no_undefined = false,
         "muldefs" => z.allow_multiple_def = true,
         "nocopyreloc" => z.flags.no_copy_reloc = true,
-        // Dynamic relocations are already combined, with RELATIVE entries first.
-        "combreloc" => {}
+        // Dynamic relocations are already combined, with RELATIVE entries
+        // first; leaving them unsorted would only make the loader slower.
+        "combreloc" | "nocombreloc" => {}
         "nosectionheader" => z.no_section_headers = true,
         "sectionheader" => z.no_section_headers = false,
         s if s.starts_with("max-page-size=") => {
@@ -379,7 +381,12 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         | "nodynamic-undefined-weak"
         | "norelro-nonalloc" => bail!("-z {kw} is not implemented"),
         s if s.starts_with("common-page-size=") => {
-            bail!("-z {s} is not implemented: the common page size affects segment layout")
+            let v = parse_u64(&s["common-page-size=".len()..])
+                .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?;
+            if !v.is_power_of_two() {
+                bail!("-z common-page-size={v:#x}: must be a power of two");
+            }
+            z.common_page_size = Some(v);
         }
         other => bail!("unknown -z option: {other}"),
     }

@@ -1392,7 +1392,7 @@ fn compatibility_flags_are_classified_by_effect() {
     ] {
         t.link_ok(&[flag]);
     }
-    for flag in ["--sort-common", "--warn-backrefs"] {
+    for flag in ["--warn-backrefs"] {
         let (_, out) = t.link(&[flag]);
         assert!(
             !out.status.success(),

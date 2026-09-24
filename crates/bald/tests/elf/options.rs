@@ -1400,3 +1400,93 @@ fn mllvm_options_do_not_change_non_lto_elf_links() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("--lto-adapter"));
 }
+
+fn nm_address(exe: &Path, name: &str) -> u64 {
+    let output = Command::new("nm").arg(exe).output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text
+        .lines()
+        .find(|line| line.ends_with(&format!(" {name}")))
+        .unwrap_or_else(|| panic!("{name} missing:\n{text}"));
+    u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap()
+}
+
+/// getopt accepts `--name=value` for every value-taking long option, and ld,
+/// lld and mold with it; so does bald.
+#[test]
+fn joined_values_work_for_every_value_option() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.c",
+        "void _start(void) { __asm__ volatile(\"mov $60,%eax; mov $4,%edi; syscall\"); }",
+        &["-ffreestanding", "-fno-pic"],
+    );
+    let map = t.path("out.map");
+    let output = t.path("renamed");
+    let exe = t.link_ok(&[
+        "--dynamic-linker=/lib64/ld-linux-x86-64.so.2",
+        &format!("--Map={}", map.display()),
+        &format!("--output={}", output.display()),
+        "--library-path=.",
+        "--init=_start",
+    ]);
+    assert!(!exe.exists() || exe != output);
+    assert!(map.exists());
+    assert_eq!(run(&output).status.code(), Some(4));
+}
+
+#[test]
+fn diagnostics_demangle_unless_asked_not_to() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.cc",
+        "namespace ns { int f(int); } int main() { return ns::f(1); }",
+        &[],
+    );
+    let (_, output) = t.link(&[]);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("ns::f(int)"), "{error}");
+    for flag in ["--no-demangle", "--demangle=none"] {
+        let (_, output) = t.link(&[flag]);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("_ZN2ns1fEi"), "{flag}: {error}");
+    }
+}
+
+#[test]
+fn warn_common_and_sort_common_follow_ld() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.c",
+        "char c1; long long big __attribute__((aligned(32))); char c2;\n\
+         void _start(void) { __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }",
+        &["-fcommon", "-ffreestanding", "-fno-pic"],
+    );
+    t.compile("b.c", "char c1; int ov;", &["-fcommon"]);
+    t.compile("c.c", "int ov = 3;", &[]);
+    let (_, output) = t.link(&["--warn-common"]);
+    assert!(output.status.success());
+    let warnings = String::from_utf8_lossy(&output.stderr);
+    assert!(warnings.contains("multiple common of `c1'"), "{warnings}");
+    assert!(
+        warnings.contains("common of `ov' overridden by definition"),
+        "{warnings}"
+    );
+    let exe = t.link_ok(&["--sort-common"]);
+    assert!(nm_address(&exe, "big") < nm_address(&exe, "c1"));
+    let exe = t.link_ok(&["--sort-common=ascending"]);
+    assert!(nm_address(&exe, "c1") < nm_address(&exe, "big"));
+    assert!(nm_address(&exe, "c2") < nm_address(&exe, "big"));
+}

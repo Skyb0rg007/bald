@@ -306,6 +306,7 @@ pub fn resolve_mid<'link>(
     discarded: &[Option<Vec<bool>>],
     phase1: Phase1<'link>,
     allow_multiple_def: bool,
+    demangle: bool,
 ) -> ResolveMid<'link> {
     let name_hash_keys = storage.name_hash().keys();
     let errors: Vec<String> = Vec::new();
@@ -538,7 +539,7 @@ pub fn resolve_mid<'link>(
                         };
                         errors.push(format!(
                             "duplicate symbol: {} defined in both {} and {}",
-                            String::from_utf8_lossy(name),
+                            bald_args_diagnostics::symbol_name(name, demangle),
                             prev,
                             obj.name
                         ));

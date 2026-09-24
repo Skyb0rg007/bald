@@ -98,7 +98,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // without grouping. The other flags are accepted so compiler
         // drivers can invoke us.
         "-pie" | "--pic-executable" => state.elf_layout.pie = true,
-        "-no-pie" | "--no-pie" => state.elf_layout.pie = false,
+        "-no-pie" | "--no-pie" | "-nopie" | "--nopie" => state.elf_layout.pie = false,
         "-shared" | "--shared" | "-Bshareable" | "--dll" => state.common.shared = true,
         // Mach-O spellings: -dylib builds a shared library; -install_name
         // is its recorded id (the DT_SONAME analogue).

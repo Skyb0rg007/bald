@@ -550,6 +550,20 @@ its IAT slot.
   `--no-allow-shlib-undefined` is the default for an executable — and the
   check follows the DT_NEEDED chain, `$ORIGIN` and all, so a library that
   names its own dependency is not reported
+- **Spelled as the other linkers spell it**: every value-taking long option
+  also takes the joined `--name=value` form, as getopt gives ld, lld and
+  mold (`--dynamic-linker=`, `--output=`, `--library=`, `--init=`, ...).
+  Symbol names in diagnostics are demangled by default, as in ld and mold;
+  `--no-demangle` and `--demangle=none` turn it off.
+  `--color-diagnostics=always|never|auto` picks colored warnings.
+  `--warn-common` reports common symbols merged with each other or
+  overridden by a definition, `--sort-common[=ascending|descending]`
+  allocates commons by alignment (descending by default), and
+  `-z common-page-size=N` is what a script's `CONSTANT(COMMONPAGESIZE)` and
+  `DATA_SEGMENT_ALIGN` read. mold's spellings `--nopie`, `--no-build-id`,
+  `--dc` and `--dp` work, and `--warn-once`, `--warn-constructors`,
+  `-nodefaultlibs` and `-z nocombreloc` are accepted because they ask for
+  nothing an ELF link does differently
 - **No option any of the three reference linkers documents is met with
   "unknown flag".** Every option in the `--help` of GNU ld, gold and lld —
   788 of them — is implemented, accepted because it describes what bald

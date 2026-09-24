@@ -3,5 +3,8 @@ name = "bald-args-diagnostics"
 version.workspace = true
 edition.workspace = true
 
+[dependencies]
+cpp_demangle.workspace = true
+
 [lints]
 workspace = true

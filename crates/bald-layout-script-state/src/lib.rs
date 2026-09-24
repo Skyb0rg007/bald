@@ -140,7 +140,7 @@ pub struct Region {
 pub fn evaluate_memory_regions(sections: &Sections, page: u64) -> Result<Vec<Region>> {
     let environment = bald_script_expr::ConstEnv {
         max_page_size: page,
-        common_page_size: 0x1000,
+        common_page_size: sections.common_page_size(),
     };
     sections
         .regions()
@@ -251,7 +251,7 @@ impl Env for LayoutEnv<'_> {
         self.page
     }
     fn common_page_size(&self) -> u64 {
-        0x1000
+        self.sc.common_page_size()
     }
 }
 

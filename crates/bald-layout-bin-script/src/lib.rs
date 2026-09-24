@@ -346,7 +346,7 @@ pub fn apply_script_order(
     use bald_script_sections::SecCommand;
     let cenv = bald_script_expr::ConstEnv {
         max_page_size: page_size,
-        common_page_size: PAGE_SIZE_DEFAULT,
+        common_page_size: sc.common_page_size(),
     };
     validate_script_specs(sc)?;
     u32::try_from(contribs.len()).map_err(|_| {
@@ -665,9 +665,6 @@ fn fill_item(bytes: &[u8]) -> ScriptItem {
         plen: plen as u8,
     }
 }
-
-/// The page size every target's COMMONPAGESIZE reports.
-const PAGE_SIZE_DEFAULT: u64 = 0x1000;
 
 /// Apply profile ranks only inside an unsorted input specification. Other
 /// commands and explicit SORT rules are barriers, as are fixed input sections.

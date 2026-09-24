@@ -4,6 +4,7 @@
 //! requested behavior is already an invariant. Output- or diagnostic-changing
 //! options are rejected explicitly instead of being silently consumed.
 
+mod joined;
 mod lto;
 use bald_args_pe_options::pe;
 
@@ -47,7 +48,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     mut argv: I,
 ) -> Result<ParseOutcome<'arg>> {
-    match parse_options(diagnostics, &mut argv)? {
+    match parse_options(diagnostics, &mut joined::JoinedValues::new(&mut argv))? {
         ControlFlow::Continue(state) => finish_parse(diagnostics, state).map(ControlFlow::Continue),
         ControlFlow::Break(request) => Ok(ControlFlow::Break(print_text(request))),
     }
@@ -57,7 +58,7 @@ type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
 
 fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
-    argv: &mut I,
+    argv: &mut joined::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
     let mut native_subsystem = false;
@@ -66,8 +67,27 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     let mut explicit_icf = false;
 
     while let Some(arg) = argv.next() {
+        let arg = if arg.starts_with('-') {
+            argv.split(arg)
+        } else {
+            arg
+        };
         if matches!(arg, "--color-diagnostics" | "--no-color-diagnostics") {
             diagnostics.set_color(arg == "--color-diagnostics");
+            continue;
+        }
+        if let Some(when) = arg.strip_prefix("--color-diagnostics=") {
+            diagnostics.set_color(match when {
+                "always" => true,
+                "never" => false,
+                "auto" => std::io::IsTerminal::is_terminal(&std::io::stderr()),
+                other => bail!("--color-diagnostics={other}: expected always, never or auto"),
+            });
+            continue;
+        }
+        // ld's styles all name a demangler; only `none` turns it off.
+        if arg == "--demangle" || arg == "--no-demangle" || arg.starts_with("--demangle=") {
+            diagnostics.set_demangle(arg != "--no-demangle" && arg != "--demangle=none");
             continue;
         }
         if lto::handle(arg, argv, &mut state)? {
@@ -298,6 +318,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     {
         state.common.output = PathBuf::from(output);
     }
+    if let (Some(size), Some(sections)) = (
+        state.elf_link.z.common_page_size,
+        state.script.script_sections.as_mut(),
+    ) {
+        sections.set_common_page_size(size);
+    }
     match (
         state.elf_link.orphan_handling,
         state.script.script_sections.as_mut(),
@@ -501,6 +527,7 @@ fn build_elf_args(
         fini,
         incremental,
         force_common,
+        sort_common,
         inhibit_common,
         default_symver: _,
         dependent_libraries,
@@ -536,6 +563,7 @@ fn build_elf_args(
         warn_execstack,
         error_execstack,
         warn_textrel,
+        warn_common,
         warn_rwx_segments,
         error_rwx_segments,
         print_archive_stats,
@@ -627,6 +655,7 @@ fn build_elf_args(
             fini,
             incremental,
             force_common,
+            sort_common,
             dependent_libraries,
             gnu_unique,
             no_define_common: inhibit_common,
@@ -664,6 +693,7 @@ fn build_elf_args(
             warn_execstack,
             error_execstack,
             warn_textrel,
+            warn_common,
             warn_rwx_segments,
             error_rwx_segments,
             print_archive_stats,
