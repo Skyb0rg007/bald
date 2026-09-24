@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Differential AArch64/RISC-V ELF correctness under qemu-user.
+"""Differential AArch64/RISC-V/ppc64le ELF correctness under qemu-user.
 
 Identical cross-compiled objects are linked by bald and GNU ld.bfd. Both
 outputs must satisfy explicit runtime oracles, and normalized ELF metadata is
@@ -9,7 +9,7 @@ imports, lazy binding and interposition, IFUNC/IRELATIVE, and C++ exceptions
 across a DSO boundary. It also verifies that DSOs select and match the link's
 target machine.
 
-Usage: difftest-cross.py [--target all|aarch64|riscv64] [--bald PATH]
+Usage: difftest-cross.py [--target all|aarch64|riscv64|ppc64le] [--bald PATH]
 """
 
 import argparse
@@ -96,6 +96,14 @@ TARGETS = {
         "R_RISCV_",
         ("-march=rv64gc", "-mabi=lp64d"),
     ),
+    "ppc64le": Target(
+        "ppc64le",
+        "powerpc64le-linux-gnu-",
+        "qemu-ppc64le-static",
+        "/usr/powerpc64le-linux-gnu",
+        "PowerPC64",
+        "R_PPC64_",
+    ),
 }
 
 
@@ -159,6 +167,19 @@ void _start(void) {
     asm volatile("svc #0" :: "r"(x8), "r"(x0));
 }
 """
+    elif t.name == "ppc64le":
+        # The kernel enters an ELFv2 program with r12 = its entry point, which
+        # is what `_start`'s global entry derives r2 from.
+        start = r"""
+extern long feature_data;
+extern int verify(long);
+void _start(void) {
+    int rc = verify(feature_data);
+    register long r0 asm("r0") = 1;
+    register long r3 asm("r3") = rc;
+    asm volatile("sc" :: "r"(r0), "r"(r3));
+}
+"""
     else:
         start = r"""
 extern long feature_data;
@@ -208,7 +229,7 @@ def relocatable_roundtrip(t, d, stage):
                 ".section .note.GNU-stack,\"\",%progbits\n",
             )
         )
-    else:
+    elif t.name == "riscv64":
         # Put a non-RVC double-float object first. The output must union the
         # later rv64gc inputs' RVC bit rather than copying this object's flags.
         inputs.insert(
@@ -434,7 +455,11 @@ def lazy_interposition(t, d, stage):
         relocs = native.readelf(so, "-rW")
         if "BIND_NOW" in dynamic or "GNU_RELRO" not in native.readelf(so, "-lW"):
             raise native.SemanticFailure(f"{t.name}/{linker}: not a lazy partial-RELRO DSO")
-        if not any("JUMP_SLOT" in line and "helper" in line for line in relocs.splitlines()):
+        # ppc64 spells it R_PPC64_JMP_SLOT.
+        slot = ("JUMP_SLOT", "JMP_SLOT")
+        if not any(
+            any(s in line for s in slot) and "helper" in line for line in relocs.splitlines()
+        ):
             raise native.SemanticFailure(f"{t.name}/{linker}: helper lacks JUMP_SLOT")
         signatures[linker] = custom_metadata(so, {"helper"})[:2]
     if signatures["bald"] != signatures["ref"]:
@@ -594,6 +619,10 @@ def dso_machine(t, d, stage):
 
     # With no regular object, the first DSO still selects the output machine.
     for linker, picker in linkers(t, stage):
+        # GNU ld's ppc64 backend refuses to write the ABI-version-0 output it
+        # would make of ABI-2 DSOs alone.
+        if t.name == "ppc64le" and linker == "ref":
+            continue
         out = os.path.join(d, f"dso-only.{linker}.so")
         native.link_output(d, t.cc, out, [target_so], picker, ("-shared", "-nostdlib"))
         assert_machine(t, out, "DYN")
