@@ -416,6 +416,55 @@ fn range_extension_thunks_bridge_forty_megabytes() {
     }
 }
 
+/// A shared library calls its own exports through their PLT entries, so
+/// the executable can interpose them. With 40 MiB of code between the call
+/// and the PLT, or between the call and the definition, the thunk the call
+/// needs goes to the PLT entry too. And the library's debug information
+/// names an export by its address, not by the addend a dynamic relocation
+/// would get.
+#[test]
+fn shared_library_calls_reach_distant_plt_entries() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write(
+        "caller.c",
+        "int lib_counter = 5;\nint lib_callee(int);\n\
+         __attribute__((noinline)) int lib_caller(int x) { return lib_callee(x) + lib_counter; }\n",
+    );
+    t.write(
+        "filler.s",
+        "\t.section .text.filler,\"ax\",%progbits\n\t.space 40*1024*1024\n",
+    );
+    t.write(
+        "callee.c",
+        "__attribute__((noinline)) int lib_callee(int x) { return x + 7; }\n",
+    );
+    t.write(
+        "main.c",
+        "#include <stdio.h>\nint lib_caller(int);\n\
+         int lib_callee(int x) { return x + 100; }\n\
+         int main(void) { printf(\"far plt %d\\n\", lib_caller(1)); return 0; }\n",
+    );
+    for mode in ["-mthumb", "-marm"] {
+        for order in [
+            ["filler.s", "caller.c", "callee.c"],
+            ["caller.c", "filler.s", "callee.c"],
+        ] {
+            let mut args = vec!["-O2", "-g", mode, "-fPIC", "-shared", "-o", "libfar.so"];
+            args.extend(order);
+            t.cc(&args);
+            t.cc(&["-o", "main", "main.c", "-L.", "-lfar"]);
+            t.expect("main", "far plt 106\n");
+        }
+    }
+    let counter = sym_addr(&t.path("libfar.so"), "lib_counter");
+    let info = readelf(&["--debug-dump=info"], &t.path("libfar.so"));
+    assert!(
+        info.contains(&format!("(DW_OP_addr: {counter:x})")),
+        "lib_counter's location is not its address {counter:#x}"
+    );
+}
+
 #[test]
 fn relocatable_output_and_emit_relocs_keep_rel_addends() {
     let (_, qemu) = require_tools!();

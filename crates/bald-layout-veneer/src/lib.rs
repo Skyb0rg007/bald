@@ -20,14 +20,14 @@ mod bins;
 
 use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_elf_arm::branch::thunk_target;
-use bald_input_types::{FileRef, SymbolValue};
+use bald_input_types::{FileRef, GlobalId, SymbolValue};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::DROPPED;
 use bald_layout_placement::EH_FRAME_SEC;
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
-use bald_layout_types::Veneer;
+use bald_layout_types::{DynInfo, Layout, Veneer};
 use bald_veneer_routes::VeneerRoutes;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -53,6 +53,43 @@ pub struct VeneerLayout<'view, 'link> {
     /// A ppc32 link, whose thunks are longer and whose calls may go through
     /// the PLT.
     pub ppc32: Option<bald_reloc_scan_ppc32::calls::Calls<'view, 'link>>,
+    /// An aarch64 or ARM shared library: its calls to preemptible exports
+    /// branch to their PLT entries, which may be out of range when the
+    /// definitions are not.
+    pub shared_plt: Option<SharedPlt<'view, 'link>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct SharedPlt<'view, 'link> {
+    pub file_globals: &'view [&'link mut [GlobalId]],
+    pub dynamic: &'view DynInfo,
+}
+
+impl<'view, 'link> SharedPlt<'view, 'link> {
+    /// An aarch64 or ARM shared library's PLT routing; `None` for any other
+    /// link.
+    pub fn of(
+        file_globals: &'view [&'link mut [GlobalId]],
+        layout: &'view Layout<'link>,
+    ) -> Option<Self> {
+        let arch = layout.target.arch;
+        let dynamic = layout.dynamic.info.as_ref()?;
+        (layout.dynamic.shared && (arch.is_aarch64() || arch.is_arm())).then_some(Self {
+            file_globals,
+            dynamic,
+        })
+    }
+
+    /// The PLT entry a shared library's call to global `sym` of file `file`
+    /// branches to, when it is a preemptible export.
+    #[inline]
+    fn entry(&self, outsecs: &[OutputSection], file: usize, global: usize) -> Option<u64> {
+        let global = self.file_globals[file][global];
+        if !self.dynamic.metadata.preemptible.contains(&global) {
+            return None;
+        }
+        self.dynamic.plt_addr(outsecs, global)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -151,17 +188,30 @@ fn calls_into(
                         continue;
                     }
                     let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
-                    let Some(value) = values.get(sym).and_then(|value| value.get()) else {
+                    let Some(mut value) = values.get(sym).and_then(|value| value.get()) else {
                         continue;
                     };
+                    // aarch64 branches to a PLT entry without the addend
+                    // (see `bald-output-apply`); ARM keeps its pipeline bias.
+                    let mut addend = rela.r_addend;
+                    if let Some(shared_plt) = layout.shared_plt
+                        && sym >= obj.first_global
+                        && let Some(entry) =
+                            shared_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
+                    {
+                        value = entry;
+                        if layout.arm.is_none() {
+                            addend = 0;
+                        }
+                    }
                     let target = match layout.arm {
-                        None => (value as i64 + rela.r_addend) as u64,
+                        None => (value as i64 + addend) as u64,
                         Some(arm) => {
                             let place = obj.symbols.get(sym).is_some_and(|s| {
                                 sym < obj.first_global && s.sym_type() != bald_elf::STT_FUNC
                             });
                             let rtype = rela.rtype();
-                            match thunk_target(arm, rtype, value, rela.r_addend, place) {
+                            match thunk_target(arm, rtype, value, addend, place) {
                                 Some(target) => target,
                                 None => continue,
                             }

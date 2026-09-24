@@ -236,6 +236,7 @@ fn apply_relocations_arch<
     let mut merge_state = MergeState::new();
     let section_deletions = layout.deletions.section(job.section);
     let jump_flip = layout.x86_jump_flips.get(&job.section);
+    let arm_debug = ARM && obj.sections[shndx].sh_flags & bald_elf::SHF_ALLOC == 0;
     let mut i = 0;
     // Keep the symbol bounds check: parsing does not validate indices for
     // non-allocated relocation targets such as DWARF. Skip NONE relocations
@@ -447,6 +448,16 @@ fn apply_relocations_arch<
         }
 
         if ARM {
+            // A debug section's words are link-time values nothing loads or
+            // relocates again: S + A, with none of the branch, GOT and
+            // dynamic analysis an allocated word needs.
+            if arm_debug && rtype == bald_elf::R_ARM_ABS32 {
+                let word = dst
+                    .get_mut(off..off + 4)
+                    .ok_or_else(|| reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"))?;
+                bald_elf_arm::store::<BE>(word, bald_elf_arm::Field::Word, (s + a) as u32);
+                continue;
+            }
             arch::apply_arm::<BE>(
                 dst,
                 arch::ApplyInput {

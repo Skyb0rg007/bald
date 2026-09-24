@@ -292,8 +292,10 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     let place_symbol =
         sym_idx < obj.first_global && obj.symbols[sym_idx].sym_type() != bald_elf::STT_FUNC;
     // The dynamic writer's rule for a symbolic ABS32: an import with no
-    // canonical address in this image, or a preemptible export.
+    // canonical address in this image, or a preemptible export. Only an
+    // allocated word gets a dynamic relocation; a debug section's keeps S + A.
     let symbolic = matches!(rtype, bald_elf::R_ARM_ABS32 | bald_elf_arm::R_ARM_TARGET1)
+        && obj.sections[job.section.section().index()].sh_flags & bald_elf::SHF_ALLOC != 0
         && global
             .zip(layout.dynamic.as_ref())
             .is_some_and(|(global, dynamic)| {
@@ -321,7 +323,11 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             undef_weak,
             thumb_target,
             plt_entry,
-            thunk: layout.veneer_route.get(place as u64),
+            // Only a branch or TLS call has a route; a lookup per data word
+            // would cost a hash probe each.
+            thunk: (branch || matches!(rtype, R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL))
+                .then(|| layout.veneer_route.get(place as u64))
+                .flatten(),
             symbolic,
         },
         &err_ctx,

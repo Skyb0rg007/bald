@@ -487,6 +487,7 @@ fn veneer_view<'view, 'link>(
             shared: layout.dynamic.shared,
         }),
         ppc32: (arch == Arch::Ppc32).then(|| Calls::of(resolution, layout)),
+        shared_plt: veneer::SharedPlt::of(&resolution.file_globals, layout),
         ppc64: arch.is_ppc64().then(|| {
             bald_ppc64_calls::Calls::new(
                 resolution,
