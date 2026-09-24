@@ -14,6 +14,8 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-name = { path = "../bald-input-name" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-input-be64 = { path = "../bald-input-be64" }
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 
 [dev-dependencies]
 tempfile.workspace = true

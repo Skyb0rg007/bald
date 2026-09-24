@@ -105,21 +105,89 @@ fn swap_fields(bytes: &mut [u8], fields: Fields) {
     }
 }
 
+/// Tables at least this large are swapped by every worker at once: the
+/// output's symbol and relocation tables run to tens of megabytes in a big
+/// link, and one thread walking them is a serial tail on the write.
+const PARALLEL_BYTES: usize = 1 << 20;
+
 /// Swap every whole record in `bytes`; a trailing partial record is left
 /// alone (a malformed table is the reader's to reject).
 pub fn swap_records(bytes: &mut [u8], fields: Fields) {
+    use rayon::prelude::*;
     let size = record_size(fields);
-    for record in bytes.chunks_exact_mut(size) {
-        swap_fields(record, fields);
+    let whole = bytes.len() - bytes.len() % size.max(1);
+    let bytes = &mut bytes[..whole];
+    // A record of one field width — a relocation, a `.dynamic` entry — is a
+    // run of words.
+    if let [first, rest @ ..] = fields
+        && rest.iter().all(|w| w == first)
+    {
+        return swap_words(bytes, usize::from(*first));
     }
+    // The symbol table is the big one; its fields get straight-line code
+    // rather than a walk over the widths.
+    let records = |bytes: &mut [u8]| {
+        if fields == ELF64.sym {
+            for sym in bytes.chunks_exact_mut(24) {
+                flip::<4>(&mut sym[..4]);
+                flip::<2>(&mut sym[6..8]);
+                flip::<8>(&mut sym[8..16]);
+                flip::<8>(&mut sym[16..24]);
+            }
+        } else if fields == ELF32.sym {
+            for sym in bytes.chunks_exact_mut(16) {
+                flip::<4>(&mut sym[..4]);
+                flip::<4>(&mut sym[4..8]);
+                flip::<4>(&mut sym[8..12]);
+                flip::<2>(&mut sym[14..16]);
+            }
+        } else {
+            for record in bytes.chunks_exact_mut(size) {
+                swap_fields(record, fields);
+            }
+        }
+    };
+    if bytes.len() >= PARALLEL_BYTES {
+        bytes
+            .par_chunks_mut(size * (PARALLEL_BYTES / 16 / size).max(1))
+            .for_each(records);
+    } else {
+        records(bytes);
+    }
+}
+
+/// Reverse one `N`-byte field in place, as a single byte-swap instruction.
+#[inline(always)]
+fn flip<const N: usize>(field: &mut [u8]) {
+    let mut word: [u8; N] = field[..N].try_into().unwrap();
+    word.reverse();
+    field[..N].copy_from_slice(&word);
 }
 
 /// Swap an array of `width`-byte words.
 pub fn swap_words(bytes: &mut [u8], width: usize) {
-    if width > 1 {
-        for word in bytes.chunks_exact_mut(width) {
-            word.reverse();
+    use rayon::prelude::*;
+    fn words<const N: usize>(bytes: &mut [u8]) {
+        for word in bytes.chunks_exact_mut(N) {
+            flip::<N>(word);
         }
+    }
+    let run = match width {
+        2 => words::<2>,
+        4 => words::<4>,
+        8 => words::<8>,
+        _ if width > 1 => {
+            for word in bytes.chunks_exact_mut(width) {
+                word.reverse();
+            }
+            return;
+        }
+        _ => return,
+    };
+    if bytes.len() >= PARALLEL_BYTES {
+        bytes.par_chunks_mut(PARALLEL_BYTES / 16).for_each(run);
+    } else {
+        run(bytes);
     }
 }
 
@@ -321,6 +389,30 @@ mod tests {
         assert_eq!(record_size(ELF32.shdr), 40);
         assert_eq!(record_size(ELF64.phdr), 56);
         assert_eq!(record_size(ELF32.phdr), 32);
+    }
+
+    #[test]
+    fn fast_and_parallel_swaps_match_the_field_walk() {
+        // Big enough for the parallel path, with a trailing partial record.
+        let bytes: Vec<u8> = (0..3 * PARALLEL_BYTES + 5)
+            .map(|i| (i * 7 + i / 251) as u8)
+            .collect();
+        for class in [&ELF64, &ELF32] {
+            for fields in [class.sym, class.rela, class.rel, class.dyn_, class.shdr] {
+                let size = record_size(fields);
+                let mut expected = bytes.clone();
+                for record in expected.chunks_exact_mut(size) {
+                    swap_fields(record, fields);
+                }
+                for len in [bytes.len(), 100 * size + 3] {
+                    let mut got = bytes[..len].to_vec();
+                    swap_records(&mut got, fields);
+                    let whole = len - len % size;
+                    assert_eq!(got[..whole], expected[..whole], "{fields:?}");
+                    assert_eq!(got[whole..], bytes[whole..len], "{fields:?}");
+                }
+            }
+        }
     }
 
     #[test]

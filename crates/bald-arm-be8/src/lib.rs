@@ -114,7 +114,7 @@ pub fn swap_code(
         at = end;
     }
     pieces.into_par_iter().for_each(|(piece, width)| {
-        piece.chunks_exact_mut(width).for_each(<[u8]>::reverse);
+        bald_elf_byteorder::swap_words(piece, width);
     });
 }
 

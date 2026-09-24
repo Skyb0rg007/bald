@@ -332,7 +332,8 @@ fn mmap_input_meta_impl<'link>(
         0
     };
     let known_len = meta.as_ref().and_then(|m| usize::try_from(m.len()).ok());
-    let data = mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
+    let (data, content_hash) =
+        mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
     // Null-link ledger: every file the link consumes, with the identity the
     // next invocation will re-check (see cache::try_null_link).
     cache::note_input(
@@ -340,6 +341,7 @@ fn mmap_input_meta_impl<'link>(
         &path.to_string_lossy(),
         data,
         mtime_ns,
+        content_hash,
     );
     Ok((data, mtime_ns))
 }
@@ -376,7 +378,39 @@ fn mmap_opened<'link>(
     known_len: Option<usize>,
     metadata: Option<&std::fs::Metadata>,
 ) -> Result<&'link [u8]> {
-    mmap_opened_hinted(context, path, file, known_len, metadata, None)
+    mmap_opened_hinted(context, path, file, known_len, metadata, None).map(|(data, _)| data)
+}
+
+/// A big-endian 64-bit object read into the link's own buffer — the latest
+/// allocation of this thread's arena — is transcoded right there, sparing
+/// the copy of the whole file `bald_input_elf32` otherwise makes; a ppc64
+/// object grows into the block's free tail when it has the room. The
+/// null-link ledger re-verifies an input by hashing the file, so when it is
+/// recording, it is handed the hash of the bytes as they were read.
+fn transcode_staged<'link>(
+    context: &InputContext<'link>,
+    arena: &mut bald_input_storage::LinkArena<'_, 'link>,
+    buf: &'link mut [u8],
+) -> (&'link [u8], Option<u64>) {
+    let Some(job) = bald_input_be64::InPlace::new(buf) else {
+        return (buf, None);
+    };
+    let hash = context
+        .cache_recorder()
+        .is_enabled()
+        .then(|| bald_input_fingerprint::probe_hash(buf));
+    let len = buf.len();
+    if job.room() == 0 {
+        job.apply(buf, len);
+        return (buf, hash);
+    }
+    match arena.grow_last(buf, len + job.room()) {
+        Ok(buf) => {
+            let used = job.apply(buf, len);
+            (arena.shrink_last(buf, used, used), hash)
+        }
+        Err(buf) => (buf, None),
+    }
 }
 
 fn mmap_opened_hinted<'link>(
@@ -386,7 +420,7 @@ fn mmap_opened_hinted<'link>(
     known_len: Option<usize>,
     _metadata: Option<&std::fs::Metadata>,
     size_hint: Option<usize>,
-) -> Result<&'link [u8]> {
+) -> Result<(&'link [u8], Option<u64>)> {
     if context.record_dependencies {
         context
             .dependencies
@@ -415,7 +449,7 @@ fn mmap_opened_hinted<'link>(
                 .read_to_end(&mut bytes)
                 .with_context(|| format!("cannot read {}", path.display()))?;
             anyhow::ensure!(bytes.len() == len, "input changed size while being read");
-            return Ok(context.storage().retain(bytes));
+            return Ok((context.storage().retain(bytes), None));
         }
     }
     // Small files are read into the arena instead of mmapped. mmap takes the
@@ -435,7 +469,8 @@ fn mmap_opened_hinted<'link>(
                     "input changed size while being read",
                 ));
             }
-            Ok(Some(arena.shrink_last(buf, n, n)))
+            let buf = arena.shrink_last(buf, n, n);
+            Ok(Some(transcode_staged(context, arena, buf)))
         }),
         Some(_) => Ok(None),
         // Tiny-object-shaped links avoid a stat entirely. A failed optimistic
@@ -451,13 +486,14 @@ fn mmap_opened_hinted<'link>(
             let buf = arena.alloc(probe + 1);
             let n = read_full(file, buf)?;
             if n <= probe {
-                return Ok(Some(arena.shrink_last(buf, n, n)));
+                let buf = arena.shrink_last(buf, n, n);
+                return Ok(Some(transcode_staged(context, arena, buf)));
             }
             Ok(None)
         }),
     };
     match staged {
-        Ok(Some(data)) => return Ok(data),
+        Ok(Some(staged)) => return Ok(staged),
         Ok(None) => {}
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
@@ -495,13 +531,13 @@ fn mmap_opened_hinted<'link>(
             .clone();
         let mut mapped = slot.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(bytes) = *mapped {
-            return Ok(bytes);
+            return Ok((bytes, None));
         }
         let bytes = map_large(context, path, file, known_len)?;
         *mapped = Some(bytes);
-        return Ok(bytes);
+        return Ok((bytes, None));
     }
-    map_large(context, path, file, known_len)
+    map_large(context, path, file, known_len).map(|bytes| (bytes, None))
 }
 
 fn map_large<'link>(

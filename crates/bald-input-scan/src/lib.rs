@@ -197,12 +197,12 @@ fn scan_member_impl<'link>(
     prefer_lto_symbols: bool,
 ) -> Result<MemberScan<'link>> {
     let name_hash_keys = storage.name_hash().keys();
-    // The summary reads the same tables the parser does, so a 32-bit member
-    // is widened here too, but only its symbol and string tables: a member
-    // that joins the link is widened whole when it is parsed, and the names
-    // and indices the summary records are the same in either image.
+    // The summary reads the same tables the parser does, so a 32-bit or
+    // big-endian member is transcoded here too — into an image of just
+    // those tables, converted exactly as a later full parse of the same
+    // member sees them. Most members are only ever scanned.
     let data = if elf32::needs_transcoding(data) {
-        elf32::transcode_symbols(storage, name, data)?
+        elf32::transcode_summary(storage, name, data)?
     } else {
         data
     };

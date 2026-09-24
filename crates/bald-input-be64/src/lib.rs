@@ -1,0 +1,529 @@
+//! Read a big-endian ELFCLASS64 file by byte-swapping its tables.
+//!
+//! The layout does not change — only the byte order of the records bald's
+//! parser casts into shapes: the headers, symbol and relocation tables,
+//! `.dynamic`, the version and hash tables, group and extended-index word
+//! arrays, and the compression header of a compressed section (which is
+//! always decompressed on input). Everything else is section content and
+//! stays in the target's byte order: it is copied into the output, where the
+//! target's relocation code and loader read it big-endian. The few readers
+//! that look inside content (`.eh_frame`, `.note.gnu.property`) are told the
+//! target's order instead.
+//!
+//! Since the layout is unchanged, an object whose bytes the link already
+//! owns (read into the arena rather than mapped) is swapped where it lies
+//! (`transcode_in_place`). Otherwise the image is built straight in the link
+//! arena, one copy of the file: a staging `Vec` would double the copy and
+//! hand the pages back with an `munmap` per input, which every other
+//! worker's page faults queue behind. A shared library is linked against,
+//! not copied from, and an archive member is scanned for its symbols before
+//! (and mostly instead of) being parsed, so those get a partial image of
+//! just the tables their reader looks at (`partial`, `keeps`).
+
+use std::ops::Range;
+
+use anyhow::{Context, Result, bail};
+
+use bald_elf::{
+    EI_DATA, EI_TRANSCODED_MSB, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EM_AARCH64,
+    EM_RISCV, EM_S390, ET_DYN, ET_REL, SHF_COMPRESSED, SHN_UNDEF, SHN_XINDEX, SHT_DYNAMIC,
+    SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_GROUP, SHT_HASH,
+    SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
+    SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+};
+use bald_elf_abi::Shdr;
+use bald_elf_byteorder::{
+    ELF64, record_size, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
+};
+use bald_elf_ppc64::EM_PPC64;
+use bald_elf_sparc64::EM_SPARCV9;
+use bald_input_storage::LinkStorage;
+
+const EHDR: usize = 64;
+const SHDR: usize = 64;
+const PHDR: usize = 56;
+
+fn be64(d: &[u8], o: usize) -> u64 {
+    u64::from_be_bytes(d[o..o + 8].try_into().unwrap())
+}
+fn be16(d: &[u8], o: usize) -> u16 {
+    u16::from_be_bytes(d[o..o + 2].try_into().unwrap())
+}
+
+/// What transcoding a file touches, found and bounds-checked before any
+/// byte of the image is written.
+struct Plan {
+    machine: u16,
+    e_type: u16,
+    shstrndx: usize,
+    /// The program header table, when there is a usable one.
+    phdrs: Option<Range<usize>>,
+    shdrs: Range<usize>,
+    /// The section header table, already little-endian.
+    table: Vec<u8>,
+    headers: Vec<Shdr>,
+    /// Each section's bytes in the file; `None` when it has none.
+    contents: Vec<Option<Range<usize>>>,
+}
+
+fn plan(name: &str, data: &[u8]) -> Result<Plan> {
+    if data.len() < EHDR {
+        bail!("{name}: file too small to be a 64-bit ELF file");
+    }
+    let machine = be16(data, 18);
+    // Only machines bald links in this byte order (big-endian ppc64 is its
+    // own target, ELFv1).
+    if !matches!(
+        machine,
+        EM_S390 | EM_SPARCV9 | EM_PPC64 | EM_AARCH64 | EM_RISCV | 0
+    ) {
+        return Err(bald_error::unsupported(format!(
+            "{name}: unsupported big-endian machine {machine} \
+             (only s390x, sparc64, ppc64, aarch64_be and riscv64 big-endian)"
+        )));
+    }
+    let phoff = be64(data, 32) as usize;
+    let shoff = be64(data, 40) as usize;
+    let phentsize = be16(data, 54) as usize;
+    let phnum = be16(data, 56) as usize;
+    let shentsize = be16(data, 58) as usize;
+    let mut shnum = be16(data, 60) as usize;
+    let mut shstrndx = be16(data, 62) as usize;
+    if shoff == 0 {
+        bail!("{name}: no section header table");
+    }
+    if shentsize != SHDR {
+        bail!("{name}: unexpected section header size {shentsize}");
+    }
+    // Section zero first: it carries the counts e_shnum and e_shstrndx
+    // cannot.
+    let first = bald_binary_read::range_end(data, shoff, SHDR)
+        .with_context(|| format!("{name}: section header table is outside the file"))?;
+    if shnum == SHN_UNDEF as usize {
+        shnum = be64(data, shoff + 32) as usize;
+    }
+    if shstrndx == SHN_XINDEX as usize {
+        shstrndx = u32::from_be_bytes(data[first - 24..first - 20].try_into().unwrap()) as usize;
+    }
+    let end = bald_binary_read::array_end(data, shoff, shnum, SHDR)
+        .with_context(|| format!("{name}: section header table is outside the file"))?;
+    let mut table = data[shoff..end].to_vec();
+    swap_records(&mut table, ELF64.shdr);
+    let headers: Vec<Shdr> = table
+        .chunks_exact(SHDR)
+        .map(bytemuck::pod_read_unaligned)
+        .collect();
+    let contents = headers
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            if i == 0 || h.sh_type == SHT_NOBITS || h.sh_size == 0 {
+                return Ok(None);
+            }
+            usize::try_from(h.sh_offset)
+                .ok()
+                .zip(usize::try_from(h.sh_size).ok())
+                .and_then(|(offset, size)| {
+                    Some(offset..bald_binary_read::range_end(data, offset, size)?)
+                })
+                .map(Some)
+                .with_context(|| format!("{name}: section {i} content is outside the file"))
+        })
+        .collect::<Result<_>>()?;
+    let phdrs = (phoff != 0 && phentsize == PHDR)
+        .then(|| Some(phoff..bald_binary_read::array_end(data, phoff, phnum, PHDR)?))
+        .flatten();
+    Ok(Plan {
+        machine,
+        e_type: be16(data, 16),
+        shstrndx,
+        phdrs,
+        shdrs: shoff..end,
+        table,
+        headers,
+        contents,
+    })
+}
+
+/// Turn one section's table little-endian; content is left alone.
+fn swap_section(bytes: &mut [u8], h: &Shdr) {
+    match h.sh_type {
+        SHT_SYMTAB | SHT_DYNSYM => swap_records(bytes, ELF64.sym),
+        SHT_RELA => swap_records(bytes, ELF64.rela),
+        SHT_REL => swap_records(bytes, ELF64.rel),
+        SHT_DYNAMIC => swap_records(bytes, ELF64.dyn_),
+        SHT_GROUP | SHT_SYMTAB_SHNDX => swap_words(bytes, 4),
+        SHT_GNU_VERSYM => swap_words(bytes, 2),
+        SHT_GNU_VERDEF => swap_verdef(bytes, true),
+        SHT_GNU_VERNEED => swap_verneed(bytes, true),
+        SHT_GNU_HASH => swap_gnu_hash(bytes, &ELF64, true),
+        // s390x's SysV hash words are eight bytes, as its sh_entsize says;
+        // every other target's are four.
+        SHT_HASH => swap_words(bytes, if h.sh_entsize == 8 { 8 } else { 4 }),
+        SHT_RELR | SHT_LLVM_CALL_GRAPH_PROFILE => swap_words(bytes, 8),
+        _ if h.sh_flags & SHF_COMPRESSED != 0 => {
+            let chdr = record_size(ELF64.chdr).min(bytes.len());
+            swap_records(&mut bytes[..chdr], ELF64.chdr);
+        }
+        _ => {}
+    }
+}
+
+/// Turn the whole file in `out`, in its own order, little-endian.
+fn swap_image(out: &mut [u8], plan: &Plan) {
+    swap_records(&mut out[..EHDR], ELF64.ehdr);
+    if let Some(phdrs) = plan.phdrs.clone() {
+        swap_records(&mut out[phdrs], ELF64.phdr);
+    }
+    out[plan.shdrs.clone()].copy_from_slice(&plan.table);
+    for (h, range) in plan.headers.iter().zip(&plan.contents) {
+        if let Some(range) = range.clone() {
+            swap_section(&mut out[range], h);
+        }
+    }
+    out[EI_DATA] = ELFDATA2LSB;
+    out[EI_TRANSCODED_MSB] = ELFDATA2MSB;
+}
+
+/// A little-endian image of only the sections `keep` names, laid out one
+/// after another: the header, their contents and the section header table.
+/// Every other section keeps its header but no bytes (offset and size
+/// zero), and the program headers are dropped.
+fn partial<'link>(
+    storage: &'link LinkStorage,
+    plan: &Plan,
+    data: &[u8],
+    keep: &[bool],
+) -> &'link [u8] {
+    let mut headers = plan.headers.clone();
+    let mut len = EHDR;
+    for (i, (h, range)) in headers.iter_mut().zip(&plan.contents).enumerate() {
+        let Some(range) = range else {
+            continue;
+        };
+        if keep[i] {
+            len = len.next_multiple_of(8);
+            h.sh_offset = len as u64;
+            len += range.len();
+        } else {
+            h.sh_offset = 0;
+            h.sh_size = 0;
+        }
+    }
+    let shoff = len.next_multiple_of(8);
+    let out = storage.with_arena(|arena| arena.alloc(shoff + headers.len() * SHDR));
+    out[..EHDR].copy_from_slice(&data[..EHDR]);
+    swap_records(&mut out[..EHDR], ELF64.ehdr);
+    out[32..40].copy_from_slice(&0u64.to_le_bytes()); // e_phoff
+    out[40..48].copy_from_slice(&(shoff as u64).to_le_bytes()); // e_shoff
+    out[56..58].copy_from_slice(&0u16.to_le_bytes()); // e_phnum
+    for (i, h) in headers.iter().enumerate() {
+        if let Some(range) = plan.contents[i].clone()
+            && keep[i]
+        {
+            let at = h.sh_offset as usize;
+            let bytes = &mut out[at..at + range.len()];
+            bytes.copy_from_slice(&data[range]);
+            swap_section(bytes, h);
+        }
+    }
+    out[shoff..].copy_from_slice(bytemuck::cast_slice(&headers));
+    out[EI_DATA] = ELFDATA2LSB;
+    out[EI_TRANSCODED_MSB] = ELFDATA2MSB;
+    out
+}
+
+/// The `(sh_type, sh_link, named .gnu.lto_*)` of each section `partial`
+/// chooses from.
+fn sections(plan: &Plan, data: &[u8]) -> Vec<Section> {
+    let names = plan
+        .contents
+        .get(plan.shstrndx)
+        .cloned()
+        .flatten()
+        .map_or(&[][..], |range| &data[range]);
+    plan.headers
+        .iter()
+        .map(|h| Section {
+            sh_type: h.sh_type,
+            sh_link: h.sh_link,
+            lto: names
+                .get(h.sh_name as usize..)
+                .is_some_and(|name| name.starts_with(b".gnu.lto_")),
+        })
+        .collect()
+}
+
+/// Transcode a big-endian 64-bit object or shared library.
+pub fn transcode<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &[u8],
+) -> Result<&'link [u8]> {
+    let plan = plan(name, data)?;
+    if plan.e_type == ET_DYN {
+        let keep = keeps(&sections(&plan, data), plan.shstrndx, Partial::Library);
+        return Ok(partial(storage, &plan, data, &keep));
+    }
+    let ppc64_object = plan.machine == EM_PPC64 && plan.e_type == ET_REL;
+    let grow = if ppc64_object {
+        bald_input_ppc64_opd::growth_bound(&plan.headers, plan.shstrndx, data)
+    } else {
+        0
+    };
+    let out = storage.with_arena(|arena| arena.alloc(data.len() + grow));
+    out[..data.len()].copy_from_slice(data);
+    swap_image(out, &plan);
+    if !ppc64_object {
+        return Ok(&out[..data.len()]);
+    }
+    let len = bald_input_ppc64_opd::prepare(out, data.len(), name)?;
+    // Hand back the growth room prepare did not use; nothing has been
+    // allocated from this thread's arena since `out`.
+    Ok(storage.with_arena(|arena| &*arena.shrink_last(out, len, len)))
+}
+
+/// The image an archive member's symbol summary is read from: its symbol
+/// table, strings and any LTO symbol table, nothing more. Every member of
+/// an archive is scanned, and only the ones the link extracts are parsed
+/// (and transcoded in full) afterwards.
+pub fn summary<'link>(storage: &'link LinkStorage, name: &str, data: &[u8]) -> Result<&'link [u8]> {
+    let plan = plan(name, data)?;
+    // A ppc64 object's full transcoding adds a symbol (`.TOC.`), and the
+    // summary's rows must match the table the parser sees.
+    if plan.e_type != ET_REL || plan.machine == EM_PPC64 {
+        return transcode(storage, name, data);
+    }
+    let keep = keeps(&sections(&plan, data), plan.shstrndx, Partial::Summary);
+    Ok(partial(storage, &plan, data, &keep))
+}
+
+/// A big-endian 64-bit relocatable object that can be transcoded where it
+/// lies, in a buffer the link owns: its layout does not change, so nothing
+/// needs copying. A ppc64 object's `.opd` rewrite grows it by up to `room`
+/// bytes, which the buffer must have past the file.
+pub struct InPlace {
+    plan: Plan,
+    room: usize,
+}
+
+impl InPlace {
+    /// The object in `buf`, if it is one; anything else — another kind of
+    /// file, or a malformed one — is for `transcode` to handle or diagnose.
+    pub fn new(buf: &[u8]) -> Option<InPlace> {
+        if buf.len() < EHDR
+            || buf[..4] != ELF_MAGIC
+            || buf[4] != ELFCLASS64
+            || buf[EI_DATA] != ELFDATA2MSB
+            || be16(buf, 16) != ET_REL
+        {
+            return None;
+        }
+        let plan = plan("", buf).ok()?;
+        let room = if plan.machine == EM_PPC64 {
+            bald_input_ppc64_opd::growth_bound(&plan.headers, plan.shstrndx, buf)
+        } else {
+            0
+        };
+        Some(InPlace { plan, room })
+    }
+
+    pub fn room(&self) -> usize {
+        self.room
+    }
+
+    /// Transcode the file in `buf[..len]`, with `room` bytes of zeroes after
+    /// it; returns the image's length.
+    pub fn apply(self, buf: &mut [u8], len: usize) -> usize {
+        swap_image(&mut buf[..len], &self.plan);
+        if self.plan.machine != EM_PPC64 {
+            return len;
+        }
+        bald_input_ppc64_opd::prepare(buf, len, "").unwrap_or_else(|_| {
+            // Unreachable for a file `plan` accepted: every table the
+            // rewrite reads was bounds-checked, and `room` is its bound.
+            // Were it reached, the half-rewritten image must not be read as
+            // an object.
+            buf[..4].fill(0);
+            len
+        })
+    }
+}
+
+/// Transcode a big-endian 64-bit relocatable object where it lies (see
+/// `InPlace`), when it keeps its size. Returns whether it did; when not,
+/// the bytes are untouched.
+pub fn transcode_in_place(buf: &mut [u8]) -> bool {
+    match InPlace::new(buf) {
+        Some(job) if job.room() == 0 => {
+            let len = buf.len();
+            job.apply(buf, len);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// What a partial image is for.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Partial {
+    /// A shared library to link against: `bald_dynamic` reads its dynamic
+    /// symbol table and strings, `.dynamic` and the version tables, and
+    /// nothing else — code, data, debug info, relocations, hash tables and
+    /// the static symbol table are the library's own business at run time,
+    /// and copying (and converting) them was most of the cost of linking
+    /// against a large big-endian or 32-bit library.
+    Library,
+    /// An archive member's summary (`summary`).
+    Summary,
+}
+
+/// A section as `keeps` sees it; `lto` is whether it is named `.gnu.lto_*`.
+pub struct Section {
+    pub sh_type: u32,
+    pub sh_link: u32,
+    pub lto: bool,
+}
+
+/// Which sections a partial image carries: those its use reads, the string
+/// tables they name and the section names. A library's image also keeps
+/// anything small and unknown.
+pub fn keeps(sections: &[Section], shstrndx: usize, partial: Partial) -> Vec<bool> {
+    let mut keep: Vec<bool> = sections
+        .iter()
+        .map(|s| match partial {
+            Partial::Library => !matches!(
+                s.sh_type,
+                SHT_NOBITS
+                    | SHT_PROGBITS
+                    | SHT_STRTAB
+                    | SHT_SYMTAB
+                    | SHT_SYMTAB_SHNDX
+                    | SHT_REL
+                    | SHT_RELA
+                    | SHT_RELR
+                    | SHT_HASH
+                    | SHT_GNU_HASH
+            ),
+            Partial::Summary => s.sh_type == SHT_SYMTAB || s.lto,
+        })
+        .collect();
+    for (i, s) in sections.iter().enumerate() {
+        let link = s.sh_link as usize;
+        if keep[i] && sections.get(link).is_some_and(|l| l.sh_type == SHT_STRTAB) {
+            keep[link] = true;
+        }
+    }
+    if let Some(names) = keep.get_mut(shstrndx) {
+        *names = true;
+    }
+    keep
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bald_elf_abi::{Ehdr, Sym};
+
+    /// A big-endian s390x object: `.text`, `.rela.text`, `.symtab`,
+    /// `.strtab` and `.shstrtab`, each field written in its own order.
+    fn object(e_type: u16) -> Vec<u8> {
+        let put = |d: &mut Vec<u8>, at: usize, width: usize, v: u64| {
+            d[at..at + width].copy_from_slice(&v.to_be_bytes()[8 - width..]);
+        };
+        let mut d = vec![0u8; EHDR];
+        d[..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 2]);
+        put(&mut d, 16, 2, u64::from(e_type));
+        put(&mut d, 18, 2, u64::from(EM_S390));
+        let text = d.len();
+        d.extend_from_slice(&[0xa7, 0xf4, 0, 0, 0x07, 0x07, 0x07, 0x07]);
+        let rela = d.len();
+        d.resize(rela + 24, 0);
+        put(&mut d, rela, 8, 2);
+        put(&mut d, rela + 8, 8, (1 << 32) | 20);
+        put(&mut d, rela + 16, 8, u64::MAX - 1);
+        let symtab = d.len();
+        d.resize(symtab + 48, 0);
+        put(&mut d, symtab + 24, 4, 1);
+        d[symtab + 28] = 0x12;
+        put(&mut d, symtab + 30, 2, 1);
+        put(&mut d, symtab + 32, 8, 0x1234);
+        let strtab = d.len();
+        d.extend_from_slice(b"\0f\0");
+        let names = d.len();
+        d.extend_from_slice(b"\0.text\0.rela.text\0.symtab\0.strtab\0.shstrtab\0");
+        let shoff = d.len().next_multiple_of(8);
+        d.resize(shoff + 6 * SHDR, 0);
+        let sections = [
+            (1, SHT_PROGBITS, text, 8, 0, 0, 0),
+            (7, SHT_RELA, rela, 24, 3, 1, 24),
+            (18, SHT_SYMTAB, symtab, 48, 4, 1, 24),
+            (26, SHT_STRTAB, strtab, 3, 0, 0, 0),
+            (34, SHT_STRTAB, names, 44, 0, 0, 0),
+        ];
+        for (i, (name, ty, off, size, link, info, entsize)) in sections.into_iter().enumerate() {
+            let h = shoff + (i + 1) * SHDR;
+            put(&mut d, h, 4, name);
+            put(&mut d, h + 4, 4, u64::from(ty));
+            put(&mut d, h + 24, 8, off as u64);
+            put(&mut d, h + 32, 8, size);
+            put(&mut d, h + 40, 4, link);
+            put(&mut d, h + 44, 4, info);
+            put(&mut d, h + 56, 8, entsize);
+        }
+        put(&mut d, 40, 8, shoff as u64);
+        put(&mut d, 58, 2, SHDR as u64);
+        put(&mut d, 60, 2, 6);
+        put(&mut d, 62, 2, 5);
+        d
+    }
+
+    fn section(image: &[u8], i: usize) -> Shdr {
+        let ehdr: Ehdr = bytemuck::pod_read_unaligned(&image[..EHDR]);
+        let at = ehdr.e_shoff as usize + i * SHDR;
+        bytemuck::pod_read_unaligned(&image[at..at + SHDR])
+    }
+
+    fn bytes(image: &[u8], i: usize) -> &[u8] {
+        let h = section(image, i);
+        &image[h.sh_offset as usize..(h.sh_offset + h.sh_size) as usize]
+    }
+
+    #[test]
+    fn in_place_matches_the_copy_and_leaves_what_it_declines() {
+        let storage = LinkStorage::new();
+        let data = object(ET_REL);
+        let copied = transcode(&storage, "t.o", &data).unwrap();
+        let mut buf = data.clone();
+        assert!(transcode_in_place(&mut buf));
+        assert_eq!(buf, copied);
+        let sym: Sym = bytemuck::pod_read_unaligned(&bytes(&buf, 3)[24..48]);
+        assert_eq!(({ sym.st_name }, { sym.st_value }), (1, 0x1234));
+        // A library, or a file whose tables run past its end, stays as is.
+        let mut library = object(ET_DYN);
+        assert!(!transcode_in_place(&mut library));
+        assert_eq!(library, object(ET_DYN));
+        let mut cut = data[..data.len() - SHDR].to_vec();
+        assert!(!transcode_in_place(&mut cut));
+        assert_eq!(cut, data[..data.len() - SHDR]);
+    }
+
+    #[test]
+    fn partial_images_carry_only_their_readers_tables() {
+        let storage = LinkStorage::new();
+        let data = object(ET_REL);
+        let full = transcode(&storage, "t.o", &data).unwrap();
+        let summary = summary(&storage, "t.o", &data).unwrap();
+        assert!(summary.len() < full.len());
+        // The symbol table and its strings are exactly the full image's.
+        for i in [3, 4, 5] {
+            assert_eq!(bytes(summary, i), bytes(full, i), "section {i}");
+        }
+        // Code and relocations keep their headers but no bytes.
+        for i in [1, 2] {
+            let h = section(summary, i);
+            assert_eq!(({ h.sh_offset }, { h.sh_size }), (0, 0));
+            assert_eq!({ h.sh_type }, { section(full, i).sh_type });
+        }
+    }
+}

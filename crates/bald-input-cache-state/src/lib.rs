@@ -446,28 +446,28 @@ impl<'link> CacheSession<'link> {
     }
 }
 
-/// Every file this link opened as input: path, size, mtime_ns, and the
-/// mapped bytes (so best-effort persistence — in the teardown child, off every critical
-/// path — can record a content hash; see the null link's mtime-tolerant
-/// re-verification). Order is nondeterministic (parallel expansion) and
-/// deduplicated during persistence.
+/// Every file this link opened as input: path, size, mtime_ns, and the bytes
+/// (so persistence, in the teardown child off every critical path, can record
+/// a content hash for the null link's mtime-tolerant re-verification). Order
+/// is nondeterministic (parallel expansion) and deduplicated when persisted.
 pub struct Note<'link> {
     pub path: String,
     pub size: u64,
     pub mtime_ns: u64,
     pub data: &'link [u8],
+    /// The file's hash, when `data` is a big-endian object transcoded in place.
+    pub content_hash: Option<u64>,
 }
 pub fn note_input<'link>(
     cache: CacheRecorder<'link>,
     path: &str,
     data: &'link [u8],
     mtime_ns: u64,
+    content_hash: Option<u64>,
 ) {
     if let Some(session) = cache.0 {
-        // Poison is not propagated here or anywhere else in this file: a poisoned
-        // lock means another thread ALREADY panicked, and unwrapping would bury
-        // that first failure under a second one. Take the guard and let the
-        // original error surface.
+        // Poison is not propagated in this file: a poisoned lock means another
+        // thread ALREADY panicked; take the guard and let that error surface.
         session
             .recording
             .notes
@@ -478,6 +478,7 @@ pub fn note_input<'link>(
                 size: data.len() as u64,
                 mtime_ns,
                 data,
+                content_hash,
             });
     }
 }

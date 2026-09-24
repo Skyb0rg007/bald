@@ -473,6 +473,34 @@ impl AlignArena {
         &mut buf[..used]
     }
 
+    /// Extend the most recent `alloc` to `len` bytes when its block has the
+    /// room, so a buffer read before its final size was known can grow in
+    /// place; `Err` hands it back unchanged otherwise. The added bytes are
+    /// zero: the bump pointer has never been past them (`shrink_last` scrubs
+    /// what it recycles).
+    pub fn grow_last<'link>(
+        &self,
+        buf: &'link mut [u8],
+        len: usize,
+    ) -> Result<&'link mut [u8], &'link mut [u8]> {
+        let len = validate_arena_size(len);
+        let start = buf.as_mut_ptr();
+        // SAFETY: one past the rounded end of `buf`, within its block.
+        let end = unsafe { start.add(rounded_valid_arena_size(buf.len())) };
+        if len < buf.len()
+            || !std::ptr::eq(end, self.cur.get())
+            || rounded_valid_arena_size(len) > self.end.get() as usize - start as usize
+        {
+            return Err(buf);
+        }
+        // SAFETY: `buf` was the latest allocation and the block's free tail
+        // covers the extension; nothing else can hold those bytes.
+        unsafe {
+            self.cur.set(start.add(rounded_valid_arena_size(len)));
+            Ok(std::slice::from_raw_parts_mut(start, len))
+        }
+    }
+
     /// mmap a zeroed block, 2 MiB-aligned and advised MADV_HUGEPAGE so the
     /// kernel backs it with huge pages on first touch. Alignment is earned by
     /// over-mapping one huge page and trimming both ends — THP only lands on

@@ -431,7 +431,7 @@ fn try_persist(finalized: FinalizedCache<'_>) -> std::io::Result<()> {
             mtime_ns: note.mtime_ns,
             // Hashing every input here is the point of writing the cache in
             // the lingering child: the parent/build system is already free.
-            content_hash: probe_hash(note.data),
+            content_hash: note.content_hash.unwrap_or_else(|| probe_hash(note.data)),
         }),
         misses.iter().map(String::as_str),
         direct_inputs.iter().copied(),
