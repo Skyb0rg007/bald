@@ -70,8 +70,10 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 resolvers: &layout.synthetic.iplt_resolvers,
                 pic: layout.image.pie || layout.dynamic.shared,
                 got_base: layout.synthetic.got_base,
+                ibt: layout.metadata.x86_ibt,
             }),
             notes: NoteLayout {
+                elf32: layout.target.arch.is_32bit(),
                 outsecs: &layout.sections.outsecs,
                 gnu_property: layout
                     .metadata

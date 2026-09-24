@@ -43,6 +43,7 @@ pub struct ImageOptions<'a> {
     pub memtag_mode: Option<bald_args_elf::MemtagMode>,
     pub memtag_heap: bool,
     pub memtag_stack: bool,
+    pub cet: bald_args_elf::CetOptions,
     pub execute_only: bool,
     pub stack_size: Option<u64>,
     pub shared: bool,

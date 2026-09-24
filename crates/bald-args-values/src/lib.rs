@@ -346,6 +346,21 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
                     .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?,
             );
         }
+        "ibt" => {
+            z.flags.cet.ibt = true;
+            z.flags.cet.ibt_plt = true;
+        }
+        "shstk" => z.flags.cet.shstk = true,
+        "ibtplt" => z.flags.cet.ibt_plt = true,
+        "cet-report=none" => z.flags.cet.report = bald_args_elf::CetReport::None,
+        "cet-report=warning" => z.flags.cet.report = bald_args_elf::CetReport::Warning,
+        "cet-report=error" => z.flags.cet.report = bald_args_elf::CetReport::Error,
+        "x86-64-baseline" => z.flags.cet.isa_level |= bald_elf::GNU_PROPERTY_X86_ISA_1_BASELINE,
+        "x86-64-v2" => z.flags.cet.isa_level |= bald_elf::GNU_PROPERTY_X86_ISA_1_V2,
+        "x86-64-v3" => z.flags.cet.isa_level |= bald_elf::GNU_PROPERTY_X86_ISA_1_V3,
+        "x86-64-v4" => z.flags.cet.isa_level |= bald_elf::GNU_PROPERTY_X86_ISA_1_V4,
+        "rewrite-endbr" => z.flags.cet.rewrite_endbr = true,
+        "norewrite-endbr" => z.flags.cet.rewrite_endbr = false,
         "text" => z.flags.text = true,
         "notext" | "textoff" => z.flags.text = false,
         // Bald already separates code.
@@ -354,8 +369,6 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         // GC roots, or dynamic-symbol policy. None is safe to consume as a
         // compatibility no-op.
         "noseparate-code"
-        | "ibt"
-        | "shstk"
         | "execute-only"
         | "rodynamic"
         | "keep-text-section-prefix"
@@ -367,9 +380,6 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         | "norelro-nonalloc" => bail!("-z {kw} is not implemented"),
         s if s.starts_with("common-page-size=") => {
             bail!("-z {s} is not implemented: the common page size affects segment layout")
-        }
-        s if s.starts_with("cet-report=") => {
-            bail!("-z {s} is not implemented: Bald does not perform CET property diagnostics")
         }
         other => bail!("unknown -z option: {other}"),
     }

@@ -112,7 +112,6 @@ pub(super) fn configure_dynamic_sections(
 ) -> DynInfo {
     let nsym = (metadata.dynsyms.len() + metadata.copy_aliases.len()) as u64 + 1;
     let word = opts.arch.word_size();
-    let rel_bytes = if opts.arch.is_32bit() { REL32_SIZE } else { 24 };
 
     let interp = configure_interpreter(outsecs, plan.has_dsos, opts.shared, opts.interp);
     let symbols =
@@ -145,7 +144,12 @@ pub(super) fn configure_dynamic_sections(
         },
     );
     let plt = configure_plt_relocations(
-        &metadata, outsecs, iplt, plan.ifunc, word, rel_bytes, opts.arch,
+        &metadata,
+        outsecs,
+        iplt,
+        plan.ifunc,
+        opts.arch,
+        opts.ibt_plt,
     );
     let init_fini = configure_init_fini(outsecs, resolution, opts.init, opts.fini);
     let (dt_flags, dt_flags_1) = configure_dynamic_flags(
@@ -377,10 +381,11 @@ fn configure_plt_relocations(
     outsecs: &mut OutSecs,
     iplt: &IpltTable,
     routing: IfuncRouting,
-    word: u64,
-    rel_bytes: u64,
     arch: Arch,
+    ibt: bool,
 ) -> PltLayout {
+    let word = arch.word_size();
+    let rel_bytes = if arch.is_32bit() { REL32_SIZE } else { 24 };
     let ifunc_count = if routing.in_jmprel {
         iplt.keys.len() as u64
     } else {
@@ -410,7 +415,12 @@ fn configure_plt_relocations(
     let plt = outsecs.get_sec(b".plt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
     let section = &mut outsecs.secs[plt.index()];
     section.align = 16;
-    section.size = arch.plt0_size() + plt_count * PLT_ENTRY_SIZE;
+    let header_size = if ibt && arch == Arch::X86_64 {
+        32
+    } else {
+        arch.plt0_size()
+    };
+    section.size = header_size + plt_count * PLT_ENTRY_SIZE;
     let got_plt = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[got_plt.index()];
     section.align = word;
@@ -421,6 +431,8 @@ fn configure_plt_relocations(
             code: plt,
             got: got_plt,
             relocations: rela_plt,
+            header_size,
+            ibt: ibt && matches!(arch, Arch::X86_64 | Arch::X86),
         }),
     }
 }

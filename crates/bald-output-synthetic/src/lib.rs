@@ -20,6 +20,8 @@ pub struct IpltLayout<'a> {
     pub resolvers: &'a [u64],
     pub pic: bool,
     pub got_base: u64,
+    /// The output claims IBT, so an address-taken stub needs a landing pad.
+    pub ibt: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -54,6 +56,8 @@ pub struct NoteLayout<'a> {
     pub package: Option<SectionValue<&'a str>>,
     pub memtag: Option<SectionValue<u32>>,
     pub build_id: Option<SectionValue<usize>>,
+    /// ELFCLASS32: program properties are padded to 4 bytes, not 8.
+    pub elf32: bool,
 }
 
 pub fn write(
@@ -135,25 +139,28 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             // its slot outright in an absolute image, and reaches
             // it through the GOT base in %ebx in a PIC one — the
             // same two forms the PLT has.
-            out[stub] = 0xff;
+            let at = stub + 4 * usize::from(layout.ibt);
+            out[stub..at].copy_from_slice(&[0xf3, 0x0f, 0x1e, 0xfb][..at - stub]);
+            out[at] = 0xff;
             if layout.pic {
-                out[stub + 1] = 0xa3; // jmp *disp(%ebx)
-                write32(out, stub + 2, (slot_addr - layout.got_base) as u32);
+                out[at + 1] = 0xa3; // jmp *disp(%ebx)
+                write32(out, at + 2, (slot_addr - layout.got_base) as u32);
             } else {
-                out[stub + 1] = 0x25; // jmp *slot
-                write32(out, stub + 2, slot_addr as u32);
+                out[at + 1] = 0x25; // jmp *slot
+                write32(out, at + 2, slot_addr as u32);
             }
-            out[stub + 6..stub + 16].fill(0x90);
+            out[at + 6..stub + 16].fill(0x90);
         } else {
-            // ff 25 rel32: jmp *slot(%rip), then nop padding to 16 bytes.
-            out[stub] = 0xff;
-            out[stub + 1] = 0x25;
-            write32(
-                out,
-                stub + 2,
-                (slot_addr as i64 - (stub_addr as i64 + 6)) as u32,
-            );
-            out[stub + 6..stub + 16].fill(0x90);
+            // [endbr64] ff 25 rel32: jmp *slot(%rip), then nop padding to
+            // 16 bytes. A stub can be the canonical address of an IFUNC, so
+            // an IBT image needs its landing pad.
+            let at = stub + 4 * usize::from(layout.ibt);
+            out[stub..at].copy_from_slice(&[0xf3, 0x0f, 0x1e, 0xfa][..at - stub]);
+            out[at] = 0xff;
+            out[at + 1] = 0x25;
+            let next = stub_addr + (at - stub) as u64 + 6;
+            write32(out, at + 2, (slot_addr as i64 - next as i64) as u32);
+            out[at + 6..stub + 16].fill(0x90);
         }
         // Slot starts as the resolver address — harmless before
         // startup processing, and on i386 it is also where the
@@ -217,14 +224,17 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
     if let Some(properties) = layout.gnu_property {
         let o = layout.outsecs[properties.section.index()].offset as usize;
         write32(out, o, 4); // namesz "GNU\0"
-        write32(out, o + 4, properties.value.len() as u32 * 16); // descsz
+        // Each property is padded to the class's word: 12 bytes in ELF32,
+        // 16 in ELF64.
+        let stride = if layout.elf32 { 12 } else { 16 };
+        write32(out, o + 4, (properties.value.len() * stride) as u32); // descsz
         write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
         for (i, property) in properties.value.iter().enumerate() {
-            let p = o + 16 + i * 16;
+            let p = o + 16 + i * stride;
             write32(out, p, property.kind);
             write32(out, p + 4, 4); // pr_datasz
-            write32(out, p + 8, property.value); // + 4 bytes of pad to 8
+            write32(out, p + 8, property.value);
         }
     }
     if let Some(attributes) = layout.riscv_attributes {

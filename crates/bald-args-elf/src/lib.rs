@@ -553,6 +553,33 @@ impl MemtagMode {
         }
     }
 }
+/// `-z cet-report=`: how an input object missing a CET property is reported.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum CetReport {
+    #[default]
+    None,
+    Warning,
+    Error,
+}
+
+/// x86 control-flow enforcement and ISA-level requests.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct CetOptions {
+    /// `-z ibt`: mark the output IBT-compatible whatever the inputs say.
+    pub ibt: bool,
+    /// `-z shstk`: mark the output shadow-stack compatible.
+    pub shstk: bool,
+    /// `-z ibtplt` (implied by `-z ibt`): landing pads in the PLT even when
+    /// the inputs do not all carry IBT.
+    pub ibt_plt: bool,
+    pub report: CetReport,
+    /// `-z x86-64-v2/v3/v4`: GNU_PROPERTY_X86_ISA_1_NEEDED bits to add.
+    pub isa_level: u32,
+    /// `-z rewrite-endbr`: turn landing pads nothing can reach indirectly
+    /// into NOPs.
+    pub rewrite_endbr: bool,
+}
+
 /// One -z keyword (spaced or glued form).
 /// The `-z` requests that are not simple booleans: bits for the loader and
 /// the stack size, gathered so `handle_z` keeps one parameter instead of
@@ -571,4 +598,5 @@ pub struct ZFlags {
     /// `-z text`: a dynamic relocation against a read-only section is an
     /// error. Without it the output carries DT_TEXTREL, as with ld and mold.
     pub text: bool,
+    pub cet: CetOptions,
 }

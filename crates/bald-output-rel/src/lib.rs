@@ -539,7 +539,14 @@ fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]
             .sections
             .get(section.index())
             .context("GNU property note references a missing output section")?;
-        let property_size = byte_size(properties.len(), 16, "GNU property payload")?;
+        // The layout sized each entry for the output class: 12 bytes in
+        // ELF32, 16 in ELF64.
+        let stride = if properties.is_empty() {
+            16
+        } else {
+            bin.outsecs.secs[section.index()].size.saturating_sub(16) / properties.len() as u64
+        };
+        let property_size = byte_size(properties.len(), stride, "GNU property payload")?;
         let descriptor_size = u32::try_from(property_size)
             .context("GNU property payload exceeds the ELF note size field")?;
         let total_size = add(16, property_size, "GNU property note size")?;
@@ -571,7 +578,7 @@ fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]
         for (index, property) in properties.iter().enumerate() {
             let property_offset = add(
                 add(offset, 16, "GNU property entry offset")?,
-                byte_size(index, 16, "GNU property entry offset")?,
+                byte_size(index, stride, "GNU property entry offset")?,
                 "GNU property entry offset",
             )?;
             copy_output(

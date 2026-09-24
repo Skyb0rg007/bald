@@ -255,6 +255,10 @@ pub struct PltSections {
     pub code: OutputSectionId,
     pub got: OutputSectionId,
     pub relocations: OutputSectionId,
+    /// PLT0's size: an x86-64 IBT PLT grows it to 32 bytes.
+    pub header_size: u64,
+    /// Entries start with a landing pad and resolve lazily through PLT0.
+    pub ibt: bool,
 }
 
 /// How a relocation references an imported symbol.
@@ -619,7 +623,7 @@ impl DynInfo {
         let sections = self.layout.plt?;
         let entry = *self.metadata.plt_map.get(&gidx)?;
         let sec = &outsecs[sections.code.index()];
-        Some(sec.addr + self.metadata.arch.plt0_size() + entry.byte_offset(PLT_ENTRY_SIZE))
+        Some(sec.addr + sections.header_size + entry.byte_offset(PLT_ENTRY_SIZE))
     }
 }
 
@@ -879,7 +883,10 @@ pub struct MetadataLayout {
     pub gnu_property: Option<MetadataSection<Vec<GnuProperty>>>,
     /// Merged RISC-V file attributes and their synthetic output section.
     pub riscv_attributes: Option<MetadataSection<Vec<u8>>>,
+    /// The merged output promises IBT, so every stub needs a landing pad.
+    pub x86_ibt: bool,
 }
+
 
 #[cfg(test)]
 mod metadata_layout_tests {
@@ -897,6 +904,7 @@ mod metadata_layout_tests {
         gnu_properties: Vec<GnuProperty>,
         riscv_attributes_sec: Option<OutputSectionId>,
         riscv_attributes: Option<Vec<u8>>,
+        x86_ibt: bool,
     }
 
     #[test]

@@ -557,7 +557,18 @@ its IAT slot.
   `--add-needed` warn rather than pretending: bald resolves against the link
   line
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
-  PT_GNU_PROPERTY
+  PT_GNU_PROPERTY, laid out per class (12-byte ELF32 entries). An output that
+  claims IBT gets landing pads in every linker-made branch target: the x86-64
+  PLT takes mold's form (`endbr64; mov $n,%r11d; jmp *slot`, PLT0 grows to 32
+  bytes, lazy slots enter through PLT0), the i386 PLT the matching `endbr32`
+  form, and IFUNC stubs start with the pad. `-z ibt`/`-z shstk` set the bits
+  whatever the inputs say, `-z ibtplt` asks for the pads alone,
+  `-z x86-64-baseline|v2|v3|v4` add ISA-needed bits, and
+  `-z cet-report=warning|error` names each input lacking IBT or SHSTK.
+  `-z rewrite-endbr` (x86-64 and aarch64) turns the `endbr64`/`bti c` at the
+  head of each global function that is only ever called directly into a NOP,
+  keeping those reached by address, exported, or entered by the loader or a
+  veneer
 - LTO (see below); when no plugin is available, IR inputs error clearly
   rather than mislinking
 - **Text relocations**: a dynamic relocation against a section without

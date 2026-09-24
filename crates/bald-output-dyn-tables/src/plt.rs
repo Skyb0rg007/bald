@@ -58,8 +58,25 @@ pub fn write(
                 got_plt.offset as usize,
                 outsecs[layout.dynamic_sec.index()].addr,
             );
-            write_plt_i386(out, symbols, plt, got_plt, rela_plt, outsecs, pic)?;
+            write_plt_i386(
+                out,
+                symbols,
+                plt,
+                got_plt,
+                rela_plt,
+                outsecs,
+                pic,
+                sections.ibt,
+            )?;
         }
+        _ if sections.ibt => write_x86_64_ibt(
+            out,
+            symbols,
+            plt,
+            got_plt,
+            rela_plt,
+            outsecs[layout.dynamic_sec.index()].addr,
+        ),
         _ => write_x86_64(
             out,
             symbols,
@@ -123,6 +140,66 @@ fn write_x86_64(
             out,
             (got_plt.offset + (3 + index as u64) * 8) as usize,
             entry_addr + 6,
+        );
+        let relocation = Rela {
+            r_offset: slot_addr,
+            r_info: ((symbols.dynsym_map.index(global_index).get() as u64) << 32)
+                | Arch::X86_64.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let offset = (rela_plt.offset + index as u64 * 24) as usize;
+        out[offset..offset + 24].copy_from_slice(bytemuck::bytes_of(&relocation));
+    }
+}
+
+/// The IBT PLT mold writes: every entry starts with `endbr64`, loads its
+/// relocation index into %r11 and jumps through its slot, and a lazy slot
+/// points at PLT0, which pushes %r11 and then the link map for the resolver.
+/// Entries stay 16 bytes; PLT0 grows to 32.
+fn write_x86_64_ibt(
+    out: &mut [u8],
+    symbols: PltSymbols<'_>,
+    plt: &OutputSection,
+    got_plt: &OutputSection,
+    rela_plt: &OutputSection,
+    dynamic_addr: u64,
+) {
+    const ENDBR64: [u8; 4] = [0xf3, 0x0f, 0x1e, 0xfa];
+    write64(out, got_plt.offset as usize, dynamic_addr);
+    let plt0 = plt.offset as usize;
+    out[plt0..plt0 + 4].copy_from_slice(&ENDBR64);
+    // push %r11; push .got.plt[1](%rip); jmp *.got.plt[2](%rip)
+    out[plt0 + 4..plt0 + 8].copy_from_slice(&[0x41, 0x53, 0xff, 0x35]);
+    write32(
+        out,
+        plt0 + 8,
+        (got_plt.addr as i64 + 8 - (plt.addr as i64 + 12)) as u32,
+    );
+    out[plt0 + 12..plt0 + 14].copy_from_slice(&[0xff, 0x25]);
+    write32(
+        out,
+        plt0 + 14,
+        (got_plt.addr as i64 + 16 - (plt.addr as i64 + 18)) as u32,
+    );
+    out[plt0 + 18..plt0 + 32].fill(0xcc);
+    for (index, &global_index) in symbols.symbols.iter().enumerate() {
+        let entry_addr = plt.addr + 32 + index as u64 * 16;
+        let slot_addr = got_plt.addr + (3 + index as u64) * 8;
+        let entry = (plt.offset + 32 + index as u64 * 16) as usize;
+        // endbr64; mov $index, %r11d; jmp *slot(%rip)
+        out[entry..entry + 4].copy_from_slice(&ENDBR64);
+        out[entry + 4..entry + 6].copy_from_slice(&[0x41, 0xbb]);
+        write32(out, entry + 6, index as u32);
+        out[entry + 10..entry + 12].copy_from_slice(&[0xff, 0x25]);
+        write32(
+            out,
+            entry + 12,
+            (slot_addr as i64 - (entry_addr as i64 + 16)) as u32,
+        );
+        write64(
+            out,
+            (got_plt.offset + (3 + index as u64) * 8) as usize,
+            plt.addr,
         );
         let relocation = Rela {
             r_offset: slot_addr,

@@ -478,6 +478,14 @@ pub const GNU_PROPERTY_UINT32_OR_HI: u32 = 0xb000_ffff;
 /// x86 processor-specific AND properties (GNU_PROPERTY_X86_FEATURE_1_AND =
 /// 0xc0000002 carries the CET bits: IBT, SHSTK).
 pub const GNU_PROPERTY_X86_AND_LO: u32 = 0xc000_0000;
+pub const GNU_PROPERTY_X86_FEATURE_1_AND: u32 = 0xc000_0002;
+pub const GNU_PROPERTY_X86_FEATURE_1_IBT: u32 = 1;
+pub const GNU_PROPERTY_X86_FEATURE_1_SHSTK: u32 = 2;
+pub const GNU_PROPERTY_X86_ISA_1_NEEDED: u32 = 0xc000_8002;
+pub const GNU_PROPERTY_X86_ISA_1_BASELINE: u32 = 1;
+pub const GNU_PROPERTY_X86_ISA_1_V2: u32 = 2;
+pub const GNU_PROPERTY_X86_ISA_1_V3: u32 = 4;
+pub const GNU_PROPERTY_X86_ISA_1_V4: u32 = 8;
 pub const GNU_PROPERTY_X86_AND_HI: u32 = 0xc000_7fff;
 /// x86 NEEDED (0xc0008000..) and USED (0xc0010000..) properties both merge
 /// with OR.

@@ -124,6 +124,7 @@ pub struct WriteRequest<'a, 'link> {
     pub resolution: &'a Resolution<'link>,
     pub layout: &'a Layout<'link>,
     pub strip_all: bool,
+    pub rewrite_endbr: bool,
     pub dynamic_linker: &'a str,
     /// Pre-compressed `.debug_*` section blobs (Chdr + zlib stream), keyed by
     /// output-section index. Empty unless --compress-debug-sections=zlib. The
@@ -204,6 +205,7 @@ struct ParallelWriteInputs<'a, 'link> {
     resolution: &'a Resolution<'link>,
     layout: &'a Layout<'link>,
     interp_path: &'a str,
+    rewrite_endbr: bool,
 }
 
 struct ContentWritePlan<'a> {
@@ -256,6 +258,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 resolution,
                 layout,
                 interp_path,
+                rewrite_endbr,
             },
         content: content_plan,
         tail: tail_plan,
@@ -275,7 +278,8 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             .is_some_and(|metadata| matches!(&metadata.value, bald_args_elf::BuildId::Hash(_)))
         && rayon::current_num_threads() >= 8;
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
-    let early_digest_discard = hash_id && mode.streaming_write;
+    // -z rewrite-endbr edits code after the copy, so it digests afterwards.
+    let early_digest_discard = hash_id && mode.streaming_write && !rewrite_endbr;
     let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = if early_digest_discard {
         (0..boundary_chunk)
             .map(|_| std::sync::Mutex::new(None))
@@ -403,6 +407,9 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             let (mut content_res, dyn_eh_res) = rayon::join(content_side, dyn_eh_side);
             // SAFETY: the tail arm writes only at or past `symtab_off`.
             let content = unsafe { content_view.as_mut_slice() };
+            if rewrite_endbr && content_res.is_ok() {
+                content_res = bald_output_endbr::rewrite_image(content, files, resolution, layout);
+            }
             if hash_id
                 && let Err(error) =
                     write_elf_headers(content, elf_header_layout(layout), shoff, shnum)
@@ -573,6 +580,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         resolution,
         layout,
         strip_all: strip,
+        rewrite_endbr,
         dynamic_linker: interp_path,
         debug_blobs,
         prepared_output,
@@ -773,6 +781,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
             resolution,
             layout,
             interp_path,
+            rewrite_endbr,
         },
         content: ContentWritePlan {
             jobs: &jobs,

@@ -158,6 +158,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         memtag_mode: args.elf.optimization.memtag_mode,
         memtag_heap: args.elf.optimization.memtag_heap,
         memtag_stack: args.elf.optimization.memtag_stack,
+        cet: args.elf.linking.z_flags.cet,
         execute_only: args.elf.optimization.execute_only,
         stack_size: args.elf.linking.z_flags.stack_size,
         shared: args.elf.output_kind.is_shared(),

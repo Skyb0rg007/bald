@@ -25,6 +25,10 @@ pub struct PltSymbols<'a> {
 /// each entry jumps through its own slot, and — until the loader has filled
 /// that slot — lands back in its own second instruction, which pushes the
 /// relocation index and falls into PLT0.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the i386 PLT depends on both its addressing form and its IBT form"
+)]
 pub fn write_plt_i386(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
@@ -33,7 +37,34 @@ pub fn write_plt_i386(
     rp: &OutputSection,
     outsecs: &[OutputSection],
     pic: bool,
+    ibt: bool,
 ) -> Result<(), Elf32RangeError> {
+    if ibt {
+        write_plt_i386_ibt(out, symbols, plt, gp, pic);
+    } else {
+        write_plt_i386_classic(out, symbols, plt, gp, pic);
+    }
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
+        let slot_addr = gp.addr + (3 + i as u64) * 4;
+        let r = Rela {
+            r_offset: slot_addr,
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
+                | Arch::X86.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let mut at = (rp.offset + i as u64 * 8) as usize;
+        put_reloc(out, Arch::X86, outsecs, &mut at, r)?;
+    }
+    Ok(())
+}
+
+fn write_plt_i386_classic(
+    out: &mut [u8],
+    symbols: PltSymbols<'_>,
+    plt: &OutputSection,
+    gp: &OutputSection,
+    pic: bool,
+) {
     let p0 = plt.offset as usize;
     if pic {
         // ff b3 04 00 00 00   push 4(%ebx)
@@ -51,7 +82,7 @@ pub fn write_plt_i386(
         write32(out, p0 + 8, (gp.addr + 8) as u32);
     }
     out[p0 + 12..p0 + 16].fill(0x90);
-    for (i, &gidx) in symbols.symbols.iter().enumerate() {
+    for i in 0..symbols.symbols.len() {
         let entry_addr = plt.addr + (1 + i as u64) * 16;
         let slot_off = (3 + i as u64) * 4;
         let slot_addr = gp.addr + slot_off;
@@ -84,16 +115,55 @@ pub fn write_plt_i386(
             (gp.offset + slot_off) as usize,
             entry_addr + 6,
         );
-        let r = Rela {
-            r_offset: slot_addr,
-            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | Arch::X86.r_jump_slot() as u64,
-            r_addend: 0,
-        };
-        let mut at = (rp.offset + i as u64 * 8) as usize;
-        put_reloc(out, Arch::X86, outsecs, &mut at, r)?;
     }
-    Ok(())
+}
+
+/// IBT form: each 16-byte entry starts with `endbr32`, puts its .rel.plt
+/// byte offset in %ecx and jumps through its slot; a lazy slot points at
+/// PLT0, which pushes %ecx and the link map before entering the resolver.
+fn write_plt_i386_ibt(
+    out: &mut [u8],
+    symbols: PltSymbols<'_>,
+    plt: &OutputSection,
+    gp: &OutputSection,
+    pic: bool,
+) {
+    const ENDBR32: [u8; 4] = [0xf3, 0x0f, 0x1e, 0xfb];
+    let p0 = plt.offset as usize;
+    out[p0..p0 + 4].copy_from_slice(&ENDBR32);
+    out[p0 + 4] = 0x51; // push %ecx
+    if pic {
+        // 8d 8b 04 00 00 00   lea 4(%ebx), %ecx
+        out[p0 + 5..p0 + 7].copy_from_slice(&[0x8d, 0x8b]);
+        write32(out, p0 + 7, 4);
+        // ff 31               push (%ecx)
+        // ff 61 04            jmp *4(%ecx)
+        out[p0 + 11..p0 + 16].copy_from_slice(&[0xff, 0x31, 0xff, 0x61, 0x04]);
+    } else {
+        // b9 <got+4>          mov $.got.plt+4, %ecx
+        out[p0 + 5] = 0xb9;
+        write32(out, p0 + 6, (gp.addr + 4) as u32);
+        out[p0 + 10..p0 + 15].copy_from_slice(&[0xff, 0x31, 0xff, 0x61, 0x04]);
+        out[p0 + 15] = 0xcc;
+    }
+    for i in 0..symbols.symbols.len() {
+        let slot_off = (3 + i as u64) * 4;
+        let slot_addr = gp.addr + slot_off;
+        let e = (plt.offset + (1 + i as u64) * 16) as usize;
+        out[e..e + 4].copy_from_slice(&ENDBR32);
+        // b9 <reloc offset>    mov $reloc_offset, %ecx
+        out[e + 4] = 0xb9;
+        write32(out, e + 5, (i as u64 * 8) as u32);
+        if pic {
+            out[e + 9..e + 11].copy_from_slice(&[0xff, 0xa3]);
+            write32(out, e + 11, slot_off as u32);
+        } else {
+            out[e + 9..e + 11].copy_from_slice(&[0xff, 0x25]);
+            write32(out, e + 11, slot_addr as u32);
+        }
+        out[e + 15] = 0xcc;
+        write_word(out, Arch::X86, (gp.offset + slot_off) as usize, plt.addr);
+    }
 }
 
 /// Write the aarch64 PLT: a 32-byte PLT0 resolver trampoline plus a 16-byte

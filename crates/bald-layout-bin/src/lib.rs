@@ -4,17 +4,15 @@
 //! every later phase keys on.
 
 use bald_layout_bin_ordering as ordering;
+mod properties;
 
 use anyhow::Result;
-use rustc_hash::FxHashMap;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_RISCV_ATTRIBUTES};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId};
-use bald_layout_bin_attrs::{
-    is_and_property, is_or_property, merge_riscv_attributes, parse_gnu_properties,
-};
+use bald_layout_bin_attrs::merge_riscv_attributes;
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_core::bin_core;
 #[cfg(test)]
@@ -32,7 +30,7 @@ use bald_layout_bin_types::{Bin, BinCore};
 use bald_layout_merge_types::{FragMap, MergeRoot};
 use bald_layout_placement::Deletions;
 use bald_layout_script_types::ScriptItem;
-use bald_layout_types::{GnuProperty, MetadataLayout, MetadataSection};
+use bald_layout_types::{MetadataLayout, MetadataSection};
 use bald_resolve_types::{Definition, Resolution};
 
 /// Binning policy needed only by the serial finishing pass.
@@ -54,6 +52,11 @@ pub struct BinFinishOptions<'a> {
     pub memtag_mode: Option<bald_args_elf::MemtagMode>,
     pub memtag_heap: bool,
     pub memtag_stack: bool,
+    /// `-z ibt`, `-z shstk`, `-z cet-report=` and the ISA-level requests.
+    pub cet: bald_args_elf::CetOptions,
+    /// The GNU x86 property space applies (x86-64 or i386 output).
+    pub x86: bool,
+    pub elf32: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -332,58 +335,18 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         Some(MetadataSection::new(sec, attributes))
     };
 
-    // --- Merged program properties (.note.gnu.property + PT_GNU_PROPERTY).
-    // Feature bits like CET's IBT/SHSTK are guarantees about every byte of
-    // code in the image, so AND-class properties survive only when *every*
-    // input object supplies them; OR-class (ISA needed/used) accumulate.
-    let gnu_properties: Vec<GnuProperty> = {
-        // (value, distinct-file count, last file counted) per AND property.
-        let mut and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)> =
-            FxHashMap::default();
-        let mut or_props: FxHashMap<u32, u32> = FxHashMap::default();
-        for &section in &property_inputs {
-            debug_assert!(section.file().get() < u32::MAX);
-            // SAFETY: finish_link_expanded bounds the finalized file count to
-            // u32::MAX, so every zero-based FileId is at most u32::MAX - 1.
-            let fi = unsafe { std::num::NonZeroU32::new_unchecked(section.file().get() + 1) };
-            let data = files[section.file().index()].section_bytes(section.section().index())?;
-            for (kind, value) in parse_gnu_properties(data) {
-                if is_and_property(kind) {
-                    let e = and_props.entry(kind).or_insert((u32::MAX, 0, None));
-                    e.0 &= value;
-                    if e.2 != Some(fi) {
-                        e.1 += 1;
-                        e.2 = Some(fi);
-                    }
-                } else if is_or_property(kind) {
-                    *or_props.entry(kind).or_insert(0) |= value;
-                }
-            }
-        }
-        let mut props: Vec<GnuProperty> = and_props
-            .into_iter()
-            // An object without the property contributes all-zeroes; only
-            // properties present in every input object survive the AND.
-            .filter(|&(_, (v, n, _))| n == files.len() && v != 0)
-            .map(|(kind, (value, ..))| GnuProperty::new(kind, value))
-            .chain(
-                or_props
-                    .into_iter()
-                    .filter(|&(_, value)| value != 0)
-                    .map(|(kind, value)| GnuProperty::new(kind, value)),
-            )
-            .collect();
-        props.sort_unstable(); // the gABI requires ascending pr_type order
-        props
-    };
+    let gnu_properties =
+        properties::merge(diagnostics, files, &property_inputs, opts.cet, opts.x86)?;
     let gnu_property = if gnu_properties.is_empty() {
         None
     } else {
         let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, SHT_NOTE);
         let osec = &mut outsecs.secs[s.index()];
-        osec.align = 8;
-        // namesz/descsz/type + "GNU\0" + 16 bytes per 4-byte property.
-        osec.size = 16 + gnu_properties.len() as u64 * 16;
+        // namesz/descsz/type + "GNU\0" + each 4-byte property padded to the
+        // class's word: 16 bytes in ELF64, 12 in ELF32.
+        let (align, stride) = if opts.elf32 { (4, 12) } else { (8, 16) };
+        osec.align = align;
+        osec.size = 16 + gnu_properties.len() as u64 * stride;
         Some(MetadataSection::new(s, gnu_properties))
     };
 
@@ -429,6 +392,12 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         build_id,
         package,
         memtag,
+        x86_ibt: gnu_property.as_ref().is_some_and(|note| {
+            note.value.iter().any(|property| {
+                property.kind == bald_elf::GNU_PROPERTY_X86_FEATURE_1_AND
+                    && property.value & bald_elf::GNU_PROPERTY_X86_FEATURE_1_IBT != 0
+            })
+        }),
         gnu_property,
         riscv_attributes,
     };

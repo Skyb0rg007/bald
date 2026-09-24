@@ -1,0 +1,250 @@
+//! `-z rewrite-endbr`: replace the landing pad at the start of every global
+//! function nothing can reach through an indirect branch with a NOP.
+//!
+//! IBT and BTI make an indirect branch fault unless it lands on `endbr64` or
+//! `bti c`, so a compiler puts one at the head of every global function. A
+//! function whose address is never taken — no reference other than a direct
+//! call, not exported, not the entry point — does not need it, and leaving it
+//! is an extra valid target for an attacker. The pass runs over the written
+//! image and only when asked for, so an ordinary link pays nothing.
+
+use anyhow::{Result, bail};
+use rayon::prelude::*;
+
+use bald_elf::{
+    Arch, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_X86_64_PLT32, R_X86_64_PLTOFF64, SHF_ALLOC,
+    SHF_EXECINSTR, STB_LOCAL, STT_FUNC, STT_SECTION,
+};
+use bald_input_types::{FileRef, SectionId};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_placement::Placement;
+use bald_resolve_types::{Definition, Resolution};
+
+const ENDBR64: [u8; 4] = [0xf3, 0x0f, 0x1e, 0xfa];
+const NOPL: [u8; 4] = [0x0f, 0x1f, 0x40, 0x00];
+const BTI_C: [u8; 4] = [0x5f, 0x24, 0x03, 0xd5];
+const NOP_A64: [u8; 4] = [0x1f, 0x20, 0x03, 0xd5];
+
+#[derive(Clone, Copy)]
+pub struct EndbrLayout<'a, 'link> {
+    pub arch: Arch,
+    pub files: &'a [FileRef<'link>],
+    pub resolution: &'a Resolution<'link>,
+    pub outsecs: &'a [OutputSection],
+    pub placements: &'a [&'link mut [Placement]],
+    /// Globals whose address leaves the image: exported symbols and the
+    /// `-init`/`-fini` functions.
+    pub keep_globals: &'a [bald_input_types::GlobalId],
+    /// Addresses reached indirectly: the entry point and veneer targets.
+    pub keep_addresses: &'a [u64],
+}
+
+/// Rewrite unreachable landing pads in `out`, the whole output image.
+pub fn rewrite(out: &mut [u8], layout: EndbrLayout<'_, '_>) -> Result<()> {
+    let (pad, nop) = match layout.arch {
+        Arch::X86_64 => (ENDBR64, NOPL),
+        Arch::Aarch64 => (BTI_C, NOP_A64),
+        _ => bail!("-z rewrite-endbr is supported only on x86-64 and aarch64"),
+    };
+    let image: &[u8] = out;
+    // Every global function head that currently holds a landing pad.
+    let mut candidates: Vec<usize> = layout
+        .files
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(file, object)| {
+            let mut found = Vec::new();
+            for index in object.first_global..object.symbols.len() {
+                let symbol = &object.symbols[index];
+                if symbol.sym_type() != STT_FUNC || symbol.binding() == STB_LOCAL {
+                    continue;
+                }
+                if let Some(offset) = code_offset(
+                    layout,
+                    file,
+                    object.sym_real_section(index),
+                    symbol.st_value,
+                ) && image.get(offset..offset + 4) == Some(&pad[..])
+                {
+                    found.push(offset);
+                }
+            }
+            found
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    candidates.par_sort_unstable();
+    candidates.dedup();
+
+    // Heads something reaches by address: every relocation except a direct
+    // call, plus what the loader, the kernel or a veneer jumps to.
+    let mut kept: Vec<usize> = layout
+        .files
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(file, object)| referenced_heads(layout, file, object))
+        .collect();
+    for &global in layout.keep_globals {
+        if let Some(offset) = global_offset(layout, global) {
+            kept.push(offset);
+        }
+    }
+    for &address in layout.keep_addresses {
+        if let Some(offset) = address_offset(layout.outsecs, address) {
+            kept.push(offset);
+        }
+    }
+    kept.par_sort_unstable();
+    kept.dedup();
+
+    for offset in candidates {
+        if kept.binary_search(&offset).is_err() {
+            out[offset..offset + 4].copy_from_slice(&nop);
+        }
+    }
+    Ok(())
+}
+
+fn referenced_heads(layout: EndbrLayout<'_, '_>, file: usize, object: &FileRef<'_>) -> Vec<usize> {
+    let mut heads = Vec::new();
+    for (section, header) in object.sections.iter().enumerate() {
+        if header.sh_flags & SHF_ALLOC == 0 || placed(layout, file, section).is_none() {
+            continue;
+        }
+        let Ok(relocations) = object.relas_for(section) else {
+            continue;
+        };
+        for relocation in relocations {
+            if is_call(layout.arch, relocation.rtype()) {
+                continue;
+            }
+            let index = relocation.sym() as usize;
+            let Some(symbol) = object.symbols.get(index) else {
+                continue;
+            };
+            if symbol.sym_type() == STT_SECTION {
+                // A section-relative reference names its target by addend;
+                // a PC-relative one is biased by the field's size.
+                let target = object.sym_real_section(index);
+                for bias in [0, 4] {
+                    let value = (relocation.r_addend + bias) as u64;
+                    heads.extend(code_offset(layout, file, target, value));
+                }
+            } else if index >= object.first_global {
+                let global = layout.resolution.file_globals[file][index - object.first_global];
+                heads.extend(global_offset(layout, global));
+            } else {
+                heads.extend(code_offset(
+                    layout,
+                    file,
+                    object.sym_real_section(index),
+                    symbol.st_value,
+                ));
+            }
+        }
+    }
+    heads
+}
+
+fn is_call(arch: Arch, rtype: u32) -> bool {
+    match arch {
+        Arch::X86_64 => rtype == R_X86_64_PLT32 || rtype == R_X86_64_PLTOFF64,
+        _ => rtype == R_AARCH64_CALL26 || rtype == R_AARCH64_JUMP26,
+    }
+}
+
+fn global_offset(layout: EndbrLayout<'_, '_>, global: bald_input_types::GlobalId) -> Option<usize> {
+    let Definition::Section(target) = layout.resolution.globals[global.index()].def else {
+        return None;
+    };
+    let file = target.file.index();
+    let object = &layout.files[file];
+    let index = target.sym.index();
+    code_offset(
+        layout,
+        file,
+        object.sym_real_section(index),
+        object.symbols[index].st_value,
+    )
+}
+
+fn placed<'a>(
+    layout: EndbrLayout<'a, '_>,
+    file: usize,
+    section: usize,
+) -> Option<(&'a OutputSection, u64)> {
+    let placement = layout.placements.get(file)?.get(section)?;
+    let output = &layout.outsecs[placement.out_sec.output_section()?.index()];
+    Some((output, placement.offset))
+}
+
+/// File offset of `value` within an executable input section, if placed.
+fn code_offset(
+    layout: EndbrLayout<'_, '_>,
+    file: usize,
+    section: Option<SectionId>,
+    value: u64,
+) -> Option<usize> {
+    let section = section?.index();
+    let header = layout.files[file].sections.get(section)?;
+    if header.sh_flags & SHF_EXECINSTR == 0 || value.checked_add(4)? > header.sh_size {
+        return None;
+    }
+    let (output, offset) = placed(layout, file, section)?;
+    if output.is_nobits() {
+        return None;
+    }
+    usize::try_from(output.offset + offset + value).ok()
+}
+
+fn address_offset(outsecs: &[OutputSection], address: u64) -> Option<usize> {
+    outsecs
+        .iter()
+        .find(|section| {
+            section.flags & SHF_EXECINSTR != 0
+                && !section.is_nobits()
+                && (section.addr..section.addr + section.size).contains(&address)
+        })
+        .and_then(|section| usize::try_from(section.offset + address - section.addr).ok())
+}
+
+/// Run the pass over a finished link's image.
+pub fn rewrite_image(
+    out: &mut [u8],
+    files: &[FileRef<'_>],
+    resolution: &Resolution<'_>,
+    layout: &bald_layout_types::Layout<'_>,
+) -> Result<()> {
+    let mut keep_globals = Vec::new();
+    if let Some(dynamic) = &layout.dynamic.info {
+        keep_globals.extend_from_slice(&dynamic.metadata.dynsyms);
+        for name in [&dynamic.layout.init_name, &dynamic.layout.fini_name]
+            .into_iter()
+            .flatten()
+        {
+            keep_globals.extend(resolution.lookup_idx(name));
+        }
+    }
+    let mut keep_addresses = vec![layout.image.entry_addr];
+    keep_addresses.extend(
+        layout
+            .relocations
+            .veneers
+            .iter()
+            .map(|veneer| veneer.target),
+    );
+    rewrite(
+        out,
+        EndbrLayout {
+            arch: layout.target.arch,
+            files,
+            resolution,
+            outsecs: &layout.sections.outsecs,
+            placements: &layout.sections.placements,
+            keep_globals: &keep_globals,
+            keep_addresses: &keep_addresses,
+        },
+    )
+}

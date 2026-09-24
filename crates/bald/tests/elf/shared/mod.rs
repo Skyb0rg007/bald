@@ -12,6 +12,7 @@ use std::{
     process::{Command, Output},
 };
 
+mod cet;
 mod clang_lto;
 mod corpus_exports;
 mod crel;

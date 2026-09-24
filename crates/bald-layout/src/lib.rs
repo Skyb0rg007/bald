@@ -62,6 +62,12 @@ pub fn bin_finish_options<'opts>(
         memtag_mode: opts.image.memtag_mode,
         memtag_heap: opts.image.memtag_heap,
         memtag_stack: opts.image.memtag_stack,
+        cet: opts.image.cet,
+        x86: matches!(
+            opts.target.arch,
+            bald_elf::Arch::X86_64 | bald_elf::Arch::X86
+        ),
+        elf32: opts.target.arch.is_32bit(),
     }
 }
 
@@ -158,6 +164,7 @@ where
             dt_flags_1: opts.dynamic.dt_flags_1,
             dt_flags: opts.dynamic.dt_flags,
             text: opts.dynamic.text,
+            ibt_plt: opts.image.cet.ibt_plt,
             spare_dynamic_tags: opts.dynamic.spare_dynamic_tags,
         },
         script: opts.script.sections,
@@ -739,7 +746,7 @@ fn prepare<'link>(
     let bin_core = options.bin_core;
     let bin_finish = options.bin_finish;
     let scan_options = options.scan;
-    let dynamic_options = options.dynamic;
+    let mut dynamic_options = options.dynamic;
     let eh_frame_hdr = options.eh_frame_hdr;
     let bin_inputs = bald_layout_bin::BinInputs {
         storage,
@@ -808,6 +815,7 @@ fn prepare<'link>(
         },
     );
     let mut bin = bin_res?;
+    dynamic_options.output.ibt_plt |= bin.metadata.x86_ibt;
     let shape_pre = Some(scan_res?);
     // Dynamic-shape construction and .eh_frame reconstruction share no
     // mutable state: the former appends output sections, while the latter

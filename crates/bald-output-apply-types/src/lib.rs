@@ -140,6 +140,7 @@ pub struct DynamicLayout<'a> {
     pub preemptible: &'a GlobalSet,
     pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub plt_sec: Option<OutputSectionId>,
+    pub plt_header_size: u64,
 }
 
 impl DynamicLayout<'_> {
@@ -147,7 +148,7 @@ impl DynamicLayout<'_> {
     pub fn plt_addr(&self, outsecs: &[OutputSection], global: GlobalId) -> Option<u64> {
         let section = &outsecs[self.plt_sec?.index()];
         let entry = *self.plt_map.get(&global)?;
-        Some(section.addr + self.arch.plt0_size() + entry.byte_offset(PLT_ENTRY_SIZE))
+        Some(section.addr + self.plt_header_size + entry.byte_offset(PLT_ENTRY_SIZE))
     }
 }
 
@@ -204,6 +205,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 preemptible: &dynamic.metadata.preemptible,
                 plt_map: &dynamic.metadata.plt_map,
                 plt_sec: dynamic.layout.plt.map(|plt| plt.code),
+                plt_header_size: dynamic.layout.plt.map_or(0, |plt| plt.header_size),
             }),
             deletions: &layout.relocations.deletions,
             gp_addr: layout.synthetic.gp_addr,

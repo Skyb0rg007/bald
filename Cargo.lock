@@ -3080,6 +3080,7 @@ dependencies = [
  "bald-output-build",
  "bald-output-content",
  "bald-output-dyn",
+ "bald-output-endbr",
  "bald-output-io",
  "bald-output-patch",
  "bald-output-policy",
@@ -3405,6 +3406,20 @@ dependencies = [
  "bald-output-plt",
  "bald-resolve-types",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-output-endbr"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-resolve-types",
+ "rayon",
 ]
 
 [[package]]

@@ -459,6 +459,7 @@ pub fn finish_link_expanded<'link>(
     );
     let write = || {
         output::write(output::WriteRequest {
+            rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
             output_transaction,
             storage: input_context.storage(),
             cache: input_context.cache_recorder(),
