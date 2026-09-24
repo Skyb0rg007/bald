@@ -21,14 +21,21 @@
 //! RV32 is RELA already, so its relocations only change width. Its machine
 //! number is riscv64's, which is why the widened header remembers that it was
 //! ELFCLASS32 (`EI_WIDENED_ELF32`).
+//!
+//! A big-endian 64-bit file goes through the same door and comes out with
+//! its tables byte-swapped (`be64`); see `bald-elf-byteorder` for why.
+
+mod be64;
 
 use anyhow::{Context, Result, bail};
 
 use bald_elf::{
     DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_WIDENED_ELF32, ELF_MAGIC, ELFCLASS32,
-    ELFCLASS64, ELFDATA2LSB, EM_386, EM_ARM, EM_RISCV, ET_DYN, ET_EXEC, ET_REL, EV_CURRENT,
-    SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC, SHT_DYNSYM, SHT_GROUP, SHT_NOBITS, SHT_REL,
-    SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX, i386_rel_addend_width,
+    ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EM_386, EM_ARM, EM_RISCV, ET_DYN, ET_EXEC, ET_REL,
+    EV_CURRENT, SHF_COMPRESSED, SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC, SHT_DYNSYM,
+    SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_GROUP, SHT_HASH,
+    SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    i386_rel_addend_width,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
 use bald_input_storage::LinkStorage;
@@ -39,11 +46,35 @@ pub fn is_elf32(data: &[u8]) -> bool {
     data.len() > 5 && data[..4] == ELF_MAGIC && data[4] == ELFCLASS32
 }
 
-fn u16_at(d: &[u8], o: usize) -> Result<u16> {
-    bald_binary_read::read_u16_le(d, o).context("truncated ELF32 record")
+/// Whether these bytes are an ELF file the parser cannot read as it stands:
+/// a 32-bit one, or a big-endian one. One byte compare each on the path
+/// every little-endian 64-bit input takes.
+#[inline]
+pub fn needs_transcoding(data: &[u8]) -> bool {
+    data.len() > 5 && data[..4] == ELF_MAGIC && (data[4] == ELFCLASS32 || data[5] == ELFDATA2MSB)
 }
-fn u32_at(d: &[u8], o: usize) -> Result<u32> {
-    bald_binary_read::read_u32_le(d, o).context("truncated ELF32 record")
+
+/// Transcode a file `needs_transcoding` accepted into the little-endian
+/// ELFCLASS64 image the parser reads.
+pub fn transcode<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+) -> Result<&'link [u8]> {
+    if data[4] == ELFCLASS32 {
+        widen(storage, name, data)
+    } else {
+        be64::transcode(storage, name, data)
+    }
+}
+
+fn u16_at<const BE: bool>(d: &[u8], o: usize) -> Result<u16> {
+    let v = bald_binary_read::read_u16_le(d, o).context("truncated ELF32 record")?;
+    Ok(if BE { v.swap_bytes() } else { v })
+}
+fn u32_at<const BE: bool>(d: &[u8], o: usize) -> Result<u32> {
+    let v = bald_binary_read::read_u32_le(d, o).context("truncated ELF32 record")?;
+    Ok(if BE { v.swap_bytes() } else { v })
 }
 
 /// Widen a 32-bit ELF relocatable object into the 64-bit object bald reads.
@@ -55,36 +86,61 @@ pub fn widen<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<&'link [u8]> {
+    // One instantiation per byte order: the little-endian targets' widening
+    // does not test the order per field.
+    if data.len() > 5 && data[5] == ELFDATA2MSB {
+        widen_in::<true>(storage, name, data)
+    } else {
+        widen_in::<false>(storage, name, data)
+    }
+}
+
+/// `widen`, for one byte order. A big-endian file's tables are read in its
+/// order and written little-endian like every other table the parser reads;
+/// its section contents keep the target's order (see `be64`).
+fn widen_in<'link, const BE: bool>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+) -> Result<&'link [u8]> {
     const EHDR32: usize = 52;
     const SHDR32: usize = 40;
     const SYM32: usize = 16;
     if data.len() < EHDR32 {
         bail!("{name}: file too small to be a 32-bit ELF file");
     }
-    if data[5] != ELFDATA2LSB {
+    if !BE && data[5] != ELFDATA2LSB {
         return Err(bald_error::unsupported(format!(
-            "{name}: only little-endian ELF is supported"
+            "{name}: unknown ELF byte order {}",
+            data[5]
         )));
     }
-    let e_type = u16_at(data, 16)?;
+    let e_type = u16_at::<BE>(data, 16)?;
     // Objects to link, and shared objects to link AGAINST: the reader for
     // each wants the same tables, and neither wants to know about the width
     // it arrived in.
     if !matches!(e_type, ET_REL | ET_DYN | ET_EXEC) {
         bail!("{name}: unexpected 32-bit ELF type {e_type}");
     }
-    let e_machine = u16_at(data, 18)?;
+    let e_machine = u16_at::<BE>(data, 18)?;
+    // No 32-bit target is big-endian yet. The transcoding below is ready
+    // for one; its machine joins this list with its target.
+    if BE && e_machine != 0 {
+        return Err(bald_error::unsupported(format!(
+            "{name}: unsupported big-endian 32-bit machine {e_machine}"
+        )));
+    }
     if !matches!(e_machine, EM_386 | EM_RISCV | EM_ARM | 0) {
         return Err(bald_error::unsupported(format!(
             "{name}: unsupported 32-bit machine {e_machine} (only i386, riscv32 and ARM)"
         )));
     }
     let arm = e_machine == EM_ARM;
-    let e_shoff = u32_at(data, 32)? as usize;
-    let e_flags = u32_at(data, 36)?;
-    let e_shentsize = u16_at(data, 46)? as usize;
-    let mut shnum = u16_at(data, 48)? as usize;
-    let mut shstrndx = u16_at(data, 50)? as usize;
+    let e_shoff = u32_at::<BE>(data, 32)? as usize;
+    let e_flags = u32_at::<BE>(data, 36)?;
+    let e_shentsize = u16_at::<BE>(data, 46)? as usize;
+    let mut shnum = u16_at::<BE>(data, 48)? as usize;
+    let mut shstrndx = u16_at::<BE>(data, 50)? as usize;
     if e_shoff == 0 {
         bail!("{name}: no section header table");
     }
@@ -103,7 +159,7 @@ pub fn widen<'link>(
         }
         let mut out = [0u32; 10];
         for (k, slot) in out.iter_mut().enumerate() {
-            *slot = u32_at(data, o + k * 4)?;
+            *slot = u32_at::<BE>(data, o + k * 4)?;
         }
         Ok(out)
     };
@@ -159,12 +215,12 @@ pub fn widen<'link>(
                 }
                 for e in raw.chunks_exact(SYM32) {
                     let sym = Sym {
-                        st_name: u32_at(e, 0)?,
+                        st_name: u32_at::<BE>(e, 0)?,
                         st_info: e[12],
                         st_other: e[13],
-                        st_shndx: u16_at(e, 14)?,
-                        st_value: u32_at(e, 4)? as u64,
-                        st_size: u32_at(e, 8)? as u64,
+                        st_shndx: u16_at::<BE>(e, 14)?,
+                        st_value: u32_at::<BE>(e, 4)? as u64,
+                        st_size: u32_at::<BE>(e, 8)? as u64,
                     };
                     out.extend_from_slice(bytemuck::bytes_of(&sym));
                 }
@@ -185,11 +241,17 @@ pub fn widen<'link>(
                     .transpose()?
                     .unwrap_or(&[]);
                 for e in raw.chunks_exact(stride) {
-                    let r_offset = u32_at(e, 0)?;
-                    let info = u32_at(e, 4)?;
+                    let r_offset = u32_at::<BE>(e, 0)?;
+                    let info = u32_at::<BE>(e, 4)?;
                     let (sym, rtype) = (info >> 8, info & 0xff);
+                    // REL keeps its addend in the content, in the target's
+                    // order and instruction encoding; no big-endian REL
+                    // target exists to read one for yet.
+                    if BE && stride == 8 {
+                        bail!("{name}: big-endian REL relocations are not supported");
+                    }
                     let addend = if stride == 12 {
-                        u32_at(e, 8)? as i32 as i64
+                        u32_at::<BE>(e, 8)? as i32 as i64
                     } else if arm {
                         // ARM's addend is often an instruction immediate.
                         bald_elf_arm::rel_addend(rtype, target, r_offset as usize)
@@ -231,8 +293,8 @@ pub fn widen<'link>(
                     bail!("{name}: dynamic table is not a whole number of entries");
                 }
                 for e in raw.chunks_exact(8) {
-                    let tag = u32_at(e, 0)? as i32 as i64;
-                    let mut val = u32_at(e, 4)? as u64;
+                    let tag = u32_at::<BE>(e, 0)? as i32 as i64;
+                    let mut val = u32_at::<BE>(e, 4)? as u64;
                     if tag == DT_SYMENT {
                         val = size_of::<Sym>() as u64;
                     } else if tag == DT_RELENT || tag == DT_RELAENT {
@@ -250,7 +312,11 @@ pub fn widen<'link>(
                 new_off[i] = out.len() as u64;
             }
             _ => {
+                let at = out.len();
                 out.extend_from_slice(content(h)?);
+                if BE {
+                    swap_verbatim_table(&mut out[at..], sh_type, h[2]);
+                }
                 // Group sections and the extended index table are arrays of
                 // u32 at either width; everything else has no entry size the
                 // linker acts on.
@@ -290,6 +356,9 @@ pub fn widen<'link>(
     ident[6] = EV_CURRENT;
     ident[EI_OSABI] = data[EI_OSABI];
     ident[EI_WIDENED_ELF32] = ELFCLASS32;
+    if BE {
+        ident[bald_elf::EI_TRANSCODED_MSB] = ELFDATA2MSB;
+    }
     let ehdr = Ehdr {
         e_ident: ident,
         e_type,
@@ -326,6 +395,26 @@ pub fn widen<'link>(
     Ok(storage.with_arena(|arena| arena.aligned_copy(&out)))
 }
 
+/// The tables a 32-bit file carries at the width they have in a 64-bit one,
+/// which widening copies as they are: in a big-endian file their words
+/// still need turning around.
+fn swap_verbatim_table(bytes: &mut [u8], sh_type: u32, flags: u32) {
+    use bald_elf_byteorder::{ELF32, swap_gnu_hash, swap_records, swap_verdef, swap_verneed};
+    match sh_type {
+        SHT_GROUP | SHT_SYMTAB_SHNDX | SHT_HASH => bald_elf_byteorder::swap_words(bytes, 4),
+        SHT_GNU_VERSYM => bald_elf_byteorder::swap_words(bytes, 2),
+        SHT_GNU_VERDEF => swap_verdef(bytes, true),
+        SHT_GNU_VERNEED => swap_verneed(bytes, true),
+        SHT_GNU_HASH => swap_gnu_hash(bytes, &ELF32, true),
+        SHT_LLVM_CALL_GRAPH_PROFILE => bald_elf_byteorder::swap_words(bytes, 8),
+        _ if u64::from(flags) & SHF_COMPRESSED != 0 => {
+            let chdr = bald_elf_byteorder::record_size(ELF32.chdr).min(bytes.len());
+            swap_records(&mut bytes[..chdr], ELF32.chdr);
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,6 +432,101 @@ mod tests {
         let storage = LinkStorage::new();
         let error = widen(&storage, "huge.o", &data).unwrap_err().to_string();
         assert!(error.contains("section header table"), "{error}");
+    }
+
+    /// A big-endian object with a symbol table and one RELA record: `order`
+    /// writes each field, so one builder makes both classes' inputs.
+    fn big_endian_object(class32: bool) -> Vec<u8> {
+        let (ehdr, shdr, sym, rela) = if class32 {
+            (52, 40, 16, 12)
+        } else {
+            (64, 64, 24, 24)
+        };
+        let mut d = vec![0u8; ehdr];
+        d[..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', if class32 { 1 } else { 2 }, 2]);
+        let put = |d: &mut Vec<u8>, at: usize, width: usize, v: u64| {
+            d[at..at + width].copy_from_slice(&v.to_be_bytes()[8 - width..]);
+        };
+        let word = if class32 { 4 } else { 8 };
+        put(&mut d, 16, 2, u64::from(ET_REL));
+        // Symbol table: null + one symbol; relocation table: one record.
+        let symtab = d.len();
+        d.resize(symtab + 2 * sym, 0);
+        let s1 = symtab + sym;
+        put(&mut d, s1, 4, 1); // st_name
+        if class32 {
+            put(&mut d, s1 + 4, 4, 0x1234); // st_value
+            d[s1 + 12] = 0x12; // st_info: global func
+            put(&mut d, s1 + 14, 2, 1);
+        } else {
+            d[s1 + 4] = 0x12;
+            put(&mut d, s1 + 6, 2, 1);
+            put(&mut d, s1 + 8, 8, 0x1234);
+        }
+        let relas = d.len();
+        d.resize(relas + rela, 0);
+        put(&mut d, relas, word, 8);
+        if class32 {
+            put(&mut d, relas + 4, 4, (1 << 8) | 20);
+            put(&mut d, relas + 8, 4, 2);
+        } else {
+            put(&mut d, relas + 8, 8, (1 << 32) | 20);
+            put(&mut d, relas + 16, 8, 2);
+        }
+        let shoff = d.len();
+        d.resize(shoff + 3 * shdr, 0);
+        let header =
+            |d: &mut Vec<u8>, i: usize, ty: u32, off: usize, size: usize, entsize: usize| {
+                let h = shoff + i * shdr;
+                put(d, h + 4, 4, u64::from(ty));
+                let fields = if class32 { [16, 20, 36] } else { [24, 32, 56] };
+                put(d, h + fields[0], word, off as u64);
+                put(d, h + fields[1], word, size as u64);
+                put(d, h + fields[2], word, entsize as u64);
+            };
+        header(&mut d, 1, SHT_SYMTAB, symtab, 2 * sym, sym);
+        header(&mut d, 2, SHT_RELA, relas, rela, rela);
+        let (shoff_at, shentsize_at) = if class32 { (32, 46) } else { (40, 58) };
+        put(&mut d, shoff_at, word, shoff as u64);
+        put(&mut d, shentsize_at, 2, shdr as u64);
+        put(&mut d, shentsize_at + 2, 2, 3);
+        d
+    }
+
+    #[test]
+    fn big_endian_tables_arrive_little_endian_in_both_classes() {
+        for class32 in [false, true] {
+            let data = big_endian_object(class32);
+            let storage = LinkStorage::new();
+            let image = if class32 {
+                widen(&storage, "be.o", &data).unwrap()
+            } else {
+                be64::transcode(&storage, "be.o", &data).unwrap()
+            };
+            let ehdr: Ehdr = bytemuck::pod_read_unaligned(&image[..64]);
+            assert_eq!(ehdr.e_ident[5], ELFDATA2LSB);
+            assert_eq!(ehdr.e_ident[bald_elf::EI_TRANSCODED_MSB], ELFDATA2MSB);
+            assert_eq!({ ehdr.e_type }, ET_REL);
+            let shoff = ehdr.e_shoff as usize;
+            let section = |i: usize| -> Shdr {
+                bytemuck::pod_read_unaligned(&image[shoff + i * 64..shoff + i * 64 + 64])
+            };
+            let (symtab, relas) = (section(1), section(2));
+            let sym: Sym = bytemuck::pod_read_unaligned(
+                &image[symtab.sh_offset as usize + 24..symtab.sh_offset as usize + 48],
+            );
+            assert_eq!(
+                ({ sym.st_name }, sym.st_info, { sym.st_shndx }),
+                (1, 0x12, 1)
+            );
+            assert_eq!({ sym.st_value }, 0x1234);
+            let rela: Rela = bytemuck::pod_read_unaligned(
+                &image[relas.sh_offset as usize..relas.sh_offset as usize + 24],
+            );
+            assert_eq!({ rela.r_offset }, 8);
+            assert_eq!({ rela.r_info }, (1 << 32) | 20);
+            assert_eq!({ rela.r_addend }, 2);
+        }
     }
 
     #[test]

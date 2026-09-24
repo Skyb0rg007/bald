@@ -6,7 +6,8 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynsymMap, PltSections};
 use bald_output_apply_util::{write32, write64};
 use bald_output_plt::{
-    PltSymbols, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_riscv64, write_word,
+    PltSymbols, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_riscv64,
+    write_plt_s390x, write_word,
 };
 
 #[derive(Clone, Copy)]
@@ -68,6 +69,15 @@ pub fn write(
                 pic,
                 sections.ibt,
             )?;
+        }
+        Arch::S390x => {
+            // .got.plt[0] = &.dynamic, as mold and GNU ld write it.
+            write64(
+                out,
+                got_plt.offset as usize,
+                outsecs[layout.dynamic_sec.index()].addr,
+            );
+            write_plt_s390x(out, symbols, plt, got_plt, rela_plt);
         }
         Arch::Arm => {
             write_word(

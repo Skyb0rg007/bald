@@ -669,8 +669,8 @@ its IAT slot.
 - **No option any of the three reference linkers documents is met with
   "unknown flag".** Every option in the `--help` of GNU ld, gold and lld —
   788 of them — is implemented, accepted because it describes what bald
-  already does, or refused *by name* with the reason: an MRI script, a
-  big-endian output, `--split-by-reloc` (for targets whose relocation tables
+  already does, or refused *by name* with the reason: an MRI script,
+  `--split-by-reloc` (for targets whose relocation tables
   cannot address more, and none of bald's are), `-Ur` (an a.out-era feature),
   the remaining PE export-renaming modes, the ARM and
   PowerPC options for architectures bald does not target. A test walks all
@@ -939,6 +939,86 @@ a shared library, IFUNC in static, PIE and fixed images, C++ exceptions
 across a shared library with interposition, each instruction field
 checked by the program itself, and a shared library whose dynamic
 relocations match GNU ld's.
+
+## s390x ELF (big-endian)
+
+**s390x (IBM z/Architecture, 64-bit; `-m elf64_s390`, or inferred from
+`EM_S390` inputs)** links static, static-PIE, dynamic, PIE and non-PIE
+executables, shared libraries and `-r` objects from glibc C and C++ code,
+following mold's `arch-s390x.cc`. It is bald's first big-endian target.
+
+- **Byte order.** bald's parser and writers work on little-endian ELF. A
+  big-endian input (object, archive member or shared library) is transcoded
+  on the way in, as a 32-bit input is widened: the ELF, program and section
+  headers, symbol and relocation tables, `.dynamic`, the version and hash
+  tables, group and extended-index words and a compressed section's header
+  are byte-swapped into the little-endian image the parser reads, and
+  section contents keep the target's order. The readers that look into
+  contents — `.eh_frame` framing and `pc_begin`, `.note.gnu.property` — read
+  them big-endian. On the way out every structure bald synthesizes is
+  written big-endian: the headers, `.symtab`, `.dynsym`, `.dynamic`,
+  `.hash`/`.gnu.hash`, the version tables, `.rela.*` and `.relr.dyn`, the GOT,
+  `.got.plt` and `.igot`, the PLT and IPLT code, notes, the rebuilt
+  `.eh_frame` and `.eh_frame_hdr`, compression headers, `--emit-relocs`
+  tables, linker-script `BYTE`/`SHORT`/`LONG`/`QUAD` data and all of `-r`
+  output. Each writer byte-swaps the table it produced once, when the target
+  is big-endian, so a little-endian link does no extra work. An input of
+  the other byte order than the link's is refused naming it; `-EB` is
+  accepted for a big-endian target and `-EL` for a little-endian one, and
+  the opposite one is refused.
+- **Relocations**: every `R_390_*` mold applies — the absolute `8`, `12`,
+  `16`, `20`, `32`, `64`, the PC-relative `PC16`, `PC32`, `PC64` and the
+  halfword-scaled `PC12DBL`/`PC16DBL`/`PC24DBL`/`PC32DBL` and their `PLT`
+  forms, `PLT32`/`PLT64`, the GOT forms `GOT12`/`16`/`20`/`32`/`64`,
+  `GOTPLT*` (as GOT references, like mold), `GOTENT`, `GOTOFF*`, `PLTOFF*`,
+  `GOTPC`, `GOTPCDBL`, and TLS: `TLS_GD32/64`, `TLS_GDCALL`, `TLS_LDM32/64`,
+  `TLS_LDCALL`, `TLS_LDO32/64`, `TLS_IEENT`, `TLS_GOTIE12/20/32/64`,
+  `TLS_IE32/64` (not in a position-independent output), `TLS_LE32/64` (not
+  in a shared library) and the `TLS_LOAD` marker. Narrow absolute fields
+  against anything that moves are refused in a PIC output, as is a
+  PC-relative reference to a preemptible symbol from a shared library.
+  `lgrl` through `R_390_GOTENT` of a symbol with a link-time PC-relative
+  address becomes `larl`.
+- **PLT and GOT.** mold's 48-byte PLT0 and 16-byte entries (`larl`/`lg`/
+  `basr %r0`), lazy slots pointing at PLT0, which turns the entry's
+  distance into the `.rela.plt` offset glibc's resolver reads. `.got` keeps
+  the psABI's three reserved words with `_DYNAMIC` in the first, and
+  `_GLOBAL_OFFSET_TABLE_` names it. `.got.plt[0]` is `_DYNAMIC` too. COPY
+  relocations, canonical PLT entries, IFUNC (`larl`/`lg`/`br` IPLT stubs,
+  `R_390_IRELATIVE`) and `--hash-style=sysv`, whose `.hash` words are eight
+  bytes on s390x as glibc reads them.
+- **TLS** is variant 2 (the thread pointer is the end of the block, as on
+  x86-64). An executable relaxes general-dynamic to initial-exec for a
+  thread-local the loader places and to local-exec otherwise, and
+  local-dynamic to local-exec: the literal-pool word takes the GOT offset
+  of the TP-offset slot or the TP offset itself, and the
+  `brasl __tls_get_offset` becomes `lg %r2,0(%r2,%r12)` or a no-op (in a
+  static link `__tls_get_offset` would abort). A shared library keeps both,
+  with `R_390_TLS_DTPMOD`/`DTPOFF`, and initial-exec takes `TLS_TPOFF`.
+- **Layout.** A non-PIE image loads at `0x1000000`, GNU ld's s390x base,
+  and segments align to 4 KiB. Padding in code is `nopr` (`07 00`), which
+  crti/crtn's `.init` and `.fini` pieces fall through.
+- **Also**: `.eh_frame` (`R_390_PC32`/`PC64`/`64`) is rebuilt and
+  `.eh_frame_hdr` built as on every target; `--gc-sections`, `--icf` (with
+  s390x field masks), `--emit-relocs`, `--build-id`,
+  `--compress-debug-sections` and `-r` work, and GNU ld links bald's `-r`
+  output.
+- Not done: `--gdb-index` and `--separate-debug-file` are refused for a
+  big-endian target (their readers are little-endian), and the incremental
+  relink paths are not taken for it (a full link runs instead);
+  `--just-symbols` reads only little-endian files. `R_390_GOTPLTENT`, which
+  mold does not apply either, is refused.
+
+The tests (`crates/bald/tests/s390x.rs`) link real s390x glibc C and C++
+programs with bald as the compiler driver's linker and run them under
+`qemu-s390x`: static, static-PIE, non-PIE and PIE programs, eagerly and
+lazily bound (every call through PLT0 with `LD_BIND_NOT`), a shared library
+with TLS, IFUNC, a callback and data the program writes, both linked by
+bald and paired with GNU ld's in each direction, dynamic relocations that
+match GNU ld's, every TLS model statically, dynamically and in a library,
+C++ exceptions across a library and through `--gc-sections`, `--icf=all`
+and a big-endian `-r` object both linkers take back, and big-endian
+linker-script data.
 
 ## WebAssembly
 

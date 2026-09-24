@@ -4,9 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
 anyhow.workspace = true
 bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-hash = { path = "../bald-elf-hash" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

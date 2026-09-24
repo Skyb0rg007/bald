@@ -2,6 +2,8 @@
 //!
 //! Input files are mmapped and these `Pod` structs are cast directly onto the
 //! mapped bytes — no parsing into intermediate representations, no copies.
+//! A big-endian or 32-bit input is transcoded into this form first; see
+//! `bald-input-elf32`.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -9,6 +11,9 @@ pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 pub const ELFCLASS32: u8 = 1;
 pub const ELFCLASS64: u8 = 2;
 pub const ELFDATA2LSB: u8 = 1;
+pub const ELFDATA2MSB: u8 = 2;
+/// Index of EI_DATA (the byte order) in e_ident.
+pub const EI_DATA: usize = 5;
 pub const EV_CURRENT: u8 = 1;
 
 pub const ET_REL: u16 = 1;
@@ -20,6 +25,7 @@ pub const EM_X86_64: u16 = 62;
 pub const EM_AARCH64: u16 = 183;
 pub const EM_RISCV: u16 = 243;
 pub const EM_ARM: u16 = 40;
+pub const EM_S390: u16 = 22;
 
 /// Target architecture of the link, inferred from the input objects.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,6 +41,9 @@ pub enum Arch {
     Riscv32,
     /// 32-bit ARM, little-endian EABI5 (ELFCLASS32, REL): ARM and Thumb code.
     Arm,
+    /// IBM z/Architecture (EM_S390 in an ELFCLASS64 file): RELA, and the
+    /// first big-endian target — everything bald writes is byte-swapped.
+    S390x,
 }
 
 impl Arch {
@@ -45,6 +54,7 @@ impl Arch {
             EM_RISCV => Some(Arch::Riscv64),
             EM_386 => Some(Arch::X86),
             EM_ARM => Some(Arch::Arm),
+            EM_S390 => Some(Arch::S390x),
             _ => None,
         }
     }
@@ -56,6 +66,18 @@ impl Arch {
             _ => Self::from_machine(m),
         }
     }
+    /// The target an input names, byte order included: bald supports each
+    /// machine in one byte order, and an input in the other is not an input
+    /// for that target.
+    pub fn from_ident(m: u16, elf32: bool, big_endian: bool) -> Option<Arch> {
+        Self::from_machine_class(m, elf32).filter(|arch| arch.big_endian() == big_endian)
+    }
+    /// Whether the target is big-endian. Inputs arrive transcoded into
+    /// little-endian tables (their section contents keep the target's
+    /// order), and the writers byte-swap every structure they synthesize.
+    pub const fn big_endian(self) -> bool {
+        matches!(self, Arch::S390x)
+    }
     pub fn e_machine(self) -> u16 {
         match self {
             Arch::X86_64 => EM_X86_64,
@@ -63,6 +85,7 @@ impl Arch {
             Arch::Riscv64 | Arch::Riscv32 => EM_RISCV,
             Arch::X86 => EM_386,
             Arch::Arm => EM_ARM,
+            Arch::S390x => EM_S390,
         }
     }
     /// Either RISC-V width: the relocations, relaxation and PLT shape the two
@@ -100,6 +123,8 @@ impl Arch {
         match self {
             Arch::X86 => 0x0804_8000,
             Arch::Arm => 0x1_0000,
+            // GNU ld's s390x text-segment start.
+            Arch::S390x => 0x100_0000,
             _ => 0x40_0000,
         }
     }
@@ -108,7 +133,7 @@ impl Arch {
     /// riscv64 uses 4 KiB like x86-64.
     pub fn default_max_page_size(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::X86 => 0x1000,
+            Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::X86 | Arch::S390x => 0x1000,
             Arch::Aarch64 | Arch::Arm => 0x1_0000,
         }
     }
@@ -122,6 +147,7 @@ impl Arch {
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_RELATIVE,
             Arch::X86 => R_386_RELATIVE,
             Arch::Arm => R_ARM_RELATIVE,
+            Arch::S390x => R_390_RELATIVE,
         }
     }
     pub fn r_glob_dat(self) -> u32 {
@@ -134,6 +160,7 @@ impl Arch {
             Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_GLOB_DAT,
             Arch::Arm => R_ARM_GLOB_DAT,
+            Arch::S390x => R_390_GLOB_DAT,
         }
     }
     pub fn r_jump_slot(self) -> u32 {
@@ -143,6 +170,7 @@ impl Arch {
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_JUMP_SLOT,
             Arch::X86 => R_386_JMP_SLOT,
             Arch::Arm => R_ARM_JUMP_SLOT,
+            Arch::S390x => R_390_JMP_SLOT,
         }
     }
     pub fn r_abs64(self) -> u32 {
@@ -153,6 +181,7 @@ impl Arch {
             Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_32,
             Arch::Arm => R_ARM_ABS32,
+            Arch::S390x => R_390_64,
         }
     }
     pub fn r_copy(self) -> u32 {
@@ -162,6 +191,7 @@ impl Arch {
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_COPY,
             Arch::X86 => R_386_COPY,
             Arch::Arm => R_ARM_COPY,
+            Arch::S390x => R_390_COPY,
         }
     }
     pub fn r_irelative(self) -> u32 {
@@ -171,6 +201,7 @@ impl Arch {
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_IRELATIVE,
             Arch::X86 => R_386_IRELATIVE,
             Arch::Arm => R_ARM_IRELATIVE,
+            Arch::S390x => R_390_IRELATIVE,
         }
     }
     /// Dynamic relocation writing a symbol's thread-pointer-relative offset
@@ -183,6 +214,7 @@ impl Arch {
             Arch::Riscv32 => R_RISCV_TLS_TPREL32,
             Arch::X86 => R_386_TLS_TPOFF,
             Arch::Arm => R_ARM_TLS_TPOFF32,
+            Arch::S390x => R_390_TLS_TPOFF,
         }
     }
     /// Dynamic relocation that resolves a 16-byte TLS descriptor (the loader
@@ -195,6 +227,8 @@ impl Arch {
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_TLSDESC,
             Arch::X86 => R_386_TLS_DESC,
             Arch::Arm => R_ARM_TLS_DESC,
+            // s390x has no TLS descriptors; nothing asks for one there.
+            Arch::S390x => 0,
         }
     }
     /// Dynamic relocation writing the module id half of a general-dynamic
@@ -207,6 +241,7 @@ impl Arch {
             Arch::Riscv32 => R_RISCV_TLS_DTPMOD32,
             Arch::X86 => R_386_TLS_DTPMOD32,
             Arch::Arm => R_ARM_TLS_DTPMOD32,
+            Arch::S390x => R_390_TLS_DTPMOD,
         }
     }
     /// Dynamic relocation writing the in-block-offset half of a tls_index.
@@ -218,6 +253,7 @@ impl Arch {
             Arch::Riscv32 => R_RISCV_TLS_DTPREL32,
             Arch::X86 => R_386_TLS_DTPOFF32,
             Arch::Arm => R_ARM_TLS_DTPOFF32,
+            Arch::S390x => R_390_TLS_DTPOFF,
         }
     }
     /// Bias applied to a DTV-relative TLS offset.
@@ -228,7 +264,7 @@ impl Arch {
     /// for the first variable in a block; x86-64 and aarch64 have no bias.
     pub fn dtv_bias(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm => 0,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::S390x => 0,
             Arch::Riscv64 | Arch::Riscv32 => 0x800,
         }
     }
@@ -241,14 +277,21 @@ impl Arch {
             // PLT0's five words, then each entry's 4-byte Thumb stub in
             // front of its ARM code; see `write_plt_arm`.
             Arch::Arm => 20,
+            // mold's s390x PLT0; see `write_plt_s390x`.
+            Arch::S390x => 48,
         }
+    }
+    /// Words reserved at the head of `.got`: the s390x psABI keeps three
+    /// (`_DYNAMIC` in the first), as mold and GNU ld do; no other target any.
+    pub const fn got_reserved(self) -> u64 {
+        if matches!(self, Arch::S390x) { 3 } else { 0 }
     }
     /// Number of reserved leading .got.plt entries. x86-64/aarch64 reserve 3
     /// (&_DYNAMIC, link_map, resolver); riscv64 reserves 2 (resolver,
     /// link_map — both loader-filled, so its .got.plt[0] is not &_DYNAMIC).
     pub fn got_plt_reserved(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm => 3,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::S390x => 3,
             Arch::Riscv64 | Arch::Riscv32 => 2,
         }
     }
@@ -343,6 +386,10 @@ pub const EI_OSABI: usize = 7;
 /// widens a 32-bit input into: RISC-V's machine number alone does not say
 /// which width the file was.
 pub const EI_WIDENED_ELF32: usize = 15;
+/// Another padding byte, set to ELFDATA2MSB in the little-endian image a
+/// big-endian input is transcoded into: its section contents keep the
+/// target's byte order, and the machine number alone may not say which.
+pub const EI_TRANSCODED_MSB: usize = 14;
 pub const ELFOSABI_GNU: u8 = 3;
 
 // Dynamic section types
@@ -640,6 +687,16 @@ pub const R_ARM_GLOB_DAT: u32 = 21;
 pub const R_ARM_JUMP_SLOT: u32 = 22;
 pub const R_ARM_RELATIVE: u32 = 23;
 pub const R_ARM_IRELATIVE: u32 = 160;
+// The s390x dynamic relocations; the rest live in `bald-elf-s390x`.
+pub const R_390_COPY: u32 = 9;
+pub const R_390_GLOB_DAT: u32 = 10;
+pub const R_390_JMP_SLOT: u32 = 11;
+pub const R_390_RELATIVE: u32 = 12;
+pub const R_390_64: u32 = 22;
+pub const R_390_TLS_DTPMOD: u32 = 54;
+pub const R_390_TLS_DTPOFF: u32 = 55;
+pub const R_390_TLS_TPOFF: u32 = 56;
+pub const R_390_IRELATIVE: u32 = 61;
 
 /// Width of the implicit addend stored at an i386 REL relocation site.
 /// Instruction-marker relocations do not occupy a field of their own.
@@ -796,84 +853,6 @@ pub const R_RISCV_IRELATIVE: u32 = 58;
 pub const R_RISCV_SET_ULEB128: u32 = 60;
 pub const R_RISCV_SUB_ULEB128: u32 = 61;
 
-/// Classic SysV ELF hash (used by .hash buckets and Vernaux version hashes).
-pub fn elf_hash(name: &[u8]) -> u32 {
-    let mut h: u32 = 0;
-    for &b in name {
-        h = (h << 4).wrapping_add(b as u32);
-        let g = h & 0xf000_0000;
-        h ^= g >> 24;
-        h &= !g;
-    }
-    h
-}
-
-/// GNU hash (djb2 variant), used by .gnu.hash buckets, bloom filter, chains.
-pub fn gnu_hash(name: &[u8]) -> u32 {
-    let mut h: u32 = 5381;
-    let (groups, tail) = name.as_chunks::<4>();
-    for &[a, b, c, d] in groups {
-        // The same DJB polynomial, with four independent byte terms per
-        // recurrence instead of four dependent updates to h. Arithmetic is
-        // modulo 2^32, including for non-ASCII symbol names.
-        let first = u32::from(a) * 33 + u32::from(b);
-        let second = u32::from(c) * 33 + u32::from(d);
-        h = h
-            .wrapping_mul(1_185_921)
-            .wrapping_add(first * 1_089 + second);
-    }
-    for &b in tail {
-        h = h.wrapping_mul(33).wrapping_add(b as u32);
-    }
-    h
-}
-
-/// An i386 relocation's name. The numbers overlap x86-64's — `R_386_32` is
-/// 1, which is `R_X86_64_64` — so a diagnostic that used the wrong table
-/// named a relocation the object does not contain.
-pub fn rtype_name_i386(rtype: u32) -> String {
-    match rtype {
-        R_386_NONE => "R_386_NONE",
-        R_386_32 => "R_386_32",
-        R_386_PC32 => "R_386_PC32",
-        R_386_GOT32 => "R_386_GOT32",
-        R_386_PLT32 => "R_386_PLT32",
-        R_386_COPY => "R_386_COPY",
-        R_386_GLOB_DAT => "R_386_GLOB_DAT",
-        R_386_JMP_SLOT => "R_386_JMP_SLOT",
-        R_386_RELATIVE => "R_386_RELATIVE",
-        R_386_GOTOFF => "R_386_GOTOFF",
-        R_386_GOTPC => "R_386_GOTPC",
-        R_386_32PLT => "R_386_32PLT",
-        R_386_TLS_TPOFF => "R_386_TLS_TPOFF",
-        R_386_TLS_IE => "R_386_TLS_IE",
-        R_386_TLS_GOTIE => "R_386_TLS_GOTIE",
-        R_386_TLS_LE => "R_386_TLS_LE",
-        R_386_TLS_GD => "R_386_TLS_GD",
-        R_386_TLS_LDM => "R_386_TLS_LDM",
-        R_386_16 => "R_386_16",
-        R_386_PC16 => "R_386_PC16",
-        R_386_8 => "R_386_8",
-        R_386_PC8 => "R_386_PC8",
-        R_386_TLS_GD_32 => "R_386_TLS_GD_32",
-        R_386_TLS_LDM_32 => "R_386_TLS_LDM_32",
-        R_386_TLS_LDO_32 => "R_386_TLS_LDO_32",
-        R_386_TLS_IE_32 => "R_386_TLS_IE_32",
-        R_386_TLS_LE_32 => "R_386_TLS_LE_32",
-        R_386_TLS_DTPMOD32 => "R_386_TLS_DTPMOD32",
-        R_386_TLS_DTPOFF32 => "R_386_TLS_DTPOFF32",
-        R_386_TLS_TPOFF32 => "R_386_TLS_TPOFF32",
-        R_386_SIZE32 => "R_386_SIZE32",
-        R_386_TLS_GOTDESC => "R_386_TLS_GOTDESC",
-        R_386_TLS_DESC_CALL => "R_386_TLS_DESC_CALL",
-        R_386_TLS_DESC => "R_386_TLS_DESC",
-        R_386_IRELATIVE => "R_386_IRELATIVE",
-        R_386_GOT32X => "R_386_GOT32X",
-        other => return format!("relocation type {other}"),
-    }
-    .into()
-}
-
 pub fn rtype_name(rtype: u32) -> String {
     match rtype {
         R_X86_64_NONE => "R_X86_64_NONE".into(),
@@ -973,24 +952,13 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
                 tail[..2].copy_from_slice(&[0x01, 0x00]);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod hash_tests {
-    #[test]
-    fn gnu_hash_matches_byte_recurrence() {
-        let bytes: Vec<u8> = (0..4096).map(|i| (i * 113 + i / 256) as u8).collect();
-        for start in 0..4 {
-            let mut expected = 5381u32;
-            assert_eq!(super::gnu_hash(&[]), expected);
-            for end in start..bytes.len() {
-                expected = expected
-                    .wrapping_mul(33)
-                    .wrapping_add(u32::from(bytes[end]));
-                assert_eq!(super::gnu_hash(&bytes[start..=end]), expected);
+        // `nopr` (bcr 0,0): s390x instructions are halfword-aligned, and
+        // crti/crtn's `.init` and `.fini` pieces fall through the padding
+        // between them, which is why mold fills those with it too.
+        Arch::S390x => {
+            for c in dst.chunks_exact_mut(2) {
+                c.copy_from_slice(&[0x07, 0x00]);
             }
         }
-        assert_eq!(super::gnu_hash(b"printf"), 0x156b_2bb8);
     }
 }

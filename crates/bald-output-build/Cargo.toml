@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-output-bytes = { path = "../bald-output-bytes" }
 bald-arithmetic = { path = "../bald-arithmetic" }

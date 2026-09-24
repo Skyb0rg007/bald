@@ -706,7 +706,7 @@ pub fn scan_file_i386(
                     return Err(bald_error::unsupported(format!(
                         "{}: {} is not implemented for i386",
                         obj.name,
-                        bald_elf::rtype_name_i386(other)
+                        bald_elf_i386::rtype_name_i386(other)
                     )));
                 }
             }

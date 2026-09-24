@@ -91,8 +91,15 @@ fn clear_dynamic_places(out: &mut [u8], layout: &Layout<'_>) -> Result<()> {
         let table = &outsecs[table.index()];
         let records = &out[table.offset as usize..(table.offset + table.size) as usize];
         places.par_extend(records.par_chunks_exact(24).filter_map(|record| {
-            let word =
-                |at: usize| u64::from_le_bytes(record[at..at + 8].try_into().unwrap_or_default());
+            // The tables are already in the target's byte order.
+            let word = |at: usize| {
+                let bytes = record[at..at + 8].try_into().unwrap_or_default();
+                if arch.big_endian() {
+                    u64::from_be_bytes(bytes)
+                } else {
+                    u64::from_le_bytes(bytes)
+                }
+            };
             let r_type = word(8) as u32;
             if skipped.contains(&r_type) {
                 return None;

@@ -5,8 +5,10 @@ use bald_elf::{
     Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
     NT_GNU_PROPERTY_TYPE_0, SHF_ALLOC, SHF_EXECINSTR,
 };
-use bald_elf_abi::{Elf32RangeError, Rela};
+use bald_elf_abi::{Elf32RangeError, Rel32, Rela, Rela32};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_script_types::ScriptWrite;
+use bald_layout_types::OutputRelocationSection;
 use bald_layout_types::{GnuProperty, IfuncSections, Veneer};
 use bald_output_apply_util::write32;
 use bald_output_build::DebugBlob;
@@ -74,8 +76,9 @@ pub struct NoteLayout<'a> {
     pub package: Option<SectionValue<&'a str>>,
     pub memtag: Option<SectionValue<u32>>,
     pub build_id: Option<SectionValue<usize>>,
-    /// ELFCLASS32: program properties are padded to 4 bytes, not 8.
-    pub elf32: bool,
+    /// ELFCLASS32 pads program properties to 4 bytes, not 8, and a
+    /// big-endian target writes the notes' words big-endian.
+    pub arch: Arch,
 }
 
 pub fn write(
@@ -157,6 +160,13 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10),
             ); // add x16,x16,#lo12
             write32(out, stub + 12, 0xd61f_0220); // br x17
+        } else if layout.arch == Arch::S390x {
+            // mold's PLT-GOT entry: larl %r1, slot; lg %r1, 0(%r1); br %r1.
+            let larl = (slot_addr.wrapping_sub(stub_addr) as i64 >> 1) as u32;
+            out[stub..stub + 16].copy_from_slice(&[
+                0xc0, 0x10, 0, 0, 0, 0, 0xe3, 0x10, 0x10, 0x00, 0x00, 0x04, 0x07, 0xf1, 0x00, 0x00,
+            ]);
+            out[stub + 2..stub + 6].copy_from_slice(&larl.to_be_bytes());
         } else if layout.arch == Arch::Arm {
             // ARM code that loads the slot through a PC-relative literal,
             // mold's form: the stub is an IFUNC's canonical address, so it
@@ -220,7 +230,17 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             } else {
                 let off = (rela.offset + i as u64 * 24) as usize;
                 out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+                if layout.arch.big_endian() {
+                    let class = bald_elf_byteorder::Class::of(false);
+                    bald_elf_byteorder::swap_records(&mut out[off..off + 24], class.rela);
+                }
             }
+        }
+        if layout.arch.big_endian() {
+            bald_elf_byteorder::swap_words(
+                &mut out[slot_off..slot_off + word as usize],
+                word as usize,
+            );
         }
     }
     Ok(())
@@ -260,13 +280,18 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
 }
 
 fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
+    // Every word of a note is in the target's byte order.
+    let big = layout.arch.big_endian();
+    let write32 = |out: &mut [u8], at: usize, value: u32| {
+        write32(out, at, if big { value.swap_bytes() } else { value });
+    };
     // --- Merged .note.gnu.property contents.
     if let Some(properties) = layout.gnu_property {
         let o = layout.outsecs[properties.section.index()].offset as usize;
         write32(out, o, 4); // namesz "GNU\0"
         // Each property is padded to the class's word: 12 bytes in ELF32,
         // 16 in ELF64.
-        let stride = if layout.elf32 { 12 } else { 16 };
+        let stride = if layout.arch.is_32bit() { 12 } else { 16 };
         write32(out, o + 4, (properties.value.len() * stride) as u32); // descsz
         write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
@@ -316,6 +341,76 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
         write32(out, o + 8, NT_GNU_BUILD_ID); // type
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
     }
+}
+
+/// `--emit-relocs` tables and a script's `BYTE`/`SHORT`/`LONG`/`QUAD` data,
+/// both in the target's byte order.
+pub fn write_auxiliary(
+    out: &mut [u8],
+    arch: Arch,
+    outsecs: &[OutputSection],
+    emit_relocs: &[OutputRelocationSection],
+    script_writes: &[ScriptWrite],
+) -> anyhow::Result<()> {
+    for relocations in emit_relocs {
+        let section = &outsecs[relocations.section.index()];
+        let start = section.offset as usize;
+        let narrowed: Vec<Rel32>;
+        let narrowed_rela: Vec<Rela32>;
+        let bytes: &[u8] = if arch.is_32bit() && arch.uses_rela() {
+            narrowed_rela = relocations
+                .entries
+                .iter()
+                .map(Rela32::try_from)
+                .collect::<std::result::Result<_, _>>()?;
+            bytemuck::cast_slice(&narrowed_rela)
+        } else if arch.is_32bit() {
+            narrowed = relocations
+                .entries
+                .iter()
+                .map(Rel32::try_from)
+                .collect::<std::result::Result<_, _>>()?;
+            bytemuck::cast_slice(&narrowed)
+        } else {
+            bytemuck::cast_slice(&relocations.entries)
+        };
+        if start + bytes.len() <= out.len() {
+            let table = &mut out[start..start + bytes.len()];
+            table.copy_from_slice(bytes);
+            if arch.big_endian() {
+                let class = bald_elf_byteorder::Class::of(arch.is_32bit());
+                let fields = if arch.uses_rela() {
+                    class.rela
+                } else {
+                    class.rel
+                };
+                bald_elf_byteorder::swap_records(table, fields);
+            }
+        }
+    }
+
+    for write in script_writes {
+        let section = &outsecs[write.out_sec.index()];
+        if section.is_nobits() || write.plen == 0 {
+            continue;
+        }
+        let start = (section.offset + write.offset) as usize;
+        let end = start + write.len as usize;
+        if end > out.len() {
+            continue;
+        }
+        // The value was stored little-endian; a big-endian target's data
+        // command writes it the other way round.
+        let mut value = write.pattern;
+        if arch.big_endian() {
+            value[..write.plen as usize].reverse();
+        }
+        let pattern = &value[..write.plen as usize];
+        for (i, byte) in out[start..end].iter_mut().enumerate() {
+            *byte = pattern[i % pattern.len()];
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

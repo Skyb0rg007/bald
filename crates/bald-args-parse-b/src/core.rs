@@ -192,8 +192,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             "--no-fix-cortex-a53-843419" => state.optimization.fix_cortex_a53_843419 = false,
             "--fix-cortex-a53-835769" => state.optimization.fix_cortex_a53_835769 = true,
             "--no-fix-cortex-a53-835769" => state.optimization.fix_cortex_a53_835769 = false,
-            // Every supported target is little-endian.
-            "-EL" => {}
+            // The byte order is the inputs'; link options check this agrees.
+            "-EL" => state.optimization.big_endian = Some(false),
+            "-EB" => state.optimization.big_endian = Some(true),
         _ => return Ok(ParseAction::Unrecognized),
     }
     Ok(ParseAction::Handled)

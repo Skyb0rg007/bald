@@ -618,7 +618,7 @@ fn precompute_impl<'link>(
                             // Keep the metadata in the cached edge table too.
                             edge_writer.push(edge);
                         }
-                        for entry in bald_eh_frame_read::records(data) {
+                        for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
                             let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
                                 break;
                             };

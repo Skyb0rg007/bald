@@ -614,7 +614,7 @@ pub fn prepare<'link>(
     // i386 at 0x08048000, not the 0x400000 x86-64 and aarch64 use.
     let default_base = match opts.arch {
         Arch::Riscv64 | Arch::Riscv32 => 0x1_0000,
-        Arch::X86 | Arch::Arm => opts.arch.default_image_base(),
+        Arch::X86 | Arch::Arm | Arch::S390x => opts.arch.default_image_base(),
         _ => BASE_ADDR,
     };
     let base: u64 = if pic {

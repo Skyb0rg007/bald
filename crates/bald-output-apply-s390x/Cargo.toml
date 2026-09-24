@@ -1,0 +1,19 @@
+[package]
+name = "bald-output-apply-s390x"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-reloc = { path = "../bald-reloc" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+anyhow.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-elf-s390x = { path = "../bald-elf-s390x" }
+bald-reloc-scan-s390x = { path = "../bald-reloc-scan-s390x" }
+
+[lints]
+workspace = true

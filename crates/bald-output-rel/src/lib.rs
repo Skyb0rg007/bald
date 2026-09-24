@@ -926,6 +926,49 @@ pub fn write<'link>(
     write_payload_tables(&plan, &layout, &mut output)?;
     write_elf_header(files, &layout, arch, e_flags, &mut output)?;
     write_section_headers(files, bin, &plan, &layout, arch, &mut output)?;
+    if arch.big_endian() {
+        swap_tables(bin, &plan, &layout, &mut output)?;
+    }
+    Ok(())
+}
+
+/// Turn every table written above into a big-endian target's byte order;
+/// the section contents were copied and relocated in it already.
+fn swap_tables(bin: &Bin<'_>, plan: &RelPlan, layout: &OutputLayout, out: &mut [u8]) -> Result<()> {
+    use bald_elf_byteorder::{Class, record_size, swap_records, swap_words};
+    let class = Class::of(layout.class32);
+    let mut table = |offset: u64, count: usize, fields: bald_elf_byteorder::Fields| {
+        let width = record_size(fields);
+        output_range(out.len(), offset, count * width, "byte-swapped table")
+            .map(|range| swap_records(&mut out[range], fields))
+    };
+    table(0, 1, class.ehdr)?;
+    table(
+        layout.tables.section_headers,
+        layout.section_count,
+        class.shdr,
+    )?;
+    table(layout.tables.symbols, plan.syms.len(), class.sym)?;
+    let relocation = if layout.rel { class.rel } else { class.rela };
+    for (section, relocations) in plan.out_relas.iter().enumerate() {
+        table(layout.relocations[section], relocations.len(), relocation)?;
+    }
+    for ((_, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
+        table(offset, 1 + members.len(), &[4])?;
+    }
+    if let Some(indices) = &plan.sym_xindex {
+        table(layout.tables.extended_indices, indices.len(), &[4])?;
+    }
+    if let Some(metadata) = &bin.metadata.gnu_property {
+        // Header words, the name's bytes, then property words.
+        let offset = layout.sections[metadata.section.index()];
+        let size = bin.outsecs.secs[metadata.section.index()].size as usize;
+        let range = output_range(out.len(), offset, size, "GNU property note")?;
+        let note = &mut out[range];
+        swap_words(&mut note[..12], 4);
+        swap_words(&mut note[16..], 4);
+    }
+    out[bald_elf::EI_DATA] = bald_elf::ELFDATA2MSB;
     Ok(())
 }
 

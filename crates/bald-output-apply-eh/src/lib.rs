@@ -91,6 +91,13 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             R_AARCH64_ABS32 => EhReloc::Abs32S,
             _ => return None,
         },
+        Arch::S390x => match rt {
+            bald_elf::R_390_64 => EhReloc::Abs64,
+            bald_elf_s390x::R_390_PC64 => EhReloc::Pc64,
+            bald_elf_s390x::R_390_PC32 => EhReloc::Pc32,
+            bald_elf_s390x::R_390_32 => EhReloc::Unsigned32,
+            _ => return None,
+        },
         Arch::Riscv64 | Arch::Riscv32 => match rt {
             R_RISCV_64 if arch == Arch::Riscv64 => EhReloc::Abs64,
             R_RISCV_32 => EhReloc::Wrap32,
@@ -137,14 +144,26 @@ struct WrittenRun {
     slots: Vec<(usize, FdeOutputSlot)>,
 }
 
+#[inline(always)]
+fn put32<const BE: bool>(out: &mut [u8], at: usize, value: u32) {
+    write32(out, at, if BE { value.swap_bytes() } else { value });
+}
+
+#[inline(always)]
+fn put64<const BE: bool>(out: &mut [u8], at: usize, value: u64) {
+    write64(out, at, if BE { value.swap_bytes() } else { value });
+}
+
 /// Copy and relocate one ascending run of records. `run` begins at output
 /// `.eh_frame` offset `base` and contains every byte of those records.
-fn write_run(
+/// `BE`: the target is big-endian, and so is every field written here.
+fn write_run<const BE: bool>(
     context: &FragContext<'_, '_, '_>,
     frags: &[Frag],
     base: usize,
     run: &mut [u8],
 ) -> Result<WrittenRun> {
+    let (write32, write64) = (put32::<BE>, put64::<BE>);
     let FragContext {
         files,
         layout,
@@ -181,7 +200,11 @@ fn write_run(
                 return Err(bald_error::unsupported(format!(
                     "{}: unsupported relocation {} in .eh_frame",
                     obj.name,
-                    rtype_name(rela.rtype())
+                    if layout.arch == Arch::S390x {
+                        bald_elf_s390x::rtype_name(rela.rtype())
+                    } else {
+                        rtype_name(rela.rtype())
+                    }
                 )));
             };
             // A malformed object can present relocations whose r_offset falls
@@ -255,10 +278,11 @@ fn write_run(
                 .context("FDE CIE pointer exceeds its 32-bit field")?;
             write32(out, dst_off + 4, delta);
 
-            let pc = bald_eh_frame::decode_pc_begin(
+            let pc = bald_eh_frame::decode_pc_begin_in(
                 &out[dst_off + 8..dst_off + bytes.len()],
                 pc_enc,
                 frag_addr + 8,
+                BE,
             )
             .with_context(|| format!("{}: bad FDE", obj.name))?;
             let mut empty_fde = false;
@@ -386,7 +410,13 @@ pub fn write_eh_frame<'link>(
     };
     let results = runs
         .into_par_iter()
-        .map(|(chunk, base, run)| write_run(&context, chunk, base, run))
+        .map(|(chunk, base, run)| {
+            if layout.arch.big_endian() {
+                write_run::<true>(&context, chunk, base, run)
+            } else {
+                write_run::<false>(&context, chunk, base, run)
+            }
+        })
         .collect::<Vec<_>>();
     let mut fde_table: Vec<(u64, u64)> = Vec::with_capacity(layout.eh.fde_count);
     let mut fde_slots: Vec<Vec<FdeOutputSlot>> = if recording {
@@ -445,6 +475,7 @@ pub fn write_eh_frame<'link>(
         u32::try_from(fde_table.len()).context(".eh_frame_hdr contains more than u32::MAX FDEs")?;
     write32(header, 8, fde_count);
     bald_bucket_sort::sort_by_position(&mut fde_table, |&(pc, _)| pc);
+    let big = layout.arch.big_endian();
     header[12..]
         .par_chunks_mut(8 * 4096)
         .zip(fde_table.par_chunks(4096))
@@ -457,8 +488,16 @@ pub fn write_eh_frame<'link>(
                 write32(entries, i * 8, pc);
                 write32(entries, 4 + i * 8, fde);
             }
+            // Everything after the four encoding bytes is a 32-bit word.
+            if big {
+                bald_elf_byteorder::swap_words(entries, 4);
+            }
             Ok(())
-        })
+        })?;
+    if big {
+        bald_elf_byteorder::swap_words(&mut header[4..12], 4);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

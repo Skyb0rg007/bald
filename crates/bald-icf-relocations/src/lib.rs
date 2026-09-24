@@ -38,6 +38,7 @@ pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
         Arch::Aarch64 => aarch64(kind),
         Arch::Riscv64 | Arch::Riscv32 => riscv64(kind),
         Arch::Arm => bald_elf_arm::icf_field(kind),
+        Arch::S390x => bald_elf_s390x::icf_field(kind),
     }
 }
 
@@ -129,7 +130,9 @@ pub fn preserved(arch: Arch, kind: u32, bytes: &[u8], offset: usize) -> u64 {
         .iter()
         .enumerate()
     {
-        value |= u64::from(byte) << (8 * i);
+        // The mask is stated as the field value, in the target's order.
+        let shift = if arch.big_endian() { width - 1 - i } else { i };
+        value |= u64::from(byte) << (8 * shift);
     }
     value & mask
 }

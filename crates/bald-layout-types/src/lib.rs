@@ -81,6 +81,7 @@ impl GotTable {
     pub fn new(arch: bald_elf::Arch) -> GotTable {
         GotTable {
             word: arch.word_size(),
+            size: arch.got_reserved() * arch.word_size(),
             ..Default::default()
         }
     }

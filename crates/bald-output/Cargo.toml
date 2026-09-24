@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-synthetic = { path = "../bald-output-synthetic" }
 bald-output-image-edits = { path = "../bald-output-image-edits" }
 bald-output-unmap = { path = "../bald-output-unmap" }
 bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }

@@ -181,6 +181,8 @@ pub struct RelocationLayout<'a, 'link> {
     pub x86_jump_flips: &'a FxHashMap<InputSectionId, bald_layout_types::X86JumpFlip>,
     pub branch_routes: Option<&'a FxHashMap<u64, u64>>,
     pub veneer_route: &'a bald_veneer_routes::VeneerRoutes,
+    /// `_DYNAMIC`, or zero in a static image (s390x's GOT[0]).
+    pub dynamic_addr: u64,
 }
 
 impl<'a, 'link> RelocationLayout<'a, 'link> {
@@ -216,6 +218,44 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             branch_routes: (!layout.relocations.branch_routes.is_empty())
                 .then_some(&layout.relocations.branch_routes),
             veneer_route: &layout.relocations.veneer_route,
+            dynamic_addr: layout.dynamic.info.as_ref().map_or(0, |dynamic| {
+                layout.sections.outsecs[dynamic.layout.dynamic_sec.index()].addr
+            }),
         }
     }
+}
+
+/// The PLT entry a call to an undefined weak symbol takes in a dynamic
+/// executable, when layout gave it one. Only call relocations route through
+/// it: an address reference must still read zero.
+#[cold]
+pub fn weak_call_plt(
+    obj: &bald_input_types::ObjectFile<'_>,
+    resolution: &bald_resolve_types::Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    job: &Job,
+    sym_idx: usize,
+    rtype: u32,
+) -> Option<i64> {
+    let dynamic = layout.dynamic.as_ref()?;
+    let call = match layout.arch {
+        bald_elf::Arch::X86_64 => rtype == bald_elf::R_X86_64_PLT32,
+        bald_elf::Arch::X86 => rtype == bald_elf::R_386_PLT32,
+        bald_elf::Arch::Aarch64 => {
+            rtype == bald_elf::R_AARCH64_CALL26 || rtype == bald_elf::R_AARCH64_JUMP26
+        }
+        bald_elf::Arch::S390x => rtype == bald_elf_s390x::R_390_PLT32DBL,
+        _ => false,
+    };
+    if dynamic.shared || !call || sym_idx < obj.first_global {
+        return None;
+    }
+    let global = resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
+    matches!(
+        resolution.globals[global.index()].def,
+        bald_resolve_types::Definition::WeakUndef
+    )
+    .then(|| dynamic.plt_addr(layout.outsecs, global))
+    .flatten()
+    .map(|address| address as i64)
 }

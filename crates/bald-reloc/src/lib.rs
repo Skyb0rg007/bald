@@ -337,6 +337,13 @@ pub fn scan_file(
             obj,
             placements,
         ),
+        Arch::S390x => bald_reloc_scan_s390x::scan_file_s390x(
+            &context.inputs,
+            context.x86.pie,
+            file_idx,
+            obj,
+            placements,
+        ),
     }
 }
 pub fn got_target(

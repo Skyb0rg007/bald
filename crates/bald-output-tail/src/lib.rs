@@ -483,7 +483,7 @@ pub fn write_tail(
                 // rejects the whole file as "not recognized" if a SHT_RELR
                 // section has entsize 0, even though the kernel loads it fine.
                 SHT_RELR | SHT_ANDROID_RELR => (0, 0, word),
-                SHT_HASH => (dynsym_shndx, 0, 4),
+                SHT_HASH => (dynsym_shndx, 0, osec.entsize.max(4)),
                 SHT_GNU_HASH => (dynsym_shndx, 0, 0),
                 SHT_DYNAMIC => (dynstr_shndx, 0, word * 2),
                 SHT_GNU_VERSYM => (dynsym_shndx, 0, 2),
@@ -579,6 +579,18 @@ pub fn write_tail(
         tail.get_mut(shoff_relative..shdr_end)
             .context("section-header table exceeds the tail buffer")?
             .copy_from_slice(shdr_bytes);
+    }
+    // A big-endian target's tables, turned around now that they are whole.
+    if layout.arch.big_endian() {
+        let class = bald_elf_byteorder::Class::of(layout.arch.is_32bit());
+        if !strip {
+            let symtab = usize::try_from(symtab_size).context("symbol-table size exceeds usize")?;
+            bald_elf_byteorder::swap_records(&mut tail[..symtab], class.sym);
+        }
+        if !no_shdrs {
+            let at = usize::try_from(shoff - symtab_off).context("section headers exceed usize")?;
+            bald_elf_byteorder::swap_records(&mut tail[at..], class.shdr);
+        }
     }
     let digest_start = if hash_id {
         let digest_offset = tail_chunk

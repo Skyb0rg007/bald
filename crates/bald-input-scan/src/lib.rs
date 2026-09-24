@@ -200,8 +200,8 @@ fn scan_member_impl<'link>(
     // The summary reads the same tables the parser does, so a 32-bit member
     // is widened here too — and the widened bytes are what a later full
     // parse of the same member sees, since it goes through the same door.
-    let data = if elf32::is_elf32(data) {
-        elf32::widen(storage, name, data)?
+    let data = if elf32::needs_transcoding(data) {
+        elf32::transcode(storage, name, data)?
     } else {
         data
     };

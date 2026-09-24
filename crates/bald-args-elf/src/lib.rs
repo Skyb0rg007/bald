@@ -549,6 +549,9 @@ pub struct OptimizationArgs {
     /// instructions those AArch64 errata need out of line.
     pub fix_cortex_a53_843419: bool,
     pub fix_cortex_a53_835769: bool,
+    /// `-EB` / `-EL`: the byte order the command line asked for. The inputs
+    /// decide the target; this only has to agree with them.
+    pub big_endian: Option<bool>,
     /// `--oformat binary`: write the loadable image itself — no ELF headers,
     /// sections laid out by load address — which is what a flash programmer
     /// takes and what `objcopy -O binary` produces from an ELF.

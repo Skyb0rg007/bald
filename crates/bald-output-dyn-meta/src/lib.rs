@@ -1,8 +1,9 @@
 //! ELF dynamic hash and symbol-version table emission.
 
 use anyhow::{Context, Result, bail};
-use bald_elf::{Arch, Verdaux, Verdef, Vernaux, Verneed, elf_hash, gnu_hash};
+use bald_elf::{Arch, Verdaux, Verdef, Vernaux, Verneed};
 use bald_elf_abi::Sym;
+use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_input_types::DynamicSymbolId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynamicSymbolHash, VerDef, VerNeed};
@@ -80,6 +81,18 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
             let symbol = u32::try_from(i).context("ELF dynamic-symbol index exceeds u32")?;
             bucket.write_le(symbol);
             write32(out, chains + i * 4, head);
+        }
+        // Widen the table in place to s390x's eight-byte words, last word
+        // first so no word is read after being overwritten.
+        if layout.arch == Arch::S390x {
+            let words = 2 + nbucket_usize + dynsyms.len();
+            if h0 + words * 8 > out.len() {
+                bail!(".hash is too small for eight-byte words");
+            }
+            for i in (0..words).rev() {
+                let value = bald_binary_read::read_u32_le(out, h0 + i * 4).unwrap_or(0);
+                out[h0 + i * 8..h0 + i * 8 + 8].copy_from_slice(&u64::from(value).to_le_bytes());
+            }
         }
     }
 

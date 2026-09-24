@@ -33,10 +33,8 @@ pub struct CopyInputs<'a, 'link> {
     pub layout: ContentLayout<'a, 'link>,
 }
 
-/// Immutable final-layout state consumed by content workers.
-///
-/// This snapshot is assembled once at the output boundary. Its nested views
-/// keep worker code independent of the full final-layout phase bag.
+/// Immutable final-layout state consumed by content workers, assembled once at
+/// the output boundary so worker code is independent of the final phase bag.
 #[derive(Clone, Copy)]
 pub struct ContentLayout<'a, 'link> {
     relocation: RelocationLayout<'a, 'link>,
@@ -76,7 +74,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 ibt: layout.metadata.x86_ibt,
             }),
             notes: NoteLayout {
-                elf32: layout.target.arch.is_32bit(),
+                arch: layout.target.arch,
                 outsecs: &layout.sections.outsecs,
                 gnu_property: layout
                     .metadata
@@ -137,6 +135,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 .relocation
                 .dynamic
                 .is_none_or(|dynamic| !dynamic.loader),
+            dynamic_addr: self.relocation.dynamic_addr,
         }
     }
 }

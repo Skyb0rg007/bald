@@ -6,8 +6,6 @@ use rayon::prelude::*;
 use std::path::Path;
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::Arch;
-use bald_elf_abi::{Rel32, Rela32};
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;
 use bald_input_storage::LinkStorage;
@@ -15,9 +13,7 @@ use bald_input_types::{FileRef, SymbolId, SymbolTableId};
 use bald_layout_merge_types::{MergeWriteGroup, MergeWritePlan, OutputSection, OutputSectionId};
 use bald_layout_placement::shdr_size;
 use bald_layout_placement::sym_size;
-use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::Layout;
-use bald_layout_types::OutputRelocationSection;
 use bald_layout_types::SymtabPlan;
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::{Job, JobGap, JobSpan};
@@ -277,7 +273,8 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             .build_id
             .as_ref()
             .is_some_and(|metadata| matches!(&metadata.value, bald_args_elf::BuildId::Hash(_)))
-        && rayon::current_num_threads() >= 8;
+        && rayon::current_num_threads() >= 8
+        && !layout.target.arch.big_endian();
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
     // Image edits change bytes after the copy, so they digest afterwards.
     let early_digest_discard = hash_id && mode.streaming_write && !image_edits.any();
@@ -461,58 +458,6 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         tail_chunk,
         hash_id,
     })
-}
-
-fn write_auxiliary_content(
-    out: &mut [u8],
-    arch: Arch,
-    outsecs: &[OutputSection],
-    emit_relocs: &[OutputRelocationSection],
-    script_writes: &[ScriptWrite],
-) -> Result<()> {
-    for relocations in emit_relocs {
-        let section = &outsecs[relocations.section.index()];
-        let start = section.offset as usize;
-        let narrowed: Vec<Rel32>;
-        let narrowed_rela: Vec<Rela32>;
-        let bytes: &[u8] = if arch.is_32bit() && arch.uses_rela() {
-            narrowed_rela = relocations
-                .entries
-                .iter()
-                .map(Rela32::try_from)
-                .collect::<std::result::Result<_, _>>()?;
-            bytemuck::cast_slice(&narrowed_rela)
-        } else if arch.is_32bit() {
-            narrowed = relocations
-                .entries
-                .iter()
-                .map(Rel32::try_from)
-                .collect::<std::result::Result<_, _>>()?;
-            bytemuck::cast_slice(&narrowed)
-        } else {
-            bytemuck::cast_slice(&relocations.entries)
-        };
-        if start + bytes.len() <= out.len() {
-            out[start..start + bytes.len()].copy_from_slice(bytes);
-        }
-    }
-
-    for write in script_writes {
-        let section = &outsecs[write.out_sec.index()];
-        if section.is_nobits() || write.plen == 0 {
-            continue;
-        }
-        let start = (section.offset + write.offset) as usize;
-        let end = start + write.len as usize;
-        if end > out.len() {
-            continue;
-        }
-        let pattern = &write.pattern[..write.plen as usize];
-        for (i, byte) in out[start..end].iter_mut().enumerate() {
-            *byte = pattern[i % pattern.len()];
-        }
-    }
-    Ok(())
 }
 
 struct BuildIdRequest<'a, 'link> {
@@ -841,7 +786,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
             .map_err(|_| anyhow::anyhow!("output truncation panicked"))??;
     }
 
-    write_auxiliary_content(
+    bald_output_synthetic::write_auxiliary(
         out,
         layout.target.arch,
         &layout.sections.outsecs,

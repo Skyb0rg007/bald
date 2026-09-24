@@ -351,6 +351,62 @@ pub fn write_plt_arm(
     Ok(())
 }
 
+/// Write the s390x PLT: mold's 48-byte PLT0 and 16-byte entries. An entry
+/// loads its `.got.plt` slot and branches with `basr %r0`, so a lazy slot
+/// (PLT0, until the loader binds it) arrives there with the entry's address
+/// in %r0 and PLT0's own in %r1: PLT0 turns their distance into the byte
+/// offset of the entry's `.rela.plt` record (entries are 16 bytes, records
+/// 24), and hands it and `.got.plt[1]` to the resolver in `.got.plt[2]`
+/// through the stack slots glibc's `_dl_runtime_resolve` reads. The code is
+/// written big-endian; the slots and records are the table swap's.
+pub fn write_plt_s390x(
+    out: &mut [u8],
+    symbols: PltSymbols<'_>,
+    plt: &OutputSection,
+    gp: &OutputSection,
+    rp: &OutputSection,
+) {
+    // PC-relative `larl` immediates count halfwords.
+    let halfwords = |from: u64, to: u64| (to.wrapping_sub(from) as i64 >> 1) as u32;
+    const PLT0: [u8; 48] = [
+        0xb9, 0x09, 0x00, 0x01, // sgr   %r0, %r1
+        0xa7, 0x0b, 0xff, 0xc2, // aghi  %r0, -62
+        0xeb, 0x10, 0x00, 0x01, 0x00, 0x0c, // srlg  %r1, %r0, 1
+        0xb9, 0x08, 0x00, 0x01, // agr   %r0, %r1
+        0xe3, 0x00, 0xf0, 0x38, 0x00, 0x24, // stg   %r0, 56(%r15)
+        0xc0, 0x10, 0, 0, 0, 0, // larl  %r1, .got.plt
+        0xd2, 0x07, 0xf0, 0x30, 0x10, 0x08, // mvc   48(8,%r15), 8(%r1)
+        0xe3, 0x10, 0x10, 0x10, 0x00, 0x04, // lg    %r1, 16(%r1)
+        0x07, 0xf1, // br    %r1
+        0x00, 0x00, 0x00, 0x00,
+    ];
+    let p0 = plt.offset as usize;
+    out[p0..p0 + 48].copy_from_slice(&PLT0);
+    out[p0 + 26..p0 + 30].copy_from_slice(&halfwords(plt.addr + 24, gp.addr).to_be_bytes());
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
+        let entry_addr = plt.addr + 48 + i as u64 * 16;
+        let slot_addr = gp.addr + (3 + i as u64) * 8;
+        let e = (plt.offset + 48 + i as u64 * 16) as usize;
+        out[e..e + 16].copy_from_slice(&[
+            0xc0, 0x10, 0, 0, 0, 0, // larl  %r1, slot
+            0xe3, 0x10, 0x10, 0x00, 0x00, 0x04, // lg    %r1, 0(%r1)
+            0x0d, 0x01, // basr  %r0, %r1
+            0x00, 0x00,
+        ]);
+        out[e + 2..e + 6].copy_from_slice(&halfwords(entry_addr, slot_addr).to_be_bytes());
+        // Lazy slot: PLT0 until the loader binds it.
+        write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
+        let r = Rela {
+            r_offset: slot_addr,
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
+                | Arch::S390x.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let off = (rp.offset + i as u64 * 24) as usize;
+        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+    }
+}
+
 /// The file offset an allocated address lands at, for the one thing a REL
 /// relocation cannot say: its addend.
 ///

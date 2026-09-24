@@ -320,8 +320,8 @@ pub fn check_shlib_undefined<'link>(
         };
         let name = path.display().to_string();
         // A 32-bit library is read in its widened form, like any 32-bit input.
-        let data = if bald_input_elf32::is_elf32(data) {
-            match bald_input_elf32::widen(input_context.storage(), &name, data) {
+        let data = if bald_input_elf32::needs_transcoding(data) {
+            match bald_input_elf32::transcode(input_context.storage(), &name, data) {
                 Ok(data) => data,
                 Err(_) => continue,
             }

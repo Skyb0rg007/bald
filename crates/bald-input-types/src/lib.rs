@@ -489,6 +489,9 @@ pub struct ObjectFile<'link> {
     /// The object arrived as ELFCLASS32 (and was widened): with `e_machine`,
     /// what tells riscv32 from riscv64.
     pub elf32: bool,
+    /// The object arrived big-endian (and its tables were byte-swapped):
+    /// its section contents are in that order.
+    pub big_endian: bool,
     /// Processor-specific ELF header flags (riscv64: float-ABI + RVC bits).
     pub e_flags: u32,
     /// This object claims the GNU ABI, which the assembler stamps whenever it

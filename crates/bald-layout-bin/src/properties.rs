@@ -41,7 +41,8 @@ pub(crate) fn merge(
         // u32::MAX, so every zero-based FileId is at most u32::MAX - 1.
         let fi = unsafe { std::num::NonZeroU32::new_unchecked(section.file().get() + 1) };
         let data = files[section.file().index()].section_bytes(section.section().index())?;
-        for (kind, value) in parse_gnu_properties(data) {
+        let big = files[section.file().index()].big_endian;
+        for (kind, value) in parse_gnu_properties(data, big) {
             if is_and_property(kind) {
                 let e = and_props.entry(kind).or_insert((u32::MAX, 0, None));
                 e.0 &= value;

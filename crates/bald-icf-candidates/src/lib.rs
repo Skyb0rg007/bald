@@ -71,7 +71,7 @@ pub fn fde_index(obj: &ObjectFile) -> Option<FdeIndex> {
             .windows(2)
             .all(|pair| pair[0].r_offset <= pair[1].r_offset);
         let mut cies: FxHashMap<u32, u32> = FxHashMap::default(); // off -> len
-        for entry in bald_eh_frame_read::records(bytes) {
+        for entry in bald_eh_frame_read::records_in(bytes, obj.big_endian) {
             let record = match entry.ok()? {
                 bald_eh_frame_read::Entry::Terminator { .. } => break,
                 bald_eh_frame_read::Entry::Record(record) => record,

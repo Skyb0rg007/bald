@@ -382,6 +382,12 @@ fn write_headers(
     let (ehdr_out, phdr_out) = destination.split_at_mut(header_len);
     ehdr_out.copy_from_slice(ehdr_bytes);
     phdr_out.copy_from_slice(phdr_bytes);
+    if arch.big_endian() {
+        let class = bald_elf_byteorder::Class::of(arch.is_32bit());
+        ehdr_out[bald_elf::EI_DATA] = bald_elf::ELFDATA2MSB;
+        bald_elf_byteorder::swap_records(ehdr_out, class.ehdr);
+        bald_elf_byteorder::swap_records(phdr_out, class.phdr);
+    }
     Ok(())
 }
 

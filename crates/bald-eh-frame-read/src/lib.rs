@@ -128,14 +128,24 @@ pub struct Records<'a> {
     bytes: &'a [u8],
     offset: usize,
     failed: bool,
+    /// The section is a big-endian target's: its lengths and ids are too.
+    big: bool,
 }
 
 #[inline]
 pub const fn records(bytes: &[u8]) -> Records<'_> {
+    records_in(bytes, false)
+}
+
+/// Records of a section in the given byte order. The order only selects a
+/// byte swap of the two framing fields; nothing else here reads content.
+#[inline]
+pub const fn records_in(bytes: &[u8], big: bool) -> Records<'_> {
     Records {
         bytes,
         offset: 0,
         failed: false,
+        big,
     }
 }
 
@@ -148,7 +158,7 @@ impl<'a> Iterator for Records<'a> {
             return None;
         }
         let start = self.offset;
-        let Some(initial) = read_u32_le(self.bytes, start) else {
+        let Some(initial) = self.u32(start) else {
             self.failed = true;
             if self.bytes[start..].iter().all(|&byte| byte == 0) {
                 return None;
@@ -165,7 +175,7 @@ impl<'a> Iterator for Records<'a> {
 
         let (format, length, id_offset) = if initial == u32::MAX {
             let length_offset = start + 4;
-            let Some(length) = read_u64_le(self.bytes, length_offset) else {
+            let Some(length) = self.u64(length_offset) else {
                 return Some(self.fail(start, ErrorKind::TruncatedExtendedLength));
             };
             (Format::Dwarf64, length, length_offset + 8)
@@ -192,8 +202,8 @@ impl<'a> Iterator for Records<'a> {
             return Some(self.fail(start, ErrorKind::RecordOverrun { length }));
         };
         let id = match format {
-            Format::Dwarf32 => read_u32_le(self.bytes, id_offset).map(u64::from),
-            Format::Dwarf64 => read_u64_le(self.bytes, id_offset),
+            Format::Dwarf32 => self.u32(id_offset).map(u64::from),
+            Format::Dwarf64 => self.u64(id_offset),
         };
         let Some(id) = id else {
             return Some(self.fail(start, ErrorKind::RecordOverrun { length }));
@@ -210,6 +220,16 @@ impl<'a> Iterator for Records<'a> {
 }
 
 impl Records<'_> {
+    #[inline]
+    fn u32(&self, at: usize) -> Option<u32> {
+        read_u32_le(self.bytes, at).map(|v| if self.big { v.swap_bytes() } else { v })
+    }
+
+    #[inline]
+    fn u64(&self, at: usize) -> Option<u64> {
+        read_u64_le(self.bytes, at).map(|v| if self.big { v.swap_bytes() } else { v })
+    }
+
     #[inline]
     fn fail<'a>(&mut self, offset: usize, kind: ErrorKind) -> Result<Entry<'a>, Error> {
         self.failed = true;

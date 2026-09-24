@@ -166,7 +166,8 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
         Arch::Aarch64 => tls.vaddr - align_up(TCB_SIZE_AARCH64, tls.align),
         // Variant 1 as on aarch64, with the ARM EABI's two-word TCB.
         Arch::Arm => tls.vaddr - align_up(8, tls.align),
-        Arch::X86_64 | Arch::X86 => align_up(tls.vaddr + tls.memsz, tls.align),
+        // Variant 2: TP is the end of the block, on s390x as on x86.
+        Arch::X86_64 | Arch::X86 | Arch::S390x => align_up(tls.vaddr + tls.memsz, tls.align),
         Arch::Riscv64 | Arch::Riscv32 => tls.vaddr,
     };
     (Some(tls), tp_addr)

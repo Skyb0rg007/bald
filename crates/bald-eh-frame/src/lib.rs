@@ -390,7 +390,7 @@ fn parse_section<'link>(
     // stream once instead of binary-searching the whole table for every CIE
     // and FDE; a large Rust object can have thousands of each.
     let mut next_rela = 0;
-    for entry in bald_eh_frame_read::records(data) {
+    for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
         let record = match entry? {
             bald_eh_frame_read::Entry::Terminator { .. } => {
                 break; // crtend-style terminator; we emit our own at the end
@@ -534,24 +534,36 @@ fn resolve_target<'link>(
 /// Decode an FDE's pc_begin field (already relocated) at absolute address
 /// `field_addr`, returning the function address.
 pub fn decode_pc_begin(bytes: &[u8], enc: u8, field_addr: u64) -> Result<u64> {
+    decode_pc_begin_in(bytes, enc, field_addr, false)
+}
+
+/// `decode_pc_begin` for a section in the given byte order.
+pub fn decode_pc_begin_in(bytes: &[u8], enc: u8, field_addr: u64, big: bool) -> Result<u64> {
     if enc == DW_EH_PE_OMIT {
         bail!("eh_frame: FDE with omitted pc_begin");
     }
-    let raw: i64 =
-        match enc & 0x0f {
-            DW_EH_PE_ABSPTR | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
-                bald_binary_read::read_i64_le(bytes, 0).context("eh_frame: truncated pc_begin")?
-            }
-            DW_EH_PE_UDATA4 => bald_binary_read::read_u32_le(bytes, 0)
-                .context("eh_frame: truncated pc_begin")? as i64,
-            DW_EH_PE_SDATA4 => bald_binary_read::read_i32_le(bytes, 0)
-                .context("eh_frame: truncated pc_begin")? as i64,
-            f => {
-                return Err(bald_error::unsupported(format!(
-                    "eh_frame: unsupported pc_begin encoding 0x{f:02x}"
-                )));
-            }
-        };
+    let raw: i64 = match enc & 0x0f {
+        DW_EH_PE_ABSPTR | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
+            let v =
+                bald_binary_read::read_i64_le(bytes, 0).context("eh_frame: truncated pc_begin")?;
+            if big { v.swap_bytes() } else { v }
+        }
+        DW_EH_PE_UDATA4 => {
+            let v =
+                bald_binary_read::read_u32_le(bytes, 0).context("eh_frame: truncated pc_begin")?;
+            (if big { v.swap_bytes() } else { v }) as i64
+        }
+        DW_EH_PE_SDATA4 => {
+            let v =
+                bald_binary_read::read_i32_le(bytes, 0).context("eh_frame: truncated pc_begin")?;
+            (if big { v.swap_bytes() } else { v }) as i64
+        }
+        f => {
+            return Err(bald_error::unsupported(format!(
+                "eh_frame: unsupported pc_begin encoding 0x{f:02x}"
+            )));
+        }
+    };
     match enc & 0x70 {
         0 => Ok(raw as u64),
         DW_EH_PE_PCREL => Ok((field_addr as i64 + raw) as u64),

@@ -11,6 +11,7 @@ bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 bald-input-storage = { path = "../bald-input-storage" }
 
 [lints]

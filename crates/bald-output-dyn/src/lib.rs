@@ -203,5 +203,52 @@ pub fn write_dynamic<'link>(
             dt_flags_1: sections.dt_flags_1,
             dyn_count: sections.dyn_count,
         },
-    )
+    )?;
+    if layout.arch.big_endian() {
+        swap_tables(out, layout.arch, layout.outsecs, sections);
+    }
+    Ok(())
+}
+
+/// Turn every table written above into a big-endian target's byte order.
+/// Each is whole by now, and nothing else in the link writes to them; the
+/// PLT's code was written in the target's order to begin with.
+fn swap_tables(
+    out: &mut [u8],
+    arch: Arch,
+    outsecs: &[OutputSection],
+    sections: &bald_layout_types::DynamicLayout,
+) {
+    use bald_elf_byteorder::{
+        Class, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
+    };
+    let class = Class::of(arch.is_32bit());
+    let relocation = if arch.uses_rela() {
+        class.rela
+    } else {
+        class.rel
+    };
+    let mut bytes = |section: Option<OutputSectionId>, swap: &dyn Fn(&mut [u8])| {
+        if let Some(section) = section {
+            let section = &outsecs[section.index()];
+            let start = section.offset as usize;
+            swap(&mut out[start..start + section.size as usize]);
+        }
+    };
+    bytes(Some(sections.dynsym_sec), &|b| swap_records(b, class.sym));
+    if let Some(hash) = sections.hash_sec {
+        let width = outsecs[hash.index()].entsize.max(4) as usize;
+        bytes(Some(hash), &|b| swap_words(b, width));
+    }
+    bytes(sections.gnu_hash_sec, &|b| swap_gnu_hash(b, class, false));
+    bytes(sections.plt.map(|plt| plt.got), &|b| {
+        swap_words(b, class.word)
+    });
+    bytes(sections.rela_plt_sec, &|b| swap_records(b, relocation));
+    bytes(sections.rela_dyn_sec, &|b| swap_records(b, relocation));
+    bytes(sections.relr_dyn_sec, &|b| swap_words(b, class.word));
+    bytes(sections.gnu_version_sec, &|b| swap_words(b, 2));
+    bytes(sections.gnu_version_r_sec, &|b| swap_verneed(b, false));
+    bytes(sections.gnu_version_d_sec, &|b| swap_verdef(b, false));
+    bytes(Some(sections.dynamic_sec), &|b| swap_records(b, class.dyn_));
 }

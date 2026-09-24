@@ -70,10 +70,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 "{arg} is not implemented: MRI is a second script language, \
                  and bald speaks ld's"
             ),
-            "-EB" => bail!(
-                "-EB is not implemented: bald's targets are little-endian, and a \
-                 big-endian image would need every writer to know it"
-            ),
             "--embedded-relocs" | "--task-link" | "-Ur" => bail!(
                 "{arg} is not implemented: an a.out-era feature with no ELF meaning"
             ),

@@ -267,6 +267,10 @@ pub fn compress_sections<'link>(
         };
         let mut blob = Vec::with_capacity(24 + stream.len());
         blob.extend_from_slice(bytemuck::bytes_of(&chdr));
+        if layout.relocation.arch.big_endian() {
+            let class = bald_elf_byteorder::Class::of(false);
+            bald_elf_byteorder::swap_records(&mut blob, class.chdr);
+        }
         blob.extend_from_slice(&stream);
         // GNU ld's rule: keep it only if it shrank. A section that would grow
         // stays raw (no flag), so its normal copy jobs still run in `write`.

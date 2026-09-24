@@ -489,8 +489,11 @@ pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> R
 /// (pr_type, value) pairs for the 4-byte-payload properties we can merge.
 /// Malformed or unusual notes contribute nothing — dropping a property is
 /// always safe (it only disables an optional hardening/ISA annotation).
-pub fn parse_gnu_properties(data: &[u8]) -> Vec<(u32, u32)> {
-    let u32le = |off: usize| bald_binary_read::read_u32_le(data, off);
+/// `big`: the note is a big-endian target's, words and all.
+pub fn parse_gnu_properties(data: &[u8], big: bool) -> Vec<(u32, u32)> {
+    let u32le = |off: usize| {
+        bald_binary_read::read_u32_le(data, off).map(|v| if big { v.swap_bytes() } else { v })
+    };
     let mut props = Vec::new();
     let (Some(namesz), Some(descsz), Some(ntype)) = (u32le(0), u32le(4), u32le(8)) else {
         return props;

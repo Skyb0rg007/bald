@@ -249,6 +249,12 @@ fn configure_symbol_tables(
         let section = &mut outsecs.secs[hash.index()];
         section.align = word;
         section.size = 8 + 4 * (nsym.max(1) + nsym);
+        // s390x's SysV hash words are eight bytes (glibc reads them so);
+        // every other target's are four.
+        if arch == Arch::S390x {
+            section.size *= 2;
+            section.entsize = 8;
+        }
         Some(hash)
     } else {
         None
@@ -618,7 +624,9 @@ pub(super) fn configure_got_section(
     resolution: &Resolution,
     dynamic: bool,
 ) -> Option<OutputSectionId> {
-    if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() {
+    // `size` rather than `entries`: s390x's reserved words make a GOT
+    // worth having before any entry, as mold always has one.
+    if got.size == 0 && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() {
         return None;
     }
     let flags = if dynamic {

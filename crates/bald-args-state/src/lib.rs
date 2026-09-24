@@ -252,6 +252,8 @@ pub struct OptimizationState {
     pub optimize_bb_jumps: bool,
     pub fix_cortex_a53_843419: bool,
     pub fix_cortex_a53_835769: bool,
+    /// `-EB` (true) / `-EL` (false): the byte order the command expects.
+    pub big_endian: Option<bool>,
     pub remap_inputs: Vec<(String, String)>,
     pub android_relr_tags: bool,
     pub memtag_mode: Option<MemtagMode>,
@@ -430,6 +432,7 @@ impl Default for OptimizationState {
             optimize_bb_jumps: false,
             fix_cortex_a53_843419: false,
             fix_cortex_a53_835769: false,
+            big_endian: None,
             remap_inputs: Vec::new(),
             android_relr_tags: false,
             memtag_mode: None,

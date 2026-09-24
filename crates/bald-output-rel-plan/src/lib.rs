@@ -203,8 +203,20 @@ pub fn plan<'link>(
             if ty == STT_SECTION || sym.is_undef() {
                 continue; // section refs remap via section_sym at reloc rewrite
             }
-            let (shndx, value) = if sym.is_abs() {
-                (SecIdx::Reserved(SHN_ABS), sym.st_value)
+            // GCC names a group whose members define a C5/D5 constructor or
+            // destructor pair with a local symbol defined in the group
+            // section itself. That section is rewritten rather than placed,
+            // so the symbol keeps only its name, which is all a signature is
+            // read for.
+            let in_group = files[fi]
+                .sym_real_section(i)
+                .and_then(|section| obj.sections.get(section.index()))
+                .is_some_and(|section| section.sh_type == SHT_GROUP);
+            let (shndx, value) = if sym.is_abs() || in_group {
+                (
+                    SecIdx::Reserved(SHN_ABS),
+                    if in_group { 0 } else { sym.st_value },
+                )
             } else {
                 let input_section = files[fi].sym_real_section(i).with_context(|| {
                     format!("{}: local symbol {i} has no input section", obj.name)

@@ -18,6 +18,8 @@ pub struct GotLayout<'view, 'link> {
     pub preemptible: Option<&'view GlobalSet>,
     /// No loader will fill module ids: a static image or static PIE.
     pub no_loader: bool,
+    /// `_DYNAMIC`, or zero in a static image: s390x's GOT[0].
+    pub dynamic_addr: u64,
 }
 
 pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '_>) -> Result<()> {
@@ -73,6 +75,11 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     let put = |output: &mut [u8], offset: usize, value: u64| {
         output[offset..offset + word].copy_from_slice(&value.to_le_bytes()[..word]);
     };
+    // The s390x psABI reserves GOT[0..3] and has GOT[0] hold the link-time
+    // address of `_DYNAMIC` (see `GotTable::new`).
+    if layout.arch == Arch::S390x && section_size >= word {
+        put(output, section_start, layout.dynamic_addr);
+    }
     for &(entry, got_offset) in &layout.got.entries {
         // The preflight above proved that every emitted offset and its
         // complete write fit this output section. A direct cast keeps the
@@ -116,6 +123,9 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             }
             GotEntry::TlsDesc(_) => {}
         }
+    }
+    if layout.arch.big_endian() {
+        bald_elf_byteorder::swap_words(&mut output[section_start..section_end], word);
     }
     Ok(())
 }

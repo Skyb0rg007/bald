@@ -68,12 +68,38 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // across all inputs (no cross-arch links).
     let arch = files
         .iter()
-        .find_map(|f| bald_elf::Arch::from_machine_class(f.e_machine, f.elf32))
+        .find_map(|f| bald_elf::Arch::from_ident(f.e_machine, f.elf32, f.big_endian))
         .or_else(|| {
-            dsos.iter()
-                .find_map(|dso| bald_elf::Arch::from_machine_class(dso.e_machine, dso.elf32))
+            dsos.iter().find_map(|dso| {
+                bald_elf::Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)
+            })
         })
         .unwrap_or(bald_elf::Arch::X86_64);
+    // -EB/-EL name a byte order; the inputs name the target, which has one.
+    if let Some(big) = args.elf.optimization.big_endian
+        && big != arch.big_endian()
+    {
+        return Err(bald_error::invalid_invocation(format!(
+            "-E{} does not match the link's {} target {arch:?}",
+            if big { 'B' } else { 'L' },
+            if big { "little-endian" } else { "big-endian" },
+        )));
+    }
+    // The readers these build on speak little-endian DWARF and ELF only.
+    if arch.big_endian() {
+        if args.elf.diagnostics.gdb_index {
+            return Err(bald_error::unsupported(format!(
+                "--gdb-index is not implemented for the big-endian {arch:?} target: \
+                 its DWARF readers are little-endian"
+            )));
+        }
+        if args.elf.diagnostics.separate_debug_file.is_some() {
+            return Err(bald_error::unsupported(format!(
+                "--separate-debug-file is not implemented for the big-endian {arch:?} \
+                 target: it rereads the output as little-endian ELF"
+            )));
+        }
+    }
     // lld: "--execute-only is only supported on AArch64 targets". The
     // permission bit exists in every ELF; the hardware that honours it does
     // not, and an x86-64 kernel maps an execute-only segment readable
@@ -95,10 +121,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // EM_NONE means the input has no architecture to disagree with —
         // a `-b binary` blob, which belongs in a link for any machine.
         .filter(|f| f.e_machine != 0)
-        .find(|f| bald_elf::Arch::from_machine_class(f.e_machine, f.elf32) != Some(arch))
+        .find(|f| bald_elf::Arch::from_ident(f.e_machine, f.elf32, f.big_endian) != Some(arch))
     {
         anyhow::bail!(
-            "{}: object machine {} ({}) does not match the link's architecture {:?}",
+            "{}: object machine {} ({}{}) does not match the link's architecture {:?}",
             bad.name,
             bad.e_machine,
             if bad.elf32 {
@@ -106,6 +132,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             } else {
                 "ELFCLASS64"
             },
+            if bad.big_endian { ", big-endian" } else { "" },
             arch
         );
     }
@@ -121,6 +148,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             // ld's name for the 32-bit target is "elf32-i386"; a script
             // written for x86-64 says "x86-64" and must not be applied here.
             bald_elf::Arch::Arm => want.contains("arm") && !want.contains("big"),
+            // GNU ld's "elf64-s390", OUTPUT_ARCH(s390:64-bit).
+            bald_elf::Arch::S390x => want.contains("s390") && !want.contains("31"),
             bald_elf::Arch::X86 => {
                 want.contains("i386") && !want.contains("x86-64") && !want.contains("x86_64")
             }
@@ -131,12 +160,11 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             )));
         }
     }
-    if let Some(bad) = dsos
-        .iter()
-        .find(|dso| bald_elf::Arch::from_machine_class(dso.e_machine, dso.elf32) != Some(arch))
-    {
+    if let Some(bad) = dsos.iter().find(|dso| {
+        bald_elf::Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian) != Some(arch)
+    }) {
         anyhow::bail!(
-            "{}: shared object machine {} ({}) does not match the link's architecture {:?}",
+            "{}: shared object machine {} ({}{}) does not match the link's architecture {:?}",
             bad.name,
             bad.e_machine,
             if bad.elf32 {
@@ -144,6 +172,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             } else {
                 "ELFCLASS64"
             },
+            if bad.big_endian { ", big-endian" } else { "" },
             arch
         );
     }

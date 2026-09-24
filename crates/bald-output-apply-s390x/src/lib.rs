@@ -1,0 +1,320 @@
+//! s390x relocation application, after mold's `arch-s390x.cc`.
+//!
+//! Every field is big-endian. The `DBL` forms store a PC-relative distance
+//! in halfwords (instructions are halfword-aligned), the 12- and 20-bit
+//! forms fill displacement fields of an instruction and keep the rest of it,
+//! and everything else is a plain value of its width.
+//!
+//! TLS relaxes as the scan decided (`bald_reloc_scan_s390x::tls_form`): a
+//! general-dynamic literal becomes the TP-offset slot's GOT offset or the TP
+//! offset itself, and its `brasl __tls_get_offset` becomes a load through
+//! %r12 (the GOT pointer) or a no-op. The `R_390_PLT32DBL` that names
+//! `__tls_get_offset` two bytes later is then not applied: its field is
+//! part of the instruction that replaced the call.
+
+pub mod site;
+
+use anyhow::Result;
+
+use bald_elf::R_390_64;
+use bald_elf_s390x::*;
+use bald_reloc_scan_s390x::TlsForm;
+
+/// `lg %r2, 0(%r2,%r12)`: a general-dynamic call relaxed to initial-exec.
+const LOAD_TP_OFFSET: [u8; 6] = [0xe3, 0x22, 0xc0, 0x00, 0x00, 0x04];
+/// `brcl 0, .`: a six-byte no-op.
+const NOP6: [u8; 6] = [0xc0, 0x04, 0x00, 0x00, 0x00, 0x00];
+
+/// Values used to apply one relocation: S, A and P, and what the scan
+/// decided about the symbol.
+#[derive(Clone, Copy)]
+pub struct ApplyInput<'a> {
+    pub offset: usize,
+    pub rtype: u32,
+    pub symbol: i64,
+    pub addend: i64,
+    pub place: i64,
+    /// The thread pointer: the end of the TLS block (variant 2).
+    pub thread_pointer: i64,
+    /// Start of the TLS block: what a DTP-relative offset is measured from.
+    pub tls_block: i64,
+    /// `_GLOBAL_OFFSET_TABLE_`: the start of `.got`.
+    pub got: i64,
+    /// The GOT slot a GOT-relative form names (the address slot, the
+    /// TP-offset slot, or the tls_index pair).
+    pub got_slot: Option<u64>,
+    /// What a general-dynamic access became.
+    pub tls: TlsForm,
+    /// A local-dynamic access became local-exec (an executable).
+    pub ld_relaxed: bool,
+    /// The symbol's address is a link-time constant relative to the PC, so
+    /// a GOT load of it may become `larl`.
+    pub pc_relative_const: bool,
+    /// A weak reference nothing defines: a call to it is not range-checked.
+    pub undef_weak: bool,
+    /// The section's input bytes, to recognize a call a TLS relaxation
+    /// has already replaced.
+    pub input: &'a [u8],
+}
+
+#[inline]
+fn fits_signed(v: i64, bits: u32) -> bool {
+    (-(1i64 << (bits - 1))..(1i64 << (bits - 1))).contains(&v)
+}
+
+#[inline]
+fn fits_unsigned(v: i64, bits: u32) -> bool {
+    (0..(1i64 << bits)).contains(&v)
+}
+
+fn put(dst: &mut [u8], off: usize, width: usize, value: u64) {
+    dst[off..off + width].copy_from_slice(&value.to_be_bytes()[8 - width..]);
+}
+
+fn get(dst: &[u8], off: usize, width: usize) -> u64 {
+    let mut word = [0u8; 8];
+    word[8 - width..].copy_from_slice(&dst[off..off + width]);
+    u64::from_be_bytes(word)
+}
+
+/// A 12-bit displacement in the low bits of a halfword.
+fn put12(dst: &mut [u8], off: usize, value: i64) {
+    let field = (get(dst, off, 2) & 0xf000) | (value as u64 & 0xfff);
+    put(dst, off, 2, field);
+}
+
+/// A 20-bit long displacement split DL (12 bits) / DH (8 bits) across the
+/// last four bytes of an RXY/RSY instruction.
+fn put20(dst: &mut [u8], off: usize, value: i64) {
+    let v = value as u64;
+    let field = (get(dst, off, 4) & 0xf000_00ff) | ((v & 0xfff) << 16) | (((v >> 12) & 0xff) << 8);
+    put(dst, off, 4, field);
+}
+
+/// Apply one relocation to `dst`, the section's output bytes.
+pub fn apply(
+    dst: &mut [u8],
+    input: ApplyInput<'_>,
+    err: &dyn Fn(&str) -> anyhow::Error,
+) -> Result<()> {
+    let ApplyInput {
+        offset: off,
+        rtype,
+        symbol: s,
+        addend: a,
+        place: p,
+        thread_pointer: tp,
+        tls_block: dtp,
+        got,
+        got_slot,
+        ..
+    } = input;
+    let width = match rtype {
+        R_390_NONE | R_390_TLS_LOAD => return Ok(()),
+        R_390_8 => 1,
+        R_390_12 | R_390_16 | R_390_PC12DBL | R_390_PLT12DBL | R_390_PC16 | R_390_PC16DBL
+        | R_390_PLT16DBL | R_390_GOT12 | R_390_GOTPLT12 | R_390_GOT16 | R_390_GOTPLT16
+        | R_390_GOTOFF16 | R_390_PLTOFF16 | R_390_TLS_GOTIE12 => 2,
+        R_390_64 | R_390_PC64 | R_390_PLT64 | R_390_GOT64 | R_390_GOTPLT64 | R_390_GOTOFF64
+        | R_390_PLTOFF64 | R_390_GOTPC | R_390_TLS_LE64 | R_390_TLS_GD64 | R_390_TLS_LDM64
+        | R_390_TLS_LDO64 | R_390_TLS_GOTIE64 | R_390_TLS_IE64 => 8,
+        R_390_TLS_GDCALL | R_390_TLS_LDCALL => 6,
+        _ => 4,
+    };
+    if off.checked_add(width).is_none_or(|end| end > dst.len()) {
+        return Err(err("has out-of-bounds offset"));
+    }
+    let slot = || {
+        got_slot
+            .map(|slot| slot as i64)
+            .ok_or_else(|| err("has no GOT slot"))
+    };
+    let check = |v: i64, ok: bool| {
+        if ok {
+            Ok(v)
+        } else {
+            Err(err("is out of range"))
+        }
+    };
+    // A halfword-scaled PC-relative distance: in range, and even.
+    let dbl = |v: i64, bits: u32| {
+        if v & 1 != 0 {
+            return Err(err("targets a misaligned address"));
+        }
+        check(v >> 1, fits_signed(v, bits + 1))
+    };
+    match rtype {
+        R_390_64 => put(dst, off, 8, (s + a) as u64),
+        R_390_8 => put(dst, off, 1, check(s + a, fits_unsigned(s + a, 8))? as u64),
+        R_390_12 => put12(dst, off, check(s + a, fits_unsigned(s + a, 12))?),
+        R_390_16 => put(dst, off, 2, check(s + a, fits_unsigned(s + a, 16))? as u64),
+        R_390_20 => put20(dst, off, check(s + a, fits_unsigned(s + a, 20))?),
+        R_390_32 | R_390_PLT32 => put(dst, off, 4, check(s + a, fits_unsigned(s + a, 32))? as u64),
+        R_390_PC16 => put(
+            dst,
+            off,
+            2,
+            check(s + a - p, fits_signed(s + a - p, 16))? as u64,
+        ),
+        R_390_PC32 => put(
+            dst,
+            off,
+            4,
+            check(s + a - p, fits_signed(s + a - p, 32))? as u64,
+        ),
+        R_390_PC64 | R_390_PLT64 => put(dst, off, 8, (s + a - p) as u64),
+        R_390_PC12DBL | R_390_PLT12DBL => put12(dst, off, dbl(s + a - p, 12)?),
+        R_390_PC16DBL | R_390_PLT16DBL => put(dst, off, 2, dbl(s + a - p, 16)? as u64),
+        R_390_PC24DBL | R_390_PLT24DBL => {
+            let v = dbl(s + a - p, 24)? as u64 & 0xff_ffff;
+            put(dst, off, 4, (get(dst, off, 4) & 0xff00_0000) | v);
+        }
+        R_390_PC32DBL => put(dst, off, 4, dbl(s + a - p, 32)? as u64),
+        R_390_PLT32DBL => {
+            // The call a TLS relaxation replaced: its field is gone.
+            if off >= 2 && input.input.get(off - 2..off) != dst.get(off - 2..off) {
+                return Ok(());
+            }
+            let v = s + a - p;
+            let v = if input.undef_weak {
+                v >> 1
+            } else {
+                dbl(v, 32)?
+            };
+            put(dst, off, 4, v as u64);
+        }
+        R_390_GOT12 | R_390_GOTPLT12 => {
+            let g = slot()? - got + a;
+            put12(dst, off, check(g, fits_unsigned(g, 12))?);
+        }
+        R_390_GOT16 | R_390_GOTPLT16 => {
+            let g = slot()? - got + a;
+            put(dst, off, 2, check(g, fits_unsigned(g, 16))? as u64);
+        }
+        R_390_GOT20 | R_390_GOTPLT20 => {
+            let g = slot()? - got + a;
+            put20(dst, off, check(g, fits_unsigned(g, 20))?);
+        }
+        R_390_GOT32 | R_390_GOTPLT32 => {
+            let g = slot()? - got + a;
+            put(dst, off, 4, check(g, fits_unsigned(g, 32))? as u64);
+        }
+        R_390_GOT64 | R_390_GOTPLT64 => put(dst, off, 8, (slot()? - got + a) as u64),
+        R_390_GOTOFF16 | R_390_PLTOFF16 => put(
+            dst,
+            off,
+            2,
+            check(s + a - got, fits_signed(s + a - got, 16))? as u64,
+        ),
+        R_390_GOTOFF32 | R_390_PLTOFF32 => put(
+            dst,
+            off,
+            4,
+            check(s + a - got, fits_signed(s + a - got, 32))? as u64,
+        ),
+        R_390_GOTOFF64 | R_390_PLTOFF64 => put(dst, off, 8, (s + a - got) as u64),
+        R_390_GOTPC => put(dst, off, 8, (got + a - p) as u64),
+        R_390_GOTPCDBL => put(dst, off, 4, dbl(got + a - p, 32)? as u64),
+        R_390_GOTENT => {
+            // `lgrl %rN, sym@GOTENT` loads an address the link already
+            // knows relative to the PC: `larl %rN, sym` computes it instead
+            // (0xc4n8 -> 0xc0n0), as mold does.
+            if input.pc_relative_const && a == 2 && off >= 2 {
+                let op = get(dst, off - 2, 2);
+                let v = s + a - p;
+                if op & 0xff0f == 0xc408 && v & 1 == 0 && fits_signed(v, 33) {
+                    put(dst, off - 2, 2, 0xc000 | (op & 0x00f0));
+                    put(dst, off, 4, (v >> 1) as u64);
+                    return Ok(());
+                }
+            }
+            put(dst, off, 4, dbl(slot()? + a - p, 32)? as u64);
+        }
+        R_390_TLS_LE32 => put(dst, off, 4, (s + a - tp) as u64),
+        R_390_TLS_LE64 => put(dst, off, 8, (s + a - tp) as u64),
+        R_390_TLS_GOTIE12 => {
+            let g = slot()? - got + a;
+            put12(dst, off, check(g, fits_unsigned(g, 12))?);
+        }
+        R_390_TLS_GOTIE20 => put20(dst, off, slot()? - got + a),
+        R_390_TLS_GOTIE32 => put(dst, off, 4, (slot()? - got + a) as u64),
+        R_390_TLS_GOTIE64 => put(dst, off, 8, (slot()? - got + a) as u64),
+        R_390_TLS_IE32 => put(dst, off, 4, (slot()? + a) as u64),
+        R_390_TLS_IE64 => put(dst, off, 8, (slot()? + a) as u64),
+        R_390_TLS_IEENT => put(dst, off, 4, dbl(slot()? + a - p, 32)? as u64),
+        R_390_TLS_GD32 | R_390_TLS_GD64 => {
+            let v = match input.tls {
+                TlsForm::GeneralDynamic | TlsForm::InitialExec => slot()? - got + a,
+                TlsForm::LocalExec => s + a - tp,
+            };
+            put(dst, off, width, v as u64);
+        }
+        R_390_TLS_GDCALL => match input.tls {
+            TlsForm::GeneralDynamic => {}
+            TlsForm::InitialExec => dst[off..off + 6].copy_from_slice(&LOAD_TP_OFFSET),
+            TlsForm::LocalExec => dst[off..off + 6].copy_from_slice(&NOP6),
+        },
+        R_390_TLS_LDM32 | R_390_TLS_LDM64 => {
+            let v = if input.ld_relaxed {
+                dtp - tp
+            } else {
+                slot()? - got + a
+            };
+            put(dst, off, width, v as u64);
+        }
+        R_390_TLS_LDCALL => {
+            if input.ld_relaxed {
+                dst[off..off + 6].copy_from_slice(&NOP6);
+            }
+        }
+        R_390_TLS_LDO32 => put(dst, off, 4, (s + a - dtp) as u64),
+        R_390_TLS_LDO64 => put(dst, off, 8, (s + a - dtp) as u64),
+        _ => return Err(err("is not supported for s390x")),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(rtype: u32, symbol: i64, addend: i64, place: i64) -> ApplyInput<'static> {
+        ApplyInput {
+            offset: 2,
+            rtype,
+            symbol,
+            addend,
+            place,
+            thread_pointer: 0,
+            tls_block: 0,
+            got: 0x1000,
+            got_slot: Some(0x1018),
+            tls: TlsForm::LocalExec,
+            ld_relaxed: true,
+            pc_relative_const: true,
+            undef_weak: false,
+            input: &[0xc4, 0x18, 0, 0, 0, 0],
+        }
+    }
+
+    #[test]
+    fn fields_are_big_endian_and_keep_their_instruction() {
+        let err = |what: &str| anyhow::anyhow!("{what}");
+        // brasl %r14, target: halfwords from the instruction start.
+        let mut code = [0xc0, 0xe5, 0, 0, 0, 0];
+        apply(&mut code, input(R_390_PC32DBL, 0x2000, 2, 0x1002), &err).unwrap();
+        assert_eq!(code, [0xc0, 0xe5, 0, 0, 0x08, 0x00]);
+        // lg %r1, disp(%r12): DL/DH around the base register and the
+        // second opcode byte.
+        let mut lg = [0xe3, 0x10, 0xc0, 0x00, 0x00, 0x04];
+        apply(&mut lg, input(R_390_GOT20, 0, 0x1000, 0), &err).unwrap();
+        assert_eq!(lg, [0xe3, 0x10, 0xc0, 0x18, 0x01, 0x04]);
+        // lgrl %r1, sym@GOTENT relaxes to larl %r1, sym.
+        let mut lgrl = [0xc4, 0x18, 0, 0, 0, 0];
+        apply(&mut lgrl, input(R_390_GOTENT, 0x3000, 2, 0x1002), &err).unwrap();
+        assert_eq!(lgrl, [0xc0, 0x10, 0, 0, 0x10, 0x00]);
+        // Odd distances cannot be expressed in halfwords.
+        let mut odd = [0xc0, 0xe5, 0, 0, 0, 0];
+        assert!(apply(&mut odd, input(R_390_PC32DBL, 0x2001, 2, 0x1002), &err).is_err());
+    }
+}

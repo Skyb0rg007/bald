@@ -155,8 +155,8 @@ fn parse_headers<'link>(
     // A 32-bit object becomes the 64-bit object it would have been
     // before anything below looks at it: every path from here on casts
     // the bytes into 64-bit shapes.
-    let data = if elf32::is_elf32(data) {
-        elf32::widen(storage, name, data)?
+    let data = if elf32::needs_transcoding(data) {
+        elf32::transcode(storage, name, data)?
     } else {
         data
     };
@@ -799,6 +799,7 @@ fn object_parse_impl<'link>(
             data: headers.data,
             e_machine: headers.ehdr.e_machine,
             elf32: headers.ehdr.e_ident[bald_elf::EI_WIDENED_ELF32] == bald_elf::ELFCLASS32,
+            big_endian: headers.ehdr.e_ident[bald_elf::EI_TRANSCODED_MSB] == bald_elf::ELFDATA2MSB,
             e_flags: headers.ehdr.e_flags,
             gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
             has_linkonce: scan.has_linkonce,

@@ -105,6 +105,8 @@ pub struct SharedObject<'link> {
     pub e_machine: u16,
     /// Widened from ELFCLASS32: tells a riscv32 DSO from a riscv64 one.
     pub elf32: bool,
+    /// Transcoded from big-endian: which byte order of its machine it is.
+    pub big_endian: bool,
     /// Processor-specific ELF flags used when a DSO selects the target and to
     /// enforce RISC-V ABI compatibility across every input kind.
     pub e_flags: u32,
@@ -427,6 +429,7 @@ impl<'link> SharedObject<'link> {
             provides_relr_ver,
             e_machine: ehdr.e_machine,
             elf32: ehdr.e_ident[bald_elf::EI_WIDENED_ELF32] == bald_elf::ELFCLASS32,
+            big_endian: ehdr.e_ident[bald_elf::EI_TRANSCODED_MSB] == bald_elf::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
             defs,
             undefs,

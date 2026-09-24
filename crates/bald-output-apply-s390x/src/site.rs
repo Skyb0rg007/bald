@@ -1,0 +1,145 @@
+//! The link-state half of an s390x relocation: which GOT slot it names,
+//! what its TLS access became, whether a call goes through the PLT. The
+//! answers repeat the scan's (`bald-reloc-scan-s390x`), from the same
+//! predicates.
+
+use anyhow::Result;
+
+use bald_elf::STT_GNU_IFUNC;
+use bald_elf_abi::Rela;
+use bald_elf_s390x::*;
+use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
+use bald_layout_types::{GotEntry, GotTarget};
+use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
+use bald_reloc::got_target;
+use bald_reloc_scan_s390x::{TlsForm, tls_form};
+use bald_resolve_types::{Definition, Resolution};
+
+use crate::{ApplyInput, apply};
+
+/// One relocation of a copy job, with S, A and P already worked out by the
+/// target-neutral loop.
+pub struct Site<'a, 'link> {
+    pub job: &'a Job,
+    pub obj: &'a ObjectFile<'link>,
+    pub resolution: &'a Resolution<'link>,
+    pub layout: &'a RelocationLayout<'a, 'link>,
+    pub rela: &'a Rela,
+    pub shared_dyn: Option<&'a DynamicLayout<'a>>,
+    pub offset: usize,
+    pub sym_idx: usize,
+    pub symbol: i64,
+    pub addend: i64,
+    pub place: i64,
+    /// The section's input bytes.
+    pub input: &'a [u8],
+}
+
+/// Apply one relocation of a copy job.
+#[inline]
+pub fn apply_site(
+    dst: &mut [u8],
+    site: Site<'_, '_>,
+    err: &dyn Fn(&str) -> anyhow::Error,
+) -> Result<()> {
+    let Site {
+        job,
+        obj,
+        resolution,
+        layout,
+        rela,
+        shared_dyn,
+        offset,
+        sym_idx,
+        symbol,
+        addend,
+        place,
+        input,
+    } = site;
+    let rtype = rela.rtype();
+    let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+    let global = (sym_idx >= obj.first_global)
+        .then(|| resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]);
+    let interposable = layout.dynamic.as_ref().is_some_and(|dynamic| {
+        bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target_id).is_some()
+    });
+    let tls = tls_form(layout.shared, interposable);
+    let ld_relaxed = !layout.shared;
+    let slot_of = |entry: fn(GotTarget) -> GotEntry| -> Result<u64> {
+        let target = got_target(obj, resolution, target_id)?;
+        Ok(layout.got_addr + layout.got.offset_of(entry(target)))
+    };
+    let got_slot = match rtype {
+        R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64 | R_390_GOTPLT12
+        | R_390_GOTPLT16 | R_390_GOTPLT20 | R_390_GOTPLT32 | R_390_GOTPLT64 | R_390_GOTENT => {
+            Some(slot_of(GotEntry::Addr)?)
+        }
+        R_390_TLS_GOTIE12 | R_390_TLS_GOTIE20 | R_390_TLS_GOTIE32 | R_390_TLS_GOTIE64
+        | R_390_TLS_IEENT | R_390_TLS_IE32 | R_390_TLS_IE64 => Some(slot_of(GotEntry::TpOff)?),
+        R_390_TLS_GD32 | R_390_TLS_GD64 => match tls {
+            TlsForm::GeneralDynamic => Some(slot_of(GotEntry::TlsIndex)?),
+            TlsForm::InitialExec => Some(slot_of(GotEntry::TpOff)?),
+            TlsForm::LocalExec => None,
+        },
+        R_390_TLS_LDM32 | R_390_TLS_LDM64 if !ld_relaxed => {
+            Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex))
+        }
+        _ => None,
+    };
+    // A call to a preemptible export of this library goes through its PLT
+    // entry, so the loader can interpose it.
+    let mut s = symbol;
+    if matches!(
+        rtype,
+        R_390_PLT12DBL
+            | R_390_PLT16DBL
+            | R_390_PLT24DBL
+            | R_390_PLT32
+            | R_390_PLT32DBL
+            | R_390_PLT64
+            | R_390_PLTOFF16
+            | R_390_PLTOFF32
+            | R_390_PLTOFF64
+    ) && let Some(dynamic) = shared_dyn
+        && let Some(global) = global
+        && dynamic.preemptible.contains(&global)
+        && let Some(address) = dynamic.plt_addr(layout.outsecs, global)
+    {
+        s = address as i64;
+    }
+    let definition = global.map(|global| resolution.globals[global.index()].def);
+    let undef_weak = matches!(definition, Some(Definition::WeakUndef));
+    // `lgrl` of a GOT slot may become `larl` when the address is fixed
+    // relative to the code: defined in this image and not preemptible. A
+    // local must also not be absolute (a PIC image would move it) or an
+    // IFUNC (whose slot holds the resolved function).
+    let pc_relative_const = rtype == R_390_GOTENT
+        && !interposable
+        && match definition {
+            Some(Definition::Section(_) | Definition::Common { .. }) => true,
+            Some(_) => false,
+            None => obj.symbols.get(sym_idx).is_some_and(|sym| {
+                !sym.is_undef() && !sym.is_abs() && sym.sym_type() != STT_GNU_IFUNC
+            }),
+        };
+    apply(
+        dst,
+        ApplyInput {
+            offset,
+            rtype,
+            symbol: s,
+            addend,
+            place,
+            thread_pointer: layout.tp_addr as i64,
+            tls_block: layout.tls_vaddr as i64,
+            got: layout.got_base as i64,
+            got_slot,
+            tls,
+            ld_relaxed,
+            pc_relative_const,
+            undef_weak,
+            input,
+        },
+        err,
+    )
+}
