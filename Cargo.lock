@@ -91,6 +91,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-aarch64-errata"
+version = "0.1.0"
+dependencies = [
+ "bald-aarch64-encoding",
+]
+
+[[package]]
 name = "bald-alloc-pages"
 version = "0.1.0"
 dependencies = [
@@ -716,6 +723,7 @@ dependencies = [
  "bald-layout",
  "bald-layout-bin",
  "bald-layout-bin-names",
+ "bald-layout-build-options",
  "bald-layout-options",
  "bald-layout-placement",
  "bald-layout-types",
@@ -781,6 +789,7 @@ name = "bald-elf-link-options"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-errata",
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
@@ -1433,8 +1442,8 @@ name = "bald-layout"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-errata",
  "bald-args-diagnostics",
- "bald-args-elf",
  "bald-bb-jumps",
  "bald-branch-chain",
  "bald-dynamic",
@@ -1446,16 +1455,14 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-assign",
- "bald-layout-assign-finish",
  "bald-layout-assign-sections",
  "bald-layout-bin",
  "bald-layout-bin-core",
- "bald-layout-bin-names",
  "bald-layout-bin-types",
+ "bald-layout-build-options",
  "bald-layout-dyn",
- "bald-layout-dyn-info",
  "bald-layout-dyn-scan",
- "bald-layout-dyn-select",
+ "bald-layout-errata",
  "bald-layout-merge-types",
  "bald-layout-options",
  "bald-layout-placement",
@@ -1883,6 +1890,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-build-options"
+version = "0.1.0"
+dependencies = [
+ "bald-args-elf",
+ "bald-elf",
+ "bald-layout-assign",
+ "bald-layout-assign-finish",
+ "bald-layout-assign-sections",
+ "bald-layout-bin",
+ "bald-layout-bin-core",
+ "bald-layout-bin-names",
+ "bald-layout-dyn",
+ "bald-layout-dyn-info",
+ "bald-layout-dyn-scan",
+ "bald-layout-dyn-select",
+ "bald-layout-options",
+]
+
+[[package]]
 name = "bald-layout-dyn"
 version = "0.1.0"
 dependencies = [
@@ -2031,6 +2057,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-errata"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-errata",
+ "bald-arithmetic",
+ "bald-elf",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-bin-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-layout-merge-types"
 version = "0.1.0"
 dependencies = [
@@ -2048,6 +2091,7 @@ dependencies = [
 name = "bald-layout-options"
 version = "0.1.0"
 dependencies = [
+ "bald-aarch64-errata",
  "bald-args-elf",
  "bald-balanced-order-types",
  "bald-call-graph-types",
@@ -2197,6 +2241,7 @@ dependencies = [
 name = "bald-layout-types"
 version = "0.1.0"
 dependencies = [
+ "bald-aarch64-errata",
  "bald-args-elf",
  "bald-elf",
  "bald-elf-abi",
@@ -3270,6 +3315,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-output-synthetic",
  "bald-parallel-write",
  "rayon",
 ]
@@ -3609,6 +3655,7 @@ name = "bald-output-synthetic"
 version = "0.1.0"
 dependencies = [
  "bald-aarch64-encoding",
+ "bald-aarch64-errata",
  "bald-arithmetic",
  "bald-elf",
  "bald-elf-abi",

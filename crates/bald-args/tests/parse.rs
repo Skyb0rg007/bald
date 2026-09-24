@@ -509,7 +509,18 @@ fn formerly_silent_output_options_are_explicit() {
     assert!(!restored.common.inputs[1].whole_archive);
     assert!(p(&["--push-state", "o.o"]).is_err());
     assert!(p(&["--pop-state", "o.o"]).is_err());
-    assert!(p(&["--fix-cortex-a53-843419", "o.o"]).is_err());
+    let fixed = p(&["--fix-cortex-a53-843419", "--fix-cortex-a53-835769", "o.o"]).unwrap();
+    assert!(fixed.elf.optimization.fix_cortex_a53_843419);
+    assert!(fixed.elf.optimization.fix_cortex_a53_835769);
+    let unfixed = p(&[
+        "--fix-cortex-a53-843419",
+        "--no-fix-cortex-a53-843419",
+        "--no-fix-cortex-a53-835769",
+        "o.o",
+    ])
+    .unwrap();
+    assert!(!unfixed.elf.optimization.fix_cortex_a53_843419);
+    assert!(!unfixed.elf.optimization.fix_cortex_a53_835769);
 }
 
 #[test]

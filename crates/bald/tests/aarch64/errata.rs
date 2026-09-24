@@ -1,0 +1,386 @@
+//! AArch64 Cortex-A53 erratum 843419 and 835769 fixes.
+//!
+//! Each program places its erratum sequences with `.org` inside page-aligned
+//! code, so the page offsets are known without looking at the image. A
+//! moved instruction becomes a `b` to an 8-byte stub holding the relocated
+//! instruction and a `b` back; running the program under QEMU proves the
+//! moved loads still compute the right value.
+
+use bald_test_support_base::elf_tools::{read_at_va, sym_addr};
+use bald_test_support_elf::aarch64::*;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn word(exe: &Path, va: u64) -> u32 {
+    u32::from_le_bytes(read_at_va(exe, va, 4).try_into().unwrap())
+}
+
+/// The target of the `b` at `va`.
+fn branch_target(exe: &Path, va: u64) -> u64 {
+    let insn = word(exe, va);
+    assert_eq!(
+        insn & 0xfc00_0000,
+        0x1400_0000,
+        "no b at {va:#x}: {insn:#010x}"
+    );
+    let offset = ((insn & 0x03ff_ffff) << 6) as i32 >> 4;
+    va.wrapping_add_signed(offset as i64)
+}
+
+/// Assert `site` moved `moved` into a stub that branches back, returning the
+/// stub's address.
+fn assert_patched(exe: &Path, site: u64, moved: u32) -> u64 {
+    let stub = branch_target(exe, site);
+    assert_eq!(word(exe, stub), moved, "stub {stub:#x} for {site:#x}");
+    assert_eq!(branch_target(exe, stub + 4), site + 4);
+    stub
+}
+
+fn assemble(t: &A, name: &str, src: &str) -> PathBuf {
+    let s = t.path(name);
+    std::fs::write(&s, src).unwrap();
+    let o = s.with_extension("o");
+    let out = Command::new("clang")
+        .args(["-target", "aarch64-linux-gnu", "-c"])
+        .arg(&s)
+        .arg("-o")
+        .arg(&o)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    o
+}
+
+fn link(t: &A, out: &str, objs: &[&Path], args: &[&str], range: Option<u64>) -> PathBuf {
+    let exe = t.path(out);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    command
+        .args(["--no-fork", "-static", "-e", "_start", "-o"])
+        .arg(&exe)
+        .args(args)
+        .args(objs);
+    if let Some(range) = range {
+        command.env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", range.to_string());
+    }
+    let result = command.output().unwrap();
+    assert!(
+        result.status.success(),
+        "link failed:\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    exe
+}
+
+/// Run a static program under QEMU and return its exit status, when QEMU is
+/// installed.
+fn run(exe: &Path) -> Option<i32> {
+    let qemu = ["qemu-aarch64-static", "qemu-aarch64"]
+        .into_iter()
+        .find(|qemu| Command::new(qemu).arg("--version").output().is_ok())?;
+    Some(
+        Command::new(qemu)
+            .arg(exe)
+            .status()
+            .unwrap()
+            .code()
+            .unwrap(),
+    )
+}
+
+/// `ldr xt, [xn, #imm]` for the eight-byte slot at `address`.
+fn ldr64(rt: u32, rn: u32, address: u64) -> u32 {
+    0xf940_0000 | (((address & 0xfff) >> 3) as u32) << 10 | rn << 5 | rt
+}
+
+/// A three-instruction sequence with its ADRP at page offset 0xff8, a
+/// four-instruction one at 0xffc, and the same bytes as data (`$d`), which
+/// must stay as they are. The program exits with 40 + 2.
+const SEQUENCES: &str = r#"
+    .text
+    .balign 4096
+    .globl _start
+    .type _start, %function
+_start:
+    mov x0, #0
+    b 1f
+    .org 0xff8
+1:  adrp x1, value
+    ldr x2, [sp]
+    .globl site3
+site3:
+    ldr x3, [x1, :lo12:value]
+    add x0, x0, x3
+    b 2f
+    .org 0x1ffc
+2:  adrp x1, value2
+    str x2, [sp, #-16]!
+    add x4, x4, #1
+    .globl site4
+site4:
+    ldr x5, [x1, :lo12:value2]
+    add sp, sp, #16
+    add x0, x0, x5
+    b 3f
+    .org 0x2ff8
+    .globl data
+data:
+    .word 0x90000001
+    .word 0xf94003e2
+    .word 0xf9400023
+3:  mov x8, #93
+    svc #0
+
+    .data
+    .balign 8
+    .globl value, value2
+value: .quad 40
+value2: .quad 2
+"#;
+
+#[test]
+fn erratum_843419_moves_relocated_loads_to_stubs() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let o = assemble(&t, "e843419.s", SEQUENCES);
+    let plain = link(&t, "plain", &[&o], &[], None);
+    let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-843419"], None);
+    for exe in [&plain, &fixed] {
+        assert_eq!(sym_addr(exe, "site3") & 0xfff, 0x000);
+        assert_eq!(sym_addr(exe, "site4") & 0xfff, 0x008);
+    }
+    let (site3, site4) = (sym_addr(&fixed, "site3"), sym_addr(&fixed, "site4"));
+    let load3 = ldr64(3, 1, sym_addr(&fixed, "value"));
+    let load4 = ldr64(5, 1, sym_addr(&fixed, "value2"));
+    // Without the option nothing moves.
+    assert_eq!(word(&plain, sym_addr(&plain, "site3")), load3);
+    // The relocated loads moved into consecutive stubs after the code, as
+    // lld places them.
+    let stub3 = assert_patched(&fixed, site3, load3);
+    let stub4 = assert_patched(&fixed, site4, load4);
+    assert_eq!(stub4, stub3 + 8);
+    assert!(stub3 > sym_addr(&fixed, "data"));
+    // Data that decodes as the sequence is not code.
+    let data = sym_addr(&fixed, "data");
+    assert_eq!(word(&fixed, data + 8), 0xf940_0023);
+    if let Some(status) = run(&fixed) {
+        assert_eq!(status, 42);
+    }
+}
+
+#[test]
+fn erratum_843419_stubs_follow_linker_script_data() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    // Data a script places after the last input section keeps its bytes:
+    // the stubs go after it.
+    let t = A::new();
+    let o = assemble(&t, "e843419.s", SEQUENCES);
+    let script = t.path("tail.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n  . = 0x400000;\n  .text : { *(.text) tail = .; LONG(0x12345678) }\n  \
+         . = ALIGN(0x10000);\n  .data : { *(.data) }\n}\n",
+    )
+    .unwrap();
+    let script = script.to_str().unwrap();
+    let fixed = link(
+        &t,
+        "fixed",
+        &[&o],
+        &["--fix-cortex-a53-843419", "-T", script],
+        None,
+    );
+    let tail = sym_addr(&fixed, "tail");
+    assert_eq!(word(&fixed, tail), 0x1234_5678);
+    let stub = assert_patched(
+        &fixed,
+        sym_addr(&fixed, "site3"),
+        ldr64(3, 1, sym_addr(&fixed, "value")),
+    );
+    assert_eq!(stub, tail + 4);
+    if let Some(status) = run(&fixed) {
+        assert_eq!(status, 42);
+    }
+}
+
+#[test]
+fn erratum_843419_relays_out_until_no_new_sequence_appears() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    // .mytext follows .text. Its sequence sits at page offset 0xff0 until
+    // the stub for .text moves it eight bytes to 0xff8, so only a second
+    // scan of the new layout finds it.
+    let src = r#"
+    .text
+    .balign 4096
+    .globl _start
+    .type _start, %function
+_start:
+    mov x0, #0
+    b 1f
+    .org 0xff8
+1:  adrp x1, value
+    ldr x2, [sp]
+    .globl site_a
+site_a:
+    ldr x3, [x1, :lo12:value]
+    add x0, x0, x3
+    bl later
+    mov x8, #93
+    svc #0
+
+    .section .mytext, "ax", %progbits
+    .balign 4
+later:
+    b 1f
+    .org 0xfdc
+1:  adrp x1, value2
+    ldr x2, [sp]
+    .globl site_b
+site_b:
+    ldr x5, [x1, :lo12:value2]
+    add x0, x0, x5
+    ret
+
+    .data
+    .balign 8
+    .globl value, value2
+value: .quad 40
+value2: .quad 2
+"#;
+    let t = A::new();
+    let o = assemble(&t, "relayout.s", src);
+    let plain = link(&t, "plain", &[&o], &[], None);
+    assert_eq!(sym_addr(&plain, "site_b") & 0xfff, 0xff8);
+    let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-843419"], None);
+    assert_eq!(sym_addr(&fixed, "site_b") & 0xfff, 0x000);
+    assert_patched(
+        &fixed,
+        sym_addr(&fixed, "site_a"),
+        ldr64(3, 1, sym_addr(&fixed, "value")),
+    );
+    assert_patched(
+        &fixed,
+        sym_addr(&fixed, "site_b"),
+        ldr64(5, 1, sym_addr(&fixed, "value2")),
+    );
+    if let Some(status) = run(&fixed) {
+        assert_eq!(status, 42);
+    }
+}
+
+#[test]
+fn erratum_843419_stubs_follow_their_section_beyond_branch_reach() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    // With the branch range narrowed below the code size (test-only knob),
+    // the stub cannot wait for the end of .text: it follows .text.a, and
+    // the branch across the rest of .text needs a veneer.
+    let src = r#"
+    .section .text.a, "ax", %progbits
+    .balign 4096
+    .globl _start
+    .type _start, %function
+_start:
+    mov x0, #0
+    b 1f
+    .org 0xff8
+1:  adrp x1, value
+    ldr x2, [sp]
+    .globl site
+site:
+    ldr x3, [x1, :lo12:value]
+    add x0, x0, x3
+    b far
+
+    .section .text.b, "ax", %progbits
+    .balign 4
+    .globl far
+far:
+    b 1f
+    .org 0x6000
+1:  add x0, x0, #2
+    mov x8, #93
+    svc #0
+
+    .data
+    .balign 8
+    .globl value
+value: .quad 40
+"#;
+    let t = A::new();
+    let o = assemble(&t, "reach.s", src);
+    let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-843419"], Some(8192));
+    let site = sym_addr(&fixed, "site");
+    let stub = branch_target(&fixed, site);
+    assert!(
+        stub > site && stub < sym_addr(&fixed, "far"),
+        "stub at {stub:#x}"
+    );
+    assert_patched(&fixed, site, ldr64(3, 1, sym_addr(&fixed, "value")));
+    if let Some(status) = run(&fixed) {
+        assert_eq!(status, 42);
+    }
+}
+
+#[test]
+fn erratum_835769_moves_multiply_accumulate_after_memory_access() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let src = r#"
+    .text
+    .globl _start
+    .type _start, %function
+_start:
+    adrp x1, value
+    add x1, x1, :lo12:value
+    mov x3, #5
+    mov x4, #6
+    mov x5, #12
+    ldr x2, [x1]
+    .globl mac
+mac:
+    madd x0, x3, x4, x5
+    ldr x6, [x1]
+    .globl dependent
+dependent:
+    madd x7, x6, x4, x5
+    add x0, x0, x2
+    mov x8, #93
+    svc #0
+    .globl data
+data:
+    .word 0xf9400041
+    .word 0x9b051883
+
+    .data
+    .balign 8
+value: .quad 0
+"#;
+    let t = A::new();
+    let o = assemble(&t, "e835769.s", src);
+    let fixed = link(&t, "fixed", &[&o], &["--fix-cortex-a53-835769"], None);
+    // madd x0, x3, x4, x5 follows a load it does not read: moved.
+    assert_patched(&fixed, sym_addr(&fixed, "mac"), 0x9b04_1460);
+    // A multiply reading the loaded register, and data, stay.
+    assert_eq!(word(&fixed, sym_addr(&fixed, "dependent")), 0x9b04_14c7);
+    assert_eq!(word(&fixed, sym_addr(&fixed, "data") + 4), 0x9b05_1883);
+    if let Some(status) = run(&fixed) {
+        assert_eq!(status, 42);
+    }
+}

@@ -27,6 +27,8 @@ pub struct TargetOptions {
     pub relax_gp: bool,
     pub branch_to_branch: bool,
     pub optimize_bb_jumps: bool,
+    /// AArch64 Cortex-A53 errata to work around.
+    pub errata: bald_aarch64_errata::Errata,
 }
 
 /// Whole-image and program-header policy.

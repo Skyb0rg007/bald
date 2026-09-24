@@ -516,6 +516,10 @@ pub struct OptimizationArgs {
     pub relax_gp: bool,
     pub branch_to_branch: bool,
     pub optimize_bb_jumps: bool,
+    /// `--fix-cortex-a53-843419` and `--fix-cortex-a53-835769`: move the
+    /// instructions those AArch64 errata need out of line.
+    pub fix_cortex_a53_843419: bool,
+    pub fix_cortex_a53_835769: bool,
     /// `--oformat binary`: write the loadable image itself — no ELF headers,
     /// sections laid out by load address — which is what a flash programmer
     /// takes and what `objcopy -O binary` produces from an ELF.

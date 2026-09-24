@@ -113,8 +113,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--no-fix-arm1176"
         | "--fix-v4bx"
         | "--fix-v4bx-interworking"
-        | "--no-fix-cortex-a53-835769"
-        | "--no-fix-cortex-a53-843419"
         | "--no-fix-cortex-a8"
         | "--long-plt"
         | "--no-long-plt" => bail!(

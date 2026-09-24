@@ -6,7 +6,7 @@ use bald_output_content_tables::merge;
 use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{MergeWritePlan, OutputSectionId};
-use bald_layout_types::{Layout, Veneer};
+use bald_layout_types::Layout;
 use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout};
 use bald_output_build::DebugBlob;
 use bald_output_patch::DigestPartial;
@@ -46,7 +46,7 @@ pub struct ContentLayout<'a, 'link> {
     merge_inputs: &'a [InputSectionId],
     merge_writes: &'a MergeWritePlan<'a>,
     content_end: u64,
-    veneers: &'a [Veneer],
+    stubs: VeneerLayout<'a>,
     got_sec: Option<OutputSectionId>,
     iplt: Option<IpltLayout<'a>>,
     notes: NoteLayout<'a>,
@@ -61,7 +61,11 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             merge_inputs: &layout.sections.merge_inputs,
             merge_writes: &layout.sections.merge_writes,
             content_end: layout.image.file_data_end,
-            veneers: &layout.relocations.veneers,
+            stubs: VeneerLayout {
+                outsecs: &layout.sections.outsecs,
+                veneers: &layout.relocations.veneers,
+                patches: &layout.relocations.erratum_patches,
+            },
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {
                 arch: layout.target.arch,
@@ -110,7 +114,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             outsecs: self.relocation.outsecs,
             placements: self.relocation.placements,
             deletions: self.relocation.deletions,
-            veneers: self.veneers,
+            stubs: self.stubs,
         }
     }
 
@@ -200,10 +204,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 debug_blobs,
                 layout.relocation.outsecs,
                 layout.iplt,
-                VeneerLayout {
-                    outsecs: layout.relocation.outsecs,
-                    veneers: layout.veneers,
-                },
+                layout.stubs,
                 layout.notes,
             )?;
             Ok(())

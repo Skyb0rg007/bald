@@ -3,21 +3,10 @@ use std::process::Command;
 use crate::elf_core::TestDir;
 use crate::elf_libc::bald_as_ld;
 
-/// A cross-compiler command configured not to request linker passes that Bald
-/// deliberately does not implement.
+/// A cross-compiler command with the driver's own defaults. Ubuntu's AArch64
+/// GCC passes `--fix-cortex-a53-843419` to the linker, which Bald implements.
 pub fn cross_link_command(compiler: &str) -> Command {
-    let mut command = Command::new(compiler);
-    if compiler
-        .rsplit('/')
-        .next()
-        .is_some_and(|name| name.starts_with("aarch64"))
-    {
-        // Ubuntu's AArch64 GCC enables this rewrite in its built-in specs.
-        // Disable it at the compiler-driver level so GCC does not inject the
-        // unsupported linker option after the test's explicit arguments.
-        command.arg("-mno-fix-cortex-a53-843419");
-    }
-    command
+    Command::new(compiler)
 }
 
 /// A C++ program that throws across a recursive call and catches by reference —

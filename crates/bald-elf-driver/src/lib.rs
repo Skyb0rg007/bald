@@ -680,9 +680,16 @@ fn cached_elf_relink(
     let verdict = cached_fast_relink(cache, &args.common.inputs);
     // Content and section sizes are inputs to balanced ordering. A patch
     // preserves yesterday's layout, whereas unchanged inputs can still reuse it.
-    if args.elf.optimization.balanced_order.enabled() && matches!(verdict, FastVerdict::Patch(_)) {
-        FastVerdict::Full(FastRelinkMiss::OrderingInputsChanged)
-    } else {
-        verdict
+    // Erratum sites depend on instruction bytes, so a code edit that keeps
+    // the layout can still need new stubs (or leave stale ones).
+    let errata = &args.elf.optimization;
+    match verdict {
+        FastVerdict::Patch(_) if args.elf.optimization.balanced_order.enabled() => {
+            FastVerdict::Full(FastRelinkMiss::OrderingInputsChanged)
+        }
+        FastVerdict::Patch(_) if errata.fix_cortex_a53_843419 || errata.fix_cortex_a53_835769 => {
+            FastVerdict::Full(FastRelinkMiss::ErratumCodeChanged)
+        }
+        verdict => verdict,
     }
 }

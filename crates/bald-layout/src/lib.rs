@@ -18,199 +18,13 @@ use bald_layout_options::Options;
 use bald_layout_placement::Deletions;
 use bald_layout_types::Layout;
 
+use bald_layout_errata as errata;
 use bald_layout_relax as relax;
 use bald_layout_veneer as veneer;
 
-/// Translate the root linker configuration at the orchestration boundary;
-/// binning itself never receives the unrelated layout options.
-pub fn bin_options<'a, 'opts>(opts: &'a Options<'opts>) -> bald_layout_bin_core::BinOptions<'a>
-where
-    'opts: 'a,
-{
-    bald_layout_bin_core::BinOptions {
-        debug: bald_layout_bin_names::DebugOutput::new(
-            opts.sections.strip_debug,
-            opts.sections.omit_gnu_pubnames,
-        ),
-        execstack: opts.image.execstack,
-        relocatable: opts.image.relocatable,
-        script: opts.script.sections,
-        unique: opts.sections.unique.as_ref(),
-        unique_orphans: opts.sections.unique_orphans,
-        incremental: opts.image.incremental,
-        page_size: opts.target.page_size,
-    }
-}
+use bald_aarch64_errata::Errata;
 
-pub fn bin_finish_options<'opts>(
-    opts: &Options<'opts>,
-) -> bald_layout_bin::BinFinishOptions<'opts> {
-    bald_layout_bin::BinFinishOptions {
-        relocatable: opts.image.relocatable,
-        script: opts.script.sections,
-        build_id: opts.image.build_id,
-        symbol_order: opts.symbols.symbol_order,
-        warn_symbol_ordering: opts.symbols.warn_symbol_ordering,
-        balanced_order: opts.sections.balanced_order,
-        call_graph_profile_sort: opts.sections.call_graph_profile_sort,
-        call_graph_order: opts.sections.call_graph_order,
-        print_symbol_order: opts.sections.print_symbol_order,
-        section_order: opts.sections.section_order,
-        gc_sections: opts.sections.gc_sections,
-        force_common: opts.script.force_common,
-        sort_common: opts.script.sort_common,
-        package_metadata: opts.image.package_metadata,
-        memtag_mode: opts.image.memtag_mode,
-        memtag_heap: opts.image.memtag_heap,
-        memtag_stack: opts.image.memtag_stack,
-        cet: opts.image.cet,
-        x86: matches!(
-            opts.target.arch,
-            bald_elf::Arch::X86_64 | bald_elf::Arch::X86
-        ),
-        elf32: opts.target.arch.is_32bit(),
-    }
-}
-
-fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOptions<'opts> {
-    bald_layout_assign::AssignOptions {
-        sections: bald_layout_assign_sections::SectionOptions {
-            arch: opts.target.arch,
-            pie: opts.image.pie,
-            relro: opts.dynamic.relro,
-            shared: opts.image.shared,
-            page_size: opts.target.page_size,
-            image_base: opts.image.image_base,
-            emit_relocs: opts.sections.emit_relocs,
-            script: opts.script.sections,
-            orphan_handling: opts.script.orphan_handling,
-            magic: opts.image.magic,
-            rosegment: opts.image.rosegment,
-            section_start: opts.script.section_start,
-            execute_only: opts.image.execute_only,
-            spare_program_headers: opts.image.spare_program_headers,
-            now: opts.dynamic.now,
-            check_sections: opts.image.check_sections,
-        },
-        finish: bald_layout_assign_finish::FinishOptions {
-            arch: opts.target.arch,
-            entry: opts.image.entry,
-            pie: opts.image.pie,
-            shared: opts.image.shared,
-            e_flags: opts.target.e_flags,
-            gnu_osabi: opts.target.gnu_osabi,
-            no_section_headers: opts.image.no_section_headers,
-            stack_size: opts.image.stack_size,
-            android_relr_tags: opts.dynamic.android_relr_tags,
-            gnu_unique: opts.symbols.gnu_unique,
-        },
-        relax_gp: opts.target.relax_gp,
-        strip_all: opts.sections.strip_all,
-        emit_relocs: opts.sections.emit_relocs,
-        discard_locals: opts.sections.discard_locals,
-        retain_symbols: opts.symbols.retain_symbols,
-    }
-}
-
-fn dynamic_options<'a, 'opts>(
-    opts: &'a Options<'opts>,
-    scan: bald_layout_dyn_scan::ScanOptions<'a>,
-) -> bald_layout_dyn::DynamicOptions<'a>
-where
-    'opts: 'a,
-{
-    bald_layout_dyn::DynamicOptions {
-        scan,
-        selection: bald_layout_dyn_select::SelectionOptions {
-            order: bald_layout_dyn_select::InputOrder {
-                positional: opts.dynamic.positional_input_order,
-                file_positions: opts.dynamic.file_input_indices,
-                dso_positions: opts.dynamic.dso_input_indices,
-            },
-            unresolved: bald_layout_dyn_select::UnresolvedPolicy {
-                shared: opts.image.shared,
-                no_undefined: opts.dynamic.no_undefined,
-                unresolved: opts.dynamic.unresolved,
-                allow_shlib_undefined: opts.dynamic.allow_shlib_undefined,
-            },
-        },
-        info: bald_layout_dyn_info::DynInfoOptions {
-            arch: opts.target.arch,
-            shared: opts.image.shared,
-            export_dynamic: opts.dynamic.export_dynamic,
-            hash_style: opts.dynamic.hash_style,
-            soname: opts.dynamic.soname,
-            output_basename: opts.dynamic.output_basename,
-            rpath: opts.dynamic.rpath,
-            legacy_rpath: opts.dynamic.legacy_rpath,
-            audit: opts.dynamic.audit.as_deref(),
-            depaudit: opts.dynamic.depaudit.as_deref(),
-            filter: opts.dynamic.filter,
-            auxiliary: opts.dynamic.auxiliary,
-            version_script: opts.symbols.version_script,
-        },
-        output: bald_layout_dyn::DynamicOutputOptions {
-            arch: opts.target.arch,
-            shared: opts.image.shared,
-            pie: opts.image.pie,
-            interp: opts.dynamic.interp,
-            hash_style: opts.dynamic.hash_style,
-            android_relr_tags: opts.dynamic.android_relr_tags,
-            init: opts.dynamic.init,
-            fini: opts.dynamic.fini,
-            bind_now: opts.dynamic.now && opts.dynamic.relro,
-            symbolic: opts.image.shared
-                && opts.symbols.bsymbolic == bald_args_elf::Bsymbolic::All
-                && opts.symbols.dynamic_list.is_none(),
-            dt_flags_1: opts.dynamic.dt_flags_1,
-            dt_flags: opts.dynamic.dt_flags,
-            text: opts.dynamic.text,
-            ibt_plt: opts.image.cet.ibt_plt,
-            spare_dynamic_tags: opts.dynamic.spare_dynamic_tags,
-        },
-        script: opts.script.sections,
-        pack_relative_relocs: opts.dynamic.pack_relative_relocs,
-    }
-}
-
-struct BuildOptions<'a> {
-    bin_core: bald_layout_bin_core::BinOptions<'a>,
-    bin_finish: bald_layout_bin::BinFinishOptions<'a>,
-    scan: bald_layout_dyn_scan::ScanOptions<'a>,
-    dynamic: bald_layout_dyn::DynamicOptions<'a>,
-    assign: bald_layout_assign::AssignOptions<'a>,
-    eh_frame_hdr: bool,
-}
-
-fn build_options<'a, 'opts>(opts: &'a Options<'opts>) -> BuildOptions<'a>
-where
-    'opts: 'a,
-{
-    let scan = bald_layout_dyn_scan::ScanOptions {
-        arch: opts.target.arch,
-        pie: opts.image.pie,
-        prepare: bald_layout_dyn_scan::ScanPrepareOptions {
-            shared: opts.image.shared,
-            export_dynamic: opts.dynamic.export_dynamic,
-            version_script: opts.symbols.version_script,
-            dynamic_list: opts.symbols.dynamic_list,
-            dynamic_list_symbolic: opts.symbols.dynamic_list_symbolic,
-            dynamic_data: opts.symbols.dynamic_data,
-            no_undefined_version: opts.symbols.no_undefined_version,
-            bsymbolic: opts.symbols.bsymbolic,
-            exclude_libs: opts.symbols.exclude_libs,
-            excluded_lto_symbols: opts.symbols.excluded_lto_symbols,
-        },
-    };
-    BuildOptions {
-        bin_core: bin_options(opts),
-        bin_finish: bin_finish_options(opts),
-        scan,
-        dynamic: dynamic_options(opts, scan),
-        assign: assign_options(opts),
-        eh_frame_hdr: opts.sections.eh_frame_hdr,
-    }
-}
+use bald_layout_build_options::{BuildOptions, build_options};
 
 fn relax_state<'a, 'link>(layout: &'a Layout<'link>) -> relax::RelaxLayout<'a, 'link> {
     relax::RelaxLayout {
@@ -252,6 +66,8 @@ struct RetryOptions {
     relax: bool,
     optimize_bb_jumps: bool,
     aarch64_branch_range: i64,
+    /// Cortex-A53 errata to fix; none in a relocatable link.
+    errata: Errata,
 }
 
 struct LayoutPlan<'a, 'link> {
@@ -281,6 +97,10 @@ where
             optimize_bb_jumps: inputs.options.target.optimize_bb_jumps
                 && !inputs.options.image.relocatable,
             aarch64_branch_range: inputs.options.target.aarch64_branch_range,
+            errata: match inputs.options.image.relocatable {
+                true => Errata::default(),
+                false => inputs.options.target.errata,
+            },
         },
     }
 }
@@ -376,7 +196,7 @@ fn compute_inner<'link>(
     )?;
     // Thunk retries reuse binning and shape. Only an image at least half a
     // branch range long can contain an out-of-range call.
-    let mut retained = (retry.arch == Arch::Aarch64
+    let long = retry.arch == Arch::Aarch64
         && prepared
             .bin
             .outsecs
@@ -386,20 +206,25 @@ fn compute_inner<'link>(
             .map(|section| section.size)
             .sum::<u64>()
             .saturating_mul(2)
-            >= retry.aarch64_branch_range.unsigned_abs())
-    .then(|| prepared.duplicate(plan.build_inputs.storage));
+            >= retry.aarch64_branch_range.unsigned_abs();
+    // Erratum stubs take another build whenever a site exists, and possibly
+    // several, so those links keep the binning too, and copy it each time.
+    let errata = match retry.arch {
+        Arch::Aarch64 => retry.errata,
+        _ => Errata::default(),
+    };
+    let mut retained = Retained {
+        prepared: (long || errata.any()).then(|| prepared.duplicate(plan.build_inputs.storage)),
+        keep: errata.any(),
+    };
     // A layout retained for thunk planning only needs addresses; the
     // thunked (or, without out-of-range calls, repeated) build emits the
     // symbol tables.
-    let assign = bald_layout_assign::AssignOptions {
-        strip_all: plan.build_options.assign.strip_all || retained.is_some(),
-        ..plan.build_options.assign
-    };
-    let mut layout = finish(
+    let layout = finish(
         diagnostics,
         cache,
         &plan.build_inputs,
-        assign,
+        assign_options(plan, long),
         resolution,
         prepared,
         None,
@@ -425,47 +250,123 @@ fn compute_inner<'link>(
     if retry.arch != Arch::Aarch64 {
         return Ok(layout);
     }
-    let range = retry.aarch64_branch_range;
-    // This layout is only a planning input now. Duplicates carry no merge
-    // write plan; move the real one into the retained state, which the
-    // thunked build consumes: copying every placement again for the rare
-    // shrink retry cost more than preparing that retry from scratch.
-    if let Some(base) = retained.as_mut() {
-        base.bin.merge_writes = std::mem::take(&mut layout.sections.merge_writes);
+    let mut patches = errata::Patches::default();
+    let mut layout = thunk_layout(
+        diagnostics,
+        cache,
+        plan,
+        resolution,
+        (layout, long),
+        &mut retained,
+        &patches,
+        relr_size_hint,
+    )?;
+    if !errata.any() {
+        return Ok(layout);
     }
+    // Stubs move the code after them, which can make new erratum 843419
+    // sequences: lay out again until a scan finds no new site.
+    let range = retry.aarch64_branch_range;
+    loop {
+        let binned = retained
+            .prepared
+            .as_ref()
+            .ok_or_else(|| bald_error::internal("aarch64 erratum passes lost their binning"))?;
+        if !patches.scan(files, errata_view(&layout), &binned.bin, errata, range)? {
+            break;
+        }
+        let prepared = retained.take(&mut layout, plan.build_inputs.storage);
+        let stubs = Stubs {
+            islands: &veneer::Islands::default(),
+            patches: &patches,
+        };
+        let planning = island_build(
+            diagnostics,
+            cache,
+            plan,
+            resolution,
+            prepared,
+            stubs,
+            long,
+            relr_size_hint,
+        )?;
+        layout = thunk_layout(
+            diagnostics,
+            cache,
+            plan,
+            resolution,
+            (planning, long),
+            &mut retained,
+            &patches,
+            relr_size_hint,
+        )?;
+    }
+    layout.relocations.erratum_patches = patches.resolve(files, errata_view(&layout))?;
+    Ok(layout)
+}
+
+/// Add range-extension thunks to `planning` (stripped when the flag says
+/// so), whose stubs are `patches`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the layout phase boundary keeps independent retry state explicit"
+)]
+fn thunk_layout<'link>(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    cache: bald_input_cache_state::CacheRecorder<'link>,
+    plan: &LayoutPlan<'_, 'link>,
+    resolution: &mut Resolution<'link>,
+    (mut planning, stripped): (Layout<'link>, bool),
+    retained: &mut Retained<'link>,
+    patches: &errata::Patches,
+    relr_size_hint: u64,
+) -> Result<Layout<'link>> {
+    let files = plan.build_inputs.files;
+    let storage = plan.build_inputs.storage;
+    let range = plan.retry.aarch64_branch_range;
     // Plan every executable output section with a single forward scan. Calls
     // whose final destination is not known at the scan cursor reserve a slot
     // pessimistically, making the first thunked build grow-only and safe.
     // Branches far inside the range are left out; should one still leave it,
     // routing says so and every branch is planned instead.
-    let planning = layout;
     let mut skip_near = true;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
         let Some(veneer_plan) = veneer::plan(files, veneer_view(&planning), range, skip_near)?
         else {
             // Every branch reaches: finish the stripped planning layout for real.
-            if retained.is_none() {
+            if !stripped {
                 return Ok(planning);
             }
-            let islands = veneer::Islands::default();
+            let stubs = Stubs {
+                islands: &veneer::Islands::default(),
+                patches,
+            };
+            let prepared = retained.take(&mut planning, storage);
             return island_build(
                 diagnostics,
                 cache,
                 plan,
                 resolution,
-                &mut retained,
-                &islands,
+                prepared,
+                stubs,
+                false,
                 relr_size_hint,
             );
         };
         let islands = veneer_plan.islands().clone();
+        let stubs = Stubs {
+            islands: &islands,
+            patches,
+        };
+        let prepared = retained.take(&mut planning, storage);
         let layout = island_build(
             diagnostics,
             cache,
             plan,
             resolution,
-            &mut retained,
-            &islands,
+            prepared,
+            stubs,
+            false,
             relr_size_hint,
         )?;
         if let Some(route) = veneer::route(files, veneer_view(&layout), range, &veneer_plan)? {
@@ -481,13 +382,19 @@ fn compute_inner<'link>(
         && !islands.slack_is_negligible(&route, &layout.sections.outsecs)
     {
         islands = shrunk;
+        let stubs = Stubs {
+            islands: &islands,
+            patches,
+        };
+        let prepared = retained.take(&mut layout, storage);
         layout = island_build(
             diagnostics,
             cache,
             plan,
             resolution,
-            &mut retained,
-            &islands,
+            prepared,
+            stubs,
+            false,
             relr_size_hint,
         )?;
         route = veneer::route(files, veneer_view(&layout), range, &veneer_plan)?
@@ -512,18 +419,65 @@ fn veneer_view<'view, 'link>(layout: &'view Layout<'link>) -> veneer::VeneerLayo
     }
 }
 
-/// Lay out again with thunk islands, consuming the retained binning and
-/// shape when available.
+fn errata_view<'view, 'link>(layout: &'view Layout<'link>) -> errata::ErrataLayout<'view, 'link> {
+    errata::ErrataLayout {
+        outsecs: &layout.sections.outsecs,
+        placements: &layout.sections.placements,
+        icf_folded: &layout.sections.icf_folded,
+    }
+}
+
+/// Binning and shape kept for aarch64 retries.
+struct Retained<'link> {
+    prepared: Option<Prepared<'link>>,
+    /// Erratum passes may need it again: hand out copies.
+    keep: bool,
+}
+
+impl<'link> Retained<'link> {
+    /// The state for the build replacing `replaced`, if still retained.
+    /// Copies carry no merge write plan, so the replaced layout's moves in:
+    /// copying every placement again for the rare shrink retry of a thunked
+    /// link cost more than preparing that retry from scratch.
+    fn take(
+        &mut self,
+        replaced: &mut Layout<'link>,
+        storage: &'link LinkStorage,
+    ) -> Option<Prepared<'link>> {
+        let mut prepared = match self.keep {
+            true => self.prepared.as_ref()?.duplicate(storage),
+            false => self.prepared.take()?,
+        };
+        prepared.bin.merge_writes = std::mem::take(&mut replaced.sections.merge_writes);
+        Some(prepared)
+    }
+}
+
+/// What a build inserts into executable output sections: erratum stub
+/// groups into the binning, then thunk islands.
+#[derive(Clone, Copy)]
+struct Stubs<'a> {
+    islands: &'a veneer::Islands,
+    patches: &'a errata::Patches,
+}
+
+/// Lay out again with `stubs`, from `prepared` binning and shape when
+/// available. `strip` omits the symbol tables of a planning layout.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the layout phase boundary keeps independent retry state explicit"
+)]
 fn island_build<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRecorder<'link>,
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
-    retained: &mut Option<Prepared<'link>>,
-    islands: &veneer::Islands,
+    prepared: Option<Prepared<'link>>,
+    stubs: Stubs<'_>,
+    strip: bool,
     relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
-    let prepared = match retained.take() {
+    let prepared = match prepared {
         Some(prepared) => prepared,
         None => prepare(
             diagnostics,
@@ -540,12 +494,23 @@ fn island_build<'link>(
         diagnostics,
         cache,
         &plan.build_inputs,
-        plan.build_options.assign,
+        assign_options(plan, strip),
         resolution,
         prepared,
-        Some(islands),
+        Some(stubs),
         Deletions::default(),
     )
+}
+
+/// A layout only planned from needs no symbol tables.
+fn assign_options<'a>(
+    plan: &LayoutPlan<'a, '_>,
+    strip: bool,
+) -> bald_layout_assign::AssignOptions<'a> {
+    bald_layout_assign::AssignOptions {
+        strip_all: plan.build_options.assign.strip_all || strip,
+        ..plan.build_options.assign
+    }
 }
 
 fn relax_basic_blocks<'link>(
@@ -578,7 +543,6 @@ fn relax_basic_blocks<'link>(
             &plan.build_inputs,
             &plan.build_options,
             resolution,
-            None,
             next.deletions,
             None,
             relr_size_hint,
@@ -614,7 +578,6 @@ fn relax_layout<'link>(
             inputs,
             options,
             resolution,
-            None,
             dels,
             None,
             relr_size_hint,
@@ -680,10 +643,7 @@ impl<'link> Prepared<'link> {
     }
 }
 
-/// Lay out once: bin, shape, then assign addresses. `islands` inserts
-/// range-extension thunk slots into executable sections at the given
-/// per-boundary slot counts (present only while resolving out-of-range
-/// branches; the fast path passes None and adds none).
+/// Lay out once: bin, shape, then assign addresses, with no stubs.
 #[expect(
     clippy::too_many_arguments,
     reason = "the layout phase boundary keeps independent retry state explicit"
@@ -694,7 +654,6 @@ fn build<'link>(
     inputs: &BuildInputs<'_, 'link>,
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
-    islands: Option<&veneer::Islands>,
     deletions: Deletions,
     pre: Option<bald_layout_bin_types::PreLayout<'link>>,
     relr_size_hint: u64,
@@ -716,7 +675,7 @@ fn build<'link>(
         options.assign,
         resolution,
         prepared,
-        islands,
+        None,
         deletions,
     )
 }
@@ -884,12 +843,13 @@ fn finish<'link>(
     assign: bald_layout_assign::AssignOptions<'_>,
     resolution: &mut Resolution<'link>,
     prepared: Prepared<'link>,
-    islands: Option<&veneer::Islands>,
+    stubs: Option<Stubs<'_>>,
     deletions: Deletions,
 ) -> Result<Layout<'link>> {
     let Prepared { mut bin, shape } = prepared;
-    if let Some(isl) = islands {
-        isl.apply(&mut bin);
+    if let Some(stubs) = stubs {
+        stubs.patches.apply(inputs.files, &mut bin);
+        stubs.islands.apply(&mut bin);
     }
     // --icf: every phase so far treated folded sections as discarded (no
     // copy jobs, no GOT/PLT demands, duplicate FDEs dropped). From here on

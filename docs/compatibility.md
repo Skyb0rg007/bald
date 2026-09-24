@@ -623,6 +623,26 @@ shared objects, relaxed to LE/IE in executables), IFUNC (.iplt stubs +
 IRELATIVE), and range-extension veneers for calls beyond ±128 MB (thunk
 islands distributed through .text, so `.text` of any size links).
 
+**Cortex-A53 errata.** `--fix-cortex-a53-843419` (which Ubuntu's
+`aarch64-linux-gnu-gcc` passes by default) works around erratum 843419 as
+lld does: every code range of an executable input section (between its
+`$x` and `$d` mapping symbols; a section without them is not scanned) is
+checked for an ADRP at page offset 0xff8 or 0xffc followed by the
+erratum's load/store sequence, and the final load or store moves to an
+8-byte stub (`<the relocated instruction>; b <next>`), replaced by a `b`
+to it. Stubs follow the last input section of their output section, or,
+when that is beyond branch reach of a site, the site's own section.
+Because stubs move later code, layout repeats until a scan finds no new
+sequence; a site once patched stays patched. GNU ld's alternative of
+rewriting the ADRP into an ADR is not used, and the stubs carry no
+`$x` or `__CortexA53843419_*` symbols. `--fix-cortex-a53-835769` works
+around erratum 835769 as GNU ld does: a 64-bit multiply-accumulate
+directly after a memory operation it does not depend on moves to a stub
+the same way (lld has no such option). Both are off by default,
+`--no-fix-cortex-a53-843419` and `--no-fix-cortex-a53-835769` turn them
+off again, and a relocatable link ignores them. A link without either
+option does no extra work.
+
 ## RISC-V ELF
 
 **riscv64 ELF** links static and PIE executables (both the medlow and
