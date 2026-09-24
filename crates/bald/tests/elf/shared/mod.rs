@@ -27,3 +27,4 @@ mod relocatable;
 mod symbol_policy;
 mod textrel;
 mod tls;
+mod weak_calls;
