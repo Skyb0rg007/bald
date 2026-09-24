@@ -35,10 +35,10 @@ pub fn write(
         dynsym_map: layout.dynsym_map,
     };
     match arch {
-        Arch::Riscv64 => {
+        Arch::Riscv64 | Arch::Riscv32 => {
             // riscv .got.plt[0]/[1] are loader-filled (resolver, link_map),
             // left zero here; entry slots begin at [2].
-            write_plt_riscv64(out, symbols, plt, got_plt, rela_plt);
+            write_plt_riscv64(out, arch, symbols, plt, got_plt, rela_plt)?;
         }
         Arch::Aarch64 => {
             // .got.plt[0] = &.dynamic (loader convention); [1], [2] filled.

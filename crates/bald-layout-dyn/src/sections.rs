@@ -4,7 +4,6 @@ use bald_elf::{
     SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_PROGBITS, SHT_REL, SHT_RELA,
     SHT_RELR, SHT_STRTAB,
 };
-use bald_elf_abi::REL32_SIZE;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::sym_size;
 use bald_layout_script_types::OutSecs;
@@ -118,8 +117,11 @@ pub(super) fn configure_dynamic_sections(
         configure_symbol_tables(&metadata, outsecs, nsym, word, opts.arch, opts.hash_style);
     let versions = configure_version_sections(&metadata, outsecs, nsym, word);
 
+    // No interpreter and not a library: a static PIE, which relocates itself
+    // and is module 1 — its tls_index module ids are written at link time.
+    let loader = interp.is_some() || opts.shared;
     let tls_reloc_count =
-        count_tls_relocations(&metadata.preemptible, resolution, got, opts.shared);
+        count_tls_relocations(&metadata.preemptible, resolution, got, opts.shared, loader);
     let use_relr = plan.relr_ok && plan.counts.relative > 0;
     let relr_relative = if use_relr { plan.counts.relative } else { 0 };
     let irelative_count = if plan.ifunc.in_rela_dyn {
@@ -320,6 +322,7 @@ fn count_tls_relocations(
     resolution: &Resolution,
     got: &GotTable,
     shared: bool,
+    loader: bool,
 ) -> u64 {
     let uses_dynsym = |target: GotTarget| {
         matches!(target, GotTarget::Global(gidx) if matches!(
@@ -331,8 +334,9 @@ fn count_tls_relocations(
         .iter()
         .map(|&(entry, _)| match entry {
             GotEntry::TpOff(target) => u64::from(uses_dynsym(target) || shared),
-            GotEntry::TlsIndex(target) => 1 + u64::from(uses_dynsym(target)),
-            GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => 1,
+            GotEntry::TlsIndex(target) => u64::from(loader) + u64::from(uses_dynsym(target)),
+            GotEntry::TlsLdIndex => u64::from(loader),
+            GotEntry::TlsDesc(_) => 1,
             GotEntry::Addr(_) => 0,
         })
         .sum()
@@ -343,11 +347,12 @@ fn configure_dynamic_relocations(
     plan: DynamicRelocationPlan,
 ) -> RelocationSections {
     let dynamic = if plan.count > 0 {
-        let (name, section_type, entry_size) = if plan.arch.is_32bit() {
-            (b".rel.dyn".as_slice(), SHT_REL, REL32_SIZE)
+        let (name, section_type) = if plan.arch.uses_rela() {
+            (b".rela.dyn".as_slice(), SHT_RELA)
         } else {
-            (b".rela.dyn".as_slice(), SHT_RELA, 24)
+            (b".rel.dyn".as_slice(), SHT_REL)
         };
+        let entry_size = plan.arch.reloc_entry_size();
         let index = outsecs.get_sec(name, SHF_ALLOC, section_type);
         let section = &mut outsecs.secs[index.index()];
         section.align = plan.arch.word_size();
@@ -367,7 +372,7 @@ fn configure_dynamic_relocations(
             },
         );
         let section = &mut outsecs.secs[index.index()];
-        section.align = 8;
+        section.align = plan.arch.word_size();
         section.size = relr_size;
         Some(index)
     } else {
@@ -385,7 +390,7 @@ fn configure_plt_relocations(
     ibt: bool,
 ) -> PltLayout {
     let word = arch.word_size();
-    let rel_bytes = if arch.is_32bit() { REL32_SIZE } else { 24 };
+    let rel_bytes = arch.reloc_entry_size();
     let ifunc_count = if routing.in_jmprel {
         iplt.keys.len() as u64
     } else {
@@ -395,10 +400,10 @@ fn configure_plt_relocations(
         return PltLayout::default();
     }
 
-    let (name, section_type) = if arch.is_32bit() {
-        (b".rel.plt".as_slice(), SHT_REL)
-    } else {
+    let (name, section_type) = if arch.uses_rela() {
         (b".rela.plt".as_slice(), SHT_RELA)
+    } else {
+        (b".rel.plt".as_slice(), SHT_REL)
     };
     let rela_plt = outsecs.get_sec(name, SHF_ALLOC, section_type);
     let section = &mut outsecs.secs[rela_plt.index()];
@@ -547,7 +552,7 @@ fn configure_dynamic_table(
         + spare_dynamic_tags;
     let dynamic = outsecs.get_sec(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);
     let section = &mut outsecs.secs[dynamic.index()];
-    section.align = 8;
+    section.align = word;
     section.size = dyn_count * word * 2;
     (dynamic, dyn_count)
 }
@@ -564,7 +569,7 @@ pub(super) fn configure_ifunc_sections(
 
     let count = iplt.keys.len() as u64;
     let word = arch.word_size();
-    let rel_bytes = if arch.is_32bit() { REL32_SIZE } else { 24 };
+    let rel_bytes = arch.reloc_entry_size();
     let iplt_section = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
     outsecs.secs[iplt_section.index()].align = 16;
     outsecs.secs[iplt_section.index()].size = count * IPLT_ENTRY_SIZE;
@@ -576,10 +581,10 @@ pub(super) fn configure_ifunc_sections(
     let rela_iplt = if routing.in_jmprel || routing.in_rela_dyn {
         None
     } else {
-        let (name, section_type) = if arch.is_32bit() {
-            (b".rel.iplt".as_slice(), SHT_REL)
-        } else {
+        let (name, section_type) = if arch.uses_rela() {
             (b".rela.iplt".as_slice(), SHT_RELA)
+        } else {
+            (b".rel.iplt".as_slice(), SHT_REL)
         };
         let section_index = outsecs.get_sec(name, SHF_ALLOC, section_type);
         outsecs.secs[section_index.index()].align = word;

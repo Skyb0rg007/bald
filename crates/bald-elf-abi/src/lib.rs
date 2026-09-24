@@ -363,6 +363,40 @@ impl TryFrom<&Rela> for Rel32 {
     }
 }
 
+/// Elf32_Rela (RV32). An addend is a 32-bit quantity the target adds modulo
+/// 2^32, so an unsigned address above i32::MAX is as representable as a
+/// negative offset.
+impl TryFrom<&Rela> for Rela32 {
+    type Error = Elf32RangeError;
+
+    fn try_from(r: &Rela) -> Result<Rela32, Self::Error> {
+        let rel = Rel32::try_from(r)?;
+        let addend = r.r_addend;
+        if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&addend) {
+            return Err(Elf32RangeError::new("relocation addend"));
+        }
+        Ok(Rela32 {
+            r_offset: rel.r_offset,
+            r_info: rel.r_info,
+            r_addend: addend as i32,
+        })
+    }
+}
+
+/// Write `r` as the target's 32-bit record — Elf32_Rela when `rela`, else
+/// Elf32_Rel — at the start of `out`, returning the bytes written.
+pub fn put_reloc32(out: &mut [u8], r: &Rela, rela: bool) -> Result<usize, Elf32RangeError> {
+    if rela {
+        let record = Rela32::try_from(r)?;
+        out[..12].copy_from_slice(bytemuck::bytes_of(&record));
+        Ok(12)
+    } else {
+        let record = Rel32::try_from(r)?;
+        out[..8].copy_from_slice(bytemuck::bytes_of(&record));
+        Ok(8)
+    }
+}
+
 impl Rel32 {
     pub fn try_new(
         offset: u64,
@@ -440,6 +474,33 @@ mod tests {
         assert_eq!(offset, u32::MAX);
         assert_eq!(relocation.sym(), 0x00ff_ffff);
         assert_eq!(relocation.rel_type(), 0xff);
+    }
+
+    #[test]
+    fn elf32_rela_keeps_addends_modulo_two_to_the_32() {
+        let mut out = [0u8; 12];
+        for (addend, stored) in [(-4i64, -4i32), (0x8000_1000, 0x8000_1000u32 as i32)] {
+            let relocation = Rela {
+                r_offset: 0x1000,
+                r_info: (7 << 32) | 3,
+                r_addend: addend,
+            };
+            assert_eq!(put_reloc32(&mut out, &relocation, true).unwrap(), 12);
+            let record: Rela32 = bytemuck::pod_read_unaligned(&out);
+            let (offset, info, value) = (record.r_offset, record.r_info, record.r_addend);
+            assert_eq!((offset, info, value), (0x1000, (7 << 8) | 3, stored));
+        }
+        let too_far = Rela {
+            r_offset: 0,
+            r_info: 3,
+            r_addend: i64::from(u32::MAX) + 1,
+        };
+        assert_eq!(
+            Rela32::try_from(&too_far).unwrap_err(),
+            Elf32RangeError::new("relocation addend")
+        );
+        // REL keeps only the offset and info words.
+        assert_eq!(put_reloc32(&mut out, &too_far, false).unwrap(), 8);
     }
 
     #[test]

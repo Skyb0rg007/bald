@@ -83,7 +83,7 @@ fn elf_header_arch(data: &[u8]) -> Option<ElfArch> {
         2 => u16::from_be_bytes(machine),
         _ => return None,
     };
-    ElfArch::from_machine(machine)
+    ElfArch::from_machine_class(machine, data[4] == bald_elf::ELFCLASS32)
 }
 
 /// An ar envelope is format-neutral. Inspect members only when every concrete

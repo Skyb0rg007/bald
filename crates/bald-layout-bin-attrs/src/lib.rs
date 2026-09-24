@@ -454,6 +454,19 @@ pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> R
         let parsed = parse_riscv_attributes(obj.section_bytes(section.section().index())?)
             .with_context(|| format!("{}: invalid .riscv.attributes", obj.name))?;
         for (tag, value) in parsed.file {
+            // Tag_RISCV_arch names the base ISA's width, which must be the
+            // width of the ELF class the object came in.
+            let xlen: &[u8] = if obj.elf32 { b"rv32" } else { b"rv64" };
+            if let (5, RiscvAttributeValue::String(arch)) = (tag, &value)
+                && !arch.to_ascii_lowercase().starts_with(xlen)
+            {
+                bail!(
+                    "{}: .riscv.attributes names {} but the object is {}",
+                    obj.name,
+                    String::from_utf8_lossy(arch),
+                    String::from_utf8_lossy(xlen)
+                );
+            }
             merge_riscv_attribute(&mut attributes, tag, value, &mut arch_cache)
                 .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?;
         }

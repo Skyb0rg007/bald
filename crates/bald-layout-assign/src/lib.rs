@@ -119,14 +119,14 @@ pub fn assign_addresses<'link>(
     // keep their established giant-table gate and non-relaxed specialization.
     let fast_regular_globals = prep.emit_symtab
         && !prep.record_origins
-        && (options.sections.arch == bald_elf::Arch::Riscv64
+        && (options.sections.arch.is_riscv()
             || (bald_performance_policy::symbols::PRODUCTION
                 .fast_global_records(resolution.globals.len())
                 && deletions.is_empty()));
     // Resolving a small run of RISC-V globals is cheaper than scheduling a
     // separate task for each subdivision, especially after GC discards most
     // definitions and relaxation repeats this pass.
-    let symbols_per_task = if options.sections.arch == bald_elf::Arch::Riscv64
+    let symbols_per_task = if options.sections.arch.is_riscv()
         && resolution.globals.len() / rayon::current_num_threads() >= 128
     {
         128
@@ -139,7 +139,7 @@ pub fn assign_addresses<'link>(
                 &mut resolution.globals,
                 symbols_per_task,
                 |index, global| {
-                    if options.sections.arch == bald_elf::Arch::Riscv64 {
+                    if options.sections.arch.is_riscv() {
                         resolve_context.resolve_fast::<true>(index, global)
                     } else {
                         resolve_context.resolve_fast::<false>(index, global)

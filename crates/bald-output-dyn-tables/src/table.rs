@@ -84,7 +84,8 @@ pub fn write(
     layout: TableLayout<'_>,
 ) -> Result<()> {
     let section = |index: OutputSectionId| &outsecs[index.index()];
-    let class32 = arch.is_32bit();
+    // i386 is the one REL target; RV32 is ELFCLASS32 and RELA.
+    let rel = !arch.uses_rela();
     let mut entries = Vec::with_capacity(layout.dyn_count as usize);
     for &offset in layout.names.needed {
         push(&mut entries, DT_NEEDED, u64::from(offset.get()));
@@ -144,7 +145,7 @@ pub fn write(
     if layout.relacount > 0 {
         push(
             &mut entries,
-            if class32 { DT_RELCOUNT } else { DT_RELACOUNT },
+            if rel { DT_RELCOUNT } else { DT_RELACOUNT },
             layout.relacount,
         );
     }
@@ -177,11 +178,12 @@ pub fn write(
         push(&mut entries, DT_FINI_ARRAYSZ, section(section_index).size);
     }
     if let Some(rela_dyn_sec) = layout.sections.rela_dyn {
-        let (tag, size_tag, entry_tag, entry_size) = if class32 {
-            (DT_REL, DT_RELSZ, DT_RELENT, 8)
+        let (tag, size_tag, entry_tag) = if rel {
+            (DT_REL, DT_RELSZ, DT_RELENT)
         } else {
-            (DT_RELA, DT_RELASZ, DT_RELAENT, 24)
+            (DT_RELA, DT_RELASZ, DT_RELAENT)
         };
+        let entry_size = arch.reloc_entry_size();
         push(&mut entries, tag, section(rela_dyn_sec).addr);
         push(&mut entries, size_tag, section(rela_dyn_sec).size);
         push(&mut entries, entry_tag, entry_size);
@@ -194,7 +196,7 @@ pub fn write(
         };
         push(&mut entries, tag, section(relr_dyn_sec).addr);
         push(&mut entries, size_tag, section(relr_dyn_sec).size);
-        push(&mut entries, entry_tag, 8);
+        push(&mut entries, entry_tag, arch.word_size());
     }
     if let (Some(rela_plt_sec), Some(got_plt_sec)) =
         (layout.sections.rela_plt, layout.sections.got_plt)
@@ -204,7 +206,7 @@ pub fn write(
         push(
             &mut entries,
             DT_PLTREL,
-            if class32 { DT_REL } else { DT_RELA } as u64,
+            if rel { DT_REL } else { DT_RELA } as u64,
         );
         push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr);
     }
@@ -239,7 +241,7 @@ pub fn write(
     }
     let dynamic_section = section(layout.sections.dynamic);
     let narrowed_entries: Vec<Dyn32>;
-    let bytes: &[u8] = if class32 {
+    let bytes: &[u8] = if arch.is_32bit() {
         narrowed_entries = entries
             .iter()
             .map(Dyn32::try_from)

@@ -15,7 +15,7 @@ use bald_elf::{
     SHN_LORESERVE, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
     SHT_SYMTAB_SHNDX, code_fill, i386_rel_addend_width,
 };
-use bald_elf_abi::{Ehdr, Ehdr32, REL32_SIZE, Rel32, Rela, Shdr, Shdr32, Sym32};
+use bald_elf_abi::{Ehdr, Ehdr32, Rela, Shdr, Shdr32, Sym32, put_reloc32};
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
@@ -104,6 +104,8 @@ struct OutputLayout {
     group_offsets: Vec<u64>,
     tables: TableOffsets,
     class32: bool,
+    /// i386's REL rather than RELA (RV32 is ELFCLASS32 and RELA).
+    rel: bool,
     relocation_entry_size: u64,
     section_count: usize,
     section_name_table_index: usize,
@@ -120,7 +122,7 @@ impl OutputLayout {
 fn build_section_names(
     outsecs: &[OutputSection],
     relocations: &[Vec<Rela>],
-    class32: bool,
+    rel: bool,
     needs_extended_indices: bool,
 ) -> Result<SectionNames> {
     if relocations.len() != outsecs.len() {
@@ -149,12 +151,8 @@ fn build_section_names(
         }
         relocation_names.push(name_offset(&table, "relocation section name")?);
         // The section name must advertise the table representation a reader
-        // will decode: i386 uses REL, every 64-bit target uses RELA.
-        table.extend_from_slice(if class32 {
-            b".rel".as_slice()
-        } else {
-            b".rela"
-        });
+        // will decode: i386 uses REL, every other target RELA.
+        table.extend_from_slice(if rel { b".rel".as_slice() } else { b".rela" });
         table.extend_from_slice(&section.name);
         table.push(0);
     }
@@ -279,14 +277,10 @@ fn layout_output(
     plan: &mut RelPlan,
     arch: Arch,
 ) -> Result<OutputLayout> {
-    let class32 = arch.is_32bit();
+    let (class32, rel) = (arch.is_32bit(), !arch.uses_rela());
     let needs_extended_indices = plan.sym_xindex.is_some();
-    let relocation_entry_size = if class32 {
-        REL32_SIZE
-    } else {
-        std::mem::size_of::<Rela>() as u64
-    };
-    let names = build_section_names(outsecs, &plan.out_relas, class32, needs_extended_indices)?;
+    let relocation_entry_size = arch.reloc_entry_size();
+    let names = build_section_names(outsecs, &plan.out_relas, rel, needs_extended_indices)?;
     let payload = layout_payload(outsecs, plan, arch, relocation_entry_size)?;
 
     let symbol_offset = align_up(payload.end, 8, "symbol table")?;
@@ -362,6 +356,7 @@ fn layout_output(
             total,
         },
         class32,
+        rel,
         relocation_entry_size,
         section_count,
         section_name_table_index,
@@ -473,7 +468,7 @@ fn write_i386_addends(
     layout: &OutputLayout,
     out: &mut [u8],
 ) -> Result<()> {
-    if !layout.class32 {
+    if !layout.rel {
         return Ok(());
     }
     let outsecs = &bin.outsecs.secs;
@@ -620,12 +615,12 @@ fn write_payload_tables(plan: &RelPlan, layout: &OutputLayout, out: &mut [u8]) -
             .get(section_index)
             .context("relocation table layout is missing an output section")?;
         if layout.class32 {
-            let narrowed = relocations
-                .iter()
-                .map(Rel32::try_from)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
-            copy_output(out, offset, bytes, "i386 relocation table")?;
+            let size = layout.relocation_entry_size as usize;
+            let mut bytes = vec![0; relocations.len() * size];
+            for (r, record) in relocations.iter().zip(bytes.chunks_exact_mut(size)) {
+                put_reloc32(record, r, !layout.rel)?;
+            }
+            copy_output(out, offset, &bytes, "32-bit relocation table")?;
         } else {
             let bytes: &[u8] = bytemuck::cast_slice(relocations);
             copy_output(out, offset, bytes, "relocation table")?;
@@ -823,7 +818,7 @@ fn append_relocation_headers(
             .context("relocation plan is missing a target section index")?;
         headers.push(Shdr {
             sh_name: name,
-            sh_type: if layout.class32 { SHT_REL } else { SHT_RELA },
+            sh_type: if layout.rel { SHT_REL } else { SHT_RELA },
             // A relocation section is a member of the same COMDAT group as
             // its target and must carry SHF_GROUP as well.
             sh_flags: SHF_INFO_LINK | (output_section.flags & SHF_GROUP),

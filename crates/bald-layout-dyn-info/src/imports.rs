@@ -192,7 +192,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every non-weak reference.
         Ok(Slot::Plt {
-            canonical: candidate.flags.abs_ref || arch == Arch::Riscv64,
+            canonical: candidate.flags.abs_ref || arch.is_riscv(),
         })
     }
 }

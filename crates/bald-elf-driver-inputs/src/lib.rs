@@ -216,10 +216,7 @@ pub fn check_shlib_undefined<'link>(
     // library commonly leans on one it names itself rather than one the
     // command line mentions, and those definitions count.
     let mut dirs: Vec<PathBuf> = paths.libraries.to_vec();
-    let lib_token = if dsos
-        .first()
-        .is_some_and(|dso| dso.e_machine == bald_elf::EM_386)
-    {
+    let lib_token = if dsos.first().is_some_and(|dso| dso.elf32) {
         "lib"
     } else {
         "lib64"

@@ -141,6 +141,8 @@ pub struct DynamicLayout<'a> {
     pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub plt_sec: Option<OutputSectionId>,
     pub plt_header_size: u64,
+    /// A loader will run: a library, or an executable with an interpreter.
+    pub loader: bool,
 }
 
 impl DynamicLayout<'_> {
@@ -206,6 +208,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 plt_map: &dynamic.metadata.plt_map,
                 plt_sec: dynamic.layout.plt.map(|plt| plt.code),
                 plt_header_size: dynamic.layout.plt.map_or(0, |plt| plt.header_size),
+                loader: dynamic.metadata.shared || dynamic.layout.interp_sec.is_some(),
             }),
             deletions: &layout.relocations.deletions,
             gp_addr: layout.synthetic.gp_addr,
