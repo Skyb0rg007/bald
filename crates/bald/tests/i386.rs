@@ -641,6 +641,35 @@ fn i386_shared_library_is_usable_by_both_linkers() {
     assert_eq!(ran.status.code(), Some(0));
 }
 
+/// REL keeps a dynamic relocation's addend in the word itself, and the
+/// loader adds the symbol to it. A word naming a preemptible export must hold
+/// only the addend, even when the addend is zero, or the loader counts the
+/// symbol twice. The relocation pass and the dynamic writer both store that
+/// word, concurrently, so each has to store the addend.
+#[test]
+fn i386_symbolic_words_in_a_shared_library_hold_only_their_addends() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let mut t = T::new();
+    t.cc(
+        "lib.c",
+        "int common_var __attribute__((common));\nint bss_var;\nint data_var = 5;\n\
+         int array[4];\n\
+         int *words[4] = { &common_var, &bss_var, &data_var, &array[2] };\n",
+        true,
+    );
+    let lib = t.link_ok("lib.so", &["-shared"]);
+    let at = bald_test_support_base::elf_tools::sym_addr(&lib, "words");
+    let bytes = bald_test_support_base::elf_tools::read_at_va(&lib, at, 16);
+    let words: Vec<u32> = bytes
+        .chunks(4)
+        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+        .collect();
+    assert_eq!(words, [0, 0, 0, 8], "in-place addends of `words`");
+}
+
 /// Unwinding through a bald-linked 32-bit image: `.eh_frame_hdr`'s search
 /// table is what the unwinder reads, and a wrong one produces one frame
 /// where there should be several.

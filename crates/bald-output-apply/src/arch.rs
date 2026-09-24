@@ -11,7 +11,7 @@ use bald_elf::{
     R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
 };
 use bald_elf_abi::Rela;
-use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
+use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_reloc::got_target;
@@ -155,6 +155,31 @@ pub(super) fn apply_aarch64<const BE: bool>(
     )
 }
 
+/// The dynamic writer's rule for a symbolic word relocation on a REL
+/// target: an import with no canonical address in this image, or a
+/// preemptible export. Only an allocated word gets a dynamic relocation; a
+/// debug section's keeps S + A. The writer stores the addend in the word
+/// while this pass runs, so the pass must store the same addend.
+fn symbolic_word(
+    job: &Job,
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    global: Option<GlobalId>,
+    symbol: i64,
+) -> bool {
+    obj.sections[job.section.section().index()].sh_flags & bald_elf::SHF_ALLOC != 0
+        && global
+            .zip(layout.dynamic.as_ref())
+            .is_some_and(|(global, dynamic)| {
+                dynamic.preemptible.contains(&global)
+                    || matches!(
+                        resolution.globals[global.index()].def,
+                        bald_resolve_types::Definition::Dynamic { .. }
+                    ) && (dynamic.shared || symbol == 0)
+            })
+}
+
 /// Apply one i386 relocation. Inlining retains the compile-time removal of
 /// this path from AArch64 and x86-64 instantiations of the outer loop.
 #[inline(always)]
@@ -183,12 +208,26 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
         }
         _ => None,
     };
+    // A word the loader binds symbolically holds just its addend (REL).
+    let global = (input.sym_idx >= input.obj.first_global).then(|| {
+        input.resolution.file_globals[input.job.section.file().index()]
+            [input.sym_idx - input.obj.first_global]
+    });
+    let symbolic = input.rtype == bald_elf::R_386_32
+        && symbolic_word(
+            input.job,
+            input.obj,
+            input.resolution,
+            input.layout,
+            global,
+            input.symbol,
+        );
     i386::apply(
         dst,
         i386::ApplyInput {
             offset: input.off,
             rtype: input.rtype,
-            symbol: input.symbol,
+            symbol: if symbolic { 0 } else { input.symbol },
             addend: input.addend,
             place: input.place,
             thread_pointer: input.thread_pointer,
@@ -291,20 +330,8 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         });
     let place_symbol =
         sym_idx < obj.first_global && obj.symbols[sym_idx].sym_type() != bald_elf::STT_FUNC;
-    // The dynamic writer's rule for a symbolic ABS32: an import with no
-    // canonical address in this image, or a preemptible export. Only an
-    // allocated word gets a dynamic relocation; a debug section's keeps S + A.
     let symbolic = matches!(rtype, bald_elf::R_ARM_ABS32 | bald_elf_arm::R_ARM_TARGET1)
-        && obj.sections[job.section.section().index()].sh_flags & bald_elf::SHF_ALLOC != 0
-        && global
-            .zip(layout.dynamic.as_ref())
-            .is_some_and(|(global, dynamic)| {
-                dynamic.preemptible.contains(&global)
-                    || matches!(
-                        resolution.globals[global.index()].def,
-                        bald_resolve_types::Definition::Dynamic { .. }
-                    ) && (dynamic.shared || symbol == 0)
-            });
+        && symbolic_word(job, obj, resolution, layout, global, symbol);
     let thumb_target = !plt_entry
         && branch::target_is_thumb(branch::is_thumb_reloc(rtype), s as u64, place_symbol);
     bald_output_apply_arm::apply::<BE>(
