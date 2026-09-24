@@ -25,6 +25,7 @@ use bald_reloc_scan_ppc32::calls::Calls;
 
 use bald_aarch64_errata::Errata;
 
+use bald_layout_bin::rebin::{CodeRebin, RelaxationCycle};
 use bald_layout_build_options::{BuildOptions, build_options};
 
 fn relax_state<'a, 'link>(layout: &'a Layout<'link>) -> relax::RelaxLayout<'a, 'link> {
@@ -233,8 +234,24 @@ fn compute_inner<'link>(
         Arch::Aarch64 | Arch::Aarch64Be => retry.errata,
         _ => Errata::default(),
     };
+    // Relaxation passes re-bin only code, into a copy of this binning.
+    let rebin = ((retry.arch.is_riscv() && retry.relax) || retry.loongarch.is_some())
+        .then(|| {
+            let b = &plan.build_inputs;
+            let o = &plan.build_options;
+            CodeRebin::new(
+                b.storage,
+                cache,
+                files,
+                b.discarded,
+                o.bin_core,
+                &o.bin_finish,
+            )
+        })
+        .flatten();
     let mut retained = Retained {
-        prepared: (long || errata.any()).then(|| prepared.duplicate(plan.build_inputs.storage)),
+        prepared: (long || errata.any() || rebin.is_some())
+            .then(|| prepared.duplicate(plan.build_inputs.storage)),
         keep: errata.any(),
     };
     // A layout retained for thunk planning only needs addresses; the
@@ -266,6 +283,7 @@ fn compute_inner<'link>(
             resolution,
             layout,
             relr_size_hint,
+            retained.prepared.take().zip(rebin),
             |layout, _| planner.plan(relax_state(layout)),
         );
     }
@@ -278,6 +296,7 @@ fn compute_inner<'link>(
             resolution,
             layout,
             relr_size_hint,
+            retained.prepared.take().zip(rebin),
             |layout, resolution| {
                 bald_layout_relax_loongarch64::plan_layout(files, resolution, layout, relax)
             },
@@ -654,6 +673,7 @@ fn relax_layout<'link>(
     resolution: &mut Resolution<'link>,
     unrelaxed: Layout<'link>,
     relr_size_hint: u64,
+    rebin: Option<(Prepared<'link>, CodeRebin<'_, 'link>)>,
     mut plan: impl FnMut(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
 ) -> Result<Layout<'link>> {
     let mut dels = plan(&unrelaxed, resolution)?;
@@ -661,7 +681,17 @@ fn relax_layout<'link>(
         return Ok(unrelaxed);
     }
     let mut cycle = RelaxationCycle::new(dels.clone());
+    let mut previous = unrelaxed;
     loop {
+        let prepared = match &rebin {
+            Some((first, rebin)) => rebin
+                .rebin(&dels, &first.bin, &mut previous.sections.merge_writes)?
+                .map(|bin| Prepared {
+                    bin,
+                    shape: first.shape.clone(),
+                }),
+            None => None,
+        };
         let layout = build(
             diagnostics,
             cache,
@@ -669,50 +699,19 @@ fn relax_layout<'link>(
             options,
             resolution,
             dels,
-            None,
+            prepared,
             relr_size_hint,
         )?;
         let next = plan(&layout, resolution)?;
         if next == layout.relocations.deletions {
             return Ok(layout);
         }
+        previous = layout;
         anyhow::ensure!(
             !cycle.repeats(&next),
             "relaxation does not converge: deletion plans form a cycle"
         );
         dels = next;
-    }
-}
-
-// Brent's cycle detection retains one exact plan, avoiding a growing history
-// of section maps. Alignment padding can change without changing the number
-// of deletions; neither that count nor a pass limit establishes convergence.
-struct RelaxationCycle<T> {
-    checkpoint: T,
-    distance: usize,
-    window: usize,
-}
-
-impl<T: Clone + Eq> RelaxationCycle<T> {
-    fn new(checkpoint: T) -> Self {
-        Self {
-            checkpoint,
-            distance: 0,
-            window: 1,
-        }
-    }
-
-    fn repeats(&mut self, next: &T) -> bool {
-        self.distance += 1;
-        if *next == self.checkpoint {
-            return true;
-        }
-        if self.distance == self.window {
-            self.checkpoint.clone_from(next);
-            self.window = self.window.saturating_mul(2);
-            self.distance = 0;
-        }
-        false
     }
 }
 
@@ -745,19 +744,22 @@ fn build<'link>(
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
     deletions: Deletions,
-    pre: Option<bald_layout_bin_types::PreLayout<'link>>,
+    prepared: Option<Prepared<'link>>,
     relr_size_hint: u64,
 ) -> Result<Layout<'link>> {
-    let prepared = prepare(
-        diagnostics,
-        cache,
-        inputs,
-        options,
-        resolution,
-        &deletions,
-        pre,
-        relr_size_hint,
-    )?;
+    let prepared = match prepared {
+        Some(prepared) => prepared,
+        None => prepare(
+            diagnostics,
+            cache,
+            inputs,
+            options,
+            resolution,
+            &deletions,
+            None,
+            relr_size_hint,
+        )?,
+    };
     finish(
         diagnostics,
         cache,
@@ -972,25 +974,6 @@ fn finish<'link>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn relaxation_can_change_equal_sized_plans_beyond_sixteen_passes() {
-        let mut cycle = RelaxationCycle::new(vec![(0, 4)]);
-        for offset in 1..128 {
-            assert!(!cycle.repeats(&vec![(offset, 4)]));
-        }
-    }
-
-    #[test]
-    fn relaxation_detects_cycles_after_a_nonrepeating_prefix() {
-        for period in 2..32 {
-            let mut cycle = RelaxationCycle::new(0);
-            for state in 1..100 {
-                assert!(!cycle.repeats(&state));
-            }
-            assert!((0..256).any(|step| cycle.repeats(&(100 + step % period))));
-        }
-    }
 
     #[test]
     fn final_elf_program_header_count_stops_before_pn_xnum() {

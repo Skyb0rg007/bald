@@ -2108,6 +2108,7 @@ dependencies = [
 name = "bald-layout-bin-types"
 version = "0.1.0"
 dependencies = [
+ "bald-elf",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-classify",

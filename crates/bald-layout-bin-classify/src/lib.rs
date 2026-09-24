@@ -108,7 +108,9 @@ impl<'link> ChunkLookup<'link> {
 /// reads only the parsed sections, the comdat masks, and --strip-debug —
 /// nothing resolution computes. Valid for exactly one bin_sections call
 /// with empty deletions and the same discard masks (gc-sections and riscv
-/// relaxation both invalidate it; callers pass None there).
+/// relaxation both invalidate it; callers pass None there). Relaxation's
+/// code-only re-binning reuses a clone: packing applies the deletions.
+#[derive(Clone)]
 pub struct PreClass<'link> {
     pub per_file: Vec<PreFile<'link>>,
 }

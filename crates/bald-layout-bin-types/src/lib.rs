@@ -90,6 +90,54 @@ impl<'link> Bin<'link> {
     }
 }
 
+impl<'link> Bin<'link> {
+    /// Move the code placements of `core`, a re-binning of the same inputs
+    /// under other deletions, into this binning, with the sizes of the code
+    /// output sections. Relaxation deletes code bytes only, so nothing else
+    /// a binning decides can differ. `false` (and this binning is unusable)
+    /// when `core` places a section elsewhere.
+    pub fn graft_code(&mut self, core: &BinCore<'link>) -> bool {
+        use bald_elf::SHF_EXECINSTR;
+        use rayon::prelude::*;
+        let code: Vec<bool> = core
+            .outsecs
+            .secs
+            .iter()
+            .map(|section| section.flags & SHF_EXECINSTR != 0)
+            .collect();
+        for (index, section) in core.outsecs.secs.iter().enumerate() {
+            let Some(mine) = self.outsecs.secs.get_mut(index) else {
+                return false;
+            };
+            if mine.name != section.name {
+                return false;
+            }
+            if code[index] {
+                mine.size = section.size;
+                mine.align = section.align;
+            }
+        }
+        self.placements
+            .par_iter_mut()
+            .zip(&core.placements)
+            .all(|(mine, theirs)| {
+                mine.len() == theirs.len()
+                    && mine.iter_mut().zip(theirs.iter()).all(|(mine, theirs)| {
+                        let Some(output) = theirs.out_sec.output_section() else {
+                            return true;
+                        };
+                        if mine.out_sec != theirs.out_sec {
+                            return false;
+                        }
+                        if code[output.index()] {
+                            mine.offset = theirs.offset;
+                        }
+                        true
+                    })
+            })
+    }
+}
+
 /// What main managed to precompute concurrently with resolution, for the
 /// first layout pass. Non-gc links get the whole BinCore (discard masks
 /// are final before resolve); gc-sections links get the name-heavy

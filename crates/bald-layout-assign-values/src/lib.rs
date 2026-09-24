@@ -542,17 +542,25 @@ fn assembler_local(name_tail: &[u8]) -> bool {
     name_tail.starts_with(b".L") || name_tail.starts_with(b"L0\x01\0")
 }
 
+/// The machines whose links delete instruction bytes and lay out again
+/// until the deletions settle (RISC-V and LoongArch), and whose objects are
+/// mostly assembler temporaries.
+#[inline]
+fn relaxing_machine(machine: u16) -> bool {
+    machine == bald_elf::EM_RISCV || machine == bald_elf::EM_LOONGARCH
+}
+
 pub fn build_file_symbols<'link>(
     context: &FileSymbolContext<'_, 'link, '_>,
 ) -> Vec<FileSymbols<'link>> {
-    // RISC-V relaxation repeats assignment between serial planning passes.
-    // Batch short file tasks so idle workers do not repeatedly steal tiny
-    // jobs. Leave at least one batch per worker and retain fine splitting
-    // for the other backends.
+    // RISC-V and LoongArch relaxation repeats assignment between serial
+    // planning passes. Batch short file tasks so idle workers do not
+    // repeatedly steal tiny jobs. Leave at least one batch per worker and
+    // retain fine splitting for the other backends.
     let files_per_task = if context
         .files
         .first()
-        .is_some_and(|f| f.e_machine == bald_elf::EM_RISCV)
+        .is_some_and(|f| relaxing_machine(f.e_machine))
     {
         (context.files.len() / rayon::current_num_threads()).clamp(1, 4)
     } else {
@@ -564,7 +572,7 @@ pub fn build_file_symbols<'link>(
         .with_min_len(files_per_task)
         .enumerate()
         .map(|(file_index, object)| {
-            if object.e_machine == bald_elf::EM_RISCV
+            if relaxing_machine(object.e_machine)
                 && object.first_global >= 4096
                 && !context.deletions.is_empty()
             {
@@ -592,12 +600,13 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
     // SAFETY: both output records are smaller than each Sym in the
     // already-valid symbol table supplying this count.
     let local_capacity = object.first_global.min(object.symbols.len());
-    // RISC-V assemblers retain many temporary labels for paired
-    // relocations. They need values but never output symbol records.
-    // Start their output records small; price the remaining names only if
-    // actual emitted locals exhaust this space. Temporary labels need no
-    // extra counting pass and cannot overflow a compact worker arena.
-    let local_record_capacity = if object.e_machine == bald_elf::EM_RISCV
+    // RISC-V and LoongArch assemblers retain many temporary labels (`.L`,
+    // `L0^A`) for paired relocations. They need values but never output
+    // symbol records. Start their output records small; price the remaining
+    // names only if actual emitted locals exhaust this space. Temporary
+    // labels need no extra counting pass and cannot overflow a compact
+    // worker arena.
+    let local_record_capacity = if relaxing_machine(object.e_machine)
         && context.prep.emit_symtab
         && !context.discard_locals
     {

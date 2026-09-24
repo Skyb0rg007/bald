@@ -198,7 +198,17 @@ pub(super) fn bin<'link>(
         debug_assert_eq!(ps.merge_inputs, merge_inputs);
     }
     let prescanned: Option<PreDedup<'link>>;
-    if let Some(MergePreparation::Deduplicated(ps)) = prescanned_in {
+    if let Some(MergePreparation::Skip) = prescanned_in {
+        fold(
+            &mut outsecs,
+            &mut chunk_places,
+            &mut property_inputs,
+            &mut riscv_attribute_inputs,
+            &mut has_eh_frame,
+            &mut sec_cache,
+        );
+        prescanned = None;
+    } else if let Some(MergePreparation::Deduplicated(ps)) = prescanned_in {
         fold(
             &mut outsecs,
             &mut chunk_places,

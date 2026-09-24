@@ -113,33 +113,34 @@ pub fn assign_addresses<'link>(
         },
         &deletions,
     );
-    // Reuse the compact record path during repeated RISC-V assignment too.
-    // Its ordinary-section fast path applies the shared relaxation remapper;
-    // special definitions retain the general resolver. Other architectures
-    // keep their established giant-table gate and non-relaxed specialization.
+    // Reuse the compact record path during repeated RISC-V and LoongArch
+    // assignment too. Its ordinary-section fast path applies the shared
+    // relaxation remapper; special definitions retain the general resolver.
+    // Other architectures keep their established giant-table gate and
+    // non-relaxed specialization.
+    let relaxing = options.sections.arch.is_riscv() || options.sections.arch.is_loongarch();
     let fast_regular_globals = prep.emit_symtab
         && !prep.record_origins
-        && (options.sections.arch.is_riscv()
+        && (relaxing
             || (bald_performance_policy::symbols::PRODUCTION
                 .fast_global_records(resolution.globals.len())
                 && deletions.is_empty()));
-    // Resolving a small run of RISC-V globals is cheaper than scheduling a
-    // separate task for each subdivision, especially after GC discards most
-    // definitions and relaxation repeats this pass.
-    let symbols_per_task = if options.sections.arch.is_riscv()
-        && resolution.globals.len() / rayon::current_num_threads() >= 128
-    {
-        128
-    } else {
-        1
-    };
+    // Resolving a small run of RISC-V or LoongArch globals is cheaper than
+    // scheduling a separate task for each subdivision, especially after GC
+    // discards most definitions and relaxation repeats this pass.
+    let symbols_per_task =
+        if relaxing && resolution.globals.len() / rayon::current_num_threads() >= 128 {
+            128
+        } else {
+            1
+        };
     let mut global_records = if prep.emit_symtab {
         if fast_regular_globals {
             GlobalRecords::Fast(collect_global_records(
                 &mut resolution.globals,
                 symbols_per_task,
                 |index, global| {
-                    if options.sections.arch.is_riscv() {
+                    if relaxing {
                         resolve_context.resolve_fast::<true>(index, global)
                     } else {
                         resolve_context.resolve_fast::<false>(index, global)

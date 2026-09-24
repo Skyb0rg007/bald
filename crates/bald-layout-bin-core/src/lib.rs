@@ -45,6 +45,10 @@ pub enum MergePreparation<'a, 'link> {
         loaded_indices: &'a [usize],
         scans: &'a bald_layout_bin_merge_scan::MergePipeline<'link>,
     },
+    /// No merge work at all: relaxation re-bins only to learn where its
+    /// shrunken code lands, and keeps every other placement (see
+    /// `bald_layout_bin_types::Bin::graft_code`).
+    Skip,
 }
 
 /// Classify input sections, fold them into output sections, and scatter their

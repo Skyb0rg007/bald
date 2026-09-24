@@ -5,6 +5,7 @@
 
 use bald_layout_bin_ordering as ordering;
 mod properties;
+pub mod rebin;
 
 use anyhow::Result;
 
