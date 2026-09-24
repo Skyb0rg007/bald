@@ -6,9 +6,11 @@
 
 Each --linker is NAME=COMMAND; the corpus arguments, -o and a fresh output
 path are appended. The first linker also links CORPUS/libbig.so for the dyn
-kind, outside timing. Every round runs each linker once in a rotated order
-after one discarded warm-up round, with BALD_CACHE=0 and a removed output.
-The report gives median and minimum wall time and median child CPU time;
+kind, outside timing. After one discarded warm-up round, every round runs
+each linker once in a seeded order-balanced sequence (bench_stats), with
+BALD_CACHE=0 and a removed output. The report gives median and minimum wall
+time, median child CPU time, and each later linker's paired wall-time ratio
+to the first with a round-resampling bootstrap 95% interval;
 pass --no-fork to linkers that fork (bald, mold) so their CPU time is the
 waited process's. Cross targets need no -m: the arguments carry it.
 
@@ -35,10 +37,7 @@ import sys
 import tempfile
 import time
 
-
-def rotated(items: list, round_index: int) -> list:
-    k = round_index % len(items) if items else 0
-    return items[k:] + items[:k]
+import bench_stats
 
 
 def link_arguments(corpus: Path, kind: str) -> list[str]:
@@ -104,17 +103,23 @@ def verify(corpus: Path, manifest: dict, linkers: list, scratch: Path, environme
 
 
 def bench(corpus: Path, kinds: list[str], linkers: list, runs: int, scratch: Path, environment: dict) -> None:
+    commands = dict(linkers)
+    names = [name for name, _ in linkers]
     for kind in kinds:
         if not (corpus / 'links' / f'{kind}.args').exists():
             continue
         wall, cpu, failed = {}, {}, set()
-        for round_index in range(runs + 1):
-            for name, command in rotated(linkers, round_index):
+        key = f'{corpus.name}-{kind}'
+        # One discarded warm-up round, then seeded order-balanced rounds.
+        orders = [tuple(names)] + (bench_stats.balanced_arm_orders(names, runs, key) if len(names) > 1
+                                   else [tuple(names)] * runs)
+        for round_index, order in enumerate(orders):
+            for name in order:
                 if name in failed:
                     continue
                 before = resource.getrusage(resource.RUSAGE_CHILDREN)
                 started = time.perf_counter()
-                result = link(command, corpus, kind, scratch / f'{kind}-{name}', environment)
+                result = link(commands[name], corpus, kind, scratch / f'{kind}-{name}', environment)
                 elapsed = (time.perf_counter() - started) * 1000
                 after = resource.getrusage(resource.RUSAGE_CHILDREN)
                 if result.returncode:
@@ -125,10 +130,17 @@ def bench(corpus: Path, kinds: list[str], linkers: list, runs: int, scratch: Pat
                     cpu.setdefault(name, []).append(
                         (after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime) * 1000)
         row = f'{corpus.name:14} {kind:7}'
-        for name, _ in linkers:
+        for name in names:
             samples = wall.get(name)
             row += f'  {name}: ' + (f'{statistics.median(samples):7.1f} ms (min {min(samples):7.1f}, '
                                     f'cpu {statistics.median(cpu[name]):7.0f})' if samples else 'FAIL')
+        # Each later linker against the first, paired by round.
+        first = wall.get(names[0])
+        for name in names[1:]:
+            samples = wall.get(name)
+            if first and samples and len(first) == len(samples):
+                point, low, high = bench_stats.paired_ratio(first, samples, f'{key}-{name}')
+                row += f'  {name}/{names[0]} {point:.3f} [{low:.3f}, {high:.3f}]'
         print(row, flush=True)
 
 

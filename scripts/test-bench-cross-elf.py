@@ -64,10 +64,6 @@ class GeneratorTests(unittest.TestCase):
 
 
 class HarnessTests(unittest.TestCase):
-    def test_rounds_rotate_the_linker_order(self):
-        items = ['a', 'b', 'c']
-        self.assertEqual([BENCH.rotated(items, r)[0] for r in range(4)], ['a', 'b', 'c', 'a'])
-
     def test_a_crash_is_never_a_plausible_run(self):
         self.assertTrue(BENCH.plausible((0, '123\n')))
         self.assertTrue(BENCH.plausible((1, '124\n')))
