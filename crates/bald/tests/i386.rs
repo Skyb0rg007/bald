@@ -909,3 +909,175 @@ fn i386_output_agrees_with_ld() {
         );
     }
 }
+
+/// A directory whose `ld` is bald, for linking through the compiler driver.
+fn bald_ld_dir(t: &T) -> PathBuf {
+    let dir = t.path("bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_file(dir.join("ld"));
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), dir.join("ld")).unwrap();
+    dir
+}
+
+/// General- and local-dynamic TLS: an executable relaxes both to local-exec
+/// (a static one has no `___tls_get_addr` to call), in the `call@PLT` and the
+/// `-fno-plt` forms with the GOT base in any register; a shared library keeps
+/// them, with local-dynamic offsets counted from the start of its TLS block.
+#[test]
+fn i386_dynamic_tls_models_relax_in_executables_and_count_from_the_block() {
+    if !tools() || glibc32().is_none() {
+        eprintln!("skipping: needs 32-bit x86 glibc");
+        return;
+    }
+    let t = T::new();
+    let bin = bald_ld_dir(&t);
+    let program = t.path("tls.c");
+    std::fs::write(
+        &program,
+        r#"
+#include <stdio.h>
+__thread int gd_var = 5;
+static __thread int ld_a = 11, ld_b = 22;
+__attribute__((noinline)) int *gd_addr(void) { return &gd_var; }
+__attribute__((noinline)) int ld_sum(void) { ld_a++; return ld_a + ld_b; }
+int main(void) {
+    *gd_addr() += 1;
+    int first = ld_sum();
+    printf("%d %d\n", gd_var, first);
+    return gd_var == 6 && first == 34 && ld_sum() == 35 ? 0 : 1;
+}
+"#,
+    )
+    .unwrap();
+    for plt in ["-fplt", "-fno-plt"] {
+        for mode in ["-static", "-pie"] {
+            let exe = t.path("tls");
+            let output = Command::new("gcc")
+                .arg(format!("-B{}", bin.display()))
+                .args([
+                    "-m32",
+                    "-O1",
+                    "-fPIC",
+                    "-ftls-model=global-dynamic",
+                    plt,
+                    mode,
+                    "-o",
+                ])
+                .arg(&exe)
+                .arg(&program)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{plt} {mode}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(run(&exe).status.code(), Some(0), "{plt} {mode}");
+        }
+    }
+
+    let library = t.path("libldtls.so");
+    let source = t.path("ldtls.c");
+    std::fs::write(
+        &source,
+        "static __thread int a = 11, b = 22;\nvoid bump(int x) { a += x; b += x; }\nint sum(void) { return a + b; }\n",
+    )
+    .unwrap();
+    let output = Command::new("gcc")
+        .arg(format!("-B{}", bin.display()))
+        .args([
+            "-m32",
+            "-O1",
+            "-fPIC",
+            "-ftls-model=local-dynamic",
+            "-shared",
+            "-o",
+        ])
+        .arg(&library)
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let main = t.path("main.c");
+    std::fs::write(
+        &main,
+        "int sum(void); void bump(int);\nint main(void) { bump(1); return sum() == 35 ? 0 : 1; }\n",
+    )
+    .unwrap();
+    let exe = t.path("uses-ldtls");
+    let status = Command::new("gcc")
+        .args(["-m32", "-o"])
+        .arg(&exe)
+        .arg(&main)
+        .arg(&library)
+        .arg(format!("-Wl,-rpath,{}", t.path("").display()))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(run(&exe).status.code(), Some(0));
+}
+
+/// With enough merged strings the applier takes its merge-first loop; its
+/// shortcuts are x86-64 type numbers, and R_386_32 must not be applied as an
+/// eight-byte R_X86_64_64 over the word after it.
+#[test]
+fn i386_absolute_words_into_many_merged_strings_keep_their_neighbours() {
+    if !tools() {
+        eprintln!("skipping: host cannot build and run 32-bit x86 programs");
+        return;
+    }
+    let t = T::new();
+    let mut asm = String::from(".section .rodata.str1.1,\"aMS\",@progbits,1\n");
+    for i in 0..70_000 {
+        asm.push_str(&format!("s{i}: .asciz \"string-{i}\"\n"));
+    }
+    asm.push_str(".data\n.globl table\ntable:\n");
+    for i in (0..70_000).step_by(7_000) {
+        asm.push_str(&format!(".long s{i}\n.long 0x11223344\n"));
+    }
+    asm.push_str(".text\n.globl _start\n_start:\n movl $1,%eax\n xorl %ebx,%ebx\n int $0x80\n");
+    let source = t.path("strings.s");
+    std::fs::write(&source, asm).unwrap();
+    let object = t.path("strings.o");
+    assert!(
+        Command::new("as")
+            .args(["--32", "-o"])
+            .arg(&object)
+            .arg(&source)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let exe = t.path("strings");
+    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["-m", "elf_i386", "-o"])
+        .arg(&exe)
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let data = Command::new("objcopy")
+        .args(["-O", "binary", "--only-section=.data"])
+        .arg(&exe)
+        .arg("/dev/stdout")
+        .output()
+        .unwrap()
+        .stdout;
+    let words: Vec<u32> = data
+        .chunks_exact(4)
+        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+        .collect();
+    assert_eq!(words.len(), 20);
+    for pair in words.chunks_exact(2) {
+        assert_ne!(pair[0], 0);
+        assert_eq!(pair[1], 0x1122_3344);
+    }
+}

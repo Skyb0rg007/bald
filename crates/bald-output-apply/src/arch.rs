@@ -189,6 +189,7 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
             addend: input.addend,
             place: input.place,
             thread_pointer: input.thread_pointer,
+            tls_base: input.layout.tls_vaddr as i64,
             // The base PIC code holds in %ebx: `.got.plt` when there is a
             // PLT, `.got` otherwise — `_GLOBAL_OFFSET_TABLE_`'s address.
             got: input.layout.got_base as i64,

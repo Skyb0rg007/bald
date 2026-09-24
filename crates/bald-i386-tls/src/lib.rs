@@ -1,0 +1,100 @@
+//! i386 general- and local-dynamic TLS sequences an executable relaxes to
+//! local-exec, as GNU ld and mold do.
+//!
+//! An executable knows its own TLS layout, and a static one has no
+//! `___tls_get_addr` to call at all (libc.a does not provide it), so the
+//! `lea` + call pair that asks the runtime for a variable's address becomes a
+//! read of the thread pointer plus a constant. The scan (which then allocates
+//! no GOT entry and leaves the call's symbol alone) and the applier decide
+//! with the same function, so they cannot disagree.
+
+use bald_elf::{R_386_GOT32, R_386_GOT32X, R_386_PC32, R_386_PLT32, R_386_TLS_GD, R_386_TLS_LDM};
+use bald_elf_abi::Rela;
+
+/// How the sequence calls `___tls_get_addr`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Call {
+    /// `call ___tls_get_addr@PLT` (e8 rel32), after a 7-byte GD `lea`
+    /// (`8d 04 1d`) or a 6-byte LD `lea` (`8d 83`).
+    Direct,
+    /// `call *___tls_get_addr@GOT(%ebx)` (ff 93 disp32), after a 6-byte
+    /// `lea` (`8d 83`) — `-fno-plt` code.
+    Indirect,
+}
+
+/// The call form of a relaxable sequence whose GD or LDM relocation is
+/// `relas[index]`, or None when the bytes are not the sequence the psABI
+/// describes (then the sequence is kept and gets its GOT entry).
+pub fn relaxable(sec: &[u8], relas: &[Rela], index: usize) -> Option<Call> {
+    let rela = &relas[index];
+    let next = relas.get(index + 1)?;
+    let off = usize::try_from(rela.r_offset).ok()?;
+    let gd = match rela.rtype() {
+        R_386_TLS_GD => true,
+        R_386_TLS_LDM => false,
+        _ => return None,
+    };
+    let at = |start: usize, bytes: &[u8]| sec.get(start..start + bytes.len()) == Some(bytes);
+    let call = match next.rtype() {
+        R_386_PLT32 | R_386_PC32 => Call::Direct,
+        R_386_GOT32 | R_386_GOT32X => Call::Indirect,
+        _ => return None,
+    };
+    // Every form's `lea` ends 4 bytes after its field, where the call
+    // starts: `e8 rel32` puts the call's field 1 byte in, `ff /2 disp32` 2.
+    // Compilers keep the GOT base in any register (`%edx` as often as
+    // `%ebx`); the GD form ahead of a direct call is the SIB `lea` of
+    // `x@tlsgd(,%ebx,1)`.
+    let base_lea = |start: usize| {
+        at(start, &[0x8d])
+            && sec
+                .get(start + 1)
+                .is_some_and(|m| m & 0xf8 == 0x80 && m & 7 != 4)
+    };
+    let (lea_ok, lea_len) = match (gd, call) {
+        (true, Call::Direct) => (off >= 3 && at(off - 3, &[0x8d, 0x04, 0x1d]), 3),
+        _ => (off >= 2 && base_lea(off - 2), 2),
+    };
+    let call_ok = match call {
+        Call::Direct => at(off + 4, &[0xe8]) && next.r_offset == (off + 5) as u64,
+        Call::Indirect => {
+            let base = sec.get(off - 1).map_or(0, |m| m & 7);
+            at(off + 4, &[0xff, 0x90 | base]) && next.r_offset == (off + 6) as u64
+        }
+    };
+    let ok = lea_ok && call_ok && off >= lea_len;
+    ok.then_some(call)
+}
+
+/// Rewrite a relaxable GD sequence whose relocation field is at `off`:
+/// `%eax` becomes the thread pointer plus `tp_offset` (negative on i386,
+/// whose thread pointer is the end of the TLS block).
+pub fn gd_to_le(dst: &mut [u8], off: usize, call: Call, tp_offset: i32) {
+    const INSN: [u8; 6] = [0x65, 0xa1, 0, 0, 0, 0]; // mov %gs:0, %eax
+    let start = match call {
+        Call::Direct => off - 3,
+        Call::Indirect => off - 2,
+    };
+    dst[start..start + 6].copy_from_slice(&INSN);
+    dst[start + 6..start + 8].copy_from_slice(&[0x81, 0xc0]); // add $imm32, %eax
+    dst[start + 8..start + 12].copy_from_slice(&tp_offset.to_le_bytes());
+}
+
+/// Rewrite a relaxable LD sequence: `%eax` becomes the start of the TLS
+/// block, from which each `R_386_TLS_LDO_32` offset counts.
+pub fn ld_to_le(dst: &mut [u8], off: usize, call: Call, block_size: u32) {
+    let start = off - 2;
+    dst[start..start + 6].copy_from_slice(&[0x65, 0xa1, 0, 0, 0, 0]); // mov %gs:0, %eax
+    match call {
+        // sub $imm32, %eax (short form): 11 bytes in all.
+        Call::Direct => {
+            dst[start + 6] = 0x2d;
+            dst[start + 7..start + 11].copy_from_slice(&block_size.to_le_bytes());
+        }
+        // sub $imm32, %eax (modrm form): 12 bytes, as the indirect call.
+        Call::Indirect => {
+            dst[start + 6..start + 8].copy_from_slice(&[0x81, 0xe8]);
+            dst[start + 8..start + 12].copy_from_slice(&block_size.to_le_bytes());
+        }
+    }
+}

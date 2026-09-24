@@ -1130,6 +1130,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-i386-tls"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-elf-abi",
+]
+
+[[package]]
 name = "bald-icf"
 version = "0.1.0"
 dependencies = [
@@ -3298,6 +3306,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-i386",
  "bald-elf-sh4",
+ "bald-i386-tls",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -3307,6 +3316,7 @@ dependencies = [
  "bald-output-apply-i386",
  "bald-output-apply-ppc64",
  "bald-output-apply-riscv64",
+ "bald-output-apply-routing",
  "bald-output-apply-sh4",
  "bald-output-apply-types",
  "bald-output-apply-util",
@@ -3402,6 +3412,20 @@ dependencies = [
  "bald-resolve-types",
  "bald-riscv-encoding",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-apply-routing"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-i386-tls",
+ "bald-input-types",
+ "bald-output-apply-sh4",
+ "bald-output-apply-types",
+ "bald-reloc",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -4848,6 +4872,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-i386",
  "bald-error",
+ "bald-i386-tls",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",

@@ -81,7 +81,6 @@ impl GotTable {
     pub fn new(arch: bald_elf::Arch) -> GotTable {
         GotTable {
             word: arch.word_size(),
-            size: if arch == bald_elf::Arch::Ppc64 { 8 } else { 0 }, // .got[0] = .TOC.
             ..Default::default()
         }
     }

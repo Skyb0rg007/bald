@@ -56,6 +56,10 @@ pub fn collect(
     } = pre;
 
     let mut got = GotTable::new(scan_options.arch);
+    // ppc64 reserves `.got[0]` for the TOC pointer, `.TOC.`.
+    if scan_options.arch == bald_elf::Arch::Ppc64 {
+        got.size = 8;
+    }
     let mut iplt = IpltTable::default();
     let mut import_flags = FxHashMap::default();
     let mut import_order = Vec::new();
