@@ -477,10 +477,11 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
 /// Accept a linker emulation name for one of bald's supported targets.
 pub fn check_emulation(emu: &str) -> Result<()> {
     match emu {
-        "elf_x86_64" | "i386pep" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386" => {
-            Ok(())
-        }
-        other => bail!("unsupported emulation {other} (x86-64/PE64, aarch64, riscv64, i386)"),
+        "elf_x86_64" | "i386pep" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386"
+        | "elf64loongarch" => Ok(()),
+        other => bail!(
+            "unsupported emulation {other} (x86-64/PE64, aarch64, riscv64, i386, loongarch64)"
+        ),
     }
 }
 

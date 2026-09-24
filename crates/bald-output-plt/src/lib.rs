@@ -278,6 +278,52 @@ pub fn write_plt_riscv64(
     }
 }
 
+/// Write the LoongArch PLT, the shape mold and GNU ld use: a 32-byte PLT0
+/// and 16-byte `pcalau12i`/`ld.d`/`jirl`/`break` entries. Like riscv64,
+/// .got.plt reserves two loader-filled words ([0] `_dl_runtime_resolve`,
+/// [1] link map) and each entry's slot starts out pointing at PLT0.
+pub fn write_plt_loongarch64(
+    out: &mut [u8],
+    symbols: PltSymbols<'_>,
+    plt: &OutputSection,
+    gp: &OutputSection,
+    rp: &OutputSection,
+) {
+    let arch = Arch::LoongArch64;
+    let p0 = plt.offset as usize;
+    for (k, word) in bald_elf_loongarch::plt0(gp.addr, plt.addr)
+        .iter()
+        .enumerate()
+    {
+        write32(out, p0 + k * 4, *word);
+    }
+    let reserved = arch.got_plt_reserved();
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
+        let entry_addr = plt.addr + 32 + i as u64 * 16;
+        let slot_addr = gp.addr + (reserved + i as u64) * 8;
+        let e = (plt.offset + 32 + i as u64 * 16) as usize;
+        for (k, word) in bald_elf_loongarch::plt_entry(slot_addr, entry_addr)
+            .iter()
+            .enumerate()
+        {
+            write32(out, e + k * 4, *word);
+        }
+        write64(
+            out,
+            (gp.offset + (reserved + i as u64) * 8) as usize,
+            plt.addr,
+        );
+        let r = Rela {
+            r_offset: slot_addr,
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
+                | arch.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let off = (rp.offset + i as u64 * 24) as usize;
+        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+    }
+}
+
 /// The file offset an allocated address lands at, for the one thing a REL
 /// relocation cannot say: its addend.
 ///

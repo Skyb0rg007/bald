@@ -660,6 +660,69 @@ binding and interposition, IFUNC/IRELATIVE, and C++ exceptions across a DSO;
 normalized dynamic symbols, relocations, dependencies, TLS, and RELRO metadata
 are checked alongside explicit runtime results.
 
+## LoongArch ELF
+
+**loongarch64 ELF** (LA64, `EM_LOONGARCH`, LP64D/LP64F/LP64S, emulation
+`elf64loongarch`; the target is inferred from the objects) links static,
+dynamic, PIE and static-PIE executables and shared libraries, with `-r`,
+`--emit-relocs`, `--gc-sections` and `--icf`. The relocation set is mold's:
+B16/B21/B26, ABS_HI20/LO12/64_LO20/64_HI12, PCALA_HI20/LO12/64_LO20/64_HI12
+(a PCALA_LO12 on a `jirl` included), GOT_PC_* and GOT_* in every code model,
+TLS_LE/IE (absolute and PC-relative, 32- and 64-bit), TLS_GD/LD, the TLS
+descriptor sequence, CALL36, 32_PCREL/64_PCREL, ADD/SUB 6/8/16/32/64 and
+ULEB128, PCREL20_S2 (and its TLS_GD/LD forms), and ALIGN, RELAX, MARK_LA and
+MARK_PCREL. The pre-2.40 stack-machine relocations (`R_LARCH_SOP_*`), which
+mold does not accept either, the absolute TLS descriptor forms, and the
+24-bit ADD/SUB are refused by name.
+
+- **Dynamic linking**: a 32-byte PLT0 and 16-byte `pcalau12i`/`ld.d`/`jirl`
+  entries (mold's and GNU ld's), a `.got.plt` whose first two words the
+  loader fills, symbolic `R_LARCH_64` for imported GOT slots, COPY
+  relocations and canonical PLT entries for non-PIC references to imports,
+  and IFUNCs through `.iplt`. IRELATIVE records go in `.rela.dyn`, where GNU
+  ld puts them — glibc's LoongArch loader rejects them in the lazily bound
+  JMPREL table.
+- **TLS**: variant 1 with the thread pointer at the start of the TLS block.
+  LoongArch names a general-dynamic tls_index with the same GOT_PC
+  relocations as an address, so the symbol's type picks the slot; its
+  local-dynamic code is general-dynamic code, so every symbol gets its own
+  tls_index, as in mold. Descriptors stay descriptors in a shared library
+  (`R_LARCH_TLS_DESC64`, as GNU ld and mold keep them) and relax in an
+  executable to initial-exec or local-exec, whether or not `--no-relax` is
+  given. A local-exec relocation in a shared object is refused ("recompile
+  with -fPIC").
+- **Relaxation** deletes what mold deletes: `pcalau12i`+`addi.d` to `pcaddi`,
+  a GOT load of a link-time-constant address to `pcaddi` (or, beyond
+  `pcaddi`'s ±2 MiB, to `pcalau12i`+`addi.d`), `pcaddu18i`+`jirl` to `b`/`bl`,
+  the local-exec `lu12i.w`/`add.d $tp` pair for a variable within 2 KiB of
+  the thread pointer, and one to three instructions of a relaxed TLS
+  descriptor sequence. `R_LARCH_ALIGN` padding is always trimmed to the
+  alignment the following instruction needs, relaxation enabled or not, and
+  `--no-relax` turns off the rest. Decisions are recomputed on the resulting
+  layout until they stop changing, so each is taken on final addresses; a
+  static glibc link's `.text` is exactly as long as mold's. With
+  `--emit-relocs` only the padding is trimmed, so every emitted record still
+  describes its instruction.
+- **Header flags**: every input must use the same float ABI (soft, single or
+  double — mixing them is refused, as GNU ld refuses it), and the output
+  carries the newest object-file ABI version among them.
+- **Layout defaults**: GNU ld's `0x120000000` text-segment base for non-PIE
+  executables, and mold's 64 KiB maximum page size (GNU ld uses 16 KiB).
+- gas's `L0^A` temporary labels, like `.L` ones, stay out of the symbol
+  table, and a label in an input `.eh_frame` (crtbeginT's
+  `__EH_FRAME_BEGIN__`, handed to `__register_frame_info` by static startup)
+  resolves to where that section's records landed.
+
+LoongArch32 is not supported; `-m elf32loongarch` is refused. There are no
+range-extension thunks, as in mold: the compiler emits CALL36 for calls
+beyond B26's ±128 MiB. Tests link real glibc C programs (and C++ compiled
+by clang, since the host has no LoongArch g++) with bald and run them under
+`qemu-loongarch64-static`: every image kind, a shared library in both
+directions against GNU ld, every TLS model and dialect in the normal,
+medium and extreme code models, IFUNCs, unwinding and C++ exceptions
+across a DSO; dynamic relocations are compared with GNU ld's and relaxed
+code with mold's.
+
 ## WebAssembly
 
 **Experimental wasm32/wasm64 WebAssembly** support is available through

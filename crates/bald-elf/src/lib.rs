@@ -19,6 +19,7 @@ pub const EM_386: u16 = 3;
 pub const EM_X86_64: u16 = 62;
 pub const EM_AARCH64: u16 = 183;
 pub const EM_RISCV: u16 = 243;
+pub const EM_LOONGARCH: u16 = bald_elf_loongarch::EM_LOONGARCH;
 
 /// Target architecture of the link, inferred from the input objects.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,6 +30,8 @@ pub enum Arch {
     /// 32-bit x86 (EM_386): the only ELFCLASS32 target, which is why so many
     /// of the answers below are asked of the architecture at all.
     X86,
+    /// LoongArch LA64 (EM_LOONGARCH, ELFCLASS64, LP64D).
+    LoongArch64,
 }
 
 impl Arch {
@@ -38,6 +41,7 @@ impl Arch {
             EM_AARCH64 => Some(Arch::Aarch64),
             EM_RISCV => Some(Arch::Riscv64),
             EM_386 => Some(Arch::X86),
+            EM_LOONGARCH => Some(Arch::LoongArch64),
             _ => None,
         }
     }
@@ -47,6 +51,7 @@ impl Arch {
             Arch::Aarch64 => EM_AARCH64,
             Arch::Riscv64 => EM_RISCV,
             Arch::X86 => EM_386,
+            Arch::LoongArch64 => EM_LOONGARCH,
         }
     }
     /// Whether the target's ELF is ELFCLASS32: half-width addresses, and a
@@ -64,16 +69,19 @@ impl Arch {
     pub fn default_image_base(self) -> u64 {
         match self {
             Arch::X86 => 0x0804_8000,
+            // GNU ld's elf64loongarch text-segment start.
+            Arch::LoongArch64 => 0x1_2000_0000,
             _ => 0x40_0000,
         }
     }
     /// Default maximum page size (segment alignment). aarch64 images use
     /// 64 KiB so they load on kernels with any of the 4/16/64 KiB page sizes;
-    /// riscv64 uses 4 KiB like x86-64.
+    /// riscv64 uses 4 KiB like x86-64. LoongArch kernels run 4, 16 or 64 KiB
+    /// pages, so mold aligns its segments for the largest.
     pub fn default_max_page_size(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Riscv64 | Arch::X86 => 0x1000,
-            Arch::Aarch64 => 0x1_0000,
+            Arch::Aarch64 | Arch::LoongArch64 => 0x1_0000,
         }
     }
 
@@ -85,6 +93,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_RELATIVE,
             Arch::Riscv64 => R_RISCV_RELATIVE,
             Arch::X86 => R_386_RELATIVE,
+            Arch::LoongArch64 => bald_elf_loongarch::R_LARCH_RELATIVE,
         }
     }
     pub fn r_glob_dat(self) -> u32 {
@@ -95,6 +104,9 @@ impl Arch {
             // filled by a symbolic R_RISCV_64 dynamic relocation.
             Arch::Riscv64 => R_RISCV_64,
             Arch::X86 => R_386_GLOB_DAT,
+            // LoongArch, like riscv64, fills an imported GOT slot with a
+            // symbolic word relocation.
+            Arch::LoongArch64 => bald_elf_loongarch::R_LARCH_64,
         }
     }
     pub fn r_jump_slot(self) -> u32 {
@@ -103,6 +115,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_JUMP_SLOT,
             Arch::Riscv64 => R_RISCV_JUMP_SLOT,
             Arch::X86 => R_386_JMP_SLOT,
+            Arch::LoongArch64 => bald_elf_loongarch::R_LARCH_JUMP_SLOT,
         }
     }
     pub fn r_abs64(self) -> u32 {
@@ -111,6 +124,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_ABS64,
             Arch::Riscv64 => R_RISCV_64,
             Arch::X86 => R_386_32,
+            Arch::LoongArch64 => bald_elf_loongarch::R_LARCH_64,
         }
     }
     pub fn r_copy(self) -> u32 {
@@ -119,6 +133,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_COPY,
             Arch::Riscv64 => R_RISCV_COPY,
             Arch::X86 => R_386_COPY,
+            Arch::LoongArch64 => bald_elf_loongarch::R_LARCH_COPY,
         }
     }
     pub fn r_irelative(self) -> u32 {
@@ -127,6 +142,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_IRELATIVE,
             Arch::Riscv64 => R_RISCV_IRELATIVE,
             Arch::X86 => R_386_IRELATIVE,
+            Arch::LoongArch64 => bald_elf_loongarch::R_LARCH_IRELATIVE,
         }
     }
     /// Dynamic relocation writing a symbol's thread-pointer-relative offset
@@ -137,6 +153,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_TLS_TPREL64,
             Arch::Riscv64 => R_RISCV_TLS_TPREL64,
             Arch::X86 => R_386_TLS_TPOFF,
+            Arch::LoongArch64 => bald_elf_loongarch::R_LARCH_TLS_TPREL64,
         }
     }
     /// Dynamic relocation that resolves a 16-byte TLS descriptor (the loader
@@ -148,6 +165,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_TLSDESC,
             Arch::Riscv64 => R_RISCV_TLSDESC,
             Arch::X86 => R_386_TLS_DESC,
+            Arch::LoongArch64 => bald_elf_loongarch::R_LARCH_TLS_DESC64,
         }
     }
     /// Dynamic relocation writing the module id half of a general-dynamic
@@ -158,6 +176,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_TLS_DTPMOD64,
             Arch::Riscv64 => R_RISCV_TLS_DTPMOD64,
             Arch::X86 => R_386_TLS_DTPMOD32,
+            Arch::LoongArch64 => bald_elf_loongarch::R_LARCH_TLS_DTPMOD64,
         }
     }
     /// Dynamic relocation writing the in-block-offset half of a tls_index.
@@ -167,6 +186,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_TLS_DTPREL64,
             Arch::Riscv64 => R_RISCV_TLS_DTPREL64,
             Arch::X86 => R_386_TLS_DTPOFF32,
+            Arch::LoongArch64 => bald_elf_loongarch::R_LARCH_TLS_DTPREL64,
         }
     }
     /// Bias applied to a DTV-relative TLS offset.
@@ -177,7 +197,7 @@ impl Arch {
     /// for the first variable in a block; x86-64 and aarch64 have no bias.
     pub fn dtv_bias(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 => 0,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::LoongArch64 => 0,
             Arch::Riscv64 => 0x800,
         }
     }
@@ -186,7 +206,7 @@ impl Arch {
     pub fn plt0_size(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::X86 => 16,
-            Arch::Aarch64 | Arch::Riscv64 => 32,
+            Arch::Aarch64 | Arch::Riscv64 | Arch::LoongArch64 => 32,
         }
     }
     /// Number of reserved leading .got.plt entries. x86-64/aarch64 reserve 3
@@ -195,8 +215,15 @@ impl Arch {
     pub fn got_plt_reserved(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Aarch64 | Arch::X86 => 3,
-            Arch::Riscv64 => 2,
+            Arch::Riscv64 | Arch::LoongArch64 => 2,
         }
+    }
+    /// Whether a dynamically linked image's IRELATIVE records belong in
+    /// `.rela.dyn` even when there is a JMPREL table. glibc's LoongArch
+    /// loader accepts only JUMP_SLOT in the lazily bound table ("unexpected
+    /// PLT reloc type 0x0c"), and GNU ld puts them in `.rela.dyn` there.
+    pub fn irelative_in_rela_dyn(self) -> bool {
+        matches!(self, Arch::LoongArch64)
     }
 }
 
@@ -882,9 +909,10 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
         }
         // Fixed-width instructions: a whole number of no-ops, and anything
         // left over (which a 4-byte-aligned section never has) stays zero.
-        Arch::Aarch64 | Arch::Riscv64 => {
+        Arch::Aarch64 | Arch::Riscv64 | Arch::LoongArch64 => {
             let nop: [u8; 4] = match arch {
                 Arch::Aarch64 => 0xd503_201fu32.to_le_bytes(),
+                Arch::LoongArch64 => bald_elf_loongarch::NOP.to_le_bytes(),
                 _ => 0x0000_0013u32.to_le_bytes(),
             };
             let mut chunks = dst.chunks_exact_mut(4);

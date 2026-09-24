@@ -1,0 +1,381 @@
+//! LoongArch linker relaxation: the section-shrinking rewrites mold performs.
+//!
+//! GCC and LLVM emit the longest form of every address computation and call
+//! and mark the pieces the linker may shorten with `R_LARCH_RELAX`; once
+//! addresses are known, the planner deletes the instructions a target in
+//! range no longer needs:
+//!
+//! * `pcalau12i` + `addi.d` (`R_LARCH_PCALA_*`) becomes one `pcaddi` when the
+//!   target is within ±2 MiB;
+//! * `pcalau12i` + `ld.d` from the GOT (`R_LARCH_GOT_PC_*`) of an address
+//!   known at link time becomes a `pcaddi` of the address, or — out of
+//!   `pcaddi`'s reach but within ±2 GiB — keeps its length and computes the
+//!   address with `addi.d` instead of loading it;
+//! * `pcaddu18i` + `jirl` (`R_LARCH_CALL36`) becomes `b`/`bl` within ±128 MiB;
+//! * a local-exec `lu12i.w`/`add.d $tp` pair disappears for a variable within
+//!   2 KiB of the thread pointer;
+//! * a TLS descriptor sequence loses its first instruction (kept descriptor,
+//!   now `pcaddi`), its first two (initial-exec, or local-exec needing
+//!   `lu12i.w`) or its first three (a small local-exec offset built by `ori`).
+//!
+//! `R_LARCH_ALIGN` is different: it marks `2^n - 4` bytes of `nop`s the
+//! assembler put in front of an instruction that must be `2^n`-aligned, and
+//! the linker *must* delete the surplus — relaxation enabled or not, as mold
+//! does — since only the linker knows the final address.
+//!
+//! Every deletion sits at the offset of the relocation that asked for it,
+//! which is also mold's convention: the instruction that follows moves into
+//! its place, and the relocation writer recognises the rewrite by a deletion
+//! starting exactly at the relocation's offset. The plan is recomputed from
+//! the layout it produced until it stops changing (see bald-layout), so every
+//! range decision is taken on final addresses.
+
+use anyhow::{Result, bail};
+use rayon::prelude::*;
+
+use bald_elf::SHF_EXECINSTR;
+use bald_elf_abi::Rela;
+use bald_elf_loongarch::*;
+use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, SymbolId, SymbolValue};
+use bald_layout_merge_types::OutputSection;
+use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, SectionDels};
+use bald_layout_types::{GlobalSet, GotEntry, GotTable, Layout};
+use bald_reloc_scan_loongarch64::{
+    REBASE_GOT_TO_ADDI, TlsDescForm, pcrel_linktime_const, relaxable, relaxable_got_load,
+    relaxable_pcala, tlsdesc_form,
+};
+use bald_resolve_types::{Definition, Resolution};
+
+/// Everything a planning pass reads.
+#[derive(Clone, Copy)]
+pub struct RelaxInputs<'a, 'link> {
+    pub files: &'a [FileRef<'link>],
+    pub resolution: &'a Resolution<'link>,
+    pub preemptible: Option<&'a GlobalSet>,
+    pub shared: bool,
+    /// Whether the optional relaxations run; `R_LARCH_ALIGN` always does.
+    pub relax: bool,
+    pub outsecs: &'a [OutputSection],
+    pub placements: &'a [&'link mut [Placement]],
+    pub values: &'a [&'link [SymbolValue]],
+    pub merge_sym: &'a [&'link [bool]],
+    pub got: &'a GotTable,
+    pub got_addr: u64,
+    pub tp_addr: u64,
+}
+
+impl<'a, 'link> RelaxInputs<'a, 'link> {
+    pub fn from_layout(
+        files: &'a [FileRef<'link>],
+        resolution: &'a Resolution<'link>,
+        layout: &'a Layout<'link>,
+        relax: bool,
+    ) -> Self {
+        Self {
+            files,
+            resolution,
+            preemptible: layout
+                .dynamic
+                .info
+                .as_ref()
+                .map(|info| &info.metadata.preemptible),
+            shared: layout.dynamic.shared,
+            relax,
+            outsecs: &layout.sections.outsecs,
+            placements: &layout.sections.placements,
+            values: &layout.symbols.values,
+            merge_sym: &layout.symbols.merge_sym,
+            got: &layout.synthetic.got,
+            got_addr: layout.synthetic.got_addr,
+            tp_addr: layout.synthetic.tp_addr,
+        }
+    }
+}
+
+#[inline]
+fn fits(value: i64, bits: u32) -> bool {
+    let half = 1i64 << (bits - 1);
+    (-half..half).contains(&value)
+}
+
+/// One section's planning context.
+struct Section<'s, 'a, 'link> {
+    inputs: &'s RelaxInputs<'a, 'link>,
+    file: FileId,
+    obj: &'s FileRef<'link>,
+    values: &'s [SymbolValue],
+    merge_sym: &'s [bool],
+}
+
+impl Section<'_, '_, '_> {
+    fn global(&self, sym: usize) -> Option<Definition> {
+        (sym >= self.obj.first_global).then(|| {
+            let g =
+                self.inputs.resolution.file_globals[self.file.index()][sym - self.obj.first_global];
+            self.inputs.resolution.globals[g.index()].def
+        })
+    }
+
+    fn interposable(&self, sym: usize) -> bool {
+        if sym < self.obj.first_global {
+            return false;
+        }
+        let g = self.inputs.resolution.file_globals[self.file.index()][sym - self.obj.first_global];
+        matches!(
+            self.inputs.resolution.globals[g.index()].def,
+            Definition::Dynamic { .. }
+        ) || self.inputs.preemptible.is_some_and(|p| p.contains(&g))
+    }
+
+    /// The symbol's address, when it is one relaxation may measure a
+    /// distance to: placed in this output (a canonical PLT entry or copy
+    /// counts, in an executable), not absolute — shrinking text moves code
+    /// relative to an absolute address — and not linker-defined, whose value
+    /// the layout finalizes after this plan.
+    fn address(&self, sym: usize) -> Option<u64> {
+        let s = self.obj.symbols.get(sym)?;
+        if self.merge_sym.get(sym).copied().unwrap_or(true) {
+            return None;
+        }
+        // A section symbol's offset into code moves as that code shrinks;
+        // gas names code by labels, so leave the rare exception unrelaxed.
+        if s.sym_type() == bald_elf::STT_SECTION
+            && self
+                .obj
+                .sym_real_section(sym)
+                .and_then(|section| self.obj.sections.get(section.index()))
+                .is_some_and(|shdr| shdr.sh_flags & SHF_EXECINSTR != 0)
+        {
+            return None;
+        }
+        let placed = match self.global(sym) {
+            None => !s.is_undef() && !s.is_abs(),
+            Some(Definition::Section(r)) => {
+                !self.inputs.files[r.file.index()].symbols[r.sym.index()].is_abs()
+            }
+            Some(Definition::Common { .. }) => true,
+            Some(Definition::Dynamic { .. }) => !self.inputs.shared,
+            Some(_) => false,
+        };
+        if !placed || (self.inputs.shared && self.interposable(sym)) {
+            return None;
+        }
+        self.values.get(sym)?.get()
+    }
+
+    fn tp_offset(&self, sym: usize, addend: i64) -> Option<i64> {
+        let v = self.values.get(sym)?.get()?;
+        Some(
+            v.wrapping_add_signed(addend)
+                .wrapping_sub(self.inputs.tp_addr) as i64,
+        )
+    }
+}
+
+/// Plan one executable section. `base` is its current output address.
+fn plan_section(
+    cx: &Section<'_, '_, '_>,
+    shndx: usize,
+    relas: &[Rela],
+    bytes: &[u8],
+    base: u64,
+) -> Result<Option<SectionDels>> {
+    let inputs = cx.inputs;
+    let mut dels: Vec<(u32, u32)> = Vec::new();
+    let mut rebase: Vec<(u32, u8)> = Vec::new();
+    let mut deleted = 0u64;
+    for (i, r) in relas.iter().enumerate() {
+        let off = r.r_offset;
+        let addend = r.r_addend;
+        let rtype = r.rtype();
+        let mut remove = |n: u64, deleted: &mut u64| {
+            dels.push((off as u32, n as u32));
+            *deleted += n;
+        };
+        if rtype == R_LARCH_ALIGN {
+            // With a symbol the addend is log2 of the alignment (the upper
+            // bits would bound how much padding may be kept, which mold
+            // refuses too); without one it is the padding, 2^n - 4 bytes.
+            let alignment = if r.sym() != 0 {
+                if addend >> 8 != 0 {
+                    bail!(
+                        "{}: section {shndx}: R_LARCH_ALIGN with a maximum padding is not supported",
+                        cx.obj.name
+                    );
+                }
+                1u64 << addend
+            } else {
+                let a = (addend as u64).wrapping_add(4);
+                if !a.is_power_of_two() {
+                    bail!(
+                        "{}: section {shndx}: R_LARCH_ALIGN with invalid padding {:#x}",
+                        cx.obj.name,
+                        addend
+                    );
+                }
+                a
+            };
+            let p = base + off - deleted;
+            let desired = p.next_multiple_of(alignment);
+            let actual = p + alignment - 4;
+            if desired > actual {
+                bail!(
+                    "{}: section {shndx}: misaligned R_LARCH_ALIGN padding",
+                    cx.obj.name
+                );
+            }
+            if desired != actual {
+                remove(actual - desired, &mut deleted);
+            }
+            continue;
+        }
+        if !inputs.relax || !relaxable(relas, i) {
+            continue;
+        }
+        let sym = SymbolId::from_u32(r.sym()).index();
+        let p = base + off - deleted;
+        let dist = |cx: &Section| {
+            cx.address(sym)
+                .map(|s| s.wrapping_add_signed(addend).wrapping_sub(p) as i64)
+        };
+        match rtype {
+            R_LARCH_TLS_LE_HI20_R | R_LARCH_TLS_LE_ADD_R
+                if !matches!(cx.global(sym), Some(Definition::LinkerDefined))
+                    && cx.tp_offset(sym, addend).is_some_and(|v| fits(v, 12)) =>
+            {
+                remove(4, &mut deleted);
+            }
+            R_LARCH_PCALA_HI20
+                if relaxable_pcala(relas, i, bytes)
+                    && dist(cx).is_some_and(|d| d & 3 == 0 && fits(d, 22)) =>
+            {
+                remove(4, &mut deleted);
+            }
+            R_LARCH_CALL36 => {
+                let jirl = bytes
+                    .get(off as usize + 4..off as usize + 8)
+                    .map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+                if jirl.is_some_and(|j| rd(j) <= 1) && dist(cx).is_some_and(|d| fits(d, 28)) {
+                    remove(4, &mut deleted);
+                }
+            }
+            R_LARCH_GOT_PC_HI20 => {
+                if relaxable_got_load(relas, i, bytes)
+                    && pcrel_linktime_const(
+                        inputs.files,
+                        cx.obj,
+                        cx.file,
+                        inputs.resolution,
+                        inputs.preemptible,
+                        sym,
+                    )
+                    && let Some(d) = dist(cx)
+                {
+                    if d & 3 == 0 && fits(d, 22) {
+                        remove(4, &mut deleted);
+                    } else if fits(d, 32) {
+                        rebase.push((off as u32, REBASE_GOT_TO_ADDI));
+                    }
+                }
+            }
+            R_LARCH_TLS_DESC_PC_HI20 => match tlsdesc_form(inputs.shared, cx.interposable(sym)) {
+                TlsDescForm::Descriptor => {
+                    let target = bald_reloc_scan::target_of(
+                        (sym >= cx.obj.first_global).then(|| {
+                            inputs.resolution.file_globals[cx.file.index()]
+                                [sym - cx.obj.first_global]
+                        }),
+                        InputSymbolId::new(cx.file, SymbolId::from_usize_unchecked(sym)),
+                    );
+                    let slot = inputs.got_addr + inputs.got.offset_of(GotEntry::TlsDesc(target));
+                    if fits(slot.wrapping_add_signed(addend).wrapping_sub(p) as i64, 22) {
+                        remove(4, &mut deleted);
+                    }
+                }
+                _ => remove(4, &mut deleted),
+            },
+            R_LARCH_TLS_DESC_PC_LO12
+                if tlsdesc_form(inputs.shared, cx.interposable(sym)) != TlsDescForm::Descriptor =>
+            {
+                remove(4, &mut deleted);
+            }
+            R_LARCH_TLS_DESC_LD
+                if tlsdesc_form(inputs.shared, cx.interposable(sym)) == TlsDescForm::LocalExec
+                    && cx
+                        .tp_offset(sym, addend)
+                        .is_some_and(|v| (0..0x1000).contains(&v)) =>
+            {
+                remove(4, &mut deleted);
+            }
+            _ => {}
+        }
+    }
+    if dels.is_empty() && rebase.is_empty() {
+        return Ok(None);
+    }
+    debug_assert!(
+        dels.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0),
+        "relaxation deletions overlap"
+    );
+    Ok(Some(SectionDels::with_rebase(dels, rebase)))
+}
+
+/// `plan` against a finished layout.
+pub fn plan_layout<'link>(
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: &Layout<'link>,
+    relax: bool,
+) -> Result<Deletions> {
+    plan(RelaxInputs::from_layout(files, resolution, layout, relax))
+}
+
+/// Plan every executable section of the link against the current layout.
+pub fn plan(inputs: RelaxInputs<'_, '_>) -> Result<Deletions> {
+    let per_file: Vec<Result<Vec<(InputSectionId, SectionDels)>>> = inputs
+        .files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, obj)| {
+            let file = FileId::from_usize_unchecked(fi);
+            let cx = Section {
+                inputs: &inputs,
+                file,
+                obj,
+                values: inputs.values[fi],
+                merge_sym: inputs.merge_sym[fi],
+            };
+            let mut out = Vec::new();
+            for (shndx, placement) in inputs.placements[fi].iter().enumerate() {
+                if placement.out_sec == DROPPED
+                    || placement.out_sec == MERGE_SEC
+                    || placement.out_sec == EH_FRAME_SEC
+                {
+                    continue;
+                }
+                let osec = &inputs.outsecs[placement.out_sec.output_index()];
+                if osec.flags & SHF_EXECINSTR == 0 {
+                    continue;
+                }
+                let relas = obj.relas_for(shndx)?;
+                if relas.is_empty() {
+                    continue;
+                }
+                let bytes = obj.section_bytes(shndx)?;
+                if let Some(d) =
+                    plan_section(&cx, shndx, relas, bytes, osec.addr + placement.offset)?
+                {
+                    out.push((InputSectionId::from_usize_unchecked(fi, shndx), d));
+                }
+            }
+            Ok(out)
+        })
+        .collect();
+    let mut deletions = Deletions::default();
+    for file in per_file {
+        for (section, d) in file? {
+            deletions.insert(section, d);
+        }
+    }
+    Ok(deletions)
+}

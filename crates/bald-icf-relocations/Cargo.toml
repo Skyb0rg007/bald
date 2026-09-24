@@ -7,6 +7,7 @@ edition.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-riscv-encoding = { path = "../bald-riscv-encoding" }
+bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 
 [lints]
 workspace = true

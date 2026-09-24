@@ -1,0 +1,487 @@
+//! LoongArch relocation application.
+//!
+//! A section is processed as one relocation stream, in offset order, because
+//! relaxation rewrites instruction *pairs*: when the planner deleted the
+//! first instruction of a `pcalau12i` pair, the relocation at that offset
+//! now describes a `pcaddi` written over the instruction that moved into its
+//! place, and the pair's low-part relocation is consumed with it. The
+//! planner (bald-layout-relax-loongarch64) decides; this reads the decision
+//! back from the deletions — "was a deletion placed exactly here" — the same
+//! way mold reads its `r_deltas`.
+
+use anyhow::{Result, bail};
+use bald_elf::{STB_WEAK, STT_SECTION, STT_TLS};
+use bald_elf_loongarch::*;
+use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
+use bald_layout_types::{GotEntry, GotTarget};
+use bald_output_apply_types::{Job, RelocationLayout};
+use bald_reloc::got_target;
+use bald_reloc_scan_loongarch64::{REBASE_GOT_TO_ADDI, TlsDescForm, tlsdesc_form};
+use bald_resolve_types::Resolution;
+
+fn read32(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+fn write32(b: &mut [u8], o: usize, v: u32) {
+    b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+}
+fn patch32(b: &mut [u8], o: usize, f: impl FnOnce(u32) -> u32) {
+    let v = f(read32(b, o));
+    write32(b, o, v);
+}
+
+#[inline]
+fn fits(value: i64, bits: u32) -> bool {
+    let half = 1i64 << (bits - 1);
+    (-half..half).contains(&value)
+}
+
+/// Decode the ULEB128 at `o`, returning its value and encoded byte length.
+fn read_uleb128(b: &[u8], o: usize) -> Result<(u64, usize)> {
+    let mut end = o;
+    let value = bald_binary_read::leb128::read_uleb128(b, &mut end)
+        .map_err(|_| anyhow::anyhow!("malformed LoongArch ULEB128 relocation field at {o:#x}"))?;
+    Ok((value, end - o))
+}
+
+/// Re-encode `v` as ULEB128 across exactly the `len` bytes the assembler
+/// reserved, as binutils does.
+fn write_uleb128_fixed(b: &mut [u8], o: usize, mut v: u64, len: usize) {
+    for i in 0..len {
+        let mut byte = (v & 0x7f) as u8;
+        v >>= 7;
+        if i + 1 < len {
+            byte |= 0x80;
+        }
+        b[o + i] = byte;
+    }
+}
+
+/// Apply every relocation of one input section. `merged` answers `S + A` for
+/// a relocation against a section symbol of an SHF_MERGE section, whose
+/// value depends on the addend.
+pub fn apply_section<'link>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &RelocationLayout<'_, 'link>,
+    input: &'link [u8],
+    mut merged: impl FnMut(usize, i64) -> Result<u64>,
+) -> Result<()> {
+    let file = job.section.file();
+    let shndx = job.section.section().index();
+    let relas = obj.relas_scratch(shndx)?;
+    let relas = &*relas;
+    let values = &layout.values[file.index()];
+    let merge_sym = &layout.merge_sym[file.index()];
+    let tp = layout.tp_addr;
+    let dtp = layout.tls_vaddr;
+    let dels = layout.deletions.section(job.section);
+    let mut remapper = dels.map(|d| d.remapper());
+
+    let interposable = |sym: usize| -> bool {
+        layout.dynamic.as_ref().is_some_and(|dynamic| {
+            bald_reloc::interposable_gidx(
+                obj,
+                resolution,
+                dynamic.preemptible,
+                InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
+            )
+            .is_some()
+        })
+    };
+    // The address of this symbol's GOT entry of one kind (allocated in scan).
+    let slot = |sym: usize, kind: fn(GotTarget) -> GotEntry| -> Result<u64> {
+        let t = got_target(
+            obj,
+            resolution,
+            InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
+        )?;
+        Ok(layout.got_addr + layout.got.offset_of(kind(t)))
+    };
+    // LoongArch names a GOT entry with the same relocations whether it holds
+    // an address or a thread-local's tls_index; the symbol's type decides.
+    let got_entry = |sym: usize| -> Result<u64> {
+        if obj.symbols[sym].sym_type() == STT_TLS {
+            slot(sym, GotEntry::TlsIndex)
+        } else {
+            slot(sym, GotEntry::Addr)
+        }
+    };
+
+    let mut i = 0;
+    while i < relas.len() {
+        let rela = &relas[i];
+        i += 1;
+        let rtype = rela.rtype();
+        if matches!(
+            rtype,
+            R_LARCH_NONE | R_LARCH_RELAX | R_LARCH_ALIGN | R_LARCH_MARK_LA | R_LARCH_MARK_PCREL
+        ) {
+            continue;
+        }
+        let sym = SymbolId::from_u32(rela.sym()).index();
+        if sym >= values.len() {
+            bail!("{}: relocation references bad symbol index {sym}", obj.name);
+        }
+        let (mapped, removed) = remapper
+            .as_mut()
+            .map_or((rela.r_offset, false), |r| r.remap_deleted(rela.r_offset));
+        let rebased = dels.and_then(|d| d.rebased(rela.r_offset));
+        let off = mapped as usize;
+        let p = job.addr.wrapping_add(mapped);
+        let esym = &obj.symbols[sym];
+        let weak_undef = esym.is_undef() && esym.binding() == STB_WEAK;
+        let err = |what: &str| {
+            anyhow::anyhow!(
+                "{}: {} against `{}` {what}",
+                obj.name,
+                rtype_name(rtype),
+                String::from_utf8_lossy(obj.sym_name(esym))
+            )
+        };
+        // A weak undefined thread-local has no block to be relative to;
+        // mold leaves its references alone, and so does this.
+        if weak_undef && esym.sym_type() == STT_TLS {
+            continue;
+        }
+        let (s, a) = if merge_sym.get(sym).copied().unwrap_or(false) {
+            (merged(sym, rela.r_addend)?, 0i64)
+        } else {
+            let Some(value) = values[sym].get() else {
+                return Err(err("is undefined"));
+            };
+            let mut a = rela.r_addend;
+            // A section symbol plus an offset into a relaxed section names a
+            // byte that moved; the offset has to move with it.
+            if !layout.deletions.is_empty()
+                && esym.sym_type() == STT_SECTION
+                && let Some(section) = obj.sym_real_section(sym)
+            {
+                a = layout.deletions.remap_addend(
+                    bald_input_types::InputSectionId::new(file, section),
+                    esym.st_value,
+                    a,
+                    0,
+                );
+            }
+            (value, a)
+        };
+        let sa = s.wrapping_add_signed(a);
+        // Calls reach a preemptible export of this library through its PLT
+        // entry, so the loader can interpose it.
+        let call = || -> u64 {
+            if let Some(dynamic) = layout.dynamic.as_ref()
+                && dynamic.shared
+                && sym >= obj.first_global
+            {
+                let g = resolution.file_globals[file.index()][sym - obj.first_global];
+                if dynamic.preemptible.contains(&g)
+                    && let Some(plt) = dynamic.plt_addr(layout.outsecs, g)
+                {
+                    return plt.wrapping_add_signed(a);
+                }
+            }
+            sa
+        };
+        let branch = |value: u64, bits: u32| -> Result<i64> {
+            let d = value.wrapping_sub(p) as i64;
+            if !weak_undef && !fits(d, bits) {
+                return Err(err("is out of branch range"));
+            }
+            if d & 3 != 0 {
+                return Err(err("targets a misaligned address"));
+            }
+            Ok(d)
+        };
+        let desc = || tlsdesc_form(layout.shared, interposable(sym));
+
+        match rtype {
+            R_LARCH_32 => write32(dst, off, sa as u32),
+            R_LARCH_64 => dst[off..off + 8].copy_from_slice(&sa.to_le_bytes()),
+            R_LARCH_B16 => {
+                let d = branch(sa, 18)?;
+                patch32(dst, off, |w| k16(w, (d >> 2) as u64));
+            }
+            R_LARCH_B21 => {
+                let d = branch(sa, 23)?;
+                patch32(dst, off, |w| d5k16(w, (d >> 2) as u64));
+            }
+            R_LARCH_B26 => {
+                let d = branch(call(), 28)?;
+                patch32(dst, off, |w| d10k16(w, (d >> 2) as u64));
+            }
+            R_LARCH_ABS_LO12 => patch32(dst, off, |w| k12(w, sa)),
+            R_LARCH_ABS_HI20 => patch32(dst, off, |w| j20(w, sa >> 12)),
+            R_LARCH_ABS64_LO20 => patch32(dst, off, |w| j20(w, sa >> 32)),
+            R_LARCH_ABS64_HI12 => patch32(dst, off, |w| k12(w, sa >> 52)),
+            // GNU ld accepts PCALA_LO12 on a `jirl`, whose immediate is 16
+            // bits scaled by 4, and so does mold.
+            R_LARCH_PCALA_LO12 => patch32(dst, off, |w| {
+                if is_jirl(w) {
+                    k16(w, ((((sa << 52) as i64) >> 52) >> 2) as u64)
+                } else {
+                    k12(w, sa)
+                }
+            }),
+            // The planner deleted the `pcalau12i`: what sits here now is the
+            // `addi.d`, which becomes a `pcaddi` into the same register, and
+            // the pair's low part has nothing left to patch.
+            R_LARCH_PCALA_HI20 | R_LARCH_GOT_PC_HI20 if removed => {
+                let d = sa.wrapping_sub(p) as i64;
+                if !fits(d, 22) || d & 3 != 0 {
+                    return Err(err("was relaxed to pcaddi out of its range"));
+                }
+                write32(
+                    dst,
+                    off,
+                    j20(PCADDI | rd(read32(dst, off)), (d >> 2) as u64),
+                );
+                i += 3;
+            }
+            R_LARCH_PCALA_HI20 => patch32(dst, off, |w| j20(w, hi20(sa, p) as u64)),
+            R_LARCH_PCALA64_LO20 => {
+                patch32(dst, off, |w| j20(w, higher20(sa, p.wrapping_sub(8)) as u64))
+            }
+            R_LARCH_PCALA64_HI12 => patch32(dst, off, |w| {
+                k12(w, highest12(sa, p.wrapping_sub(12)) as u64)
+            }),
+            // A GOT load of a link-time-constant address, too far for
+            // `pcaddi`: the load becomes an `addi.d` of the address itself.
+            R_LARCH_GOT_PC_HI20 if rebased == Some(REBASE_GOT_TO_ADDI) => {
+                let d = sa.wrapping_sub(p) as i64;
+                if !fits(d, 32) {
+                    return Err(err(
+                        "was relaxed to an address computation out of its range",
+                    ));
+                }
+                let r = rd(read32(dst, off));
+                patch32(dst, off, |w| j20(w, hi20(sa, p) as u64));
+                write32(dst, off + 4, k12(ADDI_D | (r << 5) | r, sa));
+                i += 3;
+            }
+            R_LARCH_GOT_PC_HI20 => {
+                let g = got_entry(sym)?.wrapping_add_signed(a);
+                patch32(dst, off, |w| j20(w, hi20(g, p) as u64));
+            }
+            R_LARCH_GOT_PC_LO12 | R_LARCH_GOT_LO12 => {
+                let g = got_entry(sym)?.wrapping_add_signed(a);
+                patch32(dst, off, |w| k12(w, g));
+            }
+            R_LARCH_GOT64_PC_LO20 => {
+                let g = got_entry(sym)?.wrapping_add_signed(a);
+                patch32(dst, off, |w| j20(w, higher20(g, p.wrapping_sub(8)) as u64));
+            }
+            R_LARCH_GOT64_PC_HI12 => {
+                let g = got_entry(sym)?.wrapping_add_signed(a);
+                patch32(dst, off, |w| {
+                    k12(w, highest12(g, p.wrapping_sub(12)) as u64)
+                });
+            }
+            R_LARCH_GOT_HI20 => {
+                let g = got_entry(sym)?.wrapping_add_signed(a);
+                patch32(dst, off, |w| j20(w, g >> 12));
+            }
+            R_LARCH_GOT64_LO20 => {
+                let g = got_entry(sym)?.wrapping_add_signed(a);
+                patch32(dst, off, |w| j20(w, g >> 32));
+            }
+            R_LARCH_GOT64_HI12 => {
+                let g = got_entry(sym)?.wrapping_add_signed(a);
+                patch32(dst, off, |w| k12(w, g >> 52));
+            }
+            R_LARCH_TLS_LE_LO12 => patch32(dst, off, |w| k12(w, sa.wrapping_sub(tp))),
+            R_LARCH_TLS_LE_HI20 => patch32(dst, off, |w| j20(w, sa.wrapping_sub(tp) >> 12)),
+            R_LARCH_TLS_LE64_LO20 => patch32(dst, off, |w| j20(w, sa.wrapping_sub(tp) >> 32)),
+            R_LARCH_TLS_LE64_HI12 => patch32(dst, off, |w| k12(w, sa.wrapping_sub(tp) >> 52)),
+            R_LARCH_TLS_IE_PC_HI20
+            | R_LARCH_TLS_IE_PC_LO12
+            | R_LARCH_TLS_IE64_PC_LO20
+            | R_LARCH_TLS_IE64_PC_HI12
+            | R_LARCH_TLS_IE_HI20
+            | R_LARCH_TLS_IE_LO12
+            | R_LARCH_TLS_IE64_LO20
+            | R_LARCH_TLS_IE64_HI12 => {
+                let g = slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a);
+                patch32(dst, off, |w| match rtype {
+                    R_LARCH_TLS_IE_PC_HI20 => j20(w, hi20(g, p) as u64),
+                    R_LARCH_TLS_IE64_PC_LO20 => j20(w, higher20(g, p.wrapping_sub(8)) as u64),
+                    R_LARCH_TLS_IE64_PC_HI12 => k12(w, highest12(g, p.wrapping_sub(12)) as u64),
+                    R_LARCH_TLS_IE_HI20 => j20(w, g >> 12),
+                    R_LARCH_TLS_IE64_LO20 => j20(w, g >> 32),
+                    R_LARCH_TLS_IE64_HI12 => k12(w, g >> 52),
+                    _ => k12(w, g),
+                });
+            }
+            R_LARCH_TLS_GD_PC_HI20 | R_LARCH_TLS_LD_PC_HI20 => {
+                let g = slot(sym, GotEntry::TlsIndex)?.wrapping_add_signed(a);
+                if !fits(g.wrapping_sub(p) as i64, 32) {
+                    return Err(err("is out of range"));
+                }
+                patch32(dst, off, |w| j20(w, hi20(g, p) as u64));
+            }
+            R_LARCH_TLS_GD_HI20 | R_LARCH_TLS_LD_HI20 => {
+                let g = slot(sym, GotEntry::TlsIndex)?.wrapping_add_signed(a);
+                patch32(dst, off, |w| j20(w, g >> 12));
+            }
+            R_LARCH_TLS_GD_PCREL20_S2 | R_LARCH_TLS_LD_PCREL20_S2 | R_LARCH_PCREL20_S2 => {
+                let target = if rtype == R_LARCH_PCREL20_S2 {
+                    sa
+                } else {
+                    slot(sym, GotEntry::TlsIndex)?.wrapping_add_signed(a)
+                };
+                let d = target.wrapping_sub(p) as i64;
+                if !fits(d, 22) || d & 3 != 0 {
+                    return Err(err("is out of range"));
+                }
+                patch32(dst, off, |w| j20(w, (d >> 2) as u64));
+            }
+            R_LARCH_ADD6 => dst[off] = (dst[off] & 0xc0) | (dst[off].wrapping_add(sa as u8) & 0x3f),
+            R_LARCH_SUB6 => dst[off] = (dst[off] & 0xc0) | (dst[off].wrapping_sub(sa as u8) & 0x3f),
+            R_LARCH_ADD8 => dst[off] = dst[off].wrapping_add(sa as u8),
+            R_LARCH_SUB8 => dst[off] = dst[off].wrapping_sub(sa as u8),
+            R_LARCH_ADD16 | R_LARCH_SUB16 => {
+                let cur = u16::from_le_bytes([dst[off], dst[off + 1]]);
+                let v = if rtype == R_LARCH_ADD16 {
+                    cur.wrapping_add(sa as u16)
+                } else {
+                    cur.wrapping_sub(sa as u16)
+                };
+                dst[off..off + 2].copy_from_slice(&v.to_le_bytes());
+            }
+            R_LARCH_ADD32 | R_LARCH_SUB32 => patch32(dst, off, |w| {
+                if rtype == R_LARCH_ADD32 {
+                    w.wrapping_add(sa as u32)
+                } else {
+                    w.wrapping_sub(sa as u32)
+                }
+            }),
+            R_LARCH_ADD64 | R_LARCH_SUB64 => {
+                let cur = u64::from_le_bytes(dst[off..off + 8].try_into()?);
+                let v = if rtype == R_LARCH_ADD64 {
+                    cur.wrapping_add(sa)
+                } else {
+                    cur.wrapping_sub(sa)
+                };
+                dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
+            }
+            R_LARCH_ADD_ULEB128 | R_LARCH_SUB_ULEB128 => {
+                let (cur, len) = read_uleb128(dst, off)?;
+                let v = if rtype == R_LARCH_ADD_ULEB128 {
+                    cur.wrapping_add(sa)
+                } else {
+                    cur.wrapping_sub(sa)
+                };
+                write_uleb128_fixed(dst, off, v, len);
+            }
+            R_LARCH_32_PCREL => {
+                let d = sa.wrapping_sub(p) as i64;
+                if !fits(d, 32) {
+                    return Err(err("is out of range"));
+                }
+                write32(dst, off, d as u32);
+            }
+            R_LARCH_64_PCREL => {
+                dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(p).to_le_bytes())
+            }
+            // `pcaddu18i` + `jirl` whose `pcaddu18i` the planner deleted:
+            // the `jirl` that moved here becomes `b` or `bl`, by whether it
+            // linked a return address.
+            R_LARCH_CALL36 if removed => {
+                let d = branch(call(), 28)?;
+                let jirl = read32(input, rela.r_offset as usize + 4);
+                let op = if rd(jirl) == 0 { B } else { BL };
+                write32(dst, off, d10k16(op, (d >> 2) as u64));
+            }
+            R_LARCH_CALL36 => {
+                let d = call().wrapping_sub(p) as i64;
+                if !weak_undef && !(-(1i64 << 37) - 0x2_0000..(1i64 << 37) - 0x2_0000).contains(&d)
+                {
+                    return Err(err("is out of branch range"));
+                }
+                patch32(dst, off, |w| {
+                    j20(w, (d.wrapping_add(0x2_0000) >> 18) as u64)
+                });
+                patch32(dst, off + 4, |w| k16(w, (d >> 2) as u64));
+            }
+            // TLS descriptors: `pcalau12i`/`addi.d` build the descriptor's
+            // address, `ld.d`/`jirl` call its resolver. Mold's rewrites, in
+            // the slots the planner left: a kept descriptor may lose its
+            // `pcalau12i` to a `pcaddi`; initial-exec loads the TP offset
+            // from the GOT in the last two slots; local-exec builds it there
+            // with `lu12i.w`/`addi.w`, or a lone `ori` when it is small.
+            R_LARCH_TLS_DESC_PC_HI20 => {
+                if desc() == TlsDescForm::Descriptor && !removed {
+                    let g = slot(sym, GotEntry::TlsDesc)?.wrapping_add_signed(a);
+                    patch32(dst, off, |w| j20(w, hi20(g, p) as u64));
+                }
+            }
+            R_LARCH_TLS_DESC_PC_LO12 => {
+                if desc() == TlsDescForm::Descriptor && !removed {
+                    let g = slot(sym, GotEntry::TlsDesc)?.wrapping_add_signed(a);
+                    let d = g.wrapping_sub(p) as i64;
+                    if fits(d, 22) {
+                        let r = rd(read32(dst, off));
+                        write32(dst, off, j20(PCADDI | r, (d >> 2) as u64));
+                    } else {
+                        patch32(dst, off, |w| k12(w, g));
+                    }
+                }
+            }
+            R_LARCH_TLS_DESC_LD => match desc() {
+                TlsDescForm::Descriptor => {}
+                _ if removed => {}
+                TlsDescForm::InitialExec => {
+                    let g = slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a);
+                    write32(dst, off, j20(0x1a00_0004, hi20(g, p) as u64)); // pcalau12i $a0
+                }
+                TlsDescForm::LocalExec => {
+                    let v = sa.wrapping_sub(tp).wrapping_add(0x800) >> 12;
+                    write32(dst, off, j20(0x1400_0004, v)); // lu12i.w $a0
+                }
+            },
+            R_LARCH_TLS_DESC_CALL => match desc() {
+                TlsDescForm::Descriptor => {}
+                TlsDescForm::InitialExec => {
+                    let g = slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a);
+                    write32(dst, off, k12(0x28c0_0084, g)); // ld.d $a0, $a0
+                }
+                TlsDescForm::LocalExec => {
+                    let v = sa.wrapping_sub(tp);
+                    let op = if (v as i64) >= 0 && (v as i64) < 0x1000 {
+                        0x0380_0004 // ori $a0, $zero
+                    } else {
+                        0x0280_0084 // addi.w $a0, $a0
+                    };
+                    write32(dst, off, k12(op, v));
+                }
+            },
+            // Local-exec's `lu12i.w`/`add.d $tp`/`addi.d` triple: the first
+            // two vanish when the variable is within 2 KiB of TP, and the
+            // access then reads `$tp` itself.
+            R_LARCH_TLS_LE_HI20_R => {
+                if !removed {
+                    let v = sa.wrapping_sub(tp).wrapping_add(0x800) >> 12;
+                    patch32(dst, off, |w| j20(w, v));
+                }
+            }
+            R_LARCH_TLS_LE_ADD_R => {}
+            R_LARCH_TLS_LE_LO12_R => {
+                let v = sa.wrapping_sub(tp);
+                patch32(dst, off, |w| {
+                    let w = k12(w, v);
+                    if fits(v as i64, 12) { with_rj(w, 2) } else { w }
+                });
+            }
+            R_LARCH_TLS_DTPREL32 => write32(dst, off, sa.wrapping_sub(dtp) as u32),
+            R_LARCH_TLS_DTPREL64 => {
+                dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(dtp).to_le_bytes())
+            }
+            _ => {
+                return Err(bald_error::unsupported(err("is not supported").to_string()));
+            }
+        }
+    }
+    Ok(())
+}

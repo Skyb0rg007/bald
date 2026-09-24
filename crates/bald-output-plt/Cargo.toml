@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-riscv-encoding = { path = "../bald-riscv-encoding" }
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bytemuck.workspace = true

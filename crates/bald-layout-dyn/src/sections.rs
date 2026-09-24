@@ -31,11 +31,12 @@ pub(super) struct IfuncRouting {
 }
 
 impl IfuncRouting {
-    pub fn new(has_dynamic_info: bool, shared: bool, has_dsos: bool) -> Self {
+    pub fn new(has_dynamic_info: bool, shared: bool, has_dsos: bool, arch: Arch) -> Self {
         let loader_present = has_dynamic_info && (shared || has_dsos);
+        let in_jmprel = loader_present && !arch.irelative_in_rela_dyn();
         Self {
-            in_jmprel: loader_present,
-            in_rela_dyn: has_dynamic_info && !loader_present,
+            in_jmprel,
+            in_rela_dyn: has_dynamic_info && !in_jmprel,
         }
     }
 }

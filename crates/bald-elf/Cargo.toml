@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
+bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 
 [lints]
 workspace = true
