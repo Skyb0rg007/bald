@@ -142,6 +142,32 @@ fn readelf(args: &[&str], file: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+/// A shared object's exported and imported dynamic symbols as sorted
+/// (type, binding, name) triples; GNU ld's extra section symbols are local.
+fn dynamic_symbols(file: &Path) -> Vec<String> {
+    let mut v: Vec<String> = readelf(&["--dyn-syms", "-W"], file)
+        .lines()
+        .filter_map(|line| {
+            let w: Vec<&str> = line.split_whitespace().collect();
+            (w.len() >= 8 && w[0].ends_with(':') && w[4] != "LOCAL")
+                .then(|| format!("{} {} {}", w[3], w[4], w[7]))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// The program header types, in order.
+fn segment_types(file: &Path) -> Vec<String> {
+    readelf(&["-lW"], file)
+        .lines()
+        .skip_while(|l| !l.trim_start().starts_with("Type"))
+        .skip(1)
+        .take_while(|l| !l.trim().is_empty())
+        .filter_map(|l| l.split_whitespace().next().map(str::to_string))
+        .collect()
+}
+
 /// The instruction mnemonics of one function, in order.
 fn mnemonics(p: &Path, function: &str) -> Vec<String> {
     let out = Command::new(OBJDUMP).arg("-d").arg(p).output().unwrap();
@@ -397,7 +423,8 @@ fn thread_locals_in_every_model_and_dialect() {
 }
 
 /// The TLS descriptors a shared library keeps are the ones GNU ld keeps, and
-/// its whole set of dynamic relocations matches.
+/// its whole set of dynamic relocations, its dynamic symbols and its segment
+/// kinds match.
 #[test]
 fn shared_library_dynamic_relocations_match_gnu_ld() {
     if !tools() {
@@ -420,6 +447,15 @@ fn shared_library_dynamic_relocations_match_gnu_ld() {
             dynamic_relocations(&gnu),
             "{dialect}: dynamic relocations differ from GNU ld's"
         );
+        assert_eq!(dynamic_symbols(&ours), dynamic_symbols(&gnu), "{dialect}");
+        // bald, like mold, also gives a library a PT_PHDR.
+        let mut kinds = [segment_types(&ours), segment_types(&gnu)];
+        for k in &mut kinds {
+            k.retain(|t| t != "PHDR");
+            k.sort();
+            k.dedup();
+        }
+        assert_eq!(kinds[0], kinds[1], "{dialect}: segment kinds differ");
         // A kept descriptor's address shrinks to one `pcaddi` in both. (GNU
         // ld also shrinks the general-dynamic tls_index address, which mold
         // does not, so the traditional dialect differs by design.)
