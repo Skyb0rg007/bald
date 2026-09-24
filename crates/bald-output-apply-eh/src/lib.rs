@@ -79,6 +79,12 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             R_386_PC32 | R_386_PLT32 => EhReloc::Pc32,
             _ => return None,
         },
+        // SH-4, as mold: DIR32 and REL32 (addends were read out of place).
+        Arch::Sh4 => match rt {
+            bald_elf_sh4::R_SH_DIR32 => EhReloc::Wrap32,
+            bald_elf_sh4::R_SH_REL32 => EhReloc::Pc32,
+            _ => return None,
+        },
         Arch::Aarch64 => match rt {
             R_AARCH64_ABS64 => EhReloc::Abs64,
             R_AARCH64_PREL64 => EhReloc::Pc64,
@@ -254,6 +260,7 @@ fn write_run(
                 &out[dst_off + 8..dst_off + bytes.len()],
                 pc_enc,
                 frag_addr + 8,
+                layout.arch.word_size() as usize,
             )
             .with_context(|| format!("{}: bad FDE", obj.name))?;
             let mut empty_fde = false;

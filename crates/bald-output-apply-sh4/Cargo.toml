@@ -1,0 +1,12 @@
+[package]
+name = "bald-output-apply-sh4"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf-sh4 = { path = "../bald-elf-sh4" }
+bald-error = { path = "../bald-error" }
+
+[lints]
+workspace = true

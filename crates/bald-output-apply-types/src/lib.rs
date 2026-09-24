@@ -8,7 +8,6 @@ use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
 use bald_layout_types::GotTable;
 use bald_layout_types::Layout;
-use bald_layout_types::PLT_ENTRY_SIZE;
 use bald_layout_types::PltSlotId;
 use rustc_hash::FxHashMap;
 
@@ -150,7 +149,8 @@ impl DynamicLayout<'_> {
     pub fn plt_addr(&self, outsecs: &[OutputSection], global: GlobalId) -> Option<u64> {
         let section = &outsecs[self.plt_sec?.index()];
         let entry = *self.plt_map.get(&global)?;
-        Some(section.addr + self.plt_header_size + entry.byte_offset(PLT_ENTRY_SIZE))
+        let size = self.arch.plt_entry_size();
+        Some(section.addr + self.plt_header_size + entry.byte_offset(size))
     }
 }
 

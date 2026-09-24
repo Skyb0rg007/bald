@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bytemuck.workspace = true
 
 [lints]

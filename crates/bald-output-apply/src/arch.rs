@@ -18,6 +18,7 @@ use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
 use crate::{aarch64, i386, reloc_err};
+use bald_output_apply_sh4 as sh4;
 
 pub(super) struct ApplyInput<'a, 'link> {
     pub job: &'a Job,
@@ -192,6 +193,62 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
             // The base PIC code holds in %ebx: `.got.plt` when there is a
             // PLT, `.got` otherwise — `_GLOBAL_OFFSET_TABLE_`'s address.
             got: input.layout.got_base as i64,
+            got_slot,
+        },
+        &err_ctx,
+    )
+}
+
+/// Apply one SH-4 relocation. A call to a preemptible export of a shared
+/// library goes through its PLT entry, so the loader can interpose it.
+#[inline(always)]
+pub(super) fn apply_sh4(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
+    let err_ctx = |what: &str| reloc_err(input.obj, input.rtype, input.sym_idx, what);
+    let layout = input.layout;
+    let got_slot = match sh4::got_slot_kind(input.rtype) {
+        None => None,
+        Some(kind) => {
+            let entry = if kind == sh4::GotSlot::TlsLdIndex {
+                GotEntry::TlsLdIndex
+            } else {
+                let target_id = InputSymbolId::new(
+                    input.job.section.file(),
+                    SymbolId::from_u32(input.rela.sym()),
+                );
+                let target = got_target(input.obj, input.resolution, target_id)?;
+                match kind {
+                    sh4::GotSlot::Addr => GotEntry::Addr(target),
+                    sh4::GotSlot::TpOff => GotEntry::TpOff(target),
+                    _ => GotEntry::TlsIndex(target),
+                }
+            };
+            Some(layout.got_addr + layout.got.offset_of(entry))
+        }
+    };
+    let mut symbol = input.symbol;
+    if sh4::is_call(input.rtype)
+        && let Some(dynamic) = input.shared_dyn
+        && input.sym_idx >= input.obj.first_global
+    {
+        let file = input.job.section.file().index();
+        let global = input.resolution.file_globals[file][input.sym_idx - input.obj.first_global];
+        if dynamic.preemptible.contains(&global)
+            && let Some(address) = dynamic.plt_addr(layout.outsecs, global)
+        {
+            symbol = address as i64;
+        }
+    }
+    sh4::apply(
+        dst,
+        sh4::ApplyInput {
+            offset: input.off,
+            rtype: input.rtype,
+            symbol,
+            addend: input.addend,
+            place: input.place,
+            thread_pointer: input.thread_pointer,
+            tls_base: layout.tls_vaddr as i64,
+            got: layout.got_addr as i64,
             got_slot,
         },
         &err_ctx,

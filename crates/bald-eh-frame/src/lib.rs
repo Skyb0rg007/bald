@@ -103,9 +103,11 @@ impl<'a> Reader<'a> {
         while self.u8()? != 0 {}
         Ok(&self.data[start..self.pos - 1])
     }
-    fn skip_encoded_ptr(&mut self, enc: u8) -> Result<()> {
+    /// `absptr` is the width of DW_EH_PE_absptr: the target's word.
+    fn skip_encoded_ptr(&mut self, enc: u8, absptr: usize) -> Result<()> {
         match enc & 0x0f {
-            DW_EH_PE_ABSPTR | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => self.skip(8),
+            DW_EH_PE_ABSPTR => self.skip(absptr),
+            DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => self.skip(8),
             DW_EH_PE_UDATA4 | DW_EH_PE_SDATA4 => self.skip(4),
             DW_EH_PE_UDATA2 | DW_EH_PE_SDATA2 => self.skip(2),
             DW_EH_PE_ULEB128 | DW_EH_PE_SLEB128 => self.uleb().map(|_| ()),
@@ -117,7 +119,8 @@ impl<'a> Reader<'a> {
 }
 
 /// Parse a CIE's augmentation data and return the FDE pointer encoding.
-fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
+/// `absptr` is the target's word size, which an absolute pointer occupies.
+fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
     // Skip length (4) + CIE id (4).
     let body = cie_bytes
         .get(8..)
@@ -149,7 +152,7 @@ fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
                 }
                 b'P' => {
                     let enc = augmentation.u8()?;
-                    augmentation.skip_encoded_ptr(enc)?; // personality pointer
+                    augmentation.skip_encoded_ptr(enc, absptr)?; // personality pointer
                 }
                 b'R' => fde_enc = augmentation.u8()?,
                 b'S' | b'B' | b'G' => {}
@@ -478,7 +481,10 @@ fn parse_section<'link>(
             let pc_enc = match cie.1 {
                 Some(enc) => enc,
                 None => {
-                    let enc = parse_cie_fde_enc(cie.0)?;
+                    // A 32-bit object's absolute pointers are words (SH-4's
+                    // glibc names its personality routine that way).
+                    let absptr = if obj.elf32 { 4 } else { 8 };
+                    let enc = parse_cie_fde_enc(cie.0, absptr)?;
                     cie.1 = Some(enc);
                     enc
                 }
@@ -532,13 +538,17 @@ fn resolve_target<'link>(
 }
 
 /// Decode an FDE's pc_begin field (already relocated) at absolute address
-/// `field_addr`, returning the function address.
-pub fn decode_pc_begin(bytes: &[u8], enc: u8, field_addr: u64) -> Result<u64> {
+/// `field_addr`, returning the function address. An absolute pointer is
+/// `absptr` bytes: the target's word.
+pub fn decode_pc_begin(bytes: &[u8], enc: u8, field_addr: u64, absptr: usize) -> Result<u64> {
     if enc == DW_EH_PE_OMIT {
         bail!("eh_frame: FDE with omitted pc_begin");
     }
     let raw: i64 =
         match enc & 0x0f {
+            DW_EH_PE_ABSPTR if absptr == 4 => bald_binary_read::read_u32_le(bytes, 0)
+                .context("eh_frame: truncated pc_begin")?
+                as i64,
             DW_EH_PE_ABSPTR | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
                 bald_binary_read::read_i64_le(bytes, 0).context("eh_frame: truncated pc_begin")?
             }
@@ -567,7 +577,7 @@ mod tests {
 
     #[test]
     fn truncated_pc_begin_is_an_error() {
-        let error = decode_pc_begin(&[0; 3], DW_EH_PE_UDATA4, 0).unwrap_err();
+        let error = decode_pc_begin(&[0; 3], DW_EH_PE_UDATA4, 0, 8).unwrap_err();
         assert!(error.to_string().contains("truncated pc_begin"));
     }
 
@@ -589,7 +599,7 @@ mod tests {
         let mut cie = vec![0; 8];
         cie.extend_from_slice(&[1, b'z', b'R', 0, 1, 0x7f, 16, 0, DW_EH_PE_PCREL]);
 
-        let error = parse_cie_fde_enc(&cie).unwrap_err();
+        let error = parse_cie_fde_enc(&cie, 8).unwrap_err();
         assert!(error.to_string().contains("truncated"), "{error}");
     }
 }

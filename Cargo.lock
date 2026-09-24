@@ -572,6 +572,7 @@ dependencies = [
 name = "bald-elf"
 version = "0.1.0"
 dependencies = [
+ "bald-elf-sh4",
  "bytemuck",
 ]
 
@@ -804,6 +805,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-sh4",
  "bald-error",
  "bald-input-types",
  "bald-layout-options",
@@ -898,6 +900,10 @@ dependencies = [
  "bald-layout-bin-names",
  "rayon",
 ]
+
+[[package]]
+name = "bald-elf-sh4"
+version = "0.1.0"
 
 [[package]]
 name = "bald-elf64-view"
@@ -1118,6 +1124,7 @@ version = "0.1.0"
 dependencies = [
  "bald-aarch64-encoding",
  "bald-elf",
+ "bald-elf-sh4",
  "bald-riscv-encoding",
 ]
 
@@ -1289,6 +1296,7 @@ dependencies = [
  "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-sh4",
  "bald-error",
  "bald-input-storage",
  "bytemuck",
@@ -3170,6 +3178,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-sh4",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -3177,6 +3186,7 @@ dependencies = [
  "bald-output-apply-aarch64",
  "bald-output-apply-i386",
  "bald-output-apply-riscv64",
+ "bald-output-apply-sh4",
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-output-apply-x86-64",
@@ -3202,6 +3212,7 @@ dependencies = [
  "bald-bucket-sort",
  "bald-eh-frame",
  "bald-elf",
+ "bald-elf-sh4",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
@@ -3239,6 +3250,15 @@ dependencies = [
  "bald-resolve-types",
  "bald-riscv-encoding",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-apply-sh4"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-sh4",
+ "bald-error",
 ]
 
 [[package]]
@@ -4584,6 +4604,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",
+ "bald-reloc-scan-sh4",
  "bald-reloc-scan-x86-64",
  "bald-resolve-types",
  "rayon",
@@ -4601,6 +4622,21 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-reloc-scan-sh4"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-sh4",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
  "rustc-hash",
 ]
 

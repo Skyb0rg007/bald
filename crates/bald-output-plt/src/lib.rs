@@ -295,6 +295,62 @@ pub fn write_plt_riscv64(
     Ok(())
 }
 
+/// Write the SH-4 PLT, mold's (and GNU ld's) two forms. A 16-bit instruction
+/// cannot hold an address, so each stub loads its operands from literal words
+/// after its code. PLT0 loads `.got.plt`, then [2] (the resolver) and [1]
+/// (the link map) from it; an entry loads its slot and jumps, with `r1`
+/// holding its `.rela.plt` byte offset for the resolver. A PIC image names
+/// `.got.plt` and each slot relative to `.got`, whose address every PIC
+/// caller keeps in `r12`; an executable names them absolutely. A lazy slot
+/// points at PLT0, and `.got.plt[0]` is `&_DYNAMIC`.
+pub fn write_plt_sh4(
+    out: &mut [u8],
+    symbols: PltSymbols<'_>,
+    sections: [&OutputSection; 3],
+    got_addr: u64,
+    pic: bool,
+) -> Result<(), Elf32RangeError> {
+    let [plt, gp, rp] = sections;
+    let insns = |out: &mut [u8], at: usize, code: &[u16]| {
+        for (i, insn) in code.iter().enumerate() {
+            out[at + i * 2..at + i * 2 + 2].copy_from_slice(&insn.to_le_bytes());
+        }
+    };
+    // Addresses the stubs name: relative to .got under PIC.
+    let base = if pic { got_addr } else { 0 };
+    let p0 = plt.offset as usize;
+    if pic {
+        // mov.l 1f,r2; add r12,r2; mov.l @(8,r2),r0; mov.l @(4,r2),r2;
+        // jmp @r0; mov #0,r0
+        insns(out, p0, &[0xd202, 0x32cc, 0x5022, 0x5221, 0x402b, 0xe000]);
+    } else {
+        // mov.l 1f,r2; mov.l @(8,r2),r0; mov.l @(4,r2),r2; jmp @r0;
+        // mov #0,r0; (illegal)
+        insns(out, p0, &[0xd202, 0x5022, 0x5221, 0x402b, 0xe000, 0xfffd]);
+    }
+    write32(out, p0 + 12, gp.addr.wrapping_sub(base) as u32);
+    let entry = Arch::Sh4.plt_entry_size();
+    let load = if pic { 0x00ce } else { 0x6002 }; // mov.l @(r0,r12),r0 | @r0,r0
+    let mut at = rp.offset as usize;
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
+        let slot_off = (3 + i as u64) * 4;
+        let e = (plt.offset + Arch::Sh4.plt0_size() + i as u64 * entry) as usize;
+        // mov.l 1f,r0; <load>; mov.l 2f,r1; jmp @r0; nop; nop
+        insns(out, e, &[0xd002, load, 0xd102, 0x402b, 0x0009, 0x0009]);
+        write32(out, e + 12, (gp.addr + slot_off).wrapping_sub(base) as u32);
+        write32(out, e + 16, (i as u64 * Arch::Sh4.reloc_entry_size()) as u32);
+        write_word(out, Arch::Sh4, (gp.offset + slot_off) as usize, plt.addr);
+        let r = Rela {
+            r_offset: gp.addr + slot_off,
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
+                | Arch::Sh4.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        at += bald_elf_abi::put_reloc32(&mut out[at..], &r, true)?;
+    }
+    Ok(())
+}
+
 /// The file offset an allocated address lands at, for the one thing a REL
 /// relocation cannot say: its addend.
 ///
