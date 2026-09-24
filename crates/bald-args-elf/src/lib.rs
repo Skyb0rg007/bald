@@ -401,8 +401,11 @@ pub struct DynamicArgs {
     /// -Bsymbolic / -Bsymbolic-functions intra-library binding.
     pub bsymbolic: Bsymbolic,
     /// -u/--undefined/--require-defined: enter these as strong undefined
-    /// references (forcing archive extraction; an unsatisfied one is an error).
+    /// references (forcing archive extraction and rooting collection).
     pub undefined: Vec<String>,
+    /// --require-defined: the subset of `undefined` that must end up defined.
+    /// A plain `-u` left unsatisfied is not an error, as in ld and mold.
+    pub require_defined: Vec<String>,
     /// --exclude-libs: archives whose symbols are not exported from a shared
     /// library's dynsym ("ALL" covers every archive).
     pub exclude_libs: Vec<String>,
@@ -417,6 +420,8 @@ pub struct DiagnosticsArgs {
     /// as in ld; the error forms fail the link.
     pub warn_execstack: bool,
     pub error_execstack: bool,
+    /// `--warn-textrel`: report an output that needs DT_TEXTREL.
+    pub warn_textrel: bool,
     pub warn_rwx_segments: bool,
     pub error_rwx_segments: bool,
     /// `--print-archive-stats=FILE`: how many members each archive holds and
@@ -563,4 +568,7 @@ pub struct ZFlags {
     /// `-z stack-size=N`: PT_GNU_STACK's p_memsz, the stack the loader
     /// should give this program.
     pub stack_size: Option<u64>,
+    /// `-z text`: a dynamic relocation against a read-only section is an
+    /// error. Without it the output carries DT_TEXTREL, as with ld and mold.
+    pub text: bool,
 }

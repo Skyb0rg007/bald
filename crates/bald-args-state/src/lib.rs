@@ -202,6 +202,7 @@ pub struct ElfDynamicState {
     pub defsym_aliases: Vec<(String, String)>,
     pub bsymbolic: Bsymbolic,
     pub undefined: Vec<String>,
+    pub require_defined: Vec<String>,
     pub exclude_libs: Vec<String>,
     pub undefined_glob: Vec<String>,
 }
@@ -209,6 +210,7 @@ pub struct ElfDynamicState {
 pub struct DiagnosticsState {
     pub warn_execstack: bool,
     pub error_execstack: bool,
+    pub warn_textrel: bool,
     pub warn_rwx_segments: bool,
     pub error_rwx_segments: bool,
     pub print_archive_stats: Option<PathBuf>,
@@ -370,6 +372,7 @@ impl Default for ElfDynamicState {
             defsym_aliases: Vec::new(),
             bsymbolic: Bsymbolic::Off,
             undefined: Vec::new(),
+            require_defined: Vec::new(),
             exclude_libs: Vec::new(),
             undefined_glob: Vec::new(),
         }
@@ -381,6 +384,7 @@ impl Default for DiagnosticsState {
         Self {
             warn_execstack: true,
             error_execstack: false,
+            warn_textrel: false,
             warn_rwx_segments: true,
             error_rwx_segments: false,
             print_archive_stats: None,

@@ -170,6 +170,7 @@ pub fn finish_link_expanded<'link>(
                 unresolved: args.elf.linking.unresolved,
                 undef_action: args.elf.linking.undef_action,
                 ignore_unresolved: &args.elf.linking.ignore_unresolved,
+                require_defined: &args.elf.dynamic.require_defined,
                 just_symbols: &args.elf.linking.just_symbols,
                 script: args.elf.script.script_sections.as_deref(),
             },
@@ -374,6 +375,7 @@ pub fn finish_link_expanded<'link>(
                     warn: args.elf.diagnostics.warn_execstack,
                     error: args.elf.diagnostics.error_execstack,
                 },
+                warn_textrel: args.elf.diagnostics.warn_textrel,
                 rwx_segments: bald_elf_diagnostics::RwxSegmentOptions {
                     warn: args.elf.diagnostics.warn_rwx_segments,
                     error: args.elf.diagnostics.error_rwx_segments,

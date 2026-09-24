@@ -346,14 +346,14 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
                     .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?,
             );
         }
-        // Bald already separates code and rejects dynamic text relocations.
-        "separate-code" | "text" => {}
+        "text" => z.flags.text = true,
+        "notext" | "textoff" => z.flags.text = false,
+        // Bald already separates code.
+        "separate-code" => {}
         // These change segment permissions/layout, synthesized GNU properties,
         // GC roots, or dynamic-symbol policy. None is safe to consume as a
         // compatibility no-op.
         "noseparate-code"
-        | "notext"
-        | "textoff"
         | "ibt"
         | "shstk"
         | "execute-only"

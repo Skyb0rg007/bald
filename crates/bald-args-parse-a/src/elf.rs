@@ -192,6 +192,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.diagnostics.error_execstack = true;
         }
         "--no-error-execstack" => state.diagnostics.error_execstack = false,
+        "--warn-textrel" | "--warn-shared-textrel" => state.diagnostics.warn_textrel = true,
+        "--no-warn-textrel" | "--no-warn-shared-textrel" => state.diagnostics.warn_textrel = false,
         "--warn-rwx-segments" => state.diagnostics.warn_rwx_segments = true,
         "--no-warn-rwx-segments" => state.diagnostics.warn_rwx_segments = false,
         "--error-rwx-segments" => {

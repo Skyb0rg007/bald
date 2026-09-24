@@ -57,6 +57,8 @@ pub struct PostLayoutOptions<'a> {
     pub print_memory_usage: bool,
     pub exec_stack: ExecStackOptions,
     pub rwx_segments: RwxSegmentOptions<'a>,
+    /// `--warn-textrel`: report an output that carries DT_TEXTREL.
+    pub warn_textrel: bool,
     pub shared_objects: SharedObjectOptions<'a>,
     pub no_cross_refs: &'a [(bool, Vec<Vec<u8>>)],
     pub map: MapOptions<'a>,
@@ -104,6 +106,13 @@ pub fn check<'link>(
         diagnostics,
     )?;
     check_rwx_segments(layout.segments, post_layout.rwx_segments, diagnostics)?;
+    if post_layout.warn_textrel
+        && layout
+            .dynamic
+            .is_some_and(|info| info.layout.dt_flags & bald_elf::DF_TEXTREL != 0)
+    {
+        diagnostics.warn(format_args!("creating a DT_TEXTREL in an output file"));
+    }
     report_link_warnings(files, layout.link_warnings, diagnostics);
     check_shared_objects(
         input_context,

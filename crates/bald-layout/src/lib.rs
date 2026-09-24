@@ -157,6 +157,7 @@ where
                 && opts.symbols.dynamic_list.is_none(),
             dt_flags_1: opts.dynamic.dt_flags_1,
             dt_flags: opts.dynamic.dt_flags,
+            text: opts.dynamic.text,
             spare_dynamic_tags: opts.dynamic.spare_dynamic_tags,
         },
         script: opts.script.sections,
@@ -432,8 +433,7 @@ fn compute_inner<'link>(
     let planning = layout;
     let mut skip_near = true;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
-        let Some(veneer_plan) =
-            veneer::plan(files, veneer_view(&planning), range, skip_near)?
+        let Some(veneer_plan) = veneer::plan(files, veneer_view(&planning), range, skip_near)?
         else {
             // Every branch reaches: finish the stripped planning layout for real.
             if retained.is_none() {

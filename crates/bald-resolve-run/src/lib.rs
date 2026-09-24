@@ -62,6 +62,9 @@ pub struct UndefinedDiagnosticInputs<'a, 'link> {
     pub unresolved: bald_args_elf::Unresolved,
     pub undef_action: bald_args_elf::UndefAction,
     pub ignore_unresolved: &'a [String],
+    /// `--require-defined` names; a forced reference outside this list is a
+    /// plain `-u`, which may stay undefined.
+    pub require_defined: &'a [String],
 }
 
 struct MergedResolution<'link> {
@@ -486,6 +489,16 @@ fn diagnose_undefined<'link>(
         if global.rank != RANK_UNDEF {
             continue;
         }
+        // A plain -u only roots extraction and collection; ld and mold leave
+        // an unsatisfied one undefined without complaint.
+        if matches!(reference, StrongReference::Forced)
+            && !inputs
+                .require_defined
+                .iter()
+                .any(|name| name.as_bytes() == global.name)
+        {
+            continue;
+        }
         if matches!(reference, StrongReference::File(_))
             && !referenced.contains(&index)
             && (visibility == 0 || discarded_references.contains(&index))
@@ -502,7 +515,7 @@ fn diagnose_undefined<'link>(
             continue;
         }
         let referenced_by = match reference {
-            StrongReference::Forced => "-u/--require-defined",
+            StrongReference::Forced => "--require-defined",
             StrongReference::File(file) => inputs.files[file.index()].name,
         };
         let ignored = match inputs.unresolved {

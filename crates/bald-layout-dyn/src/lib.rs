@@ -60,6 +60,9 @@ pub struct DynamicOutputOptions<'a> {
     pub symbolic: bool,
     pub dt_flags_1: u64,
     pub dt_flags: u64,
+    /// `-z text`: a dynamic relocation against a read-only section fails the
+    /// link instead of marking the output DT_TEXTREL.
+    pub text: bool,
     pub spare_dynamic_tags: u64,
 }
 
@@ -238,6 +241,12 @@ pub fn build_dynamic_shape(
         &abs64_sites,
         pic,
     )?;
+    if opts.output.text
+        && dynamic.metadata().is_some()
+        && let Some((file_idx, site)) = counts.first_textrel
+    {
+        anyhow::bail!(relocations::textrel_error(files, file_idx, site));
+    }
     counts.relative += count_got_relative_relocations(
         files,
         dynamic

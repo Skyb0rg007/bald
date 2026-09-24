@@ -37,7 +37,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 || s.starts_with("-fuse-ld=")
                 || s == "--demangle=none" => {}
             "--warn-common" | "--warn-once" | "--sort-common"
-            | "--warn-backrefs" | "--warn-textrel" | "--warn-alternate-em"
+            | "--warn-backrefs" | "--warn-alternate-em"
             | "--warn-constructors" | "--warn-section-align" | "--warn-multiple-gp"
             | "--ctf-share-types" | "--ctf-variables"
             | "--print-map-locals" | "--print-map-discarded" | "--demangle"

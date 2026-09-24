@@ -560,7 +560,15 @@ its IAT slot.
   PT_GNU_PROPERTY
 - LTO (see below); when no plugin is available, IR inputs error clearly
   rather than mislinking
-- `-u`/`--require-defined`, `--exclude-libs`, `-z defs`/`--no-undefined`,
+- **Text relocations**: a dynamic relocation against a section without
+  `SHF_WRITE` (non-PIC code in a PIE or shared library) marks the output
+  `DT_TEXTREL`/`DF_TEXTREL`, so the loader makes the page writable while it
+  relocates, as ld and mold do. `-z text` turns it into an error naming the
+  site, `-z notext` restores the default, and `--warn-textrel` reports it
+- `-u` roots a symbol (archive extraction, `--gc-sections`) without requiring
+  a definition, as in ld, lld and mold; `--require-defined` fails the link
+  when nothing defines the name
+- `--exclude-libs`, `-z defs`/`--no-undefined`,
   `-init`/`-fini`, `-Map`/`-M` link maps, `-z max-page-size`
 - **Real dynamic TLS in shared libraries** (DTPMOD64/DTPOFF64 tls_index
   entries, preserved `__tls_get_addr`) — dlopen-safe, no forced static TLS

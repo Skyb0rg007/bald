@@ -210,6 +210,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         android_relr_tags: args.elf.optimization.android_relr_tags,
         dt_flags_1: args.elf.linking.z_flags.dt_flags_1,
         dt_flags: args.elf.linking.z_flags.dt_flags,
+        text: args.elf.linking.z_flags.text,
         relro: args.elf.layout.relro,
         now: args.elf.layout.now,
         pack_relative_relocs: args.elf.layout.pack_relative_relocs,

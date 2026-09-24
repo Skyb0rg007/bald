@@ -415,6 +415,9 @@ pub const DT_INIT_ARRAYSZ: i64 = 27;
 pub const DT_FINI_ARRAYSZ: i64 = 28;
 pub const DT_PLTREL: i64 = 20;
 pub const DT_DEBUG: i64 = 21;
+/// Relocations write to a non-writable segment; the loader must make it
+/// writable while it relocates.
+pub const DT_TEXTREL: i64 = 22;
 pub const DT_JMPREL: i64 = 23;
 pub const DT_FLAGS: i64 = 30;
 pub const DT_GNU_HASH: i64 = 0x6fff_fef5;
@@ -446,6 +449,8 @@ pub const DF_1_NODEFLIB: u64 = 0x0000_0800;
 pub const DF_1_NODUMP: u64 = 0x0000_1000;
 /// DT_FLAGS: `$ORIGIN` processing is required for this object.
 pub const DF_ORIGIN: u64 = 0x0000_0001;
+/// DT_FLAGS twin of DT_TEXTREL.
+pub const DF_TEXTREL: u64 = 0x0000_0004;
 
 // Program header types
 pub const PT_NULL: u32 = 0;

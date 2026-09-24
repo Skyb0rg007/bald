@@ -71,8 +71,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--no-cref"
         | "--warn-search-mismatch"
         | "--no-warn-constructors"
-        | "--no-warn-shared-textrel"
-        | "--warn-shared-textrel"
         | "--no-warn-drop-version"
         | "--warn-drop-version"
         | "--no-enum-size-warning"

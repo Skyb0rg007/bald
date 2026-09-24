@@ -1,8 +1,8 @@
 use bald_elf::{
-    Arch, DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DF_STATIC_TLS, DF_SYMBOLIC, SHF_ALLOC, SHF_EXECINSTR,
-    SHF_WRITE, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF,
-    SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_RELR,
-    SHT_STRTAB,
+    Arch, DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DF_STATIC_TLS, DF_SYMBOLIC, DF_TEXTREL, SHF_ALLOC,
+    SHF_EXECINSTR, SHF_WRITE, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH,
+    SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_PROGBITS, SHT_REL, SHT_RELA,
+    SHT_RELR, SHT_STRTAB,
 };
 use bald_elf_abi::REL32_SIZE;
 use bald_layout_merge_types::OutputSectionId;
@@ -154,7 +154,7 @@ pub(super) fn configure_dynamic_sections(
         opts.pie,
         opts.bind_now,
         opts.symbolic,
-        opts.dt_flags,
+        opts.dt_flags | (u64::from(plan.counts.first_textrel.is_some()) * DF_TEXTREL),
         opts.dt_flags_1,
     );
     let (dynamic, dyn_count) = configure_dynamic_table(
@@ -530,6 +530,7 @@ fn configure_dynamic_table(
         + if versions.definitions.is_some() { 2 } else { 0 }
         + u64::from(dt_flags_1 != 0)
         + u64::from(dt_flags != 0)
+        + u64::from(dt_flags & DF_TEXTREL != 0)
         + 1
         + spare_dynamic_tags;
     let dynamic = outsecs.get_sec(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);

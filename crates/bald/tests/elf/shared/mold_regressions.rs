@@ -16,7 +16,10 @@ fn undefined_references_in_discarded_sections_are_not_errors() {
         stderr.contains("missing") && stderr.contains("hidden_missing"),
         "{stderr}"
     );
-    let (_, result) = t.link(&["--gc-sections", "-u", "missing"]);
+    // -u roots the name without requiring a definition, as in ld, lld and
+    // mold; --require-defined is the form that insists.
+    t.link_ok(&["--gc-sections", "-u", "missing"]);
+    let (_, result) = t.link(&["--gc-sections", "--require-defined", "missing"]);
     assert!(!result.status.success());
 }
 

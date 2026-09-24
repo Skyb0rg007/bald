@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn dash_u_forces_archive_extraction_and_errors_when_unsatisfied() {
+fn dash_u_forces_archive_extraction_and_require_defined_errors_when_unsatisfied() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
@@ -49,7 +49,13 @@ void _start(void) { exit(7); }
     let nm = Command::new("nm").arg(&exe).output().unwrap();
     assert!(String::from_utf8_lossy(&nm.stdout).contains("feature_init"));
 
-    // An unsatisfiable -u is an undefined-symbol error.
+    // A plain -u that nothing satisfies is not an error, as in ld and mold.
+    let exe = t.link_ok(&["-u", "no_such_symbol"]);
+    assert_eq!(run(&exe).status.code(), Some(7));
+
+    // An unsatisfiable --require-defined is an undefined-symbol error.
+    let (_, out) = t.link(&["--require-defined", "no_such_symbol"]);
+    assert!(!out.status.success());
     let (_, out) = t.link(&["--require-defined=no_such_symbol"]);
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);

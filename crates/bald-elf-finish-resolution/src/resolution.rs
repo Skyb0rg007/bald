@@ -16,6 +16,7 @@ pub struct ResolveOptions<'a> {
     pub unresolved: Unresolved,
     pub undef_action: UndefAction,
     pub ignore_unresolved: &'a [String],
+    pub require_defined: &'a [String],
     pub just_symbols: &'a [String],
     pub script: Option<&'a bald_script_sections::Sections>,
 }
@@ -255,6 +256,7 @@ pub fn run<'link>(
             unresolved: resolve.unresolved,
             undef_action: resolve.undef_action,
             ignore_unresolved: resolve.ignore_unresolved,
+            require_defined: resolve.require_defined,
         },
     )?;
     if let Some(before) = before_gc {

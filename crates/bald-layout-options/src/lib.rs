@@ -79,6 +79,8 @@ pub struct DynamicOptions<'a> {
     pub android_relr_tags: bool,
     pub dt_flags_1: u64,
     pub dt_flags: u64,
+    /// `-z text`: refuse dynamic relocations against read-only sections.
+    pub text: bool,
     pub relro: bool,
     pub now: bool,
     pub pack_relative_relocs: bool,

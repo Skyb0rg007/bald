@@ -87,10 +87,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .elf_dynamic
             .undefined
             .push(s["--undefined=".len()..].to_string()),
-        s if s.starts_with("--require-defined=") => state
-            .elf_dynamic
-            .undefined
-            .push(s["--require-defined=".len()..].to_string()),
+        s if s.starts_with("--require-defined=") => {
+            let name = s["--require-defined=".len()..].to_string();
+            state.elf_dynamic.require_defined.push(name.clone());
+            state.elf_dynamic.undefined.push(name);
+        }
         s if s.starts_with("--exclude-libs=") => {
             state.elf_dynamic.exclude_libs.extend(
                 s["--exclude-libs=".len()..]
