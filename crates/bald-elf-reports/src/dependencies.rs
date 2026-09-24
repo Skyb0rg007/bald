@@ -8,6 +8,7 @@ use anyhow::Result;
 use bald_elf::{SHF_MERGE, STB_WEAK};
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 const HEADER: &str = "\
@@ -83,19 +84,20 @@ pub fn print_dependencies(inputs: DependencyInputs<'_, '_>) -> Result<()> {
         }
     }
     let symbol = |name: &[u8]| bald_args_diagnostics::symbol_name(name, demangle).into_owned();
-    let stdout = std::io::stdout();
-    let mut out = std::io::BufWriter::new(stdout.lock());
-    out.write_all(HEADER.as_bytes())?;
-
-    for (file_index, object) in files.iter().enumerate() {
+    // The files' lines are formatted in parallel, each into its own buffer,
+    // and written in file order: a big link prints hundreds of megabytes.
+    let file_lines = |file_index: usize| -> Result<Vec<u8>> {
+        let object = files[file_index];
         let file = FileId::from_usize_unchecked(file_index);
         let globals = &resolution.file_globals[file_index];
         let dropped = comdat_discarded.get(file_index).and_then(Option::as_ref);
+        let mut out = Vec::new();
+        let mut seen = FxHashSet::default();
         for section in 0..object.sections.len() {
             if dropped.is_some_and(|dropped| dropped.get(section).copied().unwrap_or(false)) {
                 continue;
             }
-            let mut seen = FxHashSet::default();
+            seen.clear();
             for relocation in object.relas_for(section)? {
                 let index = relocation.sym() as usize;
                 if relocation.rtype() == 0 || index < object.first_global {
@@ -129,6 +131,17 @@ pub fn print_dependencies(inputs: DependencyInputs<'_, '_>) -> Result<()> {
                 )?;
             }
         }
+        Ok(out)
+    };
+    let lines = (0..files.len())
+        .into_par_iter()
+        .map(file_lines)
+        .collect::<Result<Vec<_>>>()?;
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::new(stdout.lock());
+    out.write_all(HEADER.as_bytes())?;
+    for lines in lines {
+        out.write_all(&lines)?;
     }
 
     for (dso_index, dso) in dsos.iter().enumerate() {
