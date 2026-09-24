@@ -359,6 +359,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         b"__fini_array_start" => self.array_bounds(b".fini_array").0,
                         b"__fini_array_end" => self.array_bounds(b".fini_array").1,
                         b"__preinit_array_start" | b"__preinit_array_end" => 0,
+                        b"__exidx_start" => self.array_bounds(b".ARM.exidx").0,
+                        b"__exidx_end" => self.array_bounds(b".ARM.exidx").1,
                         b"__rela_iplt_start" | b"__rel_iplt_start" => {
                             self.symbols.rela_iplt_bounds.0
                         }

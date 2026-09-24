@@ -32,6 +32,8 @@ pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str
     // their meanings, so the name comes from the object's own machine.
     let name = if obj.e_machine == EM_386 {
         rtype_name_i386(rtype)
+    } else if obj.e_machine == bald_elf::EM_ARM {
+        bald_elf_arm::rtype_name(rtype)
     } else {
         rtype_name(rtype)
     };
@@ -66,24 +68,36 @@ pub fn apply_relocations<'link>(
     // link), and the compile-time split also drops the entire aarch64
     // block out of the x86-64 instantiation's hot loop.
     if layout.arch == Arch::Aarch64 {
-        apply_relocations_arch::<true, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<true, false, false, false>(job, dst, obj, resolution, layout, src)
+    } else if layout.arch == Arch::Arm {
+        apply_relocations_arch::<false, false, false, true>(job, dst, obj, resolution, layout, src)
     } else if layout.arch == Arch::X86 {
         // i386 shares this loop's prologue — symbol values, merge fragments,
         // deferred-value checks are all class-independent — and differs only
         // in the arithmetic at the end.
         if layout.many_merge_frags {
-            apply_relocations_arch::<false, true, true>(job, dst, obj, resolution, layout, src)
+            apply_relocations_arch::<false, true, true, false>(
+                job, dst, obj, resolution, layout, src,
+            )
         } else {
-            apply_relocations_arch::<false, false, true>(job, dst, obj, resolution, layout, src)
+            apply_relocations_arch::<false, false, true, false>(
+                job, dst, obj, resolution, layout, src,
+            )
         }
     } else if layout.many_merge_frags {
-        apply_relocations_arch::<false, true, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, true, false, false>(job, dst, obj, resolution, layout, src)
     } else {
-        apply_relocations_arch::<false, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, false, false, false>(job, dst, obj, resolution, layout, src)
     }
 }
 
-fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const X86: bool>(
+fn apply_relocations_arch<
+    'link,
+    const A64: bool,
+    const MERGE_FIRST: bool,
+    const X86: bool,
+    const ARM: bool,
+>(
     job: &Job,
     dst: &mut [u8],
     obj: &ObjectFile<'link>,
@@ -171,6 +185,7 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
         let mut a = rela.r_addend;
         if !A64
             && !X86
+            && !ARM
             && !is_merge
             && !layout.deletions.is_empty()
             && obj.symbols[sym_idx].sym_type() == bald_elf::STT_SECTION
@@ -236,6 +251,28 @@ fn apply_relocations_arch<'link, const A64: bool, const MERGE_FIRST: bool, const
 
         if A64 {
             arch::apply_aarch64(
+                dst,
+                arch::ApplyInput {
+                    job,
+                    obj,
+                    resolution,
+                    layout,
+                    rela,
+                    shared_dyn,
+                    off,
+                    rtype,
+                    sym_idx,
+                    symbol: s,
+                    addend: a,
+                    place: p,
+                    thread_pointer: tp,
+                },
+            )?;
+            continue;
+        }
+
+        if ARM {
+            arch::apply_arm(
                 dst,
                 arch::ApplyInput {
                     job,

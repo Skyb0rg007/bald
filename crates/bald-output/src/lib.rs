@@ -279,7 +279,9 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         && rayon::current_num_threads() >= 8;
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
     // -z rewrite-endbr edits code after the copy, so it digests afterwards.
-    let early_digest_discard = hash_id && mode.streaming_write && !rewrite_endbr;
+    // So does ARM, whose unwind index is sorted once it is relocated.
+    let arm = layout.target.arch == Arch::Arm;
+    let early_digest_discard = hash_id && mode.streaming_write && !rewrite_endbr && !arm;
     let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = if early_digest_discard {
         (0..boundary_chunk)
             .map(|_| std::sync::Mutex::new(None))
@@ -409,6 +411,10 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             let content = unsafe { content_view.as_mut_slice() };
             if rewrite_endbr && content_res.is_ok() {
                 content_res = bald_output_endbr::rewrite_image(content, files, resolution, layout);
+            }
+            if arm && content_res.is_ok() {
+                let (outsecs, placements) = (&layout.sections.outsecs, &layout.sections.placements);
+                content_res = bald_arm_exidx::finish(content, files, placements, outsecs);
             }
             if hash_id
                 && let Err(error) =

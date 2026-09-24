@@ -296,6 +296,31 @@ name = "bald-arithmetic"
 version = "0.1.0"
 
 [[package]]
+name = "bald-arm-attributes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-binary-write",
+ "bald-elf-arm",
+ "bald-input-types",
+]
+
+[[package]]
+name = "bald-arm-exidx"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-arm",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "rayon",
+]
+
+[[package]]
 name = "bald-balanced-order"
 version = "0.1.0"
 dependencies = [
@@ -591,6 +616,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-arm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-error",
+]
+
+[[package]]
 name = "bald-elf-diagnostics"
 version = "0.1.0"
 dependencies = [
@@ -660,6 +694,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-input",
  "bald-input-cache-state",
+ "bald-input-elf32",
  "bald-input-load",
  "bald-input-types",
  "bald-output-io",
@@ -784,6 +819,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-arm",
  "bald-error",
  "bald-input-types",
  "bald-layout-options",
@@ -1080,6 +1116,7 @@ version = "0.1.0"
 dependencies = [
  "bald-aarch64-encoding",
  "bald-elf",
+ "bald-elf-arm",
  "bald-riscv-encoding",
 ]
 
@@ -1251,6 +1288,7 @@ dependencies = [
  "bald-binary-read",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-arm",
  "bald-error",
  "bald-input-storage",
  "bytemuck",
@@ -1440,6 +1478,7 @@ dependencies = [
  "bald-dynamic",
  "bald-eh-frame",
  "bald-elf",
+ "bald-elf-arm",
  "bald-elf-relr",
  "bald-error",
  "bald-input-cache-state",
@@ -1498,6 +1537,7 @@ name = "bald-layout-assign-finish"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arm-attributes",
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
@@ -1535,6 +1575,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arithmetic",
+ "bald-arm-exidx",
  "bald-elf",
  "bald-elf-abi",
  "bald-error",
@@ -1617,6 +1658,8 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arithmetic",
+ "bald-arm-attributes",
+ "bald-arm-exidx",
  "bald-balanced-order",
  "bald-balanced-order-types",
  "bald-call-graph-types",
@@ -2216,6 +2259,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-arm",
  "bald-error",
  "bald-input-types",
  "bald-layout-bin-types",
@@ -3065,6 +3109,7 @@ dependencies = [
  "anyhow",
  "bald-args-elf",
  "bald-arithmetic",
+ "bald-arm-exidx",
  "bald-cache-metadata-types",
  "bald-elf",
  "bald-elf-abi",
@@ -3105,11 +3150,13 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-arm",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-apply-aarch64",
+ "bald-output-apply-arm",
  "bald-output-apply-i386",
  "bald-output-apply-riscv64",
  "bald-output-apply-types",
@@ -3130,6 +3177,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-apply-arm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-arm",
+ "bald-error",
+]
+
+[[package]]
 name = "bald-output-apply-eh"
 version = "0.1.0"
 dependencies = [
@@ -3137,6 +3194,7 @@ dependencies = [
  "bald-bucket-sort",
  "bald-eh-frame",
  "bald-elf",
+ "bald-elf-arm",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
@@ -3487,8 +3545,10 @@ name = "bald-output-patch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arm-exidx",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-arm",
  "bald-error",
  "bald-input-cache-patch",
  "bald-layout-merge-types",
@@ -3519,6 +3579,7 @@ dependencies = [
 name = "bald-output-plt"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-aarch64-encoding",
  "bald-elf",
  "bald-elf-abi",
@@ -3581,10 +3642,22 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-io",
+ "bald-output-rel-addends",
  "bald-output-rel-plan",
  "bald-resolve-types",
  "bytemuck",
  "memmap2",
+]
+
+[[package]]
+name = "bald-output-rel-addends"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-elf-arm",
+ "bald-layout-merge-types",
 ]
 
 [[package]]
@@ -3612,6 +3685,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-arm",
  "bald-layout-merge-types",
  "bald-layout-types",
  "bald-output-apply-util",
@@ -4505,6 +4579,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",
+ "bald-reloc-scan-arm",
  "bald-reloc-scan-x86-64",
  "bald-resolve-types",
  "rayon",
@@ -4522,6 +4597,21 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-reloc-scan-arm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-arm",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
  "rustc-hash",
 ]
 

@@ -1,0 +1,273 @@
+//! 32-bit ARM relocation application, after mold's `arch-arm32.cc`.
+//!
+//! The addend arrived in RELA form — widening decoded it from the field —
+//! and each arm writes the result back into the same field, keeping every
+//! bit of the instruction outside it. Branches are where ARM differs from
+//! every other bald target: the low bit of a code address says which
+//! instruction set lives there, so a call may have to become BLX (or back
+//! to BL), and a B or B.W that cannot change state goes through a thunk.
+
+use anyhow::Result;
+
+use bald_elf::R_ARM_ABS32;
+use bald_elf_arm::encode::write as encode;
+use bald_elf_arm::{
+    Field, R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32,
+    R_ARM_JUMP24, R_ARM_MOVT_ABS, R_ARM_MOVT_PREL, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC,
+    R_ARM_NONE, R_ARM_PLT32, R_ARM_PREL31, R_ARM_REL32, R_ARM_TARGET1, R_ARM_TARGET2,
+    R_ARM_THM_CALL, R_ARM_THM_JUMP8, R_ARM_THM_JUMP11, R_ARM_THM_JUMP19, R_ARM_THM_JUMP24,
+    R_ARM_THM_MOVT_ABS, R_ARM_THM_MOVT_PREL, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVW_PREL_NC,
+    R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32,
+    R_ARM_TLS_LDM32, R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX,
+};
+
+const ARM_NOP: u32 = 0xe320_f000;
+/// `nop.w`, as the word its two halfwords make.
+const THUMB_NOP_W: u32 = 0x8000_f3af;
+
+/// What a TLS descriptor sequence becomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TlsDesc {
+    /// Kept (a shared library): the descriptor slot's address.
+    Keep(u64),
+    /// Initial-exec: the TP-offset slot's address.
+    Initial(u64),
+    /// Local-exec: the offset is a link-time constant.
+    Local,
+}
+
+/// Values used to apply one ARM relocation. `symbol`, `addend` and `place`
+/// are S, A and P; a code symbol's S carries its Thumb bit.
+#[derive(Clone, Copy)]
+pub struct ApplyInput {
+    pub offset: usize,
+    pub rtype: u32,
+    pub symbol: i64,
+    pub addend: i64,
+    pub place: i64,
+    pub thread_pointer: i64,
+    /// Start of the TLS block: what a DTP-relative offset is measured from.
+    pub tls_block: i64,
+    /// The GOT base `_GLOBAL_OFFSET_TABLE_` names.
+    pub got: i64,
+    /// The GOT slot a GOT-relative form names.
+    pub got_slot: Option<u64>,
+    pub tls_desc: TlsDesc,
+    /// A weak reference nothing defines: calls to it become NOPs.
+    pub undef_weak: bool,
+    /// The branch target is Thumb code.
+    pub thumb_target: bool,
+    /// The target is a PLT entry, whose Thumb stub is 4 bytes before it.
+    pub plt_entry: bool,
+    /// The thunk (or TLS trampoline) planned for this site, if any.
+    pub thunk: Option<u64>,
+    /// An absolute word the loader binds with a symbolic REL relocation:
+    /// it adds the symbol to what is here, so only the addend belongs here.
+    pub symbolic: bool,
+}
+
+fn load(dst: &[u8], off: usize, width: usize) -> u32 {
+    let mut word = [0u8; 4];
+    word[..width].copy_from_slice(&dst[off..off + width]);
+    u32::from_le_bytes(word)
+}
+
+fn store(dst: &mut [u8], off: usize, width: usize, word: u32) {
+    dst[off..off + width].copy_from_slice(&word.to_le_bytes()[..width]);
+}
+
+#[inline]
+fn fits(v: i64, bits: u32) -> bool {
+    let lim = 1i64 << (bits - 1);
+    (-lim..lim).contains(&v)
+}
+
+/// Apply one ARM relocation.
+pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
+    let ApplyInput {
+        offset: off,
+        rtype,
+        symbol: s,
+        addend: a,
+        place: p,
+        ..
+    } = input;
+    let Some(field) = bald_elf_arm::field(rtype) else {
+        return Err(bald_error::unsupported(
+            err("is not supported for 32-bit ARM").to_string(),
+        ));
+    };
+    let width = field.width();
+    if off.checked_add(width).is_none_or(|end| end > dst.len()) {
+        return Err(err("has out-of-bounds offset"));
+    }
+    let word = load(dst, off, width);
+    let put = |dst: &mut [u8], v: i64| store(dst, off, width, encode(field, word, v as u32));
+    let slot = || {
+        input
+            .got_slot
+            .map(|slot| slot as i64)
+            .ok_or_else(|| err("has no GOT slot"))
+    };
+    let thunk = |entry: i64| {
+        input
+            .thunk
+            .map(|thunk| thunk as i64 + entry)
+            .ok_or_else(|| err("is out of range or changes instruction set, and has no thunk"))
+    };
+    match rtype {
+        R_ARM_NONE | R_ARM_V4BX => {}
+        R_ARM_ABS32 | R_ARM_TARGET1 => put(dst, if input.symbolic { a } else { s + a }),
+        R_ARM_REL32 => put(dst, s + a - p),
+        R_ARM_PREL31 => {
+            let v = s + a - p;
+            if !fits(v, 31) {
+                return Err(err("is out of range"));
+            }
+            put(dst, v);
+        }
+        R_ARM_BASE_PREL => put(dst, input.got + a - p),
+        R_ARM_GOTOFF32 => put(dst, s + a - input.got),
+        R_ARM_GOT_PREL | R_ARM_TARGET2 => put(dst, slot()? + a - p),
+        R_ARM_GOT_BREL => put(dst, slot()? - input.got + a),
+        R_ARM_MOVW_ABS_NC | R_ARM_THM_MOVW_ABS_NC => put(dst, s + a),
+        R_ARM_MOVT_ABS | R_ARM_THM_MOVT_ABS => put(dst, (s + a) >> 16),
+        R_ARM_MOVW_PREL_NC | R_ARM_THM_MOVW_PREL_NC => put(dst, s + a - p),
+        R_ARM_MOVT_PREL | R_ARM_THM_MOVT_PREL => put(dst, (s + a - p) >> 16),
+        R_ARM_TLS_GD32 | R_ARM_TLS_LDM32 | R_ARM_TLS_IE32 => put(dst, slot()? + a - p),
+        R_ARM_TLS_LDO32 => put(dst, s + a - input.tls_block),
+        R_ARM_TLS_LE32 => put(dst, s + a - input.thread_pointer),
+        // The literal word of `ldr r0, 1f; 2: bl sym(tlscall); ...; 1: .word
+        // sym(tlsdesc) + (. - 2b)`. A is odd when the call is Thumb.
+        R_ARM_TLS_GOTDESC => {
+            let odd = a & 1 != 0;
+            let v = match input.tls_desc {
+                TlsDesc::Keep(desc) => desc as i64 - p + a - if odd { 6 } else { 4 },
+                TlsDesc::Initial(slot) => slot as i64 - p + a - if odd { 5 } else { 8 },
+                TlsDesc::Local => s - input.thread_pointer,
+            };
+            put(dst, v);
+        }
+        R_ARM_TLS_CALL => {
+            let insn = match input.tls_desc {
+                TlsDesc::Keep(_) => {
+                    encode(Field::ArmBranch, 0xeb00_0000, (thunk(0)? - p - 8) as u32)
+                }
+                // ldr r0, [pc, r0]
+                TlsDesc::Initial(_) => 0xe79f_0000,
+                TlsDesc::Local => ARM_NOP,
+            };
+            store(dst, off, 4, insn);
+        }
+        R_ARM_THM_TLS_CALL => {
+            let insn = match input.tls_desc {
+                // blx to the ARM trampoline.
+                TlsDesc::Keep(_) => {
+                    let v = (thunk(0)? - p - 4 + 3) & !3;
+                    encode(Field::ThumbBranch25, word, v as u32) & !0x1000_0000
+                }
+                // add r0, pc; ldr r0, [r0] — `ldr r0, [pc, r0]` has no
+                // Thumb encoding.
+                TlsDesc::Initial(_) => 0x6800_4478,
+                TlsDesc::Local => THUMB_NOP_W,
+            };
+            store(dst, off, 4, insn);
+        }
+        R_ARM_THM_JUMP8 | R_ARM_THM_JUMP11 | R_ARM_THM_JUMP19 => {
+            let bits = match rtype {
+                R_ARM_THM_JUMP8 => 9,
+                R_ARM_THM_JUMP11 => 12,
+                _ => 21,
+            };
+            let v = s + a - p;
+            if !fits(v, bits) {
+                return Err(err("is out of range"));
+            }
+            if !input.thumb_target && !input.undef_weak {
+                return Err(err("branches to ARM code, which a Thumb B cannot reach"));
+            }
+            put(dst, v);
+        }
+        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24 => {
+            apply_branch(dst, input, word, &thunk)?;
+        }
+        _ => {
+            return Err(bald_error::unsupported(
+                err("is not supported for 32-bit ARM").to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Calls and jumps: direct when the instruction can reach the target in its
+/// state, BL/BLX rewritten as needed, and through the planned thunk when
+/// not. A weak call to nothing falls through to the next instruction.
+fn apply_branch(
+    dst: &mut [u8],
+    input: ApplyInput,
+    word: u32,
+    thunk: &dyn Fn(i64) -> Result<i64>,
+) -> Result<()> {
+    let ApplyInput {
+        offset: off,
+        rtype,
+        symbol: s,
+        addend: a,
+        place: p,
+        thumb_target,
+        ..
+    } = input;
+    let thumb = matches!(rtype, R_ARM_THM_CALL | R_ARM_THM_JUMP24);
+    if input.undef_weak {
+        store(dst, off, 4, if thumb { THUMB_NOP_W } else { ARM_NOP });
+        return Ok(());
+    }
+    let insn = match rtype {
+        R_ARM_THM_CALL => {
+            let v = s + a - p;
+            // BLX targets Align(PC, 4): round the displacement up to it.
+            let aligned = (v + 3) & !3;
+            if thumb_target && fits(v, 25) {
+                encode(Field::ThumbBranch25, word, v as u32) | 0x1000_0000
+            } else if !thumb_target && fits(aligned, 25) {
+                encode(Field::ThumbBranch25, word, aligned as u32) & !0x1000_0000
+            } else {
+                let v = thunk(0)? + a - p;
+                encode(Field::ThumbBranch25, word, v as u32) | 0x1000_0000
+            }
+        }
+        R_ARM_THM_JUMP24 => {
+            // A PLT entry is entered through its Thumb stub.
+            let s = if input.plt_entry { s - 4 } else { s };
+            let v = s + a - p;
+            if (thumb_target || input.plt_entry) && fits(v, 25) {
+                encode(Field::ThumbBranch25, word, v as u32)
+            } else {
+                encode(Field::ThumbBranch25, word, (thunk(0)? + a - p) as u32)
+            }
+        }
+        R_ARM_CALL => {
+            let v = s + a - p;
+            if fits(v, 26) && thumb_target {
+                // BLX: the halfword bit of the displacement goes in H.
+                0xfa00_0000 | ((((v >> 1) & 1) as u32) << 24) | (((v >> 2) as u32) & 0x00ff_ffff)
+            } else if fits(v, 26) {
+                encode(Field::ArmBranch, 0xeb00_0000, v as u32)
+            } else {
+                encode(Field::ArmBranch, 0xeb00_0000, (thunk(4)? + a - p) as u32)
+            }
+        }
+        // R_ARM_JUMP24, R_ARM_PLT32: B<cond> keeps its condition.
+        _ => {
+            let v = s + a - p;
+            if !thumb_target && fits(v, 26) {
+                encode(Field::ArmBranch, word, v as u32)
+            } else {
+                encode(Field::ArmBranch, word, (thunk(4)? + a - p) as u32)
+            }
+        }
+    };
+    store(dst, off, 4, insn);
+    Ok(())
+}

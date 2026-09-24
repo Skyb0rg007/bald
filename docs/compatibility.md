@@ -660,6 +660,91 @@ binding and interposition, IFUNC/IRELATIVE, and C++ exceptions across a DSO;
 normalized dynamic symbols, relocations, dependencies, TLS, and RELRO metadata
 are checked alongside explicit runtime results.
 
+## 32-bit ARM ELF
+
+**32-bit ARM (EABI5, little-endian; `-m armelf_linux_eabi` or `armelf`,
+or inferred from `EM_ARM` inputs)** links static, dynamic, PIE and
+non-PIE executables, shared libraries and `-r` objects from ARM and Thumb-2
+code, mixed freely. Inputs are ELFCLASS32/REL and are widened on the way in
+like i386's; each REL addend is decoded from the instruction field it lives
+in (branch, MOVW/MOVT, PREL31 or data word) and written back into it, both
+when a relocation is applied and when `-r` or `--emit-relocs` writes REL out.
+
+- **Relocations** follow mold's `arch-arm32.cc`: `R_ARM_ABS32`, `REL32`,
+  `TARGET1` (as ABS32) and `TARGET2` (as GOT_PREL), `CALL`, `JUMP24`,
+  `PLT32`, `THM_CALL`, `THM_JUMP24`, `THM_JUMP19`, `THM_JUMP11`,
+  `THM_JUMP8`, the ARM and Thumb `MOVW`/`MOVT` in their absolute and
+  PC-relative forms, `PREL31`, `BASE_PREL`, `GOTOFF32`, `GOT_BREL`,
+  `GOT_PREL`, `TLS_GD32`, `TLS_LDM32`, `TLS_LDO32`, `TLS_IE32`, `TLS_LE32`,
+  the TLS descriptor set (`TLS_GOTDESC`, `TLS_CALL`, `THM_TLS_CALL`),
+  `V4BX` and `NONE`. Anything else is refused by name; so are the absolute
+  MOVW/MOVT forms in a position-independent output and `TLS_LE32` in a
+  shared library, which no dynamic relocation could fix up.
+- **Interworking.** A code address's low bit names its instruction set. A
+  call becomes BL or BLX to match its target (either direction); a B or B.W
+  that would change state goes through a thunk, as does any branch beyond
+  the Thumb range (±16 MiB). Thunks are 16 bytes with a Thumb entry and an
+  ARM entry, grouped into islands between input sections by the same
+  grow-then-shrink planner aarch64 uses; a 40 MiB `.text` links and runs.
+  A call to a weak symbol nothing defines becomes a NOP.
+- **PLT and GOT.** GNU ld's 20-byte PLT0 and 16-byte entries: each entry
+  is a Thumb `bx pc` stub in front of three ARM instructions, so Thumb code
+  can tail-call (B.W) an import without a thunk and calls BLX the ARM
+  entry, which is the import's canonical address. `.got.plt` reserves three
+  words, lazy slots point at PLT0, and `_GLOBAL_OFFSET_TABLE_` names `.got`,
+  the base every GOT-relative form is measured from. COPY relocations,
+  canonical PLT entries, IFUNC (`.iplt` stubs, `R_ARM_IRELATIVE`, always in
+  `.rel.dyn` because ARM's loader applies nothing but JUMP_SLOT and TLS_DESC
+  lazily) and `.ARM.extab`'s personality references through the PLT.
+- **TLS** is variant 1 with the EABI's 8-byte TCB: local-exec,
+  initial-exec, general- and local-dynamic (`tls_index` pairs with
+  `DTPMOD32`/`DTPOFF32`), and TLS descriptors, kept in a shared library
+  (`R_ARM_TLS_DESC`, with the call trampoline synthesized as a thunk) and
+  relaxed in an executable to initial-exec for an imported thread-local and
+  to local-exec otherwise, as mold does.
+- **Unwinding.** `.ARM.exidx*` and `.ARM.extab*` inputs collect into
+  `.ARM.exidx` and `.ARM.extab`. The index is rewritten sorted by address
+  after relocation, with an `EXIDX_CANTUNWIND` entry for every piece of code
+  no input describes (crt assembly, for one) and a terminating entry after
+  the end of the text, as GNU ld writes it (adjacent entries are not
+  merged: `--no-merge-exidx-entries`). `PT_ARM_EXIDX` names it, and
+  `__exidx_start`/`__exidx_end` bound it for a static libgcc. Under
+  `--gc-sections` an index entry lives exactly as long as its code, and `-r`
+  keeps each index's `sh_link` to the section it describes.
+- **Header flags and attributes.** Every input must be EABI version 5; BE8
+  and big-endian inputs are refused. `.ARM.attributes` is merged rather
+  than concatenated (the architecture is the highest any input needs,
+  8-byte stack alignment is preserved only if every input preserves it),
+  and the output's `e_flags` state the float ABI the merged
+  `Tag_ABI_VFP_args` describes, hard or soft, as GNU ld's do. Objects that
+  pass floating-point arguments in VFP registers cannot be linked with
+  objects (or shared libraries) that pass them in core registers: the link
+  fails naming the input.
+- **Layout.** A non-PIE image loads at `0x10000`, GNU ld's ARM base, and
+  segments align to 64 KiB (mold's choice, which loads on every ARM Linux
+  page size; GNU ld on this host uses 4 KiB).
+- **Options.** `--target1-abs`, `--target2=got-rel`, `--pic-veneer`,
+  `--no-merge-exidx-entries`, `--no-long-plt`, `--no-fix-cortex-a8` and
+  `--no-fix-arm1176` describe what bald does and are accepted. `--be8`,
+  `--target1-rel`, other `--target2` values, `--merge-exidx-entries`,
+  `--long-plt`, `--fix-cortex-a8`, `--fix-arm1176`, `--fix-v4bx*`,
+  `--cmse-implib` and `--in-implib` are refused by name.
+- Not done: mapping symbols (`$a`/`$t`/`$d`) for linker-made code (PLT,
+  thunks) are not emitted, so a disassembler decodes PLT stubs as ARM;
+  inputs' own mapping symbols are kept. `R_ARM_TLS_DESCSEQ`-style GNU
+  relaxation hints and the pre-EABI relocations are refused.
+
+The tests (`crates/bald/tests/arm.rs`) link real armhf glibc C and C++
+programs with bald as the compiler driver's linker and run them under
+`qemu-arm`: static, dynamic, PIE, non-PIE and lazily bound programs, ARM
+and Thumb code calling and tail-calling each other (directly, across a
+shared library, and 40 MiB apart), every TLS model in both dialects across
+a shared library, IFUNC in static, PIE and fixed images, C++ exceptions
+(also under `--gc-sections`, `--icf=all` and through a `-r` object) and
+across a shared library with interposition, each instruction field
+checked by the program itself, and a shared library whose dynamic
+relocations match GNU ld's.
+
 ## WebAssembly
 
 **Experimental wasm32/wasm64 WebAssembly** support is available through

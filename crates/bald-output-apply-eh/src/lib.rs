@@ -79,6 +79,11 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             R_386_PC32 | R_386_PLT32 => EhReloc::Pc32,
             _ => return None,
         },
+        Arch::Arm => match rt {
+            bald_elf::R_ARM_ABS32 => EhReloc::Wrap32,
+            bald_elf_arm::R_ARM_REL32 => EhReloc::Pc32,
+            _ => return None,
+        },
         Arch::Aarch64 => match rt {
             R_AARCH64_ABS64 => EhReloc::Abs64,
             R_AARCH64_PREL64 => EhReloc::Pc64,

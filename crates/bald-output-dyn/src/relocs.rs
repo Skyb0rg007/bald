@@ -61,7 +61,7 @@ pub(super) fn write_iplt(
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
         return Ok(());
     };
-    if layout.iplt_resolvers.is_empty() {
+    if layout.iplt_resolvers.is_empty() || layout.arch == Arch::Arm {
         return Ok(());
     }
     let Some(ifunc_sections) = layout.ifunc_sections else {
@@ -179,7 +179,10 @@ fn write_imports_and_ifuncs(
     }
     // A static PIE has no loader or JMPREL reader, so its IFUNC records ride
     // in `.rela.dyn`, where startup's own relocation loop finds them.
-    if dynamic.rela_plt_sec.is_none() && !layout.iplt_resolvers.is_empty() {
+    // So does ARM's, whose loader cannot apply IRELATIVE from JMPREL.
+    if (dynamic.rela_plt_sec.is_none() || layout.arch == Arch::Arm)
+        && !layout.iplt_resolvers.is_empty()
+    {
         let Some(ifunc_sections) = layout.ifunc_sections else {
             return Ok(());
         };
@@ -292,7 +295,7 @@ fn write_tls(
                         layout.outsecs,
                         offset,
                         Rela {
-                            r_offset: address + 8,
+                            r_offset: address + layout.arch.word_size(),
                             r_info: ((symbol.get() as u64) << 32) | layout.arch.r_dtpoff() as u64,
                             r_addend: 0,
                         },

@@ -400,6 +400,10 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
             | b"__fini_array_end"
             | b"__preinit_array_start"
             | b"__preinit_array_end"
+            // 32-bit ARM's unwind index table, which a static libgcc
+            // searches between these.
+            | b"__exidx_start"
+            | b"__exidx_end"
     )
 }
 

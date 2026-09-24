@@ -561,7 +561,43 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
         },
     );
     *fdes = armed;
+    if files
+        .first()
+        .is_some_and(|file| file.e_machine == bald_elf::EM_ARM)
+    {
+        fdes.groups.push(arm_exidx_edges(files));
+    }
     fde_fixpoint(graph, live, fdes, worklist);
+}
+
+/// 32-bit ARM's `.ARM.exidx` sections hang off the code they describe the
+/// way an LSDA hangs off an FDE: live code keeps its unwind index (and so
+/// its `.ARM.extab`) alive, and an index alone keeps nothing.
+fn arm_exidx_edges(files: &[FileRef]) -> ArmedFdeGroup {
+    const SHT_ARM_EXIDX: u32 = 0x7000_0001;
+    let mut group = ArmedFdeGroup {
+        fdes: Vec::new(),
+        lsdas: Vec::new(),
+    };
+    for (fi, obj) in files.iter().enumerate() {
+        let file = FileId::from_usize_unchecked(fi);
+        for (index, section) in obj.sections.iter().enumerate() {
+            let link = section.sh_link as usize;
+            if section.sh_type != SHT_ARM_EXIDX || link == 0 || link >= obj.sections.len() {
+                continue;
+            }
+            group.fdes.push(Fde {
+                func: InputSectionId::new(file, SectionId::from_usize_unchecked(link)),
+                lsda_start: group.lsdas.len() as u32,
+                lsda_len: 1,
+            });
+            group.lsdas.push(InputSectionId::new(
+                file,
+                SectionId::from_usize_unchecked(index),
+            ));
+        }
+    }
+    group
 }
 
 /// Inputs used to apply final-resolution roots and sweep the compact mark.

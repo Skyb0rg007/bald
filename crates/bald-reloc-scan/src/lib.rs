@@ -351,7 +351,7 @@ pub fn tlsld_form(sec: &[u8], r_offset: u64) -> Option<LdForm> {
 
 /// Resolve a relocation's target to an ifunc canonical-address demand, if
 /// its ultimate definition is STT_GNU_IFUNC.
-fn ifunc_target(
+pub fn ifunc_target(
     obj: &ObjectFile,
     files: &[FileRef],
     resolution: &Resolution,

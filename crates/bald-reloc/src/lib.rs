@@ -329,6 +329,13 @@ pub fn scan_file(
         Arch::Aarch64 => scan_file_aarch64(&context.inputs, file_idx, obj, placements),
         Arch::Riscv64 => scan_file_riscv64(&context.inputs, file_idx, obj, placements),
         Arch::X86 => scan_file_i386(&context.inputs, file_idx, obj, placements),
+        Arch::Arm => bald_reloc_scan_arm::scan_file_arm(
+            &context.inputs,
+            context.x86.pie,
+            file_idx,
+            obj,
+            placements,
+        ),
     }
 }
 pub fn got_target(

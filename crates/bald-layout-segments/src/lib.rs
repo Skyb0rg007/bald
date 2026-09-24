@@ -164,6 +164,8 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
     tls.memsz = memsz_end - tls.vaddr;
     let tp_addr = match arch {
         Arch::Aarch64 => tls.vaddr - align_up(TCB_SIZE_AARCH64, tls.align),
+        // Variant 1 as on aarch64, with the ARM EABI's two-word TCB.
+        Arch::Arm => tls.vaddr - align_up(8, tls.align),
         Arch::X86_64 | Arch::X86 => align_up(tls.vaddr + tls.memsz, tls.align),
         Arch::Riscv64 => tls.vaddr,
     };

@@ -12,8 +12,8 @@ use anyhow::{Context, Result, bail};
 use bald_elf::{
     Arch, EI_OSABI, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_REL,
     EV_CURRENT, GRP_COMDAT, NT_GNU_PROPERTY_TYPE_0, SHF_EXECINSTR, SHF_GROUP, SHF_INFO_LINK,
-    SHN_LORESERVE, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
-    SHT_SYMTAB_SHNDX, code_fill, i386_rel_addend_width,
+    SHF_LINK_ORDER, SHN_LORESERVE, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA,
+    SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX, code_fill,
 };
 use bald_elf_abi::{Ehdr, Ehdr32, REL32_SIZE, Rel32, Rela, Shdr, Shdr32, Sym32};
 use bald_input_storage::LinkStorage;
@@ -467,70 +467,6 @@ fn copy_section_contents(
     Ok(())
 }
 
-fn write_i386_addends(
-    bin: &Bin<'_>,
-    plan: &RelPlan,
-    layout: &OutputLayout,
-    out: &mut [u8],
-) -> Result<()> {
-    if !layout.class32 {
-        return Ok(());
-    }
-    let outsecs = &bin.outsecs.secs;
-    // REL carries its addend in the relocated field. Section concatenation
-    // may have rebased a section-symbol addend, so write the final value back
-    // before narrowing the planned RELA-shaped records.
-    for (section_index, relocations) in plan.out_relas.iter().enumerate() {
-        let output_section = outsecs
-            .get(section_index)
-            .context("i386 relocation plan references a missing output section")?;
-        if output_section.is_nobits() {
-            if relocations.iter().any(|relocation| {
-                i386_rel_addend_width(relocation.rtype()).is_some() && relocation.r_addend != 0
-            }) {
-                bail!(
-                    "cannot encode a nonzero i386 REL addend in NOBITS section {}",
-                    String::from_utf8_lossy(&output_section.name)
-                );
-            }
-            continue;
-        }
-        for relocation in relocations {
-            let Some(width) = i386_rel_addend_width(relocation.rtype()) else {
-                continue;
-            };
-            let relocation_offset = relocation.r_offset;
-            let field_end = relocation_offset
-                .checked_add(u64::try_from(width).context("i386 relocation width exceeds u64")?)
-                .context("i386 relocation range overflows u64")?;
-            if field_end > output_section.size {
-                bail!(
-                    "i386 relocation at {relocation_offset:#x} is outside section {}",
-                    String::from_utf8_lossy(&output_section.name)
-                );
-            }
-            let section_offset = *layout
-                .sections
-                .get(section_index)
-                .context("i386 relocation layout is missing an output section")?;
-            let at = add(
-                section_offset,
-                relocation_offset,
-                "i386 relocation output offset",
-            )?;
-            let range = output_range(out.len(), at, width, "i386 relocation field")?;
-            let field = &mut out[range];
-            match width {
-                1 => field[0] = relocation.r_addend as u8,
-                2 => field.copy_from_slice(&(relocation.r_addend as u16).to_le_bytes()),
-                4 => field.copy_from_slice(&(relocation.r_addend as u32).to_le_bytes()),
-                _ => unreachable!(),
-            }
-        }
-    }
-    Ok(())
-}
-
 fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]) -> Result<()> {
     if let Some(metadata) = &bin.metadata.gnu_property {
         let section = metadata.section;
@@ -905,6 +841,7 @@ fn append_table_headers(
 }
 
 fn write_section_headers(
+    files: &[FileRef],
     bin: &Bin<'_>,
     plan: &RelPlan,
     layout: &OutputLayout,
@@ -912,6 +849,20 @@ fn write_section_headers(
     out: &mut [u8],
 ) -> Result<()> {
     let mut headers = primary_section_headers(bin, layout)?;
+    // SHF_LINK_ORDER (ARM's `.ARM.exidx`, `__patchable_function_entries`)
+    // names the section it describes, which is now an output section.
+    let first = 1 + layout.groups.len();
+    for (fi, obj) in files.iter().enumerate() {
+        for (si, section) in obj.sections.iter().enumerate() {
+            let placement = |index: usize| bin.placements[fi].get(index)?.out_sec.output_section();
+            if section.sh_flags & SHF_LINK_ORDER != 0
+                && let Some(out) = placement(si)
+                && let Some(target) = placement(section.sh_link as usize)
+            {
+                headers[first + out.index()].sh_link = (first + target.index()) as u32;
+            }
+        }
+    }
     append_relocation_headers(bin, plan, layout, arch, &mut headers)?;
     append_table_headers(plan, layout, arch, &mut headers)?;
     // Section header zero carries values that no longer fit in the ELF
@@ -967,11 +918,19 @@ pub fn write<'link>(
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
     let mut output = create_output(output.path, layout.tables.total, output.transaction)?;
     copy_section_contents(files, bin, &layout, arch, &mut output)?;
-    write_i386_addends(bin, &plan, &layout, &mut output)?;
+    if layout.class32 {
+        bald_output_rel_addends::write_rel_addends(
+            arch,
+            &bin.outsecs.secs,
+            &plan.out_relas,
+            &layout.sections,
+            &mut output,
+        )?;
+    }
     write_synthetic_sections(bin, &layout, &mut output)?;
     write_payload_tables(&plan, &layout, &mut output)?;
     write_elf_header(files, &layout, arch, e_flags, &mut output)?;
-    write_section_headers(bin, &plan, &layout, arch, &mut output)?;
+    write_section_headers(files, bin, &plan, &layout, arch, &mut output)?;
     Ok(())
 }
 

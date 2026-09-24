@@ -203,6 +203,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 VeneerLayout {
                     outsecs: layout.relocation.outsecs,
                     veneers: layout.veneers,
+                    arm: layout.relocation.arch == bald_elf::Arch::Arm,
                 },
                 layout.notes,
             )?;
