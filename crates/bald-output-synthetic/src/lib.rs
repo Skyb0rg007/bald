@@ -118,13 +118,22 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
     let sections = layout.sections;
     let iplt = &layout.outsecs[sections.iplt.index()];
     let igot = &layout.outsecs[sections.igot.index()];
+    // ppc32's stubs are PLT entries; everyone else's fit in 16 bytes.
+    let stride = if layout.arch == Arch::Ppc32 {
+        bald_elf_ppc32::PLT_ENTRY_SIZE
+    } else {
+        16
+    };
     for (i, &resolver) in layout.resolvers.iter().enumerate() {
-        let stub_addr = iplt.addr + i as u64 * 16;
+        let stub_addr = iplt.addr + i as u64 * stride;
         // One slot per resolver, at the target's word size.
         let word = layout.arch.word_size();
         let slot_addr = igot.addr + i as u64 * word;
-        let stub = (iplt.offset + i as u64 * 16) as usize;
-        if layout.arch == Arch::Ppc64 {
+        let stub = (iplt.offset + i as u64 * stride) as usize;
+        if layout.arch == Arch::Ppc32 {
+            out[stub..stub + stride as usize]
+                .copy_from_slice(&bald_elf_ppc32::load_stub(stub_addr, slot_addr));
+        } else if layout.arch == Arch::Ppc64 {
             bald_output_plt_ppc64::write_iplt_stub(
                 out,
                 iplt,
@@ -261,6 +270,10 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 // reads it from. RV32 says it in its RELA addend.
                 let off = (rela.offset + i as u64 * layout.arch.reloc_entry_size()) as usize;
                 bald_elf_abi::put_reloc32(&mut out[off..], &r, layout.arch.uses_rela())?;
+                if layout.arch.big_endian() {
+                    let class = bald_elf_byteorder::Class::of(true);
+                    bald_elf_byteorder::swap_records(&mut out[off..off + 12], class.rela);
+                }
             } else {
                 let off = (rela.offset + i as u64 * 24) as usize;
                 out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
@@ -298,6 +311,11 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
         };
         if layout.arch == Arch::Arm {
             out[o..o + 16].copy_from_slice(&bald_elf_arm::branch::thunk_code(addr, target));
+            continue;
+        }
+        if layout.arch == Arch::Ppc32 {
+            let code = bald_elf_ppc32::branch_stub(addr, target);
+            out[o..o + code.len()].copy_from_slice(&code);
             continue;
         }
         if layout.arch == Arch::Ppc64 {

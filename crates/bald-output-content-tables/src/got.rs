@@ -77,8 +77,9 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     };
     // The s390x psABI reserves GOT[0..3] and has GOT[0] hold the link-time
     // address of `_DYNAMIC` (see `GotTable::new`). GNU ld does the same on
-    // SPARC, where glibc's static PIE start-up reads it.
-    if matches!(layout.arch, Arch::S390x | Arch::Sparc64) && section_size >= word {
+    // SPARC, where glibc's static PIE start-up reads it, and ppc32 reserves
+    // GOT[0] for it for the same reason.
+    if matches!(layout.arch, Arch::S390x | Arch::Sparc64 | Arch::Ppc32) && section_size >= word {
         put(output, section_start, layout.dynamic_addr);
     }
     // The psABI's reserved `.got[0]`: the TOC pointer, a link-time value.

@@ -18,7 +18,6 @@ use bald_layout_placement::EH_FRAME_SEC;
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_types::CopyRelocation;
 use bald_layout_types::GotTarget;
-use bald_layout_types::IPLT_ENTRY_SIZE;
 use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
@@ -218,7 +217,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             )))
                 {
                     global.value = SymbolValue::resolved(
-                        self.layout.synthetic.iplt_addr + slot.byte_offset(IPLT_ENTRY_SIZE),
+                        self.layout.synthetic.iplt_addr + slot.byte_offset(self.prep.iplt_stride),
                     );
                 }
                 if !self.prep.emit_symtab {
@@ -367,6 +366,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
                         b"__global_pointer$" => self.prep.gp_anchor,
                         b".TOC." => self.layout.synthetic.got_addr + 0x8000,
+                        // GNU ld's: 32 KiB into `.sdata`, the reach of r13's
+                        // signed displacements. mold's 0 without one.
+                        b"_SDA_BASE_" => match self.array_bounds(b".sdata").0 {
+                            0 => 0,
+                            sdata => sdata + 0x8000,
+                        },
                         b"_DYNAMIC" => self.array_bounds(b".dynamic").0,
                         b"__init_array_start" => self.array_bounds(b".init_array").0,
                         b"__init_array_end" => self.array_bounds(b".init_array").1,
@@ -708,7 +713,7 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
                 ))
             {
                 values[index] = SymbolValue::resolved(
-                    context.layout.synthetic.iplt_addr + slot.byte_offset(IPLT_ENTRY_SIZE),
+                    context.layout.synthetic.iplt_addr + slot.byte_offset(context.prep.iplt_stride),
                 );
             }
         }

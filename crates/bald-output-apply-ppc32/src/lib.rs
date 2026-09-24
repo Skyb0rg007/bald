@@ -1,0 +1,293 @@
+//! 32-bit PowerPC relocation application, after mold's `arch-ppc32.cc`.
+//!
+//! Every field is big-endian. The 16-bit forms fill an instruction's
+//! immediate halfword (the relocation names the halfword itself), branches
+//! keep their opcode and AA/LK bits, and words are plain values.
+//!
+//! A call through the PLT (`R_PPC_PLTREL24`) goes to the PLT entry, which
+//! finds its `.got.plt` slot without r30; the relocation's addend, which
+//! says where r30 points for GNU ld's per-object call stubs, is ignored, as
+//! mold ignores it. A branch out of reach goes through the thunk the layout
+//! planned for it.
+
+use anyhow::{Result, bail};
+use bald_elf::{SHF_ALLOC, STB_WEAK, STT_TLS};
+use bald_elf_ppc32::*;
+use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
+use bald_layout_types::{GotEntry, GotTarget};
+use bald_output_apply_types::{Job, RelocationLayout};
+use bald_reloc::got_target;
+use bald_reloc_scan_ppc32::calls::{Calls, branch_addend};
+use bald_reloc_scan_ppc32::{name, symbol_name};
+use bald_resolve_types::Resolution;
+
+fn read32(b: &[u8], o: usize) -> u32 {
+    u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+fn write32(b: &mut [u8], o: usize, v: u32) {
+    b[o..o + 4].copy_from_slice(&v.to_be_bytes());
+}
+fn write16(b: &mut [u8], o: usize, v: u16) {
+    b[o..o + 2].copy_from_slice(&v.to_be_bytes());
+}
+/// Replace the bits of the instruction at `o` that `mask` selects.
+fn patch(b: &mut [u8], o: usize, mask: u32, v: u32) {
+    write32(b, o, (read32(b, o) & !mask) | (v & mask));
+}
+
+/// How many bytes a relocation touches at its offset, for the bounds check.
+fn width(rtype: u32) -> usize {
+    match rtype {
+        R_PPC_ADDR16..=R_PPC_ADDR16_HA
+        | R_PPC_GOT16..=R_PPC_GOT16_HA
+        | R_PPC_UADDR16
+        | R_PPC_PLT16_LO..=R_PPC_PLT16_HA
+        | R_PPC_TPREL16..=R_PPC_TPREL16_HA
+        | R_PPC_DTPREL16..=R_PPC_DTPREL16_HA
+        | R_PPC_GOT_TLSGD16..=R_PPC_GOT_TPREL16_HA
+        | R_PPC_REL16..=R_PPC_REL16_HA => 2,
+        _ => 4,
+    }
+}
+
+/// Apply every relocation of one input section. `merged` maps a section
+/// symbol in a merged section, plus its addend, to the output address.
+pub fn apply_section<'link>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &RelocationLayout<'_, 'link>,
+    mut merged: impl FnMut(usize, i64) -> Result<u64>,
+) -> Result<()> {
+    let file = job.section.file();
+    let shndx = job.section.section().index();
+    let relas = obj.relas_scratch(shndx)?;
+    let relas = &*relas;
+    let values = &layout.values[file.index()];
+    let merge_sym = &layout.merge_sym[file.index()];
+    let alloc = obj.sections[shndx].sh_flags & SHF_ALLOC != 0;
+    let tp = layout.tp_addr as i64;
+    let dtp = (layout.tls_vaddr + DTP_OFFSET) as i64;
+    // `_GLOBAL_OFFSET_TABLE_`, the start of `.got`: GOT-relative forms count
+    // from it.
+    let got = layout.got_base as i64;
+    let slot = |sym: usize, kind: fn(GotTarget) -> GotEntry| -> Result<i64> {
+        let target = got_target(
+            obj,
+            resolution,
+            InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
+        )?;
+        Ok((layout.got_addr + layout.got.offset_of(kind(target))) as i64)
+    };
+    // What an inline PLT sequence's slot is relative to, as GNU ld decides:
+    // r30 = `.got2` + the addend in `-fPIC` code (whose addend says so),
+    // `_GLOBAL_OFFSET_TABLE_` in other PIC code, nothing (`lis`) otherwise.
+    let mut got2 = None;
+    let pic = layout.shared || layout.pie;
+    let inline_plt_base = |a: i64, got2: &mut Option<i64>| {
+        if a >= 0x8000 {
+            *got2.get_or_insert_with(|| got2_addr(obj, layout, job)) + a
+        } else if pic {
+            got
+        } else {
+            0
+        }
+    };
+    let calls = Calls {
+        resolution,
+        shared: layout.shared,
+        preemptible: layout.dynamic.as_ref().map(|dynamic| dynamic.preemptible),
+        plt: layout.dynamic.as_ref().and_then(|dynamic| {
+            let plt = &layout.outsecs[dynamic.plt_sec?.index()];
+            Some((plt.addr + dynamic.plt_header_size, dynamic.plt_map))
+        }),
+    };
+    for rela in relas {
+        let rtype = rela.rtype();
+        if matches!(
+            rtype,
+            R_PPC_NONE | R_PPC_TLS | R_PPC_TLSGD | R_PPC_TLSLD | R_PPC_PLTSEQ | R_PPC_PLTCALL
+        ) {
+            continue;
+        }
+        let sym = SymbolId::from_u32(rela.sym()).index();
+        if sym >= values.len() {
+            bail!("{}: relocation references bad symbol index {sym}", obj.name);
+        }
+        let esym = &obj.symbols[sym];
+        let err = |what: &str| {
+            anyhow::anyhow!(
+                "{}: relocation {} against `{}` {what}",
+                obj.name,
+                name(rtype),
+                symbol_name(obj, sym)
+            )
+        };
+        let off = rela.r_offset as usize;
+        if off
+            .checked_add(width(rtype))
+            .is_none_or(|end| end > dst.len())
+        {
+            return Err(err("has out-of-bounds offset"));
+        }
+        let weak_undef = esym.is_undef() && esym.binding() == STB_WEAK;
+        // A weak undefined thread-local has no block to be relative to;
+        // mold leaves its references alone, and so does this.
+        if weak_undef && esym.sym_type() == STT_TLS {
+            continue;
+        }
+        let a = rela.r_addend;
+        let s = if merge_sym.get(sym).copied().unwrap_or(false) {
+            merged(sym, a)? as i64 - a
+        } else {
+            let Some(value) = values[sym].get() else {
+                return Err(err("is undefined"));
+            };
+            value as i64
+        };
+        let p = (job.addr + rela.r_offset) as i64;
+        if !alloc {
+            // Debug information holds addresses and DTP-relative offsets
+            // only, as mold's `apply_reloc_nonalloc` allows.
+            match rtype {
+                R_PPC_ADDR32 | R_PPC_UADDR32 => write32(dst, off, (s + a) as u32),
+                R_PPC_DTPREL32 => write32(dst, off, (s + a - dtp) as u32),
+                _ => return Err(err("is not allowed in a non-allocated section")),
+            }
+            continue;
+        }
+        let fits16 = |v: i64| (-0x8000..0x8000).contains(&v);
+        match rtype {
+            R_PPC_ADDR32 | R_PPC_UADDR32 => write32(dst, off, (s + a) as u32),
+            R_PPC_REL32 => write32(dst, off, (s + a - p) as u32),
+            R_PPC_PLTREL32 => {
+                let callee = calls.callee(file.index(), obj, rela, sym, s as u64);
+                write32(dst, off, (callee.unwrap_or(0) as i64 + a - p) as u32);
+            }
+            R_PPC_DTPREL32 => write32(dst, off, (s + a - dtp) as u32),
+            R_PPC_ADDR30 => patch(dst, off, !3, (s + a) as u32),
+            R_PPC_ADDR24 => {
+                let v = s + a;
+                if !(-BRANCH_RANGE..BRANCH_RANGE).contains(&v) || v & 3 != 0 {
+                    return Err(err("is out of range"));
+                }
+                patch(dst, off, 0x03ff_fffc, v as u32);
+            }
+            R_PPC_ADDR14 | R_PPC_ADDR14_BRTAKEN | R_PPC_ADDR14_BRNTAKEN => {
+                let v = s + a;
+                if !fits16(v) || v & 3 != 0 {
+                    return Err(err("is out of range"));
+                }
+                patch(dst, off, 0xfffc, v as u32);
+            }
+            R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN => {
+                let v = s + a - p;
+                if !weak_undef && (!fits16(v) || v & 3 != 0) {
+                    return Err(err(&format!("branch is out of range: {v:#x}")));
+                }
+                patch(dst, off, 0xfffc, v as u32);
+            }
+            R_PPC_REL24 | R_PPC_LOCAL24PC | R_PPC_PLTREL24 => {
+                let a = branch_addend(rela).unwrap_or(a);
+                // A weak function nobody defined has no destination: the
+                // call is guarded and never runs, so it branches to itself.
+                let target = calls.callee(file.index(), obj, rela, sym, s as u64);
+                let mut v = target.map_or(0, |target| target as i64 + a - p);
+                if !(-BRANCH_RANGE..BRANCH_RANGE).contains(&v)
+                    && let Some(thunk) = layout.veneer_route.get(p as u64)
+                {
+                    v = thunk as i64 - p;
+                }
+                if !(-BRANCH_RANGE..BRANCH_RANGE).contains(&v) || v & 3 != 0 {
+                    return Err(err(&format!("branch is out of range: {v:#x}")));
+                }
+                patch(dst, off, 0x03ff_fffc, v as u32);
+            }
+            _ => {
+                // The 16-bit halves: a value, then the half the type names.
+                let v = match rtype {
+                    R_PPC_ADDR16 | R_PPC_ADDR16_LO | R_PPC_ADDR16_HI | R_PPC_ADDR16_HA
+                    | R_PPC_UADDR16 => s + a,
+                    R_PPC_REL16 | R_PPC_REL16_LO | R_PPC_REL16_HI | R_PPC_REL16_HA => s + a - p,
+                    R_PPC_GOT16 | R_PPC_GOT16_LO | R_PPC_GOT16_HI | R_PPC_GOT16_HA => {
+                        slot(sym, GotEntry::Addr)? + a - got
+                    }
+                    // An inline PLT call's slot (`-mlongcall`, `-fno-plt`):
+                    // mold's GOT slot, as GNU ld reaches its PLT slot.
+                    R_PPC_PLT16_LO | R_PPC_PLT16_HI | R_PPC_PLT16_HA => {
+                        slot(sym, GotEntry::Addr)? - inline_plt_base(a, &mut got2)
+                    }
+                    R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA => {
+                        s + a - tp
+                    }
+                    R_PPC_DTPREL16 | R_PPC_DTPREL16_LO | R_PPC_DTPREL16_HI | R_PPC_DTPREL16_HA => {
+                        s + a - dtp
+                    }
+                    R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSGD16_LO | R_PPC_GOT_TLSGD16_HI
+                    | R_PPC_GOT_TLSGD16_HA => slot(sym, GotEntry::TlsIndex)? + a - got,
+                    R_PPC_GOT_TLSLD16 | R_PPC_GOT_TLSLD16_LO | R_PPC_GOT_TLSLD16_HI
+                    | R_PPC_GOT_TLSLD16_HA => {
+                        (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)) as i64 + a
+                            - got
+                    }
+                    R_PPC_GOT_TPREL16 | R_PPC_GOT_TPREL16_LO | R_PPC_GOT_TPREL16_HI
+                    | R_PPC_GOT_TPREL16_HA => slot(sym, GotEntry::TpOff)? + a - got,
+                    R_PPC_PLT32 => {
+                        let v = slot(sym, GotEntry::Addr)? - inline_plt_base(a, &mut got2);
+                        write32(dst, off, v as u32);
+                        continue;
+                    }
+                    other => {
+                        return Err(bald_error::unsupported(format!(
+                            "{}: {} is not supported for ppc32",
+                            obj.name,
+                            name(other)
+                        )));
+                    }
+                };
+                let u = v as u64;
+                match rtype {
+                    // Unadjusted, full-width halves: the value must fit.
+                    R_PPC_ADDR16 | R_PPC_UADDR16 => {
+                        if !(-0x8000..0x1_0000).contains(&v) {
+                            return Err(err(&format!("is out of range: {v:#x}")));
+                        }
+                        write16(dst, off, lo(u));
+                    }
+                    R_PPC_REL16 | R_PPC_GOT16 | R_PPC_TPREL16 | R_PPC_DTPREL16
+                    | R_PPC_GOT_TLSGD16 | R_PPC_GOT_TLSLD16 | R_PPC_GOT_TPREL16 => {
+                        if !fits16(v) {
+                            return Err(err(&format!("is out of range: {v:#x}")));
+                        }
+                        write16(dst, off, lo(u));
+                    }
+                    R_PPC_ADDR16_HI | R_PPC_REL16_HI | R_PPC_GOT16_HI | R_PPC_PLT16_HI
+                    | R_PPC_TPREL16_HI | R_PPC_DTPREL16_HI | R_PPC_GOT_TLSGD16_HI
+                    | R_PPC_GOT_TLSLD16_HI | R_PPC_GOT_TPREL16_HI => write16(dst, off, hi(u)),
+                    R_PPC_ADDR16_HA | R_PPC_REL16_HA | R_PPC_GOT16_HA | R_PPC_PLT16_HA
+                    | R_PPC_TPREL16_HA | R_PPC_DTPREL16_HA | R_PPC_GOT_TLSGD16_HA
+                    | R_PPC_GOT_TLSLD16_HA | R_PPC_GOT_TPREL16_HA => write16(dst, off, ha(u)),
+                    _ => write16(dst, off, lo(u)),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Where this object's `.got2` landed: what its `-fPIC` code's r30 is
+/// relative to (0 when it has none).
+#[cold]
+fn got2_addr(obj: &ObjectFile<'_>, layout: &RelocationLayout<'_, '_>, job: &Job) -> i64 {
+    let placements = &layout.placements[job.section.file().index()];
+    obj.sections
+        .iter()
+        .position(|section| obj.section_name(section) == b".got2")
+        .and_then(|index| {
+            let placement = placements.get(index)?;
+            let section = placement.out_sec.output_section()?;
+            Some((layout.outsecs[section.index()].addr + placement.offset) as i64)
+        })
+        .unwrap_or(0)
+}

@@ -29,6 +29,21 @@ pub struct BaseRelativeDynamic<'a> {
     pub plt_map: &'a rustc_hash::FxHashMap<GlobalId, PltSlotId>,
     pub copies: &'a [CopyRelocation],
 }
+/// The PLT entries that are their functions' addresses, for the targets
+/// whose other entries are not (none on ppc64, the canonical ones on ppc32).
+pub fn canonical_plts(
+    arch: Arch,
+    metadata: Option<&bald_layout_types::DynamicMetadata>,
+) -> rustc_hash::FxHashMap<GlobalId, PltSlotId> {
+    match (arch, metadata) {
+        (Arch::Ppc32, Some(info)) => (info.plt_map.iter())
+            .filter(|(global, _)| info.canonical_plts.contains(global))
+            .map(|(&global, &slot)| (global, slot))
+            .collect(),
+        _ => rustc_hash::FxHashMap::default(),
+    }
+}
+
 /// Build the per-global flag array used by relocation scanning.
 pub fn build_global_flags(
     files: &[FileRef],
@@ -349,6 +364,13 @@ pub fn scan_file(
         Arch::Ppc64 => {
             bald_reloc_scan_ppc64::scan_file_ppc64(&context.inputs, file_idx, obj, placements)
         }
+        Arch::Ppc32 => bald_reloc_scan_ppc32::scan_file_ppc32(
+            &context.inputs,
+            context.x86.pie,
+            file_idx,
+            obj,
+            placements,
+        ),
         Arch::Sparc64 => bald_reloc_scan_sparc64::scan_file_sparc64(
             &context.inputs,
             context.x86.pie,

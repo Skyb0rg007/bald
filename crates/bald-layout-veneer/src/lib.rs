@@ -50,6 +50,9 @@ pub struct VeneerLayout<'view, 'link> {
     /// A ppc64 link, whose calls may need a thunk at any distance too (see
     /// `bald_reloc_scan_ppc64::calls`); the key says which.
     pub ppc64: Option<bald_ppc64_calls::Calls<'view, 'link>>,
+    /// A ppc32 link, whose thunks are longer and whose calls may go through
+    /// the PLT.
+    pub ppc32: Option<bald_reloc_scan_ppc32::calls::Calls<'view, 'link>>,
 }
 
 #[derive(Clone, Copy)]
@@ -106,6 +109,25 @@ fn calls_into(
                     continue;
                 }
                 let sec_addr = osec.addr + placement.offset;
+                if let Some(ppc32) = layout.ppc32 {
+                    for rela in obj.relas_for(shndx)? {
+                        let Some(addend) = bald_reloc_scan_ppc32::calls::branch_addend(rela) else {
+                            continue;
+                        };
+                        let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+                        let Some(value) = values.get(sym).and_then(|value| value.get()) else {
+                            continue;
+                        };
+                        if let Some(callee) = ppc32.callee(file_idx, obj, rela, sym, value) {
+                            calls.push(Call {
+                                out_sec,
+                                site: sec_addr + rela.r_offset,
+                                target: callee.wrapping_add_signed(addend),
+                            });
+                        }
+                    }
+                    continue;
+                }
                 if let Some(ppc64) = layout.ppc64 {
                     ppc64.section_calls(file_idx, obj, obj.relas_for(shndx)?, |at, target| {
                         let site = sec_addr + at;
@@ -183,6 +205,8 @@ struct IslandSection {
 #[derive(Clone, Default)]
 pub struct Islands {
     sections: Vec<IslandSection>,
+    /// Bytes per thunk: `VENEER_SIZE`, or ppc32's longer ones.
+    stride: u64,
 }
 
 impl Islands {
@@ -193,7 +217,7 @@ impl Islands {
             let mut prefix = Vec::with_capacity(section.counts.len() + 1);
             prefix.push(0u64);
             for &count in &section.counts {
-                prefix.push(prefix.last().copied().unwrap() + count as u64 * VENEER_SIZE);
+                prefix.push(prefix.last().copied().unwrap() + count as u64 * self.stride);
             }
             let total = prefix.last().copied().unwrap_or(0);
             if total == 0 {
@@ -224,7 +248,7 @@ impl Islands {
             .ok_or_else(|| bald_error::internal("aarch64 thunk route names a missing group"))?;
         let shift = section.counts[..island.group]
             .iter()
-            .map(|&count| count as u64 * VENEER_SIZE)
+            .map(|&count| count as u64 * self.stride)
             .sum::<u64>();
         Ok(outsecs[section.output.index()].addr + position + shift)
     }
@@ -235,7 +259,7 @@ impl Islands {
     pub fn slack_is_negligible(&self, route: &Route, outsecs: &[OutputSection]) -> bool {
         let reserved: usize = self.sections.iter().flat_map(|s| s.counts.iter()).sum();
         let needed: usize = route.counts.iter().flatten().sum();
-        let unused = reserved.saturating_sub(needed) as u64 * VENEER_SIZE;
+        let unused = reserved.saturating_sub(needed) as u64 * self.stride;
         let sections: u64 = self
             .sections
             .iter()
@@ -324,13 +348,13 @@ fn boundary_below(
         .max((end < limit && end.is_multiple_of(4)).then_some(end))
 }
 
-fn preceding_shift(groups: &IslandSection, offset: u64) -> u64 {
+fn preceding_shift(groups: &IslandSection, offset: u64, stride: u64) -> u64 {
     groups
         .positions
         .iter()
         .zip(&groups.counts)
         .take_while(|(position, _)| **position <= offset)
-        .map(|(_, &count)| count as u64 * VENEER_SIZE)
+        .map(|(_, &count)| count as u64 * stride)
         .sum()
 }
 
@@ -353,6 +377,10 @@ pub fn plan(
     }
     let by_file = calls(files, layout)?;
     let total: usize = by_file.iter().map(Vec::len).sum();
+    let stride = match layout.ppc32 {
+        Some(_) => bald_elf_ppc32::THUNK_SIZE,
+        None => VENEER_SIZE,
+    };
     if !by_file.par_iter().any(|calls| {
         calls
             .iter()
@@ -460,10 +488,11 @@ pub fn plan(
                             .local_target_offset(output, osec, call.target)
                             .filter(|&target_offset| target_offset < group_position)
                             .is_some_and(|target_offset| {
-                                let final_site = call.site + preceding_shift(&section, site_offset);
+                                let final_site =
+                                    call.site + preceding_shift(&section, site_offset, stride);
                                 let final_target = osec.addr
                                     + target_offset
-                                    + preceding_shift(&section, target_offset);
+                                    + preceding_shift(&section, target_offset, stride);
                                 in_range(final_site, final_target, range as i64)
                             });
                         !known_direct
@@ -471,7 +500,7 @@ pub fn plan(
                     .collect();
 
                 let count = distinct_keys(&needed_calls, |call| call.target).len();
-                let bytes = count as u64 * VENEER_SIZE;
+                let bytes = count as u64 * stride;
                 if bytes <= margin {
                     break (needed_calls, count);
                 }
@@ -514,7 +543,7 @@ pub fn plan(
     }
 
     Ok(Some(Plan {
-        islands: Islands { sections },
+        islands: Islands { sections, stride },
         calls: std::sync::Mutex::new(by_file),
         skipped_near: skip_near,
         groups,
@@ -736,7 +765,7 @@ fn group_routes(
         .targets
         .iter()
         .enumerate()
-        .map(|(slot, &target)| (target, base + slot as u64 * VENEER_SIZE))
+        .map(|(slot, &target)| (target, base + slot as u64 * islands.stride))
         .collect();
     let redirects: Vec<(u64, u64)> = group
         .parts

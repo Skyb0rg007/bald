@@ -192,6 +192,8 @@ pub struct RelocationLayout<'a, 'link> {
     /// does not answer (ppc64: is the call bound through a stub, and where
     /// is the local entry point).
     pub global_flags: &'a [u8],
+    /// A position-independent executable (`shared` says library).
+    pub pie: bool,
 }
 
 impl<'a, 'link> RelocationLayout<'a, 'link> {
@@ -231,6 +233,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 layout.sections.outsecs[dynamic.layout.dynamic_sec.index()].addr
             }),
             global_flags: &layout.relocations.global_flags,
+            pie: layout.image.pie,
         }
     }
 }

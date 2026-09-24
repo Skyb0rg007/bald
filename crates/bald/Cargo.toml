@@ -81,6 +81,10 @@ name = "m68k"
 path = "tests/m68k.rs"
 
 [[test]]
+name = "ppc32"
+path = "tests/ppc32.rs"
+
+[[test]]
 name = "sh4"
 path = "tests/sh4.rs"
 

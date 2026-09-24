@@ -73,7 +73,24 @@ pub fn apply_relocations<'link>(
         return bald_output_apply_ppc64::apply_section(job, dst, obj, resolution, layout, src);
     }
     // LoongArch relaxation rewrites instruction pairs, so it too walks a
-    // section's relocations as one stream.
+    // section's relocations as one stream; ppc32's big-endian fields and
+    // r30-relative forms keep out of the shared loop the same way.
+    if layout.arch == Arch::Ppc32 {
+        let merge_layout = merge::MergeLayout {
+            placements: layout.placements,
+            merge: layout.merge,
+            outsecs: layout.outsecs,
+        };
+        let mut merge_state = MergeState::new();
+        return bald_output_apply_ppc32::apply_section(
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            |sym, a| merge_state.resolve::<false>(job, obj, &merge_layout, sym, a),
+        );
+    }
     if layout.arch.is_loongarch() {
         let merge_layout = merge::MergeLayout {
             placements: layout.placements,

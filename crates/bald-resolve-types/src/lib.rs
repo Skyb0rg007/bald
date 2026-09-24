@@ -434,6 +434,8 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
             // every such link failed on an undefined symbol.
             | b"_TLS_MODULE_BASE_"
             | b"__global_pointer$"
+            // ppc32's small-data base, which glibc's crt1.o names (r13).
+            | b"_SDA_BASE_"
             // ppc64's TOC pointer: `.got` + 0x8000, what r2 holds.
             | b".TOC."
             | b"_DYNAMIC"

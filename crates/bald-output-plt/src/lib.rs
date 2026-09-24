@@ -628,6 +628,41 @@ pub fn write_plt_m68k(
     Ok(())
 }
 
+/// Write the ppc32 PLT (mold's secure-PLT form): executable stubs that load
+/// their `.got.plt` slot, and slots that lead to the header until bound.
+/// `.got.plt` opens with `_DYNAMIC` and the loader's two words; `DT_PPC_GOT`
+/// names it, and `DT_PLTGOT` names the first slot, for glibc to rebase.
+pub fn write_plt_ppc32(
+    out: &mut [u8],
+    symbols: PltSymbols<'_>,
+    plt: &OutputSection,
+    gp: &OutputSection,
+    rp: &OutputSection,
+    dynamic_addr: u64,
+) -> Result<(), Elf32RangeError> {
+    use bald_elf_ppc32::{PLT_ENTRY_SIZE, PLT_HEADER_SIZE, load_stub, plt_header};
+    let p0 = plt.offset as usize;
+    out[p0..p0 + PLT_HEADER_SIZE as usize].copy_from_slice(&plt_header(plt.addr, gp.addr));
+    write_word(out, Arch::Ppc32, gp.offset as usize, dynamic_addr);
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
+        let entry = PLT_HEADER_SIZE + i as u64 * PLT_ENTRY_SIZE;
+        let slot = (3 + i as u64) * 4;
+        let e = (plt.offset + entry) as usize;
+        out[e..e + PLT_ENTRY_SIZE as usize]
+            .copy_from_slice(&load_stub(plt.addr + entry, gp.addr + slot));
+        write_word(out, Arch::Ppc32, (gp.offset + slot) as usize, plt.addr);
+        let r = Rela {
+            r_offset: gp.addr + slot,
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
+                | Arch::Ppc32.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let mut off = (rp.offset + i as u64 * 12) as usize;
+        put_reloc(out, Arch::Ppc32, &[], &mut off, r)?;
+    }
+    Ok(())
+}
+
 /// The file offset an allocated address lands at, for the one thing a REL
 /// relocation cannot say: its addend.
 ///

@@ -1,0 +1,19 @@
+[package]
+name = "bald-output-apply-ppc32"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
+bald-error = { path = "../bald-error" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-reloc = { path = "../bald-reloc" }
+bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

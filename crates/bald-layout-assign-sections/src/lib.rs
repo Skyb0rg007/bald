@@ -65,6 +65,7 @@ fn is_relro(name: &[u8], now: bool) -> bool {
             | b".dynamic"
             | b".got"
             | b".toc"
+            | b".got2"
             | b".data.rel.ro"
     ) || (now && name == b".got.plt")
 }
@@ -623,7 +624,8 @@ pub fn prepare<'link>(
         | Arch::Ppc64
         | Arch::S390x
         | Arch::Sparc64
-        | Arch::M68k => opts.arch.default_image_base(),
+        | Arch::M68k
+        | Arch::Ppc32 => opts.arch.default_image_base(),
         _ => BASE_ADDR,
     };
     let base: u64 = if pic {

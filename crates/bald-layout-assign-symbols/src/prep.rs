@@ -22,6 +22,9 @@ pub struct GlobalPrep {
     /// output symbol: ppc64's local entry point, which a debugger or a later
     /// link against a relocatable output reads there. None elsewhere.
     pub other_mask: u8,
+    /// Bytes between `.iplt` stubs, which are IFUNCs' canonical addresses:
+    /// ppc32's find their slots PC-relatively and take 36.
+    pub iplt_stride: u64,
 }
 
 pub struct GlobalPrepRequest<'a, 'link> {
@@ -172,5 +175,10 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         bss_shndx,
         tls_vaddr,
         other_mask: if arch == Arch::Ppc64 { 0xe0 } else { 0 },
+        iplt_stride: if arch == Arch::Ppc32 {
+            bald_elf_ppc32::PLT_ENTRY_SIZE
+        } else {
+            bald_layout_types::IPLT_ENTRY_SIZE
+        },
     }
 }

@@ -1395,10 +1395,18 @@ fn compatibility_flags_are_classified_by_effect() {
         "--pic-veneer",
         "--no-merge-exidx-entries",
         "--no-long-plt",
+        // What bald's ppc32 target does anyway.
+        "--secure-plt",
     ] {
         t.link_ok(&[flag]);
     }
-    for flag in ["--warn-backrefs", "--be8", "--target1-rel", "--long-plt"] {
+    for flag in [
+        "--warn-backrefs",
+        "--be8",
+        "--target1-rel",
+        "--long-plt",
+        "--bss-plt",
+    ] {
         let (_, out) = t.link(&[flag]);
         assert!(
             !out.status.success(),

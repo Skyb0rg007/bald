@@ -192,7 +192,7 @@ pub(super) fn bin<'link>(
                 };
                 continue;
             }
-            if is_riscv_attributes_section(in_name) {
+            if is_riscv_attributes_section(in_name, obj.e_machine) {
                 riscv_attribute_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
                 file_placements[shndx] = Placement {
                     out_sec: DROPPED,

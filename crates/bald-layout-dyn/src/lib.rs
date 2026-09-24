@@ -220,15 +220,16 @@ pub fn build_dynamic_shape(
         )?)
     };
 
-    // ppc64's PLT entries are never function addresses, so never base-relative.
-    let no_address_plts = rustc_hash::FxHashMap::default();
+    // ppc64's PLT entries are never function addresses, so never base-relative,
+    // and ppc32's are only when canonical (see the import classification).
+    let address_plts = bald_reloc::canonical_plts(opts.output.arch, dynamic.metadata());
     let base_relative_dynamic = dynamic
         .metadata()
         .map(|info| bald_reloc::BaseRelativeDynamic {
             preemptible: &info.preemptible,
             shared: info.shared,
             plt_map: match opts.output.arch {
-                bald_elf::Arch::Ppc64 => &no_address_plts,
+                bald_elf::Arch::Ppc64 | bald_elf::Arch::Ppc32 => &address_plts,
                 _ => &info.plt_map,
             },
             copies: &info.copies,

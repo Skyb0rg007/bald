@@ -185,6 +185,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             bald_elf::Arch::Sparc64 => want.contains("sparc"),
             // "elf32-m68k", OUTPUT_ARCH(m68k).
             bald_elf::Arch::M68k => want.contains("m68k"),
+            // GNU ld's "elf32-powerpc", OUTPUT_ARCH(powerpc:common).
+            bald_elf::Arch::Ppc32 => {
+                want.contains("powerpc") && !want.contains("64") && !want.ends_with("le")
+            }
         };
         if !ok {
             return Err(bald_error::invalid_invocation(format!(

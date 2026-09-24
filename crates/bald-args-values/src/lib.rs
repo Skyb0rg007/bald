@@ -514,6 +514,8 @@ pub fn check_emulation(emu: &str) -> Result<()> {
         // GNU ld's RV32 emulations name the float ABI; the objects' e_flags
         // decide that, and are checked against each other.
         "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" => Ok(()),
+        // 32-bit PowerPC, as mold and GNU ld name it.
+        "elf32ppc" | "elf32ppclinux" => Ok(()),
         // Little-endian SH-4; mold accepts the same two spellings.
         "shlelf_linux" | "shlelf" => Ok(()),
         // GNU ld's and mold's only m68k emulation.
@@ -521,7 +523,7 @@ pub fn check_emulation(emu: &str) -> Result<()> {
         other => bail!(
             "unsupported emulation {other} \
              (x86-64/PE64, aarch64, riscv64, riscv32, i386, arm, sh4, loongarch64, loongarch32, \
-             ppc64le, s390x, m68k, sparc64)"
+             ppc64le, s390x, m68k, sparc64, ppc32)"
         ),
     }
 }

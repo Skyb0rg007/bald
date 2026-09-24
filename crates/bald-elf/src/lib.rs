@@ -7,6 +7,7 @@
 
 use bald_elf_loongarch as la;
 use bald_elf_m68k as m68k;
+use bald_elf_ppc32 as ppc32;
 use bald_elf_ppc64 as ppc64;
 use bald_elf_sh4 as sh4;
 use bald_elf_sparc64 as sparc;
@@ -63,6 +64,8 @@ pub enum Arch {
     Sparc64,
     /// Motorola 68000 family (EM_68K): big-endian ELFCLASS32, RELA.
     M68k,
+    /// 32-bit PowerPC (EM_PPC): big-endian, ELFCLASS32, RELA, secure PLT.
+    Ppc32,
 }
 
 impl Arch {
@@ -79,6 +82,7 @@ impl Arch {
             ppc64::EM_PPC64 => Some(Arch::Ppc64),
             sparc::EM_SPARCV9 => Some(Arch::Sparc64),
             m68k::EM_68K => Some(Arch::M68k),
+            ppc32::EM_PPC => Some(Arch::Ppc32),
             _ => None,
         }
     }
@@ -101,7 +105,7 @@ impl Arch {
     /// little-endian tables (their section contents keep the target's
     /// order), and the writers byte-swap every structure they synthesize.
     pub const fn big_endian(self) -> bool {
-        matches!(self, Arch::S390x | Arch::Sparc64 | Arch::M68k)
+        matches!(self, Arch::S390x | Arch::Sparc64 | Arch::M68k | Arch::Ppc32)
     }
     pub fn e_machine(self) -> u16 {
         match self {
@@ -116,6 +120,7 @@ impl Arch {
             Arch::Ppc64 => ppc64::EM_PPC64,
             Arch::Sparc64 => sparc::EM_SPARCV9,
             Arch::M68k => m68k::EM_68K,
+            Arch::Ppc32 => ppc32::EM_PPC,
         }
     }
     /// Either LoongArch width.
@@ -132,7 +137,13 @@ impl Arch {
     pub const fn is_32bit(self) -> bool {
         matches!(
             self,
-            Arch::X86 | Arch::Riscv32 | Arch::Arm | Arch::Sh4 | Arch::LoongArch32 | Arch::M68k
+            Arch::X86
+                | Arch::Riscv32
+                | Arch::Arm
+                | Arch::Sh4
+                | Arch::LoongArch32
+                | Arch::M68k
+                | Arch::Ppc32
         )
     }
     /// Whether relocation records carry their addend (RELA). i386 and ARM
@@ -144,7 +155,7 @@ impl Arch {
     /// Elf32_Rela or Elf64_Rela.
     pub const fn reloc_entry_size(self) -> u64 {
         match self {
-            Arch::Riscv32 | Arch::Sh4 | Arch::M68k => 12,
+            Arch::Riscv32 | Arch::Sh4 | Arch::M68k | Arch::Ppc32 => 12,
             Arch::X86 | Arch::Arm => 8,
             Arch::LoongArch32 => 12,
             _ => 24,
@@ -166,7 +177,7 @@ impl Arch {
             // GNU ld's elf64loongarch and elf32loongarch text-segment starts.
             Arch::LoongArch64 => 0x1_2000_0000,
             Arch::LoongArch32 => 0x1_0000,
-            Arch::Ppc64 => 0x1000_0000,
+            Arch::Ppc64 | Arch::Ppc32 => 0x1000_0000,
             Arch::Sparc64 => 0x10_0000,
             Arch::M68k => 0x8000_0000,
             _ => 0x40_0000,
@@ -180,7 +191,7 @@ impl Arch {
         match self {
             Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::X86 | Arch::S390x => 0x1000,
             // GNU ld's shlelf_linux uses 64 KiB too.
-            Arch::Aarch64 | Arch::Arm | Arch::Sh4 | Arch::Ppc64 => 0x1_0000,
+            Arch::Aarch64 | Arch::Arm | Arch::Sh4 | Arch::Ppc64 | Arch::Ppc32 => 0x1_0000,
             Arch::LoongArch64 | Arch::LoongArch32 => 0x1_0000,
             Arch::Sparc64 | Arch::M68k => 0x2000,
         }
@@ -201,6 +212,7 @@ impl Arch {
             Arch::Ppc64 => ppc64::R_PPC64_RELATIVE,
             Arch::Sparc64 => sparc::R_SPARC_RELATIVE,
             Arch::M68k => m68k::R_68K_RELATIVE,
+            Arch::Ppc32 => ppc32::R_PPC_RELATIVE,
         }
     }
     pub fn r_glob_dat(self) -> u32 {
@@ -221,6 +233,7 @@ impl Arch {
             Arch::Ppc64 => ppc64::R_PPC64_GLOB_DAT,
             Arch::Sparc64 => sparc::R_SPARC_GLOB_DAT,
             Arch::M68k => m68k::R_68K_GLOB_DAT,
+            Arch::Ppc32 => ppc32::R_PPC_GLOB_DAT,
         }
     }
     pub fn r_jump_slot(self) -> u32 {
@@ -236,6 +249,7 @@ impl Arch {
             Arch::Ppc64 => ppc64::R_PPC64_JMP_SLOT,
             Arch::Sparc64 => sparc::R_SPARC_JMP_SLOT,
             Arch::M68k => m68k::R_68K_JMP_SLOT,
+            Arch::Ppc32 => ppc32::R_PPC_JMP_SLOT,
         }
     }
     pub fn r_abs64(self) -> u32 {
@@ -252,6 +266,7 @@ impl Arch {
             Arch::Ppc64 => ppc64::R_PPC64_ADDR64,
             Arch::Sparc64 => sparc::R_SPARC_64,
             Arch::M68k => m68k::R_68K_32,
+            Arch::Ppc32 => ppc32::R_PPC_ADDR32,
         }
     }
     pub fn r_copy(self) -> u32 {
@@ -267,6 +282,7 @@ impl Arch {
             Arch::Ppc64 => ppc64::R_PPC64_COPY,
             Arch::Sparc64 => sparc::R_SPARC_COPY,
             Arch::M68k => m68k::R_68K_COPY,
+            Arch::Ppc32 => ppc32::R_PPC_COPY,
         }
     }
     pub fn r_irelative(self) -> u32 {
@@ -282,6 +298,7 @@ impl Arch {
             Arch::Ppc64 => ppc64::R_PPC64_IRELATIVE,
             Arch::Sparc64 => sparc::R_SPARC_IRELATIVE,
             Arch::M68k => m68k::R_68K_NONE, // no IFUNC: the scan refuses it
+            Arch::Ppc32 => ppc32::R_PPC_IRELATIVE,
         }
     }
     /// Dynamic relocation writing a symbol's thread-pointer-relative offset
@@ -300,6 +317,7 @@ impl Arch {
             Arch::Ppc64 => ppc64::R_PPC64_TPREL64,
             Arch::Sparc64 => sparc::R_SPARC_TLS_TPOFF64,
             Arch::M68k => m68k::R_68K_TLS_TPREL32,
+            Arch::Ppc32 => ppc32::R_PPC_TPREL32,
         }
     }
     /// Dynamic relocation that resolves a 16-byte TLS descriptor (the loader
@@ -318,6 +336,7 @@ impl Arch {
             Arch::S390x | Arch::M68k => 0,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tlsdesc(self.is_32bit()),
             Arch::Ppc64 | Arch::Sparc64 => ppc64::R_PPC64_NONE,
+            Arch::Ppc32 => ppc32::R_PPC_NONE,
         }
     }
     /// Dynamic relocation writing the module id half of a general-dynamic
@@ -336,6 +355,7 @@ impl Arch {
             Arch::Ppc64 => ppc64::R_PPC64_DTPMOD64,
             Arch::Sparc64 => sparc::R_SPARC_TLS_DTPMOD64,
             Arch::M68k => m68k::R_68K_TLS_DTPMOD32,
+            Arch::Ppc32 => ppc32::R_PPC_DTPMOD32,
         }
     }
     /// Dynamic relocation writing the in-block-offset half of a tls_index.
@@ -353,6 +373,7 @@ impl Arch {
             Arch::Ppc64 => ppc64::R_PPC64_DTPREL64,
             Arch::Sparc64 => sparc::R_SPARC_TLS_DTPOFF64,
             Arch::M68k => m68k::R_68K_TLS_DTPREL32,
+            Arch::Ppc32 => ppc32::R_PPC_DTPREL32,
         }
     }
     /// Bias applied to a DTV-relative TLS offset.
@@ -368,7 +389,7 @@ impl Arch {
             Arch::LoongArch64 | Arch::LoongArch32 => 0,
             Arch::Riscv64 | Arch::Riscv32 => 0x800,
             // PowerPC's and m68k's bias is 0x8000, for 16-bit displacements.
-            Arch::Ppc64 | Arch::M68k => ppc64::DTP_OFFSET,
+            Arch::Ppc64 | Arch::M68k | Arch::Ppc32 => ppc64::DTP_OFFSET,
         }
     }
     /// Size of the PLT header: PLT0, the lazy-binding resolver trampoline.
@@ -387,6 +408,7 @@ impl Arch {
             Arch::Ppc64 => 60,
             Arch::Sparc64 => sparc::PLT_HEADER_SIZE,
             Arch::M68k => 18,
+            Arch::Ppc32 => ppc32::PLT_HEADER_SIZE,
         }
     }
     /// Size of one lazy PLT entry: SH-4's 16-bit instructions cannot hold an
@@ -396,14 +418,16 @@ impl Arch {
             Arch::Sh4 => 20,
             Arch::Sparc64 => sparc::PLT_ENTRY_SIZE,
             Arch::M68k => 14,
+            Arch::Ppc32 => ppc32::PLT_ENTRY_SIZE,
             _ => 16,
         }
     }
     /// Words reserved at the head of `.got`: ppc64's TOC pointer, SPARC's
-    /// `_DYNAMIC`, and the three the s390x psABI keeps (`_DYNAMIC` first).
+    /// and ppc32's `_DYNAMIC` (glibc's static-PIE start-up reads it), and the
+    /// three the s390x psABI keeps (`_DYNAMIC` first).
     pub const fn got_reserved(self) -> u64 {
         match self {
-            Arch::Ppc64 | Arch::Sparc64 => 1,
+            Arch::Ppc64 | Arch::Sparc64 | Arch::Ppc32 => 1,
             Arch::S390x => 3,
             _ => 0,
         }
@@ -412,13 +436,13 @@ impl Arch {
     pub const fn sysv_hash_word(self) -> u64 {
         if matches!(self, Arch::S390x) { 8 } else { 4 }
     }
-    /// Number of reserved leading .got.plt entries. x86-64/aarch64 reserve 3
+    /// Number of reserved leading .got.plt entries. x86-64/aarch64/ppc32 reserve 3
     /// (&_DYNAMIC, link_map, resolver); riscv64 reserves 2 (resolver,
     /// link_map — both loader-filled, so its .got.plt[0] is not &_DYNAMIC).
     pub fn got_plt_reserved(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::Sh4 => 3,
-            Arch::S390x | Arch::M68k => 3,
+            Arch::S390x | Arch::M68k | Arch::Ppc32 => 3,
             Arch::Sparc64 => 0,
             // ppc64 (ELFv2) reserves 2 as well: resolver and link_map.
             Arch::Riscv64 | Arch::Riscv32 | Arch::LoongArch64 | Arch::LoongArch32 | Arch::Ppc64 => {

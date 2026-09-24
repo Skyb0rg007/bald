@@ -170,6 +170,11 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             bald_elf_ppc64::R_PPC64_ADDR32 => EhReloc::Unsigned32,
             _ => return None,
         },
+        Arch::Ppc32 => match rt {
+            bald_elf_ppc32::R_PPC_ADDR32 => EhReloc::Wrap32,
+            bald_elf_ppc32::R_PPC_REL32 => EhReloc::Pc32,
+            _ => return None,
+        },
     })
 }
 

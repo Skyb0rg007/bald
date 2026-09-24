@@ -18,14 +18,14 @@ impl IfuncRouting {
     pub fn new(has_dynamic_info: bool, shared: bool, has_dsos: bool, arch: Arch) -> Self {
         // ARM's loader resolves nothing but JUMP_SLOT and TLS_DESC lazily,
         // glibc's LoongArch loader accepts only JUMP_SLOT in the lazily bound
-        // table ("unexpected PLT reloc type 0x0c"), and its ppc64 one binds
+        // table ("unexpected PLT reloc type 0x0c"), and its PowerPC ones bind
         // JMPREL by index without reading it, so their IRELATIVE records
         // always ride in `.rel[a].dyn`, where GNU ld puts them.
         let loader_present = has_dynamic_info && (shared || has_dsos);
         // SPARC's loader rewrites `.plt` at start-up whenever JMPREL is
         // present, which it would do to a `.plt` that does not exist.
         let jmprel = loader_present
-            && !matches!(arch, Arch::Arm | Arch::Ppc64 | Arch::Sparc64)
+            && !matches!(arch, Arch::Arm | Arch::Ppc64 | Arch::Sparc64 | Arch::Ppc32)
             && !arch.is_loongarch();
         Self {
             in_jmprel: jmprel,
@@ -54,6 +54,7 @@ pub fn configure_ifunc_sections(
         Arch::Ppc64 => bald_elf_ppc64::iplt_size(count),
         // SPARC's canonical stubs call bodies placed after them.
         Arch::Sparc64 => bald_elf_sparc64::iplt_size(count),
+        Arch::Ppc32 => count * bald_elf_ppc32::PLT_ENTRY_SIZE,
         _ => count * IPLT_ENTRY_SIZE,
     };
 
@@ -104,4 +105,15 @@ pub fn configure_got_section(
     section.align = 8;
     section.size = got.size;
     Some(index)
+}
+
+/// Dynamic tags a PLT brings beyond the common four: ppc64's
+/// `DT_PPC64_GLINK` (lazy binding needs it) and `DT_PPC64_OPT`, ppc32's
+/// `DT_PPC_GOT`.
+pub const fn plt_tags(arch: Arch) -> u64 {
+    match arch {
+        Arch::Ppc64 => 2,
+        Arch::Ppc32 => 1,
+        _ => 0,
+    }
 }

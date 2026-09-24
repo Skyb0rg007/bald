@@ -10,6 +10,7 @@ use bald_elf::{
     DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM,
 };
 use bald_elf_abi::{Dyn, Dyn32};
+use bald_elf_ppc32::DT_PPC_GOT;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::DynStringOffset;
 use bald_resolve_types::Resolution;
@@ -212,7 +213,14 @@ pub fn write(
             DT_PLTREL,
             if rel { DT_REL } else { DT_RELA } as u64,
         );
-        push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr);
+        if arch == Arch::Ppc32 {
+            // ppc32's DT_PLTGOT names the first slot, which glibc rebases;
+            // DT_PPC_GOT the three words before it.
+            push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr + 12);
+            push(&mut entries, DT_PPC_GOT, section(got_plt_sec).addr);
+        } else {
+            push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr);
+        }
         if arch == Arch::Ppc64
             && let Some(plt) = layout.sections.plt
         {

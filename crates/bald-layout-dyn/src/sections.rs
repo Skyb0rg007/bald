@@ -160,8 +160,9 @@ pub(super) fn configure_dynamic_sections(
         word,
         opts.shared,
         opts.rodynamic,
-        // Plus ppc64's DT_PPC64_GLINK (lazy binding needs it) and DT_PPC64_OPT.
-        opts.spare_dynamic_tags + 2 * u64::from(opts.arch == Arch::Ppc64 && plt.sections.is_some()),
+        // Plus the target's own PLT tags (ppc64's GLINK and OPT, ppc32's GOT).
+        opts.spare_dynamic_tags
+            + u64::from(plt.sections.is_some()) * bald_layout_dyn_got::plt_tags(opts.arch),
     );
 
     DynInfo {

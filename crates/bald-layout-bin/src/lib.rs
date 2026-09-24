@@ -345,15 +345,24 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         None
     } else {
         let first = riscv_attribute_inputs[0];
-        let arm = files[first.file().index()].e_machine == bald_elf::EM_ARM;
-        let (attributes, name) = if arm {
+        let machine = files[first.file().index()].e_machine;
+        let (attributes, name) = if machine == bald_elf::EM_ARM {
             let merged = bald_arm_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
             (merged, b".ARM.attributes".as_slice())
+        } else if machine == bald_elf::Arch::Ppc32.e_machine() {
+            let merged = bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
+            (merged, b".gnu.attributes".as_slice())
         } else {
             let merged = merge_riscv_attributes(files, &riscv_attribute_inputs)?;
             (merged, b".riscv.attributes".as_slice())
         };
-        let sec = outsecs.get_sec(name, 0, SHT_RISCV_ATTRIBUTES);
+        // SHT_GNU_ATTRIBUTES, or the processor-specific type both others use.
+        let sh_type = if name == b".gnu.attributes" {
+            0x6fff_fff5
+        } else {
+            SHT_RISCV_ATTRIBUTES
+        };
+        let sec = outsecs.get_sec(name, 0, sh_type);
         let osec = &mut outsecs.secs[sec.index()];
         osec.align = 1;
         osec.size = attributes.len() as u64;

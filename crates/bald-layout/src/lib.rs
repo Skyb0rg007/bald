@@ -21,6 +21,7 @@ use bald_layout_types::Layout;
 use bald_layout_errata as errata;
 use bald_layout_relax as relax;
 use bald_layout_veneer as veneer;
+use bald_reloc_scan_ppc32::calls::Calls;
 
 use bald_aarch64_errata::Errata;
 
@@ -109,8 +110,10 @@ where
                     .target
                     .aarch64_branch_range
                     .min(bald_elf_arm::branch::THUNK_RANGE),
-                // A ppc64 `bl` reaches ±32 MiB.
-                Arch::Ppc64 => inputs.options.target.aarch64_branch_range.min(1 << 25),
+                // A PowerPC `bl` reaches ±32 MiB.
+                Arch::Ppc64 | Arch::Ppc32 => {
+                    inputs.options.target.aarch64_branch_range.min(1 << 25)
+                }
                 _ => inputs.options.target.aarch64_branch_range,
             },
             errata: match inputs.options.image.relocatable {
@@ -213,7 +216,11 @@ fn compute_inner<'link>(
     )?;
     // Thunk retries reuse binning and shape. Only an image at least half a
     // branch range long can contain an out-of-range call.
-    let long = matches!(retry.arch, Arch::Aarch64 | Arch::Arm | Arch::Ppc64)
+    let thunks = matches!(
+        retry.arch,
+        Arch::Aarch64 | Arch::Arm | Arch::Ppc64 | Arch::Ppc32
+    );
+    let long = thunks
         && prepared
             .bin
             .outsecs
@@ -280,7 +287,7 @@ fn compute_inner<'link>(
             },
         );
     }
-    if !matches!(retry.arch, Arch::Aarch64 | Arch::Arm | Arch::Ppc64) {
+    if !thunks {
         return Ok(layout);
     }
     let mut patches = errata::Patches::default();
@@ -477,6 +484,10 @@ fn veneer_view<'view, 'link>(
                 .map(|plt| &layout.sections.outsecs[plt.code.index()])
                 .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
             shared: layout.dynamic.shared,
+        }),
+        ppc32: (layout.target.arch == Arch::Ppc32).then(|| {
+            let outsecs = &layout.sections.outsecs;
+            Calls::new(resolution, layout.dynamic.shared, dynamic, outsecs)
         }),
         ppc64: (layout.target.arch == Arch::Ppc64).then(|| {
             bald_ppc64_calls::Calls::new(

@@ -76,6 +76,9 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
                     // 16-bit displacement: it must follow .got (the name
                     // sorts right after it within the rank).
                     b".toc" => 32,
+                    // ppc32 `-fPIC` code's address tables: filled by the
+                    // loader, then read-only, as in GNU ld's RELRO.
+                    b".got2" => 32,
                     b".got.plt" => 33,
                     b".data" => 35,
                     _ => 36,

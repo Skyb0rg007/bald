@@ -11,6 +11,7 @@ bald-error = { path = "../bald-error" }
 bald-binary-read = { path = "../bald-binary-read" }
 bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
 bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
 bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-elf-arm = { path = "../bald-elf-arm" }

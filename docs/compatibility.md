@@ -1356,6 +1356,105 @@ also `--gc-sections` with `--icf=all` and `--emit-relocs`, and a `-r`
 object whose `.text` matches GNU ld's. Debian ships no m68k `g++`, so C++
 programs are not linked.
 
+## 32-bit PowerPC ELF (big-endian)
+
+**32-bit PowerPC (powerpc-linux-gnu, the SysV "secure PLT" ABI;
+`-m elf32ppclinux` or `-m elf32ppc`, or inferred from `EM_PPC` inputs)**
+links static, dynamic, PIE and non-PIE executables, shared libraries and
+`-r` objects from glibc C code, following mold's `arch-ppc32.cc`. Inputs
+are big-endian ELFCLASS32 with RELA relocations; they are byte-swapped and
+widened on the way in, and every structure bald writes is written
+big-endian, as on s390x (see below). `-EB` is accepted and `-EL` refused.
+`--secure-plt`, which GCC passes, is accepted because it is the PLT bald
+writes; `--bss-plt` is refused by name.
+
+- **Relocations**: every `R_PPC_*` mold applies, and the few it does not
+  that are as simple: `ADDR32`/`UADDR32`, `ADDR16` and its `_LO`/`_HI`/`_HA`
+  halves, `UADDR16`, `ADDR24`, `ADDR14*`, `ADDR30`, the PC-relative `REL32`,
+  `REL24`, `REL14*`, `REL16*`, the calls `PLTREL24` and `LOCAL24PC`,
+  `PLTREL32`, the GOT forms `GOT16*`, the inline-PLT forms `PLT16_LO/HI/HA`
+  and `PLT32` (`-mlongcall`, `-fno-plt`; the `PLTSEQ`/`PLTCALL` markers),
+  and TLS: `GOT_TLSGD16*`, `GOT_TLSLD16*`, `GOT_TPREL16*`, `TPREL16*` (not
+  in a shared library), `DTPREL16*`, `DTPREL32` and the `TLS`/`TLSGD`/
+  `TLSLD` markers. Debug sections may use `ADDR32` and `DTPREL32`. Halves
+  and branches are range-checked where their field is the whole value.
+  A narrow absolute field against anything that moves is refused in a PIC
+  output, as is a PC-relative reference to a preemptible symbol from a
+  shared library.
+- **PIC code and `.got2`.** `-fpic` code keeps `_GLOBAL_OFFSET_TABLE_` (the
+  start of `.got`) in r30 and reaches GOT slots with 16-bit offsets.
+  `-fPIC` code instead keeps a per-object `.got2` table of `R_PPC_ADDR32`
+  words and points r30 into it; those words are ordinary absolute data
+  (base-relative or symbolic dynamic relocations), and `.got2` joins
+  `.got` in RELRO, as in GNU ld. An inline PLT call's slot is relative to
+  r30 the way GNU ld decides it: to the object's `.got2` plus the addend
+  when the addend says `-fPIC` (≥ 0x8000), to `_GLOBAL_OFFSET_TABLE_` in
+  other PIC output, and absolute otherwise; the slot is a GOT slot, eagerly
+  bound, as in mold. A PIE's (and any executable's) `.got2` words take
+  symbolic relocations rather than copies or canonical PLT entries, as GNU
+  ld and mold give them; only non-PIC half-address references copy data or
+  make a function's PLT entry its address.
+- **PLT and GOT.** mold's secure PLT: a 64-byte header and 36-byte entries
+  of executable code that find themselves with `bcl 20,31` and load their
+  `.got.plt` slot, so no entry depends on the caller's r30 — a
+  `PLTREL24`'s addend, which says where r30 points for GNU ld's per-object
+  call stubs, is not needed (mold ignores it too). `.got.plt` holds
+  `_DYNAMIC`, the loader's resolver and link-map words, then the slots,
+  which point at the header until bound; `DT_PPC_GOT` names `.got.plt` and
+  `DT_PLTGOT` its first slot, which glibc rebases. A call reaches the PLT
+  entry directly; mold instead routes every PLT call through a thunk of
+  the same code. `.got` reserves one word holding `_DYNAMIC` (glibc's
+  static-PIE start-up reads it at `_GLOBAL_OFFSET_TABLE_[0]`). IFUNC stubs
+  are PLT-entry-shaped (36 bytes) and their `R_PPC_IRELATIVE` records ride
+  in `.rela.dyn`, since glibc's ppc32 loader binds nothing in `JMPREL`
+  lazily. `_SDA_BASE_`, which glibc's `crt1.o` names, is `.sdata` + 0x8000
+  (GNU ld's), or 0 without `.sdata` (mold's).
+- **Range extension.** A `bl` reaches ±32 MiB; a call farther away,
+  including one to a PLT entry, goes through a 32-byte position-independent
+  thunk (mold's, without its padding) planned by the same thunk layout the
+  other RISC targets use.
+- **TLS** is variant 1 with PowerPC's biases (the thread pointer, r2, is
+  0x7000 past the executable's TLS block; DTP-relative offsets are biased
+  by 0x8000). Like mold, bald rewrites no TLS sequence: general- and
+  local-dynamic accesses keep their `__tls_get_addr` calls (libc.a provides
+  it for static links, where the `tls_index` pairs name module 1), and
+  initial-exec reads the TP offset from a GOT slot. A shared library gets
+  `R_PPC_DTPMOD32`/`DTPREL32` and `TPREL32` records.
+- **Object attributes.** GCC stamps every object with its floating-point,
+  vector and small-struct-return ABIs in `.gnu.attributes`. bald merges
+  them into one section as GNU ld does — an unset ABI agrees with any other
+  — and refuses inputs that name different ones (hard- and soft-float code
+  pass doubles in different registers). mold concatenates them.
+- **Unwinding.** `.eh_frame` (`R_PPC_REL32`, and `R_PPC_ADDR32` for a
+  non-PIC CIE's personality routine, which gets a canonical PLT entry when
+  imported) is rebuilt and `.eh_frame_hdr` built.
+- **Layout.** A non-PIE image loads at `0x10000000` and segments align to
+  64 KiB, as GNU ld's `elf32ppclinux`. Padding in code is `nop`.
+- **Also**: `--gc-sections`, `--icf` (branch fields keep their opcode and
+  AA/LK bits), `--emit-relocs`, `--build-id`, `--hash-style`,
+  `-z pack-relative-relocs`, `-z now`/`lazy`, `--compress-debug-sections`
+  and `-r` work, and GNU ld links bald's `-r` output. `--gdb-index` and
+  `--separate-debug-file` are refused, as for every big-endian target.
+- **Not supported**: the BSS PLT (`-mbss-plt` code, whose PIC sequences
+  call a `blrl` the linker would put at `_GLOBAL_OFFSET_TABLE_ - 4`, is
+  refused by name, as `--bss-plt` is), small-data addressing
+  (`R_PPC_SDAREL16`, `-msdata`), `SECTOFF*`, `GOT_DTPREL16*` and the
+  embedded (`R_PPC_EMB_*`) relocations — none of which mold applies either.
+
+The tests (`crates/bald/tests/ppc32.rs`) link real powerpc glibc C
+programs with bald as the compiler driver's linker and run them under
+`qemu-ppc`: static, non-PIE and PIE programs, eagerly and lazily bound
+(every call through the PLT header with `LD_BIND_NOT`), shared libraries
+built `-fpic` and `-fPIC` with TLS, IFUNC, callbacks and data the program
+writes, each linker's library under the other's program, dynamic
+relocations and symbols that match GNU ld's (and relocations that match
+mold's), every TLS model in static, non-PIE, PIE and library images,
+inline PLT calls, IFUNC in a static link, calls across 40 MiB of code
+through thunks, forced unwinding (`pthread_exit`) through a library's and
+the executable's cleanup frames with and without `--gc-sections`,
+`--icf=all` and `--emit-relocs`, and a big-endian `-r` object both linkers
+take back. Debian ships no powerpc `g++`, and the sysroot no `rcrt1.o`, so
+C++ programs and static PIEs are not linked there.
 ## SPARC V9 ELF (sparc64, big-endian)
 
 **SPARC V9 (sparc64-linux-gnu; `-m elf64_sparc`, or inferred from

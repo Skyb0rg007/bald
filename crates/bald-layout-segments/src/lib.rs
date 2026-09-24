@@ -174,8 +174,9 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
         Arch::Riscv64 | Arch::Riscv32 | Arch::LoongArch64 | Arch::LoongArch32 => tls.vaddr,
         // Variant 1 with a two-word TCB at TP, as mold's get_tp_addr.
         Arch::Sh4 => tls.vaddr - align_up(8, tls.align),
-        // Variant 1 with PowerPC's bias: r13 sits 0x7000 past the block.
-        Arch::Ppc64 => tls.vaddr + 0x7000,
+        // Variant 1 with PowerPC's bias: the thread pointer (r13, r2 on
+        // ppc32) sits 0x7000 past the block.
+        Arch::Ppc64 | Arch::Ppc32 => tls.vaddr + 0x7000,
         // m68k too (glibc's TLS_TCB_OFFSET), as mold's get_tp_addr.
         Arch::M68k => tls.vaddr + bald_elf_m68k::TP_OFFSET,
     };

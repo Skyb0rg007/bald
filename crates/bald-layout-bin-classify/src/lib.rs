@@ -366,7 +366,7 @@ fn prepass_file<'link>(
             PreSec::Merge
         } else if is_gnu_property_section(in_name) {
             PreSec::Property
-        } else if is_riscv_attributes_section(in_name) {
+        } else if is_riscv_attributes_section(in_name, obj.e_machine) {
             PreSec::RiscvAttrs
         } else if is_eh_frame_section(in_name) {
             PreSec::EhFrame
@@ -751,7 +751,7 @@ pub fn classify_file<'link>(
             special_n += 1;
             continue;
         }
-        if is_riscv_attributes_section(in_name) {
+        if is_riscv_attributes_section(in_name, obj.e_machine) {
             classes[shndx] = SecClass::RiscvAttrs;
             special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
             special_n += 1;

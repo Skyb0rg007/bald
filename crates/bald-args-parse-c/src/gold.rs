@@ -119,6 +119,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             "--long-plt is not implemented: bald's ARM PLT entries reach a \
                  .got.plt slot up to 256 MiB after them"
         ),
+        // 32-bit PowerPC: bald's PLT is the secure one, in executable
+        // `.plt` stubs and a data `.got.plt` the loader rebases, as mold's.
+        "--secure-plt" => {}
+        "--bss-plt" => bail!(
+            "--bss-plt is not implemented: bald writes only the secure PLT, whose \
+                 `.plt` holds no code the loader patches"
+        ),
         "--plt-align"
         | "--plt-localentry"
         | "--no-plt-localentry"
@@ -126,7 +133,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--no-plt-static-chain"
         | "--plt-thread-safe"
         | "--no-plt-thread-safe"
-        | "--secure-plt"
         | "--stub-group-multi"
         | "--no-stub-group-multi"
         | "--toc-sort"
