@@ -1,7 +1,7 @@
 //! Edits made to the written image after the copy and before the build-id
 //! digest: `-z rewrite-endbr`, 32-bit ARM's unwind index, sorted once it is
-//! relocated, and a BE8 image's code, turned little-endian. Any one makes the
-//! digest wait for it; a link that needs none pays nothing.
+//! relocated, and a BE8 image's code, turned little-endian. The digest waits
+//! for the edited bytes; a link that needs none pays nothing.
 
 use anyhow::Result;
 
@@ -25,16 +25,42 @@ impl ImageEdits {
         self.rewrite_endbr || self.arm_exidx || self.arm_be8
     }
 
+    /// Whether an edit may change bytes outside executable output sections,
+    /// the only ones the streaming build-id digest takes before the copy
+    /// finishes. The landing-pad rewrite edits code alone.
+    pub fn outside_code(self) -> bool {
+        self.arm_exidx || self.arm_be8
+    }
+
+    /// What the edits can learn from the inputs and the layout alone, while
+    /// the image is being written.
+    pub fn prepare<'link>(
+        self,
+        files: &[FileRef<'link>],
+        resolution: &Resolution<'link>,
+        layout: &Layout<'link>,
+    ) -> Prepared {
+        Prepared {
+            endbr_kept: if self.rewrite_endbr {
+                bald_output_endbr::referenced_in(files, resolution, layout)
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
     /// Edit `out`, the image up to the symbol table.
-    pub fn apply(
+    pub fn apply<'link>(
         self,
         out: &mut [u8],
-        files: &[FileRef<'_>],
-        resolution: &Resolution<'_>,
-        layout: &Layout<'_>,
+        files: &[FileRef<'link>],
+        resolution: &Resolution<'link>,
+        layout: &Layout<'link>,
+        prepared: &Prepared,
     ) -> Result<()> {
         if self.rewrite_endbr {
-            bald_output_endbr::rewrite_image(out, files, resolution, layout)?;
+            let kept = &prepared.endbr_kept;
+            bald_output_endbr::rewrite_image(out, files, resolution, layout, kept)?;
         }
         if self.arm_exidx {
             let sections = &layout.sections;
@@ -47,4 +73,10 @@ impl ImageEdits {
         }
         Ok(())
     }
+}
+
+/// See `ImageEdits::prepare`.
+pub struct Prepared {
+    /// The landing pads `-z rewrite-endbr` keeps.
+    endbr_kept: Vec<usize>,
 }
