@@ -142,6 +142,20 @@ fn readelf(args: &[&str], file: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+/// The instruction mnemonics of one function, in order.
+fn mnemonics(p: &Path, function: &str) -> Vec<String> {
+    let out = Command::new(OBJDUMP).arg("-d").arg(p).output().unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .split(&format!("<{function}>:"))
+        .nth(1)
+        .unwrap_or("")
+        .lines()
+        .skip(1)
+        .take_while(|l| !l.trim().is_empty())
+        .filter_map(|l| l.split('\t').nth(2).map(|m| m.trim().to_string()))
+        .collect()
+}
+
 /// A shared object's dynamic relocations as sorted (type, symbol) pairs —
 /// what the loader will do, without the addresses that legitimately differ
 /// between linkers.
@@ -406,6 +420,16 @@ fn shared_library_dynamic_relocations_match_gnu_ld() {
             dynamic_relocations(&gnu),
             "{dialect}: dynamic relocations differ from GNU ld's"
         );
+        // A kept descriptor's address shrinks to one `pcaddi` in both. (GNU
+        // ld also shrinks the general-dynamic tls_index address, which mold
+        // does not, so the traditional dialect differs by design.)
+        if dialect == "desc" && available(OBJDUMP) {
+            assert_eq!(
+                mnemonics(&ours, "lib_tls_sum"),
+                mnemonics(&gnu, "lib_tls_sum"),
+                "{dialect}: lib_tls_sum is relaxed differently from GNU ld"
+            );
+        }
     }
 }
 
@@ -685,23 +709,42 @@ relax_entry:
 	pcaddu18i	$t0, 0
 	jirl	$zero, $t0, 0
 	.size	relax_entry, .-relax_entry
+	.globl	far_addr
+	.type	far_addr, @function
+far_addr:
+	la.global	$a0, far_word
+	ret
+	.size	far_addr, .-far_addr
 	.data
 	.globl	data_word
 data_word:
 	.word	100
+	.bss
+	.p2align 3
+	.space	4194304
+	.globl	far_word
+far_word:
+	.space	8
 "#;
 
 const RELAX_MAIN_C: &str = r#"
 #include <stdio.h>
 int relax_entry(int);
-int main(void) { int r = relax_entry(1); printf("relax=%d\n", r); return r != 211; }
+extern long far_word;
+long *far_addr(void);
+int main(void) {
+  int r = relax_entry(1);
+  printf("relax=%d far=%d\n", r, far_addr() == &far_word);
+  return r != 211 || far_addr() != &far_word;
+}
 "#;
 
 /// The rewrites GCC 14 cannot ask for yet — binutils 2.42 puts no
 /// R_LARCH_RELAX on `call36` — spelled out with `.reloc`: a `call36` becomes
 /// `bl`, a `tail36` `b`, `la.local` and a `la.global` of a local definition
-/// become `pcaddi`, and R_LARCH_ALIGN trims the padding in front of the tail
-/// call. The same instructions mold writes, and the program runs.
+/// become `pcaddi`, a GOT load of an address beyond `pcaddi`'s reach becomes
+/// `pcalau12i`+`addi.d`, and R_LARCH_ALIGN trims the padding in front of the
+/// tail call. The same instructions mold writes, and the program runs.
 #[test]
 fn call36_and_got_loads_relax_like_mold() {
     if !tools() {
@@ -723,25 +766,18 @@ fn call36_and_got_loads_relax_like_mold() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let mnemonics = |p: &Path| -> Vec<String> {
-        let out = Command::new(OBJDUMP).arg("-d").arg(p).output().unwrap();
-        String::from_utf8_lossy(&out.stdout)
-            .split("<relax_entry>:")
-            .nth(1)
-            .unwrap_or("")
-            .lines()
-            .skip(1)
-            .take_while(|l| !l.trim().is_empty())
-            .filter_map(|l| l.split('\t').nth(2).map(|m| m.trim().to_string()))
-            .collect()
-    };
     for (name, flags) in [("rx", &["-O2"][..]), ("rx_pie", &["-O2", "-pie"])] {
         let exe = la.gcc("bald", name, flags, &[&main, &obj]);
-        la.check(&exe, "relax=211");
+        la.check(&exe, "relax=211 far=1");
         if !available(OBJDUMP) {
             continue;
         }
-        let ours = mnemonics(&exe);
+        assert_eq!(
+            mnemonics(&exe, "far_addr"),
+            ["pcalau12i", "addi.d", "ret"],
+            "{name}"
+        );
+        let ours = mnemonics(&exe, "relax_entry");
         assert_eq!(
             ours,
             [
@@ -752,8 +788,171 @@ fn call36_and_got_loads_relax_like_mold() {
         );
         if mold_dir(&la.t).is_some() {
             let mold = la.gcc("mold", &format!("{name}_mold"), flags, &[&main, &obj]);
-            assert_eq!(ours, mnemonics(&mold), "{name}: mold relaxes differently");
+            for function in ["relax_entry", "far_addr"] {
+                assert_eq!(
+                    mnemonics(&exe, function),
+                    mnemonics(&mold, function),
+                    "{name}: mold relaxes {function} differently"
+                );
+            }
         }
+    }
+}
+
+const FORMS_S: &str = r#"
+	.text
+	.globl	forms_abs
+forms_abs:
+	# la.abs: absolute address in four pieces
+	lu12i.w	$a0, %abs_hi20(fdata)
+	ori	$a0, $a0, %abs_lo12(fdata)
+	lu32i.d	$a0, %abs64_lo20(fdata)
+	lu52i.d	$a0, $a0, %abs64_hi12(fdata)
+	ret
+
+	.globl	forms_got_abs
+forms_got_abs:
+	# absolute address of the GOT slot, then load it
+	lu12i.w	$a0, %got_hi20(fdata)
+	ori	$a0, $a0, %got_lo12(fdata)
+	lu32i.d	$a0, %got64_lo20(fdata)
+	lu52i.d	$a0, $a0, %got64_hi12(fdata)
+	ld.d	$a0, $a0, 0
+	ret
+
+	.globl	forms_got_pc64
+forms_got_pc64:
+	pcalau12i	$a0, %got_pc_hi20(fdata)
+	addi.d	$t0, $zero, %got_pc_lo12(fdata)
+	lu32i.d	$t0, %got64_pc_lo20(fdata)
+	lu52i.d	$t0, $t0, %got64_pc_hi12(fdata)
+	ldx.d	$a0, $a0, $t0
+	ret
+
+	.globl	forms_ie_abs
+forms_ie_abs:
+	lu12i.w	$a0, %ie_hi20(ftls)
+	ori	$a0, $a0, %ie_lo12(ftls)
+	lu32i.d	$a0, %ie64_lo20(ftls)
+	lu52i.d	$a0, $a0, %ie64_hi12(ftls)
+	ld.d	$a0, $a0, 0
+	ldx.w	$a0, $a0, $tp
+	ret
+
+	.globl	forms_ie_pc64
+forms_ie_pc64:
+	pcalau12i	$a0, %ie_pc_hi20(ftls)
+	addi.d	$t0, $zero, %ie_pc_lo12(ftls)
+	lu32i.d	$t0, %ie64_pc_lo20(ftls)
+	lu52i.d	$t0, $t0, %ie64_pc_hi12(ftls)
+	ldx.d	$a0, $a0, $t0
+	ldx.w	$a0, $a0, $tp
+	ret
+
+	.globl	forms_le64
+forms_le64:
+	lu12i.w	$a0, %le_hi20(ftls)
+	ori	$a0, $a0, %le_lo12(ftls)
+	lu32i.d	$a0, %le64_lo20(ftls)
+	lu52i.d	$a0, $a0, %le64_hi12(ftls)
+	ldx.w	$a0, $a0, $tp
+	ret
+
+	.globl	forms_pcrel20
+forms_pcrel20:
+	pcaddi	$a0, %pcrel_20(fdata)
+	ret
+
+	.globl	forms_b21
+forms_b21:
+	move	$a0, $zero
+	beqz	$a0, 1f
+	addi.w	$a0, $zero, 99
+1:	addi.w	$a0, $a0, 3
+	ret
+
+	.globl	forms_gd_abs
+forms_gd_abs:
+	lu12i.w	$a0, %gd_hi20(ftls)
+	ori	$a0, $a0, %got_lo12(ftls)
+	lu32i.d	$a0, %got64_lo20(ftls)
+	lu52i.d	$a0, $a0, %got64_hi12(ftls)
+	b	__tls_get_addr
+
+	.globl	forms_gd_pcrel20
+forms_gd_pcrel20:
+	pcaddi	$a0, %gd_pcrel_20(ftls)
+	b	__tls_get_addr
+
+	.data
+	.p2align 3
+	.globl	fdata
+fdata:
+	.dword	0x1122334455667788
+	.section	.tdata,"awT",@progbits
+	.p2align 2
+	.globl	ftls
+ftls:
+	.word	4242
+"#;
+
+const FORMS_MAIN_C: &str = r#"
+#include <stdio.h>
+extern long fdata;
+extern __thread int ftls;
+long *forms_abs(void);
+long *forms_got_abs(void);
+long *forms_got_pc64(void);
+int forms_ie_abs(void);
+int forms_ie_pc64(void);
+int forms_le64(void);
+long *forms_pcrel20(void);
+int forms_b21(void);
+int *forms_gd_abs(void);
+int *forms_gd_pcrel20(void);
+int main(void) {
+  int ok = forms_abs() == &fdata && forms_got_abs() == &fdata && forms_got_pc64() == &fdata &&
+           forms_ie_abs() == 4242 && forms_ie_pc64() == 4242 && forms_le64() == 4242 &&
+           forms_pcrel20() == &fdata && forms_b21() == 3 && ftls == 4242 &&
+           forms_gd_abs() == &ftls && forms_gd_pcrel20() == &ftls;
+  printf("forms ok=%d\n", ok);
+  return !ok;
+}
+"#;
+
+/// The relocation forms compilers reach only in rarer code models, written
+/// out with gas's operators: absolute addresses, absolute and 64-bit
+/// PC-relative GOT addresses, initial-exec through both, 64-bit local-exec,
+/// general-dynamic by absolute GOT address and by `pcaddi`, PCREL20_S2 and
+/// B21 — each checked by the value it produces, against GNU ld's link.
+#[test]
+fn every_addressing_form_computes_its_value() {
+    if !tools() {
+        return;
+    }
+    let la = La::new();
+    let asm = la.write("forms.s", FORMS_S);
+    let main = la.write("formsmain.c", FORMS_MAIN_C);
+    let obj = la.path("forms.o");
+    let out = Command::new(GCC)
+        .arg("-c")
+        .arg(&asm)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (ld, name, flags) in [
+        ("bald", "forms", &["-no-pie", "-O2"][..]),
+        ("bald", "forms_static", &["-static", "-O2"]),
+        ("gnu", "forms_gnu", &["-no-pie", "-O2"]),
+    ] {
+        let exe = la.gcc(ld, name, flags, &[&main, &obj]);
+        la.check(&exe, "forms ok=1");
     }
 }
 
