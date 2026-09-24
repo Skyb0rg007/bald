@@ -486,10 +486,7 @@ fn veneer_view<'view, 'link>(
                 .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
             shared: layout.dynamic.shared,
         }),
-        ppc32: (layout.target.arch == Arch::Ppc32).then(|| {
-            let outsecs = &layout.sections.outsecs;
-            Calls::new(resolution, layout.dynamic.shared, dynamic, outsecs)
-        }),
+        ppc32: (layout.target.arch == Arch::Ppc32).then(|| Calls::of(resolution, layout)),
         ppc64: layout.target.arch.is_ppc64().then(|| {
             bald_ppc64_calls::Calls::new(
                 resolution,

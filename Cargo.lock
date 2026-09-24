@@ -5239,7 +5239,6 @@ dependencies = [
  "bald-elf-ppc32",
  "bald-error",
  "bald-input-types",
- "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",

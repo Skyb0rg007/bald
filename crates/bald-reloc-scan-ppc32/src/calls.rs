@@ -4,8 +4,7 @@
 use bald_elf_abi::Rela;
 use bald_elf_ppc32::{PLT_ENTRY_SIZE, R_PPC_LOCAL24PC, R_PPC_PLTREL24, R_PPC_REL24};
 use bald_input_types::{GlobalId, ObjectFile};
-use bald_layout_merge_types::OutputSection;
-use bald_layout_types::{DynInfo, GlobalSet, PltSlotId};
+use bald_layout_types::{GlobalSet, Layout, PltSlotId};
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
 
@@ -33,16 +32,13 @@ pub struct Calls<'a, 'link> {
 }
 
 impl<'a, 'link> Calls<'a, 'link> {
-    /// A final layout's calls. `dynamic` is the link's dynamic info, if any.
-    pub fn new(
-        resolution: &'a Resolution<'link>,
-        shared: bool,
-        dynamic: Option<&'a DynInfo>,
-        outsecs: &[OutputSection],
-    ) -> Self {
+    /// A laid-out link's calls.
+    pub fn of(resolution: &'a Resolution<'link>, layout: &'a Layout<'link>) -> Self {
+        let dynamic = layout.dynamic.info.as_ref();
+        let outsecs = &layout.sections.outsecs;
         Calls {
             resolution,
-            shared,
+            shared: layout.dynamic.shared,
             preemptible: dynamic.map(|dynamic| &dynamic.metadata.preemptible),
             plt: dynamic.and_then(|dynamic| {
                 let plt = dynamic.layout.plt?;
