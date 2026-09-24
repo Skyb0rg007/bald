@@ -19,6 +19,7 @@ use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
+use bald_layout_types::Layout;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
@@ -29,6 +30,16 @@ pub struct ErrataLayout<'view, 'link> {
     pub placements: &'view [&'link mut [Placement]],
     /// ICF-folded sections share their representative's bytes and address.
     pub icf_folded: &'view FxHashSet<InputSectionId>,
+}
+
+impl<'view, 'link> ErrataLayout<'view, 'link> {
+    pub fn of(layout: &'view Layout<'link>) -> Self {
+        Self {
+            outsecs: &layout.sections.outsecs,
+            placements: &layout.sections.placements,
+            icf_folded: &layout.sections.icf_folded,
+        }
+    }
 }
 
 /// One instruction to move, named by input position so it survives layout.
@@ -71,16 +82,14 @@ pub struct Patches {
 }
 
 impl Patches {
-    /// Record the sites of `layout` not yet patched and place their stubs.
-    /// `binned` is the binning `layout` was built from, before any stubs.
-    /// `false` means `layout` needs no further stub.
+    /// Record the sites of `layout` not yet patched. `false` means `layout`
+    /// needs no further stub; otherwise `plan` places the stubs. The scan
+    /// needs no binning, so a link without a site never keeps one.
     pub fn scan(
         &mut self,
         files: &[FileRef],
         layout: ErrataLayout<'_, '_>,
-        binned: &Bin,
         errata: Errata,
-        range: i64,
     ) -> Result<bool> {
         let full = errata.a53_835769 && !self.scanned_835769;
         self.scanned_835769 |= errata.a53_835769;
@@ -100,11 +109,12 @@ impl Patches {
         }
         self.sites.sort_unstable();
         self.sites.dedup();
-        self.plan(files, layout, binned, range)?;
         Ok(true)
     }
 
-    fn plan(
+    /// Place the stubs of every site found so far. `binned` is the binning
+    /// `layout` was built from, before any stubs.
+    pub fn plan(
         &mut self,
         files: &[FileRef],
         layout: ErrataLayout<'_, '_>,

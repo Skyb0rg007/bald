@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
+memchr.workspace = true
 
 [lints]
 workspace = true

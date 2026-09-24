@@ -375,18 +375,27 @@ pub fn is_835769_sequence(memory: u32, multiply: u32) -> bool {
 /// in the code range `start..end` of `bytes`.
 pub fn scan_835769(bytes: &[u8], start: usize, end: usize, mut f: impl FnMut(usize)) {
     let end = end.min(bytes.len());
-    let mut off = start;
-    while off + 8 <= end {
-        if is_835769_sequence(word(bytes, off), word(bytes, off + 4)) {
+    if start + 8 > end {
+        return;
+    }
+    // Every code word is a candidate, but only a multiply-accumulate, whose
+    // top (little-endian last) byte is 0x9b, can end a sequence: find those
+    // bytes with memchr and decode just the few that end an instruction
+    // word, rather than decoding each word of every code range.
+    for at in memchr::memchr_iter(0x9b, &bytes[start + 7..end]) {
+        let off = start + at;
+        if at % 4 == 0 && is_835769_sequence(word(bytes, off), word(bytes, off + 4)) {
             f(off + 4);
         }
-        off += 4;
     }
 }
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
+    use std::vec::Vec;
 
     // adrp x0, 0; ldr x1, [x1]; ldr x2, [x0]; nop.
     const ADRP_X0: u32 = 0x9000_0000;
@@ -442,6 +451,44 @@ mod tests {
         assert!(is_835769_sequence(0xfd40_0044, madd));
         // A 32-bit madd is not affected.
         assert!(!is_835769_sequence(0xf940_0041, 0x1b05_1883));
+    }
+
+    #[test]
+    fn prefiltered_scan_matches_decoding_every_word() {
+        // Memory operations, multiply-accumulates and 0x9b bytes in every
+        // position, scanned from each alignment and to ragged ends.
+        let pool = [
+            0xf940_0041,
+            0xf900_0044,
+            0xfd40_0044,
+            0x9b05_1883,
+            0x9b05_7c83,
+            0x1b05_1883,
+            0x9b9b_9b9b,
+            NOP,
+        ];
+        let mut state = 0x2545_f491_u32;
+        let bytes: Vec<u8> = (0..4096)
+            .flat_map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                pool[state as usize % pool.len()].to_le_bytes()
+            })
+            .collect();
+        for (start, end) in [(0, bytes.len()), (1, 1003), (6, 4095), (8, 12), (40, 47)] {
+            let mut expected = Vec::new();
+            let mut off = start;
+            while off + 8 <= end {
+                if is_835769_sequence(word(&bytes, off), word(&bytes, off + 4)) {
+                    expected.push(off + 4);
+                }
+                off += 4;
+            }
+            let mut found = Vec::new();
+            scan_835769(&bytes, start, end, |at| found.push(at));
+            assert_eq!(found, expected, "{start}..{end}");
+        }
     }
 
     #[test]
