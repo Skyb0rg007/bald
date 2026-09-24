@@ -1067,9 +1067,13 @@ fn relocatable_output_links_again() {
 fn dynamic_shape(file: &Path) -> Vec<String> {
     let mut shape = Vec::new();
     for line in readelf_out(&["--dyn-syms"], file).lines().skip(3) {
-        // mold leaves EI_OSABI at SYSV, so readelf will not name its
-        // STT_GNU_IFUNC.
-        let line = line.replace("<OS specific>: 10", "IFUNC");
+        // A library's own IFUNC is exported by mold as STT_GNU_IFUNC (which
+        // readelf, with EI_OSABI left at SYSV, cannot name) and by bald as
+        // the STT_FUNC its stub is, so that other modules do not call the
+        // stub as a resolver; they are compared as one.
+        let line = line
+            .replace("<OS specific>: 10", "FUNC")
+            .replace("IFUNC", "FUNC");
         let f: Vec<&str> = line.split_whitespace().collect();
         if f.len() >= 8 {
             shape.push(format!("sym {} {} {} {}", f[3], f[4], f[5], f[7]));
