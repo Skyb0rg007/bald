@@ -440,6 +440,19 @@ fn keep_text_section_prefix_keeps_hot_and_cold_code_apart() {
     );
     runs_hello(&exe);
     assert_eq!(names(&exe), [".text"]);
+    // Enough sections for the parallel binner, which names them apart from
+    // the serial one.
+    let many: String = (0..9000)
+        .map(|i| format!("__attribute__((used, section(\".text.hot.h{i}\"))) int h{i}(void) {{ return {i}; }}\n"))
+        .collect();
+    let exe = link_via_gcc(
+        &t,
+        "many.c",
+        &format!("{HELLO}{many}"),
+        &["-Wl,-z,keep-text-section-prefix"],
+    );
+    runs_hello(&exe);
+    assert_eq!(names(&exe), [".text", ".text.hot", ".text.unlikely"]);
 }
 
 #[test]

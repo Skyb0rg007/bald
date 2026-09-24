@@ -229,6 +229,7 @@ pub fn finish_link_expanded<'link>(
                 ),
                 prescan_merges: args.elf.layout.gc_sections || args.common.icf != IcfArg::None,
                 script: args.elf.script.script_sections.as_deref(),
+                keep_text_section_prefix: opts.image.control.keep_text_section_prefix,
             },
             timer,
             files: &files,

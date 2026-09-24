@@ -90,6 +90,7 @@ pub(super) fn bin<'link>(
                 deletions,
                 opts.incremental,
                 script,
+                opts.keep_text_section_prefix,
             )
         }))?,
     };
