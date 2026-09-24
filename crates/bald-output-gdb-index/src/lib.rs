@@ -557,11 +557,12 @@ pub fn build(
             };
             let mut symbols =
                 bald_output_gdb_symbols::collect(pubs.as_slice(), &unit_index, &type_index)?;
-            symbols
-                .par_iter_mut()
-                .for_each_init(rustc_hash::FxHashSet::default, |seen, (_, vector)| {
+            symbols.par_iter_mut().for_each_init(
+                rustc_hash::FxHashSet::default,
+                |seen, (_, vector)| {
                     vector.dedup(seen);
-                });
+                },
+            );
             let plan = table::plan(&symbols)?;
             anyhow::Ok((symbols, plan))
         },

@@ -71,10 +71,7 @@ impl Pattern {
     /// The pattern's literal text, for callers indexing on its prefix.
     pub fn text(&self) -> &str {
         match self {
-            Pattern::Exact(s)
-            | Pattern::Prefix(s)
-            | Pattern::Suffix(s)
-            | Pattern::Glob(s) => s,
+            Pattern::Exact(s) | Pattern::Prefix(s) | Pattern::Suffix(s) | Pattern::Glob(s) => s,
             Pattern::StarGlob(g) => &g.text,
             Pattern::Any => "*",
         }

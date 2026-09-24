@@ -145,7 +145,13 @@ mod tests {
             (run(0..40, 0x30).collect::<Vec<_>>(), 40),
             (run(0..40, 0x30).chain(run(0..40, 0x90)).collect(), 80),
             (run(0..40, 0x30).chain(run(30..50, 0x30)).collect(), 50),
-            (run(0..40, 0x30).chain(run(0..5, 0x10)).chain(run(0..5, 0x10)).collect(), 45),
+            (
+                run(0..40, 0x30)
+                    .chain(run(0..5, 0x10))
+                    .chain(run(0..5, 0x10))
+                    .collect(),
+                45,
+            ),
         ] {
             let mut expected = Vec::new();
             for &value in &vector {

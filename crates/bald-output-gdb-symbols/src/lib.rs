@@ -110,11 +110,7 @@ where
             hashbrown::hash_table::Entry::Occupied(occupied) => occupied.get().1 as usize,
             hashbrown::hash_table::Entry::Vacant(vacant) => {
                 let slot = symbols.len();
-                symbols.push((
-                    base + entry.local as usize,
-                    entry.name,
-                    CuVector::default(),
-                ));
+                symbols.push((base + entry.local as usize, entry.name, CuVector::default()));
                 vacant.insert((entry.hash, slot as u32));
                 slot
             }
@@ -251,7 +247,10 @@ mod tests {
         types: &FxHashMap<u64, u32>,
     ) -> Vec<(&'a [u8], CuVector)> {
         let mut all = Vec::new();
-        entries(units, 0..units.len(), cus, types, |_, entry| all.push(entry)).unwrap();
+        entries(units, 0..units.len(), cus, types, |_, entry| {
+            all.push(entry)
+        })
+        .unwrap();
         group(all.iter().map(|entry| (0, entry)), all.len())
             .into_iter()
             .map(|(_, name, values)| (name, values))
@@ -314,7 +313,8 @@ mod tests {
                 .build()
                 .unwrap();
             assert_eq!(
-                pool.install(|| collect(units.as_slice(), &cus, &types)).unwrap(),
+                pool.install(|| collect(units.as_slice(), &cus, &types))
+                    .unwrap(),
                 expected
             );
         }

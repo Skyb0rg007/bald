@@ -37,10 +37,7 @@ pub(super) struct ClassifiedImports {
 enum Outcome {
     Skip,
     Got,
-    Import {
-        got: bool,
-        slot: Slot,
-    },
+    Import { got: bool, slot: Slot },
 }
 
 enum Slot {
@@ -66,7 +63,11 @@ pub(super) fn classify(
             let flags = import_flags[&global_index];
             let global = &resolution.globals[global_index.index()];
             if matches!(global.def, Definition::WeakUndef) {
-                return Ok(if flags.got { Outcome::Got } else { Outcome::Skip });
+                return Ok(if flags.got {
+                    Outcome::Got
+                } else {
+                    Outcome::Skip
+                });
             }
             let (symbol_type, size, is_import) =
                 match dynamic_metadata(global_index, resolution, effective) {
@@ -116,7 +117,15 @@ pub(super) fn classify(
     let mut canonical = Vec::new();
     let plt_count = outcomes
         .iter()
-        .filter(|outcome| matches!(outcome, Ok(Outcome::Import { slot: Slot::Plt { .. }, .. })))
+        .filter(|outcome| {
+            matches!(
+                outcome,
+                Ok(Outcome::Import {
+                    slot: Slot::Plt { .. },
+                    ..
+                })
+            )
+        })
         .count();
     imports.plt_map.reserve(plt_count);
     imports.plt_syms.reserve(plt_count);

@@ -226,7 +226,10 @@ impl MemoryPolicy {
         let bucketed = if predicted_mib < 448 {
             predicted_mib.div_ceil(64).saturating_mul(64).max(256)
         } else {
-            predicted_mib.div_ceil(256).saturating_mul(256).clamp(512, 2_048)
+            predicted_mib
+                .div_ceil(256)
+                .saturating_mul(256)
+                .clamp(512, 2_048)
         };
         if bucketed == 1_280 {
             1_024
