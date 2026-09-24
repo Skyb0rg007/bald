@@ -12,6 +12,7 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-bucket-sort = { path = "../bald-bucket-sort" }
 bald-parallel-write = { path = "../bald-parallel-write" }
+bald-output-synthetic = { path = "../bald-output-synthetic" }
 
 [lints]
 workspace = true

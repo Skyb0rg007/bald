@@ -291,6 +291,9 @@ pub struct Resolution<'link> {
     /// to LinkerDefined, recorded at assignment so gc-sections reads a
     /// short list instead of scanning every global for its roots.
     pub start_stop_defined: Vec<GlobalId>,
+    /// mold's `--start-stop` markers whose suffix is not their section's
+    /// name: `(suffix, output section name)`. Empty without the option.
+    pub start_stop_renamed: Vec<(&'link [u8], &'link [u8])>,
     /// True when at least one regular definition is tentative COMMON. Dynamic
     /// dependency selection uses this to keep its uncommon positional-common
     /// scan completely off ordinary links.
@@ -307,6 +310,15 @@ pub struct Resolution<'link> {
 impl<'link> Resolution<'link> {
     pub fn lookup(&self, name: &[u8]) -> Option<&Global<'link>> {
         lookup_gidx(&self.shards, self.name_hash_keys, name).map(|i| &self.globals[i.index()])
+    }
+
+    /// The output section a `__start_`/`__stop_` suffix bounds: the suffix
+    /// itself, unless `--start-stop` defined it for another spelling.
+    pub fn start_stop_section<'a>(&'a self, suffix: &'a [u8]) -> &'a [u8] {
+        self.start_stop_renamed
+            .iter()
+            .find(|(spelled, _)| *spelled == suffix)
+            .map_or(suffix, |(_, section)| section)
     }
 
     /// Index form of `lookup`, for callers that key side tables by gidx.
@@ -355,6 +367,19 @@ pub fn start_stop_target(name: &[u8]) -> Option<&[u8]> {
     let sec = name
         .strip_prefix(b"__start_")
         .or_else(|| name.strip_prefix(b"__stop_"))?;
+    c_identifier(sec)
+}
+
+/// `__phys_start_SECNAME` / `__phys_stop_SECNAME`: under
+/// `--physical-image-base`, the bounds of that section's load image.
+pub fn phys_start_stop_target(name: &[u8]) -> Option<&[u8]> {
+    let sec = name
+        .strip_prefix(b"__phys_start_")
+        .or_else(|| name.strip_prefix(b"__phys_stop_"))?;
+    c_identifier(sec)
+}
+
+fn c_identifier(sec: &[u8]) -> Option<&[u8]> {
     let mut bytes = sec.iter();
     let first = bytes.next()?;
     if !(first.is_ascii_alphabetic() || *first == b'_') {
@@ -363,6 +388,28 @@ pub fn start_stop_target(name: &[u8]) -> Option<&[u8]> {
     bytes
         .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
         .then_some(sec)
+}
+
+/// The part of a `__start_`/`__stop_` name after the prefix, whatever it is.
+pub fn start_stop_suffix(name: &[u8]) -> Option<&[u8]> {
+    name.strip_prefix(b"__start_")
+        .or_else(|| name.strip_prefix(b"__stop_"))
+        .filter(|suffix| !suffix.is_empty())
+}
+
+/// Does mold's `--start-stop` spell `section` as `suffix`? It drops one
+/// leading dot and writes every byte that is not ASCII alphanumeric as `_`.
+pub fn start_stop_spells(section: &[u8], suffix: &[u8]) -> bool {
+    let section = section.strip_prefix(b".").unwrap_or(section);
+    section.len() == suffix.len()
+        && section.iter().zip(suffix).all(|(&byte, &spelled)| {
+            spelled
+                == if byte.is_ascii_alphanumeric() {
+                    byte
+                } else {
+                    b'_'
+                }
+        })
 }
 
 pub fn is_linker_defined(name: &[u8]) -> bool {

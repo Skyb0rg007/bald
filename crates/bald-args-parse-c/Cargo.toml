@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-chroot = { path = "../bald-chroot" }
 anyhow.workspace = true
 bald-args-script = { path = "../bald-args-script" }
 bald-args-state = { path = "../bald-args-state" }
@@ -13,6 +14,7 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-args-macho = { path = "../bald-args-macho" }
 bald-args-pe = { path = "../bald-args-pe" }
 bald-args-values = { path = "../bald-args-values" }
+bald-layout-control = { path = "../bald-layout-control" }
 bald-call-graph-types = { path = "../bald-call-graph-types" }
 
 bald-balanced-order-types = { path = "../bald-balanced-order-types" }

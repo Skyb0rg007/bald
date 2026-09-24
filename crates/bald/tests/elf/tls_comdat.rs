@@ -345,3 +345,32 @@ tv: .zero 8
     assert!(relocations.contains("R_X86_64_TLSDESC"), "{relocations}");
     assert!(relocations.contains("R_X86_64_TPOFF64"), "{relocations}");
 }
+
+/// A symbol defined only in a COMDAT group copy that lost selection (the
+/// winning copy lacks it: an ODR violation) is an error, as with ld, lld and
+/// mold, not a silent zero the program would call.
+#[test]
+fn reference_to_a_symbol_only_in_a_discarded_comdat_copy_is_an_error() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "winner.s",
+        ".section .text.foo,\"axG\",@progbits,grp,comdat\n.globl foo\nfoo: ret\n\
+         .text\n.globl _start\n_start: call use_bar\n mov $60,%eax\n xor %edi,%edi\n syscall\n",
+        &[],
+    );
+    t.compile(
+        "loser.s",
+        ".section .text.foo,\"axG\",@progbits,grp,comdat\n.globl foo\nfoo: ret\n\
+         .section .text.bar,\"axG\",@progbits,grp,comdat\n.globl bar\nbar: ret\n\
+         .text\n.globl use_bar\nuse_bar: call bar\n ret\n",
+        &[],
+    );
+    let (_, output) = t.link(&[]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("bar"), "{error}");
+}

@@ -58,9 +58,9 @@ pub fn apply_relocations<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
-    // riscv64 processes a section as a unit (its PC-relative low parts must
+    // RISC-V processes a section as a unit (its PC-relative low parts must
     // look up the paired high part), so it takes an entirely separate path.
-    if layout.arch == Arch::Riscv64 {
+    if layout.arch.is_riscv() {
         return riscv64::apply_section(job, dst, obj, resolution, layout, src);
     }
     // Monomorphize the per-relocation loop on the architecture: the arch
@@ -207,6 +207,13 @@ fn apply_relocations_arch<
             );
         }
         let mut s = value as i64;
+        // A call to an undefined weak symbol the loader may still bind goes
+        // through its PLT entry; only such a symbol has value 0 and an entry.
+        if s == 0
+            && let Some(address) = weak_call_plt(obj, resolution, layout, job, sym_idx, rtype)
+        {
+            s = address;
+        }
         // Section-symbol references into SHF_MERGE sections: the addend
         // selects a fragment whose output position is independent of its
         // neighbors, so S+A must be mapped as a unit. (Named symbols in
@@ -339,4 +346,38 @@ fn apply_relocations_arch<
         }
     }
     Ok(())
+}
+
+/// The PLT entry a call to an undefined weak symbol takes in a dynamic
+/// executable, when layout gave it one. Only call relocations route through
+/// it: an address reference must still read zero.
+#[cold]
+fn weak_call_plt(
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    job: &Job,
+    sym_idx: usize,
+    rtype: u32,
+) -> Option<i64> {
+    let dynamic = layout.dynamic.as_ref()?;
+    let call = match layout.arch {
+        bald_elf::Arch::X86_64 => rtype == bald_elf::R_X86_64_PLT32,
+        bald_elf::Arch::X86 => rtype == bald_elf::R_386_PLT32,
+        bald_elf::Arch::Aarch64 => {
+            rtype == bald_elf::R_AARCH64_CALL26 || rtype == bald_elf::R_AARCH64_JUMP26
+        }
+        _ => false,
+    };
+    if dynamic.shared || !call || sym_idx < obj.first_global {
+        return None;
+    }
+    let global = resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
+    matches!(
+        resolution.globals[global.index()].def,
+        bald_resolve_types::Definition::WeakUndef
+    )
+    .then(|| dynamic.plt_addr(layout.outsecs, global))
+    .flatten()
+    .map(|address| address as i64)
 }

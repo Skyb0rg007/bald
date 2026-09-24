@@ -1,0 +1,22 @@
+[package]
+name = "bald-layout-build-options"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args-elf = { path = "../bald-args-elf" }
+bald-elf = { path = "../bald-elf" }
+bald-layout-assign = { path = "../bald-layout-assign" }
+bald-layout-assign-finish = { path = "../bald-layout-assign-finish" }
+bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }
+bald-layout-bin = { path = "../bald-layout-bin" }
+bald-layout-bin-core = { path = "../bald-layout-bin-core" }
+bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-layout-dyn = { path = "../bald-layout-dyn" }
+bald-layout-dyn-info = { path = "../bald-layout-dyn-info" }
+bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
+bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
+bald-layout-options = { path = "../bald-layout-options" }
+
+[lints]
+workspace = true

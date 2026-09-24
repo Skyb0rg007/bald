@@ -223,6 +223,50 @@ fn thread_count_flags() {
 }
 
 #[test]
+fn mold_symbol_policy_options() {
+    let execstack = |args: &[&str]| p(args).unwrap().elf.layout.execstack;
+    assert_eq!(execstack(&["-z", "execstack-if-needed", "a.o"]), None);
+    assert_eq!(
+        execstack(&["-z", "execstack-if-needed", "-z", "noexecstack", "a.o"]),
+        None
+    );
+    assert_eq!(
+        execstack(&["-z", "execstack", "-z", "execstack-if-needed", "a.o"]),
+        Some(true)
+    );
+    let policy = |args: &[&str]| p(args).unwrap().elf.linking.z_flags.symbols;
+    assert_eq!(policy(&["a.o"]).dynamic_undefined_weak, None);
+    assert_eq!(
+        policy(&["-z", "dynamic-undefined-weak", "a.o"]).dynamic_undefined_weak,
+        Some(true)
+    );
+    assert_eq!(
+        policy(&["-znodynamic-undefined-weak", "a.o"]).dynamic_undefined_weak,
+        Some(false)
+    );
+    assert!(policy(&["-z", "start-stop-visibility=hidden", "a.o"]).start_stop_hidden);
+    assert!(
+        !policy(&[
+            "-z",
+            "start-stop-visibility=hidden",
+            "-z",
+            "start-stop-visibility=protected",
+            "a.o"
+        ])
+        .start_stop_hidden
+    );
+    assert!(p(&["-z", "start-stop-visibility=default", "a.o"]).is_err());
+    assert!(policy(&["--start-stop", "a.o"]).start_stop_all);
+    assert!(
+        p(&["--print-dependencies", "a.o"])
+            .unwrap()
+            .elf
+            .diagnostics
+            .print_dependencies
+    );
+}
+
+#[test]
 fn z_keywords_spaced_and_glued() {
     assert!(p(&["-z", "now", "a.o"]).unwrap().elf.layout.now);
     assert!(p(&["-znow", "a.o"]).unwrap().elf.layout.now); // glued form
@@ -434,6 +478,9 @@ fn emulation_and_unknown_flags() {
     // spelling it uses — aarch64 and riscv64 must be accepted, not just x86.
     assert!(p(&["-maarch64linux", "o.o"]).is_ok());
     assert!(p(&["-melf64lriscv", "o.o"]).is_ok());
+    assert!(p(&["-melf32lriscv", "o.o"]).is_ok());
+    assert!(p(&["-m", "elf32lriscv_ilp32f", "o.o"]).is_ok());
+    assert!(p(&["-m", "elf32briscv", "o.o"]).is_err()); // big-endian
     assert!(p(&["-mfoobar", "o.o"]).is_err()); // still rejects unknown targets
     assert!(p(&["-b", "elf32-i386", "o.o"]).is_ok());
     let bundle = p(&["-bundle", "o.o"]).unwrap();
@@ -451,9 +498,24 @@ fn emulation_and_unknown_flags() {
         ])
         .is_ok()
     );
-    // Output- and diagnostic-changing requests are explicit errors.
-    assert!(p(&["--warn-common", "o.o"]).is_err());
-    assert!(p(&["--sort-common", "o.o"]).is_err());
+    // The common-symbol options are implemented, not refused.
+    assert!(
+        p(&["--warn-common", "o.o"])
+            .unwrap()
+            .elf
+            .diagnostics
+            .warn_common
+    );
+    assert_eq!(
+        p(&["--sort-common", "o.o"])
+            .unwrap()
+            .elf
+            .linking
+            .sort_common,
+        bald_args_elf::SortCommon::Descending
+    );
+    // Output- and diagnostic-changing requests bald lacks are explicit errors.
+    assert!(p(&["--warn-backrefs", "o.o"]).is_err());
     assert!(p(&["-X", "-x", "--discard-locals", "--discard-all", "o.o"]).is_ok());
 }
 
@@ -509,7 +571,18 @@ fn formerly_silent_output_options_are_explicit() {
     assert!(!restored.common.inputs[1].whole_archive);
     assert!(p(&["--push-state", "o.o"]).is_err());
     assert!(p(&["--pop-state", "o.o"]).is_err());
-    assert!(p(&["--fix-cortex-a53-843419", "o.o"]).is_err());
+    let fixed = p(&["--fix-cortex-a53-843419", "--fix-cortex-a53-835769", "o.o"]).unwrap();
+    assert!(fixed.elf.optimization.fix_cortex_a53_843419);
+    assert!(fixed.elf.optimization.fix_cortex_a53_835769);
+    let unfixed = p(&[
+        "--fix-cortex-a53-843419",
+        "--no-fix-cortex-a53-843419",
+        "--no-fix-cortex-a53-835769",
+        "o.o",
+    ])
+    .unwrap();
+    assert!(!unfixed.elf.optimization.fix_cortex_a53_843419);
+    assert!(!unfixed.elf.optimization.fix_cortex_a53_835769);
 }
 
 #[test]
@@ -915,4 +988,85 @@ fn elf_mllvm_aliases_preserve_plugin_option_order() {
     ] {
         assert!(p(&options).is_err(), "{options:?}");
     }
+}
+
+#[test]
+fn layout_control_options_parse_in_every_spelling() {
+    use bald_layout_control::{OrderToken, SectionGroup, SeparateCode};
+    let control = |args: &[&str]| p(args).unwrap().elf.layout.control;
+    // GNU ld's segment addresses, which `-T<script>` used to swallow.
+    for args in [
+        &["-Trodata-segment=0x800000", "a.o"][..],
+        &["-Trodata-segment", "0x800000", "a.o"],
+        &["--Trodata-segment=0x800000", "a.o"],
+    ] {
+        assert_eq!(control(args).rodata_segment, Some(0x800000), "{args:?}");
+        assert!(p(args).unwrap().elf.script.script_sections.is_none());
+    }
+    assert_eq!(
+        control(&["-Tldata-segment=0x10000000", "a.o"]).ldata_segment,
+        Some(0x1000_0000)
+    );
+    for (flag, separate) in [
+        ("separate-loadable-segments", SeparateCode::Loadable),
+        ("separate-code", SeparateCode::Code),
+        ("noseparate-code", SeparateCode::Off),
+    ] {
+        assert_eq!(control(&["-z", flag, "a.o"]).separate_code, Some(separate));
+    }
+    assert_eq!(control(&["a.o"]).separate_code(), SeparateCode::Loadable);
+    assert!(control(&["-z", "keep-text-section-prefix", "a.o"]).keep_text_section_prefix);
+    assert!(
+        !control(&[
+            "-z",
+            "keep-text-section-prefix",
+            "-znokeep-text-section-prefix",
+            "a.o"
+        ])
+        .keep_text_section_prefix
+    );
+    for args in [
+        &["--section-order=TEXT =0x1000 BSS", "a.o"][..],
+        &["--section-order", "TEXT =0x1000 BSS", "a.o"],
+        &["-section-order=TEXT =0x1000 BSS", "a.o"],
+    ] {
+        assert_eq!(
+            control(args).section_order,
+            vec![
+                OrderToken::Group(SectionGroup::Text),
+                OrderToken::Addr(0x1000),
+                OrderToken::Group(SectionGroup::Bss),
+            ],
+            "{args:?}"
+        );
+    }
+    let aligned = control(&[
+        "--section-align=.data=64",
+        "--section-align",
+        ".data=0x100",
+        "a.o",
+    ]);
+    assert_eq!(aligned.section_align(b".data"), Some(0x100));
+    assert_eq!(
+        control(&["--physical-image-base=0x8000000", "a.o"]).physical_image_base,
+        Some(0x800_0000)
+    );
+    assert_eq!(control(&["--filler", "cc", "a.o"]).filler, Some(0xcc));
+    assert!(p(&["--section-align=.data=3", "a.o"]).is_err());
+    assert!(p(&["--filler=0x100", "a.o"]).is_err());
+    // --section-order turns RELRO off, unless -z relro/norelro was said.
+    assert!(
+        !p(&["--section-order=TEXT", "a.o"])
+            .unwrap()
+            .elf
+            .layout
+            .relro
+    );
+    assert!(
+        p(&["-z", "relro", "--section-order=TEXT", "a.o"])
+            .unwrap()
+            .elf
+            .layout
+            .relro
+    );
 }

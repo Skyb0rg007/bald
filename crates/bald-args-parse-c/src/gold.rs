@@ -119,10 +119,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             "--long-plt is not implemented: bald's ARM PLT entries reach a \
                  .got.plt slot up to 256 MiB after them"
         ),
-        "--no-fix-cortex-a53-835769" | "--no-fix-cortex-a53-843419" => bail!(
-            "{arg} is not implemented: it is an ARM option, and bald targets \
-                 x86-64, aarch64 and riscv64"
-        ),
         "--plt-align"
         | "--plt-localentry"
         | "--no-plt-localentry"

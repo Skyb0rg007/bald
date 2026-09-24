@@ -30,6 +30,8 @@ bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
 bald-elf-memory = { path = "../bald-elf-memory" }
 bald-env = { path = "../bald-env" }
+bald-chroot = { path = "../bald-chroot" }
+bald-run-wrapper = { path = "../bald-run-wrapper" }
 bald-error = { path = "../bald-error" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-version-script = { path = "../bald-version-script" }
@@ -71,6 +73,10 @@ path = "tests/arm.rs"
 [[test]]
 name = "aarch64"
 path = "tests/aarch64/core.rs"
+
+[[test]]
+name = "aarch64_errata"
+path = "tests/aarch64/errata.rs"
 
 [[test]]
 name = "aarch64_features"
@@ -145,6 +151,14 @@ name = "elf_options"
 path = "tests/elf/options.rs"
 
 [[test]]
+name = "elf_output_content"
+path = "tests/elf/output_content.rs"
+
+[[test]]
+name = "elf_layout_control"
+path = "tests/elf/layout_control.rs"
+
+[[test]]
 name = "elf_ordering_debug"
 path = "tests/elf/ordering_debug.rs"
 
@@ -159,6 +173,10 @@ path = "tests/elf/pie_dynamic/tls_init.rs"
 [[test]]
 name = "elf_pie_visibility"
 path = "tests/elf/pie_dynamic/visibility.rs"
+
+[[test]]
+name = "elf_process_options"
+path = "tests/elf/process_options.rs"
 
 [[test]]
 name = "elf_relocatable"

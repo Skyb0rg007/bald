@@ -4,8 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-arm-exidx = { path = "../bald-arm-exidx" }
-bald-output-endbr = { path = "../bald-output-endbr" }
+bald-output-image-edits = { path = "../bald-output-image-edits" }
 bald-output-unmap = { path = "../bald-output-unmap" }
 bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }

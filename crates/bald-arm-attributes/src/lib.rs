@@ -146,25 +146,22 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
     // Tag_ABI_VFP_args: a mismatch matters only when both sides pass
     // floating-point values at all.
     let (a, b) = (int(out, TAG_ABI_VFP_ARGS), int(&input, TAG_ABI_VFP_ARGS));
-    let vfp_args = if first
-        || a == b
-        || int(out, TAG_ABI_FP_NUMBER_MODEL) == 0
-        || a == VFP_ARGS_COMPATIBLE
-    {
-        b
-    } else if int(&input, TAG_ABI_FP_NUMBER_MODEL) == 0 || b == VFP_ARGS_COMPATIBLE {
-        a
-    } else {
-        let (uses, other) = if b == VFP_ARGS_VFP {
-            ("uses", "does not")
+    let vfp_args =
+        if first || a == b || int(out, TAG_ABI_FP_NUMBER_MODEL) == 0 || a == VFP_ARGS_COMPATIBLE {
+            b
+        } else if int(&input, TAG_ABI_FP_NUMBER_MODEL) == 0 || b == VFP_ARGS_COMPATIBLE {
+            a
         } else {
-            ("does not use", "does")
-        };
-        bail!(
-            "{name} {uses} VFP register arguments and earlier inputs {other}; \
+            let (uses, other) = if b == VFP_ARGS_VFP {
+                ("uses", "does not")
+            } else {
+                ("does not use", "does")
+            };
+            bail!(
+                "{name} {uses} VFP register arguments and earlier inputs {other}; \
              hard-float and soft-float code cannot be linked together"
-        );
-    };
+            );
+        };
     let preserved = int(out, TAG_ABI_ALIGN_PRESERVED).min(int(&input, TAG_ABI_ALIGN_PRESERVED));
     let unaligned = int(out, TAG_CPU_UNALIGNED_ACCESS).min(int(&input, TAG_CPU_UNALIGNED_ACCESS));
     for (tag, value) in input {

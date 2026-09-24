@@ -5,12 +5,10 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-arm = { path = "../bald-elf-arm" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-error = { path = "../bald-error" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
-bald-args-elf = { path = "../bald-args-elf" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
@@ -24,12 +22,9 @@ bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-bin-core = { path = "../bald-layout-bin-core" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-assign = { path = "../bald-layout-assign" }
-bald-layout-assign-finish = { path = "../bald-layout-assign-finish" }
 bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
-bald-layout-dyn-info = { path = "../bald-layout-dyn-info" }
 bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
-bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
 bald-layout-relax = { path = "../bald-layout-relax" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc = { path = "../bald-reloc" }
@@ -37,6 +32,9 @@ bald-layout-options = { path = "../bald-layout-options" }
 bald-output-io = { path = "../bald-output-io" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-veneer = { path = "../bald-layout-veneer" }
+bald-layout-errata = { path = "../bald-layout-errata" }
+bald-layout-build-options = { path = "../bald-layout-build-options" }
+bald-aarch64-errata = { path = "../bald-aarch64-errata" }
 bald-branch-chain = { path = "../bald-branch-chain" }
 bald-bb-jumps = { path = "../bald-bb-jumps" }
 

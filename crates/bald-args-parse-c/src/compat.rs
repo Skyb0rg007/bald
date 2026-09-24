@@ -63,10 +63,6 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
             "{arg} is not implemented: bald does not build ARMv8-M security \
                  extension import libraries"
         ),
-        "--fix-cortex-a53-835769" => bail!(
-            "{arg} is not implemented: it is an ARM 32-bit option, and bald \
-                 targets x86-64, aarch64 and riscv64"
-        ),
         "--power10-stubs"
         | "--no-power10-stubs"
         | "--toc-optimize"

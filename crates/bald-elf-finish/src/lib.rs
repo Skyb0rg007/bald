@@ -29,7 +29,7 @@ pub fn finish_link_expanded<'link>(
     let PreparedLink {
         undefined,
         archive_counts,
-        files,
+        mut files,
         excluded_lto_symbols,
         file_indices,
         dsos,
@@ -50,6 +50,11 @@ pub fn finish_link_expanded<'link>(
         args.elf.script.script_sections.as_deref(),
         args.elf.optimization.emit_relocs,
     )?;
+    // Before anything reads a section's type: from here on the converted
+    // sections are BSS like any other.
+    if args.elf.layout.content.zero_to_bss && !args.elf.output_kind.is_relocatable() {
+        bald_elf_section_edits::zero_to_bss(input_context.storage(), &mut files)?;
+    }
     let total_file_bytes = files.iter().fold(0u64, |total, obj| {
         total.saturating_add(obj.data.len() as u64)
     });
@@ -110,7 +115,23 @@ pub fn finish_link_expanded<'link>(
             Ok(resolution::GcWork::Ready(pre))
         },
     );
-    let discarded = discarded?;
+    let mut discarded = discarded?;
+    // Before resolution's second phase reads the masks: a definition in a
+    // discarded section must never enter the symbol table.
+    if !args.elf.layout.content.discard_sections.is_empty() {
+        bald_elf_section_edits::discard_sections(
+            &files,
+            &args.elf.layout.content.discard_sections,
+            &mut discarded,
+        )?;
+    }
+    // `--print-dependencies` leaves out what COMDAT selection dropped but
+    // not what garbage collection will, so keep this stage's answer.
+    let comdat_discarded = args
+        .elf
+        .diagnostics
+        .print_dependencies
+        .then(|| discarded.clone());
     let phase1 = phase1?;
     let gc_work = gc_work?;
     // With neither section GC nor ICF, COMDAT dedup above is the last pass
@@ -168,12 +189,14 @@ pub fn finish_link_expanded<'link>(
                 defsym_aliases: &args.elf.dynamic.defsym_aliases,
                 no_undefined: args.elf.linking.no_undefined,
                 unresolved: args.elf.linking.unresolved,
+                symbols: args.elf.linking.z_flags.symbols,
                 undef_action: args.elf.linking.undef_action,
                 ignore_unresolved: &args.elf.linking.ignore_unresolved,
                 require_defined: &args.elf.dynamic.require_defined,
                 warn_common: args.elf.diagnostics.warn_common,
                 just_symbols: &args.elf.linking.just_symbols,
                 script: args.elf.script.script_sections.as_deref(),
+                layout_control: &args.elf.layout.control,
             },
             gc: resolution::GcOptions {
                 enabled: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
@@ -202,12 +225,23 @@ pub fn finish_link_expanded<'link>(
             undefined: &undefined,
             file_indices: &file_indices,
             merge_pipeline: merge_pipeline.as_ref(),
-            bin_options: bald_layout::bin_options(&opts),
+            bin_options: bald_layout_build_options::bin_options(&opts),
             phase1,
             discarded,
             gc_work,
         },
     )?;
+    if let Some(comdat_discarded) = &comdat_discarded {
+        bald_elf_reports::dependencies::print_dependencies(
+            bald_elf_reports::dependencies::DependencyInputs {
+                files: &files,
+                dsos: &dsos,
+                resolution: &resolution,
+                comdat_discarded,
+                demangle: diagnostics.demangles(),
+            },
+        )?;
+    }
     let icf_folds = post_resolution::apply(
         diagnostics,
         post_resolution::PostResolutionRequest {
@@ -256,8 +290,8 @@ pub fn finish_link_expanded<'link>(
                 cache: input_context.cache_recorder(),
                 files: &files,
                 resolution: &resolution,
-                core_options: bald_layout::bin_options(&opts),
-                finish_options: bald_layout::bin_finish_options(&opts),
+                core_options: bald_layout_build_options::bin_options(&opts),
+                finish_options: bald_layout_build_options::bin_finish_options(&opts),
                 deletions: &deletions,
                 merge_roots: None,
             },
@@ -373,7 +407,9 @@ pub fn finish_link_expanded<'link>(
                 print_memory_usage: args.elf.optimization.print_memory_usage,
                 exec_stack: bald_elf_diagnostics::ExecStackOptions {
                     requested: args.elf.layout.execstack,
-                    warn: args.elf.diagnostics.warn_execstack,
+                    // `-z execstack-if-needed` asked for exactly this.
+                    warn: args.elf.diagnostics.warn_execstack
+                        && !args.elf.linking.z_flags.execstack_if_needed,
                     error: args.elf.diagnostics.error_execstack,
                 },
                 warn_textrel: args.elf.diagnostics.warn_textrel,
@@ -460,7 +496,11 @@ pub fn finish_link_expanded<'link>(
     );
     let write = || {
         output::write(output::WriteRequest {
-            rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
+            image_edits: bald_output_image_edits::ImageEdits {
+                rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
+                clear_dynamic_places: !bald_elf_link_options::apply_dynamic_relocs(args, arch),
+                arm_exidx: arch == bald_elf::Arch::Arm,
+            },
             output_transaction,
             storage: input_context.storage(),
             cache: input_context.cache_recorder(),
@@ -485,10 +525,7 @@ pub fn finish_link_expanded<'link>(
             .transpose()
     };
     let (written, input_pubs) = if let Some(workers) = write_workers {
-        let pool = ProcessLifetime::new(build_primed_route_pool(
-            workers,
-            arch == bald_elf::Arch::Riscv64,
-        )?);
+        let pool = ProcessLifetime::new(build_primed_route_pool(workers, arch.is_riscv())?);
         rayon::join(|| pool.value().install(write), collect_pubs)
     } else {
         rayon::join(write, collect_pubs)

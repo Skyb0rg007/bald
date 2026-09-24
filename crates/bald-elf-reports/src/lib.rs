@@ -1,3 +1,5 @@
+pub mod dependencies;
+
 use anyhow::{Context, Result};
 use bald_input_types as input;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};

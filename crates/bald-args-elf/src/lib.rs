@@ -275,8 +275,34 @@ pub struct LayoutArgs {
     /// section a LOAD segment of its own so the file offset stays compact
     /// while the address jumps, and Bald does the same.
     pub section_start: Vec<(String, u64)>,
+    /// `--section-order`, `--section-align`, `--physical-image-base`,
+    /// `--filler`, `-z [no]keep-text-section-prefix`, `-z separate-*`,
+    /// `-Trodata-segment`, `-Tldata-segment`.
+    pub control: bald_layout_control::LayoutControl,
     /// -z max-page-size=N: loadable-segment alignment.
     pub max_page_size: Option<u64>,
+    /// Mold's controls over which input sections reach the output, in what
+    /// form, and what the dynamic-relocation places hold.
+    pub content: ContentOptions,
+}
+
+/// Output-content requests mold adds to the usual ld set.
+#[derive(Clone, Debug, Default)]
+pub struct ContentOptions {
+    /// `--zero-to-bss`: a writable data section with no relocations and
+    /// nothing but zero bytes becomes NOBITS, costing file size nothing.
+    pub zero_to_bss: bool,
+    /// `--[no-]apply-dynamic-relocs`: whether a place a RELA dynamic
+    /// relocation fills also carries its link-time value. `None` is the
+    /// target's default, which only riscv64 answers with no.
+    pub apply_dynamic_relocs: Option<bool>,
+    /// `--relocatable-merge-sections`: under `-r`, collect input sections
+    /// into output sections by the final link's name rules
+    /// (`.text.foo` -> `.text`) instead of keeping each name.
+    pub relocatable_merge_sections: bool,
+    /// `--discard-section=NAME`, less any `--no-discard-section=NAME` given
+    /// later: input sections of exactly these names are left out.
+    pub discard_sections: Vec<String>,
 }
 
 /// Input selection and symbol-resolution controls.
@@ -461,6 +487,9 @@ pub struct DiagnosticsArgs {
     pub trace_symbols: Vec<String>,
     /// `--cref`: print the cross-reference table.
     pub cref: bool,
+    /// `--print-dependencies` (mold): print which input section needs which
+    /// file for which symbol.
+    pub print_dependencies: bool,
 }
 
 /// Validated linker-script state retained for layout.
@@ -516,6 +545,10 @@ pub struct OptimizationArgs {
     pub relax_gp: bool,
     pub branch_to_branch: bool,
     pub optimize_bb_jumps: bool,
+    /// `--fix-cortex-a53-843419` and `--fix-cortex-a53-835769`: move the
+    /// instructions those AArch64 errata need out of line.
+    pub fix_cortex_a53_843419: bool,
+    pub fix_cortex_a53_835769: bool,
     /// `--oformat binary`: write the loadable image itself — no ELF headers,
     /// sections laid out by load address — which is what a flash programmer
     /// takes and what `objcopy -O binary` produces from an ELF.
@@ -596,6 +629,26 @@ pub struct CetOptions {
     pub rewrite_endbr: bool,
 }
 
+/// How the link settles the symbols no input defines: unresolved weak
+/// references and the `__start_`/`__stop_` section markers. Small and
+/// `Copy`, so resolution can carry it without borrowing the arguments.
+#[derive(Clone, Copy, Default)]
+pub struct SymbolPolicy {
+    /// `-z dynamic-undefined-weak` / `-z nodynamic-undefined-weak`: whether
+    /// a weak reference nothing defines is left for the loader to bind
+    /// (in .dynsym) or settled to zero at link time. None is bald's default:
+    /// dynamic whenever a loader is present, as GNU ld does.
+    pub dynamic_undefined_weak: Option<bool>,
+    /// `-z start-stop-visibility=hidden`: `__start_`/`__stop_` symbols are
+    /// hidden instead of the default protected, so a shared library does not
+    /// export them.
+    pub start_stop_hidden: bool,
+    /// mold's `--start-stop`: every output section gets `__start_`/`__stop_`
+    /// symbols, a name that is not a C identifier spelled without its leading
+    /// dot and with every other non-alphanumeric byte as `_`.
+    pub start_stop_all: bool,
+}
+
 /// One -z keyword (spaced or glued form).
 /// The `-z` requests that are not simple booleans: bits for the loader and
 /// the stack size, gathered so `handle_z` keeps one parameter instead of
@@ -614,5 +667,13 @@ pub struct ZFlags {
     /// `-z text`: a dynamic relocation against a read-only section is an
     /// error. Without it the output carries DT_TEXTREL, as with ld and mold.
     pub text: bool,
+    /// `-z rodynamic`: `.dynamic` is read-only, so it carries no DT_DEBUG
+    /// slot for a debugger to fill in.
+    pub rodynamic: bool,
     pub cet: CetOptions,
+    /// Weak-undefined and `__start_`/`__stop_` policy.
+    pub symbols: SymbolPolicy,
+    /// `-z execstack-if-needed`: an input's executable `.note.GNU-stack`
+    /// makes the stack executable, without the warning it otherwise earns.
+    pub execstack_if_needed: bool,
 }

@@ -209,8 +209,9 @@ pub fn write_symbols<'link>(
             ),
             bald_resolve_types::Definition::LinkerDefined => (
                 (STB_GLOBAL << 4) | STT_NOTYPE,
-                bald_resolve_types::start_stop_target(g.name)
-                    .and_then(|name| {
+                bald_resolve_types::start_stop_suffix(g.name)
+                    .and_then(|suffix| {
+                        let name = resolution.start_stop_section(suffix);
                         layout
                             .outsecs
                             .iter()

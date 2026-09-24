@@ -5,7 +5,7 @@ use bald_elf::{
     Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
     NT_GNU_PROPERTY_TYPE_0, SHF_ALLOC, SHF_EXECINSTR,
 };
-use bald_elf_abi::{Elf32RangeError, REL32_SIZE, Rel32, Rela};
+use bald_elf_abi::{Elf32RangeError, Rela};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{GnuProperty, IfuncSections, Veneer};
 use bald_output_apply_util::write32;
@@ -30,6 +30,22 @@ pub struct VeneerLayout<'a> {
     pub veneers: &'a [Veneer],
     /// 32-bit ARM thunks (two-state entries) rather than aarch64 veneers.
     pub arm: bool,
+    /// Cortex-A53 erratum stubs, written once the moved instructions are
+    /// relocated in place.
+    pub patches: &'a [bald_aarch64_errata::Patch],
+}
+
+/// File offset of an address in executable code. Large non-allocated debug
+/// sections also have address zero and can numerically cover a stub
+/// address; they never own executable code.
+fn code_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
+    let sec = outsecs.iter().find(|s| {
+        s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
+            && !s.is_nobits()
+            && addr >= s.addr
+            && addr - s.addr < s.size
+    })?;
+    Some((sec.offset + (addr - sec.addr)) as usize)
 }
 
 #[derive(Clone, Copy)]
@@ -103,17 +119,22 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
         let word = layout.arch.word_size();
         let slot_addr = igot.addr + i as u64 * word;
         let stub = (iplt.offset + i as u64 * 16) as usize;
-        if layout.arch == Arch::Riscv64 {
+        if layout.arch.is_riscv() {
             // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
             // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
-            // loading the resolver-filled .igot slot.
+            // loading the resolver-filled .igot slot (`lw` on RV32).
             let v = slot_addr as i64 - stub_addr as i64;
             write32(
                 out,
                 stub,
                 0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12,
             );
-            write32(out, stub + 4, 0x000e_3e03 | ((v as u32 & 0xfff) << 20));
+            let load = if layout.arch.is_32bit() {
+                0x000e_2e03
+            } else {
+                0x000e_3e03
+            };
+            write32(out, stub + 4, load | ((v as u32 & 0xfff) << 20));
             write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
             write32(out, stub + 12, 0x0000_0013); // nop
         } else if layout.arch == Arch::Aarch64 {
@@ -193,10 +214,9 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             if layout.arch.is_32bit() {
                 // REL: the resolver address is already in the
                 // slot above, which is where the startup code
-                // reads it from.
-                let rel = Rel32::try_from(&r)?;
-                let off = (rela.offset + i as u64 * REL32_SIZE) as usize;
-                out[off..off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
+                // reads it from. RV32 says it in its RELA addend.
+                let off = (rela.offset + i as u64 * layout.arch.reloc_entry_size()) as usize;
+                bald_elf_abi::put_reloc32(&mut out[off..], &r, layout.arch.uses_rela())?;
             } else {
                 let off = (rela.offset + i as u64 * 24) as usize;
                 out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
@@ -214,17 +234,9 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
     // its (executable) output section.
     for veneer in layout.veneers {
         let (addr, target) = (veneer.address, veneer.target);
-        // Large non-allocated debug sections also have address zero and can
-        // numerically cover a thunk address. They never own executable code.
-        let Some(sec) = layout.outsecs.iter().find(|s| {
-            s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
-                && !s.is_nobits()
-                && addr >= s.addr
-                && addr - s.addr < s.size
-        }) else {
+        let Some(o) = code_offset(layout.outsecs, addr) else {
             continue;
         };
-        let o = (sec.offset + (addr - sec.addr)) as usize;
         if layout.arm {
             out[o..o + 16].copy_from_slice(&bald_elf_arm::branch::thunk_code(addr, target));
             continue;
@@ -234,6 +246,16 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
         write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
         write32(out, o + 8, 0xd61f_0200); // br x16
         write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
+    }
+    // --- Cortex-A53 erratum stubs: each site's relocated instruction moves
+    // to its stub, followed by a branch back, and the site branches there.
+    for &patch in layout.patches {
+        if let (Some(site), Some(stub)) = (
+            code_offset(layout.outsecs, patch.site),
+            code_offset(layout.outsecs, patch.stub),
+        ) {
+            bald_aarch64_errata::write(out, site, stub, patch);
+        }
     }
 }
 
@@ -327,6 +349,7 @@ mod tests {
                 outsecs: &sections,
                 veneers: &[Veneer::new(128, 4096)],
                 arm: false,
+                patches: &[],
             },
         );
         let words: Vec<u32> = bytes[..16]

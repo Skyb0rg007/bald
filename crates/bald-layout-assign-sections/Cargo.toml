@@ -7,6 +7,8 @@ edition.workspace = true
 bald-arm-exidx = { path = "../bald-arm-exidx" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-segments = { path = "../bald-layout-segments" }
+bald-layout-control = { path = "../bald-layout-control" }
+bald-layout-user-placement = { path = "../bald-layout-user-placement" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true

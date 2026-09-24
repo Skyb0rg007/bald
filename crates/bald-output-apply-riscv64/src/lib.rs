@@ -1,4 +1,6 @@
-//! riscv64 relocation application.
+//! RISC-V relocation application, for both widths: RV32 differs only in the
+//! load an initial-exec rewrite uses (`lw` for `ld`), since its scan never
+//! lets a 64-bit field through.
 //!
 //! The distinctive riscv wrinkle is the split PC-relative addressing pair:
 //! `auipc` carries an `R_RISCV_PCREL_HI20` against the real target, and the
@@ -624,7 +626,13 @@ pub fn apply_section<'link>(
                     }
                     (TlsDescForm::InitialExec(slot), _) => {
                         let base = initial_exec_base.get(&label).copied().unwrap_or(p - 4);
-                        set_lo12_i(0x0005_3503, slot - base) // ld a0, %lo(a0)
+                        // ld a0, %lo(a0) — lw on RV32
+                        let load = if layout.arch.is_32bit() {
+                            0x0005_2503
+                        } else {
+                            0x0005_3503
+                        };
+                        set_lo12_i(load, slot - base)
                     }
                     (TlsDescForm::LocalExec(v), R_RISCV_TLSDESC_ADD_LO12) => {
                         if (-2048..2048).contains(&v) {
