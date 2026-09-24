@@ -1,4 +1,3 @@
-use anyhow::Result as AnyResult;
 use bald_args as args;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
@@ -131,6 +130,8 @@ fn run() -> std::result::Result<(), CliFailure> {
         }
         Err(error) => return Err(error.into()),
     };
+    let mut parsed = parsed;
+    bald_special_output::redirect(&mut parsed.common.output);
     let worker_environment = bald_env::workers();
     if worker_environment.invalid() {
         return Err(invalid_worker_count());
@@ -330,10 +331,10 @@ fn run() -> std::result::Result<(), CliFailure> {
             // Backend-only options have a stable diagnostic even when no
             // input header is available to select a backend. Preserve that
             // argument contract before reporting the independent I/O error.
-            if uses_pe_only_options(&parsed) {
+            if bald_driver_reports::uses_pe_only_options(&parsed) {
                 return Err(CliFailure::categorized(
                     ErrorKind::UnsupportedFeature,
-                    pe_only_options_error(),
+                    bald_driver_reports::pe_only_options_error(),
                     1,
                 ));
             }
@@ -677,7 +678,7 @@ fn run() -> std::result::Result<(), CliFailure> {
             // error takes the process down.
             let dependencies = input_context.dependencies();
             let report_transaction = OutputTransaction::default();
-            if let Err(side) = write_side_reports(
+            if let Err(side) = bald_driver_reports::write_side_reports(
                 &diagnostics,
                 &report_transaction,
                 &parsed,
@@ -726,7 +727,7 @@ fn complete_link(
 
     bald_input_cache_state::validate_recording(cache_commit)
         .with_kind(ErrorKind::InternalInvariant)?;
-    write_side_reports(
+    bald_driver_reports::write_side_reports(
         diagnostics,
         output_transaction,
         args,
@@ -754,6 +755,7 @@ fn complete_link(
             format!("{warnings} warning(s) treated as errors (--fatal-warnings)"),
         ));
     }
+    bald_special_output::finish().with_kind(ErrorKind::Environment)?;
     if let Some(fd) = done_fd {
         subprocess::notify_parent(fd)
             .map_err(|error| anyhow::Error::new(error).context("cannot signal completed link"))
@@ -763,6 +765,7 @@ fn complete_link(
 }
 
 fn rollback_output_reporting(transaction: &OutputTransaction) {
+    bald_special_output::discard();
     if let Err(error) = transaction.rollback() {
         report_boundary_error(
             ErrorKind::Environment,
@@ -930,8 +933,8 @@ fn link<'arg: 'link, 'link>(
             }
         }
     }
-    if uses_pe_only_options(args) {
-        return Err(pe_only_options_error());
+    if bald_driver_reports::uses_pe_only_options(args) {
+        return Err(bald_driver_reports::pe_only_options_error());
     }
     bald_elf_driver::link(
         input_context,
@@ -942,59 +945,4 @@ fn link<'arg: 'link, 'link>(
         execution,
         cache_commit,
     )
-}
-
-fn uses_pe_only_options(args: &Args<'_>) -> bool {
-    args.pe.pdb.is_some()
-        || args.pe.out_implib.is_some()
-        || args.pe.output_def.is_some()
-        || args.pe.export_all_symbols
-        || !args.pe.exports.is_empty()
-        || !args.pe.definitions.is_empty()
-}
-
-fn pe_only_options_error() -> bald_error::Error {
-    bald_error::message(
-        ErrorKind::UnsupportedFeature,
-        "--pdb/--out-implib/--output-def/--export-all-symbols/--export and /DEF require a PE/COFF link",
-    )
-}
-
-/// The reports that describe the link rather than change it: the phase trace
-/// and the reproduction tar. Both are written after the link, wherever it
-/// ended.
-fn write_side_reports(
-    diagnostics: &Diagnostics,
-    output_transaction: &OutputTransaction,
-    args: &Args<'_>,
-    argv: &[&str],
-    dependencies: &[std::path::PathBuf],
-    phases: &[bald_timing::PhaseSample],
-) -> AnyResult<()> {
-    if let Some(path) = &args.common.time_trace {
-        bald_timing::write_time_trace(
-            path,
-            args.common.time_trace_granularity,
-            phases,
-            output_transaction,
-        )?;
-    }
-    if let Some(path) = &args.common.reproduce {
-        bald_reproduce::write(
-            path,
-            &args.common.output,
-            &args.common.aux_files,
-            dependencies.iter().cloned(),
-            argv,
-            env!("CARGO_PKG_VERSION"),
-            output_transaction,
-            |file, error| {
-                diagnostics.warn(format_args!(
-                    "--reproduce: cannot read {}: {error}",
-                    file.display()
-                ));
-            },
-        )?;
-    }
-    Ok(())
 }

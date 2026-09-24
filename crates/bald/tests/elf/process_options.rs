@@ -295,3 +295,54 @@ fn no_quick_exit_runs_exit_handlers() {
     ok(&out);
     assert!(marker.exists(), "exit handlers did not run");
 }
+
+/// `-o` naming something that is not a regular file — `/dev/null` in a
+/// toolchain probe, a FIFO — is written through, never replaced: bald links
+/// into a private temporary file and streams the image into the path.
+/// Replacing the node would break every later reader of `/dev/null`.
+#[test]
+fn outputs_that_are_not_regular_files_are_written_through() {
+    if !bald_test_support_base::elf_core::elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = bald_test_support_base::elf_core::TestDir::new();
+    t.compile(
+        "main.c",
+        "void _start(void) { __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }",
+        &["-ffreestanding", "-fno-pic"],
+    );
+    let regular = t.link_ok(&[]);
+    let expected = std::fs::read(&regular).unwrap();
+    let fifo = t.path("pipe");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !made {
+        eprintln!("skipping: mkfifo unavailable");
+        return;
+    }
+    let reader = {
+        let fifo = fifo.clone();
+        std::thread::spawn(move || std::fs::read(fifo).unwrap())
+    };
+    let (_, output) = t.link(&["-o", fifo.to_str().unwrap()]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let received = reader.join().unwrap();
+    use std::os::unix::fs::FileTypeExt;
+    assert!(
+        std::fs::symlink_metadata(&fifo)
+            .unwrap()
+            .file_type()
+            .is_fifo()
+    );
+    // The same image as a regular link, apart from nothing: no build-id,
+    // no path-dependent bytes in a static executable.
+    assert_eq!(received.len(), expected.len());
+    assert_eq!(received, expected);
+}

@@ -949,7 +949,11 @@ mod placement_target_tests {
         const FLAT_LAYOUT_SIZE: usize = ORIGINAL_FLAT_LAYOUT_SIZE
             + std::mem::size_of::<Vec<LinkWarning<'static>>>()
             + std::mem::size_of::<FxHashMap<u64, u64>>() // branch_routes
-            + std::mem::size_of::<FxHashMap<InputSectionId, X86JumpFlip>>();
+            + std::mem::size_of::<FxHashMap<InputSectionId, X86JumpFlip>>()
+            // Cortex-A53 erratum stubs, and one word for the small scalars
+            // later options added (`--filler`, the IBT flag).
+            + std::mem::size_of::<Vec<bald_aarch64_errata::Patch>>()
+            + std::mem::size_of::<usize>();
         assert!(
             std::mem::size_of::<Layout<'static>>()
                 <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>()

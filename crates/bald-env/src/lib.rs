@@ -24,7 +24,9 @@ fn nonempty_string(name: &str) -> Option<String> {
 pub fn cache() -> CacheMode {
     // The relink cache proves inputs by the paths it records, and a --chroot
     // link records logical paths the host would stat outside the root.
-    if bald_chroot::root().is_some() {
+    // A redirected special output (`-o /dev/null`) links into a fresh
+    // temporary file each time: there is nothing to reuse.
+    if bald_chroot::root().is_some() || bald_special_output::redirected() {
         return CacheMode::Disabled;
     }
     cache_mode_value(std::env::var_os("BALD_CACHE"))

@@ -1,0 +1,16 @@
+[package]
+name = "bald-driver-reports"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-types = { path = "../bald-args-types" }
+bald-error = { path = "../bald-error" }
+bald-output-io = { path = "../bald-output-io" }
+bald-reproduce = { path = "../bald-reproduce" }
+bald-timing = { path = "../bald-timing" }
+
+[lints]
+workspace = true

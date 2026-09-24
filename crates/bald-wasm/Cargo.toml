@@ -7,6 +7,7 @@ edition.workspace = true
 fuzzing = []
 
 [dependencies]
+bald-special-output = { path = "../bald-special-output" }
 bald-wasm-memory-types = { path = "../bald-wasm-memory-types" }
 bald-wasm-gc-types = { path = "../bald-wasm-gc-types" }
 bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }

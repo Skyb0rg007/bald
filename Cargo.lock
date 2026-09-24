@@ -33,6 +33,7 @@ dependencies = [
  "bald-bumpalloc",
  "bald-chroot",
  "bald-coff",
+ "bald-driver-reports",
  "bald-dynamic-library",
  "bald-elf",
  "bald-elf-driver",
@@ -70,6 +71,7 @@ dependencies = [
  "bald-response",
  "bald-route",
  "bald-run-wrapper",
+ "bald-special-output",
  "bald-subprocess",
  "bald-test-support-base",
  "bald-test-support-dynamic",
@@ -540,6 +542,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-driver-reports"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-types",
+ "bald-error",
+ "bald-output-io",
+ "bald-reproduce",
+ "bald-timing",
+]
+
+[[package]]
 name = "bald-dwarf-read"
 version = "0.1.0"
 dependencies = [
@@ -968,6 +983,7 @@ name = "bald-env"
 version = "0.1.0"
 dependencies = [
  "bald-chroot",
+ "bald-special-output",
 ]
 
 [[package]]
@@ -5087,6 +5103,13 @@ name = "bald-sha256"
 version = "0.1.0"
 
 [[package]]
+name = "bald-special-output"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "bald-subprocess"
 version = "0.1.0"
 dependencies = [
@@ -5182,6 +5205,7 @@ dependencies = [
  "bald-output-io",
  "bald-reproduce",
  "bald-response",
+ "bald-special-output",
  "bald-timing",
  "bald-wasm-archive",
  "bald-wasm-archive-resolve",
@@ -5824,6 +5848,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-output-bytes",
+ "bald-special-output",
  "bald-wasm-segments",
  "tempfile",
 ]

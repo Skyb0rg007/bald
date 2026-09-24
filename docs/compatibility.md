@@ -486,6 +486,11 @@ its IAT slot.
   DF_1_ORIGIN, as ld sets it) and `stack-size=N` — with
   `--audit`/`--depaudit` and `--filter`/`--auxiliary` beside them, and a
   `-z` keyword nobody acts on is reported instead of swallowed
+- **An output that is not a regular file** — `-o /dev/null` in a toolchain
+  probe, a FIFO, a character device — is written through: the link goes to a
+  private temporary file whose bytes are then streamed into the path, as GNU
+  ld and mold write through it. Renaming a new file over the path, as a
+  regular output is published, would replace the system's `/dev/null`
 - **What the build is told**: an executable stack and an RWX LOAD segment are
   reported by default as in ld (`--no-warn-`/`--error-` forms for both),
   `--print-gc-sections` names what was removed,
