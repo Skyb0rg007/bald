@@ -4,7 +4,6 @@
 use bald_output_apply_i386 as i386;
 
 mod arch;
-mod merge;
 
 use anyhow::{Result, bail};
 
@@ -17,7 +16,7 @@ use bald_output_apply_util::{write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
 use bald_resolve_types::Resolution;
 
-use merge::MergeState;
+use bald_output_apply_merge::{self as merge, MergeState};
 
 /// Build the "relocation R against `sym` <what>" error. Kept out of line and
 /// cold so the per-relocation hot loop never materializes a capturing closure
@@ -67,6 +66,25 @@ pub fn apply_relocations<'link>(
     // marker and a call relocation of which only the marker may act.
     if layout.arch == Arch::Ppc64 {
         return bald_output_apply_ppc64::apply_section(job, dst, obj, resolution, layout, src);
+    }
+    // LoongArch relaxation rewrites instruction pairs, so it too walks a
+    // section's relocations as one stream.
+    if layout.arch.is_loongarch() {
+        let merge_layout = merge::MergeLayout {
+            placements: layout.placements,
+            merge: layout.merge,
+            outsecs: layout.outsecs,
+        };
+        let mut merge_state = MergeState::new();
+        return bald_output_apply_loongarch64::apply_section(
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            src,
+            |sym, addend| merge_state.resolve::<false>(job, obj, &merge_layout, sym, addend),
+        );
     }
     // Monomorphize the per-relocation loop on the architecture: the arch
     // test ran once per relocation (half a million wasted tests on a large

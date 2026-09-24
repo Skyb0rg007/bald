@@ -183,7 +183,7 @@ pub fn write_code_fill(
         let fill = |from: usize, to: usize| {
             if to > from {
                 let slice = unsafe { output.range(from..to) };
-                bald_elf::code_fill(arch, slice);
+                bald_elf_code_fill::code_fill(arch, slice);
             }
         };
         // Veneer spans are sorted and disjoint, so their ends ascend too.

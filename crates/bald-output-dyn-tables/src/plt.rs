@@ -6,8 +6,8 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynsymMap, PltSections};
 use bald_output_apply_util::{write32, write64};
 use bald_output_plt::{
-    PltSymbols, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_riscv64, write_plt_sh4,
-    write_word,
+    PltSymbols, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_loongarch,
+    write_plt_riscv64, write_plt_sh4, write_word,
 };
 
 #[derive(Clone, Copy)]
@@ -55,6 +55,9 @@ pub fn write(
             // riscv .got.plt[0]/[1] are loader-filled (resolver, link_map),
             // left zero here; entry slots begin at [2].
             write_plt_riscv64(out, arch, symbols, plt, got_plt, rela_plt)?;
+        }
+        Arch::LoongArch64 | Arch::LoongArch32 => {
+            write_plt_loongarch(out, arch, symbols, plt, got_plt, rela_plt)?;
         }
         Arch::Aarch64 => {
             // .got.plt[0] = &.dynamic (loader convention); [1], [2] filled.

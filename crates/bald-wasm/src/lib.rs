@@ -79,6 +79,11 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
         .unwrap_or(std::path::Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(parent).context("creating WebAssembly output")?;
     std::io::Write::write_all(&mut tmp, &bytes)?;
+    // `-o /dev/null` and friends are written through, never replaced.
+    if bald_special_output::is_special(&opts.output) {
+        std::io::Write::flush(&mut tmp)?;
+        return bald_special_output::copy_into(tmp.path(), &opts.output);
+    }
     tmp.persist(&opts.output)
         .with_context(|| format!("writing {}", opts.output.display()))?;
     Ok(())

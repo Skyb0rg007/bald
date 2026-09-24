@@ -24,6 +24,8 @@ enum RvKind {
     Set,
     Set6,
     Sub6,
+    /// LoongArch's low-6-bit add (DW_CFA_advance_loc deltas).
+    Add6,
 }
 
 /// The relocations that appear in `.eh_frame`, classified by effect so the
@@ -116,6 +118,28 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             R_RISCV_SUB64 => EhReloc::Rv(RvKind::Sub, 8),
             _ => return None,
         },
+        // LoongArch's CFI label differences are ADD/SUB pairs like riscv's,
+        // which relaxation keeps honest by moving the labels.
+        Arch::LoongArch64 | Arch::LoongArch32 => {
+            use bald_elf_loongarch::*;
+            match rt {
+                R_LARCH_64 => EhReloc::Abs64,
+                R_LARCH_32 => EhReloc::Wrap32,
+                R_LARCH_32_PCREL => EhReloc::Pc32,
+                R_LARCH_64_PCREL => EhReloc::Pc64,
+                R_LARCH_ADD6 => EhReloc::Rv(RvKind::Add6, 1),
+                R_LARCH_SUB6 => EhReloc::Rv(RvKind::Sub6, 1),
+                R_LARCH_ADD8 => EhReloc::Rv(RvKind::Add, 1),
+                R_LARCH_SUB8 => EhReloc::Rv(RvKind::Sub, 1),
+                R_LARCH_ADD16 => EhReloc::Rv(RvKind::Add, 2),
+                R_LARCH_SUB16 => EhReloc::Rv(RvKind::Sub, 2),
+                R_LARCH_ADD32 => EhReloc::Rv(RvKind::Add, 4),
+                R_LARCH_SUB32 => EhReloc::Rv(RvKind::Sub, 4),
+                R_LARCH_ADD64 => EhReloc::Rv(RvKind::Add, 8),
+                R_LARCH_SUB64 => EhReloc::Rv(RvKind::Sub, 8),
+                _ => return None,
+            }
+        }
         Arch::Ppc64 => match rt {
             bald_elf_ppc64::R_PPC64_ADDR64 => EhReloc::Abs64,
             bald_elf_ppc64::R_PPC64_REL64 => EhReloc::Pc64,
@@ -252,6 +276,7 @@ fn write_run(
                         RvKind::Set => v,
                         RvKind::Set6 => (cur & !0x3f) | (v & 0x3f),
                         RvKind::Sub6 => (cur & !0x3f) | (cur.wrapping_sub(v) & 0x3f),
+                        RvKind::Add6 => (cur & !0x3f) | (cur.wrapping_add(v) & 0x3f),
                     };
                     out[field..field + w].copy_from_slice(&res.to_le_bytes()[..w]);
                 }

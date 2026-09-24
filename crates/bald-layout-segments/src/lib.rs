@@ -167,7 +167,7 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
         // Variant 1 as on aarch64, with the ARM EABI's two-word TCB.
         Arch::Arm => tls.vaddr - align_up(8, tls.align),
         Arch::X86_64 | Arch::X86 => align_up(tls.vaddr + tls.memsz, tls.align),
-        Arch::Riscv64 | Arch::Riscv32 => tls.vaddr,
+        Arch::Riscv64 | Arch::Riscv32 | Arch::LoongArch64 | Arch::LoongArch32 => tls.vaddr,
         // Variant 1 with a two-word TCB at TP, as mold's get_tp_addr.
         Arch::Sh4 => tls.vaddr - align_up(8, tls.align),
         // Variant 1 with PowerPC's bias: r13 sits 0x7000 past the block.

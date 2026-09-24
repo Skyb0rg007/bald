@@ -1,0 +1,20 @@
+[package]
+name = "bald-reloc-scan-loongarch64"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-abi = { path = "../bald-elf-abi" }
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-error = { path = "../bald-error" }
+bald-elf = { path = "../bald-elf" }
+bald-elf-loongarch = { path = "../bald-elf-loongarch" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-special-output = { path = "../bald-special-output" }
 bald-chroot = { path = "../bald-chroot" }
 
 [lints]

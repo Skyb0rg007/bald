@@ -64,6 +64,10 @@ struct BuildInputs<'a, 'link> {
 struct RetryOptions {
     arch: Arch,
     relax: bool,
+    /// LoongArch always plans (R_LARCH_ALIGN is mandatory) except in a
+    /// relocatable link, and keeps --emit-relocs records exact by planning
+    /// only that.
+    loongarch: Option<bool>,
     optimize_bb_jumps: bool,
     aarch64_branch_range: i64,
     /// Cortex-A53 errata to fix; none in a relocatable link.
@@ -94,6 +98,9 @@ where
         retry: RetryOptions {
             arch: inputs.options.target.arch,
             relax: inputs.options.target.relax,
+            loongarch: (inputs.options.target.arch.is_loongarch()
+                && !inputs.options.image.relocatable)
+                .then_some(inputs.options.target.relax && !inputs.options.sections.emit_relocs),
             optimize_bb_jumps: inputs.options.target.optimize_bb_jumps
                 && !inputs.options.image.relocatable,
             aarch64_branch_range: match inputs.options.target.arch {
@@ -244,18 +251,34 @@ fn compute_inner<'link>(
         return relax_basic_blocks(diagnostics, cache, plan, resolution, layout, relr_size_hint);
     }
     if retry.arch.is_riscv() {
-        return match retry.relax {
-            true => relax_layout(
-                diagnostics,
-                cache,
-                &plan.build_inputs,
-                &plan.build_options,
-                resolution,
-                layout,
-                relr_size_hint,
-            ),
-            false => Ok(layout),
-        };
+        if !retry.relax {
+            return Ok(layout);
+        }
+        let mut planner = relax::Planner::new(files);
+        return relax_layout(
+            diagnostics,
+            cache,
+            &plan.build_inputs,
+            &plan.build_options,
+            resolution,
+            layout,
+            relr_size_hint,
+            |layout, _| planner.plan(relax_state(layout)),
+        );
+    }
+    if let Some(relax) = retry.loongarch {
+        return relax_layout(
+            diagnostics,
+            cache,
+            &plan.build_inputs,
+            &plan.build_options,
+            resolution,
+            layout,
+            relr_size_hint,
+            |layout, resolution| {
+                bald_layout_relax_loongarch64::plan_layout(files, resolution, layout, relax)
+            },
+        );
     }
     if !matches!(retry.arch, Arch::Aarch64 | Arch::Arm | Arch::Ppc64) {
         return Ok(layout);
@@ -603,11 +626,15 @@ fn relax_basic_blocks<'link>(
     }
 }
 
-/// riscv64: relax the layout by deleting now-unnecessary instruction bytes,
-/// re-laying-out until the deletion set stops growing. Monotonic (relaxation
-/// only removes bytes, which can only enable more), so it converges quickly;
-/// the fast path already produced a correct unrelaxed layout, returned as-is
-/// when nothing relaxes.
+/// riscv64 and LoongArch: relax the layout by deleting now-unnecessary
+/// instruction bytes, re-laying-out until the deletion set stops growing.
+/// Monotonic (relaxation only removes bytes, which can only enable more), so
+/// it converges quickly; the fast path already produced a correct unrelaxed
+/// layout, returned as-is when nothing relaxes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the layout phase boundary keeps independent retry state explicit"
+)]
 fn relax_layout<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRecorder<'link>,
@@ -616,10 +643,9 @@ fn relax_layout<'link>(
     resolution: &mut Resolution<'link>,
     unrelaxed: Layout<'link>,
     relr_size_hint: u64,
+    mut plan: impl FnMut(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
 ) -> Result<Layout<'link>> {
-    let files = inputs.files;
-    let mut planner = relax::Planner::new(files);
-    let mut dels = planner.plan(relax_state(&unrelaxed))?;
+    let mut dels = plan(&unrelaxed, resolution)?;
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
@@ -635,13 +661,13 @@ fn relax_layout<'link>(
             None,
             relr_size_hint,
         )?;
-        let next = planner.plan(relax_state(&layout))?;
+        let next = plan(&layout, resolution)?;
         if next == layout.relocations.deletions {
             return Ok(layout);
         }
         anyhow::ensure!(
             !cycle.repeats(&next),
-            "RISC-V relaxation does not converge: deletion plans form a cycle"
+            "relaxation does not converge: deletion plans form a cycle"
         );
         dels = next;
     }

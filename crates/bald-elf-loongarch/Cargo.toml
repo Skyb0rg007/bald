@@ -1,0 +1,7 @@
+[package]
+name = "bald-elf-loongarch"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true

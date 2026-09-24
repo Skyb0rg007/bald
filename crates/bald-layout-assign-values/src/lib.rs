@@ -527,6 +527,14 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
     pub retain: Option<&'a FxHashSet<&'retain [u8]>>,
 }
 
+/// An assembler-temporary label, which ld leaves out of the symbol table:
+/// `.L*`, and the `L0^A` LoongArch's gas gives every label it makes for
+/// relaxation's sake (tens of thousands in a static glibc link).
+#[inline]
+fn assembler_local(name_tail: &[u8]) -> bool {
+    name_tail.starts_with(b".L") || name_tail.starts_with(b"L0\x01\0")
+}
+
 pub fn build_file_symbols<'link>(
     context: &FileSymbolContext<'_, 'link, '_>,
 ) -> Vec<FileSymbols<'link>> {
@@ -631,6 +639,29 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
         let dropped = placed.is_some_and(|(_, placement)| {
             placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
         });
+        // A label inside an input .eh_frame (crtbeginT's __EH_FRAME_BEGIN__,
+        // which static startup code hands to __register_frame_info) names
+        // where that section's records landed in the rebuilt .eh_frame. Left
+        // at zero it is unreachable from a program linked high — LoongArch's
+        // text starts at 0x120000000, beyond a pcalau12i's ±2 GiB.
+        if !undefined
+            && symbol_type != STT_SECTION
+            && let Some((section, placement)) = placed
+            && placement.out_sec == EH_FRAME_SEC
+            && let Some(eh_sec) = context.layout.synthetic.eh_sec
+        {
+            let id = bald_input_types::InputSectionId::new(
+                FileId::from_usize_unchecked(file_index),
+                section,
+            );
+            let eh = &context.layout.synthetic.eh;
+            let out_off = eh
+                .frags
+                .iter()
+                .find(|f| f.section == id && u64::from(f.in_off) >= symbol.st_value)
+                .map_or(eh.size.saturating_sub(4), |f| f.out_off);
+            values[index] = SymbolValue::resolved(outsecs[eh_sec.index()].addr + out_off);
+        }
         if !undefined && !dropped {
             let value = if CURSOR
                 && !symbol.is_abs()
@@ -690,7 +721,7 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
             continue;
         }
         let name_tail = object.sym_name_tail(symbol);
-        if name_tail.first().copied().unwrap_or(0) == 0 || name_tail.starts_with(b".L") {
+        if name_tail.first().copied().unwrap_or(0) == 0 || assembler_local(name_tail) {
             continue;
         }
         if context
@@ -719,7 +750,7 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
                 .iter()
                 .filter(|symbol| {
                     let name = object.sym_name_tail(symbol);
-                    name.first().copied().unwrap_or(0) != 0 && !name.starts_with(b".L")
+                    name.first().copied().unwrap_or(0) != 0 && !assembler_local(name)
                 })
                 .count();
             let capacity = local_count + remaining;

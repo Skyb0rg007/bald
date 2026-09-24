@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-output-plt-ppc64 = { path = "../bald-output-plt-ppc64" }
 bald-output-bytes = { path = "../bald-output-bytes" }
