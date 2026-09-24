@@ -311,6 +311,9 @@ pub struct RelaxLayout<'a, 'link> {
     pub values: &'a [&'link [SymbolValue]],
     pub gp_addr: Option<u64>,
     pub tp_addr: u64,
+    /// A shared library's PLT entry for (file, global offset): where a call
+    /// to a preemptible export lands, as the relocation writer resolves it.
+    pub plt: Option<&'a (dyn Fn(usize, usize) -> Option<u64> + Sync)>,
 }
 
 #[derive(Default)]
@@ -595,7 +598,10 @@ impl<'a, 'link> Planner<'a, 'link> {
                         match rela.rtype() {
                             R_RISCV_CALL | R_RISCV_CALL_PLT if relaxable(relas, i) => {
                                 let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
-                                let Some(value) = values.get(sym).and_then(|value| value.get())
+                                let plt = layout.plt.filter(|_| sym >= obj.first_global);
+                                let Some(value) = plt
+                                    .and_then(|plt| plt(file_idx, sym - obj.first_global))
+                                    .or_else(|| values.get(sym).and_then(|value| value.get()))
                                 else {
                                     continue;
                                 };

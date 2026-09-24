@@ -53,9 +53,8 @@ pub struct VeneerLayout<'view, 'link> {
     /// A ppc32 link, whose thunks are longer and whose calls may go through
     /// the PLT.
     pub ppc32: Option<bald_reloc_scan_ppc32::calls::Calls<'view, 'link>>,
-    /// An aarch64 or ARM shared library: its calls to preemptible exports
-    /// branch to their PLT entries, which may be out of range when the
-    /// definitions are not.
+    /// A shared library: its calls to preemptible exports branch to their
+    /// PLT entries, which may be out of range when the definitions are not.
     pub shared_plt: Option<SharedPlt<'view, 'link>>,
 }
 
@@ -66,24 +65,24 @@ pub struct SharedPlt<'view, 'link> {
 }
 
 impl<'view, 'link> SharedPlt<'view, 'link> {
-    /// An aarch64 or ARM shared library's PLT routing; `None` for any other
-    /// link.
+    /// A shared library's PLT routing; `None` for any other link. (The
+    /// ppc64 and ppc32 call plans route through the PLT themselves.)
     pub fn of(
         file_globals: &'view [&'link mut [GlobalId]],
         layout: &'view Layout<'link>,
     ) -> Option<Self> {
-        let arch = layout.target.arch;
         let dynamic = layout.dynamic.info.as_ref()?;
-        (layout.dynamic.shared && (arch.is_aarch64() || arch.is_arm())).then_some(Self {
+        layout.dynamic.shared.then_some(Self {
             file_globals,
             dynamic,
         })
     }
 
-    /// The PLT entry a shared library's call to global `sym` of file `file`
-    /// branches to, when it is a preemptible export.
+    /// The PLT entry a shared library's call to global `global` (an index
+    /// from the file's first global) of file `file` branches to, when it is
+    /// a preemptible export.
     #[inline]
-    fn entry(&self, outsecs: &[OutputSection], file: usize, global: usize) -> Option<u64> {
+    pub fn entry(&self, outsecs: &[OutputSection], file: usize, global: usize) -> Option<u64> {
         let global = self.file_globals[file][global];
         if !self.dynamic.metadata.preemptible.contains(&global) {
             return None;

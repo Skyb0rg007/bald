@@ -494,6 +494,13 @@ pub fn apply_section<'link, const BE: bool>(
             R_RISCV_CALL | R_RISCV_CALL_PLT => {
                 let v = call_target(rela.sym())? + rela.r_addend - p;
                 if layout.deletions.deleted_at(job.section, rela.r_offset + 4) {
+                    // The planner measured this target; a disagreement would
+                    // otherwise write a jal to somewhere else.
+                    if !(-(1 << 20)..(1 << 20)).contains(&v) {
+                        return Err(bald_error::internal(
+                            err("was relaxed to a jal that cannot reach its target").to_string(),
+                        ));
+                    }
                     let rd = (read32(input, rela.r_offset as usize + 4) >> 7) & 0x1f;
                     write32(dst, off, set_jal(0x6f | (rd << 7), v)); // jal rd, target
                 } else {

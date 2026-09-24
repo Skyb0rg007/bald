@@ -1786,6 +1786,73 @@ SECTIONS {
     }
 }
 
+/// A shared library calls its own preemptible exports through their PLT
+/// entries, so call relaxation must measure the distance to the PLT entry,
+/// not to the definition: with 2 MiB of code between the call and the PLT,
+/// and none between the call and the definition, a `jal` to the definition's
+/// distance would land beyond its reach.
+#[test]
+fn shared_library_call_relaxation_measures_the_plt_entry() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let source = ".option norvc\n\
+        .section .text.filler,\"ax\",@progbits\n.space 2*1024*1024\n\
+        .section .text.caller,\"ax\",@progbits\n.globl caller\n.type caller,@function\n\
+        caller:\ncall callee\nret\n\
+        .section .text.callee,\"ax\",@progbits\n.globl callee\n.type callee,@function\n\
+        callee:\nli a0,7\nret\n";
+    let object = t.cc("plt-call.s", source, "medany");
+    let (image, output) = t.link_with("libcall.so", "0", &[&object], &["-shared"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let sections = readelf_sections(&image);
+    let (plt_start, plt_end) = sections[".plt"];
+    let caller = sym_addr(&image, "caller");
+    let insn = u32::from_le_bytes(read_at_va(&image, caller, 4).try_into().unwrap());
+    // Relaxed or not, the call must reach the PLT entry.
+    if insn & 0x7f == 0x6f {
+        let imm = ((insn >> 31) & 1) << 20
+            | ((insn >> 12) & 0xff) << 12
+            | ((insn >> 20) & 1) << 11
+            | ((insn >> 21) & 0x3ff) << 1;
+        let target = caller.wrapping_add_signed(((imm << 11) as i32 >> 11) as i64);
+        assert!(
+            (plt_start..plt_end).contains(&target),
+            "the relaxed call lands at {target:#x}, outside .plt {plt_start:#x}..{plt_end:#x}"
+        );
+    } else {
+        assert_eq!(
+            insn & 0x7f,
+            0x17,
+            "caller starts with neither jal nor auipc"
+        );
+    }
+}
+
+fn readelf_sections(image: &Path) -> std::collections::HashMap<String, (u64, u64)> {
+    let out = Command::new(readelf())
+        .args(["-S", "-W"])
+        .arg(image)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let line = line.split_once(']')?.1;
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let addr = u64::from_str_radix(fields.get(2)?, 16).ok()?;
+            let size = u64::from_str_radix(fields.get(4)?, 16).ok()?;
+            Some((fields.first()?.to_string(), (addr, addr + size)))
+        })
+        .collect()
+}
+
 #[test]
 fn relaxation_reaches_a_fixed_point_after_more_than_sixteen_passes() {
     if !tools() {

@@ -29,13 +29,17 @@ use bald_aarch64_errata::Errata;
 use bald_layout_bin::rebin::{CodeRebin, RelaxationCycle};
 use bald_layout_build_options::{BuildOptions, build_options};
 
-fn relax_state<'a, 'link>(layout: &'a Layout<'link>) -> relax::RelaxLayout<'a, 'link> {
+fn relax_state<'a, 'link>(
+    layout: &'a Layout<'link>,
+    plt: Option<&'a (dyn Fn(usize, usize) -> Option<u64> + Sync)>,
+) -> relax::RelaxLayout<'a, 'link> {
     relax::RelaxLayout {
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
         gp_addr: layout.synthetic.gp_addr,
         tp_addr: layout.synthetic.tp_addr,
+        plt,
     }
 }
 
@@ -286,7 +290,16 @@ fn compute_inner<'link>(
             layout,
             relr_size_hint,
             retained.prepared.take().zip(rebin),
-            |layout, _| planner.plan(relax_state(layout)),
+            |layout, resolution| {
+                let plt = veneer::SharedPlt::of(&resolution.file_globals, layout);
+                let entry = plt.map(|plt| {
+                    move |file, global| plt.entry(&layout.sections.outsecs, file, global)
+                });
+                let entry = entry
+                    .as_ref()
+                    .map(|entry| entry as &(dyn Fn(_, _) -> _ + Sync));
+                planner.plan(relax_state(layout, entry))
+            },
         );
     }
     if let Some(relax) = retry.loongarch {
