@@ -68,6 +68,39 @@ impl CallPlan {
     }
 }
 
+/// The 16-byte thunk slots the thunk `key` at `at` takes. Two for an
+/// r2-saving thunk whose `b` cannot reach (it reaches through r2 instead),
+/// and for a Power10 thunk whose `pla` would cross a 64-byte boundary, which
+/// a prefixed instruction may not (a `nop` moves it past). One otherwise.
+#[inline]
+pub fn thunk_slots(at: u64, key: u64) -> u64 {
+    let (target, kind) = thunk_parts(key);
+    let wide = match kind {
+        THUNK_SAVE_R2 => !bald_elf_ppc64::save_r2_branch_reaches(at, target),
+        THUNK_PCREL => at % 64 == 60,
+        _ => false,
+    };
+    1 + u64::from(wide)
+}
+
+/// `thunk_slots` for planning, from a group's address before the islands
+/// around it grow. An r2-saving thunk takes two whenever the distance could
+/// still reach the `b`'s 32 MiB limit: a quarter of it leaves room for the
+/// group's own entries and every island that can come between the thunk and
+/// its target. A Power10 thunk takes two in a group whose slots can fall at
+/// 60 mod 64: every slot is a multiple of 16 bytes, so only a group at 12
+/// mod 16 has any.
+#[inline]
+pub fn thunk_slots_bound(at: u64, key: u64) -> u64 {
+    let (target, kind) = thunk_parts(key);
+    let wide = match kind {
+        THUNK_SAVE_R2 => at.abs_diff(target) >= 1 << 23,
+        THUNK_PCREL => at % 16 == 12,
+        _ => false,
+    };
+    1 + u64::from(wide)
+}
+
 /// Decide a call; `None` when the callee's local-entry field is the reserved
 /// value 7.
 pub fn plan_call(site: CallSite) -> Option<CallPlan> {
@@ -119,6 +152,27 @@ mod tests {
             st_other,
             stubs,
         }
+    }
+
+    #[test]
+    fn long_or_misaligned_thunks_take_two_slots() {
+        let save = |target: u64| target | THUNK_SAVE_R2 | THUNK_FORCED;
+        // The `b` sits 4 bytes in and reaches 32 MiB either way.
+        assert_eq!(thunk_slots(0x1000, save(0x1004 + (1 << 25) - 4)), 1);
+        assert_eq!(thunk_slots(0x1000, save(0x1004 + (1 << 25))), 2);
+        assert_eq!(thunk_slots(0x1000 + (1 << 25), save(0x1004)), 1);
+        assert_eq!(thunk_slots(0x1000 + (1 << 25), save(0x1000)), 2);
+        // A `pla` may not start 4 bytes before a 64-byte boundary.
+        assert_eq!(thunk_slots(0x103c, 0x9000 | THUNK_PCREL), 2);
+        assert_eq!(thunk_slots(0x102c, 0x9000 | THUNK_PCREL), 1);
+        assert_eq!(thunk_slots(0x103c, 0x9000 | THUNK_TOC), 1);
+        // Planning reserves two wherever the exact answer could be two.
+        for at in (0x1000..0x1100).step_by(4) {
+            let key = 0x9000 | THUNK_PCREL;
+            assert!(thunk_slots_bound(at, key) >= thunk_slots(at, key));
+        }
+        assert_eq!(thunk_slots_bound(0x1000, save(0x1000 + (1 << 23))), 2);
+        assert_eq!(thunk_slots_bound(0x1000, save(0x1000 + (1 << 22))), 1);
     }
 
     #[test]

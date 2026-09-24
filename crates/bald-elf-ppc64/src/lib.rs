@@ -222,6 +222,17 @@ pub const NOP: u32 = 0x6000_0000;
 /// `std r2, 24(r1)`: a call stub parks the caller's TOC pointer in the
 /// ELFv2 TOC save slot of the caller's frame.
 pub const STD_R2_24_R1: u32 = 0xf841_0018;
+
+/// Whether the short r2-saving thunk at `at`, `std r2, 24(r1); b x`,
+/// reaches `target` with its `b`. The long form, which reaches through r2
+/// as a TOC caller's long branch does, takes two thunk slots (as mold's
+/// 24-byte thunks do). The layout that sizes a thunk and the writer that
+/// fills it both ask this.
+#[inline]
+pub fn save_r2_branch_reaches(at: u64, target: u64) -> bool {
+    let v = target.wrapping_sub(at + 4) as i64;
+    (-(1 << 25)..(1 << 25)).contains(&v)
+}
 /// `ld r2, 24(r1)`: what the `nop` after a call through a stub becomes, so
 /// the caller gets its own TOC pointer back.
 pub const LD_R2_24_R1: u32 = 0xe841_0018;

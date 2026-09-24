@@ -88,6 +88,58 @@ impl VeneerRoutes {
     }
 }
 
+/// A group's distinct targets, ordered by their first branch. A group has
+/// few distinct targets (Chrome: under 20k for 1.4M calls), so each part
+/// records its targets' first positions and parts merge in order.
+pub fn first_use_targets(parts: &[Vec<(u64, u64)>]) -> Vec<u64> {
+    let locals: Vec<Vec<(u64, usize)>> = parts
+        .par_iter()
+        .map(|part| {
+            let mut seen: FxHashMap<u64, usize> = FxHashMap::default();
+            for (offset, &(_, target)) in part.iter().enumerate() {
+                seen.entry(target).or_insert(offset);
+            }
+            seen.into_iter().collect()
+        })
+        .collect();
+    let mut firsts: FxHashMap<u64, (usize, usize)> = FxHashMap::default();
+    for (part, local) in locals.into_iter().enumerate() {
+        for (target, offset) in local {
+            firsts.entry(target).or_insert((part, offset));
+        }
+    }
+    let mut by_first: Vec<((usize, usize), u64)> = firsts
+        .into_iter()
+        .map(|(target, first)| (first, target))
+        .collect();
+    by_first.sort_unstable();
+    by_first.into_iter().map(|(_, target)| target).collect()
+}
+
+/// The distinct keys of `items`. Thunk groups have few distinct targets
+/// among many calls, so per-chunk sets merge far faster than sorting.
+pub fn distinct_keys<T: Sync, K: Copy + Eq + std::hash::Hash + Send>(
+    items: &[T],
+    key: impl Fn(&T) -> K + Sync,
+) -> rustc_hash::FxHashSet<K> {
+    let chunk = items
+        .len()
+        .div_ceil(rayon::current_num_threads())
+        .max(1 << 14);
+    items
+        .par_chunks(chunk)
+        .map(|part| part.iter().map(&key).collect::<rustc_hash::FxHashSet<K>>())
+        .reduce(rustc_hash::FxHashSet::default, |left, right| {
+            let (mut larger, smaller) = if left.len() < right.len() {
+                (right, left)
+            } else {
+                (left, right)
+            };
+            larger.extend(smaller);
+            larger
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::VeneerRoutes;

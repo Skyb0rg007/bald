@@ -1162,7 +1162,12 @@ ELFv1 is refused by name.
 - **Range-extension thunks** bridge `bl`s beyond ±32 MiB, planned with
   aarch64's thunk islands: a TOC caller's long branch goes through r2
   (`addis r12, r2, f@toc@ha; addi r12, r12, f@toc@l; mtctr r12; bctr`), a
-  Power10 caller's through `pla`.
+  Power10 caller's through `pla`. A thunk that saves r2 for a Power10 callee
+  is `std r2, 24(r1); b f` while its `b` reaches, and beyond that takes a
+  second 16-byte slot to save r2 and reach through it, as mold's 24-byte
+  thunks do; so does a `pla` thunk that would start four bytes before a
+  64-byte boundary, which a prefixed instruction may not cross (a `nop`
+  moves it past). So Power10 and TOC code mix across more than 32 MiB.
 - **Relocations** cover what GCC and binutils emit for the medium and small
   code models: the 16-bit TOC, GOT, TP- and DTP-relative halves (`_LO`,
   `_HI`, `_HA`, `_DS`, `_HIGH*`), `REL24`/`REL14`, `REL16*`, `ADDR16*`,

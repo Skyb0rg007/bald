@@ -14,8 +14,8 @@
 
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
-    BCTR, MTCTR_R12, PLT_GLINK, PLT_RESOLVER, PLT_TAIL, R_PPC64_JMP_SLOT, STD_R2_24_R1, TOC_BIAS,
-    ha, lo,
+    BCTR, MTCTR_R12, NOP, PLT_GLINK, PLT_RESOLVER, PLT_TAIL, R_PPC64_JMP_SLOT, STD_R2_24_R1,
+    TOC_BIAS, ha, lo, save_r2_branch_reaches,
 };
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
@@ -196,43 +196,100 @@ pub fn write_iplt_stub(
     }
 }
 
-/// The 16 bytes of a range-extension or interworking thunk at `addr`, from
-/// its key (see `bald_reloc_scan_ppc64::calls`); `None` when a saving thunk
-/// cannot reach its target with one `b`.
-pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> Option<[u8; 16]> {
-    let words: [u32; 4] = match kind {
+/// `pla r12, target@pcrel` at `at`.
+fn pla(at: u64, target: u64) -> [u32; 2] {
+    let v = target.wrapping_sub(at);
+    [
+        0x0610_0000 | ((v >> 16) as u32 & 0x3_ffff),
+        0x3980_0000 | (v as u32 & 0xffff),
+    ]
+}
+
+/// A range-extension or interworking thunk at `addr`, from its key (see
+/// `bald_reloc_scan_ppc64::calls`), and its length: 16 bytes, or 32 where
+/// the layout gave it two slots (`calls::thunk_slots`): an r2-saving thunk
+/// whose `b` cannot reach (`save_r2_branch_reaches`), and a Power10 thunk at
+/// 60 mod 64.
+pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 32], usize) {
+    let toc_branch = |v: u64| {
+        [
+            0x3d82_0000 | u32::from(ha(v)),
+            0x398c_0000 | u32::from(lo(v)),
+        ]
+    };
+    let words: &[u32] = match kind {
         // addis r12, r2, x@toc@ha; addi r12, r12, x@toc@l; mtctr r12; bctr
         0 => {
-            let v = target.wrapping_sub(toc);
-            [
-                0x3d82_0000 | u32::from(ha(v)),
-                0x398c_0000 | u32::from(lo(v)),
-                MTCTR_R12,
-                BCTR,
-            ]
+            let [addis, addi] = toc_branch(target.wrapping_sub(toc));
+            &[addis, addi, MTCTR_R12, BCTR]
         }
         // pla r12, x@pcrel; mtctr r12; bctr
+        1 if addr % 64 != 60 => {
+            let [prefix, suffix] = pla(addr, target);
+            &[prefix, suffix, MTCTR_R12, BCTR]
+        }
+        // A prefixed instruction may not cross 64 bytes: nop, then the same.
         1 => {
-            let v = target.wrapping_sub(addr);
-            [
-                0x0610_0000 | ((v >> 16) as u32 & 0x3_ffff),
-                0x3980_0000 | (v as u32 & 0xffff),
-                MTCTR_R12,
-                BCTR,
-            ]
+            let [prefix, suffix] = pla(addr + 4, target);
+            &[NOP, prefix, suffix, MTCTR_R12, BCTR, TRAP, TRAP, TRAP]
         }
         // std r2, 24(r1); b x
+        _ if save_r2_branch_reaches(addr, target) => {
+            &[STD_R2_24_R1, branch(addr + 4, target), TRAP, TRAP]
+        }
+        // std r2, 24(r1), then the TOC caller's long branch: r2 still holds
+        // the caller's TOC pointer.
         _ => {
-            let v = target.wrapping_sub(addr + 4) as i64;
-            if !(-(1 << 25)..(1 << 25)).contains(&v) {
-                return None;
-            }
-            [STD_R2_24_R1, branch(addr + 4, target), TRAP, TRAP]
+            let [addis, addi] = toc_branch(target.wrapping_sub(toc));
+            &[STD_R2_24_R1, addis, addi, MTCTR_R12, BCTR, TRAP, TRAP, TRAP]
         }
     };
-    let mut code = [0u8; 16];
+    let mut code = [0u8; 32];
     for (at, word) in code.chunks_exact_mut(4).zip(words) {
         at.copy_from_slice(&word.to_le_bytes());
     }
-    Some(code)
+    (code, words.len() * 4)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(code: &[u8]) -> Vec<u32> {
+        code.chunks_exact(4)
+            .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn thunks_that_cannot_fit_sixteen_bytes_take_thirty_two() {
+        let toc = 0x2_8000;
+        // Near: std r2; b.
+        let (code, len) = thunk_code(0x1000, 0x5000, 2, toc);
+        assert_eq!(len, 16);
+        assert_eq!(words(&code[..8]), [STD_R2_24_R1, branch(0x1004, 0x5000)]);
+        // Far: std r2, then addis/addi from r2, mtctr, bctr.
+        let target = 0x1000 + (1 << 26);
+        let (code, len) = thunk_code(0x1000, target, 2, toc);
+        assert_eq!(len, 32);
+        let v = target - toc;
+        assert_eq!(
+            words(&code[..20]),
+            [
+                STD_R2_24_R1,
+                0x3d82_0000 | u32::from(ha(v)),
+                0x398c_0000 | u32::from(lo(v)),
+                MTCTR_R12,
+                BCTR
+            ]
+        );
+        // A `pla` 4 bytes before a 64-byte boundary moves past it.
+        let (code, len) = thunk_code(0x103c, 0x9000, 1, toc);
+        assert_eq!(len, 32);
+        assert_eq!(
+            words(&code[..12]),
+            [NOP, pla(0x1040, 0x9000)[0], pla(0x1040, 0x9000)[1]]
+        );
+        assert_eq!(thunk_code(0x1030, 0x9000, 1, toc).1, 16);
+    }
 }
