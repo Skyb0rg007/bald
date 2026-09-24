@@ -109,7 +109,7 @@ impl PatchBlobHeader {
         let arch_tag = match self.arch {
             Arch::X86_64 => 1,
             Arch::Aarch64 => 2,
-            Arch::Riscv64 | Arch::Riscv32 | Arch::X86 | Arch::LoongArch64 => {
+            Arch::Riscv64 | Arch::Riscv32 | Arch::X86 | Arch::LoongArch64 | Arch::LoongArch32 => {
                 unreachable!("only x86-64 and aarch64 fingerprints are written")
             }
         };

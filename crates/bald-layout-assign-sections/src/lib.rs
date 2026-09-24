@@ -615,7 +615,7 @@ pub fn prepare<'link>(
     // x86-64 and aarch64 use.
     let default_base = match opts.arch {
         Arch::Riscv64 | Arch::Riscv32 => 0x1_0000,
-        Arch::X86 | Arch::LoongArch64 => opts.arch.default_image_base(),
+        Arch::X86 | Arch::LoongArch64 | Arch::LoongArch32 => opts.arch.default_image_base(),
         _ => BASE_ADDR,
     };
     let base: u64 = if pic {

@@ -210,6 +210,10 @@ pub fn scan_file_loongarch64(
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
     let mut abs64 = Vec::new();
+    // The pointer-sized absolute relocation, which takes RELATIVE or symbolic
+    // dynamic relocations: R_LARCH_32 on LA32, whose allocated sections have
+    // no 64-bit field for R_LARCH_64 to fill.
+    let word = if obj.elf32 { R_LARCH_32 } else { R_LARCH_64 };
     for (shndx, placement) in placements.iter().enumerate() {
         if placement.out_sec == DROPPED
             || placement.out_sec == MERGE_SEC
@@ -232,7 +236,7 @@ pub fn scan_file_loongarch64(
                 }
                 continue;
             }
-            if rtype == R_LARCH_64 {
+            if rtype == word {
                 abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }
             let si = SymbolId::from_u32(rela.sym()).index();
@@ -246,10 +250,17 @@ pub fn scan_file_loongarch64(
             let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
             match rtype {
                 // A data pointer to an import: a symbolic dynamic relocation.
-                R_LARCH_64 => {
+                t if t == word => {
                     if let Some(g) = dso {
                         imports.push((g, ImportKind::AbsRef));
                     }
+                }
+                R_LARCH_64 => {
+                    return Err(refuse(
+                        obj,
+                        rtype,
+                        "has no 64-bit field to fill on LoongArch32",
+                    ));
                 }
                 // An executable that forms an import's address in its own
                 // code (non-PIC `la`, or a PC-relative `la.pcrel`) is owed

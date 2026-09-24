@@ -119,6 +119,39 @@ pub const R_LARCH_TLS_LD_PCREL20_S2: u32 = 124;
 pub const R_LARCH_TLS_GD_PCREL20_S2: u32 = 125;
 pub const R_LARCH_TLS_DESC_PCREL20_S2: u32 = 126;
 
+// The dynamic relocations whose number depends on the ELF class.
+pub const fn r_word(elf32: bool) -> u32 {
+    if elf32 { R_LARCH_32 } else { R_LARCH_64 }
+}
+pub const fn r_tpoff(elf32: bool) -> u32 {
+    if elf32 {
+        R_LARCH_TLS_TPREL32
+    } else {
+        R_LARCH_TLS_TPREL64
+    }
+}
+pub const fn r_tlsdesc(elf32: bool) -> u32 {
+    if elf32 {
+        R_LARCH_TLS_DESC32
+    } else {
+        R_LARCH_TLS_DESC64
+    }
+}
+pub const fn r_dtpmod(elf32: bool) -> u32 {
+    if elf32 {
+        R_LARCH_TLS_DTPMOD32
+    } else {
+        R_LARCH_TLS_DTPMOD64
+    }
+}
+pub const fn r_dtpoff(elf32: bool) -> u32 {
+    if elf32 {
+        R_LARCH_TLS_DTPREL32
+    } else {
+        R_LARCH_TLS_DTPREL64
+    }
+}
+
 /// A LoongArch relocation's psABI name, for diagnostics.
 pub fn rtype_name(rtype: u32) -> &'static str {
     match rtype {
@@ -365,10 +398,10 @@ pub const fn is_jirl(insn: u32) -> bool {
     insn & 0xfc00_0000 == 0x4c00_0000
 }
 
-/// PLT0, the lazy-binding trampoline (LA64). An entry's `jirl` leaves its own
+/// PLT0, the lazy-binding trampoline. An entry's `jirl` leaves its own
 /// address + 12 in $t1 and the lazy slot's contents — this very PLT0 — in
-/// $t3, so the difference identifies the entry; the resolver wants it as
-/// an index scaled by 8, with $t0 holding the link map.
+/// $t3, so the difference identifies the entry; the resolver wants it as an
+/// index scaled by the word size, with $t0 holding the link map.
 pub const PLT0: [u32; 8] = [
     0x1a00_000e, // pcalau12i $t2, %pc_hi20(.got.plt)
     0x0011_bdad, // sub.d     $t1, $t1, $t3
@@ -377,6 +410,18 @@ pub const PLT0: [u32; 8] = [
     0x02c0_01cc, // addi.d    $t0, $t2, %lo12(.got.plt)   # &.got.plt
     0x0045_05ad, // srli.d    $t1, $t1, 1                 # .plt entry offset
     0x28c0_218c, // ld.d      $t0, $t0, 8                 # link map
+    0x4c00_01e0, // jr        $t3
+];
+
+/// LA32's PLT0: word-sized loads, and the offset scaled down by 4.
+pub const PLT0_32: [u32; 8] = [
+    0x1a00_000e, // pcalau12i $t2, %pc_hi20(.got.plt)
+    0x0011_3dad, // sub.w     $t1, $t1, $t3
+    0x2880_01cf, // ld.w      $t3, $t2, %lo12(.got.plt)   # _dl_runtime_resolve
+    0x02bf_51ad, // addi.w    $t1, $t1, -44               # .plt entry
+    0x0280_01cc, // addi.w    $t0, $t2, %lo12(.got.plt)   # &.got.plt
+    0x0044_89ad, // srli.w    $t1, $t1, 2                 # .plt entry offset
+    0x2880_118c, // ld.w      $t0, $t0, 4                 # link map
     0x4c00_01e0, // jr        $t3
 ];
 
@@ -389,19 +434,23 @@ pub const PLT_ENTRY: [u32; 4] = [
     BREAK,
 ];
 
+/// `ld.w $t3, $t3, %lo12(slot)`, LA32's entry load.
+pub const PLT_ENTRY_LD_W: u32 = 0x2880_01ef;
+
 /// The words of a PLT entry at `pc` that loads `slot`.
-pub const fn plt_entry(slot: u64, pc: u64) -> [u32; 4] {
+pub const fn plt_entry(slot: u64, pc: u64, la32: bool) -> [u32; 4] {
+    let ld = if la32 { PLT_ENTRY_LD_W } else { PLT_ENTRY[1] };
     [
         j20(PLT_ENTRY[0], hi20(slot, pc) as u64),
-        k12(PLT_ENTRY[1], slot),
+        k12(ld, slot),
         PLT_ENTRY[2],
         PLT_ENTRY[3],
     ]
 }
 
 /// PLT0 at `pc` for a `.got.plt` at `got_plt`.
-pub const fn plt0(got_plt: u64, pc: u64) -> [u32; 8] {
-    let mut words = PLT0;
+pub const fn plt0(got_plt: u64, pc: u64, la32: bool) -> [u32; 8] {
+    let mut words = if la32 { PLT0_32 } else { PLT0 };
     words[0] = j20(words[0], hi20(got_plt, pc) as u64);
     words[2] = k12(words[2], got_plt);
     words[4] = k12(words[4], got_plt);

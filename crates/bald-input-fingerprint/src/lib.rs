@@ -222,7 +222,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     // handle: riscv and LoongArch relaxation delete bytes, and i386 arrives here widened
     // from ELF32, so its cached fingerprint would describe a file that is
     // not on disk.
-    if view.object_type() != 1 || arch.is_riscv() || matches!(arch, Arch::X86 | Arch::LoongArch64) {
+    if view.object_type() != 1 || arch.is_riscv() || arch.is_loongarch() || arch == Arch::X86 {
         return None;
     }
     let shnum = view.section_count();

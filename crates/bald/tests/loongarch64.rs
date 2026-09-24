@@ -1055,7 +1055,7 @@ fn relocatable_emit_relocs_gc_and_icf() {
 }
 
 /// What bald refuses, it refuses by name: mixed float ABIs, a local-exec
-/// access in a shared object, and a LoongArch32 emulation.
+/// access in a shared object; the LoongArch emulation is accepted.
 #[test]
 fn refusals_are_named() {
     if !tools() {
@@ -1107,8 +1107,6 @@ fn refusals_are_named() {
         "{stderr}"
     );
 
-    let out = link(&["-m", "elf32loongarch", "-shared"], &[&hard]);
-    assert!(!out.status.success());
     let out = link(&["-m", "elf64loongarch", "-shared"], &[&hard]);
     assert!(
         out.status.success(),

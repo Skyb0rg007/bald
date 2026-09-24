@@ -296,49 +296,50 @@ pub fn write_plt_riscv64(
 }
 
 /// Write the LoongArch PLT, the shape mold and GNU ld use: a 32-byte PLT0
-/// and 16-byte `pcalau12i`/`ld.d`/`jirl`/`break` entries. Like riscv64,
-/// .got.plt reserves two loader-filled words ([0] `_dl_runtime_resolve`,
-/// [1] link map) and each entry's slot starts out pointing at PLT0.
-pub fn write_plt_loongarch64(
+/// and 16-byte `pcalau12i`/`ld`/`jirl`/`break` entries, loading words with
+/// `ld.d` on LA64 and `ld.w` on LA32. Like riscv, .got.plt reserves two
+/// loader-filled words ([0] `_dl_runtime_resolve`, [1] link map) and each
+/// entry's slot starts out pointing at PLT0.
+pub fn write_plt_loongarch(
     out: &mut [u8],
+    arch: Arch,
     symbols: PltSymbols<'_>,
     plt: &OutputSection,
     gp: &OutputSection,
     rp: &OutputSection,
-) {
-    let arch = Arch::LoongArch64;
+) -> Result<(), Elf32RangeError> {
+    use bald_elf_loongarch::{plt_entry, plt0};
+    let la32 = arch.is_32bit();
     let p0 = plt.offset as usize;
-    for (k, word) in bald_elf_loongarch::plt0(gp.addr, plt.addr)
-        .iter()
-        .enumerate()
-    {
+    for (k, word) in plt0(gp.addr, plt.addr, la32).iter().enumerate() {
         write32(out, p0 + k * 4, *word);
     }
     let reserved = arch.got_plt_reserved();
+    let word = arch.word_size();
+    let mut at = rp.offset as usize;
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + 32 + i as u64 * 16;
-        let slot_addr = gp.addr + (reserved + i as u64) * 8;
+        let slot_addr = gp.addr + (reserved + i as u64) * word;
         let e = (plt.offset + 32 + i as u64 * 16) as usize;
-        for (k, word) in bald_elf_loongarch::plt_entry(slot_addr, entry_addr)
-            .iter()
-            .enumerate()
-        {
-            write32(out, e + k * 4, *word);
+        for (k, w) in plt_entry(slot_addr, entry_addr, la32).iter().enumerate() {
+            write32(out, e + k * 4, *w);
         }
-        write64(
-            out,
-            (gp.offset + (reserved + i as u64) * 8) as usize,
-            plt.addr,
-        );
+        let slot = (gp.offset + (reserved + i as u64) * word) as usize;
+        write_word(out, arch, slot, plt.addr);
         let r = Rela {
             r_offset: slot_addr,
             r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
                 | arch.r_jump_slot() as u64,
             r_addend: 0,
         };
-        let off = (rp.offset + i as u64 * 24) as usize;
-        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+        if la32 {
+            at += bald_elf_abi::put_reloc32(&mut out[at..], &r, true)?;
+        } else {
+            out[at..at + 24].copy_from_slice(bytemuck::bytes_of(&r));
+            at += 24;
+        }
     }
+    Ok(())
 }
 
 /// The file offset an allocated address lands at, for the one thing a REL

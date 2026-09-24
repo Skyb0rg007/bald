@@ -189,7 +189,7 @@ fn relocated(
         (Arch::Aarch64, 8) => R_AARCH64_ABS64,
         (Arch::Riscv64, 4) => R_RISCV_32,
         (Arch::Riscv64, 8) => R_RISCV_64,
-        (Arch::LoongArch64, 4) => bald_elf_loongarch::R_LARCH_32,
+        (Arch::LoongArch64 | Arch::LoongArch32, 4) => bald_elf_loongarch::R_LARCH_32,
         (Arch::LoongArch64, 8) => bald_elf_loongarch::R_LARCH_64,
         _ => bail!("{}: unsupported .debug_gnu_pubnames target", obj.name),
     };

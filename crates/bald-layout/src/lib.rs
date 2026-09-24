@@ -98,7 +98,7 @@ where
         retry: RetryOptions {
             arch: inputs.options.target.arch,
             relax: inputs.options.target.relax,
-            loongarch: (inputs.options.target.arch == Arch::LoongArch64
+            loongarch: (inputs.options.target.arch.is_loongarch()
                 && !inputs.options.image.relocatable)
                 .then_some(inputs.options.target.relax && !inputs.options.sections.emit_relocs),
             optimize_bb_jumps: inputs.options.target.optimize_bb_jumps

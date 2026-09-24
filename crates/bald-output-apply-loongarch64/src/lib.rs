@@ -445,7 +445,13 @@ pub fn apply_section<'link>(
                 TlsDescForm::Descriptor => {}
                 TlsDescForm::InitialExec => {
                     let g = slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a);
-                    write32(dst, off, k12(0x28c0_0084, g)); // ld.d $a0, $a0
+                    // ld.d $a0, $a0 (ld.w on LA32)
+                    let ld = if layout.arch.is_32bit() {
+                        0x2880_0084
+                    } else {
+                        0x28c0_0084
+                    };
+                    write32(dst, off, k12(ld, g));
                 }
                 TlsDescForm::LocalExec => {
                     let v = sa.wrapping_sub(tp);

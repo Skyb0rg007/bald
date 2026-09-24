@@ -109,7 +109,7 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
         },
         // LoongArch's CFI label differences are ADD/SUB pairs like riscv's,
         // which relaxation keeps honest by moving the labels.
-        Arch::LoongArch64 => {
+        Arch::LoongArch64 | Arch::LoongArch32 => {
             use bald_elf_loongarch::*;
             match rt {
                 R_LARCH_64 => EhReloc::Abs64,

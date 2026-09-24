@@ -135,11 +135,12 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             write32(out, stub + 4, load | ((v as u32 & 0xfff) << 20));
             write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
             write32(out, stub + 12, 0x0000_0013); // nop
-        } else if layout.arch == Arch::LoongArch64 {
+        } else if layout.arch.is_loongarch() {
             // The PLT entry's shape, loading the resolver-filled .igot slot.
-            for (k, word) in bald_elf_loongarch::plt_entry(slot_addr, stub_addr)
-                .iter()
-                .enumerate()
+            for (k, word) in
+                bald_elf_loongarch::plt_entry(slot_addr, stub_addr, layout.arch.is_32bit())
+                    .iter()
+                    .enumerate()
             {
                 write32(out, stub + k * 4, *word);
             }

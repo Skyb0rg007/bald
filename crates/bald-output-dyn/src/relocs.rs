@@ -60,11 +60,12 @@ pub(super) fn write_iplt(
     dynamic: RelocationInfo<'_>,
 ) -> Result<()> {
     // IFUNC IRELATIVE records follow the JUMP_SLOTs so the loader reads them
-    // last and a resolver can call through an already-resolved PLT.
+    // last and a resolver can call through an already-resolved PLT — except
+    // on LoongArch, whose loader refuses them there (see IfuncRouting).
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
         return Ok(());
     };
-    if layout.iplt_resolvers.is_empty() || layout.arch.irelative_in_rela_dyn() {
+    if layout.iplt_resolvers.is_empty() || layout.arch.is_loongarch() {
         return Ok(());
     }
     let Some(ifunc_sections) = layout.ifunc_sections else {
@@ -182,7 +183,7 @@ fn write_imports_and_ifuncs(
     }
     // A static PIE has no loader or JMPREL reader, so its IFUNC records ride
     // in `.rela.dyn`, where startup's own relocation loop finds them.
-    if (dynamic.rela_plt_sec.is_none() || layout.arch.irelative_in_rela_dyn())
+    if (dynamic.rela_plt_sec.is_none() || layout.arch.is_loongarch())
         && !layout.iplt_resolvers.is_empty()
     {
         let Some(ifunc_sections) = layout.ifunc_sections else {

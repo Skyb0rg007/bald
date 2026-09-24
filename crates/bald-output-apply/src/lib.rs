@@ -63,7 +63,7 @@ pub fn apply_relocations<'link>(
     }
     // LoongArch relaxation rewrites instruction pairs, so it too walks a
     // section's relocations as one stream.
-    if layout.arch == Arch::LoongArch64 {
+    if layout.arch.is_loongarch() {
         let merge_layout = merge::MergeLayout {
             placements: layout.placements,
             merge: layout.merge,

@@ -857,7 +857,7 @@ are checked alongside explicit runtime results.
 
 ## LoongArch ELF
 
-**loongarch64 ELF** (LA64, `EM_LOONGARCH`, LP64D/LP64F/LP64S, emulation
+**LoongArch ELF** — **loongarch64** (LA64, `EM_LOONGARCH`, LP64D/LP64F/LP64S, emulation
 `elf64loongarch`; the target is inferred from the objects) links static,
 dynamic, PIE and static-PIE executables and shared libraries, with `-r`,
 `--emit-relocs`, `--gc-sections` and `--icf`. The relocation set is mold's:
@@ -908,9 +908,23 @@ mold does not accept either, the absolute TLS descriptor forms, and the
   `__EH_FRAME_BEGIN__`, handed to `__register_frame_info` by static startup)
   resolves to where that section's records landed.
 
-LoongArch32 is not supported; `-m elf32loongarch` is refused. There are no
-range-extension thunks, as in mold: the compiler emits CALL36 for calls
-beyond B26's ±128 MiB. Tests link real glibc C programs (and C++ compiled
+**loongarch32** (LA32, ELFCLASS32 with RELA, `-m elf32loongarch`, text at
+GNU ld's `0x10000`) shares all of the above, at word width as mold does: its
+pointer relocation is `R_LARCH_32` (RELATIVE or symbolic dynamic relocations;
+`R_LARCH_64` in an allocated section is refused), GOT slots and `.got.plt`
+are 4 bytes, TLS uses the 32-bit DTPMOD/DTPREL/TPREL/DESC records, the PLT
+loads with `ld.w` and PLT0 scales by 4, and a relaxed TLS descriptor's
+initial-exec form loads with `ld.w`. Relaxation is mold's too, which
+means the `pcalau12i` pairs are left alone (mold rewrites only their `.d`
+forms) while CALL36, local-exec and descriptor sequences shrink and ALIGN
+padding is trimmed. There is no LA32 qemu or C library here, so the tests run
+freestanding LA32 programs — static, relaxed and not, `--gc-sections`/`--icf`,
+static PIE, and `-r` output linked again — on `qemu-loongarch64` from an
+ELF64 container around the unchanged segments, compare relaxed code with
+mold's, and compare shared libraries and a dynamic executable with ld.lld's.
+
+There are no range-extension thunks on either width, as in mold: the compiler
+emits CALL36 for calls beyond B26's ±128 MiB. The LA64 tests link real glibc C programs (and C++ compiled
 by clang, since the host has no LoongArch g++) with bald and run them under
 `qemu-loongarch64-static`: every image kind, a shared library in both
 directions against GNU ld, every TLS model and dialect in the normal,
