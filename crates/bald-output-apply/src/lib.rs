@@ -61,6 +61,11 @@ pub fn apply_relocations<'link>(
     if layout.arch == Arch::Riscv64 {
         return riscv64::apply_section(job, dst, obj, resolution, layout, src);
     }
+    // ppc64 applies a section as a unit too: a relaxed TLS call carries a
+    // marker and a call relocation of which only the marker may act.
+    if layout.arch == Arch::Ppc64 {
+        return bald_output_apply_ppc64::apply_section(job, dst, obj, resolution, layout, src);
+    }
     // Monomorphize the per-relocation loop on the architecture: the arch
     // test ran once per relocation (half a million wasted tests on a large
     // link), and the compile-time split also drops the entire aarch64

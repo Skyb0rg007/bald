@@ -71,6 +71,10 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     let put = |output: &mut [u8], offset: usize, value: u64| {
         output[offset..offset + word].copy_from_slice(&value.to_le_bytes()[..word]);
     };
+    // The psABI's reserved `.got[0]`: the TOC pointer, a link-time value.
+    if layout.arch == Arch::Ppc64 && section_size >= word {
+        put(output, section_start, output_section.addr + 0x8000);
+    }
     for &(entry, got_offset) in &layout.got.entries {
         // The preflight above proved that every emitted offset and its
         // complete write fit this output section. A direct cast keeps the

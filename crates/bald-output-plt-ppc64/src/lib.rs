@@ -1,0 +1,151 @@
+//! ppc64 (ELFv2) PLT and IFUNC stubs.
+//!
+//! A ppc64 PLT stub is where a call leaves this module's TOC: it saves the
+//! caller's r2 in the ELFv2 TOC save slot (`24(r1)`), loads the target from
+//! its `.plt` slot relative to r2, and branches there with the target in
+//! r12, which the callee's global entry point derives its own r2 from. The
+//! caller's `bl` is followed by the `ld r2, 24(r1)` that restores it.
+//!
+//! Lazy binding is the loader's to set up: glibc points every `.plt` slot at
+//! the matching one-instruction glink stub it finds through
+//! `DT_PPC64_GLINK`, and the stub falls into the resolver below, which turns
+//! the stub's address back into a relocation index. So `.got.plt` (the
+//! psABI's `.plt`) is left for the loader to fill, as mold leaves it.
+
+use bald_elf_abi::Rela;
+use bald_elf_ppc64::{
+    BCTR, MTCTR_R12, PLT_GLINK, PLT_RESOLVER, PLT_TAIL, R_PPC64_JMP_SLOT, STD_R2_24_R1, TOC_BIAS,
+    ha, lo,
+};
+use bald_input_types::GlobalId;
+use bald_layout_merge_types::OutputSection;
+use bald_layout_types::DynsymMap;
+use bald_output_apply_util::write32;
+
+const TRAP: u32 = 0x7fe0_0008;
+
+/// `b` from `from` to `to`.
+fn branch(from: u64, to: u64) -> u32 {
+    0x4800_0000 | (to.wrapping_sub(from) as u32 & 0x03ff_fffc)
+}
+
+/// One 16-byte call stub at `at` loading `slot` (an absolute address)
+/// relative to `toc`, then branching to the shared `mtctr r12; bctr`.
+fn write_stub(out: &mut [u8], at: usize, stub_addr: u64, slot: u64, toc: u64, tail: u64) {
+    let v = slot.wrapping_sub(toc);
+    write32(out, at, STD_R2_24_R1);
+    write32(out, at + 4, 0x3d82_0000 | u32::from(ha(v))); // addis r12, r2, slot@toc@ha
+    write32(out, at + 8, 0xe98c_0000 | u32::from(lo(v) & 0xfffc)); // ld r12, slot@toc@l(r12)
+    write32(out, at + 12, branch(stub_addr + 12, tail));
+}
+
+fn write_tail(out: &mut [u8], at: usize) {
+    write32(out, at, MTCTR_R12);
+    write32(out, at + 4, BCTR);
+}
+
+pub struct PltSections<'a> {
+    pub plt: &'a OutputSection,
+    pub got_plt: &'a OutputSection,
+    pub rela_plt: &'a OutputSection,
+    pub header_size: u64,
+    pub got_addr: u64,
+}
+
+/// Write the PLT, its JUMP_SLOT relocations, and nothing into `.got.plt`.
+pub fn write_plt(
+    out: &mut [u8],
+    symbols: &[GlobalId],
+    dynsym_map: &DynsymMap,
+    sections: PltSections<'_>,
+) {
+    let PltSections {
+        plt,
+        got_plt,
+        rela_plt,
+        header_size,
+        got_addr,
+    } = sections;
+    let base = plt.offset as usize;
+    let tail = plt.addr + PLT_TAIL;
+    write_tail(out, base + PLT_TAIL as usize);
+
+    // The lazy-binding resolver, mold's: find this code's address, turn the
+    // glink stub's (in r12) into an index in r0, and enter the loader's
+    // resolver from `.got.plt[0]` with its link map from `.got.plt[1]` in r11.
+    let resolver = plt.addr + PLT_RESOLVER;
+    let to_got_plt = got_plt.addr.wrapping_sub(resolver + 8);
+    let code: [u32; 13] = [
+        0x7c08_02a6,                             // mflr r0
+        0x429f_0005,                             // bcl 20, 31, .+4
+        0x7d68_02a6,                             // mflr r11 (resolver + 8)
+        0x7c08_03a6,                             // mtlr r0
+        0x398c_ffd4,                             // addi r12, r12, -44
+        0x7c0b_6050,                             // subf r0, r11, r12
+        0x7800_f082,                             // rldicl r0, r0, 62, 2
+        0x3d6b_0000 | u32::from(ha(to_got_plt)), // addis r11, r11, .got.plt@ha
+        0x396b_0000 | u32::from(lo(to_got_plt)), // addi r11, r11, .got.plt@l
+        0xe98b_0000,                             // ld r12, 0(r11)
+        MTCTR_R12,                               // mtctr r12
+        0xe96b_0008,                             // ld r11, 8(r11)
+        BCTR,                                    // bctr
+    ];
+    for (i, insn) in code.into_iter().enumerate() {
+        write32(out, base + PLT_RESOLVER as usize + 4 * i, insn);
+    }
+    let toc = got_addr + TOC_BIAS;
+    for (i, &global) in symbols.iter().enumerate() {
+        let glink = plt.addr + PLT_GLINK + 4 * i as u64;
+        write32(
+            out,
+            base + (PLT_GLINK + 4 * i as u64) as usize,
+            branch(glink, resolver),
+        );
+        let stub = header_size + 16 * i as u64;
+        // `.got.plt` reserves two words for the loader: resolver, link map.
+        let slot = got_plt.addr + 8 * (2 + i as u64);
+        write_stub(out, base + stub as usize, plt.addr + stub, slot, toc, tail);
+        let r = Rela {
+            r_offset: slot,
+            r_info: (u64::from(dynsym_map.index(global).get()) << 32) | u64::from(R_PPC64_JMP_SLOT),
+            r_addend: 0,
+        };
+        let at = (rela_plt.offset + 24 * i as u64) as usize;
+        out[at..at + 24].copy_from_slice(bytemuck::bytes_of(&r));
+    }
+    // Pad between the glink stubs and the first call stub with traps.
+    let glink_end = PLT_GLINK + 4 * symbols.len() as u64;
+    for at in (glink_end..header_size).step_by(4) {
+        write32(out, base + at as usize, TRAP);
+    }
+}
+
+/// Write IFUNC stub `index`: the PLT stub's shape, loading the `.igot` slot
+/// the resolver fills. Calls reach it as they would a PLT stub, so the same
+/// r2 save and restore brackets the call.
+pub fn write_iplt_stub(
+    out: &mut [u8],
+    iplt: &OutputSection,
+    count: usize,
+    index: usize,
+    slot: u64,
+    got_addr: u64,
+) {
+    let tail = 16 * count;
+    let at = iplt.offset as usize + 16 * index;
+    let stub_addr = iplt.addr + 16 * index as u64;
+    write_stub(
+        out,
+        at,
+        stub_addr,
+        slot,
+        got_addr + TOC_BIAS,
+        iplt.addr + tail as u64,
+    );
+    if index == 0 {
+        let at = iplt.offset as usize + tail;
+        write_tail(out, at);
+        write32(out, at + 8, TRAP);
+        write32(out, at + 12, TRAP);
+    }
+}

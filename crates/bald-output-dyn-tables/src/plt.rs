@@ -15,6 +15,9 @@ pub struct PltLayout<'a> {
     pub dynamic_sec: OutputSectionId,
     pub symbols: &'a [GlobalId],
     pub dynsym_map: &'a DynsymMap,
+    /// `.got`'s address: ppc64's stubs address `.got.plt` from the TOC
+    /// pointer, `.got` + 0x8000.
+    pub got_addr: u64,
 }
 
 pub fn write(
@@ -35,6 +38,18 @@ pub fn write(
         dynsym_map: layout.dynsym_map,
     };
     match arch {
+        Arch::Ppc64 => bald_output_plt_ppc64::write_plt(
+            out,
+            layout.symbols,
+            layout.dynsym_map,
+            bald_output_plt_ppc64::PltSections {
+                plt,
+                got_plt,
+                rela_plt,
+                header_size: sections.header_size,
+                got_addr: layout.got_addr,
+            },
+        ),
         Arch::Riscv64 => {
             // riscv .got.plt[0]/[1] are loader-filled (resolver, link_map),
             // left zero here; entry slots begin at [2].

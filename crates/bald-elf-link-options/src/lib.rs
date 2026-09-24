@@ -98,6 +98,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             bald_elf::Arch::X86 => {
                 want.contains("i386") && !want.contains("x86-64") && !want.contains("x86_64")
             }
+            // ld spells the little-endian ELFv2 target "elf64-powerpcle";
+            // OUTPUT_ARCH says "powerpc:common64".
+            bald_elf::Arch::Ppc64 => want.contains("powerpc"),
         };
         if !ok {
             return Err(bald_error::invalid_invocation(format!(
@@ -123,6 +126,21 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
     let e_flags = if arch == bald_elf::Arch::Riscv64 {
         bald_input_types::merge_riscv_eflags(object_flags.chain(dso_flags))?
+    } else if arch == bald_elf::Arch::Ppc64 {
+        // The ABI version: 2 is ELFv2, 0 an object that uses nothing
+        // ABI-specific. ELFv1 code calls through function descriptors this
+        // target does not build, so it is refused rather than mislinked.
+        if let Some(bad) = files
+            .iter()
+            .filter(|file| file.e_machine == arch.e_machine())
+            .find(|file| file.e_flags & bald_elf_ppc64::EF_PPC64_ABI == 1)
+        {
+            return Err(bald_error::unsupported(format!(
+                "{}: ppc64 ELFv1 objects are not supported (only the ELFv2 ABI is)",
+                bad.name
+            )));
+        }
+        2
     } else {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     };

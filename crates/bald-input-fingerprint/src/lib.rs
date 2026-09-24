@@ -221,8 +221,10 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     // Not ET_REL, or an architecture the in-place patch path does not
     // handle: riscv relaxation deletes bytes, and i386 arrives here widened
     // from ELF32, so its cached fingerprint would describe a file that is
-    // not on disk.
-    if view.object_type() != 1 || matches!(arch, Arch::Riscv64 | Arch::X86) {
+    // not on disk. ppc64 rewrites instructions around calls and TLS
+    // sequences depending on what they reach, which a fixed-slot patch
+    // cannot revisit.
+    if view.object_type() != 1 || matches!(arch, Arch::Riscv64 | Arch::X86 | Arch::Ppc64) {
         return None;
     }
     let shnum = view.section_count();

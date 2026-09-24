@@ -179,6 +179,11 @@ pub struct RelocationLayout<'a, 'link> {
     pub x86_jump_flips: &'a FxHashMap<InputSectionId, bald_layout_types::X86JumpFlip>,
     pub branch_routes: Option<&'a FxHashMap<u64, u64>>,
     pub veneer_route: &'a bald_veneer_routes::VeneerRoutes,
+    /// The final per-global flag bytes (`bald_reloc_scan::GF_*`), for the
+    /// targets whose relocations ask per-symbol questions the value table
+    /// does not answer (ppc64: is the call bound through a stub, and where
+    /// is the local entry point).
+    pub global_flags: &'a [u8],
 }
 
 impl<'a, 'link> RelocationLayout<'a, 'link> {
@@ -213,6 +218,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             branch_routes: (!layout.relocations.branch_routes.is_empty())
                 .then_some(&layout.relocations.branch_routes),
             veneer_route: &layout.relocations.veneer_route,
+            global_flags: &layout.relocations.global_flags,
         }
     }
 }

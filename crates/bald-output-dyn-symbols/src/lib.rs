@@ -241,7 +241,13 @@ pub fn write_symbols<'link>(
             }
         };
         // Resolution already merged declaration visibility at the winner.
-        let st_other = g.visibility();
+        // ppc64 also publishes where the definition's local entry point is.
+        let mut st_other = g.visibility();
+        if layout.arch == Arch::Ppc64
+            && let bald_resolve_types::Definition::Section(r) = g.def
+        {
+            st_other |= files[r.file.index()].symbols[r.sym.index()].st_other & 0xe0;
+        }
         if recording && let bald_resolve_types::Definition::Section(r) = g.def {
             dynsym_slots
                 .get_mut(r.file.index())

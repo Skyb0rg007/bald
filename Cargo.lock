@@ -556,6 +556,7 @@ dependencies = [
 name = "bald-elf"
 version = "0.1.0"
 dependencies = [
+ "bald-elf-ppc64",
  "bytemuck",
 ]
 
@@ -642,6 +643,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-pool",
  "bald-pool-policy",
+ "bald-ppc64-save-restore",
  "bald-process-lifetime",
  "bald-route",
  "bald-timing",
@@ -784,6 +786,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-ppc64",
  "bald-error",
  "bald-input-types",
  "bald-layout-options",
@@ -820,6 +823,10 @@ dependencies = [
  "bald-output-io",
  "memmap2",
 ]
+
+[[package]]
+name = "bald-elf-ppc64"
+version = "0.1.0"
 
 [[package]]
 name = "bald-elf-prepare"
@@ -1080,6 +1087,7 @@ version = "0.1.0"
 dependencies = [
  "bald-aarch64-encoding",
  "bald-elf",
+ "bald-elf-ppc64",
  "bald-riscv-encoding",
 ]
 
@@ -1891,6 +1899,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-ppc64",
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-dyn-info",
@@ -1904,6 +1913,7 @@ dependencies = [
  "bald-reloc",
  "bald-resolve-types",
  "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1981,6 +1991,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-reloc",
  "bald-reloc-scan",
+ "bald-reloc-scan-ppc64",
  "bald-resolve-types",
  "bald-version-script",
  "rayon",
@@ -3111,6 +3122,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-apply-aarch64",
  "bald-output-apply-i386",
+ "bald-output-apply-ppc64",
  "bald-output-apply-riscv64",
  "bald-output-apply-types",
  "bald-output-apply-util",
@@ -3137,6 +3149,7 @@ dependencies = [
  "bald-bucket-sort",
  "bald-eh-frame",
  "bald-elf",
+ "bald-elf-ppc64",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
@@ -3156,6 +3169,24 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-error",
+]
+
+[[package]]
+name = "bald-output-apply-ppc64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-elf-ppc64",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-output-apply-types",
+ "bald-reloc",
+ "bald-reloc-scan",
+ "bald-reloc-scan-ppc64",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -3400,6 +3431,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-ppc64",
  "bald-error",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -3407,6 +3439,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-apply-util",
  "bald-output-plt",
+ "bald-output-plt-ppc64",
  "bald-resolve-types",
  "bytemuck",
 ]
@@ -3531,6 +3564,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-plt-ppc64"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-elf-ppc64",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-types",
+ "bald-output-apply-util",
+ "bytemuck",
+]
+
+[[package]]
 name = "bald-output-policy"
 version = "0.1.0"
 
@@ -3617,6 +3664,7 @@ dependencies = [
  "bald-output-apply-util",
  "bald-output-build",
  "bald-output-bytes",
+ "bald-output-plt-ppc64",
  "bytemuck",
 ]
 
@@ -4487,6 +4535,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-ppc64-save-restore"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-elf-ppc64",
+ "bald-input-scan",
+ "bald-input-storage",
+ "bald-input-types",
+ "bytemuck",
+]
+
+[[package]]
 name = "bald-process-lifetime"
 version = "0.1.0"
 
@@ -4505,6 +4567,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",
+ "bald-reloc-scan-ppc64",
  "bald-reloc-scan-x86-64",
  "bald-resolve-types",
  "rayon",
@@ -4521,6 +4584,23 @@ dependencies = [
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-reloc-scan-ppc64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-elf-ppc64",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
  "bald-resolve-types",
  "rustc-hash",
 ]

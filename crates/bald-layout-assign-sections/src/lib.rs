@@ -61,6 +61,7 @@ fn is_relro(name: &[u8], now: bool) -> bool {
             | b".fini_array"
             | b".dynamic"
             | b".got"
+            | b".toc"
             | b".data.rel.ro"
     ) || (now && name == b".got.plt")
 }

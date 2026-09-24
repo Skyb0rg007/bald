@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 
 [lints]
 workspace = true

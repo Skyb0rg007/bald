@@ -235,7 +235,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         symbol: Sym {
                             st_name: 0,
                             st_info: plain_binding(symbol.st_info, self.gnu_unique),
-                            st_other: global.visibility(),
+                            st_other: global.visibility()
+                                | (symbol.st_other & self.prep.other_mask),
                             st_shndx: shndx,
                             st_value: if symbol.sym_type() == STT_TLS {
                                 global.value.resolved_value() - self.prep.tls_vaddr
@@ -353,6 +354,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
                         b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
                         b"__global_pointer$" => self.prep.gp_anchor,
+                        b".TOC." => self.layout.synthetic.got_addr + 0x8000,
                         b"_DYNAMIC" => self.array_bounds(b".dynamic").0,
                         b"__init_array_start" => self.array_bounds(b".init_array").0,
                         b"__init_array_end" => self.array_bounds(b".init_array").1,
@@ -432,7 +434,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     symbol: Sym {
                         st_name: 0,
                         st_info: plain_binding(symbol.st_info, self.gnu_unique),
-                        st_other: global.visibility(),
+                        st_other: global.visibility() | (symbol.st_other & self.prep.other_mask),
                         st_shndx: self.prep.sec_shndx[placement.out_sec.output_index()],
                         st_value: if symbol.sym_type() == STT_TLS {
                             value - self.prep.tls_vaddr
@@ -716,7 +718,7 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
             Sym {
                 st_name: 0,
                 st_info: plain_binding(symbol.st_info, context.gnu_unique),
-                st_other: 0,
+                st_other: symbol.st_other & context.prep.other_mask,
                 st_shndx: shndx,
                 st_value: if symbol_type == STT_TLS {
                     values[index].resolved_value() - context.prep.tls_vaddr

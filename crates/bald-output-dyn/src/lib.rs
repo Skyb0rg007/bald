@@ -110,6 +110,7 @@ pub fn write_dynamic<'link>(
             dynamic_sec: sections.dynamic_sec,
             symbols: &metadata.plt_syms,
             dynsym_map: &metadata.dynsym_map,
+            got_addr: layout.got_addr,
         },
     )?;
     let relocation_layout = relocs::RelocationLayout {
@@ -175,6 +176,7 @@ pub fn write_dynamic<'link>(
                 relr_dyn: sections.relr_dyn_sec,
                 rela_plt: sections.rela_plt_sec,
                 got_plt: sections.plt.map(|plt| plt.got),
+                plt: sections.plt.map(|plt| plt.code),
                 gnu_version: sections.gnu_version_sec,
                 gnu_version_r: sections.gnu_version_r_sec,
                 gnu_version_d: sections.gnu_version_d_sec,

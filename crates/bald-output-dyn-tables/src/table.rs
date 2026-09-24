@@ -28,6 +28,8 @@ pub struct TableSections {
     pub relr_dyn: Option<OutputSectionId>,
     pub rela_plt: Option<OutputSectionId>,
     pub got_plt: Option<OutputSectionId>,
+    /// The PLT code, for ppc64's DT_PPC64_GLINK.
+    pub plt: Option<OutputSectionId>,
     pub gnu_version: Option<OutputSectionId>,
     pub gnu_version_r: Option<OutputSectionId>,
     pub gnu_version_d: Option<OutputSectionId>,
@@ -207,6 +209,16 @@ pub fn write(
             if class32 { DT_REL } else { DT_RELA } as u64,
         );
         push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr);
+        if arch == Arch::Ppc64
+            && let Some(plt) = layout.sections.plt
+        {
+            push(
+                &mut entries,
+                bald_elf_ppc64::DT_PPC64_GLINK,
+                bald_elf_ppc64::dt_glink(section(plt).addr),
+            );
+            push(&mut entries, bald_elf_ppc64::DT_PPC64_OPT, 0);
+        }
     }
     if let Some(version_sec) = layout.sections.gnu_version {
         push(&mut entries, DT_VERSYM, section(version_sec).addr);

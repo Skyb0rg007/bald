@@ -180,7 +180,10 @@ fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlag
 }
 
 fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slot> {
-    if candidate.symbol_type == STT_OBJECT && (candidate.flags.direct || candidate.flags.abs_ref) {
+    // ppc64 code reaches data through `.toc` pointers, which take symbolic
+    // relocations as a GOT would; only a direct access needs a copy.
+    let copied = candidate.flags.direct || (candidate.flags.abs_ref && arch != Arch::Ppc64);
+    if candidate.symbol_type == STT_OBJECT && copied {
         if candidate.size == 0 {
             bail!(
                 "cannot copy-relocate zero-sized object {} from a shared library",
@@ -188,6 +191,15 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
             );
         }
         Ok(Slot::Copy)
+    } else if arch == Arch::Ppc64 {
+        // A ppc64 PLT stub is no function's address: it saves r2 for a caller
+        // that reloads it, and reads the target through this module's TOC. An
+        // address-taking reference gets a symbolic relocation instead.
+        Ok(if candidate.flags.plt_call {
+            Slot::Plt { canonical: false }
+        } else {
+            Slot::None
+        })
     } else {
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every non-weak reference.

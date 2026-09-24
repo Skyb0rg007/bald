@@ -361,6 +361,11 @@ fn link_full<'arg: 'link, 'link>(
         &args.common.lib_dirs,
         &mut raw,
     )?;
+    // ppc64's `-Os` register save/restore routines, which the linker owes
+    // the link, are offered like a library member: taken only if named.
+    if !args.elf.output_kind.is_relocatable() {
+        bald_ppc64_save_restore::append_member(input_context.storage(), &mut raw)?;
+    }
     if let Some(post_workers) = pool::expanded_refinement_workers(
         runtime.workers,
         args.common.threads,

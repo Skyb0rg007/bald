@@ -3,6 +3,7 @@
 //! Input files are mmapped and these `Pod` structs are cast directly onto the
 //! mapped bytes — no parsing into intermediate representations, no copies.
 
+use bald_elf_ppc64 as ppc64;
 use bytemuck::{Pod, Zeroable};
 
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
@@ -29,6 +30,8 @@ pub enum Arch {
     /// 32-bit x86 (EM_386): the only ELFCLASS32 target, which is why so many
     /// of the answers below are asked of the architecture at all.
     X86,
+    /// 64-bit PowerPC, little-endian ELFv2 (EM_PPC64).
+    Ppc64,
 }
 
 impl Arch {
@@ -38,6 +41,7 @@ impl Arch {
             EM_AARCH64 => Some(Arch::Aarch64),
             EM_RISCV => Some(Arch::Riscv64),
             EM_386 => Some(Arch::X86),
+            ppc64::EM_PPC64 => Some(Arch::Ppc64),
             _ => None,
         }
     }
@@ -47,6 +51,7 @@ impl Arch {
             Arch::Aarch64 => EM_AARCH64,
             Arch::Riscv64 => EM_RISCV,
             Arch::X86 => EM_386,
+            Arch::Ppc64 => ppc64::EM_PPC64,
         }
     }
     /// Whether the target's ELF is ELFCLASS32: half-width addresses, and a
@@ -64,6 +69,7 @@ impl Arch {
     pub fn default_image_base(self) -> u64 {
         match self {
             Arch::X86 => 0x0804_8000,
+            Arch::Ppc64 => 0x1000_0000,
             _ => 0x40_0000,
         }
     }
@@ -73,7 +79,7 @@ impl Arch {
     pub fn default_max_page_size(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Riscv64 | Arch::X86 => 0x1000,
-            Arch::Aarch64 => 0x1_0000,
+            Arch::Aarch64 | Arch::Ppc64 => 0x1_0000,
         }
     }
 
@@ -85,6 +91,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_RELATIVE,
             Arch::Riscv64 => R_RISCV_RELATIVE,
             Arch::X86 => R_386_RELATIVE,
+            Arch::Ppc64 => ppc64::R_PPC64_RELATIVE,
         }
     }
     pub fn r_glob_dat(self) -> u32 {
@@ -95,6 +102,7 @@ impl Arch {
             // filled by a symbolic R_RISCV_64 dynamic relocation.
             Arch::Riscv64 => R_RISCV_64,
             Arch::X86 => R_386_GLOB_DAT,
+            Arch::Ppc64 => ppc64::R_PPC64_GLOB_DAT,
         }
     }
     pub fn r_jump_slot(self) -> u32 {
@@ -103,6 +111,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_JUMP_SLOT,
             Arch::Riscv64 => R_RISCV_JUMP_SLOT,
             Arch::X86 => R_386_JMP_SLOT,
+            Arch::Ppc64 => ppc64::R_PPC64_JMP_SLOT,
         }
     }
     pub fn r_abs64(self) -> u32 {
@@ -111,6 +120,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_ABS64,
             Arch::Riscv64 => R_RISCV_64,
             Arch::X86 => R_386_32,
+            Arch::Ppc64 => ppc64::R_PPC64_ADDR64,
         }
     }
     pub fn r_copy(self) -> u32 {
@@ -119,6 +129,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_COPY,
             Arch::Riscv64 => R_RISCV_COPY,
             Arch::X86 => R_386_COPY,
+            Arch::Ppc64 => ppc64::R_PPC64_COPY,
         }
     }
     pub fn r_irelative(self) -> u32 {
@@ -127,6 +138,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_IRELATIVE,
             Arch::Riscv64 => R_RISCV_IRELATIVE,
             Arch::X86 => R_386_IRELATIVE,
+            Arch::Ppc64 => ppc64::R_PPC64_IRELATIVE,
         }
     }
     /// Dynamic relocation writing a symbol's thread-pointer-relative offset
@@ -137,17 +149,20 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_TLS_TPREL64,
             Arch::Riscv64 => R_RISCV_TLS_TPREL64,
             Arch::X86 => R_386_TLS_TPOFF,
+            Arch::Ppc64 => ppc64::R_PPC64_TPREL64,
         }
     }
     /// Dynamic relocation that resolves a 16-byte TLS descriptor (the loader
     /// installs a resolver returning the TP-relative offset). riscv64 has no
-    /// TLSDESC in the base ABI; this is unused there.
+    /// TLSDESC in the base ABI; this is unused there. Nor has ppc64, whose
+    /// scan never asks for a descriptor.
     pub fn r_tlsdesc(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_TLSDESC,
             Arch::Aarch64 => R_AARCH64_TLSDESC,
             Arch::Riscv64 => R_RISCV_TLSDESC,
             Arch::X86 => R_386_TLS_DESC,
+            Arch::Ppc64 => ppc64::R_PPC64_NONE,
         }
     }
     /// Dynamic relocation writing the module id half of a general-dynamic
@@ -158,6 +173,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_TLS_DTPMOD64,
             Arch::Riscv64 => R_RISCV_TLS_DTPMOD64,
             Arch::X86 => R_386_TLS_DTPMOD32,
+            Arch::Ppc64 => ppc64::R_PPC64_DTPMOD64,
         }
     }
     /// Dynamic relocation writing the in-block-offset half of a tls_index.
@@ -167,6 +183,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_TLS_DTPREL64,
             Arch::Riscv64 => R_RISCV_TLS_DTPREL64,
             Arch::X86 => R_386_TLS_DTPOFF32,
+            Arch::Ppc64 => ppc64::R_PPC64_DTPREL64,
         }
     }
     /// Bias applied to a DTV-relative TLS offset.
@@ -179,6 +196,8 @@ impl Arch {
         match self {
             Arch::X86_64 | Arch::Aarch64 | Arch::X86 => 0,
             Arch::Riscv64 => 0x800,
+            // PowerPC's bias is 0x8000, for its 16-bit signed displacements.
+            Arch::Ppc64 => ppc64::DTP_OFFSET,
         }
     }
     /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes on
@@ -187,6 +206,9 @@ impl Arch {
         match self {
             Arch::X86_64 | Arch::X86 => 16,
             Arch::Aarch64 | Arch::Riscv64 => 32,
+            // ppc64's tail and resolver; its lazy-binding stubs grow with the
+            // PLT, so the section is sized by `plt_header_size` instead.
+            Arch::Ppc64 => 60,
         }
     }
     /// Number of reserved leading .got.plt entries. x86-64/aarch64 reserve 3
@@ -195,7 +217,8 @@ impl Arch {
     pub fn got_plt_reserved(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Aarch64 | Arch::X86 => 3,
-            Arch::Riscv64 => 2,
+            // ppc64 (ELFv2) reserves 2 as well: resolver and link_map.
+            Arch::Riscv64 | Arch::Ppc64 => 2,
         }
     }
 }
@@ -882,9 +905,10 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
         }
         // Fixed-width instructions: a whole number of no-ops, and anything
         // left over (which a 4-byte-aligned section never has) stays zero.
-        Arch::Aarch64 | Arch::Riscv64 => {
+        Arch::Aarch64 | Arch::Riscv64 | Arch::Ppc64 => {
             let nop: [u8; 4] = match arch {
                 Arch::Aarch64 => 0xd503_201fu32.to_le_bytes(),
+                Arch::Ppc64 => ppc64::NOP.to_le_bytes(),
                 _ => 0x0000_0013u32.to_le_bytes(),
             };
             let mut chunks = dst.chunks_exact_mut(4);

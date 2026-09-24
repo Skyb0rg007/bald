@@ -166,6 +166,8 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
         Arch::Aarch64 => tls.vaddr - align_up(TCB_SIZE_AARCH64, tls.align),
         Arch::X86_64 | Arch::X86 => align_up(tls.vaddr + tls.memsz, tls.align),
         Arch::Riscv64 => tls.vaddr,
+        // Variant 1 with PowerPC's bias: r13 sits 0x7000 past the block.
+        Arch::Ppc64 => tls.vaddr + 0x7000,
     };
     (Some(tls), tp_addr)
 }

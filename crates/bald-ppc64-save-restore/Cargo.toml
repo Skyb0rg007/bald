@@ -1,0 +1,17 @@
+[package]
+name = "bald-ppc64-save-restore"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
+bald-input-scan = { path = "../bald-input-scan" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true

@@ -61,7 +61,8 @@ pub(super) fn write_iplt(
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
         return Ok(());
     };
-    if layout.iplt_resolvers.is_empty() {
+    // ppc64 keeps them in .rela.dyn (see the layout's IFUNC routing).
+    if layout.iplt_resolvers.is_empty() || layout.arch == Arch::Ppc64 {
         return Ok(());
     }
     let Some(ifunc_sections) = layout.ifunc_sections else {
@@ -178,8 +179,11 @@ fn write_imports_and_ifuncs(
         )?;
     }
     // A static PIE has no loader or JMPREL reader, so its IFUNC records ride
-    // in `.rela.dyn`, where startup's own relocation loop finds them.
-    if dynamic.rela_plt_sec.is_none() && !layout.iplt_resolvers.is_empty() {
+    // in `.rela.dyn`, where startup's own relocation loop finds them; so do
+    // ppc64's, whose loader never reads JMPREL for them.
+    if (dynamic.rela_plt_sec.is_none() || layout.arch == Arch::Ppc64)
+        && !layout.iplt_resolvers.is_empty()
+    {
         let Some(ifunc_sections) = layout.ifunc_sections else {
             return Ok(());
         };

@@ -387,6 +387,8 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
             // every such link failed on an undefined symbol.
             | b"_TLS_MODULE_BASE_"
             | b"__global_pointer$"
+            // ppc64's TOC pointer: `.got` + 0x8000, what r2 holds.
+            | b".TOC."
             | b"_DYNAMIC"
             | b"__rela_iplt_start"
             | b"__rela_iplt_end"

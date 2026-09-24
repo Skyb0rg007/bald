@@ -101,7 +101,16 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
         let word = layout.arch.word_size();
         let slot_addr = igot.addr + i as u64 * word;
         let stub = (iplt.offset + i as u64 * 16) as usize;
-        if layout.arch == Arch::Riscv64 {
+        if layout.arch == Arch::Ppc64 {
+            bald_output_plt_ppc64::write_iplt_stub(
+                out,
+                iplt,
+                layout.resolvers.len(),
+                i,
+                slot_addr,
+                layout.got_base,
+            );
+        } else if layout.arch == Arch::Riscv64 {
             // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
             // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
             // loading the resolver-filled .igot slot.

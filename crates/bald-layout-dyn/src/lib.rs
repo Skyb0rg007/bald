@@ -220,12 +220,19 @@ pub fn build_dynamic_shape(
         )?)
     };
 
+    // ppc64's PLT entries never stand for their functions' addresses (see
+    // the import classification), so none of them is a base-relative value.
+    let no_address_plts = rustc_hash::FxHashMap::default();
     let base_relative_dynamic = dynamic
         .metadata()
         .map(|info| bald_reloc::BaseRelativeDynamic {
             preemptible: &info.preemptible,
             shared: info.shared,
-            plt_map: &info.plt_map,
+            plt_map: if opts.output.arch == bald_elf::Arch::Ppc64 {
+                &no_address_plts
+            } else {
+                &info.plt_map
+            },
             copies: &info.copies,
         });
     finalize_global_flags(
@@ -263,6 +270,7 @@ pub fn build_dynamic_shape(
         dynamic.metadata().is_some(),
         opts.output.shared,
         !dsos.is_empty(),
+        opts.output.arch,
     );
     let dyn_info = dynamic.into_metadata().map(|metadata| {
         configure_dynamic_sections(
@@ -282,7 +290,13 @@ pub fn build_dynamic_shape(
         )
     });
     let ifunc_sections = configure_ifunc_sections(outsecs, &iplt, ifunc_routing, opts.output.arch);
-    let got_sec = configure_got_section(outsecs, &got, resolution, dyn_info.is_some());
+    let got_sec = configure_got_section(
+        outsecs,
+        &got,
+        resolution,
+        dyn_info.is_some(),
+        opts.output.arch,
+    );
 
     Ok(DynShape {
         got,

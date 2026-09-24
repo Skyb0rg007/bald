@@ -69,6 +69,10 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
                     b".dynamic" => 32,
                     b".data.rel.ro" => 32,
                     b".got" => 32, // writable in dynamic executables
+                    // ppc64's TOC data, reached from r2 = .got + 0x8000 with a
+                    // 16-bit displacement: it must follow .got (the name
+                    // sorts right after it within the rank).
+                    b".toc" => 32,
                     b".got.plt" => 33,
                     b".data" => 35,
                     _ => 36,
