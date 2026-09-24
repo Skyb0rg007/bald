@@ -761,6 +761,7 @@ fn complete_link(
             .map_err(|error| anyhow::Error::new(error).context("cannot signal completed link"))
             .with_kind(ErrorKind::Environment)?;
     }
+    bald_special_output::discard();
     Ok(())
 }
 

@@ -17,6 +17,8 @@ use std::sync::OnceLock;
 struct Redirect {
     target: PathBuf,
     temporary: PathBuf,
+    /// The target is `/dev/null`, which discards whatever is written to it.
+    null: bool,
 }
 
 static REDIRECT: OnceLock<Redirect> = OnceLock::new();
@@ -34,7 +36,21 @@ pub fn redirect(output: &mut PathBuf) {
     let temporary =
         std::env::temp_dir().join(format!("bald-output-{}-{nanos}", std::process::id()));
     let target = std::mem::replace(output, temporary.clone());
-    let _ = REDIRECT.set(Redirect { target, temporary });
+    let null = is_null(&target);
+    let _ = REDIRECT.set(Redirect {
+        target,
+        temporary,
+        null,
+    });
+}
+
+/// `/dev/null` itself, under whatever name: the same device node.
+fn is_null(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    match (std::fs::metadata(path), std::fs::metadata("/dev/null")) {
+        (Ok(path), Ok(null)) => (path.dev(), path.ino()) == (null.dev(), null.ino()),
+        _ => false,
+    }
 }
 
 /// An existing path that is neither a regular file nor a directory: a
@@ -50,14 +66,15 @@ pub fn redirected() -> bool {
 }
 
 /// After a successful link: write the finished image through the original
-/// path, then remove the temporary file.
+/// path — except to `/dev/null`, where the bytes would go nowhere. The
+/// caller then removes the temporary file with `discard`, once the link is
+/// reported done: freeing a large file's pages is not the build's to wait
+/// for.
 pub fn finish() -> Result<()> {
-    let Some(redirect) = REDIRECT.get() else {
-        return Ok(());
-    };
-    let result = copy_into(&redirect.temporary, &redirect.target);
-    discard();
-    result
+    match REDIRECT.get() {
+        Some(redirect) if !redirect.null => copy_into(&redirect.temporary, &redirect.target),
+        _ => Ok(()),
+    }
 }
 
 /// After a failed link, or once the bytes are delivered.
