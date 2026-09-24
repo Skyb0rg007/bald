@@ -229,7 +229,9 @@ pub fn build_dynamic_shape(
             preemptible: &info.preemptible,
             shared: info.shared,
             plt_map: match opts.output.arch {
-                bald_elf::Arch::Ppc64 | bald_elf::Arch::Ppc32 => &address_plts,
+                bald_elf::Arch::Ppc64 | bald_elf::Arch::Ppc64V1 | bald_elf::Arch::Ppc32 => {
+                    &address_plts
+                }
                 _ => &info.plt_map,
             },
             copies: &info.copies,

@@ -246,8 +246,28 @@ pub fn record_local_entries(files: &[FileRef], resolution: &Resolution, flags: &
         });
 }
 
+/// The Power10 forms: PC-relative, TOC-less code that only ELFv2 defines.
+fn power10(rtype: u32) -> bool {
+    matches!(
+        rtype,
+        R_PPC64_REL24_NOTOC
+            | R_PPC64_PLTSEQ_NOTOC
+            | R_PPC64_PLTCALL_NOTOC
+            | R_PPC64_PCREL_OPT
+            | R_PPC64_PCREL34
+            | R_PPC64_GOT_PCREL34
+            | R_PPC64_PLT_PCREL34
+            | R_PPC64_PLT_PCREL34_NOTOC
+            | R_PPC64_TPREL34
+            | R_PPC64_DTPREL34
+            | R_PPC64_GOT_TLSGD_PCREL34
+            | R_PPC64_GOT_TLSLD_PCREL34
+            | R_PPC64_GOT_TPREL_PCREL34
+    )
+}
+
 #[doc(hidden)]
-pub fn scan_file_ppc64(
+pub fn scan_file_ppc64<A: Abi>(
     context: &ScanInputs<'_>,
     file_idx: FileId,
     obj: &ObjectFile,
@@ -288,6 +308,13 @@ pub fn scan_file_ppc64(
         let mut relaxed_call = None;
         for (ri, rela) in relas.iter().enumerate() {
             let rtype = rela.rtype();
+            if A::V1 && power10(rtype) {
+                return Err(bald_error::unsupported(format!(
+                    "{}: {} is Power10 code, which the big-endian ELFv1 ABI does not have",
+                    obj.name,
+                    name(rtype)
+                )));
+            }
             if inert(rtype) {
                 continue;
             }
@@ -303,7 +330,9 @@ pub fn scan_file_ppc64(
             }
             let mut markers = || *has_markers.get_or_insert_with(|| section_has_tls_markers(relas));
             match rtype {
-                R_PPC64_ADDR64 => {
+                // ELFv1's descriptors hold the TOC pointer as an absolute
+                // word, pointed at `.TOC.` when the object was read.
+                R_PPC64_ADDR64 | R_PPC64_TOC => {
                     abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
                     if let Some(g) = dso {
                         imports.push((g, ImportKind::AbsRef));

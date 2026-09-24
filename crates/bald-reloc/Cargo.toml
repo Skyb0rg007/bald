@@ -23,6 +23,7 @@ bald-reloc-scan-arm = { path = "../bald-reloc-scan-arm" }
 bald-reloc-scan-x86-64 = { path = "../bald-reloc-scan-x86-64" }
 bald-reloc-scan-ppc64 = { path = "../bald-reloc-scan-ppc64" }
 bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 
 [lints]
 workspace = true

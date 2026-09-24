@@ -206,7 +206,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
     // ppc64 code reaches data through `.toc` pointers, and ppc32 `-fPIC`
     // code through `.got2` ones, which take symbolic relocations as a GOT
     // would; only a direct access needs a copy (GNU ld and mold agree).
-    let pointers = matches!(arch, Arch::Ppc64 | Arch::Ppc32);
+    let pointers = arch.is_ppc64() || arch == Arch::Ppc32;
     let copied = candidate.flags.direct || (candidate.flags.abs_ref && !pointers);
     if candidate.symbol_type == STT_OBJECT && copied {
         if candidate.size == 0 {
@@ -216,7 +216,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
             );
         }
         Ok(Slot::Copy)
-    } else if arch == Arch::Ppc64 || (pointers && !candidate.flags.direct) {
+    } else if arch.is_ppc64() || (pointers && !candidate.flags.direct) {
         // A ppc64 PLT stub is no function's address: it saves r2 for a caller
         // that reloads it, and reads the target through this module's TOC. An
         // address-taking reference gets a symbolic relocation instead, and

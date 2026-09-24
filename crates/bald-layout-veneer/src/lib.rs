@@ -129,14 +129,19 @@ fn calls_into(
                     continue;
                 }
                 if let Some(ppc64) = layout.ppc64 {
-                    ppc64.section_calls(file_idx, obj, obj.relas_for(shndx)?, |at, target| {
-                        let site = sec_addr + at;
-                        calls.push(Call {
-                            out_sec,
-                            site,
-                            target,
-                        })
-                    })?;
+                    ppc64.with_files(files).section_calls(
+                        file_idx,
+                        obj,
+                        obj.relas_for(shndx)?,
+                        |at, target| {
+                            let site = sec_addr + at;
+                            calls.push(Call {
+                                out_sec,
+                                site,
+                                target,
+                            })
+                        },
+                    )?;
                     continue;
                 }
                 for rela in obj.relas_for(shndx)? {

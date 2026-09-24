@@ -105,6 +105,10 @@ name = "ppc64"
 path = "tests/ppc64.rs"
 
 [[test]]
+name = "ppc64be"
+path = "tests/ppc64be.rs"
+
+[[test]]
 name = "aarch64_features"
 path = "tests/aarch64/features.rs"
 

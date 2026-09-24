@@ -83,7 +83,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         put(output, section_start, layout.dynamic_addr);
     }
     // The psABI's reserved `.got[0]`: the TOC pointer, a link-time value.
-    if layout.arch == Arch::Ppc64 && section_size >= word {
+    if layout.arch.is_ppc64() && section_size >= word {
         put(output, section_start, output_section.addr + 0x8000);
     }
     for &(entry, got_offset) in &layout.got.entries {

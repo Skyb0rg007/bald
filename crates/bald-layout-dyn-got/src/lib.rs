@@ -25,7 +25,8 @@ impl IfuncRouting {
         // SPARC's loader rewrites `.plt` at start-up whenever JMPREL is
         // present, which it would do to a `.plt` that does not exist.
         let jmprel = loader_present
-            && !matches!(arch, Arch::Arm | Arch::Ppc64 | Arch::Sparc64 | Arch::Ppc32)
+            && !matches!(arch, Arch::Arm | Arch::Sparc64 | Arch::Ppc32)
+            && !arch.is_ppc64()
             && !arch.is_loongarch();
         Self {
             in_jmprel: jmprel,
@@ -52,6 +53,7 @@ pub fn configure_ifunc_sections(
     // ppc64 has an address stub and two call stubs per IFUNC.
     outsecs.secs[iplt_section.index()].size = match arch {
         Arch::Ppc64 => bald_elf_ppc64::iplt_size(count),
+        Arch::Ppc64V1 => bald_elf_ppc64::v1_iplt_size(count),
         // SPARC's canonical stubs call bodies placed after them.
         Arch::Sparc64 => bald_elf_sparc64::iplt_size(count),
         Arch::Ppc32 => count * bald_elf_ppc32::PLT_ENTRY_SIZE,
@@ -60,7 +62,12 @@ pub fn configure_ifunc_sections(
 
     let igot_section = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     outsecs.secs[igot_section.index()].align = word;
-    outsecs.secs[igot_section.index()].size = count * word;
+    // An ELFv1 slot is a function descriptor, which the loader fills.
+    let slot = match arch {
+        Arch::Ppc64V1 => bald_elf_ppc64::V1_DESCRIPTOR,
+        _ => word,
+    };
+    outsecs.secs[igot_section.index()].size = count * slot;
 
     let rela_iplt = if routing.in_jmprel || routing.in_rela_dyn {
         None
@@ -108,12 +115,12 @@ pub fn configure_got_section(
 }
 
 /// Dynamic tags a PLT brings beyond the common four: ppc64's
-/// `DT_PPC64_GLINK` (lazy binding needs it) and `DT_PPC64_OPT`, ppc32's
-/// `DT_PPC_GOT`.
+/// `DT_PPC64_GLINK` (lazy binding needs it) and ELFv2's `DT_PPC64_OPT`,
+/// ppc32's `DT_PPC_GOT`.
 pub const fn plt_tags(arch: Arch) -> u64 {
     match arch {
         Arch::Ppc64 => 2,
-        Arch::Ppc32 => 1,
+        Arch::Ppc64V1 | Arch::Ppc32 => 1,
         _ => 0,
     }
 }

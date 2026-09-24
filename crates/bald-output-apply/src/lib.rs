@@ -69,7 +69,7 @@ pub fn apply_relocations<'link>(
     }
     // ppc64 applies a section as a unit too: a relaxed TLS call carries a
     // marker and a call relocation of which only the marker may act.
-    if layout.arch == Arch::Ppc64 {
+    if layout.arch.is_ppc64() {
         return bald_output_apply_ppc64::apply_section(job, dst, obj, resolution, layout, src);
     }
     // LoongArch relaxation rewrites instruction pairs, so it too walks a

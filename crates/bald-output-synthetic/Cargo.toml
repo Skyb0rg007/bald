@@ -11,6 +11,7 @@ bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-output-plt-ppc64 = { path = "../bald-output-plt-ppc64" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-output-bytes = { path = "../bald-output-bytes" }
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-aarch64-errata = { path = "../bald-aarch64-errata" }

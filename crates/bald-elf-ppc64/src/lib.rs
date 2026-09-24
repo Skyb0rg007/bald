@@ -1,11 +1,83 @@
-//! 64-bit PowerPC, ELFv2 ABI (little-endian `powerpc64le`): relocation
-//! numbers, the psABI's header, symbol and dynamic-tag constants, and the
-//! instruction fields relocation, PLT and relaxation writers patch.
-//!
-//! Only ELFv2 is a bald target. Big-endian ELFv1, with its function
-//! descriptors in `.opd`, is refused by the reader before any of this runs.
+//! 64-bit PowerPC: relocation numbers, the psABI's header, symbol and
+//! dynamic-tag constants, and the instruction fields relocation, PLT and
+//! relaxation writers patch, for both of bald's ABIs — little-endian ELFv2
+//! (`powerpc64le`) and big-endian ELFv1 (`powerpc64`, function descriptors
+//! in `.opd`). `Abi` names the one a monomorphized writer serves.
 #![no_std]
 #![forbid(unsafe_code)]
+
+/// One ppc64 ABI and the byte order it comes in: ELFv2 is little-endian and
+/// ELFv1 big-endian, as every Linux distribution ships them. The writers
+/// are generic over it, so neither pays for the other's tests.
+pub trait Abi: Copy + 'static {
+    /// ELFv1: functions are called through descriptors, and the TOC save
+    /// slot is `40(r1)`.
+    const V1: bool;
+    /// The instruction that saves r2 before leaving this module, and the
+    /// one the caller's `nop` becomes to reload it.
+    const SAVE_R2: u32 = if Self::V1 { STD_R2_40_R1 } else { STD_R2_24_R1 };
+    const RESTORE_R2: u32 = if Self::V1 { LD_R2_40_R1 } else { LD_R2_24_R1 };
+    fn get16(b: &[u8]) -> u16;
+    fn put16(b: &mut [u8], v: u16);
+    fn get32(b: &[u8]) -> u32;
+    fn put32(b: &mut [u8], v: u32);
+    fn put64(b: &mut [u8], v: u64);
+}
+
+/// Little-endian ELFv2.
+#[derive(Clone, Copy)]
+pub struct V2;
+/// Big-endian ELFv1.
+#[derive(Clone, Copy)]
+pub struct V1;
+
+impl Abi for V2 {
+    const V1: bool = false;
+    #[inline(always)]
+    fn get16(b: &[u8]) -> u16 {
+        u16::from_le_bytes([b[0], b[1]])
+    }
+    #[inline(always)]
+    fn put16(b: &mut [u8], v: u16) {
+        b[..2].copy_from_slice(&v.to_le_bytes());
+    }
+    #[inline(always)]
+    fn get32(b: &[u8]) -> u32 {
+        u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+    }
+    #[inline(always)]
+    fn put32(b: &mut [u8], v: u32) {
+        b[..4].copy_from_slice(&v.to_le_bytes());
+    }
+    #[inline(always)]
+    fn put64(b: &mut [u8], v: u64) {
+        b[..8].copy_from_slice(&v.to_le_bytes());
+    }
+}
+
+impl Abi for V1 {
+    const V1: bool = true;
+    #[inline(always)]
+    fn get16(b: &[u8]) -> u16 {
+        u16::from_be_bytes([b[0], b[1]])
+    }
+    #[inline(always)]
+    fn put16(b: &mut [u8], v: u16) {
+        b[..2].copy_from_slice(&v.to_be_bytes());
+    }
+    #[inline(always)]
+    fn get32(b: &[u8]) -> u32 {
+        u32::from_be_bytes([b[0], b[1], b[2], b[3]])
+    }
+    #[inline(always)]
+    fn put32(b: &mut [u8], v: u32) {
+        b[..4].copy_from_slice(&v.to_be_bytes());
+    }
+    #[inline(always)]
+    fn put64(b: &mut [u8], v: u64) {
+        b[..8].copy_from_slice(&v.to_be_bytes());
+    }
+}
 
 pub const EM_PPC64: u16 = 21;
 /// e_flags bits naming the ABI version: 1 is ELFv1, 2 ELFv2, 0 unspecified
@@ -136,6 +208,9 @@ pub const R_PPC64_DTPREL34: u32 = 147;
 pub const R_PPC64_GOT_TLSGD_PCREL34: u32 = 148;
 pub const R_PPC64_GOT_TLSLD_PCREL34: u32 = 149;
 pub const R_PPC64_GOT_TPREL_PCREL34: u32 = 150;
+/// ELFv1's IFUNC relocation for a descriptor slot: the loader calls the
+/// resolver and copies the descriptor it returns.
+pub const R_PPC64_JMP_IREL: u32 = 247;
 pub const R_PPC64_IRELATIVE: u32 = 248;
 pub const R_PPC64_REL16: u32 = 249;
 pub const R_PPC64_REL16_LO: u32 = 250;
@@ -150,6 +225,9 @@ pub const STD_R2_24_R1: u32 = 0xf841_0018;
 /// `ld r2, 24(r1)`: what the `nop` after a call through a stub becomes, so
 /// the caller gets its own TOC pointer back.
 pub const LD_R2_24_R1: u32 = 0xe841_0018;
+/// ELFv1's TOC save slot is `40(r1)`.
+pub const STD_R2_40_R1: u32 = 0xf841_0028;
+pub const LD_R2_40_R1: u32 = 0xe841_0028;
 pub const MTCTR_R12: u32 = 0x7d89_03a6;
 pub const BCTR: u32 = 0x4e80_0420;
 /// `add r3, r3, r13`: a general-dynamic call relaxed to initial-exec.
@@ -222,16 +300,20 @@ pub const fn preserves_r2(st_other: u8) -> bool {
 }
 
 /// Store a 34-bit displacement into a Power10 prefixed instruction: the high
-/// 18 bits in the prefix word, the low 16 in the suffix. Both words are
-/// little-endian in `pair`, prefix first.
+/// 18 bits in the prefix word, the low 16 in the suffix. Both words are in
+/// the ABI's byte order in `pair`, prefix first.
 #[inline]
-pub fn patch34(pair: &mut [u8], v: u64) {
-    let prefix = u32::from_le_bytes([pair[0], pair[1], pair[2], pair[3]]);
-    let suffix = u32::from_le_bytes([pair[4], pair[5], pair[6], pair[7]]);
-    let prefix = (prefix & 0xfffc_0000) | ((v >> 16) as u32 & 0x3_ffff);
-    let suffix = (suffix & 0xffff_0000) | (v as u32 & 0xffff);
-    pair[..4].copy_from_slice(&prefix.to_le_bytes());
-    pair[4..8].copy_from_slice(&suffix.to_le_bytes());
+pub fn patch34<A: Abi>(pair: &mut [u8], v: u64) {
+    let prefix = A::get32(&pair[..4]);
+    let suffix = A::get32(&pair[4..8]);
+    A::put32(
+        &mut pair[..4],
+        (prefix & 0xfffc_0000) | ((v >> 16) as u32 & 0x3_ffff),
+    );
+    A::put32(
+        &mut pair[4..8],
+        (suffix & 0xffff_0000) | (v as u32 & 0xffff),
+    );
 }
 
 /// Does a 34-bit signed displacement hold `v`?
@@ -318,6 +400,50 @@ pub const fn iplt_size(count: u64) -> u64 {
 /// The IFUNC count of an `.iplt` of `size` bytes.
 pub const fn iplt_count(size: u64) -> u64 {
     size.saturating_sub(48) / 48
+}
+
+/// ELFv1's `.plt` has the same landmarks at other sizes: a 16-byte tail
+/// (`ld r12, 0(r11); ld r2, 8(r11); mtctr r12; bctr`, r11 pointing at the
+/// callee's descriptor), mold's 44-byte resolver, then the glink stubs
+/// (`li r0, i; b resolver`, or `lis; ori; b` from index 0x8000 on, the
+/// strides glibc steps through), and 16-byte aligned, the call stubs
+/// `std r2, 40(r1); addis r11, r2, slot@toc@ha; addi r11, r11, slot@toc@l;
+/// b tail`. The first glink stub is at `PLT_GLINK` in both ABIs.
+pub const V1_PLT_RESOLVER: u64 = 16;
+pub const V1_PLT_RESOLVER_SIZE: u64 = 44;
+const _: () = assert!(V1_PLT_RESOLVER + V1_PLT_RESOLVER_SIZE == PLT_GLINK);
+
+/// Offset of glink stub `i` from the first.
+pub const fn v1_glink_offset(i: u64) -> u64 {
+    if i < 0x8000 {
+        8 * i
+    } else {
+        8 * 0x8000 + 12 * (i - 0x8000)
+    }
+}
+
+/// Bytes ahead of the first call stub in an ELFv1 PLT of `count` entries.
+pub const fn v1_plt_header_size(count: u64) -> u64 {
+    (PLT_GLINK + v1_glink_offset(count)).next_multiple_of(16)
+}
+
+/// ELFv1 `.got.plt` (the psABI's `.plt`): descriptor slots the loader fills,
+/// the first reserved for its resolver and link map.
+pub const V1_DESCRIPTOR: u64 = 24;
+pub const fn v1_got_plt_size(count: u64) -> u64 {
+    V1_DESCRIPTOR * (count + 1)
+}
+
+/// ELFv1 `.iplt`: one call stub per IFUNC, of the PLT stubs' shape, then
+/// their shared tail. The IFUNC's address is its `.igot` descriptor slot
+/// (`R_PPC64_JMP_IREL`), which a pointer can be called through from any
+/// module, so no address stub is needed.
+pub const fn v1_iplt_size(count: u64) -> u64 {
+    16 * count + 16
+}
+/// The IFUNC count of an ELFv1 `.iplt` of `size` bytes.
+pub const fn v1_iplt_count(size: u64) -> u64 {
+    size.saturating_sub(16) / 16
 }
 
 /// `DT_PPC64_GLINK`: glibc reads its lazy stubs from 32 bytes past it.
@@ -436,6 +562,7 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
         R_PPC64_GOT_TLSGD_PCREL34 => "R_PPC64_GOT_TLSGD_PCREL34",
         R_PPC64_GOT_TLSLD_PCREL34 => "R_PPC64_GOT_TLSLD_PCREL34",
         R_PPC64_GOT_TPREL_PCREL34 => "R_PPC64_GOT_TPREL_PCREL34",
+        R_PPC64_JMP_IREL => "R_PPC64_JMP_IREL",
         R_PPC64_IRELATIVE => "R_PPC64_IRELATIVE",
         R_PPC64_REL16 => "R_PPC64_REL16",
         R_PPC64_REL16_LO => "R_PPC64_REL16_LO",
@@ -481,7 +608,7 @@ mod tests {
     fn prefixed_displacements_split_across_both_words() {
         // pld r12, 0(0), 1 with stale displacement bits in both words.
         let mut pair = [0xff, 0xff, 0x13, 0x04, 0xff, 0xff, 0x80, 0xe5];
-        patch34(&mut pair, 0x2_1234_5678);
+        patch34::<V2>(&mut pair, 0x2_1234_5678);
         assert_eq!(
             u32::from_le_bytes(pair[..4].try_into().unwrap()),
             0x0412_1234

@@ -13,6 +13,7 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 bytemuck.workspace = true
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-relr = { path = "../bald-elf-relr" }
 bald-error = { path = "../bald-error" }

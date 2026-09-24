@@ -7,10 +7,14 @@
 //! provides them the way a library would, as an archive member appended to
 //! every ppc64 link and extracted only if some object names one of them —
 //! so a link that does not use them carries neither their code nor their
-//! symbols. The instructions are mold's (and GCC's `crtsavres`).
+//! symbols. The instructions are mold's (and GCC's `crtsavres`). ELFv1
+//! calls them the same way, straight to their code: a big-endian link gets
+//! the same member with big-endian instructions, already in the transcoded
+//! form every big-endian input takes.
 
 use anyhow::Result;
-use bald_elf::{ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ET_REL, EV_CURRENT, SHF_ALLOC, SHF_EXECINSTR};
+use bald_elf::{EI_TRANSCODED_MSB, SHF_ALLOC, SHF_EXECINSTR};
+use bald_elf::{ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, ET_REL, EV_CURRENT};
 use bald_elf::{SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL, STT_FUNC};
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_input_storage::LinkStorage;
@@ -205,13 +209,19 @@ const ROUTINES: [(&str, u32); 180] = [
 pub const MEMBER_NAME: &str = "<bald: ppc64 register save/restore routines>";
 
 /// The relocatable object that defines every routine, each a hidden global
-/// function at its offset in one `.text` section.
-pub fn object() -> Vec<u8> {
+/// function at its offset in one `.text` section: little-endian ELFv2, or
+/// the transcoded image of a big-endian ELFv1 one (little-endian tables,
+/// big-endian code).
+pub fn object(big_endian: bool) -> Vec<u8> {
     let mut code = Vec::with_capacity(ROUTINES.len() * 4);
     let mut strtab = vec![0u8];
     let mut symbols: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
     for (index, &(label, insn)) in ROUTINES.iter().enumerate() {
-        code.extend_from_slice(&insn.to_le_bytes());
+        code.extend_from_slice(&if big_endian {
+            insn.to_be_bytes()
+        } else {
+            insn.to_le_bytes()
+        });
         if label.is_empty() {
             continue;
         }
@@ -269,6 +279,9 @@ pub fn object() -> Vec<u8> {
     ident[4] = ELFCLASS64;
     ident[5] = ELFDATA2LSB;
     ident[6] = EV_CURRENT;
+    if big_endian {
+        ident[EI_TRANSCODED_MSB] = ELFDATA2MSB;
+    }
     let ehdr = Ehdr {
         e_ident: ident,
         e_type: ET_REL,
@@ -277,8 +290,8 @@ pub fn object() -> Vec<u8> {
         e_entry: 0,
         e_phoff: 0,
         e_shoff: sh_off as u64,
-        // ELFv2.
-        e_flags: 2,
+        // The ABI version: ELFv1 or ELFv2.
+        e_flags: if big_endian { 1 } else { 2 },
         e_ehsize: ehdr_size as u16,
         e_phentsize: 0,
         e_phnum: 0,
@@ -296,12 +309,18 @@ pub fn object() -> Vec<u8> {
     out
 }
 
-/// The machine an input was built for, from its ELF header.
-fn machine(data: &[u8]) -> Option<u16> {
-    if !data.starts_with(&ELF_MAGIC) || data.get(5) != Some(&ELFDATA2LSB) {
+/// The machine an input was built for, and its byte order, from its ELF
+/// header.
+fn machine(data: &[u8]) -> Option<(u16, bool)> {
+    if !data.starts_with(&ELF_MAGIC) {
         return None;
     }
-    Some(u16::from_le_bytes([*data.get(18)?, *data.get(19)?]))
+    let bytes = [*data.get(18)?, *data.get(19)?];
+    match *data.get(5)? {
+        ELFDATA2LSB => Some((u16::from_le_bytes(bytes), false)),
+        ELFDATA2MSB => Some((u16::from_be_bytes(bytes), true)),
+        _ => None,
+    }
 }
 
 /// Offer the routines to a ppc64 link as a trailing archive member. A link
@@ -311,15 +330,15 @@ pub fn append_member<'link>(
     raw: &mut Vec<RawInput<'link>>,
 ) -> Result<()> {
     let first = raw.iter().find_map(|input| match input {
-        RawInput::Object(object) => Some(object.e_machine),
+        RawInput::Object(object) => Some((object.e_machine, object.big_endian)),
         RawInput::Member(member) => machine(member.data),
-        RawInput::Dso(dso) => Some(dso.e_machine),
+        RawInput::Dso(dso) => Some((dso.e_machine, dso.big_endian)),
         RawInput::Lto(_) => None,
     });
-    if first != Some(bald_elf_ppc64::EM_PPC64) {
+    let Some((bald_elf_ppc64::EM_PPC64, big_endian)) = first else {
         return Ok(());
-    }
-    let data: &'link [u8] = storage.retain(object());
+    };
+    let data: &'link [u8] = storage.retain(object(big_endian));
     let scan = bald_input_scan::scan_member_retained(storage, MEMBER_NAME, data)?;
     raw.push(RawInput::Member(storage.with_arena(|arena| {
         arena.boxed(MemberUnit {
@@ -351,8 +370,20 @@ mod tests {
 
     #[test]
     fn the_object_parses_as_ppc64_elfv2() {
-        let data = super::object();
-        assert_eq!(super::machine(&data), Some(bald_elf_ppc64::EM_PPC64));
+        let data = super::object(false);
+        assert_eq!(
+            super::machine(&data),
+            Some((bald_elf_ppc64::EM_PPC64, false))
+        );
         assert_eq!(&data[..4], b"\x7fELF");
+    }
+
+    #[test]
+    fn the_big_endian_object_is_transcoded_elfv1_with_big_endian_code() {
+        let data = super::object(true);
+        assert_eq!(data[bald_elf::EI_TRANSCODED_MSB], bald_elf::ELFDATA2MSB);
+        assert_eq!(u32::from_le_bytes(data[48..52].try_into().unwrap()), 1);
+        // `.text` starts right after the header: `std r14,-144(r1)`.
+        assert_eq!(&data[64..68], &0xf9c1_ff70u32.to_be_bytes());
     }
 }
