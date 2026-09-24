@@ -94,7 +94,7 @@ fn archive_input_format<'input>(
     path: &'input Path,
     elf_arch: &mut Option<ElfArch>,
 ) -> Detection<'input> {
-    let data = match std::fs::read(path) {
+    let data = match std::fs::read(bald_chroot::resolve(path)) {
         Ok(data) => data,
         Err(source) => {
             return Detection::Unreadable(UnreadableInput { path, source });
@@ -189,7 +189,7 @@ fn detect_inner<'input>(
             saw_module_definition = true;
             continue;
         }
-        let mut file = match std::fs::File::open(path) {
+        let mut file = match std::fs::File::open(bald_chroot::resolve(path)) {
             Ok(file) => file,
             Err(source) => {
                 return Detection::Unreadable(UnreadableInput { path, source });

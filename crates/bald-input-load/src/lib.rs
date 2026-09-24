@@ -315,7 +315,8 @@ fn mmap_input_meta_impl<'link>(
     size_hint: Option<usize>,
 ) -> Result<(&'link [u8], u64)> {
     let path = &*remapped(context, path);
-    let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let file = File::open(bald_chroot::resolve(path))
+        .with_context(|| format!("cannot open {}", path.display()))?;
     // Cache-enabled links already need metadata for the identity ledger. A
     // large-file-shaped cold link may request it too: one fstat then chooses
     // exact-read vs mmap, and the known mmap length suppresses memmap2's own
@@ -344,7 +345,8 @@ fn mmap_input_meta_impl<'link>(
 }
 
 /// `--remap-inputs`: a rule set that rewrites an input path just before it is
-/// opened.
+/// opened. The result is still a logical path: `--chroot` rebases it only at
+/// the open, so dependency records and diagnostics keep the logical name.
 fn remapped<'a>(context: &InputContext<'_>, path: &'a Path) -> std::borrow::Cow<'a, Path> {
     match context.remap.as_ref().and_then(|remap| remap(path)) {
         Some(to) => {
@@ -362,7 +364,8 @@ pub fn mmap_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&
         return mmap_input_meta(context, path).map(|(data, _)| data);
     }
     let path = &*remapped(context, path);
-    let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let file = File::open(bald_chroot::resolve(path))
+        .with_context(|| format!("cannot open {}", path.display()))?;
     mmap_opened(context, path, &file, None, None)
 }
 

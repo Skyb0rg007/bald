@@ -124,6 +124,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.diagnostics.separate_debug_file =
                 Some(PathBuf::from(&s["--separate-debug-file=".len()..]));
         }
+        "--repro" | "-repro" => state.common.repro = true,
+        // The root is installed by the scan before parsing (so it covers
+        // files named earlier on the line); this covers direct callers.
+        "--chroot" | "-chroot" => bald_chroot::install(next(arg)?),
+        // mold's --detach releases the build before writing the separate
+        // debug file. bald's .gnu_debuglink CRC is computed from the finished
+        // debug image, so the image exists before the main output is final;
+        // all a detach could move is its write, whose failure could then no
+        // longer be reported. Both spellings describe the same output.
+        "--detach" | "-detach" | "--no-detach" | "-no-detach" => {}
         "--reproduce" => state.common.reproduce = Some(PathBuf::from(next(arg)?.to_string())),
         s if s.starts_with("--reproduce=") => {
             state.common.reproduce = Some(PathBuf::from(&s["--reproduce=".len()..]))

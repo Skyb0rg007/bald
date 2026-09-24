@@ -704,5 +704,8 @@ OPTIONS:
     /DEF:<file>          Read exports from a PE module-definition file
     /OPT:REF|NOREF       Enable/disable PE COMDAT garbage collection (--gc-sections)
     --no-fork       Do not fork (fork hides teardown latency from the caller)
-    --stats         Print per-phase timing to stderr
+    --stats, --perf Print per-phase timing to stderr
+    --chroot <dir>  Look up absolute paths under <dir>
+    --repro         Write a reproducer tar to <output>.repro.tar
+    -run <cmd> ...  Run a build with bald standing in for ld (first argument only)
     -v, --version   Print version";

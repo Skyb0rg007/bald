@@ -5,6 +5,12 @@ use bald_args_common::{Input, InputKind};
 use bald_args_values::{fnv1a, parse_remap_rule};
 use bald_error::{ErrorKind, ResultExt as _};
 
+/// Where a named file is read: under the `--chroot` root when it is absolute.
+/// The logical name is what the aux-file record and diagnostics keep.
+fn chroot<P: AsRef<Path> + ?Sized>(path: &P) -> std::borrow::Cow<'_, Path> {
+    bald_chroot::resolve(path.as_ref())
+}
+
 /// Record a non-object file opened while parsing this command line.
 pub fn note_aux_file(aux_files: &mut Vec<PathBuf>, path: impl Into<PathBuf>) {
     aux_files.push(path.into());
@@ -12,8 +18,8 @@ pub fn note_aux_file(aux_files: &mut Vec<PathBuf>, path: impl Into<PathBuf>) {
 
 pub fn read_symbol_list(aux_files: &mut Vec<PathBuf>, path: &str) -> Result<Vec<Vec<u8>>> {
     note_aux_file(aux_files, path);
-    let text =
-        std::fs::read(path).with_context(|| format!("reading --retain-symbols-file {path}"))?;
+    let text = std::fs::read(chroot(path))
+        .with_context(|| format!("reading --retain-symbols-file {path}"))?;
     Ok(text
         .split(|&b| b == b'\n')
         // A `#` comment is lld's convention for the ordering file, and a
@@ -40,7 +46,8 @@ pub fn read_remap_file(
     aux_hash: &mut u64,
 ) -> Result<()> {
     note_aux_file(aux_files, path);
-    let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {path}"))?;
+    let text =
+        std::fs::read_to_string(chroot(path)).with_context(|| format!("cannot read {path}"))?;
     *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(text.as_bytes());
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
@@ -129,7 +136,7 @@ pub fn load_linker_script(
     state: &mut LinkerScriptState<'_, '_>,
 ) -> Result<ScriptInputs> {
     note_aux_file(state.aux_files, path);
-    let text = std::fs::read_to_string(path)
+    let text = std::fs::read_to_string(chroot(path))
         .with_context(|| format!("cannot read linker script {path}"))?;
     // Like a version script: the null-link fast path must re-link when the
     // script's CONTENT changes, not only when its name does.
@@ -146,16 +153,16 @@ pub fn load_linker_script(
     let included_files = std::cell::RefCell::new(Vec::<PathBuf>::new());
     let load = |name: &str| -> bald_error::Result<String> {
         let direct = dir.join(name);
-        let found = if direct.exists() {
+        let found = if chroot(&direct).exists() {
             direct
         } else {
             dirs.iter()
                 .map(|d| d.join(name))
-                .find(|p| p.exists())
+                .find(|p| chroot(p).exists())
                 .unwrap_or_else(|| PathBuf::from(name))
         };
         included_files.borrow_mut().push(found.clone());
-        let text = std::fs::read_to_string(&found)
+        let text = std::fs::read_to_string(chroot(&found))
             .with_context(|| format!("cannot read INCLUDEd script {}", found.display()))
             .with_kind(ErrorKind::Environment)?;
         included.borrow_mut().push(fnv1a(text.as_bytes()));
@@ -225,7 +232,7 @@ pub fn push_script_inputs<'arg>(
             Some(lib) => InputKind::Lib(lib.to_string()),
             None => {
                 let local = dir.join(&e.path);
-                let path = if local.exists() {
+                let path = if chroot(&local).exists() {
                     local.to_string_lossy().into_owned()
                 } else {
                     e.path
@@ -257,7 +264,7 @@ pub fn load_version_script(
     aux_hash: &mut u64,
 ) -> Result<()> {
     note_aux_file(aux_files, path);
-    let text = std::fs::read_to_string(path)
+    let text = std::fs::read_to_string(chroot(path))
         .with_context(|| format!("cannot read version script {path}"))?;
     // Fold the script's CONTENT into the aux hash: the null-link fast path
     // must re-link when the script changes even if the command line didn't.
@@ -276,7 +283,7 @@ pub fn load_dynamic_list(
     aux_hash: &mut u64,
 ) -> Result<()> {
     note_aux_file(aux_files, path);
-    let text = std::fs::read_to_string(path)
+    let text = std::fs::read_to_string(chroot(path))
         .with_context(|| format!("cannot read dynamic list {path}"))?;
     // Same reasoning as a version script: the null-link fast path has to
     // re-link when the file's content changes, not only its name.

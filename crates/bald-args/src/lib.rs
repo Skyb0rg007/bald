@@ -367,11 +367,28 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     for directory in &mut state.input.lib_dirs {
         *directory = expand_sysroot_path(directory, state.elf_link.sysroot.as_deref());
     }
+    // --chroot: an output named by absolute path is written under the root
+    // too, as mold writes it; relative names stay in the working directory.
+    bald_chroot::rebase(&mut state.common.output);
+    for path in [
+        &mut state.common.map_file,
+        &mut state.common.dependency_file,
+        &mut state.diagnostics.separate_debug_file,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        bald_chroot::rebase(path);
+    }
     let beside_output = |suffix: &str| {
         let mut path = state.common.output.clone().into_os_string();
         path.push(suffix);
         PathBuf::from(path)
     };
+    // mold's --repro: the --reproduce archive, named as mold names its own.
+    if state.common.repro && state.common.reproduce.is_none() {
+        state.common.reproduce = Some(beside_output(".repro.tar"));
+    }
     let separate_debug_file = state.diagnostics.separate_debug_on.then(|| {
         state
             .diagnostics
@@ -410,6 +427,7 @@ fn build_common_args<'arg>(
         discard_locals,
         stats,
         fork,
+        quick_exit,
         threads,
         icf,
         llvm_options,
@@ -425,6 +443,7 @@ fn build_common_args<'arg>(
         time_trace_on: _,
         time_trace_granularity,
         reproduce,
+        repro: _,
         init,
         map_file,
         trace,
@@ -444,6 +463,7 @@ fn build_common_args<'arg>(
         icf,
         llvm_options,
         fork,
+        quick_exit,
         threads,
         fatal_warnings,
         no_warnings,

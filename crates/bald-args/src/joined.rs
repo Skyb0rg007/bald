@@ -9,6 +9,7 @@
 const SEPARATED_VALUE: &[&str] = &[
     "architecture",
     "assert",
+    "chroot",
     "dynamic-linker",
     "fini",
     "gpsize",
