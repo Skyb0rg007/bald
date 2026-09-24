@@ -480,6 +480,17 @@ pub fn resolve_mid<'link>(
                     if let Some(x) = obj.sym_real_section(sym_idx)
                         && comdat_mask.is_some_and(|m| m[x.index()])
                     {
+                        // If the winning group does not define it too (an ODR
+                        // violation), this file's own references are left
+                        // pointing at nothing: count the lost definition as a
+                        // reference, so an unresolved name is an error rather
+                        // than a silent zero, as with ld, lld and mold.
+                        if g.strong_ref.is_none() && sym.binding() != STB_WEAK {
+                            g.strong_ref = Some(StrongReference::File(
+                                FileId::from_usize_unchecked(file_idx),
+                            ));
+                            g.undef_type = sym.sym_type();
+                        }
                         continue;
                     }
 

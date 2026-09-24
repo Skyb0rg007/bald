@@ -1,12 +1,11 @@
+use anyhow::Result as AnyResult;
 use bald_args as args;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
 use bald_elf::Arch as ElfArch;
 use bald_error::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
-use bald_input_format::Detection;
-use bald_input_format::InputFormat;
-use bald_input_format::detect_with_elf_arch;
+use bald_input_format::{Detection, InputFormat, detect_with_elf_arch};
 use bald_output_io::OutputTransaction;
 use bald_pool as pool;
 use bald_process_lifetime::ProcessLifetime;
@@ -17,8 +16,6 @@ use bald_timing::Timer;
 #[global_allocator]
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 static COLOR_DIAGNOSTICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-use anyhow::Result as AnyResult;
 
 struct CliFailure {
     error: bald_error::Error,
@@ -86,6 +83,10 @@ fn run() -> std::result::Result<(), CliFailure> {
     let diagnostics = Diagnostics::default();
     let arguments = Arguments::load()?;
     let argv: Vec<&str> = arguments.iter().collect();
+    // mold's `bald -run COMMAND...`: does not return when it runs.
+    bald_run_wrapper::exec_if_requested(argv.first().copied())
+        .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
+    bald_chroot::prescan(&argv);
     let wasm_program_name = std::env::args_os().next().is_some_and(|program| {
         matches!(
             std::path::Path::new(&program)
@@ -139,8 +140,6 @@ fn run() -> std::result::Result<(), CliFailure> {
     if parsed.elf.linking.verbose {
         eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
     }
-    // --print-output-format: the name of what this link would write.
-    // -w/--no-warnings, before anything can warn.
     // --dependency-file: the linker is the only one who knows which archive
     // a -l resolved to, so the recording starts before any input is opened.
     // --reproduce needs the same list, for the same reason.
@@ -320,7 +319,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     };
     // RISC-V relaxation alternates serial planning with short parallel
     // assignment bursts. Skip epoch pinning for empty queues between those bursts.
-    let riscv64_input = elf_arch == Some(ElfArch::Riscv64);
+    let riscv64_input = elf_arch.is_some_and(ElfArch::is_riscv);
     let input_format = match detection {
         Detection::Recognized(format) => format,
         // Plain text can be a GNU linker script. The ELF input layer owns
@@ -667,7 +666,8 @@ fn run() -> std::result::Result<(), CliFailure> {
                 let workers = pool::threads(worker_environment, parsed.common.threads);
                 input_context.discard_input_pages(workers);
                 #[cfg(target_os = "linux")]
-                let _ = EXIT_STORAGE.set((link_storage.clone(), workers));
+                let _ = parsed.common.quick_exit
+                    && EXIT_STORAGE.set((link_storage.clone(), workers)).is_ok();
             }
         }
         Err(error) => {

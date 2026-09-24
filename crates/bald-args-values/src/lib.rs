@@ -8,6 +8,7 @@ use bald_elf::{
     DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
     DF_1_NODUMP, DF_1_NOOPEN, DF_1_ORIGIN, DF_ORIGIN,
 };
+use bald_layout_control::SeparateCode;
 
 /// Consume the next option value, retaining the flag in missing-value errors.
 #[inline]
@@ -243,6 +244,8 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "Ttext",
         "Tdata",
         "Tbss",
+        "Trodata-segment",
+        "Tldata-segment",
     ];
     /// Arms spelled with TWO dashes: raise `-x` to `--x`, which is how GNU
     /// spells most of these on a real command line.
@@ -270,6 +273,16 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         // dash and means something else entirely by it.
         "icf",
         "build-id",
+        "zero-to-bss",
+        "apply-dynamic-relocs",
+        "no-apply-dynamic-relocs",
+        "relocatable-merge-sections",
+        "discard-section",
+        "no-discard-section",
+        "section-order",
+        "section-align",
+        "physical-image-base",
+        "filler",
     ];
     /// Values attached with `=` whose single-dash arm accepts them that way.
     const ATTACHED_SINGLE: &[&str] = &[
@@ -277,6 +290,8 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "Tdata",
         "Tbss",
         "Ttext-segment",
+        "Trodata-segment",
+        "Tldata-segment",
         "hash-style",
         "plugin-opt",
     ];
@@ -301,8 +316,24 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
     match kw {
         "execstack" => z.execstack = Some(true),
         "noexecstack" => z.execstack = Some(false),
-        "relro" => z.relro = true,
-        "norelro" => z.relro = false,
+        // Executable only when an input's .note.GNU-stack asks — bald's
+        // default decision — but asked for, so not worth a warning. As in
+        // mold, it outlasts a later `-z noexecstack` and yields to
+        // `-z execstack`.
+        "execstack-if-needed" => z.flags.execstack_if_needed = true,
+        "dynamic-undefined-weak" => z.flags.symbols.dynamic_undefined_weak = Some(true),
+        "nodynamic-undefined-weak" => z.flags.symbols.dynamic_undefined_weak = Some(false),
+        "start-stop-visibility=protected" => z.flags.symbols.start_stop_hidden = false,
+        "start-stop-visibility=hidden" => z.flags.symbols.start_stop_hidden = true,
+        // A default-visibility marker would be interposable, and an internal
+        // one is written differently from hidden; bald makes neither.
+        "start-stop-visibility=default" | "start-stop-visibility=internal" => {
+            bail!("-z {kw} is not implemented (hidden and protected are)")
+        }
+        "relro" | "norelro" => {
+            z.relro = kw == "relro";
+            z.relro_explicit = true;
+        }
         "now" => z.now = true,
         "pack-relative-relocs" => z.pack_relative_relocs = true,
         "lazy" => z.now = false,
@@ -365,21 +396,18 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         "norewrite-endbr" => z.flags.cet.rewrite_endbr = false,
         "text" => z.flags.text = true,
         "notext" | "textoff" => z.flags.text = false,
-        // Bald already separates code.
-        "separate-code" => {}
+        "rodynamic" => z.flags.rodynamic = true,
+        "separate-loadable-segments" => z.separate_code = Some(SeparateCode::Loadable),
+        "separate-code" => z.separate_code = Some(SeparateCode::Code),
+        "noseparate-code" => z.separate_code = Some(SeparateCode::Off),
+        "keep-text-section-prefix" => z.keep_text_section_prefix = true,
+        "nokeep-text-section-prefix" => z.keep_text_section_prefix = false,
         // These change segment permissions/layout, synthesized GNU properties,
         // GC roots, or dynamic-symbol policy. None is safe to consume as a
         // compatibility no-op.
-        "noseparate-code"
-        | "execute-only"
-        | "rodynamic"
-        | "keep-text-section-prefix"
-        | "nokeep-text-section-prefix"
-        | "start-stop-gc"
-        | "nostart-stop-gc"
-        | "dynamic-undefined-weak"
-        | "nodynamic-undefined-weak"
-        | "norelro-nonalloc" => bail!("-z {kw} is not implemented"),
+        "execute-only" | "start-stop-gc" | "nostart-stop-gc" | "norelro-nonalloc" => {
+            bail!("-z {kw} is not implemented")
+        }
         s if s.starts_with("common-page-size=") => {
             let v = parse_u64(&s["common-page-size=".len()..])
                 .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?;
@@ -479,8 +507,12 @@ pub fn check_emulation(emu: &str) -> Result<()> {
     match emu {
         "elf_x86_64" | "i386pep" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386"
         | "elf64loongarch" => Ok(()),
+        // GNU ld's RV32 emulations name the float ABI; the objects' e_flags
+        // decide that, and are checked against each other.
+        "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" => Ok(()),
         other => bail!(
-            "unsupported emulation {other} (x86-64/PE64, aarch64, riscv64, i386, loongarch64)"
+            "unsupported emulation {other} \
+             (x86-64/PE64, aarch64, riscv64, riscv32, i386, loongarch64)"
         ),
     }
 }
@@ -705,5 +737,8 @@ OPTIONS:
     /DEF:<file>          Read exports from a PE module-definition file
     /OPT:REF|NOREF       Enable/disable PE COMDAT garbage collection (--gc-sections)
     --no-fork       Do not fork (fork hides teardown latency from the caller)
-    --stats         Print per-phase timing to stderr
+    --stats, --perf Print per-phase timing to stderr
+    --chroot <dir>  Look up absolute paths under <dir>
+    --repro         Write a reproducer tar to <output>.repro.tar
+    -run <cmd> ...  Run a build with bald standing in for ld (first argument only)
     -v, --version   Print version";

@@ -115,11 +115,6 @@ def target_available(t):
 
 def linkers(t, stage):
     bald_flags = [f"-B{stage}"]
-    if t.name == "aarch64":
-        # Ubuntu's AArch64 GCC enables this rewrite in its built-in specs.
-        # Keep the generic differential suite from requesting a linker pass
-        # that Bald deliberately does not implement.
-        bald_flags.insert(0, "-mno-fix-cortex-a53-843419")
     return (("bald", bald_flags), ("ref", ["-fuse-ld=bfd"]))
 
 

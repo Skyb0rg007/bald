@@ -88,8 +88,8 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             R_AARCH64_ABS32 => EhReloc::Abs32S,
             _ => return None,
         },
-        Arch::Riscv64 => match rt {
-            R_RISCV_64 => EhReloc::Abs64,
+        Arch::Riscv64 | Arch::Riscv32 => match rt {
+            R_RISCV_64 if arch == Arch::Riscv64 => EhReloc::Abs64,
             R_RISCV_32 => EhReloc::Wrap32,
             R_RISCV_32_PCREL => EhReloc::Pc32,
             R_RISCV_ADD8 => EhReloc::Rv(RvKind::Add, 1),

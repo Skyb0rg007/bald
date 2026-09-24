@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use bald_args_common::{IcfArg, Input};
 use bald_args_elf::{
-    Bsymbolic, BuildId, DebugCompress, HashStyle, Magic, MemtagMode, OrphanHandling, SectionOrder,
-    UndefAction, Unresolved, ZFlags,
+    Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, MemtagMode,
+    OrphanHandling, SectionOrder, UndefAction, Unresolved, ZFlags,
 };
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
@@ -110,6 +110,7 @@ pub struct CommonState {
     pub discard_locals: bool,
     pub stats: bool,
     pub fork: bool,
+    pub quick_exit: bool,
     pub threads: Option<usize>,
     pub icf: IcfArg,
     pub llvm_options: Vec<String>,
@@ -125,6 +126,7 @@ pub struct CommonState {
     pub time_trace_on: bool,
     pub time_trace_granularity: u64,
     pub reproduce: Option<PathBuf>,
+    pub repro: bool,
     pub init: Option<String>,
     pub map_file: Option<PathBuf>,
     pub trace: bool,
@@ -154,6 +156,8 @@ pub struct ElfLayoutState {
     pub hash_style: HashStyle,
     pub compress_debug: DebugCompress,
     pub section_start: Vec<(String, u64)>,
+    pub content: ContentOptions,
+    pub control: bald_layout_control::LayoutControl,
 }
 
 pub struct ElfLinkState {
@@ -228,6 +232,7 @@ pub struct DiagnosticsState {
     pub print_symbol_order: Option<PathBuf>,
     pub trace_symbols: Vec<String>,
     pub cref: bool,
+    pub print_dependencies: bool,
 }
 
 #[derive(Default)]
@@ -245,6 +250,8 @@ pub struct OptimizationState {
     pub relax_gp: bool,
     pub branch_to_branch: bool,
     pub optimize_bb_jumps: bool,
+    pub fix_cortex_a53_843419: bool,
+    pub fix_cortex_a53_835769: bool,
     pub remap_inputs: Vec<(String, String)>,
     pub android_relr_tags: bool,
     pub memtag_mode: Option<MemtagMode>,
@@ -270,6 +277,7 @@ impl Default for CommonState {
             discard_locals: false,
             stats: false,
             fork: true,
+            quick_exit: true,
             threads: None,
             icf: IcfArg::None,
             llvm_options: Vec::new(),
@@ -285,6 +293,7 @@ impl Default for CommonState {
             time_trace_on: false,
             time_trace_granularity: 500,
             reproduce: None,
+            repro: false,
             init: None,
             map_file: None,
             trace: false,
@@ -318,6 +327,8 @@ impl Default for ElfLayoutState {
             hash_style: HashStyle::Both,
             compress_debug: DebugCompress::None,
             section_start: Vec::new(),
+            content: ContentOptions::default(),
+            control: Default::default(),
         }
     }
 }
@@ -404,6 +415,7 @@ impl Default for DiagnosticsState {
             print_symbol_order: None,
             trace_symbols: Vec::new(),
             cref: false,
+            print_dependencies: false,
         }
     }
 }
@@ -416,6 +428,8 @@ impl Default for OptimizationState {
             relax_gp: true,
             branch_to_branch: true,
             optimize_bb_jumps: false,
+            fix_cortex_a53_843419: false,
+            fix_cortex_a53_835769: false,
             remap_inputs: Vec::new(),
             android_relr_tags: false,
             memtag_mode: None,
@@ -443,6 +457,11 @@ pub struct ZOptions {
     pub max_page_size: Option<u64>,
     pub common_page_size: Option<u64>,
     pub no_section_headers: bool,
+    /// `-z relro`/`-z norelro` was given: `--section-order` turns RELRO
+    /// off only when neither was.
+    pub relro_explicit: bool,
+    pub keep_text_section_prefix: bool,
+    pub separate_code: Option<bald_layout_control::SeparateCode>,
     pub flags: ZFlags,
 }
 
@@ -458,6 +477,9 @@ impl Default for ZOptions {
             max_page_size: None,
             common_page_size: None,
             no_section_headers: false,
+            relro_explicit: false,
+            keep_text_section_prefix: false,
+            separate_code: None,
             flags: ZFlags::default(),
         }
     }

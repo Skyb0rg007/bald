@@ -1,5 +1,3 @@
-use std::mem::size_of;
-
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 
@@ -8,7 +6,7 @@ use bald_elf::{
     SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_INIT_ARRAY,
     SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB, SHT_SYMTAB,
 };
-use bald_elf_abi::{Elf32RangeError, REL32_SIZE, Rela, Shdr, Shdr32, Sym, Sym32};
+use bald_elf_abi::{Elf32RangeError, Shdr, Shdr32, Sym, Sym32};
 use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
 use bald_layout_placement::sym_size;
 use bald_layout_types::OutputRelocationSection;
@@ -455,7 +453,7 @@ pub fn write_tail(
             if let Some(target) = links.relocation_target {
                 shdrs.push(Shdr {
                     sh_name: name_offsets[k],
-                    sh_type: if layout.arch.is_32bit() {
+                    sh_type: if !layout.arch.uses_rela() {
                         SHT_REL
                     } else {
                         SHT_RELA
@@ -467,12 +465,9 @@ pub fn write_tail(
                     sh_link: symtab_shndx,
                     sh_info: target,
                     sh_addralign: osec.align,
-                    // i386 emits REL here, eight bytes an entry.
-                    sh_entsize: if layout.arch.is_32bit() {
-                        REL32_SIZE
-                    } else {
-                        size_of::<Rela>() as u64
-                    },
+                    // i386 emits REL here, eight bytes an entry; RV32
+                    // Elf32_Rela, twelve.
+                    sh_entsize: layout.arch.reloc_entry_size(),
                 });
                 continue;
             }
@@ -481,13 +476,13 @@ pub fn write_tail(
                 SHT_DYNSYM => (dynstr_shndx, 1, sym_size(layout.arch)),
                 // A 32-bit image's dynamic relocations are REL: eight
                 // bytes, addend in the content.
-                SHT_RELA => (dynsym_shndx, 0, 24),
+                SHT_RELA => (dynsym_shndx, 0, layout.arch.reloc_entry_size()),
                 SHT_REL => (dynsym_shndx, 0, 8),
-                // .relr.dyn: 8-byte entries, no symbol table (relative only).
-                // sh_entsize MUST be 8 — bfd (gdb/objdump/strip) rejects the
-                // whole file as "not recognized" if a SHT_RELR section has
-                // entsize 0, even though the kernel loads it fine.
-                SHT_RELR | SHT_ANDROID_RELR => (0, 0, 8),
+                // .relr.dyn: word-sized entries, no symbol table (relative
+                // only). sh_entsize MUST be set — bfd (gdb/objdump/strip)
+                // rejects the whole file as "not recognized" if a SHT_RELR
+                // section has entsize 0, even though the kernel loads it fine.
+                SHT_RELR | SHT_ANDROID_RELR => (0, 0, word),
                 SHT_HASH => (dynsym_shndx, 0, 4),
                 SHT_GNU_HASH => (dynsym_shndx, 0, 0),
                 SHT_DYNAMIC => (dynstr_shndx, 0, word * 2),

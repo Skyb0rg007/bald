@@ -20,17 +20,34 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         "--no-rosegment" => state.elf_layout.rosegment = false,
         "--rosegment" => state.elf_layout.rosegment = true,
-        // Accepted because they describe what bald already does, or ask
-        // for codegen the compiler's plugin owns: the diagnostics are
-        // plain text either way, RELATIVE addends are always written in
-        // place, and ICF never folds data (so being allowed to is moot).
-        "--no-color-diagnostics" | "--apply-dynamic-relocs" | "--ignore-data-address-equality" => {}
+        // Accepted because they describe what bald already does: the
+        // diagnostics are plain text either way, and ICF never folds data
+        // (so being allowed to is moot).
+        "--no-color-diagnostics" | "--ignore-data-address-equality" => {}
         "--color-diagnostics" => {
             bail!("--color-diagnostics is not implemented: Bald emits plain-text diagnostics")
         }
-        "--no-apply-dynamic-relocs" => bail!(
-            "--no-apply-dynamic-relocs is not implemented: Bald always writes RELATIVE addends in place"
-        ),
+        "--apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(true),
+        "--no-apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(false),
+        "--zero-to-bss" => state.elf_layout.content.zero_to_bss = true,
+        "--relocatable-merge-sections" => {
+            state.elf_layout.content.relocatable_merge_sections = true
+        }
+        "--discard-section" => {
+            let name = next(arg)?.to_string();
+            let names = &mut state.elf_layout.content.discard_sections;
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        "--no-discard-section" => {
+            let name = next(arg)?;
+            state
+                .elf_layout
+                .content
+                .discard_sections
+                .retain(|n| n != name);
+        }
         "--warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = true,
         "--no-warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = false,
         "--symbol-ordering-file" => {
@@ -105,6 +122,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.diagnostics.print_archive_stats =
                 Some(PathBuf::from(&s["--print-archive-stats=".len()..]))
         }
+        "--print-dependencies" => state.diagnostics.print_dependencies = true,
         "--why-extract" => {
             state.diagnostics.why_extract = Some(PathBuf::from(next(arg)?.to_string()))
         }
@@ -124,6 +142,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.diagnostics.separate_debug_file =
                 Some(PathBuf::from(&s["--separate-debug-file=".len()..]));
         }
+        "--repro" | "-repro" => state.common.repro = true,
+        // The root is installed by the scan before parsing (so it covers
+        // files named earlier on the line); this covers direct callers.
+        "--chroot" | "-chroot" => bald_chroot::install(next(arg)?),
+        // mold's --detach releases the build before writing the separate
+        // debug file. bald's .gnu_debuglink CRC is computed from the finished
+        // debug image, so the image exists before the main output is final;
+        // all a detach could move is its write, whose failure could then no
+        // longer be reported. Both spellings describe the same output.
+        "--detach" | "-detach" | "--no-detach" | "-no-detach" => {}
         "--reproduce" => state.common.reproduce = Some(PathBuf::from(next(arg)?.to_string())),
         s if s.starts_with("--reproduce=") => {
             state.common.reproduce = Some(PathBuf::from(&s["--reproduce=".len()..]))
@@ -135,11 +163,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .diagnostics
             .why_live
             .push(s["--why-live=".len()..].to_string()),
-        "--relocatable-merge-sections" => bail!(
-            "--relocatable-merge-sections is not implemented: it would merge \
-                 SHF_MERGE sections in a -r output, which spends granularity the \
-                 final link cannot get back"
-        ),
         "--detect-odr-violations" => bail!(
             "--detect-odr-violations is not implemented: it compares the debug \
                  info of duplicate definitions, which is a check on the compiler's \

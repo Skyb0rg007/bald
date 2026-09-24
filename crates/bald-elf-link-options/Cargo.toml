@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
+bald-aarch64-errata = { path = "../bald-aarch64-errata" }
 bald-args-elf = { path = "../bald-args-elf" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }

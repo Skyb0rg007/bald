@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-chroot = { path = "../bald-chroot" }
 bald-args-pe-options = { path = "../bald-args-pe-options" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
@@ -18,6 +19,9 @@ bald-args-parse-b = { path = "../bald-args-parse-b" }
 bald-args-parse-c = { path = "../bald-args-parse-c" }
 bald-elf = { path = "../bald-elf" }
 bald-version-script = { path = "../bald-version-script" }
+
+[dev-dependencies]
+bald-layout-control = { path = "../bald-layout-control" }
 
 [lints]
 workspace = true

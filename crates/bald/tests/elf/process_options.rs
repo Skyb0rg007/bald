@@ -1,0 +1,297 @@
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: mold's process and tooling options (`--chroot`,
+//! `--repro`, `-run`, `--perf`, `--quick-exit`, `--fork`, `--detach`).
+
+use bald_test_support_base::elf_core::*;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const BALD: &str = env!("CARGO_BIN_EXE_bald");
+
+/// `_start` exits with `bar()`, which a separate archive member defines.
+const START: &str =
+    ".text\n.globl _start\n_start:\n call bar\n mov %eax, %edi\n mov $60, %eax\n syscall\n";
+const BAR: &str = ".text\n.globl bar\nbar:\n mov $7, %eax\n ret\n";
+
+fn bald(dir: &Path, args: &[&str]) -> Output {
+    Command::new(BALD)
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("run bald")
+}
+
+fn ok(out: &Output) {
+    assert!(
+        out.status.success(),
+        "bald failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn untar(tar: &Path, into: &Path) {
+    std::fs::create_dir_all(into).unwrap();
+    let out = Command::new("tar")
+        .arg("xf")
+        .arg(tar)
+        .arg("-C")
+        .arg(into)
+        .output()
+        .expect("run tar");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A root holding `/src/start.o`, `/libs/libbar.a` and `/src/exports.map`.
+fn chroot_tree(t: &mut TestDir) -> PathBuf {
+    let root = t.path("root");
+    for dir in ["src", "libs", "out"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let start = t.obj("start.s", START, &[]);
+    let bar = t.obj("bar.s", BAR, &[]);
+    std::fs::rename(&start, root.join("src/start.o")).unwrap();
+    let out = Command::new("ar")
+        .arg("crs")
+        .arg(root.join("libs/libbar.a"))
+        .arg(&bar)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    std::fs::write(root.join("src/exports.map"), "V1 { global: *; };\n").unwrap();
+    root
+}
+
+/// mold's --chroot rebases every absolute path the link touches: direct
+/// inputs, -L directories, parser-read scripts and the outputs. Relative names
+/// stay in the working directory, and the option works wherever it appears.
+#[test]
+fn chroot_resolves_absolute_paths_under_the_root() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let root = chroot_tree(&mut t);
+    let link = [
+        "/src/start.o",
+        "-L/libs",
+        "-lbar",
+        "--version-script",
+        "/src/exports.map",
+        "-o",
+        "/out/prog",
+        "--dependency-file",
+        "/out/prog.d",
+    ];
+    // Absent from the host, the same names fail without a root.
+    let out = bald(t.dir.path(), &link);
+    assert!(!out.status.success(), "linked without --chroot");
+
+    for (spelling, dir) in [
+        (format!("--chroot={}", root.display()), t.dir.path()),
+        ("-chroot=.".to_string(), root.as_path()),
+    ] {
+        let _ = std::fs::remove_file(root.join("out/prog"));
+        let mut args = link.to_vec();
+        // Last on the line: the version script before it is still rooted.
+        args.push(&spelling);
+        ok(&bald(dir, &args));
+        let status = Command::new(root.join("out/prog")).status().unwrap();
+        assert_eq!(status.code(), Some(7), "{spelling}");
+        // Inputs are recorded by their logical names, as mold records them;
+        // the rule's target is the output where it was written.
+        let deps = std::fs::read_to_string(root.join("out/prog.d")).unwrap();
+        let (target, inputs) = deps.split_once(':').unwrap();
+        assert!(target.ends_with("out/prog"), "{deps}");
+        assert!(inputs.contains(" /src/start.o"), "{deps}");
+        assert!(inputs.contains(" /libs/libbar.a"), "{deps}");
+        assert!(!inputs.contains(&*root.to_string_lossy()), "{deps}");
+    }
+}
+
+/// mold's --repro writes `<output>.repro.tar`; its response file replays the
+/// link to the same bytes, including a --chroot link, whose archive holds the
+/// files at their logical paths so the replay needs no root.
+#[test]
+fn repro_writes_a_reproducer_beside_the_output() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let root = chroot_tree(&mut t);
+    let chroot = format!("--chroot={}", root.display());
+    for (args, output, tar) in [
+        (
+            vec!["src/start.o", "-Llibs", "-lbar", "-o", "prog", "--repro"],
+            root.join("prog"),
+            root.join("prog.repro.tar"),
+        ),
+        (
+            vec![
+                "-repro",
+                "/src/start.o",
+                "-L/libs",
+                "-lbar",
+                "-o",
+                "/out/prog",
+                &chroot,
+            ],
+            root.join("out/prog"),
+            root.join("out/prog.repro.tar"),
+        ),
+    ] {
+        ok(&bald(&root, &args));
+        let unpacked = t.path("unpacked");
+        let _ = std::fs::remove_dir_all(&unpacked);
+        untar(&tar, &unpacked);
+        let replay = unpacked.join("prog.repro");
+        let response = std::fs::read_to_string(replay.join("response.txt")).unwrap();
+        assert!(!response.contains("repro\""), "{response}");
+        assert!(!response.contains("chroot"), "{response}");
+        ok(&bald(&replay, &["@response.txt", "-o", "again"]));
+        assert_eq!(
+            std::fs::read(&output).unwrap(),
+            std::fs::read(replay.join("again")).unwrap(),
+            "{args:?}: the replay is a different binary"
+        );
+    }
+}
+
+/// `bald -run CMD`: a compiler driver's exec of its linker runs bald. The
+/// proof is bald's own answers — its version banner and its --perf phases,
+/// which the GNU linker would reject.
+#[test]
+fn run_substitutes_bald_for_the_linker_a_driver_executes() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::write(
+        t.path("prog.c"),
+        "#include <stdio.h>\nint main(void){puts(\"linked\");return 0;}\n",
+    )
+    .unwrap();
+    let mut drivers = 0;
+    for driver in ["gcc", "clang"] {
+        if Command::new(driver).arg("--version").output().is_err() {
+            eprintln!("note: {driver} not installed");
+            continue;
+        }
+        drivers += 1;
+        let out = bald(t.dir.path(), &["-run", driver, "-Wl,--version", "prog.c"]);
+        ok(&out);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("bald "), "{driver}: {stdout}");
+
+        let exe = format!("prog-{driver}");
+        let out = bald(
+            t.dir.path(),
+            &["--run", driver, "-Wl,--perf", "-o", &exe, "prog.c"],
+        );
+        ok(&out);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("bald:") && stderr.contains("write:"),
+            "{stderr}"
+        );
+        let run = Command::new(t.path(&exe)).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "linked\n");
+    }
+    assert!(drivers > 0, "no compiler driver to test with");
+    // Naming the linker itself runs bald directly, as mold does.
+    let out = bald(t.dir.path(), &["-run", "ld.lld", "--version"]);
+    ok(&out);
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("bald "));
+    let out = bald(t.dir.path(), &["-run"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("-run: argument missing"));
+}
+
+/// --fork/--quick-exit/--detach choose how the process ends, never what it
+/// writes; --perf is the phase timing --stats prints.
+#[test]
+fn process_lifetime_options_do_not_change_the_output() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("start.s", START, &[]);
+    t.compile("bar.s", BAR, &["-g"]);
+    let baseline = std::fs::read(t.link_ok(&["--separate-debug-file"])).unwrap();
+    let debug = std::fs::read(t.path("out.dbg")).unwrap();
+    for flag in [
+        "--fork",
+        "-fork",
+        "--no-fork",
+        "--quick-exit",
+        "--no-quick-exit",
+        "-no-quick-exit",
+        "--detach",
+        "--no-detach",
+        "-detach",
+    ] {
+        let exe = t.link_ok(&[flag, "--separate-debug-file"]);
+        assert_eq!(std::fs::read(exe).unwrap(), baseline, "{flag}");
+        assert_eq!(std::fs::read(t.path("out.dbg")).unwrap(), debug, "{flag}");
+    }
+    for flag in ["--perf", "-perf"] {
+        let (_, out) = t.link(&[flag]);
+        ok(&out);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("write:"), "{flag}: {stderr}");
+    }
+}
+
+/// --no-quick-exit leaves through `exit`, so exit handlers run: here a
+/// preloaded library's destructor, which is how profilers and coverage
+/// runtimes write their data.
+#[test]
+fn no_quick_exit_runs_exit_handlers() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("start.s", START, &[]);
+    t.compile("bar.s", BAR, &[]);
+    let src = t.path("marker.c");
+    std::fs::write(
+        &src,
+        "#include <stdio.h>\n#include <stdlib.h>\n\
+         __attribute__((destructor)) static void done(void){\n\
+           const char *p = getenv(\"MARKER\"); FILE *f = p ? fopen(p, \"w\") : 0; if (f) fclose(f);\n\
+         }\n",
+    )
+    .unwrap();
+    let shim = t.path("marker.so");
+    let out = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&shim)
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let marker = t.path("marker");
+    let out = Command::new(BALD)
+        .env("LD_PRELOAD", &shim)
+        .env("MARKER", &marker)
+        .args(["--no-fork", "--no-quick-exit", "-o"])
+        .arg(t.path("out"))
+        .args(&t.objects)
+        .output()
+        .unwrap();
+    ok(&out);
+    assert!(marker.exists(), "exit handlers did not run");
+}

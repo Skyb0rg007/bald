@@ -12,7 +12,8 @@ use bald_parallel_write::UninitVec;
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
     Resolution, Shard, StrongReference, intern_extra, is_linker_defined, lookup_gidx,
-    start_stop_target, visibility_name,
+    phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target,
+    visibility_name,
 };
 
 use bald_resolve_shards::*;
@@ -30,10 +31,13 @@ pub struct ResolveInputs<'a, 'link> {
     pub undefined: &'a [String],
     pub no_undefined: bool,
     pub unresolved: bald_args_elf::Unresolved,
+    pub symbols: bald_args_elf::SymbolPolicy,
     /// `--just-symbols` names and addresses borrowed from another program.
     pub just_symbols: &'a [(Vec<u8>, u64)],
     /// Names assigned by a linker script: `(name, PROVIDE, HIDDEN)`.
     pub script_symbols: &'a [(&'a str, bool, bool)],
+    /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
+    pub phys_start_stop: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +57,8 @@ struct UndefinedBindingInputs<'a, 'link> {
     relocatable: bool,
     no_undefined: bool,
     unresolved: bald_args_elf::Unresolved,
+    symbols: bald_args_elf::SymbolPolicy,
+    phys_start_stop: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -251,9 +257,39 @@ fn inject_explicit_definitions<'link>(
     });
 }
 
-struct UndefinedClassification {
+struct UndefinedClassification<'link> {
     start_stop_defined: Vec<GlobalId>,
     strong_dynamic_references: Vec<GlobalId>,
+    start_stop_renamed: Vec<(&'link [u8], &'link [u8])>,
+}
+
+/// The distinct output names of every allocated input section, which is
+/// what mold's `--start-stop` spells markers for. Only that option pays.
+fn alloc_output_names<'link>(files: &[FileRef<'link>]) -> Vec<&'link [u8]> {
+    let per_file: Vec<FxHashSet<&'link [u8]>> = files
+        .par_iter()
+        .map(|object| {
+            object
+                .sections
+                .iter()
+                .filter(|section| section.sh_flags & SHF_ALLOC != 0)
+                .map(|section| {
+                    bald_layout_bin_names::output_name_from(
+                        object.name,
+                        object.section_name(section),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    let mut names: Vec<&'link [u8]> = per_file
+        .into_iter()
+        .flatten()
+        .collect::<FxHashSet<_>>()
+        .into_iter()
+        .collect();
+    names.sort_unstable();
+    names
 }
 
 /// Bind names left undefined after object resolution to DSOs, synthetic
@@ -261,7 +297,7 @@ struct UndefinedClassification {
 fn classify_undefined<'link>(
     globals: &mut [Global<'link>],
     inputs: UndefinedBindingInputs<'_, 'link>,
-) -> UndefinedClassification {
+) -> UndefinedClassification<'link> {
     let dso_lookup = |name: &[u8], weak: bool| -> Option<Definition> {
         for (index, dso) in inputs.dsos.iter().enumerate() {
             if let Some(definition) = dso.defs.get(name) {
@@ -309,6 +345,15 @@ fn classify_undefined<'link>(
             .contains(name)
     };
     let mut start_stop_defined = Vec::new();
+    let mut start_stop_renamed = Vec::new();
+    let mut output_names: Option<Vec<&'link [u8]>> = None;
+    // `-z start-stop-visibility`: protected unless asked for hidden. A
+    // reference's own hidden or internal visibility still wins.
+    let marker_visibility = if inputs.symbols.start_stop_hidden {
+        2
+    } else {
+        3
+    };
     let mut strong_dynamic_references = Vec::new();
     // Undefined globals are sparse; find them without a serial scan.
     let undefined: Vec<usize> = globals
@@ -324,10 +369,35 @@ fn classify_undefined<'link>(
             global.def = Definition::LinkerDefined;
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
             global.def = Definition::LinkerDefined;
-            if global.visibility == 0 {
-                global.visibility = 3; // Encapsulation symbols bind locally (STV_PROTECTED).
+            if matches!(global.visibility, 0 | 3) {
+                global.visibility = marker_visibility; // Encapsulation symbols bind locally.
             }
             start_stop_defined.push(index);
+        } else if inputs.symbols.start_stop_all
+            && let Some(suffix) = start_stop_suffix(global.name)
+            && let Some(&section) = output_names
+                .get_or_insert_with(|| alloc_output_names(inputs.files))
+                .iter()
+                .find(|&&section| start_stop_spells(section, suffix))
+        {
+            // Not a GC root: like mold, only a section named by a C
+            // identifier is kept alive by its markers.
+            global.def = Definition::LinkerDefined;
+            if matches!(global.visibility, 0 | 3) {
+                global.visibility = marker_visibility;
+            }
+            if section != suffix {
+                start_stop_renamed.push((suffix, section));
+            }
+        } else if inputs.phys_start_stop
+            && phys_start_stop_target(global.name).is_some_and(&mut have_section)
+        {
+            // Bounds like `__start_`, but of the load image; nothing for the
+            // collector to keep alive through them.
+            global.def = Definition::LinkerDefined;
+            if global.visibility == 0 {
+                global.visibility = 3;
+            }
         } else if (global.visibility == 0 || inputs.relocatable)
             && let Some(dynamic) = dso_lookup(global.name, weak_ref)
         {
@@ -343,6 +413,9 @@ fn classify_undefined<'link>(
         } else if (global.visibility == 0 || inputs.relocatable)
             && inputs.shared
             && !inputs.no_undefined
+            // `-z nodynamic-undefined-weak`: a weak reference nothing
+            // defines is settled to zero here, not left for the loader.
+            && !(weak_ref && inputs.symbols.dynamic_undefined_weak == Some(false))
             && !matches!(
                 inputs.unresolved,
                 bald_args_elf::Unresolved::ReportAll
@@ -363,6 +436,7 @@ fn classify_undefined<'link>(
     UndefinedClassification {
         start_stop_defined,
         strong_dynamic_references,
+        start_stop_renamed,
     }
 }
 
@@ -571,8 +645,10 @@ pub fn resolve_finish<'link>(
         undefined,
         no_undefined,
         unresolved,
+        symbols,
         just_symbols,
         script_symbols,
+        phys_start_stop,
     } = inputs;
     let MergedResolution {
         name_hash_keys,
@@ -646,6 +722,7 @@ pub fn resolve_finish<'link>(
     let UndefinedClassification {
         mut start_stop_defined,
         strong_dynamic_references,
+        start_stop_renamed,
     } = classify_undefined(
         &mut globals,
         UndefinedBindingInputs {
@@ -655,6 +732,8 @@ pub fn resolve_finish<'link>(
             relocatable,
             no_undefined,
             unresolved,
+            symbols,
+            phys_start_stop,
         },
     );
     resolve_defsym_aliases(
@@ -680,6 +759,7 @@ pub fn resolve_finish<'link>(
         file_globals,
         shards,
         start_stop_defined,
+        start_stop_renamed,
         has_common,
         positional_history,
         strong_dynamic_references,

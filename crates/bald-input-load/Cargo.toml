@@ -9,6 +9,7 @@ libc.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
+bald-chroot = { path = "../bald-chroot" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-name = { path = "../bald-input-name" }
 bald-performance-policy = { path = "../bald-performance-policy" }

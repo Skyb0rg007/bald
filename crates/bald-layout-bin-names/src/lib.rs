@@ -182,6 +182,21 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         || name.starts_with(b".gnu.lto_")
 }
 
+/// Under `-z keep-text-section-prefix`, the output section a `.text.hot`,
+/// `.text.unknown`, `.text.unlikely`, `.text.startup` or `.text.exit` input
+/// section (or one of theirs with a further suffix) keeps to itself, so the
+/// code the compiler marked hot or cold stays together and apart.
+pub fn kept_text_prefix(name: &[u8]) -> Option<&'static [u8]> {
+    const KEPT: [&[u8]; 5] = [
+        b".text.hot",
+        b".text.unknown",
+        b".text.unlikely",
+        b".text.startup",
+        b".text.exit",
+    ];
+    KEPT.into_iter().find(|&stem| section_prefix(name, stem))
+}
+
 pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
     // Dispatch on the first byte after '.', then preserve the old order
     // within each bucket. In particular `.data.rel.ro` must precede `.data`

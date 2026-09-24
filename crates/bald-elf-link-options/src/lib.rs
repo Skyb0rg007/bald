@@ -40,6 +40,18 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool 
         )
 }
 
+/// `--[no-]apply-dynamic-relocs`: whether a place a RELA dynamic relocation
+/// fills also holds its link-time value. Yes by default, except on riscv64,
+/// where GNU ld and mold both leave it zero: mold found static PIEs that
+/// crash on startup in some RISC-V environments when the addends are there.
+pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool {
+    args.elf
+        .layout
+        .content
+        .apply_dynamic_relocs
+        .unwrap_or(arch != bald_elf::Arch::Riscv64)
+}
+
 pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let LinkOptionsInputs {
         tuning,
@@ -59,10 +71,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // across all inputs (no cross-arch links).
     let arch = files
         .iter()
-        .find_map(|f| bald_elf::Arch::from_machine(f.e_machine))
+        .find_map(|f| bald_elf::Arch::from_machine_class(f.e_machine, f.elf32))
         .or_else(|| {
             dsos.iter()
-                .find_map(|dso| bald_elf::Arch::from_machine(dso.e_machine))
+                .find_map(|dso| bald_elf::Arch::from_machine_class(dso.e_machine, dso.elf32))
         })
         .unwrap_or(bald_elf::Arch::X86_64);
     // lld: "--execute-only is only supported on AArch64 targets". The
@@ -74,17 +86,29 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             "--execute-only is only supported on aarch64 targets",
         ));
     }
+    // A REL target keeps its addends in the relocated places, so there is
+    // nothing to leave out; mold refuses the request there too.
+    if args.elf.layout.content.apply_dynamic_relocs == Some(false) && arch.is_32bit() {
+        return Err(bald_error::unsupported(format!(
+            "--no-apply-dynamic-relocs may not be used on {arch:?}: its dynamic relocations keep their addends in place"
+        )));
+    }
     if let Some(bad) = files
         .iter()
         // EM_NONE means the input has no architecture to disagree with —
         // a `-b binary` blob, which belongs in a link for any machine.
         .filter(|f| f.e_machine != 0)
-        .find(|f| bald_elf::Arch::from_machine(f.e_machine) != Some(arch))
+        .find(|f| bald_elf::Arch::from_machine_class(f.e_machine, f.elf32) != Some(arch))
     {
         anyhow::bail!(
-            "{}: object machine {} does not match the link's architecture {:?}",
+            "{}: object machine {} ({}) does not match the link's architecture {:?}",
             bad.name,
             bad.e_machine,
+            if bad.elf32 {
+                "ELFCLASS32"
+            } else {
+                "ELFCLASS64"
+            },
             arch
         );
     }
@@ -95,7 +119,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         let ok = match arch {
             bald_elf::Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
             bald_elf::Arch::Aarch64 => want.contains("aarch64"),
-            bald_elf::Arch::Riscv64 => want.contains("riscv"),
+            bald_elf::Arch::Riscv64 => want.contains("riscv") && !want.contains("32"),
+            bald_elf::Arch::Riscv32 => want.contains("riscv") && !want.contains("64"),
             bald_elf::Arch::LoongArch64 => want.contains("loongarch"),
             // ld's name for the 32-bit target is "elf32-i386"; a script
             // written for x86-64 says "x86-64" and must not be applied here.
@@ -109,11 +134,19 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             )));
         }
     }
-    if let Some(bad) = dsos.iter().find(|dso| dso.e_machine != arch.e_machine()) {
+    if let Some(bad) = dsos
+        .iter()
+        .find(|dso| bald_elf::Arch::from_machine_class(dso.e_machine, dso.elf32) != Some(arch))
+    {
         anyhow::bail!(
-            "{}: shared object machine {} does not match the link's architecture {:?}",
+            "{}: shared object machine {} ({}) does not match the link's architecture {:?}",
             bad.name,
             bad.e_machine,
+            if bad.elf32 {
+                "ELFCLASS32"
+            } else {
+                "ELFCLASS64"
+            },
             arch
         );
     }
@@ -125,8 +158,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         .filter(|file| file.e_machine == arch.e_machine())
         .map(|file| file.e_flags);
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
-    let e_flags = if arch == bald_elf::Arch::Riscv64 {
-        bald_input_types::merge_riscv_eflags(object_flags.chain(dso_flags))?
+    let e_flags = if arch.is_riscv() {
+        bald_input_types::merge_riscv_eflags(arch, object_flags.chain(dso_flags))?
     } else if arch == bald_elf::Arch::LoongArch64 {
         bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags))
             .map_err(anyhow::Error::msg)?
@@ -151,6 +184,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         relax_gp: args.elf.optimization.relax_gp,
         branch_to_branch: args.elf.optimization.branch_to_branch,
         optimize_bb_jumps: args.elf.optimization.optimize_bb_jumps,
+        errata: bald_aarch64_errata::Errata {
+            a53_843419: args.elf.optimization.fix_cortex_a53_843419,
+            a53_835769: args.elf.optimization.fix_cortex_a53_835769,
+        },
     };
     let image = ImageOptions {
         entry: &args.common.entry,
@@ -173,6 +210,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         relocatable: args.elf.output_kind.is_relocatable(),
         image_base: args.common.image_base,
         check_sections: args.elf.optimization.check_sections,
+        control: &args.elf.layout.control,
     };
     let sections = SectionOptions {
         section_order: args.elf.layout.section_order,
@@ -212,6 +250,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         unique_orphans: args.elf.optimization.unique_orphans,
         emit_relocs: args.elf.optimization.emit_relocs,
         eh_frame_hdr: args.elf.layout.eh_frame_hdr,
+        zero_to_bss: args.elf.layout.content.zero_to_bss,
+        relocatable_merge_sections: args.elf.layout.content.relocatable_merge_sections,
+        discard_sections: &args.elf.layout.content.discard_sections,
     };
     let dynamic = DynamicOptions {
         interp: &args.elf.layout.dynamic_linker,
@@ -219,6 +260,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         dt_flags_1: args.elf.linking.z_flags.dt_flags_1,
         dt_flags: args.elf.linking.z_flags.dt_flags,
         text: args.elf.linking.z_flags.text,
+        rodynamic: args.elf.linking.z_flags.rodynamic,
         relro: args.elf.layout.relro,
         now: args.elf.layout.now,
         pack_relative_relocs: args.elf.layout.pack_relative_relocs,
@@ -263,6 +305,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         bsymbolic: args.elf.dynamic.bsymbolic,
         excluded_lto_symbols,
         exclude_libs: &args.elf.dynamic.exclude_libs,
+        dynamic_undefined_weak: args.elf.linking.z_flags.symbols.dynamic_undefined_weak,
     };
     let script = ScriptOptions {
         orphan_handling: args.elf.linking.orphan_handling,

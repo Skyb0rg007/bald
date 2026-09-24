@@ -24,5 +24,7 @@ mod parallel_symbols;
 mod plugin_lto;
 mod provider_audit;
 mod relocatable;
+mod symbol_policy;
 mod textrel;
 mod tls;
+mod weak_calls;

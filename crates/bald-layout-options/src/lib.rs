@@ -27,6 +27,8 @@ pub struct TargetOptions {
     pub relax_gp: bool,
     pub branch_to_branch: bool,
     pub optimize_bb_jumps: bool,
+    /// AArch64 Cortex-A53 errata to work around.
+    pub errata: bald_aarch64_errata::Errata,
 }
 
 /// Whole-image and program-header policy.
@@ -51,6 +53,7 @@ pub struct ImageOptions<'a> {
     pub relocatable: bool,
     pub image_base: Option<u64>,
     pub check_sections: bool,
+    pub control: &'a bald_layout_control::LayoutControl,
 }
 
 /// Input-section selection, ordering, and output-section representation.
@@ -72,6 +75,10 @@ pub struct SectionOptions<'a> {
     pub unique_orphans: bool,
     pub emit_relocs: bool,
     pub eh_frame_hdr: bool,
+    /// `--zero-to-bss`, `--relocatable-merge-sections`, `--discard-section`.
+    pub zero_to_bss: bool,
+    pub relocatable_merge_sections: bool,
+    pub discard_sections: &'a [String],
 }
 
 /// Runtime-loader metadata and dynamic-dependency policy.
@@ -82,6 +89,8 @@ pub struct DynamicOptions<'a> {
     pub dt_flags: u64,
     /// `-z text`: refuse dynamic relocations against read-only sections.
     pub text: bool,
+    /// `-z rodynamic`: a read-only `.dynamic`.
+    pub rodynamic: bool,
     pub relro: bool,
     pub now: bool,
     pub pack_relative_relocs: bool,
@@ -120,6 +129,9 @@ pub struct SymbolOptions<'a> {
     pub bsymbolic: bald_args_elf::Bsymbolic,
     pub excluded_lto_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
     pub exclude_libs: &'a [String],
+    /// `-z [no]dynamic-undefined-weak`; None leaves weak undefineds to the
+    /// loader whenever there is one.
+    pub dynamic_undefined_weak: Option<bool>,
 }
 
 /// Linker-script controls that alter section assignment.

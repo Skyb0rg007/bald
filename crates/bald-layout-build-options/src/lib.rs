@@ -1,0 +1,202 @@
+//! Translation of the root layout options into the options each layout
+//! phase receives. Binning, the dynamic scan and address assignment never
+//! see the unrelated configuration.
+
+use bald_layout_options::Options;
+
+/// Translate the root linker configuration at the orchestration boundary;
+/// binning itself never receives the unrelated layout options.
+pub fn bin_options<'a, 'opts>(opts: &'a Options<'opts>) -> bald_layout_bin_core::BinOptions<'a>
+where
+    'opts: 'a,
+{
+    bald_layout_bin_core::BinOptions {
+        debug: bald_layout_bin_names::DebugOutput::new(
+            opts.sections.strip_debug,
+            opts.sections.omit_gnu_pubnames,
+        ),
+        execstack: opts.image.execstack,
+        relocatable: opts.image.relocatable,
+        script: opts.script.sections,
+        unique: opts.sections.unique.as_ref(),
+        unique_orphans: opts.sections.unique_orphans,
+        incremental: opts.image.incremental,
+        page_size: opts.target.page_size,
+        zero_to_bss: opts.sections.zero_to_bss,
+        relocatable_merge_sections: opts.sections.relocatable_merge_sections,
+        keep_text_section_prefix: opts.image.control.keep_text_section_prefix,
+    }
+}
+
+pub fn bin_finish_options<'opts>(
+    opts: &Options<'opts>,
+) -> bald_layout_bin::BinFinishOptions<'opts> {
+    bald_layout_bin::BinFinishOptions {
+        relocatable: opts.image.relocatable,
+        script: opts.script.sections,
+        build_id: opts.image.build_id,
+        symbol_order: opts.symbols.symbol_order,
+        warn_symbol_ordering: opts.symbols.warn_symbol_ordering,
+        balanced_order: opts.sections.balanced_order,
+        call_graph_profile_sort: opts.sections.call_graph_profile_sort,
+        call_graph_order: opts.sections.call_graph_order,
+        print_symbol_order: opts.sections.print_symbol_order,
+        section_order: opts.sections.section_order,
+        gc_sections: opts.sections.gc_sections,
+        force_common: opts.script.force_common,
+        sort_common: opts.script.sort_common,
+        package_metadata: opts.image.package_metadata,
+        memtag_mode: opts.image.memtag_mode,
+        memtag_heap: opts.image.memtag_heap,
+        memtag_stack: opts.image.memtag_stack,
+        cet: opts.image.cet,
+        x86: matches!(
+            opts.target.arch,
+            bald_elf::Arch::X86_64 | bald_elf::Arch::X86
+        ),
+        elf32: opts.target.arch.is_32bit(),
+    }
+}
+
+pub fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOptions<'opts> {
+    bald_layout_assign::AssignOptions {
+        sections: bald_layout_assign_sections::SectionOptions {
+            arch: opts.target.arch,
+            pie: opts.image.pie,
+            relro: opts.dynamic.relro,
+            shared: opts.image.shared,
+            page_size: opts.target.page_size,
+            image_base: opts.image.image_base,
+            emit_relocs: opts.sections.emit_relocs,
+            script: opts.script.sections,
+            orphan_handling: opts.script.orphan_handling,
+            magic: opts.image.magic,
+            rosegment: opts.image.rosegment,
+            section_start: opts.script.section_start,
+            execute_only: opts.image.execute_only,
+            spare_program_headers: opts.image.spare_program_headers,
+            now: opts.dynamic.now,
+            check_sections: opts.image.check_sections,
+            control: opts.image.control,
+        },
+        finish: bald_layout_assign_finish::FinishOptions {
+            arch: opts.target.arch,
+            entry: opts.image.entry,
+            pie: opts.image.pie,
+            shared: opts.image.shared,
+            e_flags: opts.target.e_flags,
+            gnu_osabi: opts.target.gnu_osabi,
+            no_section_headers: opts.image.no_section_headers,
+            stack_size: opts.image.stack_size,
+            android_relr_tags: opts.dynamic.android_relr_tags,
+            gnu_unique: opts.symbols.gnu_unique,
+        },
+        relax_gp: opts.target.relax_gp,
+        strip_all: opts.sections.strip_all,
+        emit_relocs: opts.sections.emit_relocs,
+        discard_locals: opts.sections.discard_locals,
+        retain_symbols: opts.symbols.retain_symbols,
+    }
+}
+
+pub fn dynamic_options<'a, 'opts>(
+    opts: &'a Options<'opts>,
+    scan: bald_layout_dyn_scan::ScanOptions<'a>,
+) -> bald_layout_dyn::DynamicOptions<'a>
+where
+    'opts: 'a,
+{
+    bald_layout_dyn::DynamicOptions {
+        scan,
+        selection: bald_layout_dyn_select::SelectionOptions {
+            order: bald_layout_dyn_select::InputOrder {
+                positional: opts.dynamic.positional_input_order,
+                file_positions: opts.dynamic.file_input_indices,
+                dso_positions: opts.dynamic.dso_input_indices,
+            },
+            unresolved: bald_layout_dyn_select::UnresolvedPolicy {
+                shared: opts.image.shared,
+                no_undefined: opts.dynamic.no_undefined,
+                unresolved: opts.dynamic.unresolved,
+                allow_shlib_undefined: opts.dynamic.allow_shlib_undefined,
+            },
+        },
+        info: bald_layout_dyn_info::DynInfoOptions {
+            arch: opts.target.arch,
+            shared: opts.image.shared,
+            export_dynamic: opts.dynamic.export_dynamic,
+            hash_style: opts.dynamic.hash_style,
+            soname: opts.dynamic.soname,
+            output_basename: opts.dynamic.output_basename,
+            rpath: opts.dynamic.rpath,
+            legacy_rpath: opts.dynamic.legacy_rpath,
+            audit: opts.dynamic.audit.as_deref(),
+            depaudit: opts.dynamic.depaudit.as_deref(),
+            filter: opts.dynamic.filter,
+            auxiliary: opts.dynamic.auxiliary,
+            version_script: opts.symbols.version_script,
+        },
+        output: bald_layout_dyn::DynamicOutputOptions {
+            arch: opts.target.arch,
+            shared: opts.image.shared,
+            pie: opts.image.pie,
+            interp: opts.dynamic.interp,
+            hash_style: opts.dynamic.hash_style,
+            android_relr_tags: opts.dynamic.android_relr_tags,
+            init: opts.dynamic.init,
+            fini: opts.dynamic.fini,
+            bind_now: opts.dynamic.now && opts.dynamic.relro,
+            symbolic: opts.image.shared
+                && opts.symbols.bsymbolic == bald_args_elf::Bsymbolic::All
+                && opts.symbols.dynamic_list.is_none(),
+            dt_flags_1: opts.dynamic.dt_flags_1,
+            dt_flags: opts.dynamic.dt_flags,
+            text: opts.dynamic.text,
+            rodynamic: opts.dynamic.rodynamic,
+            ibt_plt: opts.image.cet.ibt_plt,
+            spare_dynamic_tags: opts.dynamic.spare_dynamic_tags,
+        },
+        script: opts.script.sections,
+        pack_relative_relocs: opts.dynamic.pack_relative_relocs,
+    }
+}
+
+pub struct BuildOptions<'a> {
+    pub bin_core: bald_layout_bin_core::BinOptions<'a>,
+    pub bin_finish: bald_layout_bin::BinFinishOptions<'a>,
+    pub scan: bald_layout_dyn_scan::ScanOptions<'a>,
+    pub dynamic: bald_layout_dyn::DynamicOptions<'a>,
+    pub assign: bald_layout_assign::AssignOptions<'a>,
+    pub eh_frame_hdr: bool,
+}
+
+pub fn build_options<'a, 'opts>(opts: &'a Options<'opts>) -> BuildOptions<'a>
+where
+    'opts: 'a,
+{
+    let scan = bald_layout_dyn_scan::ScanOptions {
+        arch: opts.target.arch,
+        pie: opts.image.pie,
+        prepare: bald_layout_dyn_scan::ScanPrepareOptions {
+            shared: opts.image.shared,
+            export_dynamic: opts.dynamic.export_dynamic,
+            version_script: opts.symbols.version_script,
+            dynamic_list: opts.symbols.dynamic_list,
+            dynamic_list_symbolic: opts.symbols.dynamic_list_symbolic,
+            dynamic_data: opts.symbols.dynamic_data,
+            no_undefined_version: opts.symbols.no_undefined_version,
+            bsymbolic: opts.symbols.bsymbolic,
+            exclude_libs: opts.symbols.exclude_libs,
+            excluded_lto_symbols: opts.symbols.excluded_lto_symbols,
+            dynamic_undefined_weak: opts.symbols.dynamic_undefined_weak,
+        },
+    };
+    BuildOptions {
+        bin_core: bin_options(opts),
+        bin_finish: bin_finish_options(opts),
+        scan,
+        dynamic: dynamic_options(opts, scan),
+        assign: assign_options(opts),
+        eh_frame_hdr: opts.sections.eh_frame_hdr,
+    }
+}

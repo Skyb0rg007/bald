@@ -14,10 +14,11 @@ fn stored_path(path: &Path, cwd: &Path) -> String {
     // Preserve the filesystem-resolved identity (including symlinked parent
     // directories) while the input still exists. A dependency may legitimately
     // disappear after the link read it, so the safe lexical candidate is the
-    // deliberate fallback in that case.
+    // deliberate fallback in that case. Under --chroot an absolute path is
+    // logical: the host's symlinks say nothing about it, so it stays lexical.
     let absolute = match std::fs::canonicalize(&candidate) {
-        Ok(absolute) => absolute,
-        Err(_) => candidate,
+        Ok(absolute) if !(path.is_absolute() && bald_chroot::root().is_some()) => absolute,
+        _ => candidate,
     };
     let mut normalized = PathBuf::new();
     for component in absolute.components() {
@@ -159,6 +160,18 @@ pub fn write(
             }
             continue;
         }
+        // The archive holds every file at its logical path, so the replay
+        // needs no root, and must not write another archive of itself.
+        if matches!(*arg, "--repro" | "-repro")
+            || arg.starts_with("--chroot=")
+            || arg.starts_with("-chroot=")
+        {
+            continue;
+        }
+        if matches!(*arg, "--chroot" | "-chroot") {
+            skip_reproduce_value = true;
+            continue;
+        }
         let out = if let Some((flag, value)) = arg.split_once('=')
             && matches!(flag, "-rpath-link" | "--rpath-link")
         {
@@ -255,7 +268,7 @@ pub fn write(
         format!("bald {version}\n").as_bytes(),
     )?;
     for file in &files {
-        let data = match std::fs::read(file) {
+        let data = match std::fs::read(bald_chroot::resolve(file)) {
             Ok(data) => data,
             // A file that vanished between the link and the report is worth
             // a note, not a failed link: the output is already written.

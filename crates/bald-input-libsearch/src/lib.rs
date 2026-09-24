@@ -16,7 +16,8 @@ use std::sync::OnceLock;
 
 /// Confirm `path` exists, recording a miss for `--verbose` and the relink cache.
 pub fn probe(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf, PathBuf> {
-    if path.exists() {
+    // The found path stays logical; `--chroot` rebases only the lookup.
+    if bald_chroot::resolve(&path).exists() {
         Ok(path)
     } else {
         miss(input_context, path)
@@ -64,11 +65,13 @@ impl<'a> LibrarySearch<'a> {
         let path = dir.join(file);
         if !file.contains('/') {
             let listing = self.listings[index].get_or_init(|| {
-                std::fs::read_dir(dir).ok().map(|entries| {
-                    entries
-                        .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
-                        .collect()
-                })
+                std::fs::read_dir(bald_chroot::resolve(dir))
+                    .ok()
+                    .map(|entries| {
+                        entries
+                            .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
+                            .collect()
+                    })
             });
             if listing
                 .as_ref()

@@ -26,7 +26,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-R" => {
             let v = next(arg)?.to_string();
             let path = Path::new(&v);
-            if path.is_file() {
+            if bald_chroot::resolve(path).is_file() {
                 state.elf_link.just_symbols.push(v);
             } else {
                 state.common.rpath.push(v);

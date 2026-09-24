@@ -61,7 +61,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 None => next(arg)?,
             };
             note_aux_file(&mut state.common.aux_files, path);
-            let bytes = std::fs::read(path).with_context(|| format!("cannot read {path}"))?;
+            let bytes = std::fs::read(bald_chroot::resolve(path.as_ref()))
+                .with_context(|| format!("cannot read {path}"))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(&bytes);
             state.optimization.balanced_order.traces = Some(
                 bald_temporal_profile::read(&bytes)
@@ -176,7 +177,8 @@ pub fn call_graph_file(
     optimization: &mut OptimizationState,
 ) -> Result<()> {
     note_aux_file(&mut common.aux_files, path);
-    let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {path}"))?;
+    let text = std::fs::read_to_string(bald_chroot::resolve(path.as_ref()))
+        .with_context(|| format!("cannot read {path}"))?;
     common.aux_hash = common.aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();

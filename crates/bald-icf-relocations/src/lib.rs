@@ -36,7 +36,7 @@ pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
             0,
         ),
         Arch::Aarch64 => aarch64(kind),
-        Arch::Riscv64 => riscv64(kind),
+        Arch::Riscv64 | Arch::Riscv32 => riscv64(kind),
         Arch::LoongArch64 => loongarch64(kind),
     }
 }

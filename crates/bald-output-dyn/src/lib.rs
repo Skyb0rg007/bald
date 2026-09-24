@@ -138,6 +138,7 @@ pub fn write_dynamic<'link>(
         copies: &metadata.copies,
         preemptible: &metadata.preemptible,
         dynsym_map: &metadata.dynsym_map,
+        loader: sections.interp_sec.is_some() || layout.shared,
     };
     relocs::write_iplt(out, relocation_layout, relocation_info)?;
     relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
