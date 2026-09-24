@@ -25,8 +25,9 @@ pub struct CodeRebin<'a, 'link> {
     files: &'a [FileRef<'link>],
     discarded: &'a [Option<Vec<bool>>],
     options: BinOptions<'a>,
-    /// The classification pre-pass, run once for every pass (packing
-    /// applies the deletions); `None` below the parallel-binning cutoff.
+    /// The classification pre-pass, run once and reused by every pass
+    /// (packing applies the deletions); `None` below the parallel-binning
+    /// cutoff.
     class: std::cell::OnceCell<Option<PreClass<'link>>>,
 }
 
@@ -106,7 +107,8 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
 }
 
 /// Detects a relaxation loop that revisits a plan. Brent's cycle detection
-/// retains one exact plan, avoiding a growing history of section maps.
+/// retains one plan (relaxation passes it plan fingerprints), avoiding a
+/// growing history of section maps.
 /// Alignment padding can change without changing the number of deletions;
 /// neither that count nor a pass limit establishes convergence.
 pub struct RelaxationCycle<T> {
