@@ -120,9 +120,23 @@ pub fn archive_rescue_estimate(
 }
 
 /// Whether a path names a shared library: `libfoo.so` or `libfoo.so.1.2`.
+/// Every input passes through here, so objects and archives leave on their
+/// last two bytes before any scan of the path.
+#[inline]
 fn names_shared_library(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.ends_with(".so") || name.contains(".so.")
+    let bytes = path.as_bytes();
+    if bytes.ends_with(b".o") || bytes.ends_with(b".a") {
+        return false;
+    }
+    if bytes.ends_with(b".so") {
+        return true;
+    }
+    // A versioned name, `libz.so.1.3`: look only within the file name.
+    let name = bytes
+        .iter()
+        .rposition(|&b| b == b'/')
+        .map_or(bytes, |slash| &bytes[slash + 1..]);
+    name.windows(4).any(|window| window == b".so.")
 }
 
 /// A direct input that is object work: a file that is not a shared library.
