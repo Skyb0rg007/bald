@@ -108,16 +108,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             "{s} is not implemented: a linker script's SECTIONS command orders \
                  output sections"
         ),
-        // Architectures bald does not target, again.
-        "--fix-arm1176"
-        | "--no-fix-arm1176"
-        | "--fix-v4bx"
-        | "--fix-v4bx-interworking"
-        | "--no-fix-cortex-a8"
-        | "--long-plt"
-        | "--no-long-plt" => bail!(
-            "{arg} is not implemented: it is an ARM option, and bald targets \
-                 x86-64, aarch64 and riscv64"
+        // 32-bit ARM: bald applies neither erratum fix, and its PLT entries
+        // are the short form.
+        "--no-fix-arm1176" | "--no-fix-cortex-a8" | "--no-long-plt" => {}
+        "--fix-arm1176" | "--fix-v4bx" | "--fix-v4bx-interworking" => bail!(
+            "{arg} is not implemented: bald links ARMv5TE and later code and \
+                 rewrites no instructions for older cores"
+        ),
+        "--long-plt" => bail!(
+            "--long-plt is not implemented: bald's ARM PLT entries reach a \
+                 .got.plt slot up to 256 MiB after them"
         ),
         "--plt-align"
         | "--plt-localentry"

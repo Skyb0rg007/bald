@@ -103,7 +103,14 @@ where
                 .then_some(inputs.options.target.relax && !inputs.options.sections.emit_relocs),
             optimize_bb_jumps: inputs.options.target.optimize_bb_jumps
                 && !inputs.options.image.relocatable,
-            aarch64_branch_range: inputs.options.target.aarch64_branch_range,
+            aarch64_branch_range: match inputs.options.target.arch {
+                Arch::Arm => inputs
+                    .options
+                    .target
+                    .aarch64_branch_range
+                    .min(bald_elf_arm::branch::THUNK_RANGE),
+                _ => inputs.options.target.aarch64_branch_range,
+            },
             errata: match inputs.options.image.relocatable {
                 true => Errata::default(),
                 false => inputs.options.target.errata,
@@ -204,7 +211,7 @@ fn compute_inner<'link>(
     )?;
     // Thunk retries reuse binning and shape. Only an image at least half a
     // branch range long can contain an out-of-range call.
-    let long = retry.arch == Arch::Aarch64
+    let long = matches!(retry.arch, Arch::Aarch64 | Arch::Arm)
         && prepared
             .bin
             .outsecs
@@ -271,7 +278,7 @@ fn compute_inner<'link>(
             },
         );
     }
-    if retry.arch != Arch::Aarch64 {
+    if !matches!(retry.arch, Arch::Aarch64 | Arch::Arm) {
         return Ok(layout);
     }
     let mut patches = errata::Patches::default();
@@ -440,6 +447,13 @@ fn veneer_view<'view, 'link>(layout: &'view Layout<'link>) -> veneer::VeneerLayo
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
+        arm: (layout.target.arch == Arch::Arm).then(|| bald_elf_arm::branch::BranchContext {
+            plt: (layout.dynamic.info.as_ref())
+                .and_then(|dynamic| dynamic.layout.plt)
+                .map(|plt| &layout.sections.outsecs[plt.code.index()])
+                .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
+            shared: layout.dynamic.shared,
+        }),
     }
 }
 

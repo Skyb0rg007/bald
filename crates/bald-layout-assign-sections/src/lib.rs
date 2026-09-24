@@ -615,7 +615,9 @@ pub fn prepare<'link>(
     // x86-64 and aarch64 use.
     let default_base = match opts.arch {
         Arch::Riscv64 | Arch::Riscv32 => 0x1_0000,
-        Arch::X86 | Arch::LoongArch64 | Arch::LoongArch32 => opts.arch.default_image_base(),
+        Arch::X86 | Arch::Arm | Arch::LoongArch64 | Arch::LoongArch32 => {
+            opts.arch.default_image_base()
+        }
         _ => BASE_ADDR,
     };
     let base: u64 = if pic {
@@ -724,6 +726,7 @@ pub fn prepare<'link>(
         + note_groups.len() as u64
         + metadata.gnu_property.is_some() as u64
         + relro_enabled as u64
+        + (arch == Arch::Arm && bald_arm_exidx::segment(&outsecs).is_some()) as u64
         + match &dyn_info {
             Some(d) => 2 + d.layout.interp_sec.is_some() as u64,
             None => 0,

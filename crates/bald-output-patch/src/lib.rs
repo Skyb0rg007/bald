@@ -264,6 +264,22 @@ pub fn write_elf_headers(
             p_align: tls.align,
         });
     }
+    // The unwind index table, which the EHABI unwinder finds through this.
+    if let Some(exidx) = (arch == Arch::Arm)
+        .then(|| bald_arm_exidx::segment(layout.outsecs))
+        .flatten()
+    {
+        phdrs.push(Phdr {
+            p_type: bald_elf_arm::PT_ARM_EXIDX,
+            p_flags: PF_R,
+            p_offset: exidx.offset,
+            p_vaddr: exidx.addr,
+            p_paddr: exidx.addr,
+            p_filesz: exidx.size,
+            p_memsz: exidx.size,
+            p_align: 4,
+        });
+    }
     phdrs.push(Phdr {
         p_type: PT_GNU_STACK,
         p_flags: PF_R | PF_W | if layout.stack_exec { PF_X } else { 0 },
@@ -404,7 +420,7 @@ pub fn patch_output(
             return;
         }
         if exec_ranges.iter().any(|&(a, b)| from >= a && to <= b) {
-            bald_elf::code_fill(arch, &mut map[from..to]);
+            bald_elf_code_fill::code_fill(arch, &mut map[from..to]);
         } else {
             map[from..to].fill(0);
         }

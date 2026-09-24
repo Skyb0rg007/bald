@@ -126,6 +126,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             bald_elf::Arch::LoongArch32 => want.contains("loongarch") && !want.contains("64"),
             // ld's name for the 32-bit target is "elf32-i386"; a script
             // written for x86-64 says "x86-64" and must not be applied here.
+            bald_elf::Arch::Arm => want.contains("arm") && !want.contains("big"),
             bald_elf::Arch::X86 => {
                 want.contains("i386") && !want.contains("x86-64") && !want.contains("x86_64")
             }
@@ -162,6 +163,16 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
     let e_flags = if arch.is_riscv() {
         bald_input_types::merge_riscv_eflags(arch, object_flags.chain(dso_flags))?
+    } else if arch == bald_elf::Arch::Arm {
+        // EABI version and float ABI must agree; a DSO's float ABI binds
+        // the calls made into it as much as an object's does.
+        bald_elf_arm::merge_eflags(
+            files
+                .iter()
+                .filter(|file| file.e_machine == arch.e_machine())
+                .map(|file| (file.name, file.e_flags))
+                .chain(dsos.iter().map(|dso| (&*dso.name, dso.e_flags))),
+        )?
     } else if arch.is_loongarch() {
         bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags))
             .map_err(anyhow::Error::msg)?

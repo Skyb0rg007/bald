@@ -31,14 +31,15 @@ pub(super) struct IfuncRouting {
 
 impl IfuncRouting {
     pub fn new(has_dynamic_info: bool, shared: bool, has_dsos: bool, arch: Arch) -> Self {
-        let loader_present = has_dynamic_info && (shared || has_dsos);
-        // glibc's LoongArch loader accepts only JUMP_SLOT in the lazily bound
-        // table ("unexpected PLT reloc type 0x0c"); GNU ld puts IRELATIVE in
-        // `.rela.dyn` there.
-        let in_jmprel = loader_present && !arch.is_loongarch();
+        // ARM's loader resolves nothing but JUMP_SLOT and TLS_DESC lazily,
+        // and glibc's LoongArch loader accepts only JUMP_SLOT in the lazily
+        // bound table ("unexpected PLT reloc type 0x0c"), so their IRELATIVE
+        // records always ride in `.rel[a].dyn`, where GNU ld puts them.
+        let loader_present =
+            has_dynamic_info && (shared || has_dsos) && arch != Arch::Arm && !arch.is_loongarch();
         Self {
-            in_jmprel,
-            in_rela_dyn: has_dynamic_info && !in_jmprel,
+            in_jmprel: loader_present,
+            in_rela_dyn: has_dynamic_info && !loader_present,
         }
     }
 }
@@ -425,12 +426,15 @@ fn configure_plt_relocations(
     let plt = outsecs.get_sec(b".plt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
     let section = &mut outsecs.secs[plt.index()];
     section.align = 16;
+    // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
+    // is also an import's canonical address, is the ARM code after it.
+    let stub = if arch == Arch::Arm { 4 } else { 0 };
     let header_size = if ibt && arch == Arch::X86_64 {
         32
     } else {
-        arch.plt0_size()
+        arch.plt0_size() + stub
     };
-    section.size = header_size + plt_count * PLT_ENTRY_SIZE;
+    section.size = header_size - stub + plt_count * PLT_ENTRY_SIZE;
     let got_plt = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[got_plt.index()];
     section.align = word;

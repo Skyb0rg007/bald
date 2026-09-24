@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 bald-output-apply-loongarch64 = { path = "../bald-output-apply-loongarch64" }
+bald-elf-arm = { path = "../bald-elf-arm" }
+bald-output-apply-arm = { path = "../bald-output-apply-arm" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true

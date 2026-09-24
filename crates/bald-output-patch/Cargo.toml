@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-code-fill = { path = "../bald-elf-code-fill" }
+bald-arm-exidx = { path = "../bald-arm-exidx" }
+bald-elf-arm = { path = "../bald-elf-arm" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
 bytemuck.workspace = true

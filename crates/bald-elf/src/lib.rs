@@ -21,6 +21,7 @@ pub const EM_X86_64: u16 = 62;
 pub const EM_AARCH64: u16 = 183;
 pub const EM_RISCV: u16 = 243;
 pub const EM_LOONGARCH: u16 = bald_elf_loongarch::EM_LOONGARCH;
+pub const EM_ARM: u16 = 40;
 
 /// Target architecture of the link, inferred from the input objects.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,6 +35,8 @@ pub enum Arch {
     /// RV32 (EM_RISCV in an ELFCLASS32 file): riscv64's instruction set and
     /// relocations at half the word, and — unlike i386 — RELA.
     Riscv32,
+    /// 32-bit ARM, little-endian EABI5 (ELFCLASS32, REL): ARM and Thumb code.
+    Arm,
     /// LoongArch LA64 (EM_LOONGARCH, ELFCLASS64, LP64D).
     LoongArch64,
     /// LoongArch LA32: the same machine number and relocations in ELFCLASS32.
@@ -47,6 +50,7 @@ impl Arch {
             EM_AARCH64 => Some(Arch::Aarch64),
             EM_RISCV => Some(Arch::Riscv64),
             EM_386 => Some(Arch::X86),
+            EM_ARM => Some(Arch::Arm),
             EM_LOONGARCH => Some(Arch::LoongArch64),
             _ => None,
         }
@@ -66,6 +70,7 @@ impl Arch {
             Arch::Aarch64 => EM_AARCH64,
             Arch::Riscv64 | Arch::Riscv32 => EM_RISCV,
             Arch::X86 => EM_386,
+            Arch::Arm => EM_ARM,
             Arch::LoongArch64 | Arch::LoongArch32 => EM_LOONGARCH,
         }
     }
@@ -81,18 +86,21 @@ impl Arch {
     /// Whether the target's ELF is ELFCLASS32: half-width addresses, and a
     /// different size for every structure the linker writes.
     pub const fn is_32bit(self) -> bool {
-        matches!(self, Arch::X86 | Arch::Riscv32 | Arch::LoongArch32)
+        matches!(
+            self,
+            Arch::X86 | Arch::Riscv32 | Arch::Arm | Arch::LoongArch32
+        )
     }
-    /// Whether relocation records carry their addend (RELA). Only i386 keeps
-    /// it in the bytes being relocated (REL); a 32-bit class says nothing.
+    /// Whether relocation records carry their addend (RELA). i386 and ARM
+    /// keep it in the bytes being relocated (REL); a 32-bit class says nothing.
     pub const fn uses_rela(self) -> bool {
-        !matches!(self, Arch::X86)
+        !matches!(self, Arch::X86 | Arch::Arm)
     }
     /// Bytes in one relocation record the linker writes: Elf32_Rel,
     /// Elf32_Rela or Elf64_Rela.
     pub const fn reloc_entry_size(self) -> u64 {
         match self {
-            Arch::X86 => 8,
+            Arch::X86 | Arch::Arm => 8,
             Arch::Riscv32 | Arch::LoongArch32 => 12,
             _ => 24,
         }
@@ -107,6 +115,7 @@ impl Arch {
     pub fn default_image_base(self) -> u64 {
         match self {
             Arch::X86 => 0x0804_8000,
+            Arch::Arm => 0x1_0000,
             // GNU ld's elf64loongarch and elf32loongarch text-segment starts.
             Arch::LoongArch64 => 0x1_2000_0000,
             Arch::LoongArch32 => 0x1_0000,
@@ -120,7 +129,7 @@ impl Arch {
     pub fn default_max_page_size(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::X86 => 0x1000,
-            Arch::Aarch64 | Arch::LoongArch64 | Arch::LoongArch32 => 0x1_0000,
+            Arch::Aarch64 | Arch::Arm | Arch::LoongArch64 | Arch::LoongArch32 => 0x1_0000,
         }
     }
 
@@ -132,6 +141,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_RELATIVE,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_RELATIVE,
             Arch::X86 => R_386_RELATIVE,
+            Arch::Arm => R_ARM_RELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_RELATIVE,
         }
     }
@@ -144,6 +154,7 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_64,
             Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_GLOB_DAT,
+            Arch::Arm => R_ARM_GLOB_DAT,
             // LoongArch, like riscv64, fills an imported GOT slot with a
             // symbolic word relocation.
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
@@ -155,6 +166,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_JUMP_SLOT,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_JUMP_SLOT,
             Arch::X86 => R_386_JMP_SLOT,
+            Arch::Arm => R_ARM_JUMP_SLOT,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_JUMP_SLOT,
         }
     }
@@ -165,6 +177,7 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_64,
             Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_32,
+            Arch::Arm => R_ARM_ABS32,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
         }
     }
@@ -174,6 +187,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_COPY,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_COPY,
             Arch::X86 => R_386_COPY,
+            Arch::Arm => R_ARM_COPY,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_COPY,
         }
     }
@@ -183,6 +197,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_IRELATIVE,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_IRELATIVE,
             Arch::X86 => R_386_IRELATIVE,
+            Arch::Arm => R_ARM_IRELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_IRELATIVE,
         }
     }
@@ -195,6 +210,7 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_TLS_TPREL64,
             Arch::Riscv32 => R_RISCV_TLS_TPREL32,
             Arch::X86 => R_386_TLS_TPOFF,
+            Arch::Arm => R_ARM_TLS_TPOFF32,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tpoff(self.is_32bit()),
         }
     }
@@ -207,6 +223,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_TLSDESC,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_TLSDESC,
             Arch::X86 => R_386_TLS_DESC,
+            Arch::Arm => R_ARM_TLS_DESC,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tlsdesc(self.is_32bit()),
         }
     }
@@ -219,6 +236,7 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_TLS_DTPMOD64,
             Arch::Riscv32 => R_RISCV_TLS_DTPMOD32,
             Arch::X86 => R_386_TLS_DTPMOD32,
+            Arch::Arm => R_ARM_TLS_DTPMOD32,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpmod(self.is_32bit()),
         }
     }
@@ -230,6 +248,7 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_TLS_DTPREL64,
             Arch::Riscv32 => R_RISCV_TLS_DTPREL32,
             Arch::X86 => R_386_TLS_DTPOFF32,
+            Arch::Arm => R_ARM_TLS_DTPOFF32,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpoff(self.is_32bit()),
         }
     }
@@ -241,7 +260,7 @@ impl Arch {
     /// for the first variable in a block; x86-64 and aarch64 have no bias.
     pub fn dtv_bias(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 => 0,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm => 0,
             Arch::LoongArch64 | Arch::LoongArch32 => 0,
             Arch::Riscv64 | Arch::Riscv32 => 0x800,
         }
@@ -252,6 +271,9 @@ impl Arch {
         match self {
             Arch::X86_64 | Arch::X86 => 16,
             Arch::Aarch64 | Arch::Riscv64 | Arch::Riscv32 => 32,
+            // PLT0's five words, then each entry's 4-byte Thumb stub in
+            // front of its ARM code; see `write_plt_arm`.
+            Arch::Arm => 20,
             Arch::LoongArch64 | Arch::LoongArch32 => 32,
         }
     }
@@ -260,7 +282,7 @@ impl Arch {
     /// link_map — both loader-filled, so its .got.plt[0] is not &_DYNAMIC).
     pub fn got_plt_reserved(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 => 3,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm => 3,
             Arch::Riscv64 | Arch::Riscv32 | Arch::LoongArch64 | Arch::LoongArch32 => 2,
         }
     }
@@ -640,6 +662,18 @@ pub const R_386_TLS_DESC_CALL: u32 = 40;
 pub const R_386_TLS_DESC: u32 = 41;
 pub const R_386_IRELATIVE: u32 = 42;
 pub const R_386_GOT32X: u32 = 43;
+// The 32-bit ARM relocations the target-neutral dynamic machinery names;
+// the rest live in `bald-elf-arm`.
+pub const R_ARM_ABS32: u32 = 2;
+pub const R_ARM_TLS_DESC: u32 = 13;
+pub const R_ARM_TLS_DTPMOD32: u32 = 17;
+pub const R_ARM_TLS_DTPOFF32: u32 = 18;
+pub const R_ARM_TLS_TPOFF32: u32 = 19;
+pub const R_ARM_COPY: u32 = 20;
+pub const R_ARM_GLOB_DAT: u32 = 21;
+pub const R_ARM_JUMP_SLOT: u32 = 22;
+pub const R_ARM_RELATIVE: u32 = 23;
+pub const R_ARM_IRELATIVE: u32 = 160;
 
 /// Width of the implicit addend stored at an i386 REL relocation site.
 /// Instruction-marker relocations do not occupy a field of their own.
@@ -915,62 +949,6 @@ pub fn rtype_name(rtype: u32) -> String {
         R_X86_64_GOTPC32_TLSDESC => "R_X86_64_GOTPC32_TLSDESC".into(),
         R_X86_64_TLSDESC_CALL => "R_X86_64_TLSDESC_CALL".into(),
         n => format!("R_X86_64_<{n}>"),
-    }
-}
-
-/// Fill padding inside an executable section with no-ops.
-///
-/// Zeroes are not padding in a code section: a disassembler walking the
-/// bytes decodes them (`add %al,(%rax)` on x86-64) and, when the gap is not
-/// a multiple of that instruction's length, walks off the end of it and
-/// desynchronises from the real instructions that follow. The kernel's
-/// objtool reads `vmlinux.o` exactly that way and reported "can't find
-/// starting instruction" for the first function after such a gap. ld fills
-/// with the architecture's no-ops, and so does this.
-pub fn code_fill(arch: Arch, dst: &mut [u8]) {
-    match arch {
-        // The multi-byte no-ops binutils emits, longest first. Ten is the
-        // longest form it uses, and a 13-byte gap comes out as 10 + 3 —
-        // which is what ld writes.
-        Arch::X86_64 | Arch::X86 => {
-            const NOPS: [&[u8]; 10] = [
-                &[0x90],
-                &[0x66, 0x90],
-                &[0x0f, 0x1f, 0x00],
-                &[0x0f, 0x1f, 0x40, 0x00],
-                &[0x0f, 0x1f, 0x44, 0x00, 0x00],
-                &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
-                &[0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00],
-                &[0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
-                &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
-                &[0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
-            ];
-            let mut at = 0;
-            while at < dst.len() {
-                let take = (dst.len() - at).min(NOPS.len());
-                let nop = NOPS[take - 1];
-                dst[at..at + nop.len()].copy_from_slice(nop);
-                at += nop.len();
-            }
-        }
-        // Fixed-width instructions: a whole number of no-ops, and anything
-        // left over (which a 4-byte-aligned section never has) stays zero.
-        Arch::Aarch64 | Arch::Riscv64 | Arch::Riscv32 | Arch::LoongArch64 | Arch::LoongArch32 => {
-            let nop: [u8; 4] = match arch {
-                Arch::Aarch64 => 0xd503_201fu32.to_le_bytes(),
-                Arch::LoongArch64 | Arch::LoongArch32 => la::NOP.to_le_bytes(),
-                _ => 0x0000_0013u32.to_le_bytes(),
-            };
-            let mut chunks = dst.chunks_exact_mut(4);
-            for c in &mut chunks {
-                c.copy_from_slice(&nop);
-            }
-            // riscv has a two-byte no-op; aarch64 has nothing to say here.
-            let tail = chunks.into_remainder();
-            if arch.is_riscv() && tail.len() >= 2 {
-                tail[..2].copy_from_slice(&[0x01, 0x00]);
-            }
-        }
     }
 }
 

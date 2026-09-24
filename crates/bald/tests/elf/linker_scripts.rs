@@ -1389,14 +1389,22 @@ fn compatibility_flags_are_classified_by_effect() {
         "-Bno-symbolic",
         "--strip-discarded",
         "--no-warn-search-mismatch",
+        // What bald's 32-bit ARM target does anyway.
+        "--target1-abs",
+        "--target2=got-rel",
+        "--pic-veneer",
+        "--no-merge-exidx-entries",
+        "--no-long-plt",
     ] {
         t.link_ok(&[flag]);
     }
-    let (_, out) = t.link(&["--warn-backrefs"]);
-    assert!(
-        !out.status.success(),
-        "--warn-backrefs was silently accepted even though Bald does not implement it"
-    );
+    for flag in ["--warn-backrefs", "--be8", "--target1-rel", "--long-plt"] {
+        let (_, out) = t.link(&[flag]);
+        assert!(
+            !out.status.success(),
+            "{flag} was silently accepted even though Bald does not implement it"
+        );
+    }
 }
 
 #[test]

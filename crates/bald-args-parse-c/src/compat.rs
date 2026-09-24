@@ -35,23 +35,33 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
                      plugin, so LLVM's own options go to it with -plugin-opt="
             )
         }
-        // Architectures bald does not target. Saying which is more use
-        // than saying no.
-        "--be8"
-        | "--fix-cortex-a8"
-        | "--merge-exidx-entries"
-        | "--no-merge-exidx-entries"
-        | "--target1-abs"
-        | "--target1-rel"
-        | "--pic-veneer"
-        | "--cmse-implib"
-        | "--in-implib" => bail!(
-            "{arg} is not implemented: it is an ARM 32-bit option, and bald \
-                 targets x86-64, aarch64 and riscv64"
+        // 32-bit ARM. These spell what bald's ARM target already does:
+        // R_ARM_TARGET1 is an absolute word, TARGET2 a GOT-relative one (the
+        // Linux EABI's choices), thunks are position-independent, and each
+        // unwind-index entry is kept as its input wrote it.
+        "--target1-abs" | "--target2=got-rel" | "--pic-veneer" | "--no-merge-exidx-entries" => {
+            Ok(true)
+        }
+        "--be8" => bail!("--be8 is not implemented: bald's ARM target is little-endian only"),
+        "--target1-rel" => bail!(
+            "--target1-rel is not implemented: bald reads R_ARM_TARGET1 as the \
+                 absolute R_ARM_ABS32, as Linux does"
         ),
         s if s.starts_with("--target2") => bail!(
-            "{s} is not implemented: it is an ARM 32-bit option, and bald \
-                 targets x86-64, aarch64 and riscv64"
+            "{s} is not implemented: bald reads R_ARM_TARGET2 as R_ARM_GOT_PREL, as \
+                 Linux does"
+        ),
+        "--merge-exidx-entries" => bail!(
+            "--merge-exidx-entries is not implemented: bald keeps every .ARM.exidx \
+                 entry its inputs wrote (--no-merge-exidx-entries)"
+        ),
+        "--fix-cortex-a8" => bail!(
+            "--fix-cortex-a8 is not implemented: bald does not rewrite Thumb-2 \
+                 branches for the Cortex-A8 erratum"
+        ),
+        "--cmse-implib" | "--in-implib" => bail!(
+            "{arg} is not implemented: bald does not build ARMv8-M security \
+                 extension import libraries"
         ),
         "--power10-stubs"
         | "--no-power10-stubs"

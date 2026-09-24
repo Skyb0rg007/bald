@@ -342,6 +342,62 @@ pub fn write_plt_loongarch(
     Ok(())
 }
 
+/// Write the ARM PLT: GNU ld's 20-byte PLT0 and 16-byte entries, each a
+/// Thumb `bx pc; nop` stub in front of three ARM instructions that load the
+/// entry's `.got.plt` slot into `pc`. The ARM code is the entry's address
+/// (and an import's canonical one); Thumb code that has to branch rather
+/// than `blx` — a `b.w` tail call — enters at the stub, 4 bytes earlier,
+/// so no PLT call ever needs an interworking thunk. The ARM code leaves the
+/// slot's address in `ip`, where the lazy resolver PLT0 enters looks for it.
+pub fn write_plt_arm(
+    out: &mut [u8],
+    symbols: PltSymbols<'_>,
+    plt: &OutputSection,
+    gp: &OutputSection,
+    rp: &OutputSection,
+    outsecs: &[OutputSection],
+) -> anyhow::Result<()> {
+    let p0 = plt.offset as usize;
+    write32(out, p0, 0xe52d_e004); // push {lr}
+    write32(out, p0 + 4, 0xe59f_e004); // ldr lr, [pc, #4]
+    write32(out, p0 + 8, 0xe08f_e00e); // add lr, pc, lr
+    write32(out, p0 + 12, 0xe5be_f008); // ldr pc, [lr, #8]!
+    write32(out, p0 + 16, gp.addr.wrapping_sub(plt.addr + 16) as u32);
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
+        let e = p0 + 20 + i * 16;
+        let arm = plt.addr + 24 + i as u64 * 16;
+        let slot = gp.addr + (3 + i as u64) * 4;
+        // `pc` reads 8 ahead in ARM state; the three immediates split the
+        // distance 8:8:12 bits, so the slot must lie within 256 MiB after.
+        let off = slot.wrapping_sub(arm + 8);
+        if off >= 1 << 28 {
+            anyhow::bail!(
+                ".got.plt slot {slot:#x} is out of reach of the ARM PLT entry at {arm:#x}"
+            );
+        }
+        let off = off as u32;
+        write32(out, e, 0x46c0_4778); // bx pc; nop
+        write32(out, e + 4, 0xe28f_c600 | (off >> 20)); // add ip, pc, #hi
+        write32(out, e + 8, 0xe28c_ca00 | ((off >> 12) & 0xff)); // add ip, ip, #mid
+        write32(out, e + 12, 0xe5bc_f000 | (off & 0xfff)); // ldr pc, [ip, #lo]!
+        // Lazy slot: PLT0 until the loader binds it.
+        write32(
+            out,
+            (gp.offset + (3 + i as u64) * 4) as usize,
+            plt.addr as u32,
+        );
+        let r = Rela {
+            r_offset: slot,
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
+                | Arch::Arm.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let mut at = (rp.offset + i as u64 * 8) as usize;
+        put_reloc(out, Arch::Arm, outsecs, &mut at, r)?;
+    }
+    Ok(())
+}
+
 /// The file offset an allocated address lands at, for the one thing a REL
 /// relocation cannot say: its addend.
 ///

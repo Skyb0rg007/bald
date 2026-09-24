@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-relax-loongarch64 = { path = "../bald-layout-relax-loongarch64" }
+bald-elf-arm = { path = "../bald-elf-arm" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-error = { path = "../bald-error" }
 bald-resolve-types = { path = "../bald-resolve-types" }

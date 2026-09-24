@@ -67,6 +67,10 @@ bald-coff = { path = "../bald-coff" }
 tempfile.workspace = true
 
 [[test]]
+name = "arm"
+path = "tests/arm.rs"
+
+[[test]]
 name = "aarch64"
 path = "tests/aarch64/core.rs"
 
