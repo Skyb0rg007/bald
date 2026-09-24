@@ -46,6 +46,7 @@ uv run --managed-python --script scripts/test-bench-scorecard.py || exit 1
 uv run --managed-python --script scripts/test-bench-wasm-linkers.py || exit 1
 uv run --managed-python --script scripts/test-bench-wasm-scorecard.py || exit 1
 uv run --managed-python --script scripts/test-bench-riscv.py || exit 1
+uv run --managed-python --script scripts/test-bench-cross-elf.py || exit 1
 uv run --managed-python --script scripts/test-bench-many-core.py || exit 1
 uv run --managed-python --script scripts/test-pgo-source-key.py || exit 1
 uv run --managed-python --script scripts/test-pgo-storage.py || exit 1

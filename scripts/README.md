@@ -30,6 +30,7 @@ are the catalog.
 | Prepare large C++ inputs | `uv run --script scripts/prepare-large-cpp-corpus.py --help` | Verifies the pinned archive and writes a content-addressed input manifest. |
 | Compare large C++ workloads | `uv run --script scripts/bench-large-cpp.py --help` | 21 Mold README workloads (legacy article suite: four), fresh/existing output, fork/no-fork; runtime, export, hash, inode behavior and poisoned-output checks. Supports verified resume. |
 | Diagnose a Bald candidate on large C++ inputs | `uv run --script scripts/bench-article.py --help` | Paired same-output candidate/control measurements. |
+| Screen cross-target ELF links | `uv run --script scripts/generate-cross-elf-corpus.py --help`, then `scripts/bench-cross-elf.py --help` | Synthetic workloads for 20 ELF targets: TLS models, IFUNC, commons, weak refs, far calls and relaxation alignment, optional C++ and thunk-forcing padding. Times static/PIE/shared/dynamic links; `--verify` runs hosted outputs natively or under qemu and compares linkers. |
 | Run the benchmark suite | `scripts/bench.sh` | Synthetic workload comparison against installed linkers, including native-engine Reld when present. |
 | Measure section-ordering effects | `uv run --script scripts/bench-section-ordering.py --help` | Compare SQLite/Lua startup, runtime, compressed size and full-link time; [recorded results](results/section-ordering-2026-09-19/README.md). |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
