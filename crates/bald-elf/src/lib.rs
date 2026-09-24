@@ -593,6 +593,17 @@ pub const R_X86_64_GOTPC64: u32 = 29; // GOT + A - P
 pub const R_X86_64_PLTOFF64: u32 = 31; // L + A - GOT
 pub const R_X86_64_GOTPCRELX: u32 = 41;
 pub const R_X86_64_REX_GOTPCRELX: u32 = 42;
+// APX: the same GOT and TLS references behind a 4-byte REX2 (CODE_4) or a
+// 5/6-byte EVEX (CODE_5/CODE_6) prefix-opcode-modrm run.
+pub const R_X86_64_CODE_4_GOTPCRELX: u32 = 43;
+pub const R_X86_64_CODE_4_GOTTPOFF: u32 = 44;
+pub const R_X86_64_CODE_4_GOTPC32_TLSDESC: u32 = 45;
+pub const R_X86_64_CODE_5_GOTPCRELX: u32 = 46;
+pub const R_X86_64_CODE_5_GOTTPOFF: u32 = 47;
+pub const R_X86_64_CODE_5_GOTPC32_TLSDESC: u32 = 48;
+pub const R_X86_64_CODE_6_GOTPCRELX: u32 = 49;
+pub const R_X86_64_CODE_6_GOTTPOFF: u32 = 50;
+pub const R_X86_64_CODE_6_GOTPC32_TLSDESC: u32 = 51;
 
 // aarch64 relocation types (static subset — dynamic/GOT/TLS arrive later).
 pub const R_AARCH64_NONE: u32 = 0;
@@ -812,6 +823,15 @@ pub fn rtype_name(rtype: u32) -> String {
         R_X86_64_PLTOFF64 => "R_X86_64_PLTOFF64".into(),
         R_X86_64_GOTPCRELX => "R_X86_64_GOTPCRELX".into(),
         R_X86_64_REX_GOTPCRELX => "R_X86_64_REX_GOTPCRELX".into(),
+        R_X86_64_CODE_4_GOTPCRELX => "R_X86_64_CODE_4_GOTPCRELX".into(),
+        R_X86_64_CODE_4_GOTTPOFF => "R_X86_64_CODE_4_GOTTPOFF".into(),
+        R_X86_64_CODE_4_GOTPC32_TLSDESC => "R_X86_64_CODE_4_GOTPC32_TLSDESC".into(),
+        R_X86_64_CODE_5_GOTPCRELX => "R_X86_64_CODE_5_GOTPCRELX".into(),
+        R_X86_64_CODE_5_GOTTPOFF => "R_X86_64_CODE_5_GOTTPOFF".into(),
+        R_X86_64_CODE_5_GOTPC32_TLSDESC => "R_X86_64_CODE_5_GOTPC32_TLSDESC".into(),
+        R_X86_64_CODE_6_GOTPCRELX => "R_X86_64_CODE_6_GOTPCRELX".into(),
+        R_X86_64_CODE_6_GOTTPOFF => "R_X86_64_CODE_6_GOTTPOFF".into(),
+        R_X86_64_CODE_6_GOTPC32_TLSDESC => "R_X86_64_CODE_6_GOTPC32_TLSDESC".into(),
         R_X86_64_DTPOFF64 => "R_X86_64_DTPOFF64".into(),
         R_X86_64_TPOFF64 => "R_X86_64_TPOFF64".into(),
         R_X86_64_TLSGD => "R_X86_64_TLSGD".into(),

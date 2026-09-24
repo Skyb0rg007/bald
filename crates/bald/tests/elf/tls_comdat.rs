@@ -210,3 +210,138 @@ void _start(void) {{ exit(px(1) & 0x3f); }}"
         "duplicate COMDAT group contributed to .text"
     );
 }
+
+fn text_bytes(exe: &std::path::Path) -> Vec<u8> {
+    let output = std::process::Command::new("objcopy")
+        .args(["-O", "binary", "--only-section=.text"])
+        .arg(exe)
+        .arg("/dev/stdout")
+        .output()
+        .expect("objcopy");
+    assert!(output.status.success());
+    output.stdout
+}
+
+/// An executable's initial-exec access to its own thread-local needs no GOT
+/// slot: `mov` and `add` become the immediate forms GNU ld and lld write,
+/// including `add $imm` where `lea` would need a SIB byte.
+#[test]
+fn initial_exec_relaxes_to_local_exec_in_executables() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "ie.s",
+        r#"
+.text
+.globl _start
+_start:
+    movq tv@gottpoff(%rip), %rax
+    movq tv@gottpoff(%rip), %r9
+    addq tv@gottpoff(%rip), %rcx
+    addq tv@gottpoff(%rip), %r12
+    addq tv@gottpoff(%rip), %r13
+    mov $60, %eax
+    xor %edi, %edi
+    syscall
+.section .tbss,"awT",@nobits
+.globl tv
+tv: .zero 8
+"#,
+        &[],
+    );
+    let exe = t.link_ok(&[]);
+    let text = text_bytes(&exe);
+    let expected: &[u8] = &[
+        0x48, 0xc7, 0xc0, 0xf8, 0xff, 0xff, 0xff, // mov $-8, %rax
+        0x49, 0xc7, 0xc1, 0xf8, 0xff, 0xff, 0xff, // mov $-8, %r9
+        0x48, 0x8d, 0x89, 0xf8, 0xff, 0xff, 0xff, // lea -8(%rcx), %rcx
+        0x49, 0x81, 0xc4, 0xf8, 0xff, 0xff, 0xff, // add $-8, %r12
+        0x4d, 0x8d, 0xad, 0xf8, 0xff, 0xff, 0xff, // lea -8(%r13), %r13
+    ];
+    assert_eq!(&text[..expected.len()], expected);
+    assert_eq!(run(&exe).status.code(), Some(0));
+}
+
+/// APX (REX2) forms of the GOT and TLS relocations, compared with the
+/// encodings mold writes for the same objects.
+#[test]
+fn apx_got_and_tls_relocations_relax_like_their_legacy_forms() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let t = TestDir::new();
+    let source = t.path("apx.s");
+    std::fs::write(
+        &source,
+        r#"
+.text
+.globl _start
+_start:
+    movq data@GOTPCREL(%rip), %r16
+    movq data@GOTPCREL(%rip), %r27
+    movq tv@gottpoff(%rip), %r17
+    leaq tv@tlsdesc(%rip), %r18
+    movq %r18, %rax
+    call *tv@tlscall(%rax)
+.data
+data: .quad 1
+.section .tbss,"awT",@nobits
+.globl tv
+tv: .zero 8
+"#,
+    )
+    .unwrap();
+    let object = t.path("apx.o");
+    if !std::process::Command::new("as")
+        .arg("-o")
+        .arg(&object)
+        .arg(&source)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        eprintln!("skipping: assembler without APX support");
+        return;
+    }
+    let exe = t.path("apx");
+    let output = std::process::Command::new(bald_test_support_base::bald_executable())
+        .arg("-o")
+        .arg(&exe)
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = text_bytes(&exe);
+    // lea data(%rip), %r16 / %r27: opcode 8b -> 8d, REX2 payload kept.
+    assert_eq!(&text[0..4], &[0xd5, 0x48, 0x8d, 0x05]);
+    assert_eq!(&text[8..12], &[0xd5, 0x4c, 0x8d, 0x1d]);
+    // mov $tpoff, %r17 and %r18: the register moves from reg to rm.
+    assert_eq!(&text[16..23], &[0xd5, 0x18, 0xc7, 0xc1, 0xf8, 0xff, 0xff]);
+    assert_eq!(&text[24..31], &[0xd5, 0x18, 0xc7, 0xc2, 0xf8, 0xff, 0xff]);
+    // The descriptor call is gone.
+    assert_eq!(&text[36..38], &[0x66, 0x90]);
+
+    let library = t.path("libapx.so");
+    let output = std::process::Command::new(bald_test_support_base::bald_executable())
+        .args(["-shared", "-o"])
+        .arg(&library)
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let relocations = std::process::Command::new(bald_test_support_base::elf_tools::readelf())
+        .arg("-rW")
+        .arg(&library)
+        .output()
+        .unwrap();
+    let relocations = String::from_utf8_lossy(&relocations.stdout);
+    assert!(relocations.contains("R_X86_64_TLSDESC"), "{relocations}");
+    assert!(relocations.contains("R_X86_64_TPOFF64"), "{relocations}");
+}

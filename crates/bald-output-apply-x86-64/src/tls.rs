@@ -86,19 +86,34 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
         obj,
         resolution,
         layout,
+        src,
         rela,
         off,
         rtype,
         sym_idx,
+        symbol,
         addend,
         place,
+        thread_pointer,
         ..
     } = input;
-    let target = got_target(
-        obj,
-        resolution,
-        InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
-    )?;
+    let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+    // IE → LE, exactly where the scan left out the slot.
+    if !layout.shared
+        && !layout.dynamic.as_ref().is_some_and(|dynamic| {
+            bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target_id).is_some()
+        })
+        && let Some(rewrite) =
+            bald_reloc_scan::gottpoff_relaxable(rtype, src, rela.r_offset, addend)
+    {
+        let apx = rtype == bald_elf::R_X86_64_CODE_4_GOTTPOFF;
+        bald_reloc_scan::rewrite_gottpoff(dst, off, src, rela.r_offset as usize, rewrite, apx);
+        let value = symbol - thread_pointer;
+        check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
+        write32_at_off(dst, off, value as u32);
+        return Ok(());
+    }
+    let target = got_target(obj, resolution, target_id)?;
     let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target));
     let value = got_entry as i64 + addend - place;
     check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
@@ -260,7 +275,8 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
         write32_at_off(dst, off, value as u32);
         return Ok(());
     }
-    if !tlsdesc_relaxable(src, rela.r_offset) {
+    let apx = rtype == bald_elf::R_X86_64_CODE_4_GOTPC32_TLSDESC;
+    if !tlsdesc_relaxable(src, rela.r_offset, apx) {
         return Err(internal_reloc_err(
             obj,
             rtype,
@@ -292,10 +308,15 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
         write32_at_off(dst, off, value as u32);
     } else {
         // DESC → LE: rebuild the prefix because the register moves to ModRM.rm.
-        let register = bald_reloc_scan::tlsdesc_register(src, rela.r_offset);
-        dst[off - 3] = 0x48 | ((register >> 3) & 1);
+        if apx {
+            dst[off - 3] = bald_reloc_scan::rex2_reg_to_rm(src[rela.r_offset as usize - 3]);
+            dst[off - 1] = 0xc0 | ((src[rela.r_offset as usize - 1] >> 3) & 7);
+        } else {
+            let register = bald_reloc_scan::tlsdesc_register(src, rela.r_offset);
+            dst[off - 3] = 0x48 | ((register >> 3) & 1);
+            dst[off - 1] = 0xc0 | (register & 7);
+        }
         dst[off - 2] = 0xc7;
-        dst[off - 1] = 0xc0 | (register & 7);
         let value = symbol - thread_pointer;
         check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
         write32_at_off(dst, off, value as u32);

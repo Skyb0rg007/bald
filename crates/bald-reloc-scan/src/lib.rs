@@ -27,8 +27,9 @@ use bald_elf::{
     R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32,
     R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TLSDESC_ADD_LO12,
     R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD,
-    R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, R_X86_64_GOTPCREL,
-    R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, SHF_ALLOC, STT_GNU_IFUNC,
+    R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, R_X86_64_CODE_4_GOTPCRELX,
+    R_X86_64_CODE_4_GOTTPOFF, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX,
+    SHF_ALLOC, STT_GNU_IFUNC,
 };
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
@@ -140,6 +141,20 @@ pub fn classify_gotpcrel(
                 GotUse::Slot
             }
         }
+        // APX: REX2 (d5, payload) + 8b /r with RIP-relative modrm, and the
+        // payload's W bit set so `lea` keeps the full 64-bit address.
+        R_X86_64_CODE_4_GOTPCRELX => {
+            if off >= 4
+                && sec[off - 4] == 0xd5
+                && sec[off - 3] & 0x08 != 0
+                && sec[off - 2] == 0x8b
+                && sec[off - 1] & 0xc7 == 0x05
+            {
+                GotUse::RelaxMovToLea
+            } else {
+                GotUse::Slot
+            }
+        }
         R_X86_64_GOTPCRELX => {
             // ff /2 (call m64) with RIP-relative modrm.
             if sec[off - 2] == 0xff && sec[off - 1] == 0x15 {
@@ -210,22 +225,110 @@ pub fn tlsgd_relaxable(sec: &[u8], r_offset: u64) -> bool {
 /// GNU ld relaxes happily, turning a valid `-mtls-dialect=gnu2` link into an
 /// error. Only the addressing form matters — RIP-relative with a 32-bit
 /// displacement — because the rewrite preserves whichever register it finds.
-pub fn tlsdesc_relaxable(sec: &[u8], r_offset: u64) -> bool {
+/// With `apx` (R_X86_64_CODE_4_GOTPC32_TLSDESC) the prefix is REX2 — `d5`
+/// and a payload with W set — reaching %r16-%r31.
+pub fn tlsdesc_relaxable(sec: &[u8], r_offset: u64, apx: bool) -> bool {
     let off = r_offset as usize;
-    if off < 3 || off + 4 > sec.len() {
+    if off < 3 + usize::from(apx) || off + 4 > sec.len() {
         return false;
     }
     let (rex, opcode, modrm) = (sec[off - 3], sec[off - 2], sec[off - 1]);
     // REX.W, optionally REX.R for %r8-%r15; RIP-relative operand (mod 00,
     // rm 101) is what makes the displacement this relocation's field.
-    (rex == 0x48 || rex == 0x4c) && opcode == 0x8d && modrm & 0xc7 == 0x05
+    let prefix = if apx {
+        sec[off - 4] == 0xd5 && rex & 0x08 != 0
+    } else {
+        rex == 0x48 || rex == 0x4c
+    };
+    prefix && opcode == 0x8d && modrm & 0xc7 == 0x05
 }
 
-/// The destination register of a validated TLSDESC `lea`, 0-15.
+/// The destination register of a validated legacy TLSDESC `lea`, 0-15.
 pub fn tlsdesc_register(sec: &[u8], r_offset: u64) -> u8 {
     let off = r_offset as usize;
     let (rex, modrm) = (sec[off - 3], sec[off - 1]);
     ((rex & 0x04) << 1) | ((modrm >> 3) & 0x07)
+}
+
+/// How an executable's initial-exec load of a local thread-local becomes
+/// local-exec: the TP offset is a link-time constant, so the GOT slot goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GotTpRewrite {
+    /// `mov x@gottpoff(%rip), %reg` → `mov $tpoff, %reg`
+    MovImm,
+    /// `add x@gottpoff(%rip), %reg` → `lea tpoff(%reg), %reg`
+    LeaDisp,
+    /// `add x@gottpoff(%rip), %rsp|%r12` → `add $tpoff, %reg` (`lea` would
+    /// need a SIB byte there)
+    AddImm,
+}
+
+/// The rewrite GNU ld and lld apply to an R_X86_64_GOTTPOFF (and mold to
+/// the APX `mov` form), or None when the instruction is not one of them.
+pub fn gottpoff_relaxable(
+    rtype: u32,
+    sec: &[u8],
+    r_offset: u64,
+    addend: i64,
+) -> Option<GotTpRewrite> {
+    let off = r_offset as usize;
+    if addend != -4 || off < 3 || off + 4 > sec.len() || sec[off - 1] & 0xc7 != 0x05 {
+        return None;
+    }
+    let (prefix, opcode) = (sec[off - 3], sec[off - 2]);
+    if rtype == R_X86_64_CODE_4_GOTTPOFF {
+        // REX2 with W, no index/base extensions: only `mov` has a rewrite.
+        return (off >= 4 && sec[off - 4] == 0xd5 && prefix & 0xbb == 0x08 && opcode == 0x8b)
+            .then_some(GotTpRewrite::MovImm);
+    }
+    if prefix != 0x48 && prefix != 0x4c {
+        return None;
+    }
+    match opcode {
+        0x8b => Some(GotTpRewrite::MovImm),
+        0x03 if (sec[off - 1] >> 3) & 7 == 4 => Some(GotTpRewrite::AddImm),
+        0x03 => Some(GotTpRewrite::LeaDisp),
+        _ => None,
+    }
+}
+
+/// Rewrite the instruction ahead of a relaxable GOTTPOFF field in `dst` from
+/// its input bytes `src`; the caller then stores the TP offset in the field.
+/// `apx` marks the REX2 form, which has only the `mov` rewrite.
+pub fn rewrite_gottpoff(
+    dst: &mut [u8],
+    off: usize,
+    src: &[u8],
+    src_off: usize,
+    rewrite: GotTpRewrite,
+    apx: bool,
+) {
+    let (prefix, modrm) = (src[src_off - 3], src[src_off - 1]);
+    let reg = (modrm >> 3) & 7;
+    dst[off - 3] = if apx {
+        rex2_reg_to_rm(prefix)
+    } else {
+        // REX.R moves to REX.B; `lea` addresses through the register it
+        // writes, so it keeps REX.R as well.
+        let base = (prefix >> 2) & 1;
+        match rewrite {
+            GotTpRewrite::LeaDisp => prefix | base,
+            _ => 0x48 | base,
+        }
+    };
+    let (opcode, modrm) = match rewrite {
+        GotTpRewrite::MovImm => (0xc7, 0xc0 | reg),
+        GotTpRewrite::LeaDisp => (0x8d, 0x80 | (reg << 3) | reg),
+        GotTpRewrite::AddImm => (0x81, 0xc0 | reg),
+    };
+    dst[off - 2] = opcode;
+    dst[off - 1] = modrm;
+}
+
+/// Move a REX2 payload's ModRM.reg extension bits (R4, R3) to the ModRM.rm
+/// ones (B4, B3), keeping W: what `lea m, %reg` → `mov $imm, %reg` needs.
+pub fn rex2_reg_to_rm(payload: u8) -> u8 {
+    (payload & 0x08) | ((payload >> 2) & 0x10) | ((payload >> 2) & 0x01)
 }
 
 /// Validate a TLSLD code sequence (psABI local-dynamic):

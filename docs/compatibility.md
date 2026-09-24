@@ -196,7 +196,15 @@ its IAT slot.
 - Archives (GNU + thin) with lazy extraction via a reachability fixpoint —
   circular archive deps link without `--start-group`
 - `-L`/`-l` library search
-- TLS (LE/IE, and GD/LD relaxed to LE) with PT_TLS
+- TLS (LE/IE, and GD/LD relaxed to LE) with PT_TLS. An executable's
+  initial-exec access to its own thread-local becomes local-exec, as in ld
+  and lld: `mov` to `mov $imm`, `add` to `lea` (or `add $imm` for `%rsp` and
+  `%r12`), with no GOT slot
+- APX relocations (`R_X86_64_CODE_4_*`, `CODE_5_*`, `CODE_6_*`): the REX2
+  `mov` forms relax like their legacy counterparts (GOT load to `lea`,
+  initial-exec and TLS descriptors to local-exec); the EVEX forms keep their
+  GOT slots, and an EVEX TLS descriptor in an executable is refused, as in
+  mold
 - COMDAT group deduplication (C++ vague linkage)
 - Weak / common / duplicate / undefined symbol semantics with batch
   diagnostics

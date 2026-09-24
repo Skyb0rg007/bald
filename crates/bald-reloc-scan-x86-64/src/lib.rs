@@ -2,8 +2,11 @@
 
 use anyhow::{Result, bail};
 use bald_elf::{
-    R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_DTPOFF32,
-    R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC32,
+    R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
+    R_X86_64_CODE_4_GOTPC32_TLSDESC, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF,
+    R_X86_64_CODE_5_GOTPC32_TLSDESC, R_X86_64_CODE_5_GOTPCRELX, R_X86_64_CODE_5_GOTTPOFF,
+    R_X86_64_CODE_6_GOTPC32_TLSDESC, R_X86_64_CODE_6_GOTPCRELX, R_X86_64_CODE_6_GOTTPOFF,
+    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_GOT64, R_X86_64_GOTOFF64, R_X86_64_GOTPC32,
     R_X86_64_GOTPC32_TLSDESC, R_X86_64_GOTPC64, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX,
     R_X86_64_GOTTPOFF, R_X86_64_NONE, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
     R_X86_64_PLT32, R_X86_64_PLTOFF64, R_X86_64_REX_GOTPCRELX, R_X86_64_TLSDESC_CALL,
@@ -23,8 +26,8 @@ use bald_layout_types::GotTarget;
 use bald_layout_types::ImportKind;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, GotUse, ScanCommonInputs,
-    ScanResult, X86ScanOptions, classify_gotpcrel, target_of, tlsdesc_relaxable, tlsgd_relaxable,
-    tlsld_form,
+    ScanResult, X86ScanOptions, classify_gotpcrel, gottpoff_relaxable, target_of,
+    tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
 };
 use std::mem::MaybeUninit;
 
@@ -109,6 +112,15 @@ const fn build_rclass(pie: bool, shared: bool) -> [u8; 256] {
         R_X86_64_TLSLD,
         R_X86_64_GOTPC32_TLSDESC,
         R_X86_64_TLSDESC_CALL,
+        R_X86_64_CODE_4_GOTPCRELX,
+        R_X86_64_CODE_4_GOTTPOFF,
+        R_X86_64_CODE_4_GOTPC32_TLSDESC,
+        R_X86_64_CODE_5_GOTPCRELX,
+        R_X86_64_CODE_5_GOTTPOFF,
+        R_X86_64_CODE_5_GOTPC32_TLSDESC,
+        R_X86_64_CODE_6_GOTPCRELX,
+        R_X86_64_CODE_6_GOTTPOFF,
+        R_X86_64_CODE_6_GOTPC32_TLSDESC,
     ];
     let mut index = 0;
     while index < full.len() {
@@ -420,13 +432,23 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         demands: &mut Demands,
     ) -> Result<()> {
         match relocation.rtype() {
-            R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX | R_X86_64_GOT64 => {
-                demands.import(global, ImportKind::Got)
-            }
+            R_X86_64_GOTPCREL
+            | R_X86_64_GOTPCRELX
+            | R_X86_64_REX_GOTPCRELX
+            | R_X86_64_CODE_4_GOTPCRELX
+            | R_X86_64_CODE_5_GOTPCRELX
+            | R_X86_64_CODE_6_GOTPCRELX
+            | R_X86_64_GOT64 => demands.import(global, ImportKind::Got),
             R_X86_64_GOTOFF64 => {}
-            R_X86_64_GOTTPOFF | R_X86_64_TLSGD | R_X86_64_GOTPC32_TLSDESC => {
-                demands.import(global, ImportKind::Tls)
-            }
+            R_X86_64_GOTTPOFF
+            | R_X86_64_CODE_4_GOTTPOFF
+            | R_X86_64_CODE_5_GOTTPOFF
+            | R_X86_64_CODE_6_GOTTPOFF
+            | R_X86_64_TLSGD
+            | R_X86_64_GOTPC32_TLSDESC
+            | R_X86_64_CODE_4_GOTPC32_TLSDESC
+            | R_X86_64_CODE_5_GOTPC32_TLSDESC
+            | R_X86_64_CODE_6_GOTPC32_TLSDESC => demands.import(global, ImportKind::Tls),
             R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
                 if self.inputs.shared
                     && self.inputs.global_flags[global.index()] & GF_DYNAMIC == 0 => {}
@@ -460,7 +482,25 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             )
         };
         match relocation.rtype() {
-            R_X86_64_GOTTPOFF => demands.got.push(GotEntry::TpOff(target())),
+            // An executable's load of a local thread-local's TP offset needs
+            // no slot: the apply pass writes the constant into the rewritten
+            // instruction (the same predicate decides both).
+            R_X86_64_GOTTPOFF | R_X86_64_CODE_4_GOTTPOFF
+                if !self.inputs.shared
+                    && !global.is_some_and(|global| {
+                        self.inputs.global_flags[global.index()] & GF_INTERPOSABLE != 0
+                    })
+                    && gottpoff_relaxable(
+                        relocation.rtype(),
+                        cursor.section,
+                        relocation.r_offset,
+                        relocation.r_addend,
+                    )
+                    .is_some() => {}
+            R_X86_64_GOTTPOFF
+            | R_X86_64_CODE_4_GOTTPOFF
+            | R_X86_64_CODE_5_GOTTPOFF
+            | R_X86_64_CODE_6_GOTTPOFF => demands.got.push(GotEntry::TpOff(target())),
             R_X86_64_TLSGD if self.inputs.shared => {
                 demands.got.push(GotEntry::TlsIndex(target()));
             }
@@ -495,11 +535,24 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 }
                 return Ok(TlsScan::Consumed(1));
             }
-            R_X86_64_GOTPC32_TLSDESC if self.inputs.shared => {
+            R_X86_64_GOTPC32_TLSDESC
+            | R_X86_64_CODE_4_GOTPC32_TLSDESC
+            | R_X86_64_CODE_5_GOTPC32_TLSDESC
+            | R_X86_64_CODE_6_GOTPC32_TLSDESC
+                if self.inputs.shared =>
+            {
                 demands.got.push(GotEntry::TlsDesc(target()));
             }
-            R_X86_64_GOTPC32_TLSDESC => {
-                if !tlsdesc_relaxable(cursor.section, relocation.r_offset) {
+            // EVEX-encoded descriptors have no executable rewrite, in mold
+            // or here: the instruction cannot become a plain `mov`.
+            R_X86_64_CODE_5_GOTPC32_TLSDESC | R_X86_64_CODE_6_GOTPC32_TLSDESC => bail!(
+                "{}: {} cannot be relaxed in an executable",
+                self.object.name,
+                rtype_name(relocation.rtype())
+            ),
+            R_X86_64_GOTPC32_TLSDESC | R_X86_64_CODE_4_GOTPC32_TLSDESC => {
+                let apx = relocation.rtype() == R_X86_64_CODE_4_GOTPC32_TLSDESC;
+                if !tlsdesc_relaxable(cursor.section, relocation.r_offset, apx) {
                     bail!(
                         "{}: unrecognized TLSDESC code sequence for {} (cannot relax)",
                         self.object.name,
@@ -558,7 +611,12 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 )));
                 Ok(0)
             }
-            relocation_type @ (R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX) => {
+            relocation_type @ (R_X86_64_GOTPCREL
+            | R_X86_64_GOTPCRELX
+            | R_X86_64_REX_GOTPCRELX
+            | R_X86_64_CODE_4_GOTPCRELX
+            | R_X86_64_CODE_5_GOTPCRELX
+            | R_X86_64_CODE_6_GOTPCRELX) => {
                 let symbol_index = symbol.index();
                 let relaxable = match global {
                     Some(global) => self.inputs.global_flags[global.index()] & GF_RELAXABLE != 0,
