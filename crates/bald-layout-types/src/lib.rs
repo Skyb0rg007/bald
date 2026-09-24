@@ -887,7 +887,6 @@ pub struct MetadataLayout {
     pub x86_ibt: bool,
 }
 
-
 #[cfg(test)]
 mod metadata_layout_tests {
     use super::*;

@@ -25,7 +25,8 @@ use bald_elf::{
     R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX, R_RISCV_RVC_BRANCH,
     R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16,
     R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32,
-    R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TPREL_ADD,
+    R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TLSDESC_ADD_LO12,
+    R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD,
     R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, R_X86_64_GOTPCREL,
     R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, SHF_ALLOC, STT_GNU_IFUNC,
 };
@@ -783,6 +784,26 @@ pub fn scan_file_riscv64(
                     imports.push((dso, ImportKind::AbsRef));
                     imports.push((dso, ImportKind::Direct));
                 }
+                // TLS descriptors. A shared library keeps the descriptor the
+                // loader resolves via R_RISCV_TLSDESC; an executable relaxes
+                // the sequence to initial-exec for an imported or preemptible
+                // thread-local and to local-exec otherwise, as for aarch64.
+                // The low parts name the auipc's label and need no slot.
+                R_RISCV_TLSDESC_HI20 if alloc => {
+                    let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
+                    if shared {
+                        keys.push(GotEntry::TlsDesc(target_of(gidx, target)));
+                    } else if interposable.is_some() {
+                        keys.push(GotEntry::TpOff(target_of(gidx, target)));
+                    }
+                    if let Some(g) = interposable {
+                        imports.push((g, ImportKind::Tls));
+                    }
+                }
+                R_RISCV_TLSDESC_HI20
+                | R_RISCV_TLSDESC_LOAD_LO12
+                | R_RISCV_TLSDESC_ADD_LO12
+                | R_RISCV_TLSDESC_CALL => {}
                 R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD | R_RISCV_32
                 | R_RISCV_64 | R_RISCV_32_PCREL | R_RISCV_HI20 | R_RISCV_LO12_I
                 | R_RISCV_LO12_S | R_RISCV_PCREL_HI20 | R_RISCV_PCREL_LO12_I
@@ -793,8 +814,7 @@ pub fn scan_file_riscv64(
                 | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128
                 | R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {}
                 other => bail!(
-                    "{}: riscv64 relocation type {} is not yet supported \
-                     (TLS-dynamic forms arrive in a later phase)",
+                    "{}: riscv64 relocation type {} is not supported",
                     obj.name,
                     other
                 ),

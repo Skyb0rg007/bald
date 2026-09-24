@@ -86,6 +86,12 @@ fn riscv64(kind: u32) -> (usize, u64) {
             (4, 0x01ff_f07f)
         }
         R_RISCV_JAL => (4, 0x0000_0fff),
+        // The descriptor sequence keeps its registers in a shared library;
+        // comparing them is conservative where an executable rewrites them.
+        R_RISCV_TLSDESC_HI20 => (4, u64::from(patch_hi20(u32::MAX, 0))),
+        R_RISCV_TLSDESC_LOAD_LO12 | R_RISCV_TLSDESC_ADD_LO12 => {
+            (4, u64::from(patch_lo12_i(u32::MAX, 0)))
+        }
         R_RISCV_RVC_BRANCH => (2, 0xe383),
         R_RISCV_RVC_JUMP => (2, 0xe003),
         // ADD/SUB operations consume existing contents; markers change no bits.

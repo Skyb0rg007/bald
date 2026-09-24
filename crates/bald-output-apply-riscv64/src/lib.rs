@@ -26,6 +26,9 @@ use bald_elf::{
     R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TPREL_ADD,
     R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S,
 };
+use bald_elf::{
+    R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12,
+};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::GotEntry;
 use bald_reloc::got_target;
@@ -89,6 +92,21 @@ impl HighParts {
         }
     }
 }
+
+/// What a TLS descriptor sequence becomes, keyed by its auipc's address.
+#[derive(Clone, Copy)]
+enum TlsDescForm {
+    /// Shared library: the descriptor stays; the PC-relative offset of its
+    /// 16-byte GOT slot from the auipc.
+    Descriptor(i64),
+    /// Executable, imported or preemptible: initial-exec through the
+    /// TP-offset GOT slot at this address.
+    InitialExec(i64),
+    /// Executable, local: the TP-relative offset itself.
+    LocalExec(i64),
+}
+
+const NOP: u32 = 0x0000_0013;
 
 fn pcrel_high(kind: u32) -> bool {
     matches!(
@@ -273,6 +291,30 @@ pub fn apply_section<'link>(
         Ok((layout.got_addr + layout.got.offset_of(kind(t))) as i64)
     };
     let got_slot = |sym: u32| slot_of(sym, GotEntry::Addr);
+
+    // TLS descriptor sequences, indexed by the auipc like the other pairs.
+    // The map stays unallocated for the sections that have none.
+    let mut descriptors: FxHashMap<u64, TlsDescForm> = FxHashMap::default();
+    // Where an initial-exec rewrite put its auipc, for the load that follows.
+    let mut initial_exec_base: FxHashMap<u64, i64> = FxHashMap::default();
+    for rela in relas
+        .iter()
+        .filter(|rela| rela.rtype() == R_RISCV_TLSDESC_HI20)
+    {
+        let mapped = sec_dels.map_or(rela.r_offset, |section| section.remap(rela.r_offset));
+        let p = (job.addr + mapped) as i64;
+        let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+        let form = if layout.shared {
+            TlsDescForm::Descriptor(slot_of(rela.sym(), GotEntry::TlsDesc)? + rela.r_addend - p)
+        } else if layout.dynamic.as_ref().is_some_and(|dynamic| {
+            bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
+        }) {
+            TlsDescForm::InitialExec(slot_of(rela.sym(), GotEntry::TpOff)?)
+        } else {
+            TlsDescForm::LocalExec(sym_val(rela.sym())? + rela.r_addend - tp)
+        };
+        descriptors.insert(p as u64, form);
+    }
 
     // First pass: index the high part of every PC-relative pair by the output
     // address of its auipc, so the paired low part can recover the value. The
@@ -550,6 +592,56 @@ pub fn apply_section<'link>(
                         set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend - tp);
                     write32(dst, off, insn);
                 }
+            }
+            // TLS descriptors: kept in a shared library; in an executable
+            // the auipc and load become NOPs and the addi/jalr pair loads
+            // the TP offset (initial-exec) or builds it (local-exec), leaving
+            // it in a0 for the `add a0, a0, tp` the compiler emitted after.
+            R_RISCV_TLSDESC_HI20
+            | R_RISCV_TLSDESC_LOAD_LO12
+            | R_RISCV_TLSDESC_ADD_LO12
+            | R_RISCV_TLSDESC_CALL => {
+                let label = if rtype == R_RISCV_TLSDESC_HI20 {
+                    p as u64
+                } else {
+                    sym_val(rela.sym())? as u64
+                };
+                let form = *descriptors
+                    .get(&label)
+                    .ok_or_else(|| err("has no matching TLSDESC_HI20"))?;
+                let insn = read32(dst, off);
+                let out = match (form, rtype) {
+                    (TlsDescForm::Descriptor(v), R_RISCV_TLSDESC_HI20) => set_hi20(insn, v),
+                    (
+                        TlsDescForm::Descriptor(v),
+                        R_RISCV_TLSDESC_LOAD_LO12 | R_RISCV_TLSDESC_ADD_LO12,
+                    ) => set_lo12_i(insn, v),
+                    (TlsDescForm::Descriptor(_), _) => insn,
+                    (_, R_RISCV_TLSDESC_HI20 | R_RISCV_TLSDESC_LOAD_LO12) => NOP,
+                    (TlsDescForm::InitialExec(slot), R_RISCV_TLSDESC_ADD_LO12) => {
+                        initial_exec_base.insert(label, p);
+                        set_hi20(0x0000_0517, slot - p) // auipc a0, %hi
+                    }
+                    (TlsDescForm::InitialExec(slot), _) => {
+                        let base = initial_exec_base.get(&label).copied().unwrap_or(p - 4);
+                        set_lo12_i(0x0005_3503, slot - base) // ld a0, %lo(a0)
+                    }
+                    (TlsDescForm::LocalExec(v), R_RISCV_TLSDESC_ADD_LO12) => {
+                        if (-2048..2048).contains(&v) {
+                            NOP
+                        } else {
+                            set_hi20(0x0000_0537, v) // lui a0, %hi
+                        }
+                    }
+                    (TlsDescForm::LocalExec(v), _) => {
+                        if (-2048..2048).contains(&v) {
+                            set_lo12_i(0x0000_0513, v) // addi a0, zero, %lo
+                        } else {
+                            set_lo12_i(0x0005_0513, v) // addi a0, a0, %lo
+                        }
+                    }
+                };
+                write32(dst, off, out);
             }
             R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
                 let v = sym_val(rela.sym())? + rela.r_addend - tp;

@@ -622,7 +622,12 @@ them off. A relaxed `.text` matches ld.lld's size byte-for-byte, and a
 static glibc link relaxes the same calls and thread-local accesses GNU ld
 does (and more gp-relative ones). The initial-exec and general-dynamic
 TLS sequences are kept as the compiler emitted them, which is what ld does
-with them too.
+with them too. TLS descriptors (`-mtls-dialect=desc`) stay descriptors in a
+shared library (a 16-byte GOT slot with `R_RISCV_TLSDESC`) and relax in an
+executable: to initial-exec through a TP-offset GOT slot for an imported
+thread-local, and to local-exec otherwise, as one `addi` from `zero` when the
+offset fits in 12 bits and `lui`/`addi` when it does not. The instructions
+the relaxed sequence no longer needs become NOPs rather than being deleted.
 
 Both cross backends are executed under qemu-user — by the differential
 suite and by the backends' own tests, which link real glibc programs

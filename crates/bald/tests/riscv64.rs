@@ -1876,3 +1876,111 @@ fn icf_and_relaxation_share_folded_symbol_offsets() {
         }
     }
 }
+
+/// TLS descriptors (`-mtls-dialect=desc`): a shared library keeps the
+/// descriptor for the loader, and an executable relaxes each sequence to
+/// local-exec — both the one-instruction form for a near variable and the
+/// lui/addi form for one past 2 KiB of tp — and still computes the right
+/// addresses.
+#[test]
+fn tls_descriptors_are_kept_in_libraries_and_relaxed_in_executables() {
+    let Some((gcc, qemu)) = gnu_and_qemu(
+        "riscv64-linux-gnu-gcc",
+        &["qemu-riscv64-static", "qemu-riscv64"],
+    ) else {
+        eprintln!("skipping: no riscv64 cross toolchain or qemu");
+        return;
+    };
+    if !tools() {
+        eprintln!("skipping: llvm/clang tools not available");
+        return;
+    }
+    let t = R::new();
+    let source = t.path("tlsdesc.c");
+    std::fs::write(
+        &source,
+        r#"
+#include <stdio.h>
+__thread int near_tv = 5;
+__thread char pad[4096] = {1};
+__thread int far_tv = 9;
+int main(void) {
+    printf("%d %d %d\n", near_tv, far_tv, pad[0]);
+    return near_tv + far_tv == 14 ? 0 : 1;
+}
+"#,
+    )
+    .unwrap();
+    let object = t.path("tlsdesc.o");
+    let compiled = Command::new("clang")
+        .args([
+            "--target=riscv64-linux-gnu",
+            "-march=rv64gc",
+            "-O1",
+            "-fPIC",
+            "-mtls-dialect=desc",
+            "-c",
+        ])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    if !compiled.status.success() {
+        eprintln!("skipping: clang cannot emit RISC-V TLS descriptors");
+        return;
+    }
+    let bdir = t.path("bdir");
+    std::fs::create_dir_all(&bdir).unwrap();
+    make_file_link(env!("CARGO_BIN_EXE_bald"), bdir.join("ld")).unwrap();
+    for mode in ["-static", "-pie"] {
+        let exe = t.path(&format!("tlsdesc{mode}"));
+        let link = Command::new(gcc)
+            .arg(format!("-B{}", bdir.display()))
+            .arg(mode)
+            .arg("-o")
+            .arg(&exe)
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(
+            link.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&link.stderr)
+        );
+        let run = Command::new(qemu)
+            .env("QEMU_LD_PREFIX", "/usr/riscv64-linux-gnu")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(0), "{mode}: {run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "5 9 1\n");
+    }
+    let library = t.path("libtlsdesc.so");
+    let link = Command::new(gcc)
+        .arg(format!("-B{}", bdir.display()))
+        .arg("-shared")
+        .arg("-o")
+        .arg(&library)
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(link.status.success());
+    let relocations = Command::new(readelf())
+        .arg("-rW")
+        .arg(&library)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&relocations.stdout);
+    // Older readelf names type 12 only by number.
+    assert!(
+        text.lines().any(|line| {
+            line.contains("R_RISCV_TLSDESC")
+                || line
+                    .split_whitespace()
+                    .nth(1)
+                    .is_some_and(|info| info.ends_with("0000000c"))
+        }),
+        "{text}"
+    );
+}

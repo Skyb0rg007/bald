@@ -698,6 +698,12 @@ pub const R_RISCV_RVC_JUMP: u32 = 45;
 pub const R_RISCV_RELAX: u32 = 51;
 pub const R_RISCV_SUB6: u32 = 52;
 pub const R_RISCV_SET6: u32 = 53;
+// TLS descriptors (`-mtls-dialect=desc`): auipc/load/addi/jalr against a
+// 16-byte GOT descriptor; the three low parts name the auipc's label.
+pub const R_RISCV_TLSDESC_HI20: u32 = 62;
+pub const R_RISCV_TLSDESC_LOAD_LO12: u32 = 63;
+pub const R_RISCV_TLSDESC_ADD_LO12: u32 = 64;
+pub const R_RISCV_TLSDESC_CALL: u32 = 65;
 pub const R_RISCV_SET8: u32 = 54;
 pub const R_RISCV_SET16: u32 = 55;
 pub const R_RISCV_SET32: u32 = 56;
