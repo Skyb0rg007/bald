@@ -89,10 +89,16 @@ pub fn transcode_summary<'link>(
     }
 }
 
+// Always inlined: every table field goes through these, and inside the
+// fixed-size record loops the bounds checks and error paths fold away. PGO
+// trains on x86-64 only, so left to itself it keeps them out of line for the
+// cold big-endian targets.
+#[inline(always)]
 fn u16_at<const BE: bool>(d: &[u8], o: usize) -> Result<u16> {
     let v = bald_binary_read::read_u16_le(d, o).context("truncated ELF32 record")?;
     Ok(if BE { v.swap_bytes() } else { v })
 }
+#[inline(always)]
 fn u32_at<const BE: bool>(d: &[u8], o: usize) -> Result<u32> {
     let v = bald_binary_read::read_u32_le(d, o).context("truncated ELF32 record")?;
     Ok(if BE { v.swap_bytes() } else { v })

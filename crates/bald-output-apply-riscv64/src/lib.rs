@@ -135,6 +135,7 @@ fn write32(b: &mut [u8], o: usize, v: u32) {
 }
 
 /// Decode the ULEB128 at `o`, returning its value and encoded byte length.
+#[inline]
 fn read_uleb128(b: &[u8], o: usize) -> Result<(u64, usize)> {
     use bald_binary_read::leb128::Leb128Error;
 
