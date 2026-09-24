@@ -350,29 +350,21 @@ pub fn tlsld_form(sec: &[u8], r_offset: u64) -> Option<LdForm> {
 }
 
 /// Resolve a relocation's target to an ifunc canonical-address demand, if
-/// its ultimate definition is STT_GNU_IFUNC.
+/// its ultimate definition is STT_GNU_IFUNC. `gidx` is the target's global,
+/// whose `GF_IFUNC` flag says so without a trip through the defining file's
+/// symbol table (a cache miss per relocation in a link with any IFUNC).
 #[doc(hidden)]
+#[inline(always)]
 pub fn ifunc_target(
     obj: &ObjectFile,
-    files: &[FileRef],
-    resolution: &Resolution,
+    global_flags: &[u8],
+    gidx: Option<GlobalId>,
     target: InputSymbolId,
 ) -> Option<GotTarget> {
-    let i = target.sym.index();
-    let sym = obj.symbols.get(i)?;
-    if i >= obj.first_global {
-        let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
-        if let bald_resolve_types::Definition::Section(r) = resolution.globals[gidx.index()].def {
-            let def = &files[r.file.index()].symbols[r.sym.index()];
-            if def.sym_type() == STT_GNU_IFUNC {
-                return Some(GotTarget::global(gidx));
-            }
-        }
-        None
-    } else if sym.sym_type() == STT_GNU_IFUNC {
-        Some(GotTarget::local(target.file, target.sym))
-    } else {
-        None
+    match gidx {
+        Some(g) => (global_flags[g.index()] & GF_IFUNC != 0).then(|| GotTarget::global(g)),
+        None => (obj.symbols.get(target.sym.index())?.sym_type() == STT_GNU_IFUNC)
+            .then(|| GotTarget::local(target.file, target.sym)),
     }
 }
 
@@ -387,7 +379,7 @@ pub fn scan_file_aarch64(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     let ScanInputs {
-        files,
+        files: _,
         common:
             ScanCommonInputs {
                 resolution,
@@ -430,7 +422,7 @@ pub fn scan_file_aarch64(
                 .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
             // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
             // .iplt stub whose .igot slot the resolver fills (IRELATIVE).
-            if has_ifuncs && let Some(t) = ifunc_target(obj, files, resolution, target) {
+            if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
                 itargets.push(t);
             }
             // A reference to a symbol defined in a shared object becomes an
@@ -605,7 +597,7 @@ pub fn scan_file_i386(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     let ScanInputs {
-        files,
+        files: _,
         common:
             ScanCommonInputs {
                 resolution,
@@ -650,7 +642,7 @@ pub fn scan_file_i386(
             // .iplt stub whose .igot slot the resolver fills.
             if has_ifuncs
                 && alloc
-                && let Some(t) = ifunc_target(obj, files, resolution, target)
+                && let Some(t) = ifunc_target(obj, gflags, gidx, target)
             {
                 itargets.push(t);
             }
@@ -761,7 +753,7 @@ pub fn scan_file_riscv64<const RV32: bool>(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     let ScanInputs {
-        files,
+        files: _,
         common:
             ScanCommonInputs {
                 resolution,
@@ -839,7 +831,7 @@ pub fn scan_file_riscv64<const RV32: bool>(
             let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
-            if has_ifuncs && let Some(t) = ifunc_target(obj, files, resolution, target) {
+            if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
                 itargets.push(t);
             }
             let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);

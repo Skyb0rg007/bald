@@ -195,7 +195,7 @@ pub fn scan_file_loongarch64(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     let ScanInputs {
-        files,
+        files: _,
         common:
             ScanCommonInputs {
                 resolution,
@@ -205,7 +205,6 @@ pub fn scan_file_loongarch64(
                 has_ifuncs,
             },
     } = *context;
-    let files: &[FileRef] = files;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
@@ -243,7 +242,7 @@ pub fn scan_file_loongarch64(
             let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
             let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
-            if has_ifuncs && let Some(t) = ifunc_target(obj, files, resolution, target) {
+            if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
                 itargets.push(t);
             }
             let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);

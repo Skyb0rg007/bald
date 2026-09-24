@@ -22,7 +22,9 @@ use bald_input_types::{SectionRelocationId, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{GotEntry, GotTarget, ImportKind};
 use bald_reloc_scan::target_of;
-use bald_reloc_scan::{GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult};
+use bald_reloc_scan::{
+    GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult,
+};
 use bald_resolve_types::{Definition, Resolution};
 
 /// What a TLS access sequence becomes. The scan allocates for the form and
@@ -210,20 +212,12 @@ fn name(rtype: u32) -> String {
 
 fn ifunc_target(
     obj: &ObjectFile,
-    files: &[FileRef],
-    resolution: &Resolution,
+    global_flags: &[u8],
     gidx: Option<GlobalId>,
     target: InputSymbolId,
 ) -> Option<GotTarget> {
     match gidx {
-        Some(g) => match resolution.globals[g.index()].def {
-            Definition::Section(r)
-                if files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_GNU_IFUNC =>
-            {
-                Some(GotTarget::global(g))
-            }
-            _ => None,
-        },
+        Some(g) => (global_flags[g.index()] & GF_IFUNC != 0).then(|| GotTarget::global(g)),
         None => (obj.symbols.get(target.sym.index())?.sym_type() == STT_GNU_IFUNC)
             .then(|| GotTarget::local(target.file, target.sym)),
     }
@@ -274,7 +268,7 @@ pub fn scan_file_ppc64<A: Abi>(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     let ScanInputs {
-        files,
+        files: _,
         common:
             ScanCommonInputs {
                 resolution,
@@ -325,7 +319,7 @@ pub fn scan_file_ppc64<A: Abi>(
             let flags = gidx.map_or(0, |g| global_flags[g.index()]);
             let interposable = flags & GF_INTERPOSABLE != 0;
             let dso = gidx.filter(|_| flags & GF_DYNAMIC != 0);
-            if has_ifuncs && let Some(t) = ifunc_target(obj, files, resolution, gidx, target) {
+            if has_ifuncs && let Some(t) = ifunc_target(obj, global_flags, gidx, target) {
                 itargets.push(t);
             }
             let mut markers = || *has_markers.get_or_insert_with(|| section_has_tls_markers(relas));

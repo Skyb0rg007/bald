@@ -101,7 +101,7 @@ pub fn scan_file_sparc64(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     let ScanInputs {
-        files,
+        files: _,
         common:
             ScanCommonInputs {
                 resolution,
@@ -162,7 +162,7 @@ pub fn scan_file_sparc64(
             let gidx = global_of(si);
             let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
             let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
-            if has_ifuncs && let Some(t) = ifunc_target(obj, files, resolution, target) {
+            if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
                 itargets.push(t);
             }
             // Does the target's address move with the load address?
