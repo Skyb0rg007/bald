@@ -120,6 +120,9 @@ pub struct SymbolOptions<'a> {
     pub bsymbolic: bald_args_elf::Bsymbolic,
     pub excluded_lto_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
     pub exclude_libs: &'a [String],
+    /// `-z [no]dynamic-undefined-weak`; None leaves weak undefineds to the
+    /// loader whenever there is one.
+    pub dynamic_undefined_weak: Option<bool>,
 }
 
 /// Linker-script controls that alter section assignment.

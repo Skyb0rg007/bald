@@ -63,7 +63,12 @@ pub struct DsoRef<'link> {
     /// ELF type from an undefined dynsym entry. DT_NEEDED records share this
     /// compact representation and use STT_NOTYPE.
     pub sym_type: u8,
+    /// The reference asks for a version (`foo@GLIBC_2.2.5`), which only a
+    /// library's versioned definition can answer. Fits in the padding.
+    pub versioned: bool,
 }
+
+const _: [(); 24] = [(); std::mem::size_of::<DsoRef<'static>>()];
 
 pub struct SharedObject<'link> {
     pub name: String,
@@ -254,6 +259,9 @@ impl<'link> SharedObject<'link> {
                                         DsoRefKind::Strong
                                     },
                                     sym_type: sym.sym_type(),
+                                    versioned: versym
+                                        .and_then(|versions| versions.get(i).copied())
+                                        .is_some_and(|raw| raw & !VERSYM_HIDDEN > VER_NDX_GLOBAL),
                                 });
                             }
                             continue;
@@ -382,6 +390,7 @@ impl<'link> SharedObject<'link> {
                                         name: needed_name,
                                         kind: DsoRefKind::Needed,
                                         sym_type: STT_NOTYPE,
+                                        versioned: false,
                                     });
                                 }
                             }

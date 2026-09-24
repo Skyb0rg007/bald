@@ -555,8 +555,15 @@ pub fn prepare<'link>(
     } = bin;
     let OutSecs {
         secs: mut outsecs,
-        by_name,
+        mut by_name,
     } = outsecs;
+    // `--start-stop` markers spelled differently from their section find
+    // it under their own suffix too.
+    for &(suffix, section) in &resolution.start_stop_renamed {
+        if let Some(&id) = by_name.get(section) {
+            by_name.entry(suffix.to_vec()).or_insert(id);
+        }
+    }
     let DynShape {
         got,
         iplt,

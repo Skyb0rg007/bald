@@ -223,6 +223,50 @@ fn thread_count_flags() {
 }
 
 #[test]
+fn mold_symbol_policy_options() {
+    let execstack = |args: &[&str]| p(args).unwrap().elf.layout.execstack;
+    assert_eq!(execstack(&["-z", "execstack-if-needed", "a.o"]), None);
+    assert_eq!(
+        execstack(&["-z", "execstack-if-needed", "-z", "noexecstack", "a.o"]),
+        None
+    );
+    assert_eq!(
+        execstack(&["-z", "execstack", "-z", "execstack-if-needed", "a.o"]),
+        Some(true)
+    );
+    let policy = |args: &[&str]| p(args).unwrap().elf.linking.z_flags.symbols;
+    assert_eq!(policy(&["a.o"]).dynamic_undefined_weak, None);
+    assert_eq!(
+        policy(&["-z", "dynamic-undefined-weak", "a.o"]).dynamic_undefined_weak,
+        Some(true)
+    );
+    assert_eq!(
+        policy(&["-znodynamic-undefined-weak", "a.o"]).dynamic_undefined_weak,
+        Some(false)
+    );
+    assert!(policy(&["-z", "start-stop-visibility=hidden", "a.o"]).start_stop_hidden);
+    assert!(
+        !policy(&[
+            "-z",
+            "start-stop-visibility=hidden",
+            "-z",
+            "start-stop-visibility=protected",
+            "a.o"
+        ])
+        .start_stop_hidden
+    );
+    assert!(p(&["-z", "start-stop-visibility=default", "a.o"]).is_err());
+    assert!(policy(&["--start-stop", "a.o"]).start_stop_all);
+    assert!(
+        p(&["--print-dependencies", "a.o"])
+            .unwrap()
+            .elf
+            .diagnostics
+            .print_dependencies
+    );
+}
+
+#[test]
 fn z_keywords_spaced_and_glued() {
     assert!(p(&["-z", "now", "a.o"]).unwrap().elf.layout.now);
     assert!(p(&["-znow", "a.o"]).unwrap().elf.layout.now); // glued form
