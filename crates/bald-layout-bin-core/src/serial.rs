@@ -1,4 +1,5 @@
-//! Serial binning for small, relocatable, and --unique links.
+//! Serial binning for small, relocatable, --unique, and
+//! -z keep-text-section-prefix links.
 
 use anyhow::{Result, bail};
 
@@ -13,8 +14,8 @@ use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
     SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
     is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
-    is_riscv_attributes_section, name_irrelevant_type, named_by_default_script, output_name_from,
-    section_disposition,
+    is_riscv_attributes_section, kept_text_prefix, name_irrelevant_type, named_by_default_script,
+    output_name_from, section_disposition,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -218,7 +219,14 @@ pub(super) fn bin<'link>(
             // mergeable section keeps its own, or on `.rodata.*` the name of
             // its record class, which is what the final link merges by.
             let mut name = if !relocatable {
-                output_name_from(obj.name, in_name)
+                match opts
+                    .keep_text_section_prefix
+                    .then(|| kept_text_prefix(in_name))
+                    .flatten()
+                {
+                    Some(kept) => kept,
+                    None => output_name_from(obj.name, in_name),
+                }
             } else if !opts.relocatable_merge_sections {
                 in_name
             } else if shdr.sh_flags & SHF_MERGE != 0 {

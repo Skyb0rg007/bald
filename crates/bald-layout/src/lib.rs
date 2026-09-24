@@ -41,6 +41,7 @@ where
         page_size: opts.target.page_size,
         zero_to_bss: opts.sections.zero_to_bss,
         relocatable_merge_sections: opts.sections.relocatable_merge_sections,
+        keep_text_section_prefix: opts.image.control.keep_text_section_prefix,
     }
 }
 
@@ -93,6 +94,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             spare_program_headers: opts.image.spare_program_headers,
             now: opts.dynamic.now,
             check_sections: opts.image.check_sections,
+            control: opts.image.control,
         },
         finish: bald_layout_assign_finish::FinishOptions {
             arch: opts.target.arch,

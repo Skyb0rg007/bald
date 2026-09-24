@@ -12,7 +12,8 @@ use bald_parallel_write::UninitVec;
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
     Resolution, Shard, StrongReference, intern_extra, is_linker_defined, lookup_gidx,
-    start_stop_spells, start_stop_suffix, start_stop_target, visibility_name,
+    phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target,
+    visibility_name,
 };
 
 use bald_resolve_shards::*;
@@ -35,6 +36,8 @@ pub struct ResolveInputs<'a, 'link> {
     pub just_symbols: &'a [(Vec<u8>, u64)],
     /// Names assigned by a linker script: `(name, PROVIDE, HIDDEN)`.
     pub script_symbols: &'a [(&'a str, bool, bool)],
+    /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
+    pub phys_start_stop: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +58,7 @@ struct UndefinedBindingInputs<'a, 'link> {
     no_undefined: bool,
     unresolved: bald_args_elf::Unresolved,
     symbols: bald_args_elf::SymbolPolicy,
+    phys_start_stop: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -385,6 +389,15 @@ fn classify_undefined<'link>(
             if section != suffix {
                 start_stop_renamed.push((suffix, section));
             }
+        } else if inputs.phys_start_stop
+            && phys_start_stop_target(global.name).is_some_and(&mut have_section)
+        {
+            // Bounds like `__start_`, but of the load image; nothing for the
+            // collector to keep alive through them.
+            global.def = Definition::LinkerDefined;
+            if global.visibility == 0 {
+                global.visibility = 3;
+            }
         } else if (global.visibility == 0 || inputs.relocatable)
             && let Some(dynamic) = dso_lookup(global.name, weak_ref)
         {
@@ -635,6 +648,7 @@ pub fn resolve_finish<'link>(
         symbols,
         just_symbols,
         script_symbols,
+        phys_start_stop,
     } = inputs;
     let MergedResolution {
         name_hash_keys,
@@ -719,6 +733,7 @@ pub fn resolve_finish<'link>(
             no_undefined,
             unresolved,
             symbols,
+            phys_start_stop,
         },
     );
     resolve_defsym_aliases(

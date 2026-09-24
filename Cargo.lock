@@ -153,6 +153,7 @@ dependencies = [
  "bald-chroot",
  "bald-elf",
  "bald-error",
+ "bald-layout-control",
  "bald-version-script",
 ]
 
@@ -174,6 +175,7 @@ dependencies = [
  "bald-args-common",
  "bald-balanced-order-types",
  "bald-call-graph-types",
+ "bald-layout-control",
  "bald-script-sections",
  "bald-version-script",
 ]
@@ -210,6 +212,7 @@ dependencies = [
  "bald-args-state",
  "bald-args-values",
  "bald-elf",
+ "bald-layout-control",
 ]
 
 [[package]]
@@ -228,6 +231,7 @@ dependencies = [
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-chroot",
+ "bald-layout-control",
  "bald-temporal-profile",
 ]
 
@@ -272,6 +276,7 @@ dependencies = [
  "bald-args-pe",
  "bald-balanced-order-types",
  "bald-call-graph-types",
+ "bald-layout-control",
  "bald-script-sections",
  "bald-version-script",
 ]
@@ -295,6 +300,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-state",
  "bald-elf",
+ "bald-layout-control",
 ]
 
 [[package]]
@@ -776,6 +782,7 @@ dependencies = [
  "bald-layout-bin-merge-scan",
  "bald-layout-bin-names",
  "bald-layout-bin-types",
+ "bald-layout-control",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-output-io",
@@ -1575,6 +1582,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-bin-types",
+ "bald-layout-control",
  "bald-layout-dyn",
  "bald-layout-emit-relocs",
  "bald-layout-merge-types",
@@ -1586,6 +1594,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-segments",
  "bald-layout-types",
+ "bald-layout-user-placement",
  "bald-resolve-types",
  "bald-script-sections",
  "rustc-hash",
@@ -1917,6 +1926,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-control"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "bald-layout-dyn"
 version = "0.1.0"
 dependencies = [
@@ -2086,6 +2102,7 @@ dependencies = [
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf",
+ "bald-layout-control",
  "bald-script-sections",
  "bald-version-script",
  "rustc-hash",
@@ -2241,6 +2258,20 @@ dependencies = [
  "bald-layout-script-types",
  "bald-performance-policy",
  "bald-veneer-routes",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-user-placement"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-elf",
+ "bald-error",
+ "bald-layout-control",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
  "rustc-hash",
 ]
 

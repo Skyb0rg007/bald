@@ -841,6 +841,8 @@ pub struct ImageLayout {
     pub stack_size: u64,
     /// p_align for LOAD segments; 1 under `-N`/`-n`.
     pub load_align: u64,
+    /// `--filler`: the byte for file gaps between sections.
+    pub filler: Option<u8>,
 }
 
 pub struct SymbolLayout<'link> {

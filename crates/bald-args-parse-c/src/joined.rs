@@ -153,6 +153,20 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     .map_err(|_| anyhow::anyhow!("invalid address for -Ttext-segment"))?,
             )
         }
+        // GNU ld's addresses for the read-only data segment and the x86-64
+        // large-data segment. Matched before `-T<script>`, which would
+        // otherwise read them as a script named `rodata-segment=...`.
+        "-Trodata-segment" | "-Tldata-segment" => {
+            let addr =
+                parse_u64(next(arg)?).map_err(|_| anyhow::anyhow!("invalid address for {arg}"))?;
+            segment_address(state.elf_layout, arg, addr);
+        }
+        s if s.starts_with("-Trodata-segment=") || s.starts_with("-Tldata-segment=") => {
+            let (name, value) = s.split_once('=').unwrap();
+            let addr =
+                parse_u64(value).map_err(|_| anyhow::anyhow!("invalid address for {name}"))?;
+            segment_address(state.elf_layout, name, addr);
+        }
         // -T <script> / --script <script>: a linker script. Everything
         // it says that bald can honor is applied; anything it cannot is
         // an error naming the construct, never a silent partial apply.
@@ -279,4 +293,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }),
     }
     Ok(true)
+}
+
+fn segment_address(layout: &mut ElfLayoutState, option: &str, addr: u64) {
+    if option == "-Trodata-segment" {
+        layout.control.rodata_segment = Some(addr);
+    } else {
+        layout.control.ldata_segment = Some(addr);
+    }
 }

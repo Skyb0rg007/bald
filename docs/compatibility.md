@@ -705,6 +705,43 @@ its IAT slot.
   when nothing defines the name
 - `--exclude-libs`, `-z defs`/`--no-undefined`,
   `-init`/`-fini`, `-Map`/`-M` link maps, `-z max-page-size`
+- **Layout controls from the command line** (Mold's, plus GNU ld's segment
+  addresses):
+  - `--section-order=ORDER` lays out the whole allocated image as Mold does:
+    `TEXT`/`DATA`/`RODATA`/`BSS` groups and output-section names in order,
+    `=ADDR` and `%ALIGN` to move the address, `!SYMBOL` to define a symbol
+    there, and `EHDR PHDR` to map the headers. LOAD segments are the runs
+    that result; RELRO is off unless `-z relro` is given, and every segment
+    boundary is page-separated unless a `-z separate-*` option says
+    otherwise. An allocated section no token places is an error. bald writes
+    the program headers right after the ELF header, so it takes `EHDR PHDR`
+    together (at a page-aligned address) or neither, and a dynamically
+    linked output must list them (Mold's output without them crashes in the
+    loader). It is refused with a SECTIONS script, `--section-start` or
+    `-N`/`-n`
+  - `--section-align=SECTION=ALIGN` sets an output section's alignment,
+    lowering it as well as raising it
+  - `--physical-image-base=ADDR` numbers the LOAD segments' `p_paddr` (and
+    section LMAs) from ADDR, keeping `p_paddr == p_vaddr` for as long as the
+    image can run in place, and defines `__phys_start_X`/`__phys_stop_X`
+  - `--filler=HEX` writes that byte into every file gap between sections
+    (and between the headers and the first section) up to the symbol table.
+    Mold 2.42 accepts the option but zero-clears those gaps afterwards, so its
+    output does not change; bald's does
+  - `-z keep-text-section-prefix` keeps `.text.hot`, `.text.unknown`,
+    `.text.unlikely`, `.text.startup` and `.text.exit` as output sections of
+    their own (such a link bins its sections serially, as `--unique` does)
+  - `-z separate-loadable-segments` is bald's default: every LOAD segment
+    starts on a new page in memory and in the file. `-z separate-code` pads
+    the file only around the executable segment, and `-z noseparate-code`
+    nowhere: a segment then starts on the next page in memory at the same
+    offset within the page, sharing its first file page with the previous
+    segment (the RELRO boundary inside the writable segment is still padded)
+  - `-Trodata-segment=ADDR` places the read-only data segment that follows
+    the text, as GNU ld does; `-Tldata-segment=ADDR` moves `.lrodata` and
+    `.ldata` (x86-64 medium/large model) into segments of their own after
+    the rest of the image, starting at ADDR, with `.lbss` left behind `.bss`
+    as in GNU ld's script
 - **Real dynamic TLS in shared libraries** (DTPMOD64/DTPOFF64 tls_index
   entries, preserved `__tls_get_addr`) — dlopen-safe, no forced static TLS
 - **`-r`/`--relocatable`** merged objects (COMDAT groups preserved) and

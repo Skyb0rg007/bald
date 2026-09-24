@@ -1,6 +1,6 @@
 use anyhow::Result;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{Arch, PF_R, PF_X, SHF_ALLOC, SHF_TLS};
+use bald_elf::{Arch, PF_R, PF_X, SHF_ALLOC, SHF_TLS, SHT_NOTE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_placement::TCB_SIZE_AARCH64;
@@ -168,4 +168,36 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
         Arch::Riscv64 => tls.vaddr,
     };
     (Some(tls), tp_addr)
+}
+
+/// Runs of allocated notes that share one PT_NOTE, as index ranges into the
+/// section order.
+///
+/// A note nobody can find is not a note: `.note.package` is read by a crash
+/// handler walking the program headers of a core dump, the ABI tag by the
+/// loader, and a stripped image has no section headers to look through at
+/// all. ld covers them with PT_NOTE segments and so does bald. Notes that
+/// disagree on alignment go in separate segments — a consumer walks a
+/// segment at its `p_align`, so a run at 8 cannot be read as one at 4 —
+/// which is why a glibc link comes out with two of them.
+pub fn note_groups(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<(usize, usize)> {
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    for (pos, &i) in order.iter().enumerate() {
+        let osec = &outsecs[i.index()];
+        if osec.sh_type != SHT_NOTE || osec.flags & SHF_ALLOC == 0 || osec.size == 0 {
+            continue;
+        }
+        match groups.last_mut() {
+            // Adjacent in the order and equally aligned: one segment. The
+            // gap between them is the alignment padding, which the note
+            // walker skips the same way it skips a note's own padding.
+            Some(last)
+                if last.1 + 1 == pos && outsecs[order[last.1].index()].align == osec.align =>
+            {
+                last.1 = pos
+            }
+            _ => groups.push((pos, pos)),
+        }
+    }
+    groups
 }

@@ -27,6 +27,9 @@ pub struct BinOptions<'a> {
     pub zero_to_bss: bool,
     /// `--relocatable-merge-sections`: `-r` bins by output-section name.
     pub relocatable_merge_sections: bool,
+    /// `-z keep-text-section-prefix`: `.text.hot.*` and its siblings name
+    /// output sections of their own.
+    pub keep_text_section_prefix: bool,
 }
 
 /// Merge work already prepared before binary layout. Pipeline scans remain
@@ -46,7 +49,9 @@ pub enum MergePreparation<'a, 'link> {
 
 /// Classify input sections, fold them into output sections, and scatter their
 /// final placements. Large ordinary links use the parallel implementation;
-/// small, relocatable, and `--unique` links use the serial one.
+/// small, relocatable, `--unique` and `-z keep-text-section-prefix` links use
+/// the serial one, the only one that names output sections other than by
+/// the fixed rule every ordinary link follows.
 #[expect(
     clippy::too_many_arguments,
     reason = "the binning phase boundary has eight independent narrow inputs"
@@ -63,13 +68,15 @@ pub fn bin_core<'link>(
 ) -> Result<BinCore<'link>> {
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
     let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);
-    let mut core = if !opts.relocatable && parallel && opts.unique.is_none() {
-        parallel::bin(
-            storage, cache, files, discarded, opts, deletions, pre, prescanned,
-        )
-    } else {
-        serial::bin(storage, files, discarded, opts, deletions)
-    }?;
+    let mut core =
+        if !opts.relocatable && parallel && opts.unique.is_none() && !opts.keep_text_section_prefix
+        {
+            parallel::bin(
+                storage, cache, files, discarded, opts, deletions, pre, prescanned,
+            )
+        } else {
+            serial::bin(storage, files, discarded, opts, deletions)
+        }?;
     // A script places sections itself; its output sections stay whole.
     if opts.zero_to_bss && opts.script.is_none() {
         zero_to_bss::split_nobits(&mut core, files, deletions);

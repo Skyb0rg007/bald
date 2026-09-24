@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS, SHT_NOTE};
+use bald_elf::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS};
 use bald_elf_abi::Phdr;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_assign_state::{
@@ -12,6 +12,7 @@ use bald_layout_assign_state::{
     PreparedSynthetic,
 };
 use bald_layout_bin_types::Bin;
+use bald_layout_control::LayoutControl;
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::BASE_ADDR;
@@ -29,6 +30,7 @@ use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
 use bald_layout_script_types::{
     MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
 };
+use bald_layout_user_placement as user_placement;
 use bald_resolve_types::{Definition, Resolution};
 
 /// Address-assignment policy, snapshotted from the root linker options before
@@ -51,6 +53,7 @@ pub struct SectionOptions<'a> {
     pub spare_program_headers: u64,
     pub now: bool,
     pub check_sections: bool,
+    pub control: &'a bald_layout_control::LayoutControl,
 }
 
 fn is_relro(name: &[u8], now: bool) -> bool {
@@ -80,9 +83,11 @@ fn order_sections(
     placements: &[&mut [Placement]],
     script: Option<&bald_script_sections::Sections>,
     orphan_handling: bald_args_elf::OrphanHandling,
+    control: &LayoutControl,
 ) -> Result<(Vec<OutputSectionId>, Vec<i64>)> {
     for osec in &mut *outsecs {
-        osec.rank = section_rank(&osec.name, osec.flags, osec.sh_type);
+        osec.rank = user_placement::large_data_rank(control, &osec.name)
+            .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type));
     }
     let mut order: Vec<OutputSectionId> = (0..outsecs.len())
         .map(OutputSectionId::from_usize_unchecked)
@@ -107,6 +112,9 @@ fn order_sections(
             });
             if let Some(sc) = script {
                 insert_order(sc, outsecs, &mut order);
+            }
+            if !control.section_order.is_empty() {
+                user_placement::order::sort(&control.section_order, outsecs, &mut order)?;
             }
         }
     }
@@ -220,11 +228,14 @@ fn script_object_symbols(
         .collect()
 }
 
-use bald_layout_segments::{build_load_segments, tls_layout, validate_section_addresses};
+use bald_layout_segments::{
+    build_load_segments, note_groups, tls_layout, validate_section_addresses,
+};
 
 struct AddressInputs<'a, 'opts, 'link> {
     script: Option<&'opts bald_script_sections::Sections>,
     section_start: &'opts [(String, u64)],
+    control: &'opts LayoutControl,
     magic: bald_args_elf::Magic,
     now: bool,
     resolution: &'a Resolution<'link>,
@@ -263,6 +274,7 @@ fn assign_addresses(
     let AddressInputs {
         script,
         section_start,
+        control,
         magic,
         now,
         resolution,
@@ -300,6 +312,7 @@ fn assign_addresses(
             order,
             segments: &mut segments,
             section_start,
+            control,
             magic,
             now,
             base,
@@ -377,6 +390,7 @@ struct BuiltinLayout<'a, 'opts> {
     order: &'a [OutputSectionId],
     segments: &'a mut [Segment],
     section_start: &'opts [(String, u64)],
+    control: &'opts LayoutControl,
     magic: bald_args_elf::Magic,
     now: bool,
     base: u64,
@@ -394,6 +408,7 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         order,
         segments,
         section_start,
+        control,
         magic,
         now,
         base,
@@ -404,25 +419,42 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         relro_start,
         relro_end,
     } = inputs;
+    let requested = user_placement::segment_addresses(control, segments, outsecs, order);
+    let mut prev_flags = 0;
     for (seg_idx, seg) in segments.iter_mut().enumerate() {
         if seg_idx > 0 {
-            *vaddr = align_up(*vaddr, page);
-            *off = align_up(*off, page);
+            (*vaddr, *off) = user_placement::next_segment_start(
+                control.separate_code(),
+                prev_flags,
+                seg.flags,
+                *vaddr,
+                *off,
+                page,
+            );
         }
-        let placed_addr = section_start.iter().find_map(|(name, addr)| {
-            (name.as_bytes() == outsecs[order[seg.first].index()].name.as_ref()).then_some(*addr)
-        });
-        if let Some(addr) = placed_addr {
+        prev_flags = seg.flags;
+        let first_name = &outsecs[order[seg.first].index()].name;
+        let placed_addr = section_start
+            .iter()
+            .find_map(|(name, addr)| {
+                (name.as_bytes() == first_name.as_ref()).then_some((*addr, "--section-start"))
+            })
+            .or_else(|| {
+                let &(_, addr, option) = requested.iter().find(|(i, _, _)| *i == seg_idx)?;
+                Some((addr, option))
+            });
+        if let Some((addr, option)) = placed_addr {
             if addr < *vaddr {
                 return Err(bald_error::invalid_invocation(format!(
-                    "--section-start: {} at {addr:#x} would overlap the layout \
+                    "{option}: {} at {addr:#x} would overlap the layout \
                      already assigned up to {vaddr:#x}",
-                    String::from_utf8_lossy(&outsecs[order[seg.first].index()].name),
+                    String::from_utf8_lossy(first_name),
                 )));
             }
             *off = align_up(*off, page) + (addr & (page - 1));
             *vaddr = addr;
         }
+        let placed_addr = placed_addr.map(|(addr, _)| addr);
         let (seg_vaddr, seg_off) = if seg_idx == 0 && placed_addr.is_none() {
             (base, 0)
         } else {
@@ -482,6 +514,60 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
         seg.memsz = *vaddr - seg_vaddr;
     }
     Ok(())
+}
+
+fn ordered_layout(
+    opts: &SectionOptions<'_>,
+    order: &[OutputSectionId],
+    outsecs: &mut [OutputSection],
+    (base, page, extra_phdrs): (u64, u64, u64),
+    relro_enabled: bool,
+    dynamic: bool,
+) -> Result<user_placement::order::OrderedLayout> {
+    let arch = opts.arch;
+    user_placement::order::assign(
+        &user_placement::order::OrderInputs {
+            tokens: &opts.control.section_order,
+            order,
+            base,
+            page,
+            separate: opts.control.separate_code(),
+            rosegment: opts.rosegment,
+            execute_only: opts.execute_only,
+            extra_phdrs,
+            headers_size: &|phnum| ehdr_size(arch) + phnum * phdr_size(arch),
+            relro: &|s| relro_enabled && is_relro(&s.name, opts.now),
+            dynamic,
+        },
+        outsecs,
+    )
+}
+
+fn ordered_addresses(
+    ordered: user_placement::order::OrderedLayout,
+    outsecs: &mut [OutputSection],
+    order: &[OutputSectionId],
+) -> AssignedAddresses {
+    let mut off = ordered.off;
+    layout_non_allocated_sections(outsecs, order, &mut off);
+    let (relro_addr, relro_size) = ordered.relro.unwrap_or((0, 0));
+    let relro_offset = outsecs
+        .iter()
+        .find(|s| s.flags & SHF_ALLOC != 0 && !s.is_nobits() && s.addr == relro_addr)
+        .map_or(0, |s| s.offset);
+    AssignedAddresses {
+        segments: ordered.segments,
+        vaddr: ordered.vaddr,
+        file_data_end: off,
+        common_sec_base: None,
+        script_writes: Vec::new(),
+        script_syms: ordered.symbols,
+        script_phdrs: None,
+        script_regions: Vec::new(),
+        relro_addr,
+        relro_offset,
+        relro_size,
+    }
 }
 
 fn layout_non_allocated_sections(
@@ -590,12 +676,28 @@ pub fn prepare<'link>(
         deletions,
     )?;
 
+    user_placement::validate(
+        opts.control,
+        opts.script.is_some_and(|sc| sc.insert().is_none()),
+        !opts.section_start.is_empty(),
+        opts.magic != bald_args_elf::Magic::Normal,
+    )?;
+    // `--section-align` replaces the alignment the inputs gave the section,
+    // lower as well as higher, as Mold does: the user is asking for it.
+    if !opts.control.section_align.is_empty() {
+        for osec in &mut outsecs {
+            if let Some(align) = opts.control.section_align(&osec.name) {
+                osec.align = align;
+            }
+        }
+    }
     let (order, script_anchors) = order_sections(
         diagnostics,
         &mut outsecs,
         &placements,
         opts.script,
         opts.orphan_handling,
+        opts.control,
     )?;
 
     let has_tls = outsecs.iter().any(|s| s.flags & SHF_TLS != 0);
@@ -665,26 +767,42 @@ pub fn prepare<'link>(
         None => (None, script_objsyms),
     };
 
-    let (segments, one_segment) = build_load_segments(
-        diagnostics,
-        &outsecs,
-        &order,
-        opts.magic,
-        opts.rosegment,
-        opts.section_start,
-        opts.execute_only,
-        script_plan.is_some(),
-    );
-    let phnum = match &script_plan {
-        Some(p) => p.phnum,
-        None => segments.len() as u64 + extra_phdrs,
+    // `--section-order` places the allocated image, segments and all.
+    let ordered = match opts.control.section_order.is_empty() {
+        true => None,
+        false => Some(ordered_layout(
+            &opts,
+            &order,
+            &mut outsecs,
+            (base, page, extra_phdrs),
+            relro_enabled,
+            dyn_info.is_some(),
+        )?),
+    };
+    let (segments, one_segment) = match ordered {
+        Some(_) => (Vec::new(), false),
+        None => build_load_segments(
+            diagnostics,
+            &outsecs,
+            &order,
+            opts.magic,
+            opts.rosegment,
+            opts.section_start,
+            opts.execute_only,
+            script_plan.is_some(),
+        ),
+    };
+    let phnum = match (&script_plan, &ordered) {
+        (Some(p), _) => p.phnum,
+        (None, Some(o)) => o.phnum,
+        (None, None) => segments.len() as u64 + extra_phdrs,
     };
     // A PHDRS script owns the complete table. The ordinary synthesized table
     // reserves requested PT_NULL slots after its real entries.
     let spare_program_headers = if script_plan.is_some() {
         0
     } else {
-        opts.spare_program_headers
+        opts.spare_program_headers + ordered.as_ref().map_or(0, |o| o.unused_phdrs)
     };
     validate_elf_program_header_count(phnum)?;
 
@@ -694,8 +812,11 @@ pub fn prepare<'link>(
         Some(p) => p.headers_size,
         None => ehdr_size(arch) + phnum * phdr_size(arch),
     };
+    // With EHDR in the order the headers, and so the image base, are where
+    // it put them.
+    let ordered_base = ordered.as_ref().and_then(|o| o.headers_addr);
     let AssignedAddresses {
-        segments,
+        mut segments,
         vaddr,
         file_data_end,
         common_sec_base,
@@ -706,28 +827,36 @@ pub fn prepare<'link>(
         relro_addr,
         relro_offset,
         relro_size,
-    } = assign_addresses(
-        AddressInputs {
-            script: opts.script,
-            section_start: opts.section_start,
-            magic: opts.magic,
-            now: opts.now,
-            resolution,
-            order: &order,
-            script_dots: &script_dots,
-            script_objsyms: &script_objsyms,
-            base,
-            page,
-            headers_size,
-            relro_enabled,
-        },
-        &mut outsecs,
-        &mut placements,
-        segments,
-        script_plan,
-        script_data,
-        script_fills,
-    )?;
+    } = match ordered {
+        Some(ordered) => ordered_addresses(ordered, &mut outsecs, &order),
+        None => assign_addresses(
+            AddressInputs {
+                script: opts.script,
+                section_start: opts.section_start,
+                control: opts.control,
+                magic: opts.magic,
+                now: opts.now,
+                resolution,
+                order: &order,
+                script_dots: &script_dots,
+                script_objsyms: &script_objsyms,
+                base,
+                page,
+                headers_size,
+                relro_enabled,
+            },
+            &mut outsecs,
+            &mut placements,
+            segments,
+            script_plan,
+            script_data,
+            script_fills,
+        )?,
+    };
+    let base = ordered_base.unwrap_or(base);
+    if let Some(physical) = opts.control.physical_image_base {
+        user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);
+    }
     // Two allocated sections on the same bytes is a mistake — nearly always
     // a script placing one by hand — and the writer would otherwise catch it
     // as an internal error about overlapping output ranges, which names
@@ -809,6 +938,7 @@ pub fn prepare<'link>(
                 relro_offset,
                 relro_size,
                 stack_exec,
+                filler: opts.control.filler,
             },
             script: PreparedScript {
                 script_writes,
@@ -843,36 +973,4 @@ fn provided_syms(
         })
         .map(|(name, _, _)| name.as_bytes().to_vec())
         .collect()
-}
-
-/// Runs of allocated notes that share one PT_NOTE, as index ranges into the
-/// section order.
-///
-/// A note nobody can find is not a note: `.note.package` is read by a crash
-/// handler walking the program headers of a core dump, the ABI tag by the
-/// loader, and a stripped image has no section headers to look through at
-/// all. ld covers them with PT_NOTE segments and so does bald. Notes that
-/// disagree on alignment go in separate segments — a consumer walks a
-/// segment at its `p_align`, so a run at 8 cannot be read as one at 4 —
-/// which is why a glibc link comes out with two of them.
-fn note_groups(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<(usize, usize)> {
-    let mut groups: Vec<(usize, usize)> = Vec::new();
-    for (pos, &i) in order.iter().enumerate() {
-        let osec = &outsecs[i.index()];
-        if osec.sh_type != SHT_NOTE || osec.flags & SHF_ALLOC == 0 || osec.size == 0 {
-            continue;
-        }
-        match groups.last_mut() {
-            // Adjacent in the order and equally aligned: one segment. The
-            // gap between them is the alignment padding, which the note
-            // walker skips the same way it skips a note's own padding.
-            Some(last)
-                if last.1 + 1 == pos && outsecs[order[last.1].index()].align == osec.align =>
-            {
-                last.1 = pos
-            }
-            _ => groups.push((pos, pos)),
-        }
-    }
-    groups
 }

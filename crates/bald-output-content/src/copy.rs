@@ -334,7 +334,7 @@ pub(super) fn run(
     output: SharedMut<'_, u8>,
 ) -> Result<CopyRun> {
     let output_len = output.len();
-    let validated = ValidatedOutput::new(output_len, request.inputs.layout.content_end)?;
+    let validated = ValidatedOutput::new(output_len, request.inputs.layout.image.file_data_end)?;
     validate_jobs(
         request.plan.jobs,
         request.inputs.files,
