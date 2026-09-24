@@ -70,7 +70,9 @@ pub fn apply_relocations<'link>(
     // link), and the compile-time split also drops the entire aarch64
     // block out of the x86-64 instantiation's hot loop.
     if layout.arch == Arch::Aarch64 {
-        apply_relocations_arch::<true, false, false, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<true, false, false, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
     } else if layout.arch == Arch::Sh4 {
         // Never the merge-first loop: its shortcuts are x86-64 type numbers,
         // and R_X86_64_64 is R_SH_DIR32.
@@ -78,7 +80,9 @@ pub fn apply_relocations<'link>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::Arm {
-        apply_relocations_arch::<false, false, false, true, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, false, false, true, false>(
+            job, dst, obj, resolution, layout, src,
+        )
     } else if layout.arch == Arch::X86 {
         // i386 shares this loop's prologue — symbol values, merge fragments,
         // deferred-value checks are all class-independent — and differs only
@@ -93,9 +97,13 @@ pub fn apply_relocations<'link>(
             )
         }
     } else if layout.many_merge_frags {
-        apply_relocations_arch::<false, true, false, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, true, false, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
     } else {
-        apply_relocations_arch::<false, false, false, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, false, false, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
     }
 }
 
@@ -296,12 +304,8 @@ fn apply_relocations_arch<
                 layout,
                 rela,
                 shared_dyn,
-                offset: off,
-                sym_idx,
                 symbol: s,
                 addend: a,
-                place: p,
-                thread_pointer: tp,
             };
             let err = |what: &str| reloc_err(obj, rtype, sym_idx, what);
             bald_output_apply_sh4::site::apply_site(dst, site, &err)?;

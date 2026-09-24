@@ -22,9 +22,10 @@ use bald_reloc_scan::{
 };
 
 /// What each allocated SH-4 relocation needs from the link: a GOT slot, a
-/// PLT entry, a dynamic relocation.
+/// PLT entry, a dynamic relocation. `pic` is a PIE or a shared library.
 pub fn scan_file_sh4(
     context: &ScanInputs<'_>,
+    pic: bool,
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
@@ -43,10 +44,11 @@ pub fn scan_file_sh4(
         bald_error::unsupported(format!("{}: {} {what}", obj.name, rtype_name(rtype)))
     };
     for (shndx, placement) in placements.iter().enumerate() {
-        if placement.out_sec == DROPPED
-            || placement.out_sec == MERGE_SEC
-            || placement.out_sec == EH_FRAME_SEC
-        {
+        if placement.out_sec == EH_FRAME_SEC {
+            scan_eh_frame(context, pic, obj, file_idx, shndx, &mut imports)?;
+            continue;
+        }
+        if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
             continue;
         }
         let alloc = section_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
@@ -88,13 +90,14 @@ pub fn scan_file_sh4(
             match rtype {
                 R_SH_NONE | R_SH_GOTPC | R_SH_GOTOFF | R_SH_TLS_LDO_32 => {}
                 // A word-sized address: RELATIVE in a PIC image, symbolic for
-                // an import, or a canonical PLT / copy relocation when an
-                // executable can supply the address itself.
+                // an import, or — in a position-dependent executable, which
+                // can supply the address itself — a canonical PLT or a copy
+                // relocation (mold's absrel table).
                 R_SH_DIR32 => {
-                    if let Some(g) = dso.filter(|_| !shared) {
+                    if let Some(g) = dso.filter(|_| !pic) {
                         imports.push((g, ImportKind::Direct));
                         imports.push((g, ImportKind::AbsRef));
-                    } else if shared && let Some(g) = interposable {
+                    } else if let Some(g) = interposable {
                         imports.push((g, ImportKind::AbsRef));
                     }
                 }
@@ -148,6 +151,44 @@ pub fn scan_file_sh4(
         imports,
         absolute_sites: absolute,
     })
+}
+
+/// `.eh_frame` from non-PIC code names its personality routine and LSDA
+/// with absolute pointers (glibc's own objects do). An executable supplies an
+/// imported routine's address itself, from a canonical PLT entry, as mold
+/// does. A PIC image would need a dynamic relocation in the read-only frame
+/// data, which bald does not emit, so that is refused.
+fn scan_eh_frame(
+    context: &ScanInputs<'_>,
+    pic: bool,
+    obj: &ObjectFile,
+    file_idx: FileId,
+    shndx: usize,
+    imports: &mut Vec<(GlobalId, ImportKind)>,
+) -> Result<()> {
+    let common = context.common;
+    for rela in obj.relas_for(shndx)? {
+        if rela.rtype() != R_SH_DIR32 {
+            continue;
+        }
+        let si = SymbolId::from_u32(rela.sym()).index();
+        if pic {
+            return Err(bald_error::unsupported(format!(
+                "{}: an absolute pointer to `{}` in .eh_frame needs a dynamic relocation, which \
+                 bald does not emit there; recompile with -fPIC",
+                obj.name,
+                String::from_utf8_lossy(obj.sym_name(&obj.symbols[si]))
+            )));
+        }
+        if let Some(index) = si.checked_sub(obj.first_global)
+            && let Some(&g) = common.resolution.file_globals[file_idx.index()].get(index)
+            && common.global_flags[g.index()] & GF_DYNAMIC != 0
+        {
+            imports.push((g, ImportKind::Direct));
+            imports.push((g, ImportKind::AbsRef));
+        }
+    }
+    Ok(())
 }
 
 fn dedup<T: Copy + Eq + std::hash::Hash>(items: &mut Vec<T>) {

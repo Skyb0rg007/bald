@@ -11,8 +11,8 @@ use bald_resolve_types::Resolution;
 
 use crate::{ApplyInput, GotSlot, apply, got_slot_kind, is_call};
 
-/// One relocation as the shared apply loop sees it, with S, A, P and TP
-/// already computed.
+/// One relocation as the shared apply loop sees it, with S (merge
+/// fragments and deferred values resolved) and A already computed.
 pub struct Site<'a, 'link> {
     pub job: &'a Job,
     pub obj: &'a ObjectFile<'link>,
@@ -21,12 +21,8 @@ pub struct Site<'a, 'link> {
     pub rela: &'a Rela,
     /// Set when linking a shared library.
     pub shared_dyn: Option<&'a DynamicLayout<'a>>,
-    pub offset: usize,
-    pub sym_idx: usize,
     pub symbol: i64,
     pub addend: i64,
-    pub place: i64,
-    pub thread_pointer: i64,
 }
 
 /// Apply one SH-4 relocation. A call to a preemptible export of a shared
@@ -38,11 +34,14 @@ pub fn apply_site(
 ) -> Result<()> {
     let layout = site.layout;
     let rtype = site.rela.rtype();
+    let offset = site.rela.r_offset as usize;
+    let sym_idx = SymbolId::from_u32(site.rela.sym()).index();
     let got_slot = match got_slot_kind(rtype) {
         None => None,
         Some(GotSlot::TlsLdIndex) => Some(GotEntry::TlsLdIndex),
         Some(kind) => {
-            let id = InputSymbolId::new(site.job.section.file(), SymbolId::from_u32(site.rela.sym()));
+            let id =
+                InputSymbolId::new(site.job.section.file(), SymbolId::from_u32(site.rela.sym()));
             let target = got_target(site.obj, site.resolution, id)?;
             Some(match kind {
                 GotSlot::Addr => GotEntry::Addr(target),
@@ -55,7 +54,7 @@ pub fn apply_site(
     let mut symbol = site.symbol;
     if is_call(rtype)
         && let Some(dynamic) = site.shared_dyn
-        && let Some(index) = site.sym_idx.checked_sub(site.obj.first_global)
+        && let Some(index) = sym_idx.checked_sub(site.obj.first_global)
     {
         let global = site.resolution.file_globals[site.job.section.file().index()][index];
         if dynamic.preemptible.contains(&global)
@@ -67,12 +66,12 @@ pub fn apply_site(
     apply(
         dst,
         ApplyInput {
-            offset: site.offset,
+            offset,
             rtype,
             symbol,
             addend: site.addend,
-            place: site.place,
-            thread_pointer: site.thread_pointer,
+            place: (site.job.addr + offset as u64) as i64,
+            thread_pointer: layout.tp_addr as i64,
             tls_base: layout.tls_vaddr as i64,
             got: layout.got_addr as i64,
             got_slot,

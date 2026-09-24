@@ -338,7 +338,11 @@ pub fn write_plt_sh4(
         // mov.l 1f,r0; <load>; mov.l 2f,r1; jmp @r0; nop; nop
         insns(out, e, &[0xd002, load, 0xd102, 0x402b, 0x0009, 0x0009]);
         write32(out, e + 12, (gp.addr + slot_off).wrapping_sub(base) as u32);
-        write32(out, e + 16, (i as u64 * Arch::Sh4.reloc_entry_size()) as u32);
+        write32(
+            out,
+            e + 16,
+            (i as u64 * Arch::Sh4.reloc_entry_size()) as u32,
+        );
         write_word(out, Arch::Sh4, (gp.offset + slot_off) as usize, plt.addr);
         let r = Rela {
             r_offset: gp.addr + slot_off,

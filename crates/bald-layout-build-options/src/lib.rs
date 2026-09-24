@@ -124,6 +124,7 @@ where
         info: bald_layout_dyn_info::DynInfoOptions {
             arch: opts.target.arch,
             shared: opts.image.shared,
+            pie: opts.image.pie,
             export_dynamic: opts.dynamic.export_dynamic,
             hash_style: opts.dynamic.hash_style,
             soname: opts.dynamic.soname,

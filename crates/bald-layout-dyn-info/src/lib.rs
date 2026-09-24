@@ -24,6 +24,7 @@ use bald_resolve_types::Resolution;
 pub struct DynInfoOptions<'a> {
     pub arch: bald_elf::Arch,
     pub shared: bool,
+    pub pie: bool,
     pub export_dynamic: bool,
     pub hash_style: bald_args_elf::HashStyle,
     pub soname: Option<&'a str>,
@@ -82,6 +83,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         imports::ImportPolicy {
             arch: options.arch,
             shared: options.shared,
+            pie: options.pie,
         },
         import_flags,
         import_order,

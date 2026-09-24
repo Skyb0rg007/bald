@@ -3816,6 +3816,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-arm",
+ "bald-elf-sh4",
  "bald-layout-merge-types",
 ]
 
