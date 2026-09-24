@@ -205,7 +205,7 @@ pub fn write_elf_headers(
             p_paddr: dynsec.addr,
             p_filesz: dynsec.size,
             p_memsz: dynsec.size,
-            p_align: 8,
+            p_align: dynsec.align,
         });
     }
     if let Some(gp) = layout.gnu_property_sec {

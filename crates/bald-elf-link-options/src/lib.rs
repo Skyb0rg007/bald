@@ -68,10 +68,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // across all inputs (no cross-arch links).
     let arch = files
         .iter()
-        .find_map(|f| bald_elf::Arch::from_machine(f.e_machine))
+        .find_map(|f| bald_elf::Arch::from_machine_class(f.e_machine, f.elf32))
         .or_else(|| {
             dsos.iter()
-                .find_map(|dso| bald_elf::Arch::from_machine(dso.e_machine))
+                .find_map(|dso| bald_elf::Arch::from_machine_class(dso.e_machine, dso.elf32))
         })
         .unwrap_or(bald_elf::Arch::X86_64);
     // lld: "--execute-only is only supported on AArch64 targets". The
@@ -95,12 +95,17 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // EM_NONE means the input has no architecture to disagree with —
         // a `-b binary` blob, which belongs in a link for any machine.
         .filter(|f| f.e_machine != 0)
-        .find(|f| bald_elf::Arch::from_machine(f.e_machine) != Some(arch))
+        .find(|f| bald_elf::Arch::from_machine_class(f.e_machine, f.elf32) != Some(arch))
     {
         anyhow::bail!(
-            "{}: object machine {} does not match the link's architecture {:?}",
+            "{}: object machine {} ({}) does not match the link's architecture {:?}",
             bad.name,
             bad.e_machine,
+            if bad.elf32 {
+                "ELFCLASS32"
+            } else {
+                "ELFCLASS64"
+            },
             arch
         );
     }
@@ -111,7 +116,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         let ok = match arch {
             bald_elf::Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
             bald_elf::Arch::Aarch64 => want.contains("aarch64"),
-            bald_elf::Arch::Riscv64 => want.contains("riscv"),
+            bald_elf::Arch::Riscv64 => want.contains("riscv") && !want.contains("32"),
+            bald_elf::Arch::Riscv32 => want.contains("riscv") && !want.contains("64"),
             // ld's name for the 32-bit target is "elf32-i386"; a script
             // written for x86-64 says "x86-64" and must not be applied here.
             bald_elf::Arch::X86 => {
@@ -124,11 +130,19 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             )));
         }
     }
-    if let Some(bad) = dsos.iter().find(|dso| dso.e_machine != arch.e_machine()) {
+    if let Some(bad) = dsos
+        .iter()
+        .find(|dso| bald_elf::Arch::from_machine_class(dso.e_machine, dso.elf32) != Some(arch))
+    {
         anyhow::bail!(
-            "{}: shared object machine {} does not match the link's architecture {:?}",
+            "{}: shared object machine {} ({}) does not match the link's architecture {:?}",
             bad.name,
             bad.e_machine,
+            if bad.elf32 {
+                "ELFCLASS32"
+            } else {
+                "ELFCLASS64"
+            },
             arch
         );
     }
@@ -140,8 +154,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         .filter(|file| file.e_machine == arch.e_machine())
         .map(|file| file.e_flags);
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
-    let e_flags = if arch == bald_elf::Arch::Riscv64 {
-        bald_input_types::merge_riscv_eflags(object_flags.chain(dso_flags))?
+    let e_flags = if arch.is_riscv() {
+        bald_input_types::merge_riscv_eflags(arch, object_flags.chain(dso_flags))?
     } else {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     };

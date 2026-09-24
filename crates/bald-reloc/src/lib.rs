@@ -327,7 +327,8 @@ pub fn scan_file(
             placements,
         ),
         Arch::Aarch64 => scan_file_aarch64(&context.inputs, file_idx, obj, placements),
-        Arch::Riscv64 => scan_file_riscv64(&context.inputs, file_idx, obj, placements),
+        Arch::Riscv64 => scan_file_riscv64::<false>(&context.inputs, file_idx, obj, placements),
+        Arch::Riscv32 => scan_file_riscv64::<true>(&context.inputs, file_idx, obj, placements),
         Arch::X86 => scan_file_i386(&context.inputs, file_idx, obj, placements),
     }
 }

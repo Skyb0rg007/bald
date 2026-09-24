@@ -350,7 +350,8 @@ fn compute_impl<'link>(
             pie: l0.image.pie,
         },
     )?;
-    let relr_bytes = bald_elf_relr::encode_relr(&mut addrs).len() as u64 * 8;
+    let word = plan.retry.arch.word_size();
+    let relr_bytes = bald_elf_relr::encode_relr_words(&mut addrs, word).len() as u64 * word;
     // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
     compute_inner(diagnostics, cache, &plan, resolution, None, relr_bytes)
@@ -414,7 +415,7 @@ fn compute_inner<'link>(
     if retry.arch == Arch::X86_64 && retry.optimize_bb_jumps {
         return relax_basic_blocks(diagnostics, cache, plan, resolution, layout, relr_size_hint);
     }
-    if retry.arch == Arch::Riscv64 {
+    if retry.arch.is_riscv() {
         return match retry.relax {
             true => relax_layout(
                 diagnostics,

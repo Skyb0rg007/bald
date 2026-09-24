@@ -26,9 +26,12 @@ pub enum Arch {
     X86_64,
     Aarch64,
     Riscv64,
-    /// 32-bit x86 (EM_386): the only ELFCLASS32 target, which is why so many
-    /// of the answers below are asked of the architecture at all.
+    /// 32-bit x86 (EM_386): ELFCLASS32 with REL relocations, which is why so
+    /// many of the answers below are asked of the architecture at all.
     X86,
+    /// RV32 (EM_RISCV in an ELFCLASS32 file): riscv64's instruction set and
+    /// relocations at half the word, and — unlike i386 — RELA.
+    Riscv32,
 }
 
 impl Arch {
@@ -41,18 +44,45 @@ impl Arch {
             _ => None,
         }
     }
+    /// The target an input names. RISC-V has one machine number for both
+    /// widths, so the ELF class the file arrived in decides between them.
+    pub fn from_machine_class(m: u16, elf32: bool) -> Option<Arch> {
+        match (m, elf32) {
+            (EM_RISCV, true) => Some(Arch::Riscv32),
+            _ => Self::from_machine(m),
+        }
+    }
     pub fn e_machine(self) -> u16 {
         match self {
             Arch::X86_64 => EM_X86_64,
             Arch::Aarch64 => EM_AARCH64,
-            Arch::Riscv64 => EM_RISCV,
+            Arch::Riscv64 | Arch::Riscv32 => EM_RISCV,
             Arch::X86 => EM_386,
         }
+    }
+    /// Either RISC-V width: the relocations, relaxation and PLT shape the two
+    /// share.
+    pub const fn is_riscv(self) -> bool {
+        matches!(self, Arch::Riscv64 | Arch::Riscv32)
     }
     /// Whether the target's ELF is ELFCLASS32: half-width addresses, and a
     /// different size for every structure the linker writes.
     pub const fn is_32bit(self) -> bool {
-        matches!(self, Arch::X86)
+        matches!(self, Arch::X86 | Arch::Riscv32)
+    }
+    /// Whether relocation records carry their addend (RELA). Only i386 keeps
+    /// it in the bytes being relocated (REL); a 32-bit class says nothing.
+    pub const fn uses_rela(self) -> bool {
+        !matches!(self, Arch::X86)
+    }
+    /// Bytes in one relocation record the linker writes: Elf32_Rel,
+    /// Elf32_Rela or Elf64_Rela.
+    pub const fn reloc_entry_size(self) -> u64 {
+        match self {
+            Arch::X86 => 8,
+            Arch::Riscv32 => 12,
+            _ => 24,
+        }
     }
     /// The width of a machine word in the output: what a GOT slot holds, and
     /// what an absolute relocation writes.
@@ -72,7 +102,7 @@ impl Arch {
     /// riscv64 uses 4 KiB like x86-64.
     pub fn default_max_page_size(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Riscv64 | Arch::X86 => 0x1000,
+            Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::X86 => 0x1000,
             Arch::Aarch64 => 0x1_0000,
         }
     }
@@ -83,7 +113,7 @@ impl Arch {
         match self {
             Arch::X86_64 => R_X86_64_RELATIVE,
             Arch::Aarch64 => R_AARCH64_RELATIVE,
-            Arch::Riscv64 => R_RISCV_RELATIVE,
+            Arch::Riscv64 | Arch::Riscv32 => R_RISCV_RELATIVE,
             Arch::X86 => R_386_RELATIVE,
         }
     }
@@ -94,6 +124,7 @@ impl Arch {
             // riscv64 has no GLOB_DAT: a GOT entry for an imported symbol is
             // filled by a symbolic R_RISCV_64 dynamic relocation.
             Arch::Riscv64 => R_RISCV_64,
+            Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_GLOB_DAT,
         }
     }
@@ -101,7 +132,7 @@ impl Arch {
         match self {
             Arch::X86_64 => R_X86_64_JUMP_SLOT,
             Arch::Aarch64 => R_AARCH64_JUMP_SLOT,
-            Arch::Riscv64 => R_RISCV_JUMP_SLOT,
+            Arch::Riscv64 | Arch::Riscv32 => R_RISCV_JUMP_SLOT,
             Arch::X86 => R_386_JMP_SLOT,
         }
     }
@@ -110,6 +141,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_64,
             Arch::Aarch64 => R_AARCH64_ABS64,
             Arch::Riscv64 => R_RISCV_64,
+            Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_32,
         }
     }
@@ -117,7 +149,7 @@ impl Arch {
         match self {
             Arch::X86_64 => R_X86_64_COPY,
             Arch::Aarch64 => R_AARCH64_COPY,
-            Arch::Riscv64 => R_RISCV_COPY,
+            Arch::Riscv64 | Arch::Riscv32 => R_RISCV_COPY,
             Arch::X86 => R_386_COPY,
         }
     }
@@ -125,7 +157,7 @@ impl Arch {
         match self {
             Arch::X86_64 => R_X86_64_IRELATIVE,
             Arch::Aarch64 => R_AARCH64_IRELATIVE,
-            Arch::Riscv64 => R_RISCV_IRELATIVE,
+            Arch::Riscv64 | Arch::Riscv32 => R_RISCV_IRELATIVE,
             Arch::X86 => R_386_IRELATIVE,
         }
     }
@@ -136,6 +168,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_TPOFF64,
             Arch::Aarch64 => R_AARCH64_TLS_TPREL64,
             Arch::Riscv64 => R_RISCV_TLS_TPREL64,
+            Arch::Riscv32 => R_RISCV_TLS_TPREL32,
             Arch::X86 => R_386_TLS_TPOFF,
         }
     }
@@ -146,7 +179,7 @@ impl Arch {
         match self {
             Arch::X86_64 => R_X86_64_TLSDESC,
             Arch::Aarch64 => R_AARCH64_TLSDESC,
-            Arch::Riscv64 => R_RISCV_TLSDESC,
+            Arch::Riscv64 | Arch::Riscv32 => R_RISCV_TLSDESC,
             Arch::X86 => R_386_TLS_DESC,
         }
     }
@@ -157,6 +190,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_DTPMOD64,
             Arch::Aarch64 => R_AARCH64_TLS_DTPMOD64,
             Arch::Riscv64 => R_RISCV_TLS_DTPMOD64,
+            Arch::Riscv32 => R_RISCV_TLS_DTPMOD32,
             Arch::X86 => R_386_TLS_DTPMOD32,
         }
     }
@@ -166,6 +200,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_DTPOFF64,
             Arch::Aarch64 => R_AARCH64_TLS_DTPREL64,
             Arch::Riscv64 => R_RISCV_TLS_DTPREL64,
+            Arch::Riscv32 => R_RISCV_TLS_DTPREL32,
             Arch::X86 => R_386_TLS_DTPOFF32,
         }
     }
@@ -178,7 +213,7 @@ impl Arch {
     pub fn dtv_bias(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Aarch64 | Arch::X86 => 0,
-            Arch::Riscv64 => 0x800,
+            Arch::Riscv64 | Arch::Riscv32 => 0x800,
         }
     }
     /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes on
@@ -186,7 +221,7 @@ impl Arch {
     pub fn plt0_size(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::X86 => 16,
-            Arch::Aarch64 | Arch::Riscv64 => 32,
+            Arch::Aarch64 | Arch::Riscv64 | Arch::Riscv32 => 32,
         }
     }
     /// Number of reserved leading .got.plt entries. x86-64/aarch64 reserve 3
@@ -195,7 +230,7 @@ impl Arch {
     pub fn got_plt_reserved(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Aarch64 | Arch::X86 => 3,
-            Arch::Riscv64 => 2,
+            Arch::Riscv64 | Arch::Riscv32 => 2,
         }
     }
 }
@@ -285,6 +320,10 @@ pub const STT_GNU_IFUNC: u8 = 10;
 /// object that uses a GNU extension (STT_GNU_IFUNC, STB_GNU_UNIQUE). Readers
 /// decode those OS-specific values only when the object claims this ABI.
 pub const EI_OSABI: usize = 7;
+/// An e_ident padding byte, set to ELFCLASS32 in the ELFCLASS64 image bald
+/// widens a 32-bit input into: RISC-V's machine number alone does not say
+/// which width the file was.
+pub const EI_WIDENED_ELF32: usize = 15;
 pub const ELFOSABI_GNU: u8 = 3;
 
 // Dynamic section types
@@ -674,8 +713,11 @@ pub const R_RISCV_64: u32 = 2;
 pub const R_RISCV_RELATIVE: u32 = 3;
 pub const R_RISCV_COPY: u32 = 4;
 pub const R_RISCV_JUMP_SLOT: u32 = 5;
+pub const R_RISCV_TLS_DTPMOD32: u32 = 6;
 pub const R_RISCV_TLS_DTPMOD64: u32 = 7;
+pub const R_RISCV_TLS_DTPREL32: u32 = 8;
 pub const R_RISCV_TLS_DTPREL64: u32 = 9;
+pub const R_RISCV_TLS_TPREL32: u32 = 10;
 pub const R_RISCV_TLS_TPREL64: u32 = 11;
 pub const R_RISCV_TLSDESC: u32 = 12;
 pub const R_RISCV_BRANCH: u32 = 16;
@@ -882,7 +924,7 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
         }
         // Fixed-width instructions: a whole number of no-ops, and anything
         // left over (which a 4-byte-aligned section never has) stays zero.
-        Arch::Aarch64 | Arch::Riscv64 => {
+        Arch::Aarch64 | Arch::Riscv64 | Arch::Riscv32 => {
             let nop: [u8; 4] = match arch {
                 Arch::Aarch64 => 0xd503_201fu32.to_le_bytes(),
                 _ => 0x0000_0013u32.to_le_bytes(),
@@ -893,7 +935,7 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
             }
             // riscv has a two-byte no-op; aarch64 has nothing to say here.
             let tail = chunks.into_remainder();
-            if arch == Arch::Riscv64 && tail.len() >= 2 {
+            if arch.is_riscv() && tail.len() >= 2 {
                 tail[..2].copy_from_slice(&[0x01, 0x00]);
             }
         }

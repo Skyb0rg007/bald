@@ -5,7 +5,7 @@ use bald_elf::{
     Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
     NT_GNU_PROPERTY_TYPE_0, SHF_ALLOC, SHF_EXECINSTR,
 };
-use bald_elf_abi::{Elf32RangeError, REL32_SIZE, Rel32, Rela};
+use bald_elf_abi::{Elf32RangeError, Rela};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{GnuProperty, IfuncSections, Veneer};
 use bald_output_apply_util::write32;
@@ -101,17 +101,22 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
         let word = layout.arch.word_size();
         let slot_addr = igot.addr + i as u64 * word;
         let stub = (iplt.offset + i as u64 * 16) as usize;
-        if layout.arch == Arch::Riscv64 {
+        if layout.arch.is_riscv() {
             // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
             // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
-            // loading the resolver-filled .igot slot.
+            // loading the resolver-filled .igot slot (`lw` on RV32).
             let v = slot_addr as i64 - stub_addr as i64;
             write32(
                 out,
                 stub,
                 0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12,
             );
-            write32(out, stub + 4, 0x000e_3e03 | ((v as u32 & 0xfff) << 20));
+            let load = if layout.arch.is_32bit() {
+                0x000e_2e03
+            } else {
+                0x000e_3e03
+            };
+            write32(out, stub + 4, load | ((v as u32 & 0xfff) << 20));
             write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
             write32(out, stub + 12, 0x0000_0013); // nop
         } else if layout.arch == Arch::Aarch64 {
@@ -179,10 +184,9 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             if layout.arch.is_32bit() {
                 // REL: the resolver address is already in the
                 // slot above, which is where the startup code
-                // reads it from.
-                let rel = Rel32::try_from(&r)?;
-                let off = (rela.offset + i as u64 * REL32_SIZE) as usize;
-                out[off..off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
+                // reads it from. RV32 says it in its RELA addend.
+                let off = (rela.offset + i as u64 * layout.arch.reloc_entry_size()) as usize;
+                bald_elf_abi::put_reloc32(&mut out[off..], &r, layout.arch.uses_rela())?;
             } else {
                 let off = (rela.offset + i as u64 * 24) as usize;
                 out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));

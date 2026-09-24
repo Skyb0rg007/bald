@@ -56,9 +56,9 @@ pub fn apply_relocations<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
-    // riscv64 processes a section as a unit (its PC-relative low parts must
+    // RISC-V processes a section as a unit (its PC-relative low parts must
     // look up the paired high part), so it takes an entirely separate path.
-    if layout.arch == Arch::Riscv64 {
+    if layout.arch.is_riscv() {
         return riscv64::apply_section(job, dst, obj, resolution, layout, src);
     }
     // Monomorphize the per-relocation loop on the architecture: the arch

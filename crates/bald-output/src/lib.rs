@@ -7,7 +7,7 @@ use std::path::Path;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::Arch;
-use bald_elf_abi::Rel32;
+use bald_elf_abi::{Rel32, Rela32};
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;
 use bald_input_storage::LinkStorage;
@@ -474,7 +474,15 @@ fn write_auxiliary_content(
         let section = &outsecs[relocations.section.index()];
         let start = section.offset as usize;
         let narrowed: Vec<Rel32>;
-        let bytes: &[u8] = if arch.is_32bit() {
+        let narrowed_rela: Vec<Rela32>;
+        let bytes: &[u8] = if arch.is_32bit() && arch.uses_rela() {
+            narrowed_rela = relocations
+                .entries
+                .iter()
+                .map(Rela32::try_from)
+                .collect::<std::result::Result<_, _>>()?;
+            bytemuck::cast_slice(&narrowed_rela)
+        } else if arch.is_32bit() {
             narrowed = relocations
                 .entries
                 .iter()

@@ -524,10 +524,7 @@ pub fn finish_link_expanded<'link>(
             .transpose()
     };
     let (written, input_pubs) = if let Some(workers) = write_workers {
-        let pool = ProcessLifetime::new(build_primed_route_pool(
-            workers,
-            arch == bald_elf::Arch::Riscv64,
-        )?);
+        let pool = ProcessLifetime::new(build_primed_route_pool(workers, arch.is_riscv())?);
         rayon::join(|| pool.value().install(write), collect_pubs)
     } else {
         rayon::join(write, collect_pubs)

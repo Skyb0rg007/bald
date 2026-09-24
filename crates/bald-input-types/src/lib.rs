@@ -288,10 +288,22 @@ const _: [(); std::mem::size_of::<((u32, u32), (u32, u32))>()] =
 /// accumulate, while fields that select an incompatible calling convention
 /// must match. Unknown bits are deliberately treated as ABI selectors: until
 /// their merge rule is known, accepting a disagreement would be unsafe.
-pub fn merge_riscv_eflags(flags: impl IntoIterator<Item = u32>) -> Result<u32> {
+pub fn merge_riscv_eflags(
+    arch: bald_elf::Arch,
+    flags: impl IntoIterator<Item = u32>,
+) -> Result<u32> {
     let union_mask = EF_RISCV_RVC | EF_RISCV_TSO;
     let abi_mask = EF_RISCV_FLOAT_ABI | EF_RISCV_RVE | EF_RISCV_RV64ILP32;
-    let mut flags = flags.into_iter();
+    let mut flags = flags.into_iter().peekable();
+    // RV64ILP32 names 64-bit code with 32-bit pointers; on an ELFCLASS32
+    // object it describes a machine the file is not for.
+    if arch == bald_elf::Arch::Riscv32
+        && flags
+            .peek()
+            .is_some_and(|first| first & EF_RISCV_RV64ILP32 != 0)
+    {
+        bail!("RV32 input claims the RV64ILP32 ABI");
+    }
     let Some(first) = flags.next() else {
         return Ok(0);
     };
@@ -474,6 +486,9 @@ pub struct ObjectFile<'link> {
     pub data: &'link [u8],
     /// Target machine of this object (EM_X86_64 / EM_AARCH64 / EM_RISCV).
     pub e_machine: u16,
+    /// The object arrived as ELFCLASS32 (and was widened): with `e_machine`,
+    /// what tells riscv32 from riscv64.
+    pub elf32: bool,
     /// Processor-specific ELF header flags (riscv64: float-ABI + RVC bits).
     pub e_flags: u32,
     /// This object claims the GNU ABI, which the assembler stamps whenever it

@@ -130,6 +130,10 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 .dynamic
                 .as_ref()
                 .map(|dynamic| dynamic.preemptible),
+            no_loader: self
+                .relocation
+                .dynamic
+                .is_none_or(|dynamic| !dynamic.loader),
         }
     }
 }

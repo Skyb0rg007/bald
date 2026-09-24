@@ -103,6 +103,8 @@ pub struct SharedObject<'link> {
     /// ELF machine used both to infer DSO-only output targets and to reject a
     /// DSO from a different architecture than the regular inputs.
     pub e_machine: u16,
+    /// Widened from ELFCLASS32: tells a riscv32 DSO from a riscv64 one.
+    pub elf32: bool,
     /// Processor-specific ELF flags used when a DSO selects the target and to
     /// enforce RISC-V ABI compatibility across every input kind.
     pub e_flags: u32,
@@ -424,6 +426,7 @@ impl<'link> SharedObject<'link> {
             soname,
             provides_relr_ver,
             e_machine: ehdr.e_machine,
+            elf32: ehdr.e_ident[bald_elf::EI_WIDENED_ELF32] == bald_elf::ELFCLASS32,
             e_flags: ehdr.e_flags,
             defs,
             undefs,

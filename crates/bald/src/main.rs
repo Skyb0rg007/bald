@@ -319,7 +319,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     };
     // RISC-V relaxation alternates serial planning with short parallel
     // assignment bursts. Skip epoch pinning for empty queues between those bursts.
-    let riscv64_input = elf_arch == Some(ElfArch::Riscv64);
+    let riscv64_input = elf_arch.is_some_and(ElfArch::is_riscv);
     let input_format = match detection {
         Detection::Recognized(format) => format,
         // Plain text can be a GNU linker script. The ELF input layer owns

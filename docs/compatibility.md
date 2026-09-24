@@ -530,8 +530,8 @@ its IAT slot.
   out, i386 relocations applied. Static and dynamic executables (PIE and
   not), shared libraries, the i386 PLT in both its PIC and absolute forms,
   `.rel.dyn`/`.rel.plt` with the addends where REL keeps them, TLS through
-  local-exec, initial-exec and general-dynamic, `-r`, `--emit-relocs`, and
-  linker scripts. The tests run what they link against the host's real
+  local-exec, initial-exec and general-dynamic, `-r`, `--emit-relocs`,
+  `-z pack-relative-relocs` (four-byte RELR words), and linker scripts. The tests run what they link against the host's real
   32-bit glibc: a program prints and exits 42, a bald-built shared library
   is loaded by a gcc-linked program and by a bald-linked one, and the
   unwinder walks a bald-linked stack, and an IFUNC resolves at startup in
@@ -793,6 +793,38 @@ The places RELA dynamic relocations fill are left zero, as GNU ld and mold
 leave them on RISC-V (mold found static PIEs that crash at startup in some
 RISC-V environments when they are not); `--apply-dynamic-relocs` writes the
 link-time values instead.
+
+In a static image (or a static PIE, which has no loader to ask) a
+general-dynamic `tls_index` carries module id 1 written at link time, as mold
+and lld write it, rather than a `DTPMOD` relocation nothing would apply.
+
+**riscv32 ELF** (RV32, `-m elf32lriscv`, `elf32lriscv_ilp32f`,
+`elf32lriscv_ilp32`) is the same backend at half the word, and bald's first
+ELFCLASS32 target with RELA relocations: 32-bit inputs are recognized by
+their class (RISC-V has one machine number for both widths), and everything
+riscv64 does above — static, PIE and static-PIE executables, dynamic
+executables, shared libraries, `-r`, `--emit-relocs`, `--gc-sections`, ICF,
+relaxation (calls, `tp`, `gp`), every TLS model including descriptors,
+IFUNC, copy relocations and canonical PLTs — is done with the RV32
+differences mold makes: `R_RISCV_32` is the pointer relocation that takes a
+dynamic `R_RISCV_RELATIVE`/symbolic `R_RISCV_32` (and `R_RISCV_64` is
+refused in allocated sections), GOT slots are four bytes, TLS dynamic relocations are
+`TLS_DTPMOD32`/`TLS_DTPREL32`/`TLS_TPREL32`, and the PLT, `.iplt` stubs and
+the initial-exec rewrite of a TLS descriptor load with `lw` (PLT0 scaling the
+entry offset by `srli 2`). Dynamic relocations are `Elf32_Rela` (12 bytes,
+`DT_RELAENT` 12) in `.rela.dyn`/`.rela.plt`, `-r` writes `.rela.*` sections
+of the same shape, and `-z pack-relative-relocs` writes four-byte RELR words.
+Inputs must agree on the float ABI and RVE, may not claim RV64ILP32, and a
+`.riscv.attributes` arch string must name the object's own width (`rv32…`).
+The default non-PIE base is 0x10000 and the page size 4 KiB, as for GNU ld.
+There is no RV32 glibc to test against, so the tests link freestanding
+programs that relocate themselves (RELA, RELR, IRELATIVE), set up TLS, and
+exercise word relocations, every TLS access model, IFUNC and relaxation
+under `qemu-riscv32-static` for the ilp32, ilp32f and ilp32d ABIs; shared
+libraries and dynamic executables are compared with ld.lld's (and were checked
+against GNU ld's and mold's) dynamic symbols, relocations, tags and program
+headers. Not done: the RV32-only `c.jal` form of call relaxation (bald does
+not relax calls to compressed jumps on riscv64 either).
 
 Both cross backends are executed under qemu-user — by the differential
 suite and by the backends' own tests, which link real glibc programs

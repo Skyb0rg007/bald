@@ -165,7 +165,7 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
     let tp_addr = match arch {
         Arch::Aarch64 => tls.vaddr - align_up(TCB_SIZE_AARCH64, tls.align),
         Arch::X86_64 | Arch::X86 => align_up(tls.vaddr + tls.memsz, tls.align),
-        Arch::Riscv64 => tls.vaddr,
+        Arch::Riscv64 | Arch::Riscv32 => tls.vaddr,
     };
     (Some(tls), tp_addr)
 }

@@ -610,10 +610,10 @@ pub fn prepare<'link>(
     let pic = pie || shared;
     // An explicit -Ttext-segment overrides.
     // Default load address for a fixed-position (non-PIC) image. GNU ld uses
-    // a per-target default: riscv64 links non-PIE executables at 0x10000 and
+    // a per-target default: RISC-V links non-PIE executables at 0x10000 and
     // i386 at 0x08048000, not the 0x400000 x86-64 and aarch64 use.
     let default_base = match opts.arch {
-        Arch::Riscv64 => 0x1_0000,
+        Arch::Riscv64 | Arch::Riscv32 => 0x1_0000,
         Arch::X86 => Arch::X86.default_image_base(),
         _ => BASE_ADDR,
     };
