@@ -495,9 +495,24 @@ fn emulation_and_unknown_flags() {
         ])
         .is_ok()
     );
-    // Output- and diagnostic-changing requests are explicit errors.
-    assert!(p(&["--warn-common", "o.o"]).is_err());
-    assert!(p(&["--sort-common", "o.o"]).is_err());
+    // The common-symbol options are implemented, not refused.
+    assert!(
+        p(&["--warn-common", "o.o"])
+            .unwrap()
+            .elf
+            .diagnostics
+            .warn_common
+    );
+    assert_eq!(
+        p(&["--sort-common", "o.o"])
+            .unwrap()
+            .elf
+            .linking
+            .sort_common,
+        bald_args_elf::SortCommon::Descending
+    );
+    // Output- and diagnostic-changing requests bald lacks are explicit errors.
+    assert!(p(&["--warn-backrefs", "o.o"]).is_err());
     assert!(p(&["-X", "-x", "--discard-locals", "--discard-all", "o.o"]).is_ok());
 }
 
