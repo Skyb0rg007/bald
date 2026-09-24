@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-apply-routing = { path = "../bald-output-apply-routing" }
+bald-i386-tls = { path = "../bald-i386-tls" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-output-apply-arm = { path = "../bald-output-apply-arm" }
 bald-layout-placement = { path = "../bald-layout-placement" }

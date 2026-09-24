@@ -530,7 +530,10 @@ its IAT slot.
   out, i386 relocations applied. Static and dynamic executables (PIE and
   not), shared libraries, the i386 PLT in both its PIC and absolute forms,
   `.rel.dyn`/`.rel.plt` with the addends where REL keeps them, TLS through
-  local-exec, initial-exec and general-dynamic, `-r`, `--emit-relocs`,
+  local-exec, initial-exec, general- and local-dynamic (an executable
+  relaxes the dynamic models to local-exec, in both the `call
+  ___tls_get_addr@PLT` and `-fno-plt` forms, so a static link needs no
+  `___tls_get_addr`; a shared library keeps them), `-r`, `--emit-relocs`,
   `-z pack-relative-relocs` (four-byte RELR words), and linker scripts. The tests run what they link against the host's real
   32-bit glibc: a program prints and exits 42, a bald-built shared library
   is loaded by a gcc-linked program and by a bald-linked one, and the
