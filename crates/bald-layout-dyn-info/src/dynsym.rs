@@ -169,23 +169,28 @@ fn build_large(
     }
     // Leave room for DT_NEEDED and version strings so the first small append
     // does not copy the complete multi-MiB table.
-    symbols
-        .dynstr
-        .reserve(next - symbols.dynstr.len() + (64 << 10));
-    symbols.dynstr.resize(next, 0);
-    let output = bald_parallel_write::SharedMut::new(&mut symbols.dynstr);
+    let start = symbols.dynstr.len();
+    symbols.dynstr.reserve(next - start + (64 << 10));
+    // The names and their terminators cover `start..next` exactly, so the
+    // workers write it directly: zero-filling hundreds of MiB first was a
+    // serial pass of its own, page faults included.
+    let base = symbols.dynstr.as_mut_ptr() as usize;
     symbols.hashes = names
         .par_iter()
         .zip(offsets.par_iter())
         .map(|(&name, &offset)| {
-            // SAFETY: the prefix sum assigned each name a distinct range.
-            let destination =
-                unsafe { output.range(offset.index()..offset.index() + name.len() + 1) };
-            destination[..name.len()].copy_from_slice(name);
-            destination[name.len()] = 0;
+            // SAFETY: the prefix sum assigned each name a distinct range
+            // inside the reserved capacity.
+            unsafe {
+                let destination = (base as *mut u8).add(offset.index());
+                std::ptr::copy_nonoverlapping(name.as_ptr(), destination, name.len());
+                destination.add(name.len()).write(0);
+            }
             dynamic_symbol_hashes(name, policy.hash_style).into()
         })
         .collect();
+    // SAFETY: every byte of `start..next` was written above.
+    unsafe { symbols.dynstr.set_len(next) };
     let first_index = symbols.dynsyms.len() as u32 + 1;
     for (index, &global) in order.iter().enumerate() {
         symbols.map.insert(

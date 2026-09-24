@@ -94,6 +94,9 @@ pub fn build_definitions(
             node_indices = vec![VER_NDX_GLOBAL; script.nodes.len()];
         }
     }
+    // Large shared links export over a million symbols; growing the map
+    // one rehash at a time dominated this pass.
+    export_versions.reserve(export_node.len());
     for (&global_index, &node) in export_node {
         let version = node_indices.get(node).copied().unwrap_or(VER_NDX_GLOBAL);
         if version != VER_NDX_GLOBAL {
