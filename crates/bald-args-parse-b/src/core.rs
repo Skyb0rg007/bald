@@ -85,6 +85,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
             "--print-gc-sections" => state.elf_link.print_gc_sections = true,
             "--no-print-gc-sections" => state.elf_link.print_gc_sections = false,
+            "--start-stop" => state.elf_link.z.flags.symbols.start_stop_all = true,
             "--fatal-warnings" => state.common.fatal_warnings = true,
             "--no-fatal-warnings" => state.common.fatal_warnings = false,
             "--retain-symbols-file" => {

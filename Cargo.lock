@@ -864,6 +864,7 @@ name = "bald-elf-reports"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf",
  "bald-input-types",
@@ -4652,6 +4653,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-parallel-write",
  "bald-resolve-shards",
  "bald-resolve-types",

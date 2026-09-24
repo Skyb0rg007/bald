@@ -599,6 +599,7 @@ fn build_elf_args(
         print_symbol_order,
         trace_symbols,
         cref,
+        print_dependencies,
     } = diagnostics;
     let ScriptState {
         script_sections,
@@ -632,7 +633,11 @@ fn build_elf_args(
         layout: LayoutArgs {
             gc_sections,
             dynamic_linker,
-            execstack: z.execstack,
+            execstack: if z.flags.execstack_if_needed && z.execstack != Some(true) {
+                None
+            } else {
+                z.execstack
+            },
             no_section_headers: z.no_section_headers,
             section_order,
             compress_rules,
@@ -728,6 +733,7 @@ fn build_elf_args(
             print_symbol_order,
             trace_symbols,
             cref,
+            print_dependencies,
         },
         script: ScriptArgs {
             script_sections: script_sections.map(std::sync::Arc::new),

@@ -105,6 +105,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.diagnostics.print_archive_stats =
                 Some(PathBuf::from(&s["--print-archive-stats=".len()..]))
         }
+        "--print-dependencies" => state.diagnostics.print_dependencies = true,
         "--why-extract" => {
             state.diagnostics.why_extract = Some(PathBuf::from(next(arg)?.to_string()))
         }

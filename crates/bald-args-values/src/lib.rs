@@ -301,6 +301,20 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
     match kw {
         "execstack" => z.execstack = Some(true),
         "noexecstack" => z.execstack = Some(false),
+        // Executable only when an input's .note.GNU-stack asks — bald's
+        // default decision — but asked for, so not worth a warning. As in
+        // mold, it outlasts a later `-z noexecstack` and yields to
+        // `-z execstack`.
+        "execstack-if-needed" => z.flags.execstack_if_needed = true,
+        "dynamic-undefined-weak" => z.flags.symbols.dynamic_undefined_weak = Some(true),
+        "nodynamic-undefined-weak" => z.flags.symbols.dynamic_undefined_weak = Some(false),
+        "start-stop-visibility=protected" => z.flags.symbols.start_stop_hidden = false,
+        "start-stop-visibility=hidden" => z.flags.symbols.start_stop_hidden = true,
+        // A default-visibility marker would be interposable, and an internal
+        // one is written differently from hidden; bald makes neither.
+        "start-stop-visibility=default" | "start-stop-visibility=internal" => {
+            bail!("-z {kw} is not implemented (hidden and protected are)")
+        }
         "relro" => z.relro = true,
         "norelro" => z.relro = false,
         "now" => z.now = true,
@@ -377,8 +391,6 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         | "nokeep-text-section-prefix"
         | "start-stop-gc"
         | "nostart-stop-gc"
-        | "dynamic-undefined-weak"
-        | "nodynamic-undefined-weak"
         | "norelro-nonalloc" => bail!("-z {kw} is not implemented"),
         s if s.starts_with("common-page-size=") => {
             let v = parse_u64(&s["common-page-size=".len()..])

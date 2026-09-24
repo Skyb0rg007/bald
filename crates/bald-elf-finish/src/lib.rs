@@ -111,6 +111,13 @@ pub fn finish_link_expanded<'link>(
         },
     );
     let discarded = discarded?;
+    // `--print-dependencies` leaves out what COMDAT selection dropped but
+    // not what garbage collection will, so keep this stage's answer.
+    let comdat_discarded = args
+        .elf
+        .diagnostics
+        .print_dependencies
+        .then(|| discarded.clone());
     let phase1 = phase1?;
     let gc_work = gc_work?;
     // With neither section GC nor ICF, COMDAT dedup above is the last pass
@@ -168,6 +175,7 @@ pub fn finish_link_expanded<'link>(
                 defsym_aliases: &args.elf.dynamic.defsym_aliases,
                 no_undefined: args.elf.linking.no_undefined,
                 unresolved: args.elf.linking.unresolved,
+                symbols: args.elf.linking.z_flags.symbols,
                 undef_action: args.elf.linking.undef_action,
                 ignore_unresolved: &args.elf.linking.ignore_unresolved,
                 require_defined: &args.elf.dynamic.require_defined,
@@ -208,6 +216,17 @@ pub fn finish_link_expanded<'link>(
             gc_work,
         },
     )?;
+    if let Some(comdat_discarded) = &comdat_discarded {
+        bald_elf_reports::dependencies::print_dependencies(
+            bald_elf_reports::dependencies::DependencyInputs {
+                files: &files,
+                dsos: &dsos,
+                resolution: &resolution,
+                comdat_discarded,
+                demangle: diagnostics.demangles(),
+            },
+        )?;
+    }
     let icf_folds = post_resolution::apply(
         diagnostics,
         post_resolution::PostResolutionRequest {
@@ -373,7 +392,9 @@ pub fn finish_link_expanded<'link>(
                 print_memory_usage: args.elf.optimization.print_memory_usage,
                 exec_stack: bald_elf_diagnostics::ExecStackOptions {
                     requested: args.elf.layout.execstack,
-                    warn: args.elf.diagnostics.warn_execstack,
+                    // `-z execstack-if-needed` asked for exactly this.
+                    warn: args.elf.diagnostics.warn_execstack
+                        && !args.elf.linking.z_flags.execstack_if_needed,
                     error: args.elf.diagnostics.error_execstack,
                 },
                 warn_textrel: args.elf.diagnostics.warn_textrel,

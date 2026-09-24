@@ -332,7 +332,24 @@ its IAT slot.
 - **DWARF debug info**: non-alloc sections (.debug_*, .comment) are
   emitted, with SHF_COMPRESSED (`-gz` zlib/zstd, legacy .zdebug) inputs
   decompressed — addr2line/gdb work on the output; `-S`/`-s` strip
-- `__start_SECNAME`/`__stop_SECNAME` encapsulation symbols (GC-aware)
+- `__start_SECNAME`/`__stop_SECNAME` encapsulation symbols (GC-aware),
+  protected by default so a shared library exports the ones it references;
+  `-z start-stop-visibility=hidden` keeps them inside it (`=protected` is the
+  default; `default` and `internal` are refused). mold's `--start-stop` also
+  defines them for sections whose names are not C identifiers, spelled
+  without the leading dot and with every other non-alphanumeric byte as `_`
+  (`__start_my_sec` for `.my.sec`); as in mold, only identifier-named
+  sections are kept alive by their markers. Linker-synthesized sections
+  (`.got`, `.dynsym`, ...) get no such markers
+- **Weak references nothing defines** are left for the loader to bind
+  (in `.dynsym`) whenever there is one, as GNU ld does; `-z
+  nodynamic-undefined-weak` settles them to zero at link time instead —
+  mold's default for executables — and `-z dynamic-undefined-weak` asks for
+  bald's default explicitly, in executables and shared libraries alike
+- **`-z execstack-if-needed`** (mold): the stack is executable only if an
+  input's `.note.GNU-stack` asks, without the warning that otherwise earns. As
+  in mold, a later `-z noexecstack` does not undo it and `-z execstack` still
+  forces an executable stack
 - **bald links a Linux kernel that boots.** x86-64 `defconfig`, 6.12.103:
   `vmlinux.o` (a `-r` link of a 2847-member thin archive), `vmlinux` under
   its 500-line script with `--emit-relocs --orphan-handling=error -z
@@ -459,7 +476,10 @@ its IAT slot.
   members-against-extractions view of the same fixpoint,
   `--print-symbol-counts` gold's per-input accounting, and `--time-trace`
   the Chrome trace of the link's phases that `chrome://tracing`, Perfetto
-  and speedscope all read (`--time-trace-granularity` drops the short ones)
+  and speedscope all read (`--time-trace-granularity` drops the short ones).
+  mold's `--print-dependencies` prints, in mold's format, which input section
+  needs which file for which symbol, and which library needs which file —
+  COMDAT duplicates left out, garbage-collected sections kept, as in mold
 - **`--why-live=<glob>`** answers the question `--print-gc-sections` does not:
   for a symbol that survived garbage collection, the chain of references that
   kept it, ending at the entry point or whatever root it hangs from. Read

@@ -230,6 +230,7 @@ pub struct DiagnosticsState {
     pub print_symbol_order: Option<PathBuf>,
     pub trace_symbols: Vec<String>,
     pub cref: bool,
+    pub print_dependencies: bool,
 }
 
 #[derive(Default)]
@@ -408,6 +409,7 @@ impl Default for DiagnosticsState {
             print_symbol_order: None,
             trace_symbols: Vec::new(),
             cref: false,
+            print_dependencies: false,
         }
     }
 }

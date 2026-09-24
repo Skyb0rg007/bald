@@ -461,6 +461,9 @@ pub struct DiagnosticsArgs {
     pub trace_symbols: Vec<String>,
     /// `--cref`: print the cross-reference table.
     pub cref: bool,
+    /// `--print-dependencies` (mold): print which input section needs which
+    /// file for which symbol.
+    pub print_dependencies: bool,
 }
 
 /// Validated linker-script state retained for layout.
@@ -596,6 +599,26 @@ pub struct CetOptions {
     pub rewrite_endbr: bool,
 }
 
+/// How the link settles the symbols no input defines: unresolved weak
+/// references and the `__start_`/`__stop_` section markers. Small and
+/// `Copy`, so resolution can carry it without borrowing the arguments.
+#[derive(Clone, Copy, Default)]
+pub struct SymbolPolicy {
+    /// `-z dynamic-undefined-weak` / `-z nodynamic-undefined-weak`: whether
+    /// a weak reference nothing defines is left for the loader to bind
+    /// (in .dynsym) or settled to zero at link time. None is bald's default:
+    /// dynamic whenever a loader is present, as GNU ld does.
+    pub dynamic_undefined_weak: Option<bool>,
+    /// `-z start-stop-visibility=hidden`: `__start_`/`__stop_` symbols are
+    /// hidden instead of the default protected, so a shared library does not
+    /// export them.
+    pub start_stop_hidden: bool,
+    /// mold's `--start-stop`: every output section gets `__start_`/`__stop_`
+    /// symbols, a name that is not a C identifier spelled without its leading
+    /// dot and with every other non-alphanumeric byte as `_`.
+    pub start_stop_all: bool,
+}
+
 /// One -z keyword (spaced or glued form).
 /// The `-z` requests that are not simple booleans: bits for the loader and
 /// the stack size, gathered so `handle_z` keeps one parameter instead of
@@ -615,4 +638,9 @@ pub struct ZFlags {
     /// error. Without it the output carries DT_TEXTREL, as with ld and mold.
     pub text: bool,
     pub cet: CetOptions,
+    /// Weak-undefined and `__start_`/`__stop_` policy.
+    pub symbols: SymbolPolicy,
+    /// `-z execstack-if-needed`: an input's executable `.note.GNU-stack`
+    /// makes the stack executable, without the warning it otherwise earns.
+    pub execstack_if_needed: bool,
 }

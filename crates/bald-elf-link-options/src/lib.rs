@@ -256,6 +256,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         bsymbolic: args.elf.dynamic.bsymbolic,
         excluded_lto_symbols,
         exclude_libs: &args.elf.dynamic.exclude_libs,
+        dynamic_undefined_weak: args.elf.linking.z_flags.symbols.dynamic_undefined_weak,
     };
     let script = ScriptOptions {
         orphan_handling: args.elf.linking.orphan_handling,
