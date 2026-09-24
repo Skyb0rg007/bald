@@ -32,6 +32,7 @@ bald-gc-pre = { path = "../bald-gc-pre" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-load = { path = "../bald-input-load" }
 bald-layout = { path = "../bald-layout" }
+bald-layout-build-options = { path = "../bald-layout-build-options" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-types = { path = "../bald-layout-types" }

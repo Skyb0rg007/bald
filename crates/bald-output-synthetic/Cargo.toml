@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-output-bytes = { path = "../bald-output-bytes" }
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
+bald-aarch64-errata = { path = "../bald-aarch64-errata" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }

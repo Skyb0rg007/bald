@@ -28,6 +28,22 @@ pub struct IpltLayout<'a> {
 pub struct VeneerLayout<'a> {
     pub outsecs: &'a [OutputSection],
     pub veneers: &'a [Veneer],
+    /// Cortex-A53 erratum stubs, written once the moved instructions are
+    /// relocated in place.
+    pub patches: &'a [bald_aarch64_errata::Patch],
+}
+
+/// File offset of an address in executable code. Large non-allocated debug
+/// sections also have address zero and can numerically cover a stub
+/// address; they never own executable code.
+fn code_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
+    let sec = outsecs.iter().find(|s| {
+        s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
+            && !s.is_nobits()
+            && addr >= s.addr
+            && addr - s.addr < s.size
+    })?;
+    Some((sec.offset + (addr - sec.addr)) as usize)
 }
 
 #[derive(Clone, Copy)]
@@ -204,22 +220,24 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
     // its (executable) output section.
     for veneer in layout.veneers {
         let (addr, target) = (veneer.address, veneer.target);
-        // Large non-allocated debug sections also have address zero and can
-        // numerically cover a thunk address. They never own executable code.
-        let Some(sec) = layout.outsecs.iter().find(|s| {
-            s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
-                && !s.is_nobits()
-                && addr >= s.addr
-                && addr - s.addr < s.size
-        }) else {
+        let Some(o) = code_offset(layout.outsecs, addr) else {
             continue;
         };
-        let o = (sec.offset + (addr - sec.addr)) as usize;
         let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;
         write32(out, o, bald_aarch64_encoding::patch_adr(0x9000_0010, page)); // adrp x16
         write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
         write32(out, o + 8, 0xd61f_0200); // br x16
         write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
+    }
+    // --- Cortex-A53 erratum stubs: each site's relocated instruction moves
+    // to its stub, followed by a branch back, and the site branches there.
+    for &patch in layout.patches {
+        if let (Some(site), Some(stub)) = (
+            code_offset(layout.outsecs, patch.site),
+            code_offset(layout.outsecs, patch.stub),
+        ) {
+            bald_aarch64_errata::write(out, site, stub, patch);
+        }
     }
 }
 
@@ -312,6 +330,7 @@ mod tests {
             VeneerLayout {
                 outsecs: &sections,
                 veneers: &[Veneer::new(128, 4096)],
+                patches: &[],
             },
         );
         let words: Vec<u32> = bytes[..16]

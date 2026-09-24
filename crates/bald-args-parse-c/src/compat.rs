@@ -45,8 +45,7 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
         | "--target1-rel"
         | "--pic-veneer"
         | "--cmse-implib"
-        | "--in-implib"
-        | "--fix-cortex-a53-835769" => bail!(
+        | "--in-implib" => bail!(
             "{arg} is not implemented: it is an ARM 32-bit option, and bald \
                  targets x86-64, aarch64 and riscv64"
         ),

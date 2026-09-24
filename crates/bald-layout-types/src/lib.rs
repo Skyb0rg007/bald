@@ -813,6 +813,8 @@ pub struct RelocationLayout {
     pub veneers: Vec<Veneer>,
     /// Redirect map for out-of-range branches: branch-site address → veneer.
     pub veneer_route: bald_veneer_routes::VeneerRoutes,
+    /// Instructions moved out of line for the Cortex-A53 errata, by site.
+    pub erratum_patches: Vec<bald_aarch64_errata::Patch>,
     /// Final destinations of immutable unconditional branch chains.
     pub branch_routes: FxHashMap<u64, u64>,
     pub x86_jump_flips: FxHashMap<InputSectionId, X86JumpFlip>,

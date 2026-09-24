@@ -71,6 +71,10 @@ name = "aarch64"
 path = "tests/aarch64/core.rs"
 
 [[test]]
+name = "aarch64_errata"
+path = "tests/aarch64/errata.rs"
+
+[[test]]
 name = "aarch64_features"
 path = "tests/aarch64/features.rs"
 

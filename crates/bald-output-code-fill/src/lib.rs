@@ -6,7 +6,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
 use bald_layout_placement::Placement;
 use bald_layout_placement::{ehdr_size, phdr_size};
-use bald_layout_types::{ImageLayout, Veneer};
+use bald_layout_types::ImageLayout;
 
 #[derive(Clone, Copy)]
 pub struct CodeFillLayout<'view, 'link> {
@@ -14,8 +14,10 @@ pub struct CodeFillLayout<'view, 'link> {
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
     pub deletions: &'view Deletions,
-    pub veneers: &'view [Veneer],
     pub image: &'view ImageLayout,
+    /// Range-extension veneers and erratum stubs sit in exactly the kind of
+    /// gap this fills, and the closure that writes them runs beside it.
+    pub stubs: bald_output_synthetic::VeneerLayout<'view>,
 }
 
 /// Fill the padding between an executable section's contributions with
@@ -142,13 +144,15 @@ pub fn write_code_fill(
             fills.push((section, at, layout.outsecs[section.index()].size - at));
         }
     }
-    // A range-extension veneer sits in exactly the kind of gap this
-    // fills, and the closure that writes those runs beside this one.
-    let mut veneer_spans: Vec<(usize, usize)> = layout
+    let stubs = layout
+        .stubs
         .veneers
         .iter()
-        .filter_map(|veneer| {
-            let addr = veneer.address;
+        .map(|veneer| (veneer.address, 16));
+    let patches = layout.stubs.patches.iter().map(|patch| (patch.stub, 8));
+    let mut veneer_spans: Vec<(usize, usize)> = stubs
+        .chain(patches)
+        .filter_map(|(addr, len)| {
             let sec = layout.outsecs.iter().find(|s| {
                 s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
                     && !s.is_nobits()
@@ -156,7 +160,7 @@ pub fn write_code_fill(
                     && addr - s.addr < s.size
             })?;
             let at = (sec.offset + (addr - sec.addr)) as usize;
-            Some((at, at + 16))
+            Some((at, at + len))
         })
         .collect();
     veneer_spans.sort_unstable();
