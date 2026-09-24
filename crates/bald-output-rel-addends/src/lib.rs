@@ -5,7 +5,8 @@
 //! have rebased a section-symbol addend, so the final value is written back
 //! before the planned RELA-shaped records are narrowed. On i386 the field is
 //! a plain integer; on ARM it is often an instruction's scattered immediate,
-//! which is re-encoded around the opcode bits.
+//! which is re-encoded around the opcode bits. SH-4 is RELA in form but keeps
+//! its addends here too.
 
 use anyhow::{Context, Result, bail};
 use bald_elf::{Arch, i386_rel_addend_width};
@@ -17,6 +18,8 @@ fn field_width(arch: Arch, rtype: u32) -> Option<usize> {
         bald_elf_arm::field(rtype)
             .map(bald_elf_arm::Field::width)
             .filter(|&width| width != 0)
+    } else if arch == Arch::Sh4 {
+        bald_elf_sh4::addend_in_place(rtype).then_some(4)
     } else {
         i386_rel_addend_width(rtype)
     }

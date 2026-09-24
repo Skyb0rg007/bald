@@ -21,6 +21,10 @@
 //! RV32 is RELA already, so its relocations only change width. Its machine
 //! number is riscv64's, which is why the widened header remembers that it was
 //! ELFCLASS32 (`EI_WIDENED_ELF32`).
+//!
+//! SH-4 is RELA in form, but its objects keep the addend in the relocated
+//! word and leave `r_addend` zero; like mold, widening reads the word for the
+//! types that carry one and ignores `r_addend` altogether.
 
 use anyhow::{Context, Result, bail};
 
@@ -31,6 +35,7 @@ use bald_elf::{
     SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX, i386_rel_addend_width,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
+use bald_elf_sh4::{EM_SH, addend_in_place};
 use bald_input_storage::LinkStorage;
 
 /// Whether these bytes are a 32-bit ELF file.
@@ -74,12 +79,14 @@ pub fn widen<'link>(
         bail!("{name}: unexpected 32-bit ELF type {e_type}");
     }
     let e_machine = u16_at(data, 18)?;
-    if !matches!(e_machine, EM_386 | EM_RISCV | EM_ARM | 0) {
+    if !matches!(e_machine, EM_386 | EM_RISCV | EM_ARM | EM_SH | 0) {
         return Err(bald_error::unsupported(format!(
-            "{name}: unsupported 32-bit machine {e_machine} (only i386, riscv32 and ARM)"
+            "{name}: unsupported 32-bit machine {e_machine} (only i386, riscv32, ARM and sh4)"
         )));
     }
     let arm = e_machine == EM_ARM;
+    // Only an object's relocations are the linker's to apply.
+    let sh_addends = e_machine == EM_SH && e_type == ET_REL;
     let e_shoff = u32_at(data, 32)? as usize;
     let e_flags = u32_at(data, 36)?;
     let e_shentsize = u16_at(data, 46)? as usize;
@@ -188,7 +195,14 @@ pub fn widen<'link>(
                     let r_offset = u32_at(e, 0)?;
                     let info = u32_at(e, 4)?;
                     let (sym, rtype) = (info >> 8, info & 0xff);
-                    let addend = if stride == 12 {
+                    let addend = if sh_addends {
+                        if addend_in_place(rtype) {
+                            bald_binary_read::read_i32_le(target, r_offset as usize)
+                                .map_or(0, i64::from)
+                        } else {
+                            0
+                        }
+                    } else if stride == 12 {
                         u32_at(e, 8)? as i32 as i64
                     } else if arm {
                         // ARM's addend is often an instruction immediate.

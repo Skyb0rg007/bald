@@ -9,7 +9,7 @@ use anyhow::Result;
 
 use bald_elf::{SHF_ALLOC, SHF_WRITE};
 #[cfg(test)]
-use bald_elf::{elf_hash, gnu_hash};
+use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_input_types::{DsoId, FileRef, SectionRelocationId};
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;

@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_elf::{VER_FLG_BASE, VER_NDX_GLOBAL, VER_NDX_LOCAL, VERSYM_HIDDEN, elf_hash};
+use bald_elf::{VER_FLG_BASE, VER_NDX_GLOBAL, VER_NDX_LOCAL, VERSYM_HIDDEN};
+use bald_elf_hash::elf_hash;
 use bald_input_types::{DsoId, GlobalId};
 use bald_layout_dyn_select::EffectiveDynamic;
 use bald_layout_types::{DynStringOffset, VerDef, VerNeed, VersionRequirement};

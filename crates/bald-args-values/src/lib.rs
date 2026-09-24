@@ -510,10 +510,12 @@ pub fn check_emulation(emu: &str) -> Result<()> {
         // GNU ld's RV32 emulations name the float ABI; the objects' e_flags
         // decide that, and are checked against each other.
         "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" => Ok(()),
+        // Little-endian SH-4; mold accepts the same two spellings.
+        "shlelf_linux" | "shlelf" => Ok(()),
         other => {
             bail!(
                 "unsupported emulation {other} (x86-64/PE64, aarch64, riscv64, riscv32, i386, arm, \
-                 ppc64le)"
+                 sh4, ppc64le)"
             )
         }
     }

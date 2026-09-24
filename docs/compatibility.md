@@ -940,6 +940,79 @@ across a shared library with interposition, each instruction field
 checked by the program itself, and a shared library whose dynamic
 relocations match GNU ld's.
 
+## SuperH SH-4 ELF
+
+**SH-4 (little-endian, sh4-linux-gnu; `-m shlelf_linux` or `shlelf`, or
+inferred from `EM_SH` inputs)** links static, dynamic, PIE and non-PIE
+executables, shared libraries and `-r` objects. The target follows mold's
+`arch-sh4.cc`. Inputs are ELFCLASS32 and widened on the way in. SH-4
+relocations are RELA in form only: objects keep the addend in the relocated
+word and leave `r_addend` zero. Like mold and GNU ld, bald reads the word
+for the types that carry an addend and ignores `r_addend`. `-r` and
+`--emit-relocs` write the object convention back out: records with addend
+0, and in a `-r` output the rebased addends in the words, byte for byte what
+GNU ld writes. Dynamic relocations are ordinary RELA. The target data
+(relocated places) is always written too, so `--no-apply-dynamic-relocs` is
+refused, as mold refuses it.
+
+- **Relocations**: `R_SH_DIR32`, `REL32`, `PLT32`, `GOT32`, `GOTOFF`,
+  `GOTPC`, `TLS_GD_32`, `TLS_LD_32`, `TLS_LDO_32`, `TLS_IE_32`,
+  `TLS_LE_32` and `NONE`. Debug sections may use `DIR32` and `TLS_LDO_32`.
+  This is mold's set. Anything else (the relaxation-era branch forms such as
+  `R_SH_IND12W`, `R_SH_GOTPLT32`) is refused by name, and so is
+  `TLS_LE_32` in a shared library. Nothing is relaxed: an executable keeps
+  its general- and local-dynamic accesses, and the loader fills in the
+  executable's own module id.
+- **GOT and PLT.** PIC code keeps `_GLOBAL_OFFSET_TABLE_` in `r12`. That
+  symbol names the start of `.got`, the base that `GOTPC`, `GOTOFF`, `GOT32`
+  and the TLS forms are measured from. The PLT is mold's (and GNU ld's): a
+  16-byte PLT0 and 20-byte entries that load their `.got.plt` slot from a
+  literal word and pass their `.rela.plt` byte offset in `r1`. The PIC form
+  (PIE and shared libraries) reaches the slots through `r12`. The
+  executable form uses absolute addresses. `.got.plt` reserves three words
+  (`&_DYNAMIC`, link map, resolver), and lazy slots point at PLT0.
+- **Addresses of imports.** A non-PIE executable gives an imported
+  function a canonical PLT entry and copy-relocates imported data, as on
+  i386. That includes the personality routine that non-PIC `.eh_frame`
+  names by absolute address. In a PIE, a PIC PLT entry is only callable
+  with `r12` set, so an address (`Scrt1.o`'s literal pool, a function
+  pointer) is a symbolic `R_SH_DIR32` dynamic relocation instead. This is
+  mold's rule. GCC puts such pools in `.text`, so these images carry
+  `DT_TEXTREL`, as GNU ld's and mold's do.
+- **TLS** is variant 1 with an 8-byte TCB (TP is the TLS block minus 8,
+  rounded to its alignment): local-exec, initial-exec (`TLS_TPOFF32`),
+  general- and local-dynamic (`TLS_DTPMOD32`/`TLS_DTPOFF32` pairs). SH has
+  no TLS descriptors.
+- **Not supported**: IFUNC. glibc's SH loader has no `IRELATIVE`, and GCC
+  and mold refuse it too, so an `STT_GNU_IFUNC` symbol is refused by name.
+  FDPIC objects are refused. So is an absolute pointer in `.eh_frame` in a
+  PIC output, which would need a dynamic relocation in read-only frame
+  data. Only non-PIC objects produce one. Big-endian SH (`shelf_linux`) is
+  not supported.
+- **Header flags.** The objects' processor variants (sh1 ... sh4a, the
+  DSP variants and the `sh2a-or-sh*` variants glibc's own objects use)
+  merge the way GNU ld's `sh_merge_bfd_arch` merges them. The output names
+  the variant whose run set is the intersection of the inputs'. The table
+  was read back from `sh4-linux-gnu-ld -r` on every pair. Objects that no
+  processor runs are refused. mold writes 0 here.
+- **Layout.** A non-PIE image loads at `0x400000`, and segments align to
+  64 KiB (GNU ld's `shlelf_linux` defaults). `.eh_frame`'s `DW_EH_PE_absptr`
+  pointers are 4 bytes in any ELFCLASS32 input.
+- **ICF** compares the in-place addend through the relocation and ignores
+  the 32-bit word each relocation overwrites.
+
+The tests (`crates/bald/tests/sh4.rs`) link real sh4 glibc C programs with
+bald as the compiler driver's linker and run them under `qemu-sh4`. They
+cover static, dynamic, PIE, lazily and eagerly bound programs, and a shared
+library with copy relocations, canonical PLT entries, callbacks and TLS.
+Forced unwinding (`pthread_exit`) runs cleanup frames in both the library
+and the executable, with the library linked by bald or by GNU ld. Every TLS
+model runs in non-PIE, PIE, PIC and static images. There are also
+`--gc-sections` with `--icf=all` and `--emit-relocs`, and a `-r` object
+whose `.text` matches GNU ld's. The tests also check that the library's
+dynamic relocations match GNU ld's and that the static image's `e_flags`
+match GNU ld's. Debian ships no SH `g++`, so C++ programs are not linked.
+
 ## ppc64le ELF
 
 **64-bit little-endian PowerPC, ELFv2 ABI** (`EM_PPC64`, e_flags ABI

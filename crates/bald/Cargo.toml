@@ -71,6 +71,10 @@ name = "arm"
 path = "tests/arm.rs"
 
 [[test]]
+name = "sh4"
+path = "tests/sh4.rs"
+
+[[test]]
 name = "aarch64"
 path = "tests/aarch64/core.rs"
 

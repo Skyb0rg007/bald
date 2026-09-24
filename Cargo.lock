@@ -605,6 +605,7 @@ name = "bald-elf"
 version = "0.1.0"
 dependencies = [
  "bald-elf-ppc64",
+ "bald-elf-sh4",
  "bytemuck",
 ]
 
@@ -842,6 +843,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-hash"
+version = "0.1.0"
+
+[[package]]
 name = "bald-elf-i386"
 version = "0.1.0"
 dependencies = [
@@ -859,6 +864,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-arm",
  "bald-elf-ppc64",
+ "bald-elf-sh4",
  "bald-error",
  "bald-input-types",
  "bald-layout-options",
@@ -957,6 +963,10 @@ dependencies = [
  "bald-layout-bin-names",
  "rayon",
 ]
+
+[[package]]
+name = "bald-elf-sh4"
+version = "0.1.0"
 
 [[package]]
 name = "bald-elf64-view"
@@ -1179,6 +1189,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-arm",
  "bald-elf-ppc64",
+ "bald-elf-sh4",
  "bald-riscv-encoding",
 ]
 
@@ -1351,6 +1362,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-arm",
+ "bald-elf-sh4",
  "bald-error",
  "bald-input-storage",
  "bytemuck",
@@ -2026,6 +2038,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-hash",
  "bald-elf-ppc64",
  "bald-input-types",
  "bald-layout-dyn-common",
@@ -2050,6 +2063,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-hash",
  "bald-input-types",
  "rustc-hash",
 ]
@@ -2146,6 +2160,7 @@ dependencies = [
  "anyhow",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-hash",
  "bald-input-types",
  "bald-layout-dyn-select",
  "bald-layout-types",
@@ -3282,6 +3297,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-arm",
  "bald-elf-i386",
+ "bald-elf-sh4",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -3291,6 +3307,7 @@ dependencies = [
  "bald-output-apply-i386",
  "bald-output-apply-ppc64",
  "bald-output-apply-riscv64",
+ "bald-output-apply-sh4",
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-output-apply-x86-64",
@@ -3328,6 +3345,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-arm",
  "bald-elf-ppc64",
+ "bald-elf-sh4",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
@@ -3384,6 +3402,21 @@ dependencies = [
  "bald-resolve-types",
  "bald-riscv-encoding",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-apply-sh4"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-sh4",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-output-apply-types",
+ "bald-reloc",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -3577,6 +3610,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-hash",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
@@ -3841,6 +3875,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-arm",
+ "bald-elf-sh4",
  "bald-layout-merge-types",
 ]
 
@@ -4798,6 +4833,7 @@ dependencies = [
  "bald-reloc-scan",
  "bald-reloc-scan-arm",
  "bald-reloc-scan-ppc64",
+ "bald-reloc-scan-sh4",
  "bald-reloc-scan-x86-64",
  "bald-resolve-types",
  "rayon",
@@ -4849,6 +4885,21 @@ dependencies = [
  "bald-reloc-scan",
  "bald-resolve-types",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-reloc-scan-sh4"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-sh4",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
  "rustc-hash",
 ]
 

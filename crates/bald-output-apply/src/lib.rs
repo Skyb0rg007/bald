@@ -32,6 +32,8 @@ pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str
         bald_elf_i386::rtype_name(rtype)
     } else if obj.e_machine == bald_elf::EM_ARM {
         bald_elf_arm::rtype_name(rtype)
+    } else if obj.e_machine == Arch::Sh4.e_machine() {
+        bald_elf_sh4::rtype_name(rtype)
     } else {
         rtype_name(rtype)
     };
@@ -71,26 +73,40 @@ pub fn apply_relocations<'link>(
     // link), and the compile-time split also drops the entire aarch64
     // block out of the x86-64 instantiation's hot loop.
     if layout.arch == Arch::Aarch64 {
-        apply_relocations_arch::<true, false, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<true, false, false, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
+    } else if layout.arch == Arch::Sh4 {
+        // Never the merge-first loop: its shortcuts are x86-64 type numbers,
+        // and R_X86_64_64 is R_SH_DIR32.
+        apply_relocations_arch::<false, false, false, false, true>(
+            job, dst, obj, resolution, layout, src,
+        )
     } else if layout.arch == Arch::Arm {
-        apply_relocations_arch::<false, false, false, true>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, false, false, true, false>(
+            job, dst, obj, resolution, layout, src,
+        )
     } else if layout.arch == Arch::X86 {
         // i386 shares this loop's prologue — symbol values, merge fragments,
         // deferred-value checks are all class-independent — and differs only
         // in the arithmetic at the end.
         if layout.many_merge_frags {
-            apply_relocations_arch::<false, true, true, false>(
+            apply_relocations_arch::<false, true, true, false, false>(
                 job, dst, obj, resolution, layout, src,
             )
         } else {
-            apply_relocations_arch::<false, false, true, false>(
+            apply_relocations_arch::<false, false, true, false, false>(
                 job, dst, obj, resolution, layout, src,
             )
         }
     } else if layout.many_merge_frags {
-        apply_relocations_arch::<false, true, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, true, false, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
     } else {
-        apply_relocations_arch::<false, false, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, false, false, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
     }
 }
 
@@ -100,6 +116,7 @@ fn apply_relocations_arch<
     const MERGE_FIRST: bool,
     const X86: bool,
     const ARM: bool,
+    const SH4: bool,
 >(
     job: &Job,
     dst: &mut [u8],
@@ -189,6 +206,7 @@ fn apply_relocations_arch<
         if !A64
             && !X86
             && !ARM
+            && !SH4
             && !is_merge
             && !layout.deletions.is_empty()
             && obj.symbols[sym_idx].sym_type() == bald_elf::STT_SECTION
@@ -281,6 +299,22 @@ fn apply_relocations_arch<
             continue;
         }
 
+        if SH4 {
+            let site = bald_output_apply_sh4::site::Site {
+                job,
+                obj,
+                resolution,
+                layout,
+                rela,
+                shared_dyn,
+                symbol: s,
+                addend: a,
+            };
+            let err = |what: &str| reloc_err(obj, rtype, sym_idx, what);
+            bald_output_apply_sh4::site::apply_site(dst, site, &err)?;
+            continue;
+        }
+
         if ARM {
             arch::apply_arm(
                 dst,
@@ -367,6 +401,7 @@ fn weak_call_plt(
     let call = match layout.arch {
         bald_elf::Arch::X86_64 => rtype == bald_elf::R_X86_64_PLT32,
         bald_elf::Arch::X86 => rtype == bald_elf::R_386_PLT32,
+        bald_elf::Arch::Sh4 => bald_output_apply_sh4::is_call(rtype),
         bald_elf::Arch::Aarch64 => {
             rtype == bald_elf::R_AARCH64_CALL26 || rtype == bald_elf::R_AARCH64_JUMP26
         }

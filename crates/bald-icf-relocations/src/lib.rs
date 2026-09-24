@@ -37,6 +37,16 @@ pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
         ),
         Arch::Aarch64 => aarch64(kind),
         Arch::Riscv64 | Arch::Riscv32 => riscv64(kind),
+        // Every SH relocation bald applies rewrites a whole word, which held
+        // only the addend (already compared through the relocation).
+        Arch::Sh4 => (
+            if bald_elf_sh4::addend_in_place(kind) {
+                4
+            } else {
+                0
+            },
+            0,
+        ),
         Arch::Arm => bald_elf_arm::icf_field(kind),
         Arch::Ppc64 => ppc64(kind),
     }

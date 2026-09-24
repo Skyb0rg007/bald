@@ -219,15 +219,11 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let view = bald_elf64_view::Elf64View::parse(data).ok()?;
     let arch = Arch::from_machine(view.machine())?;
     // Not ET_REL, or an architecture the in-place patch path does not
-    // handle: riscv relaxation deletes bytes, and i386 and ARM arrive widened
-    // from ELF32, so their cached fingerprint would describe a file that is
-    // not on disk. ppc64 rewrites instructions around calls and TLS
-    // sequences depending on what they reach, which a fixed-slot patch
-    // cannot revisit.
-    if view.object_type() != 1
-        || arch.is_riscv()
-        || matches!(arch, Arch::X86 | Arch::Arm | Arch::Ppc64)
-    {
+    // handle: riscv relaxation deletes bytes, and ELFCLASS32 inputs arrive
+    // widened, so their cached fingerprint would describe a file that is not
+    // on disk. ppc64 rewrites instructions around calls and TLS sequences
+    // depending on what they reach, which a fixed-slot patch cannot revisit.
+    if view.object_type() != 1 || arch.is_riscv() || arch.is_32bit() || arch == Arch::Ppc64 {
         return None;
     }
     let shnum = view.section_count();

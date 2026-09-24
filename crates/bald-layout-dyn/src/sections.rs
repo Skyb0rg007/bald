@@ -17,7 +17,6 @@ use bald_layout_types::GotTarget;
 use bald_layout_types::IPLT_ENTRY_SIZE;
 use bald_layout_types::IfuncSections;
 use bald_layout_types::IpltTable;
-use bald_layout_types::PLT_ENTRY_SIZE;
 use bald_layout_types::PltSections;
 use bald_resolve_types::{Definition, Resolution};
 
@@ -436,7 +435,7 @@ fn configure_plt_relocations(
         Arch::Ppc64 => bald_elf_ppc64::plt_header_size(plt_count),
         _ => arch.plt0_size() + stub,
     };
-    section.size = header_size - stub + plt_count * PLT_ENTRY_SIZE;
+    section.size = header_size - stub + plt_count * arch.plt_entry_size();
     section.size += u64::from(arch == Arch::Ppc64) * bald_elf_ppc64::plt_notoc_shift(plt_count);
     let got_plt = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[got_plt.index()];
@@ -449,6 +448,7 @@ fn configure_plt_relocations(
             got: got_plt,
             relocations: rela_plt,
             header_size,
+            entry_size: arch.plt_entry_size(),
             ibt: ibt && matches!(arch, Arch::X86_64 | Arch::X86),
         }),
     }

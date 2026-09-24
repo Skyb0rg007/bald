@@ -258,6 +258,8 @@ pub struct PltSections {
     pub relocations: OutputSectionId,
     /// PLT0's size: an x86-64 IBT PLT grows it to 32 bytes.
     pub header_size: u64,
+    /// One entry's size: 16, but 20 on SH-4.
+    pub entry_size: u64,
     /// Entries start with a landing pad and resolve lazily through PLT0.
     pub ibt: bool,
 }
@@ -624,7 +626,7 @@ impl DynInfo {
         let sections = self.layout.plt?;
         let entry = *self.metadata.plt_map.get(&gidx)?;
         let sec = &outsecs[sections.code.index()];
-        Some(sec.addr + sections.header_size + entry.byte_offset(PLT_ENTRY_SIZE))
+        Some(sec.addr + sections.header_size + entry.byte_offset(sections.entry_size))
     }
 }
 

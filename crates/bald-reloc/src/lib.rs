@@ -18,6 +18,7 @@ use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanContext, ScanResult,
     scan_file_aarch64, scan_file_i386, scan_file_riscv64, target_of,
 };
+use bald_reloc_scan_sh4::scan_file_sh4;
 use bald_reloc_scan_x86_64::scan_file_x86_64;
 use bald_resolve_types::{Definition, Resolution};
 
@@ -330,6 +331,7 @@ pub fn scan_file(
         Arch::Riscv64 => scan_file_riscv64::<false>(&context.inputs, file_idx, obj, placements),
         Arch::Riscv32 => scan_file_riscv64::<true>(&context.inputs, file_idx, obj, placements),
         Arch::X86 => scan_file_i386(&context.inputs, file_idx, obj, placements),
+        Arch::Sh4 => scan_file_sh4(&context.inputs, context.x86.pie, file_idx, obj, placements),
         Arch::Arm => bald_reloc_scan_arm::scan_file_arm(
             &context.inputs,
             context.x86.pie,

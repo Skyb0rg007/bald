@@ -124,6 +124,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             bald_elf::Arch::X86 => {
                 want.contains("i386") && !want.contains("x86-64") && !want.contains("x86_64")
             }
+            // OUTPUT_ARCH(sh); little-endian formats are elf32-shl and
+            // elf32-sh-linux ("elf32-sh" alone is big-endian).
+            bald_elf::Arch::Sh4 => {
+                want.starts_with("sh")
+                    || want.contains("elf32-shl")
+                    || want.contains("elf32-sh-linux")
+            }
             // ld spells the little-endian ELFv2 target "elf64-powerpcle";
             // OUTPUT_ARCH says "powerpc:common64".
             bald_elf::Arch::Ppc64 => want.contains("powerpc"),
@@ -160,6 +167,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
     let e_flags = if arch.is_riscv() {
         bald_input_types::merge_riscv_eflags(arch, object_flags.chain(dso_flags))?
+    } else if arch == bald_elf::Arch::Sh4 {
+        // GNU ld merges regular objects only; libc.so says sh4 while crt1.o
+        // says sh1, and the output claims what the linked code needs.
+        bald_elf_sh4::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch == bald_elf::Arch::Arm {
         // EABI version and float ABI must agree; a DSO's float ABI binds
         // the calls made into it as much as an object's does.

@@ -257,7 +257,13 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     buckets[slot].push(Rela {
                         r_offset: sec_addr + p.offset + r_offset,
                         r_info: ((sym as u64) << 32) | rtype as u64,
-                        r_addend: rela.r_addend + extra,
+                        // SH-4 keeps addends in the relocated word; its
+                        // records say 0, as mold writes them.
+                        r_addend: if obj.e_machine == bald_elf::Arch::Sh4.e_machine() {
+                            0
+                        } else {
+                            rela.r_addend + extra
+                        },
                     });
                 }
             }
