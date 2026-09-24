@@ -6,6 +6,7 @@
 //! `bald-input-elf32`.
 
 use bald_elf_loongarch as la;
+use bald_elf_m68k as m68k;
 use bald_elf_ppc64 as ppc64;
 use bald_elf_sh4 as sh4;
 
@@ -56,12 +57,13 @@ pub enum Arch {
     LoongArch32,
     /// 64-bit PowerPC, little-endian ELFv2 (EM_PPC64).
     Ppc64,
-    // The big-endian forms of targets above, sharing their machine numbers,
-    // ABIs and relocations; `little_endian` names each one's twin.
+    /// Motorola 68000 family (EM_68K): big-endian ELFCLASS32, RELA.
+    M68k,
+    // The big-endian forms of targets above: their machine numbers, ABIs
+    // and relocations, in the other byte order (see `from_ident`).
     /// aarch64_be: data big-endian, instructions little-endian as always.
     Aarch64Be,
-    /// armeb: BE32 objects, linked into a BE8 (code little-endian) or BE32
-    /// image.
+    /// armeb: BE32 objects, linked into a BE8 image (code little-endian).
     ArmBe,
     /// RISC-V big-endian: data big-endian, instructions little-endian.
     Riscv64Be,
@@ -82,6 +84,7 @@ impl Arch {
             EM_S390 => Some(Arch::S390x),
             EM_LOONGARCH => Some(Arch::LoongArch64),
             ppc64::EM_PPC64 => Some(Arch::Ppc64),
+            m68k::EM_68K => Some(Arch::M68k),
             _ => None,
         }
     }
@@ -97,31 +100,18 @@ impl Arch {
     /// The target an input names, byte order included: a machine bald links
     /// in both orders has a variant for each.
     pub fn from_ident(m: u16, elf32: bool, big_endian: bool) -> Option<Arch> {
-        const BIG: [Arch; 5] = [
-            Arch::Aarch64Be,
-            Arch::ArmBe,
-            Arch::Riscv64Be,
-            Arch::Riscv32Be,
-            Arch::Sh4Be,
-        ];
         let arch = Self::from_machine_class(m, elf32)?;
-        if big_endian && !arch.big_endian() {
-            return BIG.into_iter().find(|twin| twin.little_endian() == arch);
-        }
-        (arch.big_endian() == big_endian).then_some(arch)
-    }
-    /// The little-endian target with this one's instruction set and ABI
-    /// (itself for a little-endian target, and for s390x). Questions whose
-    /// answers do not depend on byte order are asked of it.
-    pub const fn little_endian(self) -> Arch {
-        match self {
-            Arch::Aarch64Be => Arch::Aarch64,
-            Arch::ArmBe => Arch::Arm,
-            Arch::Riscv64Be => Arch::Riscv64,
-            Arch::Riscv32Be => Arch::Riscv32,
-            Arch::Sh4Be => Arch::Sh4,
+        let twin = match arch {
+            Arch::Aarch64 => Arch::Aarch64Be,
+            Arch::Arm => Arch::ArmBe,
+            Arch::Riscv64 => Arch::Riscv64Be,
+            Arch::Riscv32 => Arch::Riscv32Be,
+            Arch::Sh4 => Arch::Sh4Be,
             other => other,
-        }
+        };
+        [arch, twin]
+            .into_iter()
+            .find(|arch| arch.big_endian() == big_endian)
     }
     /// Whether the target is big-endian. Inputs arrive transcoded into
     /// little-endian tables (their section contents keep the target's
@@ -130,6 +120,7 @@ impl Arch {
         matches!(
             self,
             Arch::S390x
+                | Arch::M68k
                 | Arch::Aarch64Be
                 | Arch::ArmBe
                 | Arch::Riscv64Be
@@ -148,6 +139,7 @@ impl Arch {
             Arch::S390x => EM_S390,
             Arch::LoongArch64 | Arch::LoongArch32 => EM_LOONGARCH,
             Arch::Ppc64 => ppc64::EM_PPC64,
+            Arch::M68k => m68k::EM_68K,
         }
     }
     /// Either LoongArch width.
@@ -179,7 +171,7 @@ impl Arch {
     pub const fn is_32bit(self) -> bool {
         matches!(
             self,
-            Arch::X86 | Arch::Riscv32 | Arch::Arm | Arch::Sh4 | Arch::LoongArch32
+            Arch::X86 | Arch::Riscv32 | Arch::Arm | Arch::Sh4 | Arch::LoongArch32 | Arch::M68k
         ) || matches!(self, Arch::Riscv32Be | Arch::ArmBe | Arch::Sh4Be)
     }
     /// Whether relocation records carry their addend (RELA). i386 and ARM
@@ -191,7 +183,7 @@ impl Arch {
     /// Elf32_Rela or Elf64_Rela.
     pub const fn reloc_entry_size(self) -> u64 {
         match self {
-            Arch::Riscv32 | Arch::Riscv32Be | Arch::Sh4 | Arch::Sh4Be => 12,
+            Arch::Riscv32 | Arch::Riscv32Be | Arch::Sh4 | Arch::Sh4Be | Arch::M68k => 12,
             Arch::X86 | Arch::Arm | Arch::ArmBe => 8,
             Arch::LoongArch32 => 12,
             _ => 24,
@@ -214,6 +206,7 @@ impl Arch {
             Arch::LoongArch64 => 0x1_2000_0000,
             Arch::LoongArch32 => 0x1_0000,
             Arch::Ppc64 => 0x1000_0000,
+            Arch::M68k => 0x8000_0000,
             _ => 0x40_0000,
         }
     }
@@ -239,6 +232,7 @@ impl Arch {
             | Arch::Sh4Be
             | Arch::Ppc64 => 0x1_0000,
             Arch::LoongArch64 | Arch::LoongArch32 => 0x1_0000,
+            Arch::M68k => 0x2000,
         }
     }
 
@@ -255,6 +249,7 @@ impl Arch {
             Arch::S390x => R_390_RELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_RELATIVE,
             Arch::Ppc64 => ppc64::R_PPC64_RELATIVE,
+            Arch::M68k => m68k::R_68K_RELATIVE,
         }
     }
     pub fn r_glob_dat(self) -> u32 {
@@ -273,6 +268,7 @@ impl Arch {
             // symbolic word relocation.
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_GLOB_DAT,
+            Arch::M68k => m68k::R_68K_GLOB_DAT,
         }
     }
     pub fn r_jump_slot(self) -> u32 {
@@ -286,6 +282,7 @@ impl Arch {
             Arch::S390x => R_390_JMP_SLOT,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_JUMP_SLOT,
             Arch::Ppc64 => ppc64::R_PPC64_JMP_SLOT,
+            Arch::M68k => m68k::R_68K_JMP_SLOT,
         }
     }
     pub fn r_abs64(self) -> u32 {
@@ -300,6 +297,7 @@ impl Arch {
             Arch::S390x => R_390_64,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_ADDR64,
+            Arch::M68k => m68k::R_68K_32,
         }
     }
     pub fn r_copy(self) -> u32 {
@@ -313,6 +311,7 @@ impl Arch {
             Arch::S390x => R_390_COPY,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_COPY,
             Arch::Ppc64 => ppc64::R_PPC64_COPY,
+            Arch::M68k => m68k::R_68K_COPY,
         }
     }
     pub fn r_irelative(self) -> u32 {
@@ -326,6 +325,7 @@ impl Arch {
             Arch::S390x => R_390_IRELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_IRELATIVE,
             Arch::Ppc64 => ppc64::R_PPC64_IRELATIVE,
+            Arch::M68k => m68k::R_68K_NONE, // no IFUNC: the scan refuses it
         }
     }
     /// Dynamic relocation writing a symbol's thread-pointer-relative offset
@@ -342,6 +342,7 @@ impl Arch {
             Arch::S390x => R_390_TLS_TPOFF,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tpoff(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_TPREL64,
+            Arch::M68k => m68k::R_68K_TLS_TPREL32,
         }
     }
     /// Dynamic relocation that resolves a 16-byte TLS descriptor (the loader
@@ -356,8 +357,8 @@ impl Arch {
             Arch::X86 => R_386_TLS_DESC,
             Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_NONE, // no TLS descriptors
             Arch::Arm | Arch::ArmBe => R_ARM_TLS_DESC,
-            // s390x has no TLS descriptors; nothing asks for one there.
-            Arch::S390x => 0,
+            // s390x and m68k have no TLS descriptors; nothing asks for one.
+            Arch::S390x | Arch::M68k => 0,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tlsdesc(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_NONE,
         }
@@ -376,6 +377,7 @@ impl Arch {
             Arch::S390x => R_390_TLS_DTPMOD,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpmod(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_DTPMOD64,
+            Arch::M68k => m68k::R_68K_TLS_DTPMOD32,
         }
     }
     /// Dynamic relocation writing the in-block-offset half of a tls_index.
@@ -391,6 +393,7 @@ impl Arch {
             Arch::S390x => R_390_TLS_DTPOFF,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpoff(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_DTPREL64,
+            Arch::M68k => m68k::R_68K_TLS_DTPREL32,
         }
     }
     /// Bias applied to a DTV-relative TLS offset.
@@ -412,8 +415,8 @@ impl Arch {
             Arch::S390x => 0,
             Arch::LoongArch64 | Arch::LoongArch32 => 0,
             Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x800,
-            // PowerPC's bias is 0x8000, for its 16-bit signed displacements.
-            Arch::Ppc64 => ppc64::DTP_OFFSET,
+            // PowerPC's and m68k's bias is 0x8000, for 16-bit displacements.
+            Arch::Ppc64 | Arch::M68k => ppc64::DTP_OFFSET,
         }
     }
     /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes on
@@ -436,6 +439,7 @@ impl Arch {
             // ppc64's tail and resolver; its lazy-binding stubs grow with the
             // PLT, so the section is sized by `plt_header_size` instead.
             Arch::Ppc64 => 60,
+            Arch::M68k => 18,
         }
     }
     /// Size of one lazy PLT entry: SH-4's 16-bit instructions cannot hold an
@@ -443,6 +447,7 @@ impl Arch {
     pub const fn plt_entry_size(self) -> u64 {
         match self {
             Arch::Sh4 | Arch::Sh4Be => 20,
+            Arch::M68k => 14,
             _ => 16,
         }
     }
@@ -472,7 +477,7 @@ impl Arch {
             | Arch::ArmBe
             | Arch::Sh4
             | Arch::Sh4Be => 3,
-            Arch::S390x => 3,
+            Arch::S390x | Arch::M68k => 3,
             // ppc64 (ELFv2) reserves 2 as well: resolver and link_map.
             Arch::Riscv64
             | Arch::Riscv64Be

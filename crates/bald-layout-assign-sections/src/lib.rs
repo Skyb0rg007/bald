@@ -622,7 +622,8 @@ pub fn prepare<'link>(
         | Arch::LoongArch64
         | Arch::LoongArch32
         | Arch::Ppc64
-        | Arch::S390x => opts.arch.default_image_base(),
+        | Arch::S390x
+        | Arch::M68k => opts.arch.default_image_base(),
         _ => BASE_ADDR,
     };
     let base: u64 = if pic {

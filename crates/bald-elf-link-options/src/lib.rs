@@ -214,6 +214,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             // ld spells the little-endian ELFv2 target "elf64-powerpcle";
             // OUTPUT_ARCH says "powerpc:common64".
             bald_elf::Arch::Ppc64 => want.contains("powerpc"),
+            // "elf32-m68k", OUTPUT_ARCH(m68k).
+            bald_elf::Arch::M68k => want.contains("m68k"),
         };
         if !ok {
             return Err(bald_error::invalid_invocation(format!(
@@ -251,6 +253,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // GNU ld merges regular objects only; libc.so says sh4 while crt1.o
         // says sh1, and the output claims what the linked code needs.
         bald_elf_sh4::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
+    } else if arch == bald_elf::Arch::M68k {
+        bald_elf_m68k::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch.is_arm() {
         // EABI version and float ABI must agree; a DSO's float ABI binds
         // the calls made into it as much as an object's does.

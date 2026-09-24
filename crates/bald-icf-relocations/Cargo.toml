@@ -9,6 +9,7 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-s390x = { path = "../bald-elf-s390x" }
+bald-elf-m68k = { path = "../bald-elf-m68k" }
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-riscv-encoding = { path = "../bald-riscv-encoding" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }

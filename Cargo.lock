@@ -631,6 +631,7 @@ name = "bald-elf"
 version = "0.1.0"
 dependencies = [
  "bald-elf-loongarch",
+ "bald-elf-m68k",
  "bald-elf-ppc64",
  "bald-elf-sh4",
 ]
@@ -904,6 +905,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-arm",
  "bald-elf-loongarch",
+ "bald-elf-m68k",
  "bald-elf-ppc64",
  "bald-elf-sh4",
  "bald-error",
@@ -915,6 +917,10 @@ dependencies = [
 
 [[package]]
 name = "bald-elf-loongarch"
+version = "0.1.0"
+
+[[package]]
+name = "bald-elf-m68k"
 version = "0.1.0"
 
 [[package]]
@@ -1258,6 +1264,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-i386",
  "bald-elf-loongarch",
+ "bald-elf-m68k",
  "bald-elf-ppc64",
  "bald-elf-s390x",
  "bald-elf-sh4",
@@ -1435,6 +1442,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-byteorder",
  "bald-elf-i386",
+ "bald-elf-m68k",
  "bald-elf-sh4",
  "bald-error",
  "bald-input-storage",
@@ -2450,6 +2458,7 @@ dependencies = [
  "bald-args-elf",
  "bald-arithmetic",
  "bald-elf",
+ "bald-elf-m68k",
  "bald-error",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -3390,6 +3399,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-arm",
  "bald-elf-i386",
+ "bald-elf-m68k",
  "bald-elf-s390x",
  "bald-elf-sh4",
  "bald-elf-x86-64",
@@ -3402,6 +3412,7 @@ dependencies = [
  "bald-output-apply-arm",
  "bald-output-apply-i386",
  "bald-output-apply-loongarch64",
+ "bald-output-apply-m68k",
  "bald-output-apply-merge",
  "bald-output-apply-ppc64",
  "bald-output-apply-riscv64",
@@ -3447,6 +3458,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-byteorder",
  "bald-elf-loongarch",
+ "bald-elf-m68k",
  "bald-elf-ppc64",
  "bald-elf-s390x",
  "bald-elf-sh4",
@@ -3486,6 +3498,21 @@ dependencies = [
  "bald-output-apply-types",
  "bald-reloc",
  "bald-reloc-scan-loongarch64",
+ "bald-resolve-types",
+]
+
+[[package]]
+name = "bald-output-apply-m68k"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-m68k",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-output-apply-types",
+ "bald-reloc",
  "bald-resolve-types",
 ]
 
@@ -3547,6 +3574,7 @@ dependencies = [
  "bald-elf-s390x",
  "bald-i386-tls",
  "bald-input-types",
+ "bald-output-apply-m68k",
  "bald-output-apply-sh4",
  "bald-output-apply-types",
  "bald-reloc",
@@ -5022,6 +5050,7 @@ dependencies = [
  "bald-reloc-scan",
  "bald-reloc-scan-arm",
  "bald-reloc-scan-loongarch64",
+ "bald-reloc-scan-m68k",
  "bald-reloc-scan-ppc64",
  "bald-reloc-scan-s390x",
  "bald-reloc-scan-sh4",
@@ -5076,6 +5105,21 @@ dependencies = [
  "bald-layout-types",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-reloc-scan-m68k"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-m68k",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
  "rustc-hash",
 ]
 

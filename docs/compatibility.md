@@ -1275,6 +1275,84 @@ C++ exceptions across a library and through `--gc-sections`, `--icf=all`
 and a big-endian `-r` object both linkers take back, and big-endian
 linker-script data.
 
+## m68k ELF (big-endian, 32-bit)
+
+**Motorola 68000 family (m68k-linux-gnu; `-m m68kelf`, or inferred from
+`EM_68K` inputs)** links static, dynamic, PIE and non-PIE executables,
+shared libraries and `-r` objects, following mold's `arch-m68k.cc`. Inputs
+are big-endian ELFCLASS32 with RELA relocations. They are byte-swapped and
+widened on the way in, and every structure bald writes is written
+big-endian, as on s390x (see below). `-EB` is accepted and `-EL` refused.
+
+- **Relocations**: the psABI's whole static set, which comes in 32-, 16-
+  and 8-bit triples: `R_68K_32/16/8`, `PC32/16/8`, `GOT32/16/8`
+  (PC-relative; against `_GLOBAL_OFFSET_TABLE_` this is the GOT's own
+  address, otherwise the symbol's slot, as GNU ld reads it — mold handles
+  only the first), `GOT32O/16O/8O` (a slot's offset from the GOT),
+  `PLT32/16/8`, `PLT32O/16O/8O` (a PLT entry's offset from the GOT, which
+  mold refuses), and TLS: `TLS_GD*`, `TLS_LDM*`, `TLS_LDO*`, `TLS_IE*` and
+  `TLS_LE*` (not in a shared library). Debug sections may use `R_68K_32` and
+  `TLS_LDO32`. The 16- and 8-bit fields are range-checked as GNU ld checks
+  them: an absolute field may hold a signed or an unsigned value, every
+  other one is a signed displacement. (mold checks some of them unsigned,
+  which refuses a local-exec offset below the thread pointer.) A narrow
+  absolute field against anything that moves is refused in a PIC output,
+  as is a PC-relative reference to a preemptible symbol from a shared
+  library. Nothing is relaxed, as in mold and GNU ld.
+- **GOT and PLT.** PIC code keeps `_GLOBAL_OFFSET_TABLE_`, the start of
+  `.got`, in `%a5`. The PLT is mold's: an 18-byte PLT0 and 14-byte entries
+  that put their `.rela.plt` byte offset in `%d0` and jump through their
+  `.got.plt` slot with a PC-relative memory-indirect `jmp`, so one form
+  serves executables, PIEs and shared libraries. (GNU ld's entries are 20
+  bytes and push the offset; `objdump` labels PLT entries by GNU ld's
+  layout.) `.got.plt` reserves three words (`&_DYNAMIC`, link map,
+  resolver), and lazy slots point at PLT0, which pushes `%d0` and the link
+  map for glibc's `_dl_runtime_resolve`. A non-PIE executable gives
+  imported functions canonical PLT entries and copy-relocates imported
+  data.
+- **TLS** is variant 1 with PowerPC's biases, as glibc and mold place it:
+  the thread pointer is 0x7000 past the start of the executable's TLS
+  block, and DTP-relative offsets (`TLS_LDO*`, the offset half of a
+  `tls_index`, `R_68K_TLS_DTPREL32`) are biased by 0x8000. Local-exec,
+  initial-exec (`TLS_TPREL32`), general- and local-dynamic
+  (`TLS_DTPMOD32`/`TLS_DTPREL32` pairs); a static executable keeps its
+  general-dynamic accesses, and its GOT pairs name module 1. m68k has no TLS
+  descriptors.
+- **Not supported**: IFUNC. The psABI has no `IRELATIVE`, and mold refuses
+  it too, so an `STT_GNU_IFUNC` symbol is refused by name. So is an
+  absolute pointer in `.eh_frame` in a PIC output (GCC's m68k frames are
+  PC-relative). `R_68K_GNU_VTINHERIT`/`VTENTRY` are refused.
+- **Header flags.** m68k-linux-gnu code (68020 and up) says 0, which GNU
+  ld treats as no particular variant: the output names the one variant the
+  other inputs name (68000, CPU32 or a ColdFire ISA). Inputs naming two
+  different variants are refused rather than given a guessed union. mold
+  writes 0.
+- **Layout.** A non-PIE image loads at `0x80000000` and segments align to
+  8 KiB (GNU ld's and mold's `m68kelf` defaults). Padding in code is `nop`
+  (`4e 71`).
+- **Also**: `.eh_frame` (`R_68K_PC32`/`32`) is rebuilt and `.eh_frame_hdr`
+  built; `--gc-sections`, `--icf` (every relocation replaces its whole
+  field), `--emit-relocs`, `--build-id`, `--hash-style=sysv`,
+  `-z pack-relative-relocs` and `--compress-debug-sections` (with an
+  `Elf32_Chdr`, as on every ELFCLASS32 target) work. `--gdb-index` and
+  `--separate-debug-file` are refused, as for every big-endian target.
+
+The tests (`crates/bald/tests/m68k.rs`) link real m68k glibc C programs
+with bald as the compiler driver's linker and run them under `qemu-m68k`:
+static, dynamic, PIE, lazily and eagerly bound programs, and a shared
+library (with 32- and 16-bit GOT offsets) with copy relocations, canonical
+PLT entries, callbacks and TLS, linked by bald, GNU ld and mold and run in
+every pairing. The library's dynamic relocations, dynamic symbols and TLS
+segment match GNU ld's. Forced unwinding (`pthread_exit`) runs cleanup
+frames in both the library and the executable. A library's call to its own
+export is interposed by `LD_PRELOAD`, and not under `-Bsymbolic`. Every TLS
+model runs in non-PIE, PIE, PIC (`-fPIC` and `-fpic`) and static images. An
+assembly fixture checks every narrow, GOT-relative and PLT-relative form
+against its 32-bit twin at run time, since GCC rarely emits them. There are
+also `--gc-sections` with `--icf=all` and `--emit-relocs`, and a `-r`
+object whose `.text` matches GNU ld's. Debian ships no m68k `g++`, so C++
+programs are not linked.
+
 ## WebAssembly
 
 **Experimental wasm32/wasm64 WebAssembly** support is available through

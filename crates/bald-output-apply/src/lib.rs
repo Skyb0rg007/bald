@@ -36,6 +36,8 @@ pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str
         bald_elf_sh4::rtype_name(rtype)
     } else if obj.e_machine == bald_elf::EM_S390 {
         bald_elf_s390x::rtype_name(rtype)
+    } else if obj.e_machine == Arch::M68k.e_machine() {
+        bald_elf_m68k::rtype_name(rtype)
     } else {
         rtype_name(rtype)
     };
@@ -99,33 +101,38 @@ pub fn apply_relocations<'link>(
     // The big-endian forms of aarch64, ARM and SH-4 get their own
     // instantiations (`BE`), so their byte order costs the others nothing.
     if layout.arch == Arch::Aarch64 {
-        apply_relocations_arch::<true, false, false, false, false, false, false>(
+        apply_relocations_arch::<true, false, false, false, false, false, false, false>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::Aarch64Be {
-        apply_relocations_arch::<true, false, false, false, false, false, true>(
+        apply_relocations_arch::<true, false, false, false, false, false, false, true>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::Sh4 {
         // Never the merge-first loop: its shortcuts are x86-64 type numbers,
         // and R_X86_64_64 is R_SH_DIR32.
-        apply_relocations_arch::<false, false, false, false, true, false, false>(
+        apply_relocations_arch::<false, false, false, false, true, false, false, false>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::Sh4Be {
-        apply_relocations_arch::<false, false, false, false, true, false, true>(
+        apply_relocations_arch::<false, false, false, false, true, false, false, true>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::S390x {
-        apply_relocations_arch::<false, false, false, false, false, true, false>(
+        apply_relocations_arch::<false, false, false, false, false, true, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
+    } else if layout.arch == Arch::M68k {
+        // Not the merge-first loop either: R_X86_64_32 is R_68K_GOT32O.
+        apply_relocations_arch::<false, false, false, false, false, false, true, false>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::Arm {
-        apply_relocations_arch::<false, false, false, true, false, false, false>(
+        apply_relocations_arch::<false, false, false, true, false, false, false, false>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::ArmBe {
-        apply_relocations_arch::<false, false, false, true, false, false, true>(
+        apply_relocations_arch::<false, false, false, true, false, false, false, true>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::X86 {
@@ -133,20 +140,20 @@ pub fn apply_relocations<'link>(
         // deferred-value checks are all class-independent — and differs only
         // in the arithmetic at the end.
         if layout.many_merge_frags {
-            apply_relocations_arch::<false, true, true, false, false, false, false>(
+            apply_relocations_arch::<false, true, true, false, false, false, false, false>(
                 job, dst, obj, resolution, layout, src,
             )
         } else {
-            apply_relocations_arch::<false, false, true, false, false, false, false>(
+            apply_relocations_arch::<false, false, true, false, false, false, false, false>(
                 job, dst, obj, resolution, layout, src,
             )
         }
     } else if layout.many_merge_frags {
-        apply_relocations_arch::<false, true, false, false, false, false, false>(
+        apply_relocations_arch::<false, true, false, false, false, false, false, false>(
             job, dst, obj, resolution, layout, src,
         )
     } else {
-        apply_relocations_arch::<false, false, false, false, false, false, false>(
+        apply_relocations_arch::<false, false, false, false, false, false, false, false>(
             job, dst, obj, resolution, layout, src,
         )
     }
@@ -160,6 +167,7 @@ fn apply_relocations_arch<
     const ARM: bool,
     const SH4: bool,
     const S390: bool,
+    const M68K: bool,
     const BE: bool,
 >(
     job: &Job,
@@ -252,6 +260,7 @@ fn apply_relocations_arch<
             && !ARM
             && !SH4
             && !S390
+            && !M68K
             && !is_merge
             && !layout.deletions.is_empty()
             && obj.symbols[sym_idx].sym_type() == bald_elf::STT_SECTION
@@ -367,6 +376,22 @@ fn apply_relocations_arch<
                 },
                 &|what| reloc_err(obj, rtype, sym_idx, what),
             )?;
+            continue;
+        }
+
+        if M68K {
+            let site = bald_output_apply_m68k::site::Site {
+                job,
+                obj,
+                resolution,
+                layout,
+                rela,
+                shared_dyn,
+                symbol: s,
+                addend: a,
+            };
+            let err = |what: &str| reloc_err(obj, rtype, sym_idx, what);
+            bald_output_apply_m68k::site::apply_site(dst, site, &err)?;
             continue;
         }
 

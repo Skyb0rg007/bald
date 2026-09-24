@@ -88,6 +88,12 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             bald_elf_sh4::R_SH_REL32 => EhReloc::Pc32,
             _ => return None,
         },
+        // m68k, as mold: PC32 throughout, R_68K_32 for an absolute pointer.
+        Arch::M68k => match rt {
+            bald_elf_m68k::R_68K_32 => EhReloc::Wrap32,
+            bald_elf_m68k::R_68K_PC32 => EhReloc::Pc32,
+            _ => return None,
+        },
         Arch::Arm | Arch::ArmBe => match rt {
             bald_elf::R_ARM_ABS32 => EhReloc::Wrap32,
             bald_elf_arm::R_ARM_REL32 => EhReloc::Pc32,
@@ -240,6 +246,8 @@ fn write_run<const BE: bool>(
                     obj.name,
                     if layout.arch == Arch::S390x {
                         bald_elf_s390x::rtype_name(rela.rtype())
+                    } else if layout.arch == Arch::M68k {
+                        bald_elf_m68k::rtype_name(rela.rtype())
                     } else {
                         rtype_name(rela.rtype())
                     }

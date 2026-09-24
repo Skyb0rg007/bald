@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
+bald-elf-m68k = { path = "../bald-elf-m68k" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-bucket-sort = { path = "../bald-bucket-sort" }
 bald-layout-placement = { path = "../bald-layout-placement" }

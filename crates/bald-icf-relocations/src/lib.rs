@@ -1,12 +1,11 @@
 //! Relocation fields for ICF. Preserve opcodes, registers and input addends;
 //! only bits replaced by relocation application may be ignored.
 use bald_elf::*;
-use bald_elf_i386::i386_rel_addend_width;
 
 /// Field size and the mask of input bits that survive relocation application.
 pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
     match arch {
-        Arch::X86 => (i386_rel_addend_width(kind).unwrap_or(0), 0),
+        Arch::X86 => (bald_elf_i386::i386_rel_addend_width(kind).unwrap_or(0), 0),
         Arch::X86_64 => (
             match kind {
                 R_X86_64_64 | R_X86_64_PC64 | 6 | 7 | 8 | 16 | 17 | 18 | 25 | 27 | 28 | 29 | 30
@@ -50,6 +49,7 @@ pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
         ),
         Arch::Arm | Arch::ArmBe => bald_elf_arm::icf_field(kind),
         Arch::S390x => bald_elf_s390x::icf_field(kind),
+        Arch::M68k => bald_elf_m68k::icf_field(kind),
         Arch::LoongArch64 | Arch::LoongArch32 => loongarch64(kind),
         Arch::Ppc64 => ppc64(kind),
     }

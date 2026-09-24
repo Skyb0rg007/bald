@@ -5,10 +5,10 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
-bald-elf-i386 = { path = "../bald-elf-i386" }
 anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-i386 = { path = "../bald-elf-i386" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
