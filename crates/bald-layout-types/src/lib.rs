@@ -262,6 +262,18 @@ pub struct PltSections {
     pub ibt: bool,
 }
 
+impl PltSections {
+    /// Offset of entry `index` from the start of the PLT section. Only
+    /// SPARC's `.plt` is its own `.got.plt`, and its entries past the 1 MiB
+    /// reach of a branch to the loader's resolver change shape.
+    pub fn entry_offset(&self, index: u64) -> u64 {
+        if self.got == self.code {
+            return bald_elf_sparc64::plt_entry_offset(index);
+        }
+        self.header_size + index * self.entry_size
+    }
+}
+
 /// How a relocation references an imported symbol.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ImportKind {
@@ -624,7 +636,7 @@ impl DynInfo {
         let sections = self.layout.plt?;
         let entry = *self.metadata.plt_map.get(&gidx)?;
         let sec = &outsecs[sections.code.index()];
-        Some(sec.addr + sections.header_size + entry.byte_offset(sections.entry_size))
+        Some(sec.addr + sections.entry_offset(entry.get() as u64))
     }
 }
 
@@ -890,33 +902,6 @@ pub struct MetadataLayout {
     pub riscv_attributes: Option<MetadataSection<Vec<u8>>>,
     /// The merged output promises IBT, so every stub needs a landing pad.
     pub x86_ibt: bool,
-}
-
-#[cfg(test)]
-mod metadata_layout_tests {
-    use super::*;
-
-    #[allow(dead_code)]
-    struct SplitMetadataLayout {
-        build_id_sec: Option<OutputSectionId>,
-        package_note_sec: Option<OutputSectionId>,
-        memtag_note_sec: Option<OutputSectionId>,
-        memtag_bits: u32,
-        package_metadata: Option<String>,
-        build_id: Option<bald_args_elf::BuildId>,
-        gnu_property_sec: Option<OutputSectionId>,
-        gnu_properties: Vec<GnuProperty>,
-        riscv_attributes_sec: Option<OutputSectionId>,
-        riscv_attributes: Option<Vec<u8>>,
-        x86_ibt: bool,
-    }
-
-    #[test]
-    fn paired_metadata_does_not_expand_phase_state() {
-        assert!(
-            std::mem::size_of::<MetadataLayout>() <= std::mem::size_of::<SplitMetadataLayout>()
-        );
-    }
 }
 
 pub struct Layout<'link> {

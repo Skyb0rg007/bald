@@ -6,8 +6,9 @@ use bald_elf::{
     R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16,
     R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32,
     R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_X86_64_32,
-    R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32, rtype_name,
+    R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
+use bald_elf_x86_64::rtype_name;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::FdeOutputSlot;
 use bald_input_types::{FileRef, SymbolValue};
@@ -110,6 +111,15 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             bald_elf_s390x::R_390_PC64 => EhReloc::Pc64,
             bald_elf_s390x::R_390_PC32 => EhReloc::Pc32,
             bald_elf_s390x::R_390_32 => EhReloc::Unsigned32,
+            _ => return None,
+        },
+        // GCC's SPARC CFI is PC-relative 32-bit; the word forms come
+        // aligned or not.
+        Arch::Sparc64 => match bald_elf_sparc64::r_type(rt) {
+            bald_elf_sparc64::R_SPARC_64 | bald_elf_sparc64::R_SPARC_UA64 => EhReloc::Abs64,
+            bald_elf_sparc64::R_SPARC_DISP64 => EhReloc::Pc64,
+            bald_elf_sparc64::R_SPARC_DISP32 => EhReloc::Pc32,
+            bald_elf_sparc64::R_SPARC_32 | bald_elf_sparc64::R_SPARC_UA32 => EhReloc::Unsigned32,
             _ => return None,
         },
         Arch::Riscv64 | Arch::Riscv32 => match rt {
@@ -245,6 +255,8 @@ fn write_run<const BE: bool>(
                     obj.name,
                     if layout.arch == Arch::S390x {
                         bald_elf_s390x::rtype_name(rela.rtype())
+                    } else if layout.arch == Arch::Sparc64 {
+                        bald_elf_sparc64::rtype_name(rela.rtype())
                     } else if layout.arch == Arch::M68k {
                         bald_elf_m68k::rtype_name(rela.rtype())
                     } else {

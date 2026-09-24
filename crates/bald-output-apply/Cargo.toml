@@ -11,6 +11,7 @@ bald-output-apply-s390x = { path = "../bald-output-apply-s390x" }
 bald-elf-i386 = { path = "../bald-elf-i386" }
 bald-output-apply-merge = { path = "../bald-output-apply-merge" }
 bald-output-apply-loongarch64 = { path = "../bald-output-apply-loongarch64" }
+bald-output-apply-sparc64 = { path = "../bald-output-apply-sparc64" }
 bald-output-apply-routing = { path = "../bald-output-apply-routing" }
 bald-i386-tls = { path = "../bald-i386-tls" }
 bald-elf-arm = { path = "../bald-elf-arm" }
@@ -19,6 +20,7 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

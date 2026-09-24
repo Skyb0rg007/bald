@@ -16,6 +16,7 @@ bald-aarch64-errata = { path = "../bald-aarch64-errata" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }

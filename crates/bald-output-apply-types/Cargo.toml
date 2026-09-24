@@ -8,6 +8,7 @@ bald-veneer-routes = { path = "../bald-veneer-routes" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }

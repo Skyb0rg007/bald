@@ -7,7 +7,8 @@ use bald_layout_types::{DynsymMap, PltSections};
 use bald_output_apply_util::{write32, write64};
 use bald_output_plt::{
     PltSymbols, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_loongarch,
-    write_plt_m68k, write_plt_riscv64, write_plt_s390x, write_plt_sh4, write_word,
+    write_plt_m68k, write_plt_riscv64, write_plt_s390x, write_plt_sh4, write_plt_sparc64,
+    write_word,
 };
 
 #[derive(Clone, Copy)]
@@ -97,6 +98,8 @@ pub fn write(
             );
             write_plt_s390x(out, symbols, plt, got_plt, rela_plt);
         }
+        // No `.got.plt`: `got_plt` is `.plt` itself.
+        Arch::Sparc64 => write_plt_sparc64(out, symbols, plt, rela_plt),
         Arch::Sh4 => {
             write_word(
                 out,

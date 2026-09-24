@@ -8,6 +8,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

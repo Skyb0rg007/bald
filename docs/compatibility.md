@@ -462,8 +462,9 @@ its IAT slot.
   dynamic relocation fills (not JUMP_SLOT's lazy-binding target, not RELR
   places), matching mold byte for byte on the loader-filled words;
   `--apply-dynamic-relocs` writes the link-time values, the default except
-  on riscv64. It is refused on i386, whose REL records keep their addends
-  in place. `--zero-to-bss` and `--no-apply-dynamic-relocs` turn the
+  on riscv64 and sparc64. It is refused on i386, whose REL records keep
+  their addends in place, and `--apply-dynamic-relocs` is refused on
+  sparc64, whose loader adds the place's contents to the addend. `--zero-to-bss` and `--no-apply-dynamic-relocs` turn the
   warm-relink patch path off (a changed input relinks in full), since a
   patch re-relocates a section in place and cannot move one out of BSS
 - **Inputs that are not object files**: `--start-lib`/`--end-lib` take
@@ -492,7 +493,9 @@ its IAT slot.
   ld and mold write through it. Renaming a new file over the path, as a
   regular output is published, would replace the system's `/dev/null`
 - **What the build is told**: an executable stack and an RWX LOAD segment are
-  reported by default as in ld (`--no-warn-`/`--error-` forms for both),
+  reported by default as in ld (`--no-warn-`/`--error-` forms for both;
+  on sparc64, whose PLT is RWX by design, only `--error-rwx-segments`
+  reports one, as binutils builds its SPARC ld),
   `--print-gc-sections` names what was removed,
   `--orphan-handling=warn|error|discard` reports — or drops, to ld's set — a
   section a linker script never named (the check a kernel-style build runs),
@@ -1352,6 +1355,115 @@ against its 32-bit twin at run time, since GCC rarely emits them. There are
 also `--gc-sections` with `--icf=all` and `--emit-relocs`, and a `-r`
 object whose `.text` matches GNU ld's. Debian ships no m68k `g++`, so C++
 programs are not linked.
+
+## SPARC V9 ELF (sparc64, big-endian)
+
+**SPARC V9 (sparc64-linux-gnu; `-m elf64_sparc`, or inferred from
+`EM_SPARCV9` inputs)** links static, dynamic, PIE and non-PIE executables,
+shared libraries and `-r` objects from glibc C and C++ code, following
+mold's `arch-sparc64.cc`. Inputs are big-endian ELFCLASS64 with RELA
+relocations; they are byte-swapped on the way in and every structure bald
+writes is written big-endian, as on s390x. `-EB` is accepted and `-EL`
+refused.
+
+- **Relocations**: every `R_SPARC_*` mold applies. The absolute data and
+  field forms `8`, `16`, `32`, `64`, the unaligned `UA16`/`UA32`/`UA64`,
+  `5`/`6`/`7`/`10`/`11`/`13`/`22` and `REGISTER`; the `sethi`/`or` pieces
+  `HI22`, `LO10`, `HH22`/`HM10`/`LM22`, `H44`/`M44`/`L44`, `HIX22`/`LOX10`,
+  and `OLO10`, whose second addend rides in the upper 24 bits of `r_info`'s
+  type word (the scan and writer read the type from its low byte, and `-r`
+  and `--emit-relocs` copy the word through); the PC-relative `DISP8`–
+  `DISP64`, `PC10`/`PC22`, `PC_HH22`/`PC_HM10`/`PC_LM22` and the branch
+  displacements `WDISP16`/`19`/`22`/`30`; the PLT forms `WPLT30`,
+  `PLT32`/`PLT64`, `HIPLT22`/`LOPLT10` and `PCPLT10`/`22`/`32`; the GOT forms
+  `GOT10`/`13`/`22`, `GOTDATA_HIX22`/`LOX10` and `GOTDATA_OP_HIX22`/`LOX10`/
+  `OP`; `SIZE32`; and TLS (below). A narrow absolute field against anything
+  that moves is refused in a PIC output, as is a PC-relative reference to a
+  preemptible symbol from a shared library. Two differ from mold on
+  purpose: `WDISP16` places its 16-bit displacement in bits 21:20 and 13:0
+  of the word as GNU ld and the ISA do (mold's field is wrong), and the
+  narrow absolute fields accept a value that fits signed or unsigned, GNU
+  ld's rule. `SIZE32` is the symbol's size, as mold computes it (GNU ld
+  writes its address). A `GOTDATA_OP` load of a symbol that is neither
+  imported nor preemptible becomes arithmetic, as mold relaxes it: an `add`
+  to the GOT pointer for an address, a `mov` for an absolute value.
+- **PLT.** SPARC has no `.got.plt`: `.plt` is writable code the loader
+  rewrites, 256-byte aligned, and DT_PLTGOT names it. Its first four
+  32-byte entries are the loader's (it writes its lazy resolver there at
+  start-up) and are left zero. A small entry is `sethi (. - .PLT0), %g1;
+  ba,a %xcc, .PLT1` and six `nop`s its `JMP_SLOT` points at, which binding
+  overwrites with a jump. Past 1 MiB of `.plt` (32764 entries), where the
+  branch to `.PLT1` would not reach, entries are mold's large form: blocks
+  of 160 24-byte stubs followed by their 160 data words, each stub loading
+  its word (the loader's distance from the stub's `call` to the target;
+  initially to `.PLT0`) with its `JMP_SLOT` naming the word and minus the
+  `call`'s address as the addend. Canonical PLT entries and COPY
+  relocations serve a non-PIE executable's imports.
+- **Dynamic relocations** leave their places zero: glibc's SPARC loader
+  adds a place's contents to the record's addend, so a link-time value
+  there would count twice. `--no-apply-dynamic-relocs` is the default and
+  `--apply-dynamic-relocs` is refused, as in mold. `.got[0]` holds
+  `_DYNAMIC`, as GNU ld writes it. `.got` is writable and placed with the
+  data even in a static image: PIC code reaches it with a `sethi`/`add` of
+  its distance from the PC, which `sethi` zero-extends, so it must lie
+  above the code.
+- **IFUNC.** SPARC has no PC-relative load, so an IFUNC's 16-byte canonical
+  `.iplt` stub saves `%o7` and calls a body placed after all the stubs,
+  which finds its `.igot` slot with mold's `call . + 8` sequence and jumps
+  through it. The `R_SPARC_IRELATIVE` records go in `.rela.iplt` in a
+  static image and in `.rela.dyn` otherwise, as mold places them (glibc's
+  loader rewrites `.plt` whenever JMPREL is present).
+- **TLS** is variant 2 (`%g7` is the end of the block). An executable
+  relaxes general-dynamic to initial-exec for a thread-local the loader
+  places and to local-exec otherwise, and local-dynamic to local-exec, with
+  mold's rewrites: the `add` of the GOT offset becomes an `ldx` of the TP
+  offset or an `add %g7`, and a relaxed `call __tls_get_addr` becomes a
+  `nop`, or, for initial-exec, takes the instruction from its delay slot
+  while the delay slot adds `%g7` (a section's relocations are applied
+  backwards, as mold does, so that instruction is final by then). A shared
+  library keeps both, with `R_SPARC_TLS_DTPMOD64`/`DTPOFF64` and
+  `TLS_TPOFF64` for initial-exec, and a kept call reaches `__tls_get_addr`,
+  which its relocation does not name, through that function's PLT entry.
+- **Layout.** A non-PIE image loads at `0x100000`, GNU ld's base, and
+  segments align to 8 KiB, the only page size SPARC Linux runs and mold's
+  choice (GNU ld aligns to 1 MiB; `-z max-page-size=0x100000` asks for
+  that). Padding in code is `nop`. The header flags take the strictest
+  memory model of the regular objects (TSO before PSO before RMO) and the
+  union of their UltraSPARC/HAL extension bits, as GNU ld merges them;
+  mixing UltraSPARC and HAL code is refused. GCC's SPARC driver passes
+  `-relax`, which bald reads as `--relax`.
+- **Also**: `.eh_frame` (`R_SPARC_DISP32`/`DISP64`/`64`/`UA64`/`32`/`UA32`)
+  is rebuilt and `.eh_frame_hdr` built; `--gc-sections`, `--icf` (with
+  SPARC field masks), `--emit-relocs`, `--build-id`, `--hash-style` and
+  `--compress-debug-sections` work, and GNU ld links bald's `-r` output.
+  `--gdb-index` and `--separate-debug-file` are refused, as for every
+  big-endian target.
+- **Not done**: glibc ships no `rcrt1.o` for sparc64, so there is no static
+  PIE to link or test. Undefined `STT_SPARC_REGISTER` symbols (crt1.o's
+  `__thread_self`) go to `.dynsym` as undefined symbols the loader ignores,
+  as GNU ld's do, but with value 0 rather than the register number, and
+  without GNU ld's `DT_SPARC_REGISTER` entries, which nothing reads; mold
+  writes neither. A `R_SPARC_64` pointer at an
+  unaligned address in a PIC image gets an ordinary `R_SPARC_64` or
+  `R_SPARC_RELATIVE`, as in mold, where GNU ld writes `R_SPARC_UA64`.
+
+The tests (`crates/bald/tests/sparc64.rs`) link real sparc64 glibc C
+programs with bald as the compiler driver's linker and run them under
+`qemu-sparc64`: static, non-PIE and PIE programs, eagerly and lazily bound
+(every call through the loader's resolver with `LD_BIND_NOT`), a shared
+library with TLS, IFUNC, a callback and copy-relocated data, paired with
+GNU ld's in each direction, whose symbolic dynamic relocations match GNU
+ld's; a library's call to its own export interposed by `LD_PRELOAD`; every
+TLS model statically, dynamically and in a library; IFUNC in static,
+non-PIE and PIE programs; a PLT of 33,000 imports, past the small entries,
+bound lazily and eagerly and taken by address; an assembly fixture that
+checks every relocation form at run time (GNU ld fails its `SIZE32` check
+and mold its `WDISP16` one); `-m elf64_sparc`, the header-flag merge and the
+refused options. Debian ships no sparc64 `g++`, so the C++ test builds
+with `clang++ --target=sparc64-linux-gnu` against the sysroot's
+`libstdc++.so.6` where that works: exceptions across a library and through
+`--gc-sections`, `--icf=all` and a big-endian `-r` object both linkers take
+back.
 
 ## WebAssembly
 

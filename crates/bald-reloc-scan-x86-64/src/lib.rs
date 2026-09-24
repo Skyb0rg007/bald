@@ -11,9 +11,10 @@ use bald_elf::{
     R_X86_64_GOTTPOFF, R_X86_64_NONE, R_X86_64_PC8, R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
     R_X86_64_PLT32, R_X86_64_PLTOFF64, R_X86_64_REX_GOTPCRELX, R_X86_64_TLSDESC_CALL,
     R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64, SHF_ALLOC, SHF_EXECINSTR,
-    STT_GNU_IFUNC, rtype_name,
+    STT_GNU_IFUNC,
 };
 use bald_elf_abi::Rela;
+use bald_elf_x86_64::rtype_name;
 use bald_input_types::{
     FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };

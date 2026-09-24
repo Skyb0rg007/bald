@@ -349,6 +349,13 @@ pub fn scan_file(
         Arch::Ppc64 => {
             bald_reloc_scan_ppc64::scan_file_ppc64(&context.inputs, file_idx, obj, placements)
         }
+        Arch::Sparc64 => bald_reloc_scan_sparc64::scan_file_sparc64(
+            &context.inputs,
+            context.x86.pie,
+            file_idx,
+            obj,
+            placements,
+        ),
         Arch::M68k => bald_reloc_scan_m68k::scan_file_m68k(
             &context.inputs,
             context.x86.pie,

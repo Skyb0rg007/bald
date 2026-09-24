@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-elf-i386 = { path = "../bald-elf-i386" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
 bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-s390x = { path = "../bald-elf-s390x" }

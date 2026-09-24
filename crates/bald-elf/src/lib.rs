@@ -9,6 +9,7 @@ use bald_elf_loongarch as la;
 use bald_elf_m68k as m68k;
 use bald_elf_ppc64 as ppc64;
 use bald_elf_sh4 as sh4;
+use bald_elf_sparc64 as sparc;
 use bytemuck::{Pod, Zeroable};
 
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
@@ -58,6 +59,8 @@ pub enum Arch {
     LoongArch32,
     /// 64-bit PowerPC, little-endian ELFv2 (EM_PPC64).
     Ppc64,
+    /// SPARC V9 (EM_SPARCV9, ELFCLASS64, big-endian, RELA).
+    Sparc64,
     /// Motorola 68000 family (EM_68K): big-endian ELFCLASS32, RELA.
     M68k,
 }
@@ -74,6 +77,7 @@ impl Arch {
             EM_S390 => Some(Arch::S390x),
             EM_LOONGARCH => Some(Arch::LoongArch64),
             ppc64::EM_PPC64 => Some(Arch::Ppc64),
+            sparc::EM_SPARCV9 => Some(Arch::Sparc64),
             m68k::EM_68K => Some(Arch::M68k),
             _ => None,
         }
@@ -97,7 +101,7 @@ impl Arch {
     /// little-endian tables (their section contents keep the target's
     /// order), and the writers byte-swap every structure they synthesize.
     pub const fn big_endian(self) -> bool {
-        matches!(self, Arch::S390x | Arch::M68k)
+        matches!(self, Arch::S390x | Arch::Sparc64 | Arch::M68k)
     }
     pub fn e_machine(self) -> u16 {
         match self {
@@ -110,6 +114,7 @@ impl Arch {
             Arch::S390x => EM_S390,
             Arch::LoongArch64 | Arch::LoongArch32 => EM_LOONGARCH,
             Arch::Ppc64 => ppc64::EM_PPC64,
+            Arch::Sparc64 => sparc::EM_SPARCV9,
             Arch::M68k => m68k::EM_68K,
         }
     }
@@ -162,6 +167,7 @@ impl Arch {
             Arch::LoongArch64 => 0x1_2000_0000,
             Arch::LoongArch32 => 0x1_0000,
             Arch::Ppc64 => 0x1000_0000,
+            Arch::Sparc64 => 0x10_0000,
             Arch::M68k => 0x8000_0000,
             _ => 0x40_0000,
         }
@@ -169,14 +175,14 @@ impl Arch {
     /// Default maximum page size (segment alignment). aarch64 images use
     /// 64 KiB so they load on kernels with any of the 4/16/64 KiB page sizes;
     /// riscv64 uses 4 KiB like x86-64. LoongArch kernels run 4, 16 or 64 KiB
-    /// pages, so mold aligns its segments for the largest.
+    /// pages, so mold aligns its segments for the largest; SPARC's are 8 KiB.
     pub fn default_max_page_size(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::X86 | Arch::S390x => 0x1000,
             // GNU ld's shlelf_linux uses 64 KiB too.
             Arch::Aarch64 | Arch::Arm | Arch::Sh4 | Arch::Ppc64 => 0x1_0000,
             Arch::LoongArch64 | Arch::LoongArch32 => 0x1_0000,
-            Arch::M68k => 0x2000,
+            Arch::Sparc64 | Arch::M68k => 0x2000,
         }
     }
 
@@ -193,6 +199,7 @@ impl Arch {
             Arch::S390x => R_390_RELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_RELATIVE,
             Arch::Ppc64 => ppc64::R_PPC64_RELATIVE,
+            Arch::Sparc64 => sparc::R_SPARC_RELATIVE,
             Arch::M68k => m68k::R_68K_RELATIVE,
         }
     }
@@ -212,6 +219,7 @@ impl Arch {
             // symbolic word relocation.
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_GLOB_DAT,
+            Arch::Sparc64 => sparc::R_SPARC_GLOB_DAT,
             Arch::M68k => m68k::R_68K_GLOB_DAT,
         }
     }
@@ -226,6 +234,7 @@ impl Arch {
             Arch::S390x => R_390_JMP_SLOT,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_JUMP_SLOT,
             Arch::Ppc64 => ppc64::R_PPC64_JMP_SLOT,
+            Arch::Sparc64 => sparc::R_SPARC_JMP_SLOT,
             Arch::M68k => m68k::R_68K_JMP_SLOT,
         }
     }
@@ -241,6 +250,7 @@ impl Arch {
             Arch::S390x => R_390_64,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_ADDR64,
+            Arch::Sparc64 => sparc::R_SPARC_64,
             Arch::M68k => m68k::R_68K_32,
         }
     }
@@ -255,6 +265,7 @@ impl Arch {
             Arch::S390x => R_390_COPY,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_COPY,
             Arch::Ppc64 => ppc64::R_PPC64_COPY,
+            Arch::Sparc64 => sparc::R_SPARC_COPY,
             Arch::M68k => m68k::R_68K_COPY,
         }
     }
@@ -269,6 +280,7 @@ impl Arch {
             Arch::S390x => R_390_IRELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_IRELATIVE,
             Arch::Ppc64 => ppc64::R_PPC64_IRELATIVE,
+            Arch::Sparc64 => sparc::R_SPARC_IRELATIVE,
             Arch::M68k => m68k::R_68K_NONE, // no IFUNC: the scan refuses it
         }
     }
@@ -286,6 +298,7 @@ impl Arch {
             Arch::S390x => R_390_TLS_TPOFF,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tpoff(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_TPREL64,
+            Arch::Sparc64 => sparc::R_SPARC_TLS_TPOFF64,
             Arch::M68k => m68k::R_68K_TLS_TPREL32,
         }
     }
@@ -304,7 +317,7 @@ impl Arch {
             // s390x and m68k have no TLS descriptors; nothing asks for one.
             Arch::S390x | Arch::M68k => 0,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tlsdesc(self.is_32bit()),
-            Arch::Ppc64 => ppc64::R_PPC64_NONE,
+            Arch::Ppc64 | Arch::Sparc64 => ppc64::R_PPC64_NONE,
         }
     }
     /// Dynamic relocation writing the module id half of a general-dynamic
@@ -321,6 +334,7 @@ impl Arch {
             Arch::S390x => R_390_TLS_DTPMOD,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpmod(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_DTPMOD64,
+            Arch::Sparc64 => sparc::R_SPARC_TLS_DTPMOD64,
             Arch::M68k => m68k::R_68K_TLS_DTPMOD32,
         }
     }
@@ -337,6 +351,7 @@ impl Arch {
             Arch::S390x => R_390_TLS_DTPOFF,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpoff(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_DTPREL64,
+            Arch::Sparc64 => sparc::R_SPARC_TLS_DTPOFF64,
             Arch::M68k => m68k::R_68K_TLS_DTPREL32,
         }
     }
@@ -349,15 +364,14 @@ impl Arch {
     pub fn dtv_bias(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::Sh4 => 0,
-            Arch::S390x => 0,
+            Arch::S390x | Arch::Sparc64 => 0,
             Arch::LoongArch64 | Arch::LoongArch32 => 0,
             Arch::Riscv64 | Arch::Riscv32 => 0x800,
             // PowerPC's and m68k's bias is 0x8000, for 16-bit displacements.
             Arch::Ppc64 | Arch::M68k => ppc64::DTP_OFFSET,
         }
     }
-    /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes on
-    /// all three. x86-64's PLT0 is 16 bytes; aarch64's and riscv64's are 32.
+    /// Size of the PLT header: PLT0, the lazy-binding resolver trampoline.
     pub fn plt0_size(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::X86 | Arch::Sh4 => 16,
@@ -371,6 +385,7 @@ impl Arch {
             // ppc64's tail and resolver; its lazy-binding stubs grow with the
             // PLT, so the section is sized by `plt_header_size` instead.
             Arch::Ppc64 => 60,
+            Arch::Sparc64 => sparc::PLT_HEADER_SIZE,
             Arch::M68k => 18,
         }
     }
@@ -379,15 +394,16 @@ impl Arch {
     pub const fn plt_entry_size(self) -> u64 {
         match self {
             Arch::Sh4 => 20,
+            Arch::Sparc64 => sparc::PLT_ENTRY_SIZE,
             Arch::M68k => 14,
             _ => 16,
         }
     }
-    /// Words reserved at the head of `.got`: ppc64's TOC pointer, and the
-    /// three the s390x psABI keeps (`_DYNAMIC` in the first).
+    /// Words reserved at the head of `.got`: ppc64's TOC pointer, SPARC's
+    /// `_DYNAMIC`, and the three the s390x psABI keeps (`_DYNAMIC` first).
     pub const fn got_reserved(self) -> u64 {
         match self {
-            Arch::Ppc64 => 1,
+            Arch::Ppc64 | Arch::Sparc64 => 1,
             Arch::S390x => 3,
             _ => 0,
         }
@@ -403,6 +419,7 @@ impl Arch {
         match self {
             Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::Sh4 => 3,
             Arch::S390x | Arch::M68k => 3,
+            Arch::Sparc64 => 0,
             // ppc64 (ELFv2) reserves 2 as well: resolver and link_map.
             Arch::Riscv64 | Arch::Riscv32 | Arch::LoongArch64 | Arch::LoongArch32 | Arch::Ppc64 => {
                 2
@@ -954,47 +971,3 @@ pub const R_RISCV_32_PCREL: u32 = 57;
 pub const R_RISCV_IRELATIVE: u32 = 58;
 pub const R_RISCV_SET_ULEB128: u32 = 60;
 pub const R_RISCV_SUB_ULEB128: u32 = 61;
-
-pub fn rtype_name(rtype: u32) -> String {
-    match rtype {
-        R_X86_64_NONE => "R_X86_64_NONE".into(),
-        R_X86_64_64 => "R_X86_64_64".into(),
-        R_X86_64_PC32 => "R_X86_64_PC32".into(),
-        R_X86_64_GOT32 => "R_X86_64_GOT32".into(),
-        R_X86_64_PLT32 => "R_X86_64_PLT32".into(),
-        R_X86_64_GOTPCREL => "R_X86_64_GOTPCREL".into(),
-        R_X86_64_32 => "R_X86_64_32".into(),
-        R_X86_64_32S => "R_X86_64_32S".into(),
-        R_X86_64_16 => "R_X86_64_16".into(),
-        R_X86_64_PC16 => "R_X86_64_PC16".into(),
-        R_X86_64_8 => "R_X86_64_8".into(),
-        R_X86_64_PC8 => "R_X86_64_PC8".into(),
-        R_X86_64_PC64 => "R_X86_64_PC64".into(),
-        R_X86_64_GOTPC32 => "R_X86_64_GOTPC32".into(),
-        R_X86_64_GOTOFF64 => "R_X86_64_GOTOFF64".into(),
-        R_X86_64_GOT64 => "R_X86_64_GOT64".into(),
-        R_X86_64_GOTPC64 => "R_X86_64_GOTPC64".into(),
-        R_X86_64_PLTOFF64 => "R_X86_64_PLTOFF64".into(),
-        R_X86_64_GOTPCRELX => "R_X86_64_GOTPCRELX".into(),
-        R_X86_64_REX_GOTPCRELX => "R_X86_64_REX_GOTPCRELX".into(),
-        R_X86_64_CODE_4_GOTPCRELX => "R_X86_64_CODE_4_GOTPCRELX".into(),
-        R_X86_64_CODE_4_GOTTPOFF => "R_X86_64_CODE_4_GOTTPOFF".into(),
-        R_X86_64_CODE_4_GOTPC32_TLSDESC => "R_X86_64_CODE_4_GOTPC32_TLSDESC".into(),
-        R_X86_64_CODE_5_GOTPCRELX => "R_X86_64_CODE_5_GOTPCRELX".into(),
-        R_X86_64_CODE_5_GOTTPOFF => "R_X86_64_CODE_5_GOTTPOFF".into(),
-        R_X86_64_CODE_5_GOTPC32_TLSDESC => "R_X86_64_CODE_5_GOTPC32_TLSDESC".into(),
-        R_X86_64_CODE_6_GOTPCRELX => "R_X86_64_CODE_6_GOTPCRELX".into(),
-        R_X86_64_CODE_6_GOTTPOFF => "R_X86_64_CODE_6_GOTTPOFF".into(),
-        R_X86_64_CODE_6_GOTPC32_TLSDESC => "R_X86_64_CODE_6_GOTPC32_TLSDESC".into(),
-        R_X86_64_DTPOFF64 => "R_X86_64_DTPOFF64".into(),
-        R_X86_64_TPOFF64 => "R_X86_64_TPOFF64".into(),
-        R_X86_64_TLSGD => "R_X86_64_TLSGD".into(),
-        R_X86_64_TLSLD => "R_X86_64_TLSLD".into(),
-        R_X86_64_DTPOFF32 => "R_X86_64_DTPOFF32".into(),
-        R_X86_64_GOTTPOFF => "R_X86_64_GOTTPOFF".into(),
-        R_X86_64_TPOFF32 => "R_X86_64_TPOFF32".into(),
-        R_X86_64_GOTPC32_TLSDESC => "R_X86_64_GOTPC32_TLSDESC".into(),
-        R_X86_64_TLSDESC_CALL => "R_X86_64_TLSDESC_CALL".into(),
-        n => format!("R_X86_64_<{n}>"),
-    }
-}

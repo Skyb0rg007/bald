@@ -414,7 +414,12 @@ pub fn finish_link_expanded<'link>(
                 },
                 warn_textrel: args.elf.diagnostics.warn_textrel,
                 rwx_segments: bald_elf_diagnostics::RwxSegmentOptions {
-                    warn: args.elf.diagnostics.warn_rwx_segments,
+                    // SPARC's PLT is code the loader rewrites, so its segment
+                    // is RWX by design; binutils builds its SPARC ld without
+                    // the warning, and only an error is asked for there.
+                    warn: args.elf.diagnostics.warn_rwx_segments
+                        && (arch != bald_elf::Arch::Sparc64
+                            || args.elf.diagnostics.error_rwx_segments),
                     error: args.elf.diagnostics.error_rwx_segments,
                     output: &args.common.output,
                 },

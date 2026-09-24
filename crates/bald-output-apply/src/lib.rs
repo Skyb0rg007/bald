@@ -7,7 +7,8 @@ mod arch;
 
 use anyhow::{Result, bail};
 
-use bald_elf::{Arch, EM_386, R_X86_64_32, R_X86_64_64, R_X86_64_NONE, rtype_name};
+use bald_elf::{Arch, EM_386, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
+use bald_elf_x86_64::rtype_name;
 use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_riscv64 as riscv64;
@@ -87,6 +88,24 @@ pub fn apply_relocations<'link>(
             resolution,
             layout,
             src,
+            |sym, addend| merge_state.resolve::<false>(job, obj, &merge_layout, sym, addend),
+        );
+    }
+    // SPARC applies a section backwards, as a unit: a relaxed TLS call takes
+    // the instruction in its delay slot, which must be final by then.
+    if layout.arch == Arch::Sparc64 {
+        let merge_layout = merge::MergeLayout {
+            placements: layout.placements,
+            merge: layout.merge,
+            outsecs: layout.outsecs,
+        };
+        let mut merge_state = MergeState::new();
+        return bald_output_apply_sparc64::apply_section(
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
             |sym, addend| merge_state.resolve::<false>(job, obj, &merge_layout, sym, addend),
         );
     }
