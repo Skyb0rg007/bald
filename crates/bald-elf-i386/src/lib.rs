@@ -48,3 +48,15 @@ pub fn rtype_name(rtype: u32) -> String {
     }
     .into()
 }
+
+/// Width of the implicit addend stored at an i386 REL relocation site.
+/// Instruction-marker relocations do not occupy a field of their own.
+pub fn i386_rel_addend_width(rtype: u32) -> Option<usize> {
+    Some(match rtype {
+        R_386_NONE | R_386_TLS_DESC_CALL | R_386_TLS_GD_PUSH | R_386_TLS_GD_POP
+        | R_386_TLS_LDM_PUSH | R_386_TLS_LDM_POP => return None,
+        R_386_8 | R_386_PC8 => 1,
+        R_386_16 | R_386_PC16 => 2,
+        _ => 4,
+    })
+}

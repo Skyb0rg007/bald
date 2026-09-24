@@ -514,6 +514,62 @@ pub fn write_plt_s390x(
     }
 }
 
+/// Write the m68k PLT: mold's 18-byte PLT0 and 14-byte entries, which reach
+/// `.got.plt` PC-relatively (memory-indirect `jmp ([d32,%pc])`), so one form
+/// serves executables and shared libraries. An entry puts its `.rela.plt`
+/// byte offset in `%d0` and jumps through its slot; a lazy slot points at
+/// PLT0, which pushes `%d0` and `.got.plt[1]` (the link map) for the
+/// resolver in `.got.plt[2]`, the stack glibc's `_dl_runtime_resolve`
+/// reads. The code is written big-endian; the slots and records are the
+/// table swap's.
+pub fn write_plt_m68k(
+    out: &mut [u8],
+    symbols: PltSymbols<'_>,
+    plt: &OutputSection,
+    gp: &OutputSection,
+    rp: &OutputSection,
+) -> Result<(), Elf32RangeError> {
+    let be32 = |out: &mut [u8], at: usize, v: u64| {
+        out[at..at + 4].copy_from_slice(&(v as u32).to_be_bytes());
+    };
+    let p0 = plt.offset as usize;
+    out[p0..p0 + 18].copy_from_slice(&[
+        0x2f, 0x00, // move.l %d0, -(%sp)
+        0x2f, 0x3b, 0x01, 0x70, 0, 0, 0, 0, // move.l (.got.plt+4, %pc), -(%sp)
+        0x4e, 0xfb, 0x01, 0x71, 0, 0, 0, 0, // jmp ([.got.plt+8, %pc])
+    ]);
+    // A `%pc` displacement counts from its instruction's extension word.
+    be32(out, p0 + 6, gp.addr.wrapping_sub(plt.addr));
+    be32(out, p0 + 14, gp.addr.wrapping_sub(plt.addr + 4));
+    let entry = Arch::M68k.plt_entry_size();
+    let mut at = rp.offset as usize;
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
+        let slot_off = (3 + i as u64) * 4;
+        let entry_off = Arch::M68k.plt0_size() + i as u64 * entry;
+        let e = (plt.offset + entry_off) as usize;
+        out[e..e + 14].copy_from_slice(&[
+            0x20, 0x3c, 0, 0, 0, 0, // move.l #reloc_offset, %d0
+            0x4e, 0xfb, 0x01, 0x71, 0, 0, 0, 0, // jmp ([slot, %pc])
+        ]);
+        be32(out, e + 2, i as u64 * Arch::M68k.reloc_entry_size());
+        be32(
+            out,
+            e + 10,
+            (gp.addr + slot_off).wrapping_sub(plt.addr + entry_off + 8),
+        );
+        // Lazy slot: PLT0 until the loader binds it.
+        write_word(out, Arch::M68k, (gp.offset + slot_off) as usize, plt.addr);
+        let r = Rela {
+            r_offset: gp.addr + slot_off,
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
+                | Arch::M68k.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        at += bald_elf_abi::put_reloc32(&mut out[at..], &r, true)?;
+    }
+    Ok(())
+}
+
 /// The file offset an allocated address lands at, for the one thing a REL
 /// relocation cannot say: its addend.
 ///

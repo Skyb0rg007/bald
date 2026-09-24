@@ -265,10 +265,18 @@ pub fn compress_sections<'link>(
             ch_size: osec.size,       // uncompressed length
             ch_addralign: osec.align, // ORIGINAL alignment
         };
+        let arch = layout.relocation.arch;
         let mut blob = Vec::with_capacity(24 + stream.len());
-        blob.extend_from_slice(bytemuck::bytes_of(&chdr));
-        if layout.relocation.arch.big_endian() {
-            let class = bald_elf_byteorder::Class::of(false);
+        if arch.is_32bit() {
+            // Elf32_Chdr: type, size and alignment words, no padding.
+            for word in [ch_type, osec.size as u32, osec.align as u32] {
+                blob.extend_from_slice(&word.to_le_bytes());
+            }
+        } else {
+            blob.extend_from_slice(bytemuck::bytes_of(&chdr));
+        }
+        if arch.big_endian() {
+            let class = bald_elf_byteorder::Class::of(arch.is_32bit());
             bald_elf_byteorder::swap_records(&mut blob, class.chdr);
         }
         blob.extend_from_slice(&stream);

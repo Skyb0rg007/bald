@@ -484,6 +484,8 @@ fn emulation_and_unknown_flags() {
     assert!(p(&["-mshlelf_linux", "o.o"]).is_ok());
     assert!(p(&["-m", "shlelf", "o.o"]).is_ok());
     assert!(p(&["-m", "shelf_linux", "o.o"]).is_err()); // big-endian SH
+    assert!(p(&["-m", "m68kelf", "o.o"]).is_ok());
+    assert!(p(&["-mm68kelf", "o.o"]).is_ok());
     assert!(p(&["-melf64lppc", "o.o"]).is_ok());
     assert!(p(&["-m", "elf64ppc", "o.o"]).is_err()); // big-endian ELFv1, which bald has not
     assert!(p(&["-mfoobar", "o.o"]).is_err()); // still rejects unknown targets

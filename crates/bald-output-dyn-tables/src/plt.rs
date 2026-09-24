@@ -7,7 +7,7 @@ use bald_layout_types::{DynsymMap, PltSections};
 use bald_output_apply_util::{write32, write64};
 use bald_output_plt::{
     PltSymbols, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_loongarch,
-    write_plt_riscv64, write_plt_s390x, write_plt_sh4, write_word,
+    write_plt_m68k, write_plt_riscv64, write_plt_s390x, write_plt_sh4, write_word,
 };
 
 #[derive(Clone, Copy)]
@@ -106,6 +106,16 @@ pub fn write(
             );
             let sections = [plt, got_plt, rela_plt];
             write_plt_sh4(out, symbols, sections, layout.got_addr, pic)?;
+        }
+        Arch::M68k => {
+            // .got.plt[0] = &.dynamic, as mold and GNU ld write it.
+            write_word(
+                out,
+                Arch::M68k,
+                got_plt.offset as usize,
+                outsecs[layout.dynamic_sec.index()].addr,
+            );
+            write_plt_m68k(out, symbols, plt, got_plt, rela_plt)?;
         }
         Arch::Arm => {
             write_word(

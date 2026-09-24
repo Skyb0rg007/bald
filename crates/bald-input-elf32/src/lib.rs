@@ -40,9 +40,10 @@ use bald_elf::{
     ET_REL, EV_CURRENT, SHF_COMPRESSED, SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC,
     SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_GROUP, SHT_HASH,
     SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
-    i386_rel_addend_width,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
+use bald_elf_i386::i386_rel_addend_width;
+use bald_elf_m68k::EM_68K;
 use bald_elf_sh4::{EM_SH, addend_in_place};
 use bald_input_storage::LinkStorage;
 
@@ -129,20 +130,20 @@ fn widen_in<'link, const BE: bool>(
         bail!("{name}: unexpected 32-bit ELF type {e_type}");
     }
     let e_machine = u16_at::<BE>(data, 18)?;
-    // No 32-bit target is big-endian yet. The transcoding below is ready
-    // for one; its machine joins this list with its target.
-    if BE && e_machine != 0 {
+    // The big-endian 32-bit targets; a machine joins this list with its
+    // target.
+    if BE && !matches!(e_machine, EM_68K | 0) {
         return Err(bald_error::unsupported(format!(
             "{name}: unsupported big-endian 32-bit machine {e_machine}"
         )));
     }
     if !matches!(
         e_machine,
-        EM_386 | EM_RISCV | EM_ARM | EM_SH | EM_LOONGARCH | 0
+        EM_386 | EM_RISCV | EM_ARM | EM_SH | EM_LOONGARCH | EM_68K | 0
     ) {
         return Err(bald_error::unsupported(format!(
             "{name}: unsupported 32-bit machine {e_machine} \
-             (only i386, riscv32, ARM, sh4 and loongarch32)"
+             (only i386, riscv32, ARM, sh4, loongarch32 and m68k)"
         )));
     }
     let arm = e_machine == EM_ARM;

@@ -513,10 +513,12 @@ pub fn check_emulation(emu: &str) -> Result<()> {
         "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" => Ok(()),
         // Little-endian SH-4; mold accepts the same two spellings.
         "shlelf_linux" | "shlelf" => Ok(()),
+        // GNU ld's and mold's only m68k emulation.
+        "m68kelf" => Ok(()),
         other => bail!(
             "unsupported emulation {other} \
              (x86-64/PE64, aarch64, riscv64, riscv32, i386, arm, sh4, loongarch64, loongarch32, \
-             ppc64le)"
+             ppc64le, s390x, m68k)"
         ),
     }
 }

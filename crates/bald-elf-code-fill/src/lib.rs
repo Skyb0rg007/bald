@@ -76,5 +76,9 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
         Arch::S390x => dst
             .chunks_exact_mut(2)
             .for_each(|c| c.copy_from_slice(&[0x07, 0x00])),
+        // m68k `nop`, big-endian; instructions are whole halfwords.
+        Arch::M68k => dst
+            .chunks_exact_mut(2)
+            .for_each(|c| c.copy_from_slice(&[0x4e, 0x71])),
     }
 }

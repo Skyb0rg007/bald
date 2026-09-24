@@ -24,6 +24,7 @@ pub fn weak_call_plt(
         bald_elf::Arch::X86_64 => rtype == bald_elf::R_X86_64_PLT32,
         bald_elf::Arch::X86 => rtype == bald_elf::R_386_PLT32,
         bald_elf::Arch::Sh4 => bald_output_apply_sh4::is_call(rtype),
+        bald_elf::Arch::M68k => bald_output_apply_m68k::is_call(rtype),
         bald_elf::Arch::S390x => rtype == bald_elf_s390x::R_390_PLT32DBL,
         bald_elf::Arch::Aarch64 => {
             rtype == bald_elf::R_AARCH64_CALL26 || rtype == bald_elf::R_AARCH64_JUMP26

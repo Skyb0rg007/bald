@@ -9,8 +9,9 @@
 //! its addends here too.
 
 use anyhow::{Context, Result, bail};
-use bald_elf::{Arch, i386_rel_addend_width};
+use bald_elf::Arch;
 use bald_elf_abi::Rela;
+use bald_elf_i386::i386_rel_addend_width;
 use bald_layout_merge_types::OutputSection;
 
 fn field_width(arch: Arch, rtype: u32) -> Option<usize> {
