@@ -1316,7 +1316,11 @@ following mold's `arch-s390x.cc`. It is bald's first big-endian target.
   `.eh_frame` and `.eh_frame_hdr`, compression headers, `--emit-relocs`
   tables, linker-script `BYTE`/`SHORT`/`LONG`/`QUAD` data and all of `-r`
   output. Each writer byte-swaps the table it produced once, when the target
-  is big-endian, so a little-endian link does no extra work. An input of
+  is big-endian, so a little-endian link does no extra work. The
+  transcoding costs about what a little-endian link's input phase does: an
+  object read into memory is swapped where it lies, a mapped one is copied
+  once, and a shared library, or an archive member being scanned for its
+  symbols, gets an image of only the tables its reader looks at. An input of
   the other byte order than the link's is refused naming it; `-EB` is
   accepted for a big-endian target and `-EL` for a little-endian one, and
   the opposite one is refused.

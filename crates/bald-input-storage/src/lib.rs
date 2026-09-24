@@ -280,6 +280,18 @@ impl<'link> LinkArena<'_, 'link> {
         self.state.shrink_last(buf, used, dirtied)
     }
 
+    /// Extend the latest allocation in place when its block has the room;
+    /// see `AlignArena::grow_last`.
+    #[inline(always)]
+    pub fn grow_last(
+        &mut self,
+        buf: &'link mut [u8],
+        len: usize,
+    ) -> Result<&'link mut [u8], &'link mut [u8]> {
+        debug_assert!(self.state.owns(self.storage));
+        self.state.grow_last(buf, len)
+    }
+
     /// Copy bytes into a link-owned 8-byte-aligned buffer. Used for archive members,
     /// which the ar format only aligns to 2 bytes — our zero-copy `Pod` casts
     /// need natural alignment. Members that happen to be aligned skip this.
@@ -617,6 +629,22 @@ mod tests {
     #[test]
     fn zero_sized_arena_arrays_do_not_overflow() {
         assert_eq!(arena_array_size::<()>(usize::MAX), 0);
+    }
+
+    #[test]
+    fn only_the_latest_allocation_grows_and_its_tail_is_zero() {
+        let storage = LinkStorage::new();
+        storage.with_arena(|arena| {
+            let buf = arena.alloc(13);
+            buf.fill(0xff);
+            let buf = arena.grow_last(buf, 100).expect("room in the block");
+            assert_eq!(buf.len(), 100);
+            assert!(buf[..13].iter().all(|&b| b == 0xff) && buf[13..].iter().all(|&b| b == 0));
+            let buf = arena.shrink_last(buf, 20, 20);
+            let next = arena.alloc(8);
+            assert!(arena.grow_last(buf, 40).is_err(), "no longer the latest");
+            assert!(arena.grow_last(next, 16).is_ok());
+        });
     }
 
     #[test]

@@ -332,6 +332,7 @@ name = "bald-arm-be8"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+ "bald-elf-byteorder",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",

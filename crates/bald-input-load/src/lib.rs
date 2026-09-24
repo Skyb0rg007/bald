@@ -381,21 +381,36 @@ fn mmap_opened<'link>(
     mmap_opened_hinted(context, path, file, known_len, metadata, None).map(|(data, _)| data)
 }
 
-/// A big-endian 64-bit object read into the link's own buffer is transcoded
-/// right there, sparing the copy of the whole file `bald_input_elf32`
-/// otherwise makes. The null-link ledger re-verifies an input by hashing
-/// the file, so when it is recording, it is handed the hash of the bytes as
-/// they were read.
-fn transcode_staged(context: &InputContext<'_>, buf: &mut [u8]) -> Option<u64> {
-    if !bald_input_be64::in_place_candidate(buf) {
-        return None;
-    }
+/// A big-endian 64-bit object read into the link's own buffer — the latest
+/// allocation of this thread's arena — is transcoded right there, sparing
+/// the copy of the whole file `bald_input_elf32` otherwise makes; a ppc64
+/// object grows into the block's free tail when it has the room. The
+/// null-link ledger re-verifies an input by hashing the file, so when it is
+/// recording, it is handed the hash of the bytes as they were read.
+fn transcode_staged<'link>(
+    context: &InputContext<'link>,
+    arena: &mut bald_input_storage::LinkArena<'_, 'link>,
+    buf: &'link mut [u8],
+) -> (&'link [u8], Option<u64>) {
+    let Some(job) = bald_input_be64::InPlace::new(buf) else {
+        return (buf, None);
+    };
     let hash = context
         .cache_recorder()
         .is_enabled()
         .then(|| bald_input_fingerprint::probe_hash(buf));
-    bald_input_be64::transcode_in_place(buf);
-    hash
+    let len = buf.len();
+    if job.room() == 0 {
+        job.apply(buf, len);
+        return (buf, hash);
+    }
+    match arena.grow_last(buf, len + job.room()) {
+        Ok(buf) => {
+            let used = job.apply(buf, len);
+            (arena.shrink_last(buf, used, used), hash)
+        }
+        Err(buf) => (buf, None),
+    }
 }
 
 fn mmap_opened_hinted<'link>(
@@ -455,8 +470,7 @@ fn mmap_opened_hinted<'link>(
                 ));
             }
             let buf = arena.shrink_last(buf, n, n);
-            let hash = transcode_staged(context, buf);
-            Ok(Some((&*buf, hash)))
+            Ok(Some(transcode_staged(context, arena, buf)))
         }),
         Some(_) => Ok(None),
         // Tiny-object-shaped links avoid a stat entirely. A failed optimistic
@@ -473,8 +487,7 @@ fn mmap_opened_hinted<'link>(
             let n = read_full(file, buf)?;
             if n <= probe {
                 let buf = arena.shrink_last(buf, n, n);
-                let hash = transcode_staged(context, buf);
-                return Ok(Some((&*buf, hash)));
+                return Ok(Some(transcode_staged(context, arena, buf)));
             }
             Ok(None)
         }),

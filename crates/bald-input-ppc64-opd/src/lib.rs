@@ -109,12 +109,26 @@ fn c_str(data: &[u8], at: usize) -> &[u8] {
     &tail[..tail.iter().position(|&b| b == 0).unwrap_or(tail.len())]
 }
 
+/// A relocation table where it lies in the image (a trailing partial record
+/// is ignored, as the parser's own reading does).
+fn in_place<'a>(data: &'a [u8], header: &Shdr, name: &str) -> Result<&'a [Rela]> {
+    let (offset, size) = (header.sh_offset as usize, header.sh_size as usize);
+    let size = size - size % size_of::<Rela>();
+    let bytes = data
+        .get(offset..offset.saturating_add(size))
+        .with_context(|| format!("{name}: a section is outside the file"))?;
+    Ok(bytemuck::cast_slice(bytes))
+}
+
 struct Object {
     headers: Vec<Shdr>,
     added: Vec<Shdr>,
     syms: Vec<Sym>,
-    /// Every relocation table, by section index, parsed once.
+    /// The relocation tables the rewrite may change, by section index,
+    /// parsed once.
     relas: Vec<(usize, Vec<Rela>)>,
+    /// The other relocation tables' sections, read in the image.
+    others: Vec<usize>,
 }
 
 /// Rewrite a transcoded (little-endian) ELFv1 relocatable object in place;
@@ -144,34 +158,58 @@ pub fn prepare(out: &mut [u8], len: usize, name: &str) -> Result<usize> {
     let Some(symtab) = headers.iter().position(|h| h.sh_type == SHT_SYMTAB) else {
         return Ok(len);
     };
+    let syms: Vec<Sym> = table(out, &headers[symtab], name)?;
+    let names = headers[shstrndx.min(headers.len() - 1)].sh_offset as usize;
+    let opds: Vec<usize> = (1..headers.len())
+        .filter(|&i| {
+            let h = &headers[i];
+            h.sh_type == SHT_PROGBITS
+                && h.sh_flags & SHF_GROUP == 0
+                && c_str(out, names + h.sh_name as usize) == b".opd"
+        })
+        .collect();
+    // Only a table the rewrite may change is parsed (and written back): one
+    // that `.opd`'s descriptors own, or that names an `.opd` by its section
+    // symbol, or has a symbol-less `R_PPC64_TOC`. Every other one — nearly
+    // all of an object's relocations — is only read, where it lies.
+    let opd_section_symbol: Vec<bool> = syms
+        .iter()
+        .map(|s| s.st_info & 0xf == STT_SECTION && opds.contains(&usize::from(s.st_shndx)))
+        .collect();
+    let (mut relas, mut others) = (Vec::new(), Vec::new());
+    for (i, h) in headers.iter().enumerate() {
+        if h.sh_type != SHT_RELA {
+            continue;
+        }
+        let list = in_place(out, h, name)?;
+        let changes = opds.contains(&(h.sh_info as usize))
+            || list.iter().any(|r| {
+                (r.rtype() == R_PPC64_TOC && r.sym() == 0)
+                    || opd_section_symbol
+                        .get(r.sym() as usize)
+                        .copied()
+                        .unwrap_or(false)
+            });
+        if changes {
+            relas.push((i, list.to_vec()));
+        } else {
+            others.push(i);
+        }
+    }
     let mut object = Object {
-        syms: table(out, &headers[symtab], name)?,
-        relas: headers
-            .iter()
-            .enumerate()
-            .filter(|(_, h)| h.sh_type == SHT_RELA)
-            .map(|(i, h)| Ok((i, table(out, h, name)?)))
-            .collect::<Result<_>>()?,
+        syms,
+        relas,
+        others,
         added: Vec::new(),
         headers,
     };
-    let section_name = |h: &Shdr| {
-        let names = &object.headers[shstrndx.min(object.headers.len() - 1)];
-        c_str(out, names.sh_offset as usize + h.sh_name as usize).to_vec()
-    };
-    let opds: Vec<usize> = (1..object.headers.len())
-        .filter(|&i| {
-            let h = &object.headers[i];
-            h.sh_type == SHT_PROGBITS && h.sh_flags & SHF_GROUP == 0 && section_name(h) == b".opd"
-        })
-        .collect();
     // Extended symbol section indices would need their own table rewritten;
     // such an object keeps its `.opd` whole, which is only coarser.
     let xindex = object.headers.iter().any(|h| h.sh_type == SHT_SYMTAB_SHNDX);
     let mut split = false;
     if !xindex {
         for opd in opds {
-            split |= object.split(opd);
+            split |= object.split(out, opd, name)?;
         }
     }
     let (toc, added) = object.point_toc_at_symbol(out, symtab);
@@ -237,7 +275,7 @@ impl Object {
 
     /// Split `.opd` section `opd` into one section per descriptor, when its
     /// relocations and symbols say unambiguously where each starts.
-    fn split(&mut self, opd: usize) -> bool {
+    fn split(&mut self, out: &[u8], opd: usize, name: &str) -> Result<bool> {
         let mut owners = self
             .relas
             .iter()
@@ -245,7 +283,7 @@ impl Object {
             .filter(|(_, (section, _))| self.headers[*section].sh_info as usize == opd)
             .map(|(i, _)| i);
         let (Some(own), None) = (owners.next(), owners.next()) else {
-            return false;
+            return Ok(false);
         };
         let size = self.headers[opd].sh_size;
         let rela_section = self.relas[own].0;
@@ -259,7 +297,7 @@ impl Object {
             .collect();
         starts.dedup();
         if starts.len() < 2 || starts[0] != 0 || starts.iter().any(|&s| s % 8 != 0 || s >= size) {
-            return false;
+            return Ok(false);
         }
         let entry_of = |offset: u64| starts.partition_point(|&s| s <= offset) - 1;
         let end_of = |entry: usize| starts.get(entry + 1).copied().unwrap_or(size);
@@ -271,14 +309,21 @@ impl Object {
                 continue;
             }
             if starts.binary_search(&{ sym.st_value }).is_err() {
-                return false;
+                return Ok(false);
             }
             named[entry_of(sym.st_value)].get_or_insert(i as u32);
         }
-        for (section, list) in &self.relas {
-            if *section == rela_section {
-                continue;
-            }
+        let others = self
+            .others
+            .iter()
+            .map(|&i| in_place(out, &self.headers[i], name))
+            .collect::<Result<Vec<_>>>()?;
+        let lists = self
+            .relas
+            .iter()
+            .filter(|(section, _)| *section != rela_section)
+            .map(|(_, list)| &list[..]);
+        for list in lists.chain(others) {
             for rela in list {
                 let sym = rela.sym() as usize;
                 let Some(symbol) = self.syms.get(sym) else {
@@ -293,20 +338,20 @@ impl Object {
                         || at as u64 >= size
                         || (entry_of(at as u64) > 0 && named[entry_of(at as u64)].is_none())
                     {
-                        return false;
+                        return Ok(false);
                     }
                 } else {
                     // A reference past its descriptor would cross sections.
                     let at = symbol.st_value.wrapping_add(rela.r_addend as u64);
                     if at < symbol.st_value || at >= end_of(entry_of(symbol.st_value)) {
-                        return false;
+                        return Ok(false);
                     }
                 }
             }
         }
         let base = self.headers.len() + self.added.len();
         if base + 2 * starts.len() >= usize::from(SHN_LORESERVE) {
-            return false;
+            return Ok(false);
         }
         // Descriptor `e` (from 1) becomes section `base + 2(e - 1)`, its
         // relocations the section after it.
@@ -366,7 +411,7 @@ impl Object {
                 }
             }
         }
-        true
+        Ok(true)
     }
 
     /// Point every symbol-less `R_PPC64_TOC` at `.TOC.`, adding an undefined

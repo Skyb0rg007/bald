@@ -298,31 +298,70 @@ pub fn summary<'link>(storage: &'link LinkStorage, name: &str, data: &[u8]) -> R
     Ok(partial(storage, &plan, data, &keep))
 }
 
-/// Transcode a big-endian 64-bit relocatable object where it lies, for an
-/// input whose bytes the link owns. Returns whether it did: anything else —
-/// another kind of file, a ppc64 object (whose `.opd` rewrite grows it), or
-/// a malformed one — is left exactly as it was, for `transcode` to handle or
-/// diagnose.
-pub fn transcode_in_place(buf: &mut [u8]) -> bool {
-    if !in_place_candidate(buf) {
-        return false;
-    }
-    let Ok(plan) = plan("", buf) else {
-        return false;
-    };
-    swap_image(buf, &plan);
-    true
+/// A big-endian 64-bit relocatable object that can be transcoded where it
+/// lies, in a buffer the link owns: its layout does not change, so nothing
+/// needs copying. A ppc64 object's `.opd` rewrite grows it by up to `room`
+/// bytes, which the buffer must have past the file.
+pub struct InPlace {
+    plan: Plan,
+    room: usize,
 }
 
-/// Whether `transcode_in_place` would take these bytes, by their ELF header
-/// alone.
-pub fn in_place_candidate(buf: &[u8]) -> bool {
-    buf.len() >= EHDR
-        && buf[..4] == ELF_MAGIC
-        && buf[4] == ELFCLASS64
-        && buf[EI_DATA] == ELFDATA2MSB
-        && be16(buf, 16) == ET_REL
-        && be16(buf, 18) != EM_PPC64
+impl InPlace {
+    /// The object in `buf`, if it is one; anything else — another kind of
+    /// file, or a malformed one — is for `transcode` to handle or diagnose.
+    pub fn new(buf: &[u8]) -> Option<InPlace> {
+        if buf.len() < EHDR
+            || buf[..4] != ELF_MAGIC
+            || buf[4] != ELFCLASS64
+            || buf[EI_DATA] != ELFDATA2MSB
+            || be16(buf, 16) != ET_REL
+        {
+            return None;
+        }
+        let plan = plan("", buf).ok()?;
+        let room = if plan.machine == EM_PPC64 {
+            bald_input_ppc64_opd::growth_bound(&plan.headers, plan.shstrndx, buf)
+        } else {
+            0
+        };
+        Some(InPlace { plan, room })
+    }
+
+    pub fn room(&self) -> usize {
+        self.room
+    }
+
+    /// Transcode the file in `buf[..len]`, with `room` bytes of zeroes after
+    /// it; returns the image's length.
+    pub fn apply(self, buf: &mut [u8], len: usize) -> usize {
+        swap_image(&mut buf[..len], &self.plan);
+        if self.plan.machine != EM_PPC64 {
+            return len;
+        }
+        bald_input_ppc64_opd::prepare(buf, len, "").unwrap_or_else(|_| {
+            // Unreachable for a file `plan` accepted: every table the
+            // rewrite reads was bounds-checked, and `room` is its bound.
+            // Were it reached, the half-rewritten image must not be read as
+            // an object.
+            buf[..4].fill(0);
+            len
+        })
+    }
+}
+
+/// Transcode a big-endian 64-bit relocatable object where it lies (see
+/// `InPlace`), when it keeps its size. Returns whether it did; when not,
+/// the bytes are untouched.
+pub fn transcode_in_place(buf: &mut [u8]) -> bool {
+    match InPlace::new(buf) {
+        Some(job) if job.room() == 0 => {
+            let len = buf.len();
+            job.apply(buf, len);
+            true
+        }
+        _ => false,
+    }
 }
 
 /// What a partial image is for.
