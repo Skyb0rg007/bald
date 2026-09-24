@@ -202,6 +202,19 @@ pub fn kept_text_prefix(name: &[u8]) -> Option<&'static [u8]> {
     KEPT.into_iter().find(|&stem| section_prefix(name, stem))
 }
 
+/// The output section of an input section no script places: its built-in
+/// name, or with `keep_text_prefix` the kept `.text.hot`-style prefix.
+pub fn orphan_output_name<'link>(
+    obj_name: &str,
+    name: &'link [u8],
+    keep_text_prefix: bool,
+) -> &'link [u8] {
+    match keep_text_prefix.then(|| kept_text_prefix(name)).flatten() {
+        Some(kept) => kept,
+        None => output_name_from(obj_name, name),
+    }
+}
+
 pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
     // Dispatch on the first byte after '.', then preserve the old order
     // within each bucket. In particular `.data.rel.ro` must precede `.data`

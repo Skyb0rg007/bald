@@ -1,7 +1,7 @@
 //! Shared output-copy and relocation-application job descriptions.
 
 use bald_elf::Arch;
-use bald_input_types::{FileRef, GlobalId, InputSectionId, SymbolValue};
+use bald_input_types::{FileRef, GlobalId, InputSectionId, SectionRelocationId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
 use bald_layout_placement::Placement;
@@ -158,6 +158,32 @@ impl DynamicLayout<'_> {
     }
 }
 
+/// `--no-apply-dynamic-relocs`: what tells the writers which places a RELA
+/// dynamic relocation fills, so they leave those zero as they write. The
+/// dynamic writer decides the same way which of them get a record.
+#[derive(Clone, Copy)]
+pub struct UnappliedPlaces<'a> {
+    /// Per file, in section order: the absolute words that may need one.
+    pub abs64_sites: &'a [Vec<SectionRelocationId>],
+    /// The imports whose GOT slots the loader fills.
+    pub glob_dat: &'a [GlobalId],
+    /// RELR describes the base-relative places instead, from their contents.
+    pub relr: bool,
+}
+
+impl<'a> UnappliedPlaces<'a> {
+    /// The places of `layout`, when it has dynamic relocations at all.
+    pub fn of(layout: &'a Layout<'_>) -> Option<Self> {
+        let dynamic = layout.dynamic.info.as_ref()?;
+        dynamic.layout.rela_dyn_sec?;
+        Some(Self {
+            abs64_sites: &layout.relocations.abs64_sites,
+            glob_dat: &dynamic.metadata.glob_dat,
+            relr: dynamic.layout.relr_dyn_sec.is_some(),
+        })
+    }
+}
+
 /// Final-layout facts shared by relocation application.
 ///
 /// Constructed once per copy worker setup and then borrowed through the hot
@@ -198,6 +224,8 @@ pub struct RelocationLayout<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     /// A position-independent executable (`shared` says library).
     pub pie: bool,
+    /// Set when the places dynamic relocations fill are to stay zero.
+    pub unapplied: Option<UnappliedPlaces<'a>>,
 }
 
 impl<'a, 'link> RelocationLayout<'a, 'link> {
@@ -239,6 +267,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             global_flags: &layout.relocations.global_flags,
             files: &[],
             pie: layout.image.pie,
+            unapplied: None,
         }
     }
 

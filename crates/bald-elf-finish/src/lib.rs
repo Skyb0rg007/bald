@@ -229,6 +229,7 @@ pub fn finish_link_expanded<'link>(
                 ),
                 prescan_merges: args.elf.layout.gc_sections || args.common.icf != IcfArg::None,
                 script: args.elf.script.script_sections.as_deref(),
+                keep_text_section_prefix: opts.image.control.keep_text_section_prefix,
             },
             timer,
             files: &files,
@@ -514,11 +515,11 @@ pub fn finish_link_expanded<'link>(
         output::write(output::WriteRequest {
             image_edits: bald_output_image_edits::ImageEdits {
                 rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
-                clear_dynamic_places: !bald_elf_link_options::apply_dynamic_relocs(args, arch),
                 arm_exidx: arch.is_arm(),
                 // Link options allow a big-endian ARM image only as BE8.
                 arm_be8: arch == bald_elf::Arch::ArmBe,
             },
+            apply_dynamic_relocs: bald_elf_link_options::apply_dynamic_relocs(args, arch),
             output_transaction,
             storage: input_context.storage(),
             cache: input_context.cache_recorder(),

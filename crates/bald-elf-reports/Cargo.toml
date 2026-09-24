@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }

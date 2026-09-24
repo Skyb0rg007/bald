@@ -1,8 +1,9 @@
 use anyhow::{Context, Result, bail};
 use bald_elf::Arch;
-use bald_input_types::SymbolValue;
+use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
+use bald_output_apply_types::{RelocationLayout, UnappliedPlaces};
 use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
@@ -20,6 +21,59 @@ pub struct GotLayout<'view, 'link> {
     pub no_loader: bool,
     /// `_DYNAMIC`, or zero in a static image: s390x's and SPARC's GOT[0].
     pub dynamic_addr: u64,
+    /// `--no-apply-dynamic-relocs`: address slots the loader fills stay zero.
+    pub unapplied: Option<UnappliedPlaces<'view>>,
+    pub global_flags: &'view [u8],
+    pub files: &'view [FileRef<'link>],
+    pub pie: bool,
+}
+
+impl<'view, 'link> GotLayout<'view, 'link> {
+    pub fn of(
+        relocation: RelocationLayout<'view, 'link>,
+        got_sec: Option<OutputSectionId>,
+    ) -> Self {
+        let dynamic = relocation.dynamic.as_ref();
+        Self {
+            arch: relocation.arch,
+            outsecs: relocation.outsecs,
+            got_sec,
+            got: relocation.got,
+            values: relocation.values,
+            tls_base: relocation.tls_vaddr,
+            tp_addr: relocation.tp_addr,
+            shared: relocation.shared,
+            preemptible: dynamic.map(|dynamic| dynamic.preemptible),
+            no_loader: dynamic.is_none_or(|dynamic| !dynamic.loader),
+            dynamic_addr: relocation.dynamic_addr,
+            unapplied: relocation.unapplied,
+            global_flags: relocation.global_flags,
+            files: relocation.files,
+            pie: relocation.pie,
+        }
+    }
+
+    /// Whether the dynamic writer gives the address slot of `target` a
+    /// record — GLOB_DAT for an import, else RELATIVE for a base-relative
+    /// target of a PIE or library unless RELR takes it — that the loader
+    /// fills without reading the slot.
+    fn loader_fills(&self, imports: &GlobalSet, target: GotTarget) -> bool {
+        let Some(unapplied) = self.unapplied else {
+            return false;
+        };
+        let relative = self.pie && !unapplied.relr;
+        match target {
+            GotTarget::Global(global) => {
+                imports.contains(&global)
+                    || (relative
+                        && self.global_flags[global.index()] & bald_reloc_scan::GF_BASE_REL != 0)
+            }
+            GotTarget::Local(file, symbol) => {
+                let symbol = &self.files[file.index()].symbols[symbol.index()];
+                relative && !symbol.is_abs() && !symbol.is_undef()
+            }
+        }
+    }
 }
 
 pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '_>) -> Result<()> {
@@ -89,12 +143,19 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     if layout.arch.is_ppc64() && section_size >= word {
         put(output, section_start, output_section.addr + 0x8000);
     }
+    let imports = layout
+        .unapplied
+        .map(|unapplied| GlobalSet::from_slice(unapplied.glob_dat, resolution.globals.len()));
     for &(entry, got_offset) in &layout.got.entries {
         // The preflight above proved that every emitted offset and its
         // complete write fit this output section. A direct cast keeps the
         // emission loop branch-free on both ELF classes.
         let output_offset = || section_start + got_offset as usize;
         match entry {
+            GotEntry::Addr(target)
+                if imports
+                    .as_ref()
+                    .is_some_and(|imports| layout.loader_fills(imports, target)) => {}
             GotEntry::Addr(target) => put(output, output_offset(), target_value(target)),
             GotEntry::TpOff(target) => {
                 if !(layout.shared || dynamic_target(target)) {

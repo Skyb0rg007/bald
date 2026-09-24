@@ -122,6 +122,9 @@ pub struct WriteRequest<'a, 'link> {
     pub layout: &'a Layout<'link>,
     pub strip_all: bool,
     pub image_edits: ImageEdits,
+    /// `--[no-]apply-dynamic-relocs`: whether a RELA dynamic relocation's
+    /// place also holds the value the loader will put there.
+    pub apply_dynamic_relocs: bool,
     pub dynamic_linker: &'a str,
     /// Pre-compressed `.debug_*` section blobs (Chdr + zlib stream), keyed by
     /// output-section index. Empty unless --compress-debug-sections=zlib. The
@@ -203,6 +206,7 @@ struct ParallelWriteInputs<'a, 'link> {
     layout: &'a Layout<'link>,
     interp_path: &'a str,
     image_edits: ImageEdits,
+    apply_dynamic_relocs: bool,
 }
 
 struct ContentWritePlan<'a> {
@@ -256,6 +260,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 layout,
                 interp_path,
                 image_edits,
+                apply_dynamic_relocs,
             },
         content: content_plan,
         tail: tail_plan,
@@ -276,8 +281,10 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         && rayon::current_num_threads() >= 8
         && !layout.target.arch.big_endian();
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
-    // Image edits change bytes after the copy, so they digest afterwards.
-    let early_digest_discard = hash_id && mode.streaming_write && !image_edits.any();
+    // Image edits change bytes after the copy, so those bytes digest
+    // afterwards. Code is digested last anyway: an edit of code alone keeps
+    // the streaming digest of everything else.
+    let early_digest_discard = hash_id && mode.streaming_write && !image_edits.outside_code();
     let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = if early_digest_discard {
         (0..boundary_chunk)
             .map(|_| std::sync::Mutex::new(None))
@@ -342,7 +349,11 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         cache,
                         files,
                         resolution,
-                        layout: bald_output_content::ContentLayout::from_layout(layout, files),
+                        layout: bald_output_content::ContentLayout::from_layout(
+                            layout,
+                            files,
+                            apply_dynamic_relocs,
+                        ),
                     },
                     plan: bald_output_content::CopyPlan {
                         jobs: content_plan.jobs,
@@ -402,11 +413,22 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     };
     let ((content_res, dyn_eh_res, content_partials), tail_partials) = rayon::join(
         || {
-            let (mut content_res, dyn_eh_res) = rayon::join(content_side, dyn_eh_side);
+            // What the image edits learn from the inputs overlaps the copy.
+            let ((mut content_res, dyn_eh_res), prepared) = rayon::join(
+                || rayon::join(content_side, dyn_eh_side),
+                || {
+                    image_edits
+                        .any()
+                        .then(|| image_edits.prepare(files, resolution, layout))
+                },
+            );
             // SAFETY: the tail arm writes only at or past `symtab_off`.
             let content = unsafe { content_view.as_mut_slice() };
-            if image_edits.any() && content_res.is_ok() && dyn_eh_res.is_ok() {
-                content_res = image_edits.apply(content, files, resolution, layout);
+            if let Some(prepared) = prepared
+                && content_res.is_ok()
+                && dyn_eh_res.is_ok()
+            {
+                content_res = image_edits.apply(content, files, resolution, layout, &prepared);
             }
             if hash_id
                 && let Err(error) =
@@ -535,6 +557,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         layout,
         strip_all: strip,
         image_edits,
+        apply_dynamic_relocs,
         dynamic_linker: interp_path,
         debug_blobs,
         prepared_output,
@@ -736,6 +759,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
             layout,
             interp_path,
             image_edits,
+            apply_dynamic_relocs,
         },
         content: ContentWritePlan {
             jobs: &jobs,

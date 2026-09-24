@@ -62,6 +62,74 @@ pub fn apply_relocations<'link>(
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
 ) -> Result<()> {
+    apply_section(job, dst, obj, resolution, layout, src)?;
+    match layout.unapplied {
+        Some(unapplied) => clear_dynamic_places(job, dst, obj, resolution, layout, unapplied),
+        None => Ok(()),
+    }
+}
+
+/// `--no-apply-dynamic-relocs`: zero the words of this section that a RELA
+/// dynamic relocation fills, as soon as the section is written, so the
+/// build-id digest can still take it while the image is being copied.
+/// Exactly the sites `bald_output_dyn` writes a record for: base-relative
+/// ones in a PIE or library unless RELR takes them, and those bound to an
+/// interposable symbol.
+#[cold]
+fn clear_dynamic_places(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    unapplied: bald_output_apply_types::UnappliedPlaces<'_>,
+) -> Result<()> {
+    let Some(dynamic) = &layout.dynamic else {
+        return Ok(());
+    };
+    let (file, section) = (job.section.file(), job.section.section());
+    let sites = &unapplied.abs64_sites[file.index()];
+    let first = sites.partition_point(|site| site.section() < section);
+    let mut sites = sites[first..]
+        .iter()
+        .take_while(|site| site.section() == section)
+        .peekable();
+    if sites.peek().is_none() {
+        return Ok(());
+    }
+    let relas = obj.relas_for(section.index())?;
+    for site in sites {
+        let rela = &relas[site.relocation().index()];
+        let target = bald_input_types::InputSymbolId::new(
+            file,
+            bald_input_types::SymbolId::from_u32(rela.sym()),
+        );
+        let recorded = if bald_reloc::base_relative_target_cached(
+            obj,
+            resolution,
+            layout.global_flags,
+            target,
+        ) {
+            layout.pie && !unapplied.relr
+        } else {
+            bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
+        };
+        let at = rela.r_offset as usize;
+        if recorded && let Some(place) = dst.get_mut(at..at + 8) {
+            place.fill(0);
+        }
+    }
+    Ok(())
+}
+
+fn apply_section<'link>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &RelocationLayout<'_, 'link>,
+    src: &'link [u8],
+) -> Result<()> {
     // RISC-V processes a section as a unit (its PC-relative low parts must
     // look up the paired high part), so it takes an entirely separate path.
     if layout.arch.is_riscv() {
@@ -224,6 +292,15 @@ fn apply_relocations_arch<
     // PLT routing applies only when emitting a shared library; hoist the
     // Option + flag probe out of the per-relocation PC32/PLT32 arm.
     let shared_dyn = layout.dynamic.as_ref().filter(|dynamic| dynamic.shared);
+    // Calls to undefined weak functions route through a PLT entry only in a
+    // dynamic executable, and only code makes calls: decide once per job so
+    // the value-0 relocations every debug section is full of never pay the
+    // out-of-line routing probe.
+    let weak_calls = layout
+        .dynamic
+        .as_ref()
+        .is_some_and(|dynamic| !dynamic.shared)
+        && obj.sections[shndx].sh_flags & bald_elf::SHF_EXECINSTR != 0;
     // DTP (what __tls_get_addr would return for offset 0) is the start of
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
     let dtp = layout.tls_vaddr as i64;
@@ -319,7 +396,9 @@ fn apply_relocations_arch<
         let mut s = value as i64;
         // A call to an undefined weak symbol the loader may still bind goes
         // through its PLT entry; only such a symbol has value 0 and an entry.
-        if s == 0
+        if weak_calls
+            && s == 0
+            && !is_merge
             && let Some(address) = bald_output_apply_routing::weak_call_plt(
                 obj, resolution, layout, job, sym_idx, rtype,
             )
