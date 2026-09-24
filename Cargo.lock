@@ -31,6 +31,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-types",
  "bald-bumpalloc",
+ "bald-chroot",
  "bald-coff",
  "bald-dynamic-library",
  "bald-elf",
@@ -68,6 +69,7 @@ dependencies = [
  "bald-reproduce",
  "bald-response",
  "bald-route",
+ "bald-run-wrapper",
  "bald-subprocess",
  "bald-test-support-base",
  "bald-test-support-dynamic",
@@ -148,6 +150,7 @@ dependencies = [
  "bald-args-state",
  "bald-args-types",
  "bald-args-values",
+ "bald-chroot",
  "bald-elf",
  "bald-error",
  "bald-version-script",
@@ -191,6 +194,7 @@ dependencies = [
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
+ "bald-chroot",
 ]
 
 [[package]]
@@ -223,6 +227,7 @@ dependencies = [
  "bald-args-values",
  "bald-balanced-order-types",
  "bald-call-graph-types",
+ "bald-chroot",
  "bald-temporal-profile",
 ]
 
@@ -249,6 +254,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-values",
+ "bald-chroot",
  "bald-error",
  "bald-script",
  "bald-script-sections",
@@ -433,6 +439,10 @@ version = "0.1.0"
 
 [[package]]
 name = "bald-call-graph-types"
+version = "0.1.0"
+
+[[package]]
+name = "bald-chroot"
 version = "0.1.0"
 
 [[package]]
@@ -655,6 +665,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-diagnostics",
+ "bald-chroot",
  "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",
@@ -876,6 +887,9 @@ dependencies = [
 [[package]]
 name = "bald-env"
 version = "0.1.0"
+dependencies = [
+ "bald-chroot",
+]
 
 [[package]]
 name = "bald-error"
@@ -1274,6 +1288,7 @@ dependencies = [
  "bald-ar",
  "bald-args",
  "bald-args-common",
+ "bald-chroot",
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
@@ -1293,6 +1308,7 @@ name = "bald-input-libsearch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-chroot",
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-storage",
@@ -1305,6 +1321,7 @@ name = "bald-input-load"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-chroot",
  "bald-input-cache-state",
  "bald-input-name",
  "bald-input-storage",
@@ -4545,6 +4562,7 @@ name = "bald-reproduce"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-chroot",
  "bald-output-io",
  "rustc-hash",
 ]
@@ -4696,6 +4714,14 @@ dependencies = [
  "bald-input-types",
  "bald-pool-topology",
  "bald-timing",
+]
+
+[[package]]
+name = "bald-run-wrapper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
 ]
 
 [[package]]

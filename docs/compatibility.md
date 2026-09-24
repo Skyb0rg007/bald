@@ -533,6 +533,63 @@ its IAT slot.
   `response.txt` that re-runs it: unpack it anywhere and `bald @response.txt`
   is the same link, byte for byte. Written for a failed link too, which is
   the one worth sending to someone else
+- **`--repro`** (mold's spelling) writes that same archive to
+  `<output>.repro.tar`, the name mold uses, with its members under
+  `<output>.repro/`. The layout inside is bald's (lld's), not mold's: mold
+  stores a response file that re-enters the original directory with `-C` and
+  `--chroot`, while bald rewrites the response file's paths to the archived
+  copies, so `bald @response.txt` in the unpacked directory replays the link
+  byte for byte. `--repro` and `--chroot` are left out of the replayed
+  command line. An explicit `--reproduce=FILE` takes precedence
+- **`--chroot DIR`** (also `--chroot=DIR`), as in mold, is not chroot(2):
+  every absolute path the link opens — direct inputs, `-L` directories and
+  what `-l` finds in them, `DT_NEEDED`/`-rpath-link` lookups, linker-script
+  `INPUT`/`GROUP` names, and the linker, version and dynamic-list scripts
+  and symbol files the argument parser reads — is looked up under `DIR`,
+  after lexically cleaning it so `..` stops at `DIR`. An absolute `-o`,
+  `-Map`, `--dependency-file` or `--separate-debug-file` path is written
+  under `DIR` too; relative paths stay relative to the working directory
+  (mold also prefixes a *relative* `-Map`/`--dependency-file`, which bald
+  does not). The root applies wherever the option appears on the command
+  line. Paths keep their logical spelling everywhere else, so `--sysroot`,
+  `=`/`$SYSROOT` names, `--verbose`, the dependency file's prerequisites and
+  a `--reproduce` archive all name `/usr/lib/...`, not `DIR/usr/lib/...`
+  (mold's dependency file lists the rebased input paths). The warm-relink
+  cache is disabled under `--chroot`, since it proves inputs by host path.
+  Symlinks inside `DIR` resolve as the host resolves them
+- **`-run COMMAND ARGS...`** / `--run` (mold's wrapper mode, only as the
+  first argument) runs `COMMAND` with an `LD_PRELOAD` shim that turns every
+  `exec*`/`posix_spawn*` of `ld`, `ld.bfd`, `ld.gold`, `ld.lld`, `ld.mold`
+  — and, unlike mold, their `<triple>-` prefixed cross variants — into an
+  exec of this bald (`$BALD_PATH`) with the same arguments; set
+  `BALD_WRAPPER_DEBUG=1` to trace what it sees. This is what reaches gcc's
+  `collect2`, which runs the binutils `ld` beside the compiler rather than
+  the first `ld` in `PATH`. `bald -run ld ...` runs bald directly. The shim
+  is C (it defines the variadic `execl` family), compiled by
+  `crates/bald-run-wrapper/build.rs` with the target's C compiler and
+  embedded in the binary; at run time it is written once to
+  `$XDG_RUNTIME_DIR` (or a private `$TMPDIR/bald-<uid>`) under a content-hash
+  name. A bald built without a C compiler for its target reports `-run` as
+  unavailable. Statically linked drivers ignore `LD_PRELOAD`; for those, a
+  symlink named `ld` to bald ahead of the driver's search path is the
+  alternative, since bald accepts GNU ld's command line
+- **`--perf`** is mold's request for its per-pass timers; bald prints its
+  per-phase timers, the same report as `--stats`
+- **`--fork`/`--no-fork`**: bald forks by default (the parent returns as
+  soon as the output is complete and the child tears down); `--fork`
+  restores that after a `--no-fork`
+- **`--quick-exit`** (the default) leaves through bald's fast exit, which on
+  a large link discards the link's arenas and heap in parallel and exits
+  without running exit handlers. **`--no-quick-exit`** returns from `main`
+  through `exit(3)` instead, so `atexit` handlers and library destructors run
+  — what a profiler, coverage runtime or leak checker loaded into bald needs.
+  The output is the same either way
+- **`--detach`/`--no-detach`** are accepted and write the same files. mold's
+  `--detach` releases the build before writing the separate debug file; in
+  bald the `.gnu_debuglink` CRC is computed from the finished debug image,
+  so the image is complete before the main output is final and all a detach
+  could move is the file write — whose failure could then no longer be
+  reported. bald always writes the debug file before the build is released
 - **Shake the layout to find what depends on it**: `--reverse-sections` and
   `--shuffle-sections[=SEED]` disturb the order of input sections inside
   their output section, leaving alone the orders that are contracts (the
