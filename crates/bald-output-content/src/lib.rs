@@ -5,7 +5,7 @@ use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{MergeWritePlan, OutputSectionId};
 use bald_layout_types::Layout;
-use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout};
+use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout, UnappliedPlaces};
 use bald_output_build::DebugBlob;
 use bald_output_patch::DigestPartial;
 use bald_output_synthetic::{
@@ -49,8 +49,15 @@ pub struct ContentLayout<'a, 'link> {
 }
 
 impl<'a, 'link> ContentLayout<'a, 'link> {
-    pub fn from_layout(layout: &'a Layout<'link>, files: &'a [FileRef<'link>]) -> Self {
-        let relocation = RelocationLayout::from_layout(layout).with_files(files);
+    /// `apply_dynamic_relocs` false: the writers leave zero where a RELA
+    /// dynamic relocation's loader fills in the value.
+    pub fn from_layout(
+        layout: &'a Layout<'link>,
+        files: &'a [FileRef<'link>],
+        apply_dynamic_relocs: bool,
+    ) -> Self {
+        let mut relocation = RelocationLayout::from_layout(layout).with_files(files);
+        relocation.unapplied = UnappliedPlaces::of(layout).filter(|_| !apply_dynamic_relocs);
         Self {
             relocation,
             icf_folded: &layout.sections.icf_folded,
@@ -72,6 +79,9 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 pic: layout.image.pie || layout.dynamic.shared,
                 got_base: layout.synthetic.got_base,
                 ibt: layout.metadata.x86_ibt,
+                // Every IFUNC slot has an IRELATIVE record, static or not.
+                unapplied: !apply_dynamic_relocs
+                    && (sections.rela_iplt.is_some() || layout.dynamic.info.is_some()),
             }),
             notes: NoteLayout {
                 arch: layout.target.arch,
@@ -117,26 +127,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
     }
 
     fn got(self) -> got::GotLayout<'a, 'link> {
-        got::GotLayout {
-            arch: self.relocation.arch,
-            outsecs: self.relocation.outsecs,
-            got_sec: self.got_sec,
-            got: self.relocation.got,
-            values: self.relocation.values,
-            tls_base: self.relocation.tls_vaddr,
-            tp_addr: self.relocation.tp_addr,
-            shared: self.relocation.shared,
-            preemptible: self
-                .relocation
-                .dynamic
-                .as_ref()
-                .map(|dynamic| dynamic.preemptible),
-            no_loader: self
-                .relocation
-                .dynamic
-                .is_none_or(|dynamic| !dynamic.loader),
-            dynamic_addr: self.relocation.dynamic_addr,
-        }
+        got::GotLayout::of(self.relocation, self.got_sec)
     }
 }
 

@@ -19,6 +19,7 @@ use bald_layout_placement::Deletions;
 use bald_layout_types::Layout;
 
 use bald_layout_errata as errata;
+use bald_layout_errata::ErrataLayout;
 use bald_layout_relax as relax;
 use bald_layout_veneer as veneer;
 use bald_reloc_scan_ppc32::calls::Calls;
@@ -229,7 +230,9 @@ fn compute_inner<'link>(
             .saturating_mul(2)
             >= retry.aarch64_branch_range.unsigned_abs();
     // Erratum stubs take another build whenever a site exists, and possibly
-    // several, so those links keep the binning too, and copy it each time.
+    // several, so a long link keeps its copy of the binning and copies it
+    // each time. A short one bins again only once a scan finds a site: most
+    // find none, and copying for them cost more than the scan.
     let errata = match retry.arch {
         Arch::Aarch64 | Arch::Aarch64Be => retry.errata,
         _ => Errata::default(),
@@ -250,8 +253,7 @@ fn compute_inner<'link>(
         })
         .flatten();
     let mut retained = Retained {
-        prepared: (long || errata.any() || rebin.is_some())
-            .then(|| prepared.duplicate(plan.build_inputs.storage)),
+        prepared: (long || rebin.is_some()).then(|| prepared.duplicate(plan.build_inputs.storage)),
         keep: errata.any(),
     };
     // A layout retained for thunk planning only needs addresses; the
@@ -321,16 +323,22 @@ fn compute_inner<'link>(
     }
     // Stubs move the code after them, which can make new erratum 843419
     // sequences: lay out again until a scan finds no new site.
-    let range = retry.aarch64_branch_range;
-    loop {
-        let binned = retained
-            .prepared
-            .as_ref()
-            .ok_or_else(|| bald_error::internal("aarch64 erratum passes lost their binning"))?;
-        if !patches.scan(files, errata_view(&layout), &binned.bin, errata, range)? {
-            break;
-        }
-        let prepared = retained.take(&mut layout, plan.build_inputs.storage);
+    while patches.scan(files, ErrataLayout::of(&layout), errata)? {
+        let prepared = match retained.take(&mut layout, plan.build_inputs.storage) {
+            Some(prepared) => prepared,
+            None => prepare(
+                diagnostics,
+                cache,
+                &plan.build_inputs,
+                &plan.build_options,
+                resolution,
+                &Deletions::default(),
+                None,
+                relr_size_hint,
+            )?,
+        };
+        let range = retry.aarch64_branch_range;
+        patches.plan(files, ErrataLayout::of(&layout), &prepared.bin, range)?;
         let stubs = Stubs {
             islands: &veneer::Islands::default(),
             patches: &patches,
@@ -340,7 +348,7 @@ fn compute_inner<'link>(
             cache,
             plan,
             resolution,
-            prepared,
+            Some(prepared),
             stubs,
             long,
             relr_size_hint,
@@ -356,7 +364,7 @@ fn compute_inner<'link>(
             relr_size_hint,
         )?;
     }
-    layout.relocations.erratum_patches = patches.resolve(files, errata_view(&layout))?;
+    layout.relocations.erratum_patches = patches.resolve(files, ErrataLayout::of(&layout))?;
     Ok(layout)
 }
 
@@ -522,14 +530,6 @@ fn veneer_view<'view, 'link>(
                 layout.target.arch == Arch::Ppc64V1,
             )
         }),
-    }
-}
-
-fn errata_view<'view, 'link>(layout: &'view Layout<'link>) -> errata::ErrataLayout<'view, 'link> {
-    errata::ErrataLayout {
-        outsecs: &layout.sections.outsecs,
-        placements: &layout.sections.placements,
-        icf_folded: &layout.sections.icf_folded,
     }
 }
 

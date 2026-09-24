@@ -45,10 +45,8 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
     ) -> Option<Self> {
         let exact = !options.relocatable
             && options.script.is_none()
-            && options.unique.is_none()
             && !options.incremental
             && !options.zero_to_bss
-            && !options.keep_text_section_prefix
             && finish.symbol_order.is_empty()
             && finish.call_graph_order.is_empty()
             && !(finish.call_graph_profile_sort && files.iter().any(|f| f.has_cg_profile))
@@ -83,6 +81,7 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
                     self.discarded,
                     self.options.debug,
                     self.options.script,
+                    self.options.keep_text_section_prefix,
                 )?;
                 self.class.get_or_init(|| class)
             }

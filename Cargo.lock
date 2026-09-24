@@ -99,6 +99,7 @@ name = "bald-aarch64-errata"
 version = "0.1.0"
 dependencies = [
  "bald-aarch64-encoding",
+ "memchr",
 ]
 
 [[package]]
@@ -1007,6 +1008,7 @@ dependencies = [
  "bald-output-io",
  "bald-resolve-extract-types",
  "bald-resolve-types",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -2340,6 +2342,7 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-types",
  "rayon",
  "rustc-hash",
 ]
@@ -3861,11 +3864,13 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
+ "bald-output-apply-types",
  "bald-output-bytes",
  "bald-output-io",
  "bald-output-patch",
  "bald-parallel-write",
  "bald-performance-policy",
+ "bald-reloc-scan",
  "bald-resolve-types",
  "libc",
  "rayon",
@@ -4030,13 +4035,10 @@ dependencies = [
  "anyhow",
  "bald-arm-be8",
  "bald-arm-exidx",
- "bald-elf",
  "bald-input-types",
- "bald-layout-merge-types",
  "bald-layout-types",
  "bald-output-endbr",
  "bald-resolve-types",
- "rayon",
 ]
 
 [[package]]
@@ -5350,6 +5352,7 @@ dependencies = [
  "anyhow",
  "bald-chroot",
  "bald-output-io",
+ "rayon",
  "rustc-hash",
 ]
 

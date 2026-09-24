@@ -460,8 +460,9 @@ its IAT slot.
   table it is told is writable), and there is no `DT_DEBUG`, as in mold and
   lld. `--no-apply-dynamic-relocs` leaves zero at every place a RELA
   dynamic relocation fills (not JUMP_SLOT's lazy-binding target, not RELR
-  places), matching mold byte for byte on the loader-filled words;
-  `--apply-dynamic-relocs` writes the link-time values, the default except
+  places), matching mold byte for byte on the loader-filled words, which
+  the writers leave zero as they go, so the build-id is still digested
+  while the image is written; `--apply-dynamic-relocs` writes the link-time values, the default except
   on riscv64 and sparc64. It is refused on i386, whose REL records keep
   their addends in place, and `--apply-dynamic-relocs` is refused on
   sparc64, whose loader adds the place's contents to the addend. `--zero-to-bss` and `--no-apply-dynamic-relocs` turn the

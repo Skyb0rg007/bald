@@ -12,7 +12,7 @@ use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
     DebugOutput, SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible,
     incremental_slot, is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section,
-    name_irrelevant_type, output_name_from, section_disposition,
+    name_irrelevant_type, orphan_output_name, section_disposition,
 };
 use bald_layout_bin_script::ContribRank;
 use bald_layout_placement::Deletions;
@@ -134,6 +134,8 @@ pub struct PreFile<'link> {
     /// GNU warning records found in the same section-name walk. The section
     /// identity lets the later pack step apply any GC-expanded discard mask.
     pub warning_secs: &'link [(SectionId, LinkWarning<'link>)],
+    /// `-z keep-text-section-prefix`, for names the pack step recomputes.
+    pub keep_text_prefix: bool,
 }
 
 /// What layout will do with a section, decided by the name-heavy half of
@@ -260,13 +262,22 @@ pub fn classify_all<'link>(
     discarded: &[Option<Vec<bool>>],
     strip_debug: DebugOutput,
     script: Option<&bald_script_sections::Sections>,
+    keep_text_prefix: bool,
 ) -> Result<Option<PreClass<'link>>> {
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
     if !bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections) {
         return Ok(None);
     }
     let per_file = par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
-        prepass_file(storage, obj, discarded[fi].as_deref(), strip_debug, script)
+        let discarded = discarded[fi].as_deref();
+        prepass_file(
+            storage,
+            obj,
+            discarded,
+            strip_debug,
+            script,
+            keep_text_prefix,
+        )
     }))?;
     Ok(Some(PreClass { per_file }))
 }
@@ -279,6 +290,7 @@ fn prepass_file<'link>(
     comdat_mask: Option<&[bool]>,
     strip_debug: DebugOutput,
     script: Option<&bald_script_sections::Sections>,
+    keep_text_prefix: bool,
 ) -> Result<PreFile<'link>> {
     const PACKED_SECTION_LIMIT: usize = 1 << 24;
     enum ActiveBuffer<'a> {
@@ -378,7 +390,10 @@ fn prepass_file<'link>(
                     retain_script_name(storage, &mut script_names, name),
                     ContribRank::named(rank)?,
                 ),
-                _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
+                _ => (
+                    orphan_output_name(obj.name, in_name, keep_text_prefix),
+                    ContribRank::ORPHAN,
+                ),
             };
             // Under a script the priority sort does not run: the script's
             // own SORT_BY_INIT_PRIORITY is what orders these.
@@ -454,6 +469,7 @@ fn prepass_file<'link>(
         priority_secs,
         link_order_secs,
         warning_secs,
+        keep_text_prefix,
     })
 }
 
@@ -483,6 +499,7 @@ pub fn pack_file<'link>(
         priority_secs,
         link_order_secs,
         warning_secs,
+        keep_text_prefix,
     } = pre;
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice(obj.sections.len(), SecClass::Dropped);
@@ -541,7 +558,10 @@ pub fn pack_file<'link>(
                             storage.with_arena(|arena| arena.aligned_copy(name)),
                             ContribRank::named(rank)?,
                         ),
-                        _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
+                        _ => (
+                            orphan_output_name(obj.name, in_name, keep_text_prefix),
+                            ContribRank::ORPHAN,
+                        ),
                     }
                 } else {
                     names[ni as usize]
@@ -638,7 +658,7 @@ pub struct FileBin<'link> {
 /// name chunks. Pure per-file work — runs in parallel across files.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the per-file worker intentionally receives eight independent narrow inputs"
+    reason = "the per-file worker intentionally receives nine independent narrow inputs"
 )]
 pub fn classify_file<'link>(
     storage: &'link LinkStorage,
@@ -649,6 +669,7 @@ pub fn classify_file<'link>(
     deletions: &Deletions,
     incremental: bool,
     script: Option<&bald_script_sections::Sections>,
+    keep_text_prefix: bool,
 ) -> Result<&'link mut FileBin<'link>> {
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice(obj.sections.len(), SecClass::Dropped);
@@ -769,7 +790,10 @@ pub fn classify_file<'link>(
                 retain_script_name(storage, &mut script_names, name),
                 ContribRank::named(rank)?,
             ),
-            _ => (output_name_from(obj.name, in_name), ContribRank::ORPHAN),
+            _ => (
+                orphan_output_name(obj.name, in_name, keep_text_prefix),
+                ContribRank::ORPHAN,
+            ),
         };
         if script.is_none() && (name == b".init_array" || name == b".fini_array") {
             priority_secs.push(SectionId::from_usize_unchecked(shndx));

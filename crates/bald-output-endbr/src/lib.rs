@@ -39,47 +39,11 @@ pub struct EndbrLayout<'a, 'link> {
     pub keep_addresses: &'a [u64],
 }
 
-/// Rewrite unreachable landing pads in `out`, the whole output image.
-pub fn rewrite(out: &mut [u8], layout: EndbrLayout<'_, '_>) -> Result<()> {
-    let (pad, nop) = match layout.arch {
-        Arch::X86_64 => (ENDBR64, NOPL),
-        Arch::Aarch64 | Arch::Aarch64Be => (BTI_C, NOP_A64),
-        _ => bail!("-z rewrite-endbr is supported only on x86-64 and aarch64"),
-    };
-    let image: &[u8] = out;
-    // Every global function head that currently holds a landing pad.
-    let mut candidates: Vec<usize> = layout
-        .files
-        .par_iter()
-        .enumerate()
-        .flat_map_iter(|(file, object)| {
-            let mut found = Vec::new();
-            for index in object.first_global..object.symbols.len() {
-                let symbol = &object.symbols[index];
-                if symbol.sym_type() != STT_FUNC || symbol.binding() == STB_LOCAL {
-                    continue;
-                }
-                if let Some(offset) = code_offset(
-                    layout,
-                    file,
-                    object.sym_real_section(index),
-                    symbol.st_value,
-                ) && image.get(offset..offset + 4) == Some(&pad[..])
-                {
-                    found.push(offset);
-                }
-            }
-            found
-        })
-        .collect();
-    if candidates.is_empty() {
-        return Ok(());
-    }
-    candidates.par_sort_unstable();
-    candidates.dedup();
-
-    // Heads something reaches by address: every relocation except a direct
-    // call, plus what the loader, the kernel or a veneer jumps to.
+/// The file offsets of the function heads something reaches by address,
+/// sorted: every relocation except a direct call, plus what the loader, the
+/// kernel or a veneer jumps to. Reads only the inputs and the layout, so it
+/// runs while the image is being written.
+pub fn referenced(layout: EndbrLayout<'_, '_>) -> Vec<usize> {
     let mut kept: Vec<usize> = layout
         .files
         .par_iter()
@@ -98,11 +62,46 @@ pub fn rewrite(out: &mut [u8], layout: EndbrLayout<'_, '_>) -> Result<()> {
     }
     kept.par_sort_unstable();
     kept.dedup();
+    kept
+}
 
-    for offset in candidates {
-        if kept.binary_search(&offset).is_err() {
-            out[offset..offset + 4].copy_from_slice(&nop);
-        }
+/// Rewrite unreachable landing pads in `out`, the whole output image;
+/// `kept` is what `referenced` found.
+pub fn rewrite(out: &mut [u8], layout: EndbrLayout<'_, '_>, kept: &[usize]) -> Result<()> {
+    let (pad, nop) = match layout.arch {
+        Arch::X86_64 => (ENDBR64, NOPL),
+        Arch::Aarch64 | Arch::Aarch64Be => (BTI_C, NOP_A64),
+        _ => bail!("-z rewrite-endbr is supported only on x86-64 and aarch64"),
+    };
+    let image: &[u8] = out;
+    // Every global function head that holds a landing pad nothing needs.
+    let unreached: Vec<usize> = layout
+        .files
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(file, object)| {
+            let mut found = Vec::new();
+            for index in object.first_global..object.symbols.len() {
+                let symbol = &object.symbols[index];
+                if symbol.sym_type() != STT_FUNC || symbol.binding() == STB_LOCAL {
+                    continue;
+                }
+                if let Some(offset) = code_offset(
+                    layout,
+                    file,
+                    object.sym_real_section(index),
+                    symbol.st_value,
+                ) && image.get(offset..offset + 4) == Some(&pad[..])
+                    && kept.binary_search(&offset).is_err()
+                {
+                    found.push(offset);
+                }
+            }
+            found
+        })
+        .collect();
+    for offset in unreached {
+        out[offset..offset + 4].copy_from_slice(&nop);
     }
     Ok(())
 }
@@ -193,7 +192,9 @@ fn code_offset(
         return None;
     }
     let (output, offset) = placed(layout, file, section)?;
-    if output.is_nobits() {
+    // Only executable output sections: the build-id digest may already
+    // have taken any other bytes (see `bald_output_image_edits`).
+    if output.is_nobits() || output.flags & SHF_EXECINSTR == 0 {
         return None;
     }
     usize::try_from(output.offset + offset + value).ok()
@@ -210,13 +211,12 @@ fn address_offset(outsecs: &[OutputSection], address: u64) -> Option<usize> {
         .and_then(|section| usize::try_from(section.offset + address - section.addr).ok())
 }
 
-/// Run the pass over a finished link's image.
-pub fn rewrite_image(
-    out: &mut [u8],
-    files: &[FileRef<'_>],
-    resolution: &Resolution<'_>,
-    layout: &bald_layout_types::Layout<'_>,
-) -> Result<()> {
+/// What the pass keeps in a finished link: see `referenced`.
+pub fn referenced_in<'link>(
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: &bald_layout_types::Layout<'link>,
+) -> Vec<usize> {
     let mut keep_globals = Vec::new();
     if let Some(dynamic) = &layout.dynamic.info {
         keep_globals.extend_from_slice(&dynamic.metadata.dynsyms);
@@ -235,16 +235,36 @@ pub fn rewrite_image(
             .iter()
             .map(|veneer| veneer.target),
     );
-    rewrite(
-        out,
-        EndbrLayout {
-            arch: layout.target.arch,
-            files,
-            resolution,
-            outsecs: &layout.sections.outsecs,
-            placements: &layout.sections.placements,
-            keep_globals: &keep_globals,
-            keep_addresses: &keep_addresses,
-        },
-    )
+    referenced(EndbrLayout {
+        keep_globals: &keep_globals,
+        keep_addresses: &keep_addresses,
+        ..view(files, resolution, layout)
+    })
+}
+
+/// Run the pass over a finished link's image, keeping `kept`.
+pub fn rewrite_image<'link>(
+    out: &mut [u8],
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: &bald_layout_types::Layout<'link>,
+    kept: &[usize],
+) -> Result<()> {
+    rewrite(out, view(files, resolution, layout), kept)
+}
+
+fn view<'a, 'link>(
+    files: &'a [FileRef<'link>],
+    resolution: &'a Resolution<'link>,
+    layout: &'a bald_layout_types::Layout<'link>,
+) -> EndbrLayout<'a, 'link> {
+    EndbrLayout {
+        arch: layout.target.arch,
+        files,
+        resolution,
+        outsecs: &layout.sections.outsecs,
+        placements: &layout.sections.placements,
+        keep_globals: &[],
+        keep_addresses: &[],
+    }
 }

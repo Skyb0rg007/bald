@@ -19,6 +19,8 @@ bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
 
 [lints]
 workspace = true

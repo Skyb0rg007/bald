@@ -44,6 +44,8 @@ pub struct PreLayoutOptions<'a> {
     pub strip_debug: bald_layout_bin_names::DebugOutput,
     pub prescan_merges: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
+    /// `-z keep-text-section-prefix`: see `bald_layout_bin_names`.
+    pub keep_text_section_prefix: bool,
 }
 
 pub struct ResolutionRequest<'a, 'link> {
@@ -190,6 +192,7 @@ pub fn run<'link>(
                 &discarded,
                 pre_layout.strip_debug,
                 pre_layout.script,
+                pre_layout.keep_text_section_prefix,
             )?
             else {
                 return Ok(None);

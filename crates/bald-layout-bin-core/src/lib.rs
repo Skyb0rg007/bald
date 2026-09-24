@@ -72,15 +72,13 @@ pub fn bin_core<'link>(
 ) -> Result<BinCore<'link>> {
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
     let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);
-    let mut core =
-        if !opts.relocatable && parallel && opts.unique.is_none() && !opts.keep_text_section_prefix
-        {
-            parallel::bin(
-                storage, cache, files, discarded, opts, deletions, pre, prescanned,
-            )
-        } else {
-            serial::bin(storage, files, discarded, opts, deletions)
-        }?;
+    let mut core = if !opts.relocatable && parallel && opts.unique.is_none() {
+        parallel::bin(
+            storage, cache, files, discarded, opts, deletions, pre, prescanned,
+        )
+    } else {
+        serial::bin(storage, files, discarded, opts, deletions)
+    }?;
     // A script places sections itself; its output sections stay whole.
     if opts.zero_to_bss && opts.script.is_none() {
         zero_to_bss::split_nobits(&mut core, files, deletions);

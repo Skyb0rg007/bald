@@ -6,11 +6,8 @@ edition.workspace = true
 [dependencies]
 bald-arm-be8 = { path = "../bald-arm-be8" }
 anyhow.workspace = true
-rayon.workspace = true
 bald-arm-exidx = { path = "../bald-arm-exidx" }
-bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-endbr = { path = "../bald-output-endbr" }
 bald-resolve-types = { path = "../bald-resolve-types" }
