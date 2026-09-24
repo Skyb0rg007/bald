@@ -15,16 +15,16 @@
 mod tls;
 
 use anyhow::{Result, bail};
-use bald_elf::{STT_GNU_IFUNC, STT_SECTION};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::*;
 use bald_input_types::{InputSymbolId, ObjectFile, SectionId, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
+use bald_ppc64_calls::Calls;
 use bald_reloc::got_target;
-use bald_reloc_scan::{GF_IFUNC, GF_INTERPOSABLE};
+use bald_reloc_scan::GF_INTERPOSABLE;
 use bald_reloc_scan_ppc64::{
-    TlsForm, gd_form, ie_form, ld_form, marker_insn, section_has_tls_markers,
+    TlsForm, gd_form, ie_form, ld_form, marker_insn, pcrel_marker, section_has_tls_markers,
 };
 use bald_resolve_types::Resolution;
 
@@ -75,6 +75,7 @@ pub(crate) struct Section<'a, 'link> {
     pub toc: i64,
     pub tp: i64,
     pub dtp: i64,
+    pub calls: Calls<'a, 'link>,
 }
 
 impl Section<'_, '_> {
@@ -147,58 +148,6 @@ impl Section<'_, '_> {
     pub(crate) fn tld_slot(&self) -> i64 {
         (self.layout.got_addr + self.layout.got.offset_of(GotEntry::TlsLdIndex)) as i64
     }
-
-    /// Where a call to `sym` goes, and whether it goes through a stub that
-    /// parks r2 in the caller's frame (so the caller must reload it). A
-    /// Power10 caller, which keeps no TOC pointer, takes the stub's
-    /// PC-relative twin instead, which saves nothing.
-    fn call_target(&self, rela: &Rela, sym: usize) -> Result<(i64, bool)> {
-        let notoc = rela.rtype() == R_PPC64_REL24_NOTOC;
-        let flags = self.flags(sym);
-        if flags & GF_INTERPOSABLE != 0
-            && let Some(global) = self.global(sym)
-            && let Some(dynamic) = self.layout.dynamic.as_ref()
-            && let Some(stub) = dynamic.plt_addr(self.layout.outsecs, global)
-        {
-            if notoc {
-                let twin = stub + plt_notoc_shift(dynamic.plt_map.len() as u64);
-                return Ok((twin as i64 + rela.r_addend, false));
-            }
-            return Ok((stub as i64 + rela.r_addend, true));
-        }
-        let symbol = &self.obj.symbols[sym];
-        let (ifunc, st_other) = if sym >= self.obj.first_global {
-            (flags & GF_IFUNC != 0, flags)
-        } else {
-            (symbol.sym_type() == STT_GNU_IFUNC, symbol.st_other)
-        };
-        let value = self.value_of(rela, sym)?;
-        if ifunc {
-            // The symbol's value is its `.iplt` address stub; a direct call
-            // takes the faster call stub for its kind of caller.
-            let count = self
-                .layout
-                .outsecs
-                .iter()
-                .find(|section| &*section.name == b".iplt")
-                .map_or(0, |section| iplt_count(section.size));
-            if notoc {
-                return Ok((value + iplt_notoc_shift(count) as i64, false));
-            }
-            return Ok((value + iplt_toc_shift(count) as i64, true));
-        }
-        if symbol.sym_type() == STT_SECTION {
-            return Ok((value, false));
-        }
-        let Some(local) = local_entry_offset(st_other) else {
-            bail!(self.err(
-                rela.rtype(),
-                sym,
-                "names a function whose local entry is reserved (7)"
-            ));
-        };
-        Ok((value + local as i64, false))
-    }
 }
 
 /// Apply every relocation of one input section.
@@ -220,10 +169,21 @@ pub fn apply_section<'link>(
         toc: (layout.got_addr + TOC_BIAS) as i64,
         tp: layout.tp_addr as i64,
         dtp: (layout.tls_vaddr + DTP_OFFSET) as i64,
+        calls: Calls::new(
+            resolution,
+            layout.values,
+            layout.global_flags,
+            layout.shared,
+            layout.outsecs,
+            layout.dynamic.as_ref().and_then(|dynamic| {
+                let plt = &layout.outsecs[dynamic.plt_sec?.index()];
+                Some((plt.addr + dynamic.plt_header_size, dynamic.plt_map))
+            }),
+        ),
     };
     let mut has_markers: Option<bool> = None;
     let mut relaxed_call = None;
-    for rela in relas {
+    for (index, rela) in relas.iter().enumerate() {
         let rtype = rela.rtype();
         if rtype == R_PPC64_NONE {
             continue;
@@ -354,13 +314,13 @@ pub fn apply_section<'link>(
                 let form = gd_form(layout.shared, s.interposable(sym), markers());
                 if form != TlsForm::Keep {
                     relaxed_call = Some(insn as u64);
-                    tls::gd_call(&s, dst, rela, sym, form)?;
+                    tls::gd_call(&s, dst, rela, sym, form, pcrel_marker(relas, index))?;
                 }
             }
             R_PPC64_TLSLD => {
                 if ld_form(layout.shared, markers()) != TlsForm::Keep {
                     relaxed_call = Some(insn as u64);
-                    tls::ld_call(dst, rela);
+                    tls::ld_call(dst, rela, pcrel_marker(relas, index));
                 }
             }
             R_PPC64_GOT_TPREL16_HA
@@ -520,13 +480,28 @@ pub(crate) fn put34(
 fn apply_call(s: &Section<'_, '_>, dst: &mut [u8], rela: &Rela, sym: usize, p: i64) -> Result<()> {
     let rtype = rela.rtype();
     let off = rela.r_offset as usize;
-    let (target, stub) = s.call_target(rela, sym)?;
+    let file = s.job.section.file().index();
+    let value = s.value_of(rela, sym)? as u64;
+    let Some(plan) = s.calls.plan(file, s.obj, rela, sym, value) else {
+        return Err(s.err(
+            rtype,
+            sym,
+            "names a function whose local entry is reserved (7)",
+        ));
+    };
     // A weak function nobody defined: the call is guarded and never runs,
     // so branch to the call itself rather than fail a range check.
-    let v = if target == 0 && s.obj.symbols[sym].is_undef() {
+    let v = if plan.target == 0 && s.obj.symbols[sym].is_undef() {
         0
+    } else if let Some(thunk) = s.layout.veneer_route.get(p as u64) {
+        thunk as i64 - p
+    } else if plan.forced.is_some() {
+        return Err(bald_error::internal(
+            s.err(rtype, sym, "needs a thunk the layout did not plan")
+                .to_string(),
+        ));
     } else {
-        target - p
+        plan.target as i64 - p
     };
     if !(-(1 << 25)..(1 << 25)).contains(&v) || v & 3 != 0 {
         return Err(s.err(rtype, sym, &format!("branch is out of range: {v:#x}")));
@@ -535,7 +510,7 @@ fn apply_call(s: &Section<'_, '_>, dst: &mut [u8], rela: &Rela, sym: usize, p: i
     write32(dst, off, (insn & !0x03ff_fffc) | (v as u32 & 0x03ff_fffc));
     // A tail call (`b`) has no slot and needs none: the stub saved the r2
     // its caller's caller will reload.
-    if stub && off + 8 <= dst.len() && read32(dst, off + 4) == NOP {
+    if plan.restore_r2 && off + 8 <= dst.len() && read32(dst, off + 4) == NOP {
         write32(dst, off + 4, LD_R2_24_R1);
     }
     Ok(())

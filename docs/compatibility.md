@@ -979,10 +979,27 @@ reader and an object whose e_flags say ELFv1 by name.
   local-exec. The Power10 PC-relative forms (`GOT_TLSGD_PCREL34` and
   friends) are rewritten the same way. A section whose calls lack markers is
   left as compiled.
-- **IFUNC** calls go through `.iplt` stubs of the PLT stubs' shape.
-  `IRELATIVE` records stay in `.rela.dyn` in every dynamic link: glibc's
-  ppc64 loader binds JMPREL lazily by index without reading it, so one there
-  would never run.
+- **IFUNC** calls go through `.iplt` stubs of the PLT stubs' shape. An
+  IFUNC's address is a third stub that finds its `.igot` slot through the
+  link register alone (`mflr r0; bl tail; .quad slot - here`), so a pointer
+  to it works from Power10 code and from other modules whatever their r2 —
+  where GNU ld puts an `IRELATIVE` on every such pointer instead. `IRELATIVE`
+  records stay in `.rela.dyn` in every dynamic link: glibc's ppc64 loader
+  binds JMPREL lazily by index without reading it, so one there would never
+  run.
+- **Power10 code** (`-mcpu=power10`, `R_PPC64_REL24_NOTOC` calls with no TOC
+  pointer and no `nop`) calls imports and IFUNCs through PC-relative twins of
+  the PLT and `.iplt` stubs (`pld r12, slot@pcrel; mtctr r12; bctr`), which
+  code for older processors never executes. It mixes with TOC code in one
+  image through thunks, as in mold: a Power10 call to a function that uses
+  the TOC enters its global entry with r12 set (`pla r12, f@pcrel; mtctr
+  r12; bctr`), and a TOC call to a Power10 function that may clobber r2
+  (local entry 1) saves r2 first (`std r2, 24(r1); b f`, the caller's `nop`
+  restoring it).
+- **Range-extension thunks** bridge `bl`s beyond ±32 MiB, planned with
+  aarch64's thunk islands: a TOC caller's long branch goes through r2
+  (`addis r12, r2, f@toc@ha; addi r12, r12, f@toc@l; mtctr r12; bctr`), a
+  Power10 caller's through `pla`.
 - **Relocations** cover what GCC and binutils emit for the medium and small
   code models: the 16-bit TOC, GOT, TP- and DTP-relative halves (`_LO`,
   `_HI`, `_HA`, `_DS`, `_HIGH*`), `REL24`/`REL14`, `REL16*`, `ADDR16*`,
@@ -1005,8 +1022,12 @@ bound; shared libraries with every TLS model, loaded by a bald-linked
 program; IFUNCs in static, PIE and lazily bound executables; C++ exceptions
 thrown across a library; LD_PRELOAD interposition of a library's call to its
 own export; copy relocations; `-Os` save/restore routines; `-r` output
-relinked by both bald and GNU ld; and GC plus ICF. The symbolic dynamic
-relocations of each output match GNU ld's for the same inputs.
+relinked by both bald and GNU ld; GC plus ICF; Power10 programs, static and
+dynamic, with PC-relative TLS rewritten in executables, and Power10 and TOC
+code calling each other directly (under `qemu -cpu power10`); and range
+thunks, with the branch range shrunk so ordinary programs need them. The
+symbolic dynamic relocations of each output match GNU ld's for the same
+inputs.
 
 ## WebAssembly
 

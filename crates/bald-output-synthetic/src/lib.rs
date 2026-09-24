@@ -28,8 +28,10 @@ pub struct IpltLayout<'a> {
 pub struct VeneerLayout<'a> {
     pub outsecs: &'a [OutputSection],
     pub veneers: &'a [Veneer],
-    /// 32-bit ARM thunks (two-state entries) rather than aarch64 veneers.
-    pub arm: bool,
+    /// 32-bit ARM thunks (two-state entries) and ppc64 ones (by kind as
+    /// well as target, see `bald_reloc_scan_ppc64::calls`) are not aarch64
+    /// veneers.
+    pub arch: Arch,
     /// Cortex-A53 erratum stubs, written once the moved instructions are
     /// relocated in place.
     pub patches: &'a [bald_aarch64_errata::Patch],
@@ -241,13 +243,25 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
     // the applier redirected here; the stub bridges the remaining distance
     // (up to ±4 GB). The file offset of each veneer address is found through
     // its (executable) output section.
+    // ppc64's far thunks reach from r2, the TOC pointer (`.got` + 0x8000).
+    let toc = (layout.arch == Arch::Ppc64)
+        .then(|| layout.outsecs.iter().find(|s| &*s.name == b".got"))
+        .flatten()
+        .map_or(0x8000, |got| got.addr + 0x8000);
     for veneer in layout.veneers {
         let (addr, target) = (veneer.address, veneer.target);
         let Some(o) = code_offset(layout.outsecs, addr) else {
             continue;
         };
-        if layout.arm {
+        if layout.arch == Arch::Arm {
             out[o..o + 16].copy_from_slice(&bald_elf_arm::branch::thunk_code(addr, target));
+            continue;
+        }
+        if layout.arch == Arch::Ppc64 {
+            // The layout refused a saving thunk that could not reach.
+            let (to, kind) = (target & !(1 << 63 | 3), target & 3);
+            let code = bald_output_plt_ppc64::thunk_code(addr, to, kind, toc);
+            out[o..o + 16].copy_from_slice(&code.unwrap_or([0; 16]));
             continue;
         }
         let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;
@@ -357,7 +371,7 @@ mod tests {
             VeneerLayout {
                 outsecs: &sections,
                 veneers: &[Veneer::new(128, 4096)],
-                arm: false,
+                arch: Arch::Aarch64,
                 patches: &[],
             },
         );

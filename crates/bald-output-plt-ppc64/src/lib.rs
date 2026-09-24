@@ -193,3 +193,44 @@ pub fn write_iplt_stub(
         write32(out, base + toc_tail as usize + 12, TRAP);
     }
 }
+
+/// The 16 bytes of a range-extension or interworking thunk at `addr`, from
+/// its key (see `bald_reloc_scan_ppc64::calls`); `None` when a saving thunk
+/// cannot reach its target with one `b`.
+pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> Option<[u8; 16]> {
+    let words: [u32; 4] = match kind {
+        // addis r12, r2, x@toc@ha; addi r12, r12, x@toc@l; mtctr r12; bctr
+        0 => {
+            let v = target.wrapping_sub(toc);
+            [
+                0x3d82_0000 | u32::from(ha(v)),
+                0x398c_0000 | u32::from(lo(v)),
+                MTCTR_R12,
+                BCTR,
+            ]
+        }
+        // pla r12, x@pcrel; mtctr r12; bctr
+        1 => {
+            let v = target.wrapping_sub(addr);
+            [
+                0x0610_0000 | ((v >> 16) as u32 & 0x3_ffff),
+                0x3980_0000 | (v as u32 & 0xffff),
+                MTCTR_R12,
+                BCTR,
+            ]
+        }
+        // std r2, 24(r1); b x
+        _ => {
+            let v = target.wrapping_sub(addr + 4) as i64;
+            if !(-(1 << 25)..(1 << 25)).contains(&v) {
+                return None;
+            }
+            [STD_R2_24_R1, branch(addr + 4, target), TRAP, TRAP]
+        }
+    };
+    let mut code = [0u8; 16];
+    for (at, word) in code.chunks_exact_mut(4).zip(words) {
+        at.copy_from_slice(&word.to_le_bytes());
+    }
+    Some(code)
+}

@@ -18,7 +18,7 @@
 
 mod bins;
 
-use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_ALLOC, SHF_EXECINSTR};
+use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_elf_arm::branch::thunk_target;
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_bin_types::Bin;
@@ -47,6 +47,9 @@ pub struct VeneerLayout<'view, 'link> {
     pub values: &'view [&'link [SymbolValue]],
     /// A 32-bit ARM link, whose thunks also change state.
     pub arm: Option<bald_elf_arm::branch::BranchContext>,
+    /// A ppc64 link, whose calls may need a thunk at any distance too (see
+    /// `bald_reloc_scan_ppc64::calls`); the key says which.
+    pub ppc64: Option<bald_ppc64_calls::Calls<'view, 'link>>,
 }
 
 #[derive(Clone, Copy)]
@@ -103,6 +106,17 @@ fn calls_into(
                     continue;
                 }
                 let sec_addr = osec.addr + placement.offset;
+                if let Some(ppc64) = layout.ppc64 {
+                    ppc64.section_calls(file_idx, obj, obj.relas_for(shndx)?, |at, target| {
+                        let site = sec_addr + at;
+                        calls.push(Call {
+                            out_sec,
+                            site,
+                            target,
+                        })
+                    })?;
+                    continue;
+                }
                 for rela in obj.relas_for(shndx)? {
                     if layout.arm.is_none()
                         && !matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26)
@@ -320,75 +334,6 @@ fn preceding_shift(groups: &IslandSection, offset: u64) -> u64 {
         .sum()
 }
 
-/// Count allocated sections containing an address with two binary searches.
-/// Debug outputs can contain many thousands of sections; rescanning all of
-/// them for each branch makes thunk planning quadratic in the input size.
-struct AllocatedRanges {
-    starts: Vec<u64>,
-    ends: Vec<u64>,
-    /// Output sections overlapping no other allocated section, where every
-    /// contained address is trivially unique.
-    isolated: Vec<bool>,
-}
-
-impl AllocatedRanges {
-    fn new(outsecs: &[OutputSection]) -> Self {
-        let mut starts = Vec::new();
-        let mut ends = Vec::new();
-        let mut ranges = Vec::new();
-        for (index, section) in outsecs.iter().enumerate() {
-            let end = section.addr.saturating_add(section.size);
-            if section.flags & SHF_ALLOC != 0 && section.addr < end {
-                starts.push(section.addr);
-                ends.push(end);
-                ranges.push((section.addr, end, index));
-            }
-        }
-        starts.sort_unstable();
-        ends.sort_unstable();
-        Self {
-            starts,
-            ends,
-            isolated: isolated(ranges, outsecs.len()),
-        }
-    }
-
-    fn unique(&self, target: u64) -> bool {
-        let begun = self.starts.partition_point(|&start| start <= target);
-        let ended = self.ends.partition_point(|&end| end <= target);
-        begun - ended == 1
-    }
-
-    /// Overlapping script sections must still be treated as cross-section
-    /// calls because their relative movement is not known.
-    fn local_target_offset(
-        &self,
-        output: OutputSectionId,
-        source: &OutputSection,
-        target: u64,
-    ) -> Option<u64> {
-        (source.flags & SHF_ALLOC != 0
-            && target >= source.addr
-            && target < source.addr.saturating_add(source.size)
-            && (self.isolated[output.index()] || self.unique(target)))
-        .then(|| target - source.addr)
-    }
-}
-
-/// For nonempty (start, end, index) ranges, whether each index overlaps no
-/// other range.
-fn isolated(mut ranges: Vec<(u64, u64, usize)>, len: usize) -> Vec<bool> {
-    ranges.sort_unstable();
-    let mut isolated = vec![false; len];
-    let mut reach = 0u64;
-    for (at, &(start, end, index)) in ranges.iter().enumerate() {
-        let next = ranges.get(at + 1).map_or(u64::MAX, |&(next, _, _)| next);
-        isolated[index] = start >= reach && next >= end;
-        reach = reach.max(end);
-    }
-    isolated
-}
-
 /// Build a grow-only thunk plan in a single forward scan of each executable
 /// output section. A real link keeps 1 MiB for each group's entries; the
 /// synthetic small-range tests reserve half their range instead.
@@ -415,7 +360,7 @@ pub fn plan(
     }) {
         return Ok(None);
     }
-    let allocated = AllocatedRanges::new(layout.outsecs);
+    let allocated = bald_veneer_ranges::AllocatedRanges::new(layout.outsecs);
     if u32::try_from(total).is_err() {
         return Err(bald_error::unsupported(
             "more than 4 billion aarch64 branch relocations",
@@ -812,54 +757,4 @@ fn group_routes(
         .collect();
     group_veneers.sort_unstable_by_key(|veneer| veneer.target);
     Ok((redirects, group_veneers))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{AllocatedRanges, isolated};
-
-    #[test]
-    fn isolation_matches_pairwise_overlap() {
-        let ranges = [
-            (0, 10),
-            (10, 20),
-            (12, 15),
-            (30, 40),
-            (35, 36),
-            (50, 60),
-            (50, 60),
-        ];
-        let indexed = ranges
-            .iter()
-            .enumerate()
-            .map(|(index, &(start, end))| (start, end, index))
-            .collect();
-        let actual = isolated(indexed, ranges.len());
-        for (index, &(start, end)) in ranges.iter().enumerate() {
-            let overlaps = ranges
-                .iter()
-                .enumerate()
-                .any(|(other, &(s, e))| other != index && s < end && start < e);
-            assert_eq!(actual[index], !overlaps, "range {index}");
-        }
-    }
-
-    #[test]
-    fn range_index_preserves_half_open_overlap_semantics() {
-        let ranges = [(0, 10), (10, 20), (12, 15), (12, 15), (30, u64::MAX)];
-        let mut index = AllocatedRanges {
-            starts: ranges.iter().map(|&(start, _)| start).collect(),
-            ends: ranges.iter().map(|&(_, end)| end).collect(),
-            isolated: Vec::new(),
-        };
-        index.starts.sort_unstable();
-        index.ends.sort_unstable();
-        for target in (0..40).chain([u64::MAX - 1, u64::MAX]) {
-            let count = ranges
-                .iter()
-                .filter(|&&(start, end)| start <= target && target < end)
-                .count();
-            assert_eq!(index.unique(target), count == 1, "address {target}");
-        }
-    }
 }

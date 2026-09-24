@@ -100,9 +100,9 @@ pub(crate) fn gd_call(
     rela: &Rela,
     sym: usize,
     form: TlsForm,
+    pcrel: bool,
 ) -> Result<()> {
     let insn = (rela.r_offset & !3) as usize;
-    let pcrel = rela.r_offset & 3 == 1;
     match (form, pcrel) {
         (TlsForm::InitialExec, true) => write32(dst, insn, ADD_R3_R3_R13),
         (TlsForm::InitialExec, false) => {
@@ -148,10 +148,10 @@ pub(crate) fn local_dynamic(
 }
 
 /// The marked `bl __tls_get_addr(x@tlsld)` of a rewritten sequence.
-pub(crate) fn ld_call(dst: &mut [u8], rela: &Rela) {
+pub(crate) fn ld_call(dst: &mut [u8], rela: &Rela, pcrel: bool) {
     let insn = (rela.r_offset & !3) as usize;
     write32(dst, insn, NOP);
-    if rela.r_offset & 3 == 0 {
+    if !pcrel {
         write32(dst, insn + 4, ADDI_R3_R3 | 0x1000);
     }
 }

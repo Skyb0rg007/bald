@@ -1565,6 +1565,7 @@ dependencies = [
  "bald-layout-types",
  "bald-layout-veneer",
  "bald-output-io",
+ "bald-ppc64-calls",
  "bald-reloc",
  "bald-resolve-types",
  "rayon",
@@ -2395,6 +2396,8 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-parallel-write",
+ "bald-ppc64-calls",
+ "bald-veneer-ranges",
  "bald-veneer-routes",
  "rayon",
  "rustc-hash",
@@ -3358,6 +3361,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
+ "bald-ppc64-calls",
  "bald-reloc",
  "bald-reloc-scan",
  "bald-reloc-scan-ppc64",
@@ -4743,6 +4747,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-ppc64-calls"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-elf-ppc64",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-types",
+ "bald-reloc-scan",
+ "bald-reloc-scan-ppc64",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-ppc64-save-restore"
 version = "0.1.0"
 dependencies = [
@@ -5162,6 +5183,14 @@ dependencies = [
  "bald-output-io",
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-veneer-ranges"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-layout-merge-types",
 ]
 
 [[package]]

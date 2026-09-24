@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-ppc64-calls = { path = "../bald-ppc64-calls" }
+bald-veneer-ranges = { path = "../bald-veneer-ranges" }
 bald-veneer-routes = { path = "../bald-veneer-routes" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-layout-placement = { path = "../bald-layout-placement" }

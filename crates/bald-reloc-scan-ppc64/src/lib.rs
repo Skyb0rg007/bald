@@ -11,6 +11,8 @@
 //! `R_PPC64_TLS` on the access that uses an initial-exec offset), and those
 //! markers are what make it safe to rewrite the sequence in an executable.
 
+pub mod calls;
+
 use anyhow::Result;
 use bald_elf::{SHF_ALLOC, STT_FUNC, STT_GNU_IFUNC};
 use bald_elf_abi::Rela;
@@ -90,6 +92,19 @@ pub fn section_has_tls_markers(relas: &[Rela]) -> bool {
 #[inline]
 pub fn marker_insn(r_offset: u64) -> u64 {
     r_offset & !3
+}
+
+/// Is the general- or local-dynamic call marked by `relas[at]` a Power10
+/// one? Its rewrite is a single instruction, since no TOC-restoring `nop`
+/// follows it. GNU as puts the marker on the `bl` and pairs it with
+/// `R_PPC64_REL24_NOTOC`; lld's convention is a marker one byte further on.
+pub fn pcrel_marker(relas: &[Rela], at: usize) -> bool {
+    let insn = marker_insn(relas[at].r_offset);
+    relas[at].r_offset & 3 == 1
+        || relas[at + 1..]
+            .iter()
+            .take_while(|rela| marker_insn(rela.r_offset) == insn)
+            .any(|rela| rela.rtype() == R_PPC64_REL24_NOTOC)
 }
 
 /// Is this relocation a direct `bl` whose target may need a stub?

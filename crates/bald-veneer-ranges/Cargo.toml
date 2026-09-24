@@ -1,0 +1,11 @@
+[package]
+name = "bald-veneer-ranges"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+
+[lints]
+workspace = true

@@ -31,6 +31,9 @@ struct Ppc {
     bdir: PathBuf,
     qemu: &'static str,
     sysroot: PathBuf,
+    /// The emulator models a Power10, which runs Power8/9 code as well.
+    power10: bool,
+    env: Vec<(&'static str, String)>,
 }
 
 fn setup() -> Option<Ppc> {
@@ -45,11 +48,17 @@ fn setup() -> Option<Ppc> {
         .and_then(Path::parent)
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("/usr/powerpc64le-linux-gnu"));
+    let power10 = Command::new(qemu)
+        .args(["-cpu", "help"])
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("power10"));
     Some(Ppc {
         t,
         bdir,
         qemu,
         sysroot,
+        power10,
+        env: Vec::new(),
     })
 }
 
@@ -84,6 +93,7 @@ impl Ppc {
             command.arg(format!("-B{}", bdir.display()));
         }
         let output = command
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
             .args(inputs)
             .args(args)
             .arg(format!("-L{}", self.t.dir.path().display()))
@@ -100,7 +110,11 @@ impl Ppc {
     }
 
     fn run(&self, exe: &Path) -> (Option<i32>, String) {
-        let output = Command::new(self.qemu)
+        let mut command = Command::new(self.qemu);
+        if self.power10 {
+            command.args(["-cpu", "power10"]);
+        }
+        let output = command
             .arg("-L")
             .arg(&self.sysroot)
             .env("LD_LIBRARY_PATH", self.t.dir.path())
@@ -686,4 +700,155 @@ fn elfv1_objects_are_refused() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// Power10 code (`-mcpu=power10`) keeps no TOC pointer: its calls are
+/// `R_PPC64_REL24_NOTOC` with no `nop` to restore r2, and it reaches data
+/// and thread-locals PC-relatively. Calls to imports take the PLT stubs'
+/// PC-relative twins; calls into the TOC code of a static libc take a thunk
+/// that enters the callee's global entry with r12 set; and the pcrel TLS
+/// sequences are rewritten like the TOC ones.
+#[test]
+fn power10_programs_run_static_and_dynamic() {
+    let Some(p) = setup() else { return };
+    if !p.power10 {
+        eprintln!("skipping: {} has no Power10 model", p.qemu);
+        return;
+    }
+    let hello = p.write("hello.c", HELLO);
+    let lib_src = p.write("tlslib.c", TLS_LIB);
+    let main_src = p.write("tlsmain.c", TLS_MAIN);
+    let ifunc = p.write("ifunc.c", IFUNC);
+    let p10 = ["-O2", "-mcpu=power10"];
+    let exe = p.build(
+        "p10_static",
+        GCC,
+        &[&p10[..], &["-static"]].concat(),
+        &[&hello],
+    );
+    p.expect(&exe, HELLO_OUT);
+    let exe = p.build("p10_pie", GCC, &p10, &[&hello]);
+    p.expect(&exe, HELLO_OUT);
+    p.build("libtls.so", GCC, &["-O2", "-fPIC", "-shared"], &[&lib_src]);
+    let exe = p.build(
+        "p10_tls",
+        GCC,
+        &[&p10[..], &["-ltls", "-lpthread"]].concat(),
+        &[&main_src],
+    );
+    p.expect(&exe, TLS_OUT);
+    let exe = p.build(
+        "p10_tls_static",
+        GCC,
+        &[&p10[..], &["-fPIC", "-static", "-lpthread"]].concat(),
+        &[&main_src, &lib_src],
+    );
+    p.expect(&exe, TLS_OUT);
+    for (out, flags) in [
+        ("p10_ifunc", &[][..]),
+        ("p10_ifunc_static", &["-static"][..]),
+    ] {
+        let exe = p.build(out, GCC, &[&p10[..], flags].concat(), &[&ifunc]);
+        p.expect(&exe, "ifunc 41 41 41 1");
+    }
+}
+
+/// Power10 and TOC code in one program, calling each other directly: the
+/// Power10 function (local entry 1) may clobber r2, so TOC code reaches it
+/// through a thunk that saves r2 first; the Power10 function reaches the
+/// TOC one through a thunk that sets r12 for its global entry.
+#[test]
+fn power10_and_toc_code_interwork() {
+    let Some(p) = setup() else { return };
+    if !p.power10 {
+        eprintln!("skipping: {} has no Power10 model", p.qemu);
+        return;
+    }
+    let compile = |name: &str, source: &str, flags: &[&str]| {
+        let src = p.write(name, source);
+        let obj = src.with_extension("o");
+        let output = Command::new(GCC)
+            .args(["-O2", "-c", "-o"])
+            .arg(&obj)
+            .arg(&src)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        obj
+    };
+    let p10 = compile(
+        "p10part.c",
+        r#"
+#include <stdio.h>
+#include <string.h>
+extern int toc_counter;
+int toc_side(int x);
+static char buffer[64];
+int p10_side(int x) {
+    snprintf(buffer, sizeof buffer, "p10:%d", x);
+    return (int)strlen(buffer) + toc_side(x) + toc_counter;
+}
+"#,
+        &["-mcpu=power10"],
+    );
+    let toc = compile(
+        "tocpart.c",
+        r#"
+#include <stdio.h>
+int toc_counter = 100;
+int p10_side(int x);
+__attribute__((noinline)) int toc_side(int x) { return x * 2 + toc_counter; }
+int main(void) {
+    int r = p10_side(5);
+    printf("mixed %d\n", r);
+    return r == 5 + 110 + 100 ? 0 : 1;
+}
+"#,
+        &[],
+    );
+    for (out, flags) in [("mixed", &[][..]), ("mixed_static", &["-static"][..])] {
+        let exe = p.build(out, GCC, flags, &[&toc, &p10]);
+        p.expect(&exe, "mixed 215");
+    }
+}
+
+/// Range-extension thunks, with the branch range shrunk to 256 KiB so that
+/// ordinary programs need them: TOC long branches in a static C++ program
+/// whose exceptions still unwind, and PC-relative ones in Power10 code.
+#[test]
+fn range_extension_thunks_bridge_far_calls() {
+    let Some(mut p) = setup() else { return };
+    let exc = p.write(
+        "exc.cpp",
+        bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP,
+    );
+    let hello = p.write("hello.c", HELLO);
+    let plain = p.build("exc_near", GXX, &["-O2", "-static"], &[&exc]);
+    p.env = vec![(
+        "BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE",
+        (1 << 18).to_string(),
+    )];
+    let exe = p.build("exc_far", GXX, &["-O2", "-static"], &[&exc]);
+    p.expect(&exe, "score=3");
+    let text = |path: &Path| section(path, ".text").map(|(_, size)| size);
+    assert!(
+        text(&exe) > text(&plain),
+        "a 256 KiB branch range added no thunks to a static C++ program"
+    );
+    let exe = p.build("hello_far", GCC, &["-O2"], &[&hello]);
+    p.expect(&exe, HELLO_OUT);
+    if p.power10 {
+        let exe = p.build(
+            "p10_far",
+            GCC,
+            &["-O2", "-mcpu=power10", "-static"],
+            &[&hello],
+        );
+        p.expect(&exe, HELLO_OUT);
+    }
 }
