@@ -2,18 +2,17 @@
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
 
-use bald_layout_merge_types::{
-    FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
-};
-use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_elf::Arch;
 use bald_elf_abi::{Phdr, Rela, Sym};
 use bald_input_types::{
     DynamicSymbolId, FileId, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId,
     SymbolId, SymbolValue,
 };
+use bald_layout_merge_types::{
+    FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
+};
+use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_layout_placement::*;
 
@@ -950,10 +949,7 @@ mod placement_target_tests {
             + std::mem::size_of::<Vec<LinkWarning<'static>>>()
             + std::mem::size_of::<FxHashMap<u64, u64>>() // branch_routes
             + std::mem::size_of::<FxHashMap<InputSectionId, X86JumpFlip>>()
-            // Cortex-A53 erratum stubs, and one word for the small scalars
-            // later options added (`--filler`, the IBT flag).
-            + std::mem::size_of::<Vec<bald_aarch64_errata::Patch>>()
-            + std::mem::size_of::<usize>();
+            + std::mem::size_of::<(Vec<bald_aarch64_errata::Patch>, usize)>(); // stubs, scalars
         assert!(
             std::mem::size_of::<Layout<'static>>()
                 <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>()
