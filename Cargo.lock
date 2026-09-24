@@ -5351,6 +5351,7 @@ dependencies = [
  "anyhow",
  "bald-chroot",
  "bald-output-io",
+ "rayon",
  "rustc-hash",
 ]
 

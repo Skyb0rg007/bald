@@ -1,6 +1,7 @@
 //! Deterministic linker reproduction archives.
 
 use anyhow::{Context, Result};
+use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 
 /// Convert a command-line path into a traversal-free tar member path without
@@ -267,8 +268,16 @@ pub fn write(
         &format!("{stem}/version.txt"),
         format!("bald {version}\n").as_bytes(),
     )?;
-    for file in &files {
-        let data = match std::fs::read(bald_chroot::resolve(file)) {
+    // Read in parallel, then append in order into one allocation: a big
+    // link's inputs are hundreds of megabytes.
+    let contents: Vec<std::io::Result<Vec<u8>>> = files
+        .par_iter()
+        .map(|file| std::fs::read(bald_chroot::resolve(file)))
+        .collect();
+    let members = contents.iter().flatten().map(|data| data.len() + 3 * 512);
+    tar.reserve(members.sum::<usize>() + 1024);
+    for (file, data) in files.iter().zip(contents) {
+        let data = match data {
             Ok(data) => data,
             // A file that vanished between the link and the report is worth
             // a note, not a failed link: the output is already written.
