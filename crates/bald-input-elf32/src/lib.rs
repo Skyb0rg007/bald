@@ -30,9 +30,9 @@ use anyhow::{Context, Result, bail};
 
 use bald_elf::{
     DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_WIDENED_ELF32, ELF_MAGIC, ELFCLASS32,
-    ELFCLASS64, ELFDATA2LSB, EM_386, EM_RISCV, ET_DYN, ET_EXEC, ET_REL, EV_CURRENT, SHN_LORESERVE,
-    SHN_XINDEX, SHT_CREL, SHT_DYNAMIC, SHT_DYNSYM, SHT_GROUP, SHT_NOBITS, SHT_REL, SHT_RELA,
-    SHT_SYMTAB, SHT_SYMTAB_SHNDX, i386_rel_addend_width,
+    ELFCLASS64, ELFDATA2LSB, EM_386, EM_ARM, EM_RISCV, ET_DYN, ET_EXEC, ET_REL, EV_CURRENT,
+    SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC, SHT_DYNSYM, SHT_GROUP, SHT_NOBITS, SHT_REL,
+    SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX, i386_rel_addend_width,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
 use bald_elf_sh4::{EM_SH, addend_in_place};
@@ -79,11 +79,12 @@ pub fn widen<'link>(
         bail!("{name}: unexpected 32-bit ELF type {e_type}");
     }
     let e_machine = u16_at(data, 18)?;
-    if !matches!(e_machine, EM_386 | EM_RISCV | EM_SH | 0) {
+    if !matches!(e_machine, EM_386 | EM_RISCV | EM_ARM | EM_SH | 0) {
         return Err(bald_error::unsupported(format!(
-            "{name}: unsupported 32-bit machine {e_machine} (only i386, riscv32 and sh4)"
+            "{name}: unsupported 32-bit machine {e_machine} (only i386, riscv32, ARM and sh4)"
         )));
     }
+    let arm = e_machine == EM_ARM;
     // Only an object's relocations are the linker's to apply.
     let sh_addends = e_machine == EM_SH && e_type == ET_REL;
     let e_shoff = u32_at(data, 32)? as usize;
@@ -203,6 +204,9 @@ pub fn widen<'link>(
                         }
                     } else if stride == 12 {
                         u32_at(e, 8)? as i32 as i64
+                    } else if arm {
+                        // ARM's addend is often an instruction immediate.
+                        bald_elf_arm::rel_addend(rtype, target, r_offset as usize)
                     } else {
                         match i386_rel_addend_width(rtype) {
                             None => 0,

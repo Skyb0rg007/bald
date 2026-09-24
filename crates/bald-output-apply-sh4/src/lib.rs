@@ -9,6 +9,8 @@
 //! `GOTOFF` is a symbol's distance from it, and `GOT32` and the TLS forms
 //! name a GOT slot by its offset from it. Nothing is relaxed.
 
+pub mod site;
+
 use anyhow::Result;
 use bald_elf_sh4::{
     R_SH_DIR32, R_SH_GOT32, R_SH_GOTOFF, R_SH_GOTPC, R_SH_NONE, R_SH_PLT32, R_SH_REL32,

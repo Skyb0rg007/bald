@@ -19,6 +19,7 @@
 mod bins;
 
 use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_ALLOC, SHF_EXECINSTR};
+use bald_elf_arm::branch::thunk_target;
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -44,6 +45,8 @@ pub struct VeneerLayout<'view, 'link> {
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
     pub values: &'view [&'link [SymbolValue]],
+    /// A 32-bit ARM link, whose thunks also change state.
+    pub arm: Option<bald_elf_arm::branch::BranchContext>,
 }
 
 #[derive(Clone, Copy)]
@@ -101,17 +104,32 @@ fn calls_into(
                 }
                 let sec_addr = osec.addr + placement.offset;
                 for rela in obj.relas_for(shndx)? {
-                    if !matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26) {
+                    if layout.arm.is_none()
+                        && !matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26)
+                    {
                         continue;
                     }
                     let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
                     let Some(value) = values.get(sym).and_then(|value| value.get()) else {
                         continue;
                     };
+                    let target = match layout.arm {
+                        None => (value as i64 + rela.r_addend) as u64,
+                        Some(arm) => {
+                            let place = obj.symbols.get(sym).is_some_and(|s| {
+                                sym < obj.first_global && s.sym_type() != bald_elf::STT_FUNC
+                            });
+                            let rtype = rela.rtype();
+                            match thunk_target(arm, rtype, value, rela.r_addend, place) {
+                                Some(target) => target,
+                                None => continue,
+                            }
+                        }
+                    };
                     calls.push(Call {
                         out_sec,
                         site: sec_addr + rela.r_offset,
-                        target: (value as i64 + rela.r_addend) as u64,
+                        target,
                     });
                 }
             }
@@ -283,11 +301,13 @@ fn boundary_below(
                 .iter()
                 .filter(|placement| placement.out_sec.output_section() == Some(output))
                 .map(|placement| placement.offset)
-                .filter(|&offset| offset < limit)
+                // ARM thunks start with ARM code, and an ARM link's
+                // Thumb sections may be only 2-byte aligned.
+                .filter(|&offset| offset < limit && offset.is_multiple_of(4))
                 .max()
         })
         .max()
-        .max((end < limit).then_some(end))
+        .max((end < limit && end.is_multiple_of(4)).then_some(end))
 }
 
 fn preceding_shift(groups: &IslandSection, offset: u64) -> u64 {

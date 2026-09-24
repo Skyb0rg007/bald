@@ -6,7 +6,8 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynsymMap, PltSections};
 use bald_output_apply_util::{write32, write64};
 use bald_output_plt::{
-    PltSymbols, write_plt_aarch64, write_plt_i386, write_plt_riscv64, write_plt_sh4, write_word,
+    PltSymbols, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_riscv64,
+    write_plt_sh4, write_word,
 };
 
 #[derive(Clone, Copy)]
@@ -80,6 +81,15 @@ pub fn write(
             );
             let sections = [plt, got_plt, rela_plt];
             write_plt_sh4(out, symbols, sections, layout.got_addr, pic)?;
+        }
+        Arch::Arm => {
+            write_word(
+                out,
+                Arch::Arm,
+                got_plt.offset as usize,
+                outsecs[layout.dynamic_sec.index()].addr,
+            );
+            write_plt_arm(out, symbols, plt, got_plt, rela_plt, outsecs)?;
         }
         _ if sections.ibt => write_x86_64_ibt(
             out,

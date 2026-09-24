@@ -20,6 +20,7 @@ pub const EM_386: u16 = 3;
 pub const EM_X86_64: u16 = 62;
 pub const EM_AARCH64: u16 = 183;
 pub const EM_RISCV: u16 = 243;
+pub const EM_ARM: u16 = 40;
 
 /// Target architecture of the link, inferred from the input objects.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,6 +37,8 @@ pub enum Arch {
     /// SuperH SH-4, little-endian (EM_SH): ELFCLASS32 and RELA, though its
     /// objects keep addends in the relocated words (`bald_elf_sh4`).
     Sh4,
+    /// 32-bit ARM, little-endian EABI5 (ELFCLASS32, REL): ARM and Thumb code.
+    Arm,
 }
 
 impl Arch {
@@ -46,6 +49,7 @@ impl Arch {
             EM_RISCV => Some(Arch::Riscv64),
             EM_386 => Some(Arch::X86),
             sh4::EM_SH => Some(Arch::Sh4),
+            EM_ARM => Some(Arch::Arm),
             _ => None,
         }
     }
@@ -64,6 +68,7 @@ impl Arch {
             Arch::Riscv64 | Arch::Riscv32 => EM_RISCV,
             Arch::X86 => EM_386,
             Arch::Sh4 => sh4::EM_SH,
+            Arch::Arm => EM_ARM,
         }
     }
     /// Either RISC-V width: the relocations, relaxation and PLT shape the two
@@ -74,19 +79,19 @@ impl Arch {
     /// Whether the target's ELF is ELFCLASS32: half-width addresses, and a
     /// different size for every structure the linker writes.
     pub const fn is_32bit(self) -> bool {
-        matches!(self, Arch::X86 | Arch::Riscv32 | Arch::Sh4)
+        matches!(self, Arch::X86 | Arch::Riscv32 | Arch::Arm | Arch::Sh4)
     }
-    /// Whether relocation records carry their addend (RELA). Only i386 keeps
-    /// it in the bytes being relocated (REL); a 32-bit class says nothing.
+    /// Whether relocation records carry their addend (RELA). i386 and ARM
+    /// keep it in the bytes being relocated (REL); a 32-bit class says nothing.
     pub const fn uses_rela(self) -> bool {
-        !matches!(self, Arch::X86)
+        !matches!(self, Arch::X86 | Arch::Arm)
     }
     /// Bytes in one relocation record the linker writes: Elf32_Rel,
     /// Elf32_Rela or Elf64_Rela.
     pub const fn reloc_entry_size(self) -> u64 {
         match self {
-            Arch::X86 => 8,
             Arch::Riscv32 | Arch::Sh4 => 12,
+            Arch::X86 | Arch::Arm => 8,
             _ => 24,
         }
     }
@@ -100,6 +105,7 @@ impl Arch {
     pub fn default_image_base(self) -> u64 {
         match self {
             Arch::X86 => 0x0804_8000,
+            Arch::Arm => 0x1_0000,
             _ => 0x40_0000,
         }
     }
@@ -109,9 +115,8 @@ impl Arch {
     pub fn default_max_page_size(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::X86 => 0x1000,
-            // GNU ld's shlelf_linux uses 64 KiB, which SH kernels of any
-            // page size load.
-            Arch::Aarch64 | Arch::Sh4 => 0x1_0000,
+            // GNU ld's shlelf_linux uses 64 KiB too.
+            Arch::Aarch64 | Arch::Arm | Arch::Sh4 => 0x1_0000,
         }
     }
 
@@ -124,6 +129,7 @@ impl Arch {
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_RELATIVE,
             Arch::X86 => R_386_RELATIVE,
             Arch::Sh4 => sh4::R_SH_RELATIVE,
+            Arch::Arm => R_ARM_RELATIVE,
         }
     }
     pub fn r_glob_dat(self) -> u32 {
@@ -136,6 +142,7 @@ impl Arch {
             Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_GLOB_DAT,
             Arch::Sh4 => sh4::R_SH_GLOB_DAT,
+            Arch::Arm => R_ARM_GLOB_DAT,
         }
     }
     pub fn r_jump_slot(self) -> u32 {
@@ -145,6 +152,7 @@ impl Arch {
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_JUMP_SLOT,
             Arch::X86 => R_386_JMP_SLOT,
             Arch::Sh4 => sh4::R_SH_JMP_SLOT,
+            Arch::Arm => R_ARM_JUMP_SLOT,
         }
     }
     pub fn r_abs64(self) -> u32 {
@@ -155,6 +163,7 @@ impl Arch {
             Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_32,
             Arch::Sh4 => sh4::R_SH_DIR32,
+            Arch::Arm => R_ARM_ABS32,
         }
     }
     pub fn r_copy(self) -> u32 {
@@ -164,6 +173,7 @@ impl Arch {
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_COPY,
             Arch::X86 => R_386_COPY,
             Arch::Sh4 => sh4::R_SH_COPY,
+            Arch::Arm => R_ARM_COPY,
         }
     }
     pub fn r_irelative(self) -> u32 {
@@ -172,8 +182,8 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_IRELATIVE,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_IRELATIVE,
             Arch::X86 => R_386_IRELATIVE,
-            // SH has no IFUNC; the scan refuses STT_GNU_IFUNC, as mold does.
-            Arch::Sh4 => sh4::R_SH_NONE,
+            Arch::Sh4 => sh4::R_SH_NONE, // no IFUNC: the scan refuses it
+            Arch::Arm => R_ARM_IRELATIVE,
         }
     }
     /// Dynamic relocation writing a symbol's thread-pointer-relative offset
@@ -186,6 +196,7 @@ impl Arch {
             Arch::Riscv32 => R_RISCV_TLS_TPREL32,
             Arch::X86 => R_386_TLS_TPOFF,
             Arch::Sh4 => sh4::R_SH_TLS_TPOFF32,
+            Arch::Arm => R_ARM_TLS_TPOFF32,
         }
     }
     /// Dynamic relocation that resolves a 16-byte TLS descriptor (the loader
@@ -197,8 +208,8 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_TLSDESC,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_TLSDESC,
             Arch::X86 => R_386_TLS_DESC,
-            // SH has no TLS descriptors.
-            Arch::Sh4 => sh4::R_SH_NONE,
+            Arch::Sh4 => sh4::R_SH_NONE, // no TLS descriptors
+            Arch::Arm => R_ARM_TLS_DESC,
         }
     }
     /// Dynamic relocation writing the module id half of a general-dynamic
@@ -211,6 +222,7 @@ impl Arch {
             Arch::Riscv32 => R_RISCV_TLS_DTPMOD32,
             Arch::X86 => R_386_TLS_DTPMOD32,
             Arch::Sh4 => sh4::R_SH_TLS_DTPMOD32,
+            Arch::Arm => R_ARM_TLS_DTPMOD32,
         }
     }
     /// Dynamic relocation writing the in-block-offset half of a tls_index.
@@ -222,6 +234,7 @@ impl Arch {
             Arch::Riscv32 => R_RISCV_TLS_DTPREL32,
             Arch::X86 => R_386_TLS_DTPOFF32,
             Arch::Sh4 => sh4::R_SH_TLS_DTPOFF32,
+            Arch::Arm => R_ARM_TLS_DTPOFF32,
         }
     }
     /// Bias applied to a DTV-relative TLS offset.
@@ -232,7 +245,7 @@ impl Arch {
     /// for the first variable in a block; x86-64 and aarch64 have no bias.
     pub fn dtv_bias(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Sh4 => 0,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::Sh4 => 0,
             Arch::Riscv64 | Arch::Riscv32 => 0x800,
         }
     }
@@ -242,6 +255,9 @@ impl Arch {
         match self {
             Arch::X86_64 | Arch::X86 | Arch::Sh4 => 16,
             Arch::Aarch64 | Arch::Riscv64 | Arch::Riscv32 => 32,
+            // PLT0's five words, then each entry's 4-byte Thumb stub in
+            // front of its ARM code; see `write_plt_arm`.
+            Arch::Arm => 20,
         }
     }
     /// Size of one lazy PLT entry: SH-4's 16-bit instructions cannot hold an
@@ -257,7 +273,7 @@ impl Arch {
     /// link_map — both loader-filled, so its .got.plt[0] is not &_DYNAMIC).
     pub fn got_plt_reserved(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Sh4 => 3,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::Sh4 => 3,
             Arch::Riscv64 | Arch::Riscv32 => 2,
         }
     }
@@ -637,6 +653,18 @@ pub const R_386_TLS_DESC_CALL: u32 = 40;
 pub const R_386_TLS_DESC: u32 = 41;
 pub const R_386_IRELATIVE: u32 = 42;
 pub const R_386_GOT32X: u32 = 43;
+// The 32-bit ARM relocations the target-neutral dynamic machinery names;
+// the rest live in `bald-elf-arm`.
+pub const R_ARM_ABS32: u32 = 2;
+pub const R_ARM_TLS_DESC: u32 = 13;
+pub const R_ARM_TLS_DTPMOD32: u32 = 17;
+pub const R_ARM_TLS_DTPOFF32: u32 = 18;
+pub const R_ARM_TLS_TPOFF32: u32 = 19;
+pub const R_ARM_COPY: u32 = 20;
+pub const R_ARM_GLOB_DAT: u32 = 21;
+pub const R_ARM_JUMP_SLOT: u32 = 22;
+pub const R_ARM_RELATIVE: u32 = 23;
+pub const R_ARM_IRELATIVE: u32 = 160;
 
 /// Width of the implicit addend stored at an i386 REL relocation site.
 /// Instruction-marker relocations do not occupy a field of their own.
@@ -793,38 +821,6 @@ pub const R_RISCV_IRELATIVE: u32 = 58;
 pub const R_RISCV_SET_ULEB128: u32 = 60;
 pub const R_RISCV_SUB_ULEB128: u32 = 61;
 
-/// Classic SysV ELF hash (used by .hash buckets and Vernaux version hashes).
-pub fn elf_hash(name: &[u8]) -> u32 {
-    let mut h: u32 = 0;
-    for &b in name {
-        h = (h << 4).wrapping_add(b as u32);
-        let g = h & 0xf000_0000;
-        h ^= g >> 24;
-        h &= !g;
-    }
-    h
-}
-
-/// GNU hash (djb2 variant), used by .gnu.hash buckets, bloom filter, chains.
-pub fn gnu_hash(name: &[u8]) -> u32 {
-    let mut h: u32 = 5381;
-    let (groups, tail) = name.as_chunks::<4>();
-    for &[a, b, c, d] in groups {
-        // The same DJB polynomial, with four independent byte terms per
-        // recurrence instead of four dependent updates to h. Arithmetic is
-        // modulo 2^32, including for non-ASCII symbol names.
-        let first = u32::from(a) * 33 + u32::from(b);
-        let second = u32::from(c) * 33 + u32::from(d);
-        h = h
-            .wrapping_mul(1_185_921)
-            .wrapping_add(first * 1_089 + second);
-    }
-    for &b in tail {
-        h = h.wrapping_mul(33).wrapping_add(b as u32);
-    }
-    h
-}
-
 /// An i386 relocation's name. The numbers overlap x86-64's — `R_386_32` is
 /// 1, which is `R_X86_64_64` — so a diagnostic that used the wrong table
 /// named a relocation the object does not contain.
@@ -952,9 +948,12 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
         }
         // Fixed-width instructions: a whole number of no-ops, and anything
         // left over (which a 4-byte-aligned section never has) stays zero.
-        Arch::Aarch64 | Arch::Riscv64 | Arch::Riscv32 => {
+        Arch::Aarch64 | Arch::Riscv64 | Arch::Riscv32 | Arch::Arm => {
             let nop: [u8; 4] = match arch {
                 Arch::Aarch64 => 0xd503_201fu32.to_le_bytes(),
+                // ARM `nop`. Padding between Thumb functions is never
+                // executed either; mapping symbols tell a reader what it is.
+                Arch::Arm => 0xe320_f000u32.to_le_bytes(),
                 _ => 0x0000_0013u32.to_le_bytes(),
             };
             let mut chunks = dst.chunks_exact_mut(4);
@@ -971,24 +970,5 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
         Arch::Sh4 => dst
             .chunks_exact_mut(2)
             .for_each(|c| c.copy_from_slice(&[0x09, 0x00])),
-    }
-}
-
-#[cfg(test)]
-mod hash_tests {
-    #[test]
-    fn gnu_hash_matches_byte_recurrence() {
-        let bytes: Vec<u8> = (0..4096).map(|i| (i * 113 + i / 256) as u8).collect();
-        for start in 0..4 {
-            let mut expected = 5381u32;
-            assert_eq!(super::gnu_hash(&[]), expected);
-            for end in start..bytes.len() {
-                expected = expected
-                    .wrapping_mul(33)
-                    .wrapping_add(u32::from(bytes[end]));
-                assert_eq!(super::gnu_hash(&bytes[start..=end]), expected);
-            }
-        }
-        assert_eq!(super::gnu_hash(b"printf"), 0x156b_2bb8);
     }
 }

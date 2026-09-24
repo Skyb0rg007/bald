@@ -28,6 +28,24 @@ pub struct IpltLayout<'a> {
 pub struct VeneerLayout<'a> {
     pub outsecs: &'a [OutputSection],
     pub veneers: &'a [Veneer],
+    /// 32-bit ARM thunks (two-state entries) rather than aarch64 veneers.
+    pub arm: bool,
+    /// Cortex-A53 erratum stubs, written once the moved instructions are
+    /// relocated in place.
+    pub patches: &'a [bald_aarch64_errata::Patch],
+}
+
+/// File offset of an address in executable code. Large non-allocated debug
+/// sections also have address zero and can numerically cover a stub
+/// address; they never own executable code.
+fn code_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
+    let sec = outsecs.iter().find(|s| {
+        s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
+            && !s.is_nobits()
+            && addr >= s.addr
+            && addr - s.addr < s.size
+    })?;
+    Some((sec.offset + (addr - sec.addr)) as usize)
 }
 
 #[derive(Clone, Copy)]
@@ -139,6 +157,18 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10),
             ); // add x16,x16,#lo12
             write32(out, stub + 12, 0xd61f_0220); // br x17
+        } else if layout.arch == Arch::Arm {
+            // ARM code that loads the slot through a PC-relative literal,
+            // mold's form: the stub is an IFUNC's canonical address, so it
+            // starts with an ARM instruction, and Thumb callers `blx` it.
+            write32(out, stub, 0xe59f_c004); // ldr ip, [pc, #4]
+            write32(out, stub + 4, 0xe08c_c00f); // add ip, ip, pc
+            write32(out, stub + 8, 0xe59c_f000); // ldr pc, [ip]
+            write32(
+                out,
+                stub + 12,
+                slot_addr.wrapping_sub(stub_addr + 12) as u32,
+            );
         } else if layout.arch == Arch::X86 {
             // i386 has no PC-relative addressing: the stub names
             // its slot outright in an absolute image, and reaches
@@ -204,22 +234,28 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
     // its (executable) output section.
     for veneer in layout.veneers {
         let (addr, target) = (veneer.address, veneer.target);
-        // Large non-allocated debug sections also have address zero and can
-        // numerically cover a thunk address. They never own executable code.
-        let Some(sec) = layout.outsecs.iter().find(|s| {
-            s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
-                && !s.is_nobits()
-                && addr >= s.addr
-                && addr - s.addr < s.size
-        }) else {
+        let Some(o) = code_offset(layout.outsecs, addr) else {
             continue;
         };
-        let o = (sec.offset + (addr - sec.addr)) as usize;
+        if layout.arm {
+            out[o..o + 16].copy_from_slice(&bald_elf_arm::branch::thunk_code(addr, target));
+            continue;
+        }
         let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;
         write32(out, o, bald_aarch64_encoding::patch_adr(0x9000_0010, page)); // adrp x16
         write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
         write32(out, o + 8, 0xd61f_0200); // br x16
         write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
+    }
+    // --- Cortex-A53 erratum stubs: each site's relocated instruction moves
+    // to its stub, followed by a branch back, and the site branches there.
+    for &patch in layout.patches {
+        if let (Some(site), Some(stub)) = (
+            code_offset(layout.outsecs, patch.site),
+            code_offset(layout.outsecs, patch.stub),
+        ) {
+            bald_aarch64_errata::write(out, site, stub, patch);
+        }
     }
 }
 
@@ -312,6 +348,8 @@ mod tests {
             VeneerLayout {
                 outsecs: &sections,
                 veneers: &[Veneer::new(128, 4096)],
+                arm: false,
+                patches: &[],
             },
         );
         let words: Vec<u32> = bytes[..16]

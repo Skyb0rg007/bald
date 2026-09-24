@@ -120,6 +120,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             bald_elf::Arch::Riscv32 => want.contains("riscv") && !want.contains("64"),
             // ld's name for the 32-bit target is "elf32-i386"; a script
             // written for x86-64 says "x86-64" and must not be applied here.
+            bald_elf::Arch::Arm => want.contains("arm") && !want.contains("big"),
             bald_elf::Arch::X86 => {
                 want.contains("i386") && !want.contains("x86-64") && !want.contains("x86_64")
             }
@@ -167,6 +168,16 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // GNU ld merges regular objects only; libc.so says sh4 while crt1.o
         // says sh1, and the output claims what the linked code needs.
         bald_elf_sh4::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
+    } else if arch == bald_elf::Arch::Arm {
+        // EABI version and float ABI must agree; a DSO's float ABI binds
+        // the calls made into it as much as an object's does.
+        bald_elf_arm::merge_eflags(
+            files
+                .iter()
+                .filter(|file| file.e_machine == arch.e_machine())
+                .map(|file| (file.name, file.e_flags))
+                .chain(dsos.iter().map(|dso| (&*dso.name, dso.e_flags))),
+        )?
     } else {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     };
@@ -188,6 +199,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         relax_gp: args.elf.optimization.relax_gp,
         branch_to_branch: args.elf.optimization.branch_to_branch,
         optimize_bb_jumps: args.elf.optimization.optimize_bb_jumps,
+        errata: bald_aarch64_errata::Errata {
+            a53_843419: args.elf.optimization.fix_cortex_a53_843419,
+            a53_835769: args.elf.optimization.fix_cortex_a53_835769,
+        },
     };
     let image = ImageOptions {
         entry: &args.common.entry,

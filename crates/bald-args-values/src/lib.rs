@@ -505,9 +505,8 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
 /// Accept a linker emulation name for one of bald's supported targets.
 pub fn check_emulation(emu: &str) -> Result<()> {
     match emu {
-        "elf_x86_64" | "i386pep" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386" => {
-            Ok(())
-        }
+        "elf_x86_64" | "i386pep" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386"
+        | "armelf_linux_eabi" | "armelf" | "armelf_linux" => Ok(()),
         // GNU ld's RV32 emulations name the float ABI; the objects' e_flags
         // decide that, and are checked against each other.
         "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" => Ok(()),
@@ -515,7 +514,8 @@ pub fn check_emulation(emu: &str) -> Result<()> {
         "shlelf_linux" | "shlelf" => Ok(()),
         other => {
             bail!(
-                "unsupported emulation {other} (x86-64/PE64, aarch64, riscv64, riscv32, i386, sh4)"
+                "unsupported emulation {other} (x86-64/PE64, aarch64, riscv64, riscv32, i386, arm, \
+                 sh4)"
             )
         }
     }

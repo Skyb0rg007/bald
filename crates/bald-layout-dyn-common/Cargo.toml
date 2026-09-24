@@ -7,6 +7,7 @@ edition.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-hash = { path = "../bald-elf-hash" }
 bald-input-types = { path = "../bald-input-types" }
 rustc-hash.workspace = true
 

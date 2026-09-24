@@ -32,6 +32,8 @@ pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str
     // their meanings, so the name comes from the object's own machine.
     let name = if obj.e_machine == EM_386 {
         rtype_name_i386(rtype)
+    } else if obj.e_machine == bald_elf::EM_ARM {
+        bald_elf_arm::rtype_name(rtype)
     } else if obj.e_machine == Arch::Sh4.e_machine() {
         bald_elf_sh4::rtype_name(rtype)
     } else {
@@ -68,24 +70,32 @@ pub fn apply_relocations<'link>(
     // link), and the compile-time split also drops the entire aarch64
     // block out of the x86-64 instantiation's hot loop.
     if layout.arch == Arch::Aarch64 {
-        apply_relocations_arch::<true, false, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<true, false, false, false, false>(job, dst, obj, resolution, layout, src)
     } else if layout.arch == Arch::Sh4 {
         // Never the merge-first loop: its shortcuts are x86-64 type numbers,
         // and R_X86_64_64 is R_SH_DIR32.
-        apply_relocations_arch::<false, false, false, true>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, false, false, false, true>(
+            job, dst, obj, resolution, layout, src,
+        )
+    } else if layout.arch == Arch::Arm {
+        apply_relocations_arch::<false, false, false, true, false>(job, dst, obj, resolution, layout, src)
     } else if layout.arch == Arch::X86 {
         // i386 shares this loop's prologue — symbol values, merge fragments,
         // deferred-value checks are all class-independent — and differs only
         // in the arithmetic at the end.
         if layout.many_merge_frags {
-            apply_relocations_arch::<false, true, true, false>(job, dst, obj, resolution, layout, src)
+            apply_relocations_arch::<false, true, true, false, false>(
+                job, dst, obj, resolution, layout, src,
+            )
         } else {
-            apply_relocations_arch::<false, false, true, false>(job, dst, obj, resolution, layout, src)
+            apply_relocations_arch::<false, false, true, false, false>(
+                job, dst, obj, resolution, layout, src,
+            )
         }
     } else if layout.many_merge_frags {
-        apply_relocations_arch::<false, true, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, true, false, false, false>(job, dst, obj, resolution, layout, src)
     } else {
-        apply_relocations_arch::<false, false, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, false, false, false, false>(job, dst, obj, resolution, layout, src)
     }
 }
 
@@ -94,6 +104,7 @@ fn apply_relocations_arch<
     const A64: bool,
     const MERGE_FIRST: bool,
     const X86: bool,
+    const ARM: bool,
     const SH4: bool,
 >(
     job: &Job,
@@ -183,6 +194,7 @@ fn apply_relocations_arch<
         let mut a = rela.r_addend;
         if !A64
             && !X86
+            && !ARM
             && !SH4
             && !is_merge
             && !layout.deletions.is_empty()
@@ -277,7 +289,27 @@ fn apply_relocations_arch<
         }
 
         if SH4 {
-            arch::apply_sh4(
+            let site = bald_output_apply_sh4::site::Site {
+                job,
+                obj,
+                resolution,
+                layout,
+                rela,
+                shared_dyn,
+                offset: off,
+                sym_idx,
+                symbol: s,
+                addend: a,
+                place: p,
+                thread_pointer: tp,
+            };
+            let err = |what: &str| reloc_err(obj, rtype, sym_idx, what);
+            bald_output_apply_sh4::site::apply_site(dst, site, &err)?;
+            continue;
+        }
+
+        if ARM {
+            arch::apply_arm(
                 dst,
                 arch::ApplyInput {
                     job,

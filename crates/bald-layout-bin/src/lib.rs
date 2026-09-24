@@ -223,6 +223,9 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         &mut outsecs,
         &mut placements,
     );
+    if !relocatable {
+        bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs);
+    }
 
     // --- SHF_MERGE dedup: split each mergeable section into fragments
     // (NUL-terminated strings or fixed-size records), keep one copy of each
@@ -341,8 +344,16 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     let riscv_attributes = if riscv_attribute_inputs.is_empty() {
         None
     } else {
-        let attributes = merge_riscv_attributes(files, &riscv_attribute_inputs)?;
-        let sec = outsecs.get_sec(b".riscv.attributes", 0, SHT_RISCV_ATTRIBUTES);
+        let first = riscv_attribute_inputs[0];
+        let arm = files[first.file().index()].e_machine == bald_elf::EM_ARM;
+        let (attributes, name) = if arm {
+            let merged = bald_arm_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
+            (merged, b".ARM.attributes".as_slice())
+        } else {
+            let merged = merge_riscv_attributes(files, &riscv_attribute_inputs)?;
+            (merged, b".riscv.attributes".as_slice())
+        };
+        let sec = outsecs.get_sec(name, 0, SHT_RISCV_ATTRIBUTES);
         let osec = &mut outsecs.secs[sec.index()];
         osec.align = 1;
         osec.size = attributes.len() as u64;

@@ -9,7 +9,7 @@ use anyhow::Result;
 
 use bald_elf::{SHF_ALLOC, SHF_WRITE};
 #[cfg(test)]
-use bald_elf::{elf_hash, gnu_hash};
+use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_input_types::{DsoId, FileRef, SectionRelocationId};
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
@@ -265,6 +265,7 @@ pub fn build_dynamic_shape(
         dynamic.metadata().is_some(),
         opts.output.shared,
         !dsos.is_empty(),
+        opts.output.arch,
     );
     let dyn_info = dynamic.into_metadata().map(|metadata| {
         configure_dynamic_sections(

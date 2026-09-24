@@ -1,0 +1,419 @@
+//! Layout of the Cortex-A53 erratum stubs (`--fix-cortex-a53-843419` and
+//! `--fix-cortex-a53-835769`).
+//!
+//! A finished layout is scanned for instructions to move; each one gets an
+//! 8-byte stub (see `bald_aarch64_errata`). Stubs are grouped at the end of
+//! their output section when every site reaches it, which moves no code of
+//! that section at all, and otherwise directly after the site's own input
+//! section. Groups shift the raw binning before
+//! range-extension islands are planned, so thunk planning sees them as
+//! ordinary code. Because inserting stubs moves later code, and erratum
+//! 843419 depends on page offsets, the caller relays out and scans again
+//! until no new site appears. As in lld, a site once patched stays patched,
+//! so the set only grows and the fixed point is reached.
+
+use anyhow::Result;
+use bald_aarch64_errata::{Errata, Patch, STUB_SIZE, mapping_symbol, scan_835769, scan_843419};
+use bald_elf::{SHF_EXECINSTR, SHT_PROGBITS};
+use bald_input_types::{FileRef, InputSectionId};
+use bald_layout_bin_types::Bin;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_placement::Placement;
+use rayon::prelude::*;
+use rustc_hash::FxHashSet;
+
+/// The final layout state the scan reads.
+#[derive(Clone, Copy)]
+pub struct ErrataLayout<'view, 'link> {
+    pub outsecs: &'view [OutputSection],
+    pub placements: &'view [&'link mut [Placement]],
+    /// ICF-folded sections share their representative's bytes and address.
+    pub icf_folded: &'view FxHashSet<InputSectionId>,
+}
+
+/// One instruction to move, named by input position so it survives layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Site {
+    file: u32,
+    section: u32,
+    offset: u32,
+}
+
+impl Site {
+    fn new(file: usize, section: usize, offset: usize) -> Self {
+        Self {
+            file: file as u32,
+            section: section as u32,
+            offset: offset as u32,
+        }
+    }
+}
+
+/// Stubs for `sites`, in order, `gap` bytes after the input section
+/// `anchor`. Only a group at the end of its output section has a gap: the
+/// linker-script data after the last input section, which moves with it.
+#[derive(Clone)]
+struct Group {
+    anchor: InputSectionId,
+    output: OutputSectionId,
+    sites: Vec<Site>,
+    gap: u64,
+    bytes: u64,
+}
+
+/// Every site found so far and where its stub goes.
+#[derive(Clone, Default)]
+pub struct Patches {
+    sites: Vec<Site>,
+    groups: Vec<Group>,
+    /// Erratum 835769 depends on no address; one scan finds every site.
+    scanned_835769: bool,
+}
+
+impl Patches {
+    /// Record the sites of `layout` not yet patched and place their stubs.
+    /// `binned` is the binning `layout` was built from, before any stubs.
+    /// `false` means `layout` needs no further stub.
+    pub fn scan(
+        &mut self,
+        files: &[FileRef],
+        layout: ErrataLayout<'_, '_>,
+        binned: &Bin,
+        errata: Errata,
+        range: i64,
+    ) -> Result<bool> {
+        let full = errata.a53_835769 && !self.scanned_835769;
+        self.scanned_835769 |= errata.a53_835769;
+        let found = files
+            .par_iter()
+            .enumerate()
+            .map(|(file, obj)| scan_file(file, obj, layout, errata.a53_843419, full))
+            .collect::<Result<Vec<_>>>()?;
+        let known = self.sites.len();
+        for site in found.into_iter().flatten() {
+            if self.sites[..known].binary_search(&site).is_err() {
+                self.sites.push(site);
+            }
+        }
+        if self.sites.len() == known {
+            return Ok(false);
+        }
+        self.sites.sort_unstable();
+        self.sites.dedup();
+        self.plan(files, layout, binned, range)?;
+        Ok(true)
+    }
+
+    fn plan(
+        &mut self,
+        files: &[FileRef],
+        layout: ErrataLayout<'_, '_>,
+        binned: &Bin,
+        range: i64,
+    ) -> Result<()> {
+        let mut sites: Vec<(OutputSectionId, u64, Site)> = Vec::with_capacity(self.sites.len());
+        for &site in &self.sites {
+            let placement = layout.placements[site.file as usize][site.section as usize];
+            let output = placement.out_sec.output_section().ok_or_else(|| {
+                bald_error::internal("a Cortex-A53 erratum site left its output section")
+            })?;
+            let address =
+                layout.outsecs[output.index()].addr + placement.offset + u64::from(site.offset);
+            sites.push((output, address, site));
+        }
+        sites.sort_unstable();
+        let mut outputs: Vec<OutputSectionId> = sites.iter().map(|&(output, ..)| output).collect();
+        outputs.dedup();
+        let last = last_sections(files, layout, &outputs);
+        // A stub group at the end must stay well inside the branch range
+        // after later layouts move it by other stubs and thunk islands.
+        let reach = (range - range / 8).unsigned_abs();
+        self.groups.clear();
+        for (output, last) in outputs.into_iter().zip(last) {
+            let osec = &layout.outsecs[output.index()];
+            let bytes = |count: usize| {
+                bald_arithmetic::align_up_pow2(count as u64 * STUB_SIZE, osec.align.max(4))
+            };
+            let start = sites.partition_point(|&(o, ..)| o < output);
+            let end = sites.partition_point(|&(o, ..)| o <= output);
+            let here = &sites[start..end];
+            let (anchor_end, anchor) = last.ok_or_else(|| {
+                bald_error::internal("a Cortex-A53 erratum site has no input section after it")
+            })?;
+            // Nothing but script data and empty sections follows the last
+            // input section, so the group at the end needs no padding.
+            let (file, section) = (anchor.file().index(), anchor.section().index());
+            let binned_end =
+                binned.placements[file][section].offset + files[file].section_geometry(section).0;
+            let gap = binned.outsecs.secs[output.index()]
+                .size
+                .saturating_sub(binned_end);
+            let tail = osec.addr + anchor_end + gap + here.len() as u64 * STUB_SIZE;
+            if here
+                .iter()
+                .all(|&(_, address, _)| tail.abs_diff(address) < reach)
+            {
+                self.groups.push(Group {
+                    anchor,
+                    output,
+                    sites: here.iter().map(|&(.., site)| site).collect(),
+                    gap,
+                    bytes: here.len() as u64 * STUB_SIZE,
+                });
+                continue;
+            }
+            // A section too large for one group puts each site's stub after
+            // the section holding the site, padded to keep the alignment of
+            // the sections after it.
+            for run in here.chunk_by(|a, b| (a.2.file, a.2.section) == (b.2.file, b.2.section)) {
+                let site = run[0].2;
+                self.groups.push(Group {
+                    anchor: InputSectionId::from_u32(site.file, site.section),
+                    output,
+                    sites: run.iter().map(|&(.., site)| site).collect(),
+                    gap: 0,
+                    bytes: bytes(run.len()),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Open each group in the raw binning: later input sections of the
+    /// output section move up by the group's size.
+    pub fn apply(&self, files: &[FileRef], bin: &mut Bin) {
+        if self.groups.is_empty() {
+            return;
+        }
+        // (output, position, bytes), then per output its positions and the
+        // shift after each.
+        let mut opened: Vec<(OutputSectionId, u64, u64)> = self
+            .groups
+            .iter()
+            .map(|group| {
+                let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
+                let placement = bin.placements[file][section];
+                debug_assert_eq!(placement.out_sec.output_section(), Some(group.output));
+                let size = files[file].section_geometry(section).0;
+                (
+                    group.output,
+                    placement.offset + size + group.gap,
+                    group.bytes,
+                )
+            })
+            .collect();
+        opened.sort_unstable_by_key(|&(output, position, _)| (output.get(), position));
+        let mut sections: Vec<(OutputSectionId, Vec<u64>, Vec<u64>)> = Vec::new();
+        for (output, position, bytes) in opened {
+            if sections.last().is_none_or(|(last, ..)| *last != output) {
+                sections.push((output, Vec::new(), vec![0]));
+            }
+            let (_, positions, shifts) = sections.last_mut().unwrap();
+            positions.push(position);
+            shifts.push(shifts.last().unwrap() + bytes);
+        }
+        bin.placements.par_iter_mut().for_each(|placements| {
+            for placement in placements.iter_mut() {
+                let Some(output) = placement.out_sec.output_section() else {
+                    continue;
+                };
+                let Some((_, positions, shifts)) = sections.iter().find(|(o, ..)| *o == output)
+                else {
+                    continue;
+                };
+                placement.offset += shifts[positions.partition_point(|&p| p <= placement.offset)];
+            }
+        });
+        for (output, _, shifts) in &sections {
+            bin.outsecs.secs[output.index()].size += shifts.last().unwrap();
+        }
+    }
+
+    /// Final site and stub addresses, sorted by site.
+    pub fn resolve(&self, files: &[FileRef], layout: ErrataLayout<'_, '_>) -> Result<Vec<Patch>> {
+        let mut patches = Vec::with_capacity(self.sites.len());
+        for group in &self.groups {
+            let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
+            let osec = &layout.outsecs[group.output.index()];
+            let mut stub = osec.addr
+                + layout.placements[file][section].offset
+                + files[file].section_geometry(section).0
+                + group.gap;
+            for site in &group.sites {
+                let placement = layout.placements[site.file as usize][site.section as usize];
+                let site = osec.addr + placement.offset + u64::from(site.offset);
+                let distance = stub as i64 - site as i64;
+                if distance.unsigned_abs() >= bald_aarch64_errata::BRANCH_RANGE as u64 {
+                    return Err(bald_error::internal(format!(
+                        "Cortex-A53 erratum stub at {stub:#x} is out of range of {site:#x}"
+                    )));
+                }
+                patches.push(Patch { site, stub });
+                stub += STUB_SIZE;
+            }
+        }
+        patches.sort_unstable_by_key(|patch| patch.site);
+        Ok(patches)
+    }
+}
+
+/// Per output section, the end offset and identity of the input section
+/// ending last.
+fn last_sections(
+    files: &[FileRef],
+    layout: ErrataLayout<'_, '_>,
+    outputs: &[OutputSectionId],
+) -> Vec<Option<(u64, InputSectionId)>> {
+    type Last = Vec<Option<(u64, InputSectionId)>>;
+    let merge = |mut left: Last, right: Last| {
+        for (left, right) in left.iter_mut().zip(right) {
+            if right.is_some_and(|(end, _)| left.is_none_or(|(best, _)| end > best)) {
+                *left = right;
+            }
+        }
+        left
+    };
+    layout
+        .placements
+        .par_iter()
+        .enumerate()
+        .map(|(file, placements)| {
+            let mut last = vec![None; outputs.len()];
+            for (section, placement) in placements.iter().enumerate() {
+                let Some(output) = placement.out_sec.output_section() else {
+                    continue;
+                };
+                let Some(slot) = outputs.iter().position(|&o| o == output) else {
+                    continue;
+                };
+                let id = InputSectionId::from_usize_unchecked(file, section);
+                let size = files[file].section_geometry(section).0;
+                if size == 0 || (!layout.icf_folded.is_empty() && layout.icf_folded.contains(&id)) {
+                    continue;
+                }
+                let end = placement.offset + size;
+                if last[slot].is_none_or(|(best, _)| end > best) {
+                    last[slot] = Some((end, id));
+                }
+            }
+            last
+        })
+        .reduce(|| vec![None; outputs.len()], merge)
+}
+
+/// Sites in one file: erratum 843419 at the layout's addresses, and with
+/// `a53_835769` every erratum 835769 site. Mapping symbols are read only for
+/// sections with a candidate, unless every code range is needed.
+fn scan_file(
+    file: usize,
+    obj: FileRef,
+    layout: ErrataLayout<'_, '_>,
+    a53_843419: bool,
+    a53_835769: bool,
+) -> Result<Vec<Site>> {
+    // (section, ADRP offset, offset to move) before the mapping check.
+    let mut candidates: Vec<(usize, usize, usize)> = Vec::new();
+    let mut code: Vec<usize> = Vec::new();
+    for (section, placement) in layout.placements[file].iter().enumerate() {
+        let Some(output) = placement.out_sec.output_section() else {
+            continue;
+        };
+        let osec = &layout.outsecs[output.index()];
+        let shdr = &obj.sections[section];
+        if osec.flags & SHF_EXECINSTR == 0
+            || shdr.sh_type != SHT_PROGBITS
+            || shdr.sh_flags & SHF_EXECINSTR == 0
+            || (!layout.icf_folded.is_empty()
+                && layout
+                    .icf_folded
+                    .contains(&InputSectionId::from_usize_unchecked(file, section)))
+        {
+            continue;
+        }
+        if a53_843419 {
+            let bytes = obj.section_bytes(section)?;
+            let address = osec.addr + placement.offset;
+            scan_843419(bytes, address, 0, bytes.len(), |adrp, moved| {
+                candidates.push((section, adrp, moved));
+            });
+        }
+        if a53_835769 {
+            code.push(section);
+        }
+    }
+    if candidates.is_empty() && code.is_empty() {
+        return Ok(Vec::new());
+    }
+    code.extend(candidates.iter().map(|&(section, ..)| section));
+    code.sort_unstable();
+    code.dedup();
+    let ranges = code_ranges(obj, &code)?;
+    let within = |section: usize, start: usize, end: usize| {
+        let at = ranges.partition_point(|&(s, from, _)| (s, from) <= (section, start));
+        at.checked_sub(1)
+            .and_then(|at| ranges.get(at))
+            .is_some_and(|&(s, from, to)| s == section && from <= start && end <= to)
+    };
+    let mut sites: Vec<Site> = candidates
+        .into_iter()
+        .filter(|&(section, adrp, moved)| within(section, adrp, moved + 4))
+        .map(|(section, _, moved)| Site::new(file, section, moved))
+        .collect();
+    if a53_835769 {
+        for &(section, start, end) in &ranges {
+            let bytes = obj.section_bytes(section)?;
+            scan_835769(bytes, start, end, |moved| {
+                sites.push(Site::new(file, section, moved))
+            });
+        }
+    }
+    Ok(sites)
+}
+
+/// The code ranges `(section, start, end)` of `sections` (sorted), sorted,
+/// from the `$x`/`$d` mapping symbols as lld reads them: in address order,
+/// with repeats of one kind and a leading data symbol dropped. A section
+/// without mapping symbols has no code range.
+fn code_ranges(obj: FileRef, sections: &[usize]) -> Result<Vec<(usize, usize, usize)>> {
+    let mut symbols: Vec<(usize, u64, bool)> = Vec::new();
+    for (index, symbol) in obj
+        .symbols
+        .iter()
+        .enumerate()
+        .take(obj.first_global)
+        .skip(1)
+    {
+        if obj.sym_name_tail(symbol).first() != Some(&b'$') {
+            continue;
+        }
+        let Some(code) = mapping_symbol(obj.sym_name(symbol)) else {
+            continue;
+        };
+        let Some(section) = obj.sym_real_section(index) else {
+            continue;
+        };
+        if sections.binary_search(&section.index()).is_ok() {
+            symbols.push((section.index(), symbol.st_value, code));
+        }
+    }
+    // Stable: equal addresses keep symbol-table order, as in lld.
+    symbols.sort_by_key(|&(section, value, _)| (section, value));
+    let mut ranges = Vec::new();
+    for run in symbols.chunk_by(|a, b| a.0 == b.0) {
+        let section = run[0].0;
+        let size = obj.section_bytes(section)?.len();
+        let mut kinds: Vec<(u64, bool)> = Vec::with_capacity(run.len());
+        for &(_, value, code) in run {
+            if kinds.last().is_none_or(|&(_, last)| last != code) {
+                kinds.push((value, code));
+            }
+        }
+        let first = usize::from(kinds.first().is_some_and(|&(_, code)| !code));
+        for pair in kinds[first..].chunks(2) {
+            let start = pair[0].0 as usize;
+            let end = pair.get(1).map_or(size, |&(value, _)| value as usize);
+            ranges.push((section, start.min(size), end.min(size)));
+        }
+    }
+    Ok(ranges)
+}

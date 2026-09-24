@@ -12,13 +12,12 @@ use bald_elf::{
 };
 use bald_elf_abi::Rela;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_types::GotEntry;
+use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
 use crate::{aarch64, i386, reloc_err};
-use bald_output_apply_sh4 as sh4;
 
 pub(super) struct ApplyInput<'a, 'link> {
     pub job: &'a Job,
@@ -199,57 +198,127 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
     )
 }
 
-/// Apply one SH-4 relocation. A call to a preemptible export of a shared
-/// library goes through its PLT entry, so the loader can interpose it.
+/// Apply one 32-bit ARM relocation: find its GOT slot, TLS descriptor mode,
+/// PLT or thunk route and branch-target state, then hand the arithmetic to
+/// the ARM crate. Inlining keeps this out of the other instantiations.
 #[inline(always)]
-pub(super) fn apply_sh4(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
-    let err_ctx = |what: &str| reloc_err(input.obj, input.rtype, input.sym_idx, what);
-    let layout = input.layout;
-    let got_slot = match sh4::got_slot_kind(input.rtype) {
-        None => None,
-        Some(kind) => {
-            let entry = if kind == sh4::GotSlot::TlsLdIndex {
-                GotEntry::TlsLdIndex
-            } else {
-                let target_id = InputSymbolId::new(
-                    input.job.section.file(),
-                    SymbolId::from_u32(input.rela.sym()),
-                );
-                let target = got_target(input.obj, input.resolution, target_id)?;
-                match kind {
-                    sh4::GotSlot::Addr => GotEntry::Addr(target),
-                    sh4::GotSlot::TpOff => GotEntry::TpOff(target),
-                    _ => GotEntry::TlsIndex(target),
-                }
-            };
-            Some(layout.got_addr + layout.got.offset_of(entry))
-        }
+pub(super) fn apply_arm(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
+    use bald_elf_arm::{
+        R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_TARGET2,
+        R_ARM_THM_CALL, R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32,
+        R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32, branch,
     };
-    let mut symbol = input.symbol;
-    if sh4::is_call(input.rtype)
-        && let Some(dynamic) = input.shared_dyn
-        && input.sym_idx >= input.obj.first_global
-    {
-        let file = input.job.section.file().index();
-        let global = input.resolution.file_globals[file][input.sym_idx - input.obj.first_global];
-        if dynamic.preemptible.contains(&global)
-            && let Some(address) = dynamic.plt_addr(layout.outsecs, global)
-        {
-            symbol = address as i64;
+    use bald_output_apply_arm::TlsDesc;
+    let ApplyInput {
+        job,
+        obj,
+        resolution,
+        layout,
+        rela,
+        shared_dyn,
+        off,
+        rtype,
+        sym_idx,
+        symbol,
+        addend,
+        place,
+        thread_pointer,
+    } = input;
+    let err_ctx = |what: &str| reloc_err(obj, rtype, sym_idx, what);
+    let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+    let slot_of = |entry: fn(GotTarget) -> GotEntry| -> Result<u64> {
+        let target = got_target(obj, resolution, target_id)?;
+        Ok(layout.got_addr + layout.got.offset_of(entry(target)))
+    };
+    let got_slot = match rtype {
+        R_ARM_GOT_PREL | R_ARM_GOT_BREL | R_ARM_TARGET2 => Some(slot_of(GotEntry::Addr)?),
+        R_ARM_TLS_GD32 => Some(slot_of(GotEntry::TlsIndex)?),
+        R_ARM_TLS_IE32 => Some(slot_of(GotEntry::TpOff)?),
+        R_ARM_TLS_LDM32 => Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)),
+        _ => None,
+    };
+    let global = (sym_idx >= obj.first_global)
+        .then(|| resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]);
+    // The scan's choice: kept in a shared library, initial-exec for a
+    // thread-local the loader places, local-exec otherwise.
+    let tls_desc = match rtype {
+        R_ARM_TLS_GOTDESC | R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL if layout.shared => {
+            TlsDesc::Keep(slot_of(GotEntry::TlsDesc)?)
         }
+        R_ARM_TLS_GOTDESC | R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL
+            if layout.dynamic.as_ref().is_some_and(|dynamic| {
+                bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target_id)
+                    .is_some()
+            }) =>
+        {
+            TlsDesc::Initial(slot_of(GotEntry::TpOff)?)
+        }
+        _ => TlsDesc::Local,
+    };
+    let branch = matches!(
+        rtype,
+        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24
+    );
+    // A call to a preemptible export of this library goes through its PLT
+    // entry; the addend keeps the assembler's pipeline bias. So does an
+    // unwind table's reference to its personality routine.
+    let mut s = symbol;
+    if (branch || rtype == bald_elf_arm::R_ARM_PREL31)
+        && let Some(dynamic) = shared_dyn
+        && let Some(global) = global
+        && dynamic.preemptible.contains(&global)
+        && let Some(address) = dynamic.plt_addr(layout.outsecs, global)
+    {
+        s = address as i64;
     }
-    sh4::apply(
+    let plt_entry = branch
+        && layout
+            .dynamic
+            .as_ref()
+            .and_then(|dynamic| dynamic.plt_sec)
+            .map(|plt| &layout.outsecs[plt.index()])
+            .is_some_and(|plt| (plt.addr..plt.addr + plt.size).contains(&(s as u64)));
+    let undef_weak = s == 0
+        && global.is_some_and(|global| {
+            matches!(
+                resolution.globals[global.index()].def,
+                bald_resolve_types::Definition::WeakUndef
+            )
+        });
+    let place_symbol =
+        sym_idx < obj.first_global && obj.symbols[sym_idx].sym_type() != bald_elf::STT_FUNC;
+    // The dynamic writer's rule for a symbolic ABS32: an import with no
+    // canonical address in this image, or a preemptible export.
+    let symbolic = matches!(rtype, bald_elf::R_ARM_ABS32 | bald_elf_arm::R_ARM_TARGET1)
+        && global
+            .zip(layout.dynamic.as_ref())
+            .is_some_and(|(global, dynamic)| {
+                dynamic.preemptible.contains(&global)
+                    || matches!(
+                        resolution.globals[global.index()].def,
+                        bald_resolve_types::Definition::Dynamic { .. }
+                    ) && (dynamic.shared || symbol == 0)
+            });
+    let thumb_target = !plt_entry
+        && branch::target_is_thumb(branch::is_thumb_reloc(rtype), s as u64, place_symbol);
+    bald_output_apply_arm::apply(
         dst,
-        sh4::ApplyInput {
-            offset: input.off,
-            rtype: input.rtype,
-            symbol,
-            addend: input.addend,
-            place: input.place,
-            thread_pointer: input.thread_pointer,
-            tls_base: layout.tls_vaddr as i64,
-            got: layout.got_addr as i64,
+        bald_output_apply_arm::ApplyInput {
+            offset: off,
+            rtype,
+            symbol: s,
+            addend,
+            place,
+            thread_pointer,
+            tls_block: layout.tls_vaddr as i64,
+            got: layout.got_base as i64,
             got_slot,
+            tls_desc,
+            undef_weak,
+            thumb_target,
+            plt_entry,
+            thunk: layout.veneer_route.get(place as u64),
+            symbolic,
         },
         &err_ctx,
     )
