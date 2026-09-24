@@ -277,6 +277,28 @@ pub struct LayoutArgs {
     pub section_start: Vec<(String, u64)>,
     /// -z max-page-size=N: loadable-segment alignment.
     pub max_page_size: Option<u64>,
+    /// Mold's controls over which input sections reach the output, in what
+    /// form, and what the dynamic-relocation places hold.
+    pub content: ContentOptions,
+}
+
+/// Output-content requests mold adds to the usual ld set.
+#[derive(Clone, Debug, Default)]
+pub struct ContentOptions {
+    /// `--zero-to-bss`: a writable data section with no relocations and
+    /// nothing but zero bytes becomes NOBITS, costing file size nothing.
+    pub zero_to_bss: bool,
+    /// `--[no-]apply-dynamic-relocs`: whether a place a RELA dynamic
+    /// relocation fills also carries its link-time value. `None` is the
+    /// target's default, which only riscv64 answers with no.
+    pub apply_dynamic_relocs: Option<bool>,
+    /// `--relocatable-merge-sections`: under `-r`, collect input sections
+    /// into output sections by the final link's name rules
+    /// (`.text.foo` -> `.text`) instead of keeping each name.
+    pub relocatable_merge_sections: bool,
+    /// `--discard-section=NAME`, less any `--no-discard-section=NAME` given
+    /// later: input sections of exactly these names are left out.
+    pub discard_sections: Vec<String>,
 }
 
 /// Input selection and symbol-resolution controls.
@@ -614,5 +636,8 @@ pub struct ZFlags {
     /// `-z text`: a dynamic relocation against a read-only section is an
     /// error. Without it the output carries DT_TEXTREL, as with ld and mold.
     pub text: bool,
+    /// `-z rodynamic`: `.dynamic` is read-only, so it carries no DT_DEBUG
+    /// slot for a debugger to fill in.
+    pub rodynamic: bool,
     pub cet: CetOptions,
 }

@@ -424,6 +424,31 @@ its IAT slot.
   `--keep-unique` holds a section out of it
 - **`--unique=PATTERN`** gives every matching input section an output
   section of its own instead of merging them by name
+- **mold's output-content options**: `--zero-to-bss` stores a writable data
+  section that holds only zeros and is not relocated as `SHT_NOBITS`, in a
+  NOBITS output section of the same name as mold does (`.zero` becomes BSS;
+  an all-zero `.data` becomes a second, NOBITS `.data`). Unlike mold it
+  leaves TLS data, `.data.rel.ro` and mergeable sections alone, and keeps a
+  section named like a C identifier whole, since splitting one puts part of
+  a `__start_`/`__stop_` array outside its bounds. `--discard-section=NAME`
+  drops input sections of that exact name (`--no-discard-section=NAME`
+  cancels an earlier one): a symbol defined in one is undefined, as in mold,
+  and a local reference into one from kept code is an error, as in GNU ld.
+  `--relocatable-merge-sections` makes `-r` collect sections by the final
+  link's name rules (`.text.foo` into `.text`; a mergeable `.rodata.*` into
+  mold's `.rodata.str<N>.<A>`/`.rodata.cst<N>`), sorting the
+  `.init_array.<N>` priorities it merges, which mold's `-r` does not.
+  `-z rodynamic` makes `.dynamic` read-only: it moves next to the other
+  loader tables, out of RELRO, PT_DYNAMIC says `R` (glibc writes to a
+  table it is told is writable), and there is no `DT_DEBUG`, as in mold and
+  lld. `--no-apply-dynamic-relocs` leaves zero at every place a RELA
+  dynamic relocation fills (not JUMP_SLOT's lazy-binding target, not RELR
+  places), matching mold byte for byte on the loader-filled words;
+  `--apply-dynamic-relocs` writes the link-time values, the default except
+  on riscv64. It is refused on i386, whose REL records keep their addends
+  in place. `--zero-to-bss` and `--no-apply-dynamic-relocs` turn the
+  warm-relink patch path off (a changed input relinks in full), since a
+  patch re-relocates a section in place and cannot move one out of BSS
 - **Inputs that are not object files**: `--start-lib`/`--end-lib` take
   objects only if they resolve something, as archive members are (how rustc
   hands rlib objects to lld, and outranked by `--whole-archive`), and
@@ -650,6 +675,10 @@ executable: to initial-exec through a TP-offset GOT slot for an imported
 thread-local, and to local-exec otherwise, as one `addi` from `zero` when the
 offset fits in 12 bits and `lui`/`addi` when it does not. The instructions
 the relaxed sequence no longer needs become NOPs rather than being deleted.
+The places RELA dynamic relocations fill are left zero, as GNU ld and mold
+leave them on RISC-V (mold found static PIEs that crash at startup in some
+RISC-V environments when they are not); `--apply-dynamic-relocs` writes the
+link-time values instead.
 
 Both cross backends are executed under qemu-user — by the differential
 suite and by the backends' own tests, which link real glibc programs

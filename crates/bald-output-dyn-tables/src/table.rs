@@ -138,7 +138,9 @@ pub fn write(
     if let Some(hash_sec) = layout.sections.gnu_hash {
         push(&mut entries, DT_GNU_HASH, section(hash_sec).addr);
     }
-    if !shared {
+    // `-z rodynamic` leaves `.dynamic` read-only, and a debugger cannot fill
+    // in a slot it cannot write.
+    if !shared && section(layout.sections.dynamic).flags & bald_elf::SHF_WRITE != 0 {
         push(&mut entries, DT_DEBUG, 0);
     }
     if layout.relacount > 0 {

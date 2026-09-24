@@ -192,7 +192,14 @@ pub fn write_elf_headers(
             .internal_context("internal error: missing dynamic output section")?;
         phdrs.push(Phdr {
             p_type: PT_DYNAMIC,
-            p_flags: PF_R | PF_W,
+            // glibc relocates the table in place unless PT_DYNAMIC says it
+            // is read-only, which `-z rodynamic` needs it to say.
+            p_flags: PF_R
+                | if dynsec.flags & bald_elf::SHF_WRITE != 0 {
+                    PF_W
+                } else {
+                    0
+                },
             p_offset: dynsec.offset,
             p_vaddr: dynsec.addr,
             p_paddr: dynsec.addr,

@@ -9,6 +9,7 @@
 const SEPARATED_VALUE: &[&str] = &[
     "architecture",
     "assert",
+    "discard-section",
     "dynamic-linker",
     "fini",
     "gpsize",
@@ -17,6 +18,7 @@ const SEPARATED_VALUE: &[&str] = &[
     "library-path",
     "Map",
     "mri-script",
+    "no-discard-section",
     "output",
     "plugin",
     "split-stack-adjust-size",

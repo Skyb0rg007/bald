@@ -682,6 +682,15 @@ fn cached_elf_relink(
     // preserves yesterday's layout, whereas unchanged inputs can still reuse it.
     if args.elf.optimization.balanced_order.enabled() && matches!(verdict, FastVerdict::Patch(_)) {
         FastVerdict::Full(FastRelinkMiss::OrderingInputsChanged)
+    } else if matches!(verdict, FastVerdict::Patch(_))
+        // A patch re-relocates changed sections, writing addends back into
+        // dynamic-relocation places, and cannot move a section that stopped
+        // being all zeros out of BSS. (riscv64's default is safe: the
+        // patcher relocates no riscv64 section at all.)
+        && (args.elf.layout.content.zero_to_bss
+            || args.elf.layout.content.apply_dynamic_relocs == Some(false))
+    {
+        FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
     } else {
         verdict
     }

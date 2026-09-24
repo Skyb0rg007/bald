@@ -508,6 +508,7 @@ fn build_elf_args(
         hash_style,
         compress_debug,
         section_start,
+        content,
     } = layout;
     let ElfLinkState {
         retain_symbols,
@@ -634,6 +635,7 @@ fn build_elf_args(
             compress_debug,
             section_start,
             max_page_size: z.max_page_size,
+            content,
         },
         linking: LinkingArgs {
             static_mode,

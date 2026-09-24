@@ -106,7 +106,7 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
         cache,
         files,
         resolution,
-        core_options: _,
+        core_options,
         finish_options: opts,
         deletions,
         merge_roots,
@@ -130,7 +130,8 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     let build_id = opts.build_id;
     ordering::sort_init_priority(
         files,
-        relocatable,
+        // A `-r` merging by name sorts the priorities it merged.
+        relocatable && !core_options.relocatable_merge_sections,
         scripted,
         deletions,
         &priority_inputs,

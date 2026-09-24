@@ -39,6 +39,8 @@ where
         unique_orphans: opts.sections.unique_orphans,
         incremental: opts.image.incremental,
         page_size: opts.target.page_size,
+        zero_to_bss: opts.sections.zero_to_bss,
+        relocatable_merge_sections: opts.sections.relocatable_merge_sections,
     }
 }
 
@@ -165,6 +167,7 @@ where
             dt_flags_1: opts.dynamic.dt_flags_1,
             dt_flags: opts.dynamic.dt_flags,
             text: opts.dynamic.text,
+            rodynamic: opts.dynamic.rodynamic,
             ibt_plt: opts.image.cet.ibt_plt,
             spare_dynamic_tags: opts.dynamic.spare_dynamic_tags,
         },

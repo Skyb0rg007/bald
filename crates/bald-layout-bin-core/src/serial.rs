@@ -4,8 +4,8 @@ use anyhow::{Result, bail};
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{
-    GRP_COMDAT, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_GROUP,
-    SHT_NOBITS, SHT_PROGBITS,
+    GRP_COMDAT, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_STRINGS, SHF_WRITE,
+    SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
@@ -213,9 +213,22 @@ pub(super) fn bin<'link>(
             // so `.text.dead_alpha` stays its own section and a later
             // --gc-sections can still drop it; collapsing it into `.text`
             // fused the live and dead functions into one indivisible blob and
-            // the final link kept all of them.
-            let mut name = if relocatable {
+            // the final link kept all of them. `--relocatable-merge-sections`
+            // asks for the final link's names anyway, as mold does: a
+            // mergeable section keeps its own, or on `.rodata.*` the name of
+            // its record class, which is what the final link merges by.
+            let mut name = if !relocatable {
+                output_name_from(obj.name, in_name)
+            } else if !opts.relocatable_merge_sections {
                 in_name
+            } else if shdr.sh_flags & SHF_MERGE != 0 {
+                merge_class_name(
+                    storage,
+                    in_name,
+                    shdr.sh_flags,
+                    shdr.sh_entsize,
+                    shdr.sh_addralign,
+                )
             } else {
                 output_name_from(obj.name, in_name)
             };
@@ -240,8 +253,10 @@ pub(super) fn bin<'link>(
                 // other object, so a two-stage build initializes in the
                 // wrong order, still links, and still runs. GNU ld keeps
                 // each priority section distinct in `-r` output for exactly
-                // this reason. Only the final link may collapse them.
-                if !relocatable && script.is_none() {
+                // this reason. Only the final link may collapse them — or a
+                // `-r` asked to merge by name, whose merged array must then
+                // be sorted here.
+                if (!relocatable || opts.relocatable_merge_sections) && script.is_none() {
                     priority_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
                 }
             }
@@ -355,4 +370,31 @@ pub(super) fn bin<'link>(
         has_eh_frame,
         prescanned: None,
     })
+}
+
+/// mold's name for a mergeable `.rodata.*` input under
+/// `--relocatable-merge-sections`: `.rodata.str<entsize>.<align>` for
+/// strings and `.rodata.cst<entsize>` for constants, so a compiler's
+/// per-symbol `.rodata.str1.1.<name>` joins its class and nothing else.
+fn merge_class_name<'link>(
+    storage: &'link LinkStorage,
+    name: &'link [u8],
+    flags: u64,
+    entsize: u64,
+    align: u64,
+) -> &'link [u8] {
+    if !name.starts_with(b".rodata.") {
+        return name;
+    }
+    let align = align.max(1);
+    let class = if flags & SHF_STRINGS != 0 {
+        format!(".rodata.str{}.{align}", entsize.max(1))
+    } else {
+        format!(".rodata.cst{}", if entsize == 0 { align } else { entsize })
+    };
+    if class.as_bytes() == name {
+        name
+    } else {
+        storage.retain(class.into_bytes()).as_slice()
+    }
 }

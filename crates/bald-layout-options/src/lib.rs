@@ -72,6 +72,10 @@ pub struct SectionOptions<'a> {
     pub unique_orphans: bool,
     pub emit_relocs: bool,
     pub eh_frame_hdr: bool,
+    /// `--zero-to-bss`, `--relocatable-merge-sections`, `--discard-section`.
+    pub zero_to_bss: bool,
+    pub relocatable_merge_sections: bool,
+    pub discard_sections: &'a [String],
 }
 
 /// Runtime-loader metadata and dynamic-dependency policy.
@@ -82,6 +86,8 @@ pub struct DynamicOptions<'a> {
     pub dt_flags: u64,
     /// `-z text`: refuse dynamic relocations against read-only sections.
     pub text: bool,
+    /// `-z rodynamic`: a read-only `.dynamic`.
+    pub rodynamic: bool,
     pub relro: bool,
     pub now: bool,
     pub pack_relative_relocs: bool,

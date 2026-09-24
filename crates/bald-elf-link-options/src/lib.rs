@@ -37,6 +37,18 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool 
         )
 }
 
+/// `--[no-]apply-dynamic-relocs`: whether a place a RELA dynamic relocation
+/// fills also holds its link-time value. Yes by default, except on riscv64,
+/// where GNU ld and mold both leave it zero: mold found static PIEs that
+/// crash on startup in some RISC-V environments when the addends are there.
+pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool {
+    args.elf
+        .layout
+        .content
+        .apply_dynamic_relocs
+        .unwrap_or(arch != bald_elf::Arch::Riscv64)
+}
+
 pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let LinkOptionsInputs {
         tuning,
@@ -70,6 +82,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         return Err(bald_error::unsupported(
             "--execute-only is only supported on aarch64 targets",
         ));
+    }
+    // A REL target keeps its addends in the relocated places, so there is
+    // nothing to leave out; mold refuses the request there too.
+    if args.elf.layout.content.apply_dynamic_relocs == Some(false) && arch.is_32bit() {
+        return Err(bald_error::unsupported(format!(
+            "--no-apply-dynamic-relocs may not be used on {arch:?}: its dynamic relocations keep their addends in place"
+        )));
     }
     if let Some(bad) = files
         .iter()
@@ -205,6 +224,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         unique_orphans: args.elf.optimization.unique_orphans,
         emit_relocs: args.elf.optimization.emit_relocs,
         eh_frame_hdr: args.elf.layout.eh_frame_hdr,
+        zero_to_bss: args.elf.layout.content.zero_to_bss,
+        relocatable_merge_sections: args.elf.layout.content.relocatable_merge_sections,
+        discard_sections: &args.elf.layout.content.discard_sections,
     };
     let dynamic = DynamicOptions {
         interp: &args.elf.layout.dynamic_linker,
@@ -212,6 +234,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         dt_flags_1: args.elf.linking.z_flags.dt_flags_1,
         dt_flags: args.elf.linking.z_flags.dt_flags,
         text: args.elf.linking.z_flags.text,
+        rodynamic: args.elf.linking.z_flags.rodynamic,
         relro: args.elf.layout.relro,
         now: args.elf.layout.now,
         pack_relative_relocs: args.elf.layout.pack_relative_relocs,

@@ -709,6 +709,7 @@ dependencies = [
  "bald-elf-memory",
  "bald-elf-post",
  "bald-elf-reports",
+ "bald-elf-section-edits",
  "bald-error",
  "bald-gc-pre",
  "bald-input-load",
@@ -724,6 +725,7 @@ dependencies = [
  "bald-output-binary",
  "bald-output-build",
  "bald-output-gdb-inputs",
+ "bald-output-image-edits",
  "bald-output-io",
  "bald-output-policy",
  "bald-output-rel",
@@ -862,6 +864,20 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-section-edits"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-error",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-bin-names",
+ "rayon",
 ]
 
 [[package]]
@@ -3083,7 +3099,7 @@ dependencies = [
  "bald-output-build",
  "bald-output-content",
  "bald-output-dyn",
- "bald-output-endbr",
+ "bald-output-image-edits",
  "bald-output-io",
  "bald-output-patch",
  "bald-output-policy",
@@ -3465,6 +3481,20 @@ dependencies = [
  "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-image-edits"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-types",
+ "bald-output-endbr",
+ "bald-resolve-types",
+ "rayon",
 ]
 
 [[package]]
