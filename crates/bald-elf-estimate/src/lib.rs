@@ -119,6 +119,17 @@ pub fn archive_rescue_estimate(
         .then_some(endpoint_bytes)
 }
 
+/// Whether a path names a shared library: `libfoo.so` or `libfoo.so.1.2`.
+fn names_shared_library(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.ends_with(".so") || name.contains(".so.")
+}
+
+/// A direct input that is object work: a file that is not a shared library.
+fn object_file(input: &Input) -> bool {
+    matches!(&input.kind, InputKind::File(path) if !names_shared_library(path))
+}
+
 pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> InputEstimate {
     // Estimate bytes as well as input count: a few archives may expand into
     // substantial parallel work. Stop once the policy threshold is decided
@@ -134,16 +145,17 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
     // syntactic context to recognize this class after the real file bytes are
     // known. Static/whole-archive work is excluded by counting only ordinary
     // dynamic-library references.
-    let direct_files = inputs
-        .iter()
-        .filter(|input| matches!(input.kind, InputKind::File(_)))
-        .count();
+    // A shared library named by path is a library to link against like any
+    // `-l`, not object work: only its dynamic symbols are read.
+    let direct_files = inputs.iter().filter(|input| object_file(input)).count();
     let dynamic_libraries = inputs
         .iter()
         .filter(|input| {
-            matches!(input.kind, InputKind::Lib(_) | InputKind::Framework(_))
-                && !input.link_static
-                && !input.whole_archive
+            let library = match &input.kind {
+                InputKind::Lib(_) | InputKind::Framework(_) => true,
+                InputKind::File(path) => names_shared_library(path),
+            };
+            library && !input.link_static && !input.whole_archive
         })
         .count();
     let mut small_dynamic_link =
@@ -154,7 +166,7 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
     let mut priced = 0usize;
     for input in inputs {
         let bytes = input_size_estimate(input);
-        if matches!(input.kind, InputKind::File(_)) {
+        if object_file(input) {
             direct_file_bytes = direct_file_bytes.saturating_add(bytes);
             if !ESTIMATE_POLICY.small_dynamic_direct_bytes(direct_file_bytes) {
                 small_dynamic_link = false;
@@ -205,5 +217,26 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
         prefer_known_len,
         two_direct_files,
         small_dynamic_link: small_dynamic_link && priced == inputs.len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::names_shared_library;
+
+    #[test]
+    fn shared_libraries_named_by_path_are_recognized() {
+        for path in ["libbig.so", "/usr/lib/libc.so.6", "dir/libz.so.1.3.1"] {
+            assert!(names_shared_library(path), "{path}");
+        }
+        for path in [
+            "main.o",
+            "libfoo.a",
+            "/tmp/x.so.d/main.o",
+            "crtbeginS.o",
+            "notes.sol",
+        ] {
+            assert!(!names_shared_library(path), "{path}");
+        }
     }
 }

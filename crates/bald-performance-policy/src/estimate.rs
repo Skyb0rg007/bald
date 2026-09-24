@@ -15,7 +15,9 @@ pub struct EstimatePolicy {
 
 pub const PRODUCTION: EstimatePolicy = EstimatePolicy {
     small_dynamic_max_inputs: 96,
-    small_dynamic_min_direct_files: 8,
+    // A compiler driver's five start and end files plus one object: a
+    // one-object program linked against libc is this class too.
+    small_dynamic_min_direct_files: 6,
     small_dynamic_min_libraries: 4,
     small_dynamic_max_direct_bytes: 4 << 20,
     nominal_library_bytes: 2 << 20,
