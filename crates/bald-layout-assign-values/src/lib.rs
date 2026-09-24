@@ -139,6 +139,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .unwrap_or((0, 0))
     }
 
+    /// `array_bounds` for the section's load image (`--physical-image-base`).
+    pub fn load_bounds(&self, name: &[u8]) -> (u64, u64) {
+        self.symbols
+            .by_name
+            .get(name)
+            .map(|section| {
+                let section = &self.layout.sections.outsecs[section.index()];
+                (section.lma, section.lma + section.size)
+            })
+            .unwrap_or((0, 0))
+    }
+
     pub fn section_of_value(&self, value: u64) -> Option<u16> {
         let at = self.by_addr.partition_point(|&(addr, _, _)| addr <= value);
         let below = &self.by_addr[..at];
@@ -361,6 +373,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         b"__fini_array_start" => self.array_bounds(b".fini_array").0,
                         b"__fini_array_end" => self.array_bounds(b".fini_array").1,
                         b"__preinit_array_start" | b"__preinit_array_end" => 0,
+                        b"__exidx_start" => self.array_bounds(b".ARM.exidx").0,
+                        b"__exidx_end" => self.array_bounds(b".ARM.exidx").1,
                         b"__rela_iplt_start" | b"__rel_iplt_start" => {
                             self.symbols.rela_iplt_bounds.0
                         }
@@ -370,6 +384,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         }
                         name if name.starts_with(b"__stop_") => {
                             self.array_bounds(&name[b"__stop_".len()..]).1
+                        }
+                        name if name.starts_with(b"__phys_start_") => {
+                            self.load_bounds(&name[b"__phys_start_".len()..]).0
+                        }
+                        name if name.starts_with(b"__phys_stop_") => {
+                            self.load_bounds(&name[b"__phys_stop_".len()..]).1
                         }
                         _ => unreachable!(),
                     }

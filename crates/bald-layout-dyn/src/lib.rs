@@ -63,6 +63,8 @@ pub struct DynamicOutputOptions<'a> {
     /// `-z text`: a dynamic relocation against a read-only section fails the
     /// link instead of marking the output DT_TEXTREL.
     pub text: bool,
+    /// `-z rodynamic`: `.dynamic` is read-only and has no DT_DEBUG slot.
+    pub rodynamic: bool,
     /// Landing pads in the x86 PLT: the merged output claims IBT, or
     /// `-z ibtplt` asked for them.
     pub ibt_plt: bool,
@@ -220,18 +222,16 @@ pub fn build_dynamic_shape(
         )?)
     };
 
-    // ppc64's PLT entries never stand for their functions' addresses (see
-    // the import classification), so none of them is a base-relative value.
+    // ppc64's PLT entries are never function addresses, so never base-relative.
     let no_address_plts = rustc_hash::FxHashMap::default();
     let base_relative_dynamic = dynamic
         .metadata()
         .map(|info| bald_reloc::BaseRelativeDynamic {
             preemptible: &info.preemptible,
             shared: info.shared,
-            plt_map: if opts.output.arch == bald_elf::Arch::Ppc64 {
-                &no_address_plts
-            } else {
-                &info.plt_map
+            plt_map: match opts.output.arch {
+                bald_elf::Arch::Ppc64 => &no_address_plts,
+                _ => &info.plt_map,
             },
             copies: &info.copies,
         });
@@ -290,13 +290,7 @@ pub fn build_dynamic_shape(
         )
     });
     let ifunc_sections = configure_ifunc_sections(outsecs, &iplt, ifunc_routing, opts.output.arch);
-    let got_sec = configure_got_section(
-        outsecs,
-        &got,
-        resolution,
-        dyn_info.is_some(),
-        opts.output.arch,
-    );
+    let got_sec = configure_got_section(outsecs, &got, resolution, dyn_info.is_some());
 
     Ok(DynShape {
         got,

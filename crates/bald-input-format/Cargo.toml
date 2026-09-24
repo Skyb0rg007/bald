@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-chroot = { path = "../bald-chroot" }
 bald-ar = { path = "../bald-ar" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-macho-read = { path = "../bald-macho-read" }

@@ -367,11 +367,28 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     for directory in &mut state.input.lib_dirs {
         *directory = expand_sysroot_path(directory, state.elf_link.sysroot.as_deref());
     }
+    // --chroot: an output named by absolute path is written under the root
+    // too, as mold writes it; relative names stay in the working directory.
+    bald_chroot::rebase(&mut state.common.output);
+    for path in [
+        &mut state.common.map_file,
+        &mut state.common.dependency_file,
+        &mut state.diagnostics.separate_debug_file,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        bald_chroot::rebase(path);
+    }
     let beside_output = |suffix: &str| {
         let mut path = state.common.output.clone().into_os_string();
         path.push(suffix);
         PathBuf::from(path)
     };
+    // mold's --repro: the --reproduce archive, named as mold names its own.
+    if state.common.repro && state.common.reproduce.is_none() {
+        state.common.reproduce = Some(beside_output(".repro.tar"));
+    }
     let separate_debug_file = state.diagnostics.separate_debug_on.then(|| {
         state
             .diagnostics
@@ -410,6 +427,7 @@ fn build_common_args<'arg>(
         discard_locals,
         stats,
         fork,
+        quick_exit,
         threads,
         icf,
         llvm_options,
@@ -425,6 +443,7 @@ fn build_common_args<'arg>(
         time_trace_on: _,
         time_trace_granularity,
         reproduce,
+        repro: _,
         init,
         map_file,
         trace,
@@ -444,6 +463,7 @@ fn build_common_args<'arg>(
         icf,
         llvm_options,
         fork,
+        quick_exit,
         threads,
         fatal_warnings,
         no_warnings,
@@ -508,6 +528,8 @@ fn build_elf_args(
         hash_style,
         compress_debug,
         section_start,
+        content,
+        mut control,
     } = layout;
     let ElfLinkState {
         retain_symbols,
@@ -579,6 +601,7 @@ fn build_elf_args(
         print_symbol_order,
         trace_symbols,
         cref,
+        print_dependencies,
     } = diagnostics;
     let ScriptState {
         script_sections,
@@ -593,6 +616,8 @@ fn build_elf_args(
         relax_gp,
         branch_to_branch,
         optimize_bb_jumps,
+        fix_cortex_a53_843419,
+        fix_cortex_a53_835769,
         remap_inputs,
         android_relr_tags,
         memtag_mode,
@@ -607,12 +632,21 @@ fn build_elf_args(
         check_sections,
         emit_relocs,
     } = optimization;
+    control.keep_text_section_prefix = z.keep_text_section_prefix;
+    control.separate_code = z.separate_code;
+    // --section-order lays out an image with no page-aligned RELRO region to
+    // protect, so it turns RELRO off unless -z relro/norelro said otherwise.
+    let relro = z.relro && (control.section_order.is_empty() || z.relro_explicit);
     ElfArgs {
         output_kind,
         layout: LayoutArgs {
             gc_sections,
             dynamic_linker,
-            execstack: z.execstack,
+            execstack: if z.flags.execstack_if_needed && z.execstack != Some(true) {
+                None
+            } else {
+                z.execstack
+            },
             no_section_headers: z.no_section_headers,
             section_order,
             compress_rules,
@@ -626,14 +660,16 @@ fn build_elf_args(
             magic,
             package_metadata,
             build_id,
-            relro: z.relro,
+            relro,
             eh_frame_hdr,
             now: z.now,
             pack_relative_relocs: z.pack_relative_relocs,
             hash_style,
             compress_debug,
             section_start,
+            control,
             max_page_size: z.max_page_size,
+            content,
         },
         linking: LinkingArgs {
             static_mode,
@@ -708,6 +744,7 @@ fn build_elf_args(
             print_symbol_order,
             trace_symbols,
             cref,
+            print_dependencies,
         },
         script: ScriptArgs {
             script_sections: script_sections.map(std::sync::Arc::new),
@@ -728,6 +765,8 @@ fn build_elf_args(
             relax_gp,
             branch_to_branch,
             optimize_bb_jumps,
+            fix_cortex_a53_843419,
+            fix_cortex_a53_835769,
             oformat_binary,
             print_memory_usage,
             emit_relocs,

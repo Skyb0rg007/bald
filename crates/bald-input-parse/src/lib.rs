@@ -798,6 +798,7 @@ fn object_parse_impl<'link>(
             cache_record,
             data: headers.data,
             e_machine: headers.ehdr.e_machine,
+            elf32: headers.ehdr.e_ident[bald_elf::EI_WIDENED_ELF32] == bald_elf::ELFCLASS32,
             e_flags: headers.ehdr.e_flags,
             gnu_osabi: headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
             has_linkonce: scan.has_linkonce,

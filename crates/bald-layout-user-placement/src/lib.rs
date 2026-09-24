@@ -1,0 +1,166 @@
+//! Placement the command line asks for on top of the ordinary layout:
+//! `--section-order` (see [`order`]), the `-z separate-*` padding between
+//! LOAD segments, `-Trodata-segment` and `-Tldata-segment`, and
+//! `--physical-image-base`.
+
+pub mod order;
+
+use bald_arithmetic::align_up_pow2 as align_up;
+use bald_elf::{PF_R, PF_X, SHF_ALLOC};
+use bald_layout_control::{LayoutControl, SeparateCode};
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_placement::Segment;
+
+/// Under `-Tldata-segment`, the x86-64 large-model data leaves the ordinary
+/// segments for a pair of its own after everything else, the way GNU ld's
+/// default script puts it at `SEGMENT_START("ldata-segment", .)`: first
+/// `.lrodata`, then `.ldata`. `.lbss` stays behind `.bss`, as it does there.
+pub fn large_data_rank(control: &LayoutControl, name: &[u8]) -> Option<u32> {
+    control.ldata_segment?;
+    match name {
+        b".lrodata" => Some(45),
+        b".ldata" => Some(46),
+        _ => None,
+    }
+}
+
+/// The addresses `-Trodata-segment` and `-Tldata-segment` give LOAD
+/// segments, as (segment index, address, option).
+pub fn segment_addresses(
+    control: &LayoutControl,
+    segments: &[Segment],
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+) -> Vec<(usize, u64, &'static str)> {
+    let mut placed = Vec::new();
+    if control.rodata_segment.is_none() && control.ldata_segment.is_none() {
+        return placed;
+    }
+    let large =
+        |seg: &Segment| large_data_rank(control, &outsecs[order[seg.first].index()].name).is_some();
+    if let Some(addr) = control.ldata_segment
+        && let Some(i) = segments.iter().position(&large)
+    {
+        placed.push((i, addr, "-Tldata-segment"));
+    }
+    // The read-only data segment is the first one after the text that is
+    // neither writable nor executable. Under --no-rosegment there is none,
+    // and GNU ld likewise has nothing to place when rodata shares the text.
+    if let Some(addr) = control.rodata_segment
+        && let Some(text) = segments.iter().position(|seg| seg.flags & PF_X != 0)
+        && let Some(i) = segments[text + 1..]
+            .iter()
+            .position(|seg| seg.flags == PF_R && !large(seg))
+    {
+        placed.push((text + 1 + i, addr, "-Trodata-segment"));
+    }
+    placed
+}
+
+/// Where the next LOAD segment starts in memory and in the file, given where
+/// the previous one ended, under `-z separate-*`.
+pub fn next_segment_start(
+    separate: SeparateCode,
+    prev_flags: u32,
+    flags: u32,
+    vaddr: u64,
+    off: u64,
+    page: u64,
+) -> (u64, u64) {
+    let pad = match separate {
+        SeparateCode::Loadable => true,
+        SeparateCode::Code => prev_flags & PF_X != flags & PF_X,
+        SeparateCode::Off => false,
+    };
+    if pad {
+        return (align_up(vaddr, page), align_up(off, page));
+    }
+    // The file page is shared: both segments map it. In memory the next one
+    // moves up a page, keeping its offset within the page, so the two never
+    // share a virtual page and each keeps its own protection.
+    let vaddr = if !vaddr.is_multiple_of(page) {
+        vaddr + page
+    } else {
+        vaddr
+    };
+    (vaddr, align_with_skew(off, page, vaddr))
+}
+
+/// The smallest file offset at or after `off` that is congruent to `vaddr`
+/// modulo the page size, as a LOAD segment requires.
+pub fn align_with_skew(off: u64, page: u64, vaddr: u64) -> u64 {
+    off + (vaddr.wrapping_sub(off) & (page - 1))
+}
+
+/// `--physical-image-base`: give the LOAD segments physical addresses from
+/// ADDR on, the way Mold does for firmware that is flashed at one address
+/// and runs at another. A segment keeps p_paddr == p_vaddr, so it can run in
+/// place, as long as every one before it did and it lies within two pages of
+/// where the packed run has got to; after that the rest are packed.
+pub fn apply_physical_image_base(
+    base: u64,
+    page: u64,
+    segments: &mut [Segment],
+    outsecs: &mut [OutputSection],
+) {
+    let mut addr = base;
+    let mut in_sync = false;
+    for (i, seg) in segments.iter_mut().enumerate() {
+        if i == 0 {
+            in_sync = seg.vaddr == addr;
+            seg.paddr = addr;
+            addr += seg.memsz;
+        } else if in_sync && addr <= seg.vaddr && seg.vaddr < addr + page * 2 {
+            seg.paddr = seg.vaddr;
+            addr = seg.vaddr + seg.memsz;
+        } else {
+            in_sync = false;
+            seg.paddr = addr;
+            addr += seg.memsz;
+        }
+    }
+    // A section's load address is where its segment's image puts it.
+    for section in outsecs.iter_mut().filter(|s| s.flags & SHF_ALLOC != 0) {
+        if let Some(seg) = segments
+            .iter()
+            .find(|seg| seg.vaddr <= section.addr && section.addr < seg.vaddr + seg.memsz.max(1))
+        {
+            section.lma = seg.paddr + (section.addr - seg.vaddr);
+        }
+    }
+}
+
+/// Layout the link already has that these options cannot be combined with,
+/// refused by name rather than half-applied.
+pub fn validate(
+    control: &LayoutControl,
+    script: bool,
+    section_start: bool,
+    one_segment: bool,
+) -> anyhow::Result<()> {
+    let refuse = |what: &str| Err(bald_error::unsupported(what.to_string()));
+    let ordered = !control.section_order.is_empty();
+    if script && (ordered || control.physical_image_base.is_some()) {
+        return refuse(
+            "--section-order and --physical-image-base lay out the image themselves, \
+             and so does a SECTIONS command (its AT() sets load addresses)",
+        );
+    }
+    if ordered && section_start {
+        return refuse("--section-start may not be used with --section-order");
+    }
+    if ordered && one_segment {
+        return refuse("--section-order cannot be combined with -N/-n: it builds its own segments");
+    }
+    // They move segments of the built-in layout, which a script or an order
+    // replaces: a script names its own addresses (bald's SEGMENT_START
+    // always takes its default).
+    if (script || ordered) && (control.rodata_segment.is_some() || control.ldata_segment.is_some())
+    {
+        return refuse(
+            "-Trodata-segment and -Tldata-segment place segments of the built-in layout, \
+             which a SECTIONS command or --section-order replaces",
+        );
+    }
+    Ok(())
+}

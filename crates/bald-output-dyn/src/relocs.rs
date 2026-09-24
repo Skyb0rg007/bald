@@ -49,6 +49,9 @@ pub(super) struct RelocationInfo<'a> {
     pub copies: &'a [CopyRelocation],
     pub preemptible: &'a GlobalSet,
     pub dynsym_map: &'a DynsymMap,
+    /// A loader will process these relocations; without one (a static
+    /// PIE) the image is module 1 and its module ids are written in place.
+    pub loader: bool,
 }
 
 pub(super) fn write_iplt(
@@ -61,8 +64,8 @@ pub(super) fn write_iplt(
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
         return Ok(());
     };
-    // ppc64 keeps them in .rela.dyn (see the layout's IFUNC routing).
-    if layout.iplt_resolvers.is_empty() || layout.arch == Arch::Ppc64 {
+    // ARM and ppc64 keep them in .rela.dyn (see the layout's IFUNC routing).
+    if layout.iplt_resolvers.is_empty() || matches!(layout.arch, Arch::Arm | Arch::Ppc64) {
         return Ok(());
     }
     let Some(ifunc_sections) = layout.ifunc_sections else {
@@ -70,7 +73,7 @@ pub(super) fn write_iplt(
     };
     let rela_plt = &layout.outsecs[rela_plt_sec.index()];
     let word_size = layout.arch.word_size();
-    let stride = if layout.arch.is_32bit() { 8 } else { 24 };
+    let stride = layout.arch.reloc_entry_size();
     let igot = &layout.outsecs[ifunc_sections.igot.index()];
     let mut offset = (rela_plt.offset + dynamic.plt_symbol_count as u64 * stride) as usize;
     for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
@@ -97,7 +100,7 @@ pub(super) fn write_dynamic(
     let rela_dyn = &layout.outsecs[rela_dyn_sec.index()];
     // DT_RELACOUNT promises the first N entries are relative. Everything
     // else begins after that prefix even though discovery is interleaved.
-    let stride = if layout.arch.is_32bit() { 8 } else { 24 };
+    let stride = layout.arch.reloc_entry_size() as usize;
     let mut relative_offset = rela_dyn.offset as usize;
     let mut symbolic_offset = rela_dyn.offset as usize + dynamic.relacount as usize * stride;
     write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
@@ -179,9 +182,10 @@ fn write_imports_and_ifuncs(
         )?;
     }
     // A static PIE has no loader or JMPREL reader, so its IFUNC records ride
-    // in `.rela.dyn`, where startup's own relocation loop finds them; so do
+    // in `.rela.dyn`, where startup's own relocation loop finds them.
+    // So do ARM's, whose loader cannot apply IRELATIVE from JMPREL, and
     // ppc64's, whose loader never reads JMPREL for them.
-    if (dynamic.rela_plt_sec.is_none() || layout.arch == Arch::Ppc64)
+    if (dynamic.rela_plt_sec.is_none() || matches!(layout.arch, Arch::Arm | Arch::Ppc64))
         && !layout.iplt_resolvers.is_empty()
     {
         let Some(ifunc_sections) = layout.ifunc_sections else {
@@ -296,12 +300,12 @@ fn write_tls(
                         layout.outsecs,
                         offset,
                         Rela {
-                            r_offset: address + 8,
+                            r_offset: address + layout.arch.word_size(),
                             r_info: ((symbol.get() as u64) << 32) | layout.arch.r_dtpoff() as u64,
                             r_addend: 0,
                         },
                     )?;
-                } else {
+                } else if dynamic.loader {
                     // The offset half is a link-time constant; only the module
                     // id needs the loader.
                     put_reloc(
@@ -317,6 +321,7 @@ fn write_tls(
                     )?;
                 }
             }
+            GotEntry::TlsLdIndex if !dynamic.loader => {}
             GotEntry::TlsLdIndex => put_reloc(
                 out,
                 layout.arch,
@@ -607,13 +612,20 @@ pub(super) fn write_relr(
             pie: layout.pie,
         },
     )?;
-    let words = bald_elf_relr::encode_relr(&mut addresses);
+    // Entries are machine words: four bytes in an ELFCLASS32 image.
+    let size = layout.arch.word_size();
+    let words = bald_elf_relr::encode_relr_words(&mut addresses, size);
     let section = &layout.outsecs[relr_sec.index()];
-    debug_assert_eq!(words.len() as u64 * 8, section.size, "relr size mismatch");
+    debug_assert_eq!(
+        words.len() as u64 * size,
+        section.size,
+        "relr size mismatch"
+    );
+    let size = size as usize;
     let mut offset = section.offset as usize;
     for word in words {
-        out[offset..offset + 8].copy_from_slice(&word.to_le_bytes());
-        offset += 8;
+        out[offset..offset + size].copy_from_slice(&word.to_le_bytes()[..size]);
+        offset += size;
     }
     Ok(())
 }

@@ -45,6 +45,8 @@ pub struct CommonArgs<'arg> {
     pub icf: IcfArg,
     pub llvm_options: Vec<String>,
     pub fork: bool,
+    /// Leave through bald's arena-discarding fast exit (mold's --quick-exit).
+    pub quick_exit: bool,
     pub threads: Option<usize>,
     pub fatal_warnings: bool,
     pub no_warnings: bool,

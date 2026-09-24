@@ -24,6 +24,9 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
             b".rela.dyn" => 13,
             b".rela.plt" => 13,
             b".relr.dyn" => 13,
+            // `-z rodynamic`: after the rest of the loader's tables, where
+            // mold puts it.
+            b".dynamic" => 14,
             b".got" => 14,
             // Read-only *program* data: placed in its own R segment AFTER
             // .text (ranks 27–29, between .fini=26 and .init_array=30), which

@@ -1,0 +1,683 @@
+//! 32-bit ARM (EABI5, armhf) tests.
+//!
+//! Where the host has `arm-linux-gnueabihf-gcc` and `qemu-arm`, these link
+//! real glibc C and C++ programs with bald (as the compiler driver's `ld`)
+//! and run them: static, dynamic, PIE, shared libraries, ARM and Thumb code
+//! calling each other, every TLS model, IFUNC, and exceptions unwinding
+//! through `.ARM.exidx`. The same objects are linked with GNU ld where a
+//! structural comparison says more than the program's output. Every test
+//! skips cleanly when the toolchain or the emulator is missing.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use bald_test_support_base::cross::gnu_and_qemu;
+use bald_test_support_base::elf_tools::sym_addr;
+use bald_test_support_base::fs::make_file_link;
+
+const SYSROOT: &str = "/usr/arm-linux-gnueabihf";
+
+fn tools() -> Option<(&'static str, &'static str)> {
+    gnu_and_qemu("arm-linux-gnueabihf-gcc", &["qemu-arm-static", "qemu-arm"])
+        .filter(|_| {
+            Command::new("arm-linux-gnueabihf-g++")
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })
+        .filter(|_| Path::new(SYSROOT).join("lib/libc.a").exists())
+}
+
+macro_rules! require_tools {
+    () => {
+        match tools() {
+            Some(tools) => tools,
+            None => {
+                eprintln!("skipping: no arm-linux-gnueabihf toolchain, sysroot or qemu-arm");
+                return;
+            }
+        }
+    };
+}
+
+struct T {
+    dir: tempfile::TempDir,
+    qemu: &'static str,
+}
+
+impl T {
+    fn new(qemu: &'static str) -> T {
+        let t = T {
+            dir: tempfile::tempdir().expect("tempdir"),
+            qemu,
+        };
+        let bdir = t.path("bdir");
+        std::fs::create_dir_all(&bdir).unwrap();
+        make_file_link(Path::new(env!("CARGO_BIN_EXE_bald")), bdir.join("ld")).unwrap();
+        t
+    }
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.path(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+    /// Run the cross compiler driver; `bald` selects bald as its linker.
+    fn driver(&self, cxx: bool, bald: bool, args: &[&str]) -> Output {
+        let mut cmd = Command::new(if cxx {
+            "arm-linux-gnueabihf-g++"
+        } else {
+            "arm-linux-gnueabihf-gcc"
+        });
+        if bald {
+            cmd.arg(format!("-B{}", self.path("bdir").display()));
+        }
+        cmd.current_dir(self.dir.path())
+            .args(args)
+            .output()
+            .expect("run the cross compiler")
+    }
+    fn ok(&self, cxx: bool, bald: bool, args: &[&str]) {
+        let out = self.driver(cxx, bald, args);
+        assert!(
+            out.status.success(),
+            "{args:?} failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    fn cc(&self, args: &[&str]) {
+        self.ok(false, true, args);
+    }
+    fn cxx(&self, args: &[&str]) {
+        self.ok(true, true, args);
+    }
+    fn run(&self, exe: &str) -> (String, Option<i32>) {
+        let out = Command::new(self.qemu)
+            .env("QEMU_LD_PREFIX", SYSROOT)
+            .env(
+                "QEMU_SET_ENV",
+                format!("LD_LIBRARY_PATH={}", self.dir.path().display()),
+            )
+            .arg(self.path(exe))
+            .output()
+            .expect("run under qemu");
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr),
+            out.status.code(),
+        )
+    }
+    fn expect(&self, exe: &str, want: &str) {
+        let (out, code) = self.run(exe);
+        assert_eq!(out, want, "{exe} printed the wrong thing");
+        assert_eq!(code, Some(0), "{exe} exited {code:?}");
+    }
+}
+
+fn readelf(args: &[&str], path: &Path) -> String {
+    let out = Command::new("arm-linux-gnueabihf-readelf")
+        .args(args)
+        .arg("-W")
+        .arg(path)
+        .output()
+        .expect("readelf");
+    String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+}
+
+const HELLO: &str =
+    "#include <stdio.h>\nint main(void){ printf(\"arm ok %d\\n\", 42); return 0; }\n";
+
+const EXCEPTIONS: &str = r#"
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+struct MyErr { int code; };
+int deep(int n){ if(n==0) throw std::runtime_error("boom"); return deep(n-1); }
+int level(int n){ if(n==2) throw MyErr{42}; return level(n+1); }
+int main(){
+    int score = 0;
+    try { deep(5); } catch(const std::exception& e){ if(std::string(e.what())=="boom") score++; }
+    try { level(0); } catch(const MyErr& e){ if(e.code==42) score++; }
+    try { throw std::runtime_error("rt"); }
+    catch(const std::logic_error&){ }
+    catch(const std::runtime_error&){ score++; }
+    printf("score=%d\n", score);
+    return score==3 ? 0 : 1;
+}
+"#;
+
+#[test]
+fn glibc_c_programs_run_static_dynamic_and_pie() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write("hello.c", HELLO);
+    for (exe, flags) in [
+        ("static", &["-static"][..]),
+        ("pie", &["-pie"][..]),
+        ("nopie", &["-no-pie"][..]),
+        ("arm", &["-marm"][..]),
+        ("lazy", &["-Wl,-z,lazy"][..]),
+    ] {
+        let mut args = vec!["-O2", "-o", exe, "hello.c"];
+        args.extend_from_slice(flags);
+        t.cc(&args);
+        t.expect(exe, "arm ok 42\n");
+    }
+    // An EABI5 hard-float image, with the unwind index its segment names.
+    let header = readelf(&["-h", "-l"], &t.path("pie"));
+    assert!(header.contains("Version5 EABI, hard-float ABI"), "{header}");
+    assert!(header.contains("EXIDX"), "{header}");
+    assert!(header.contains("DYN (Position-Independent"), "{header}");
+    let fixed = readelf(&["-l"], &t.path("nopie"));
+    assert!(
+        fixed.contains("0x00010000"),
+        "ld's ARM image base:\n{fixed}"
+    );
+    // A static glibc still finds the table through __exidx_start/__exidx_end.
+    let exidx = sym_addr(&t.path("static"), "__exidx_start");
+    let sections = readelf(&["-S"], &t.path("static"));
+    assert!(
+        sections.contains(&format!(".ARM.exidx        ARM_EXIDX       {exidx:08x}")),
+        "__exidx_start {exidx:#x} is not .ARM.exidx:\n{sections}"
+    );
+}
+
+#[test]
+fn cxx_exceptions_unwind_through_exidx() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write("exc.cpp", EXCEPTIONS);
+    for (exe, flags) in [
+        ("static", &["-static"][..]),
+        ("dynamic", &[][..]),
+        ("arm", &["-marm"][..]),
+        // Unreferenced unwind entries go with their code, and the ones kept
+        // keep their `.ARM.extab` records.
+        ("gc", &["-ffunction-sections", "-Wl,--gc-sections"][..]),
+        (
+            "gc_static",
+            &["-static", "-ffunction-sections", "-Wl,--gc-sections"][..],
+        ),
+        ("icf", &["-ffunction-sections", "-Wl,--icf=all"][..]),
+    ] {
+        let mut args = vec!["-O2", "-o", exe, "exc.cpp"];
+        args.extend_from_slice(flags);
+        t.cxx(&args);
+        t.expect(exe, "score=3\n");
+    }
+    // The table is sorted, covers the code no input described (crt's
+    // assembly) with CANTUNWIND, and ends with a terminating entry.
+    let unwind = readelf(&["-u"], &t.path("dynamic"));
+    assert!(!unwind.to_lowercase().contains("warning"), "{unwind}");
+    let addresses: Vec<u64> = unwind
+        .lines()
+        .filter_map(|l| l.strip_prefix("0x"))
+        .filter_map(|l| u64::from_str_radix(l.split([' ', ':']).next()?, 16).ok())
+        .collect();
+    assert!(addresses.len() > 4, "{unwind}");
+    assert!(addresses.is_sorted(), "{unwind}");
+    assert!(unwind.contains("<_start>: 0x1 [cantunwind]"), "{unwind}");
+    assert!(unwind.contains("Personality routine"), "{unwind}");
+}
+
+#[test]
+fn cxx_across_a_shared_library() {
+    let (gcc, qemu) = require_tools!();
+    let prefix = gcc.trim_end_matches("gcc");
+    bald_test_support_dynamic::elf_cross_dynamic::cross_cxx_exceptions(prefix, qemu, SYSROOT);
+    bald_test_support_dynamic::elf_cross_dynamic::cross_dso_polymorphism(prefix, qemu, SYSROOT);
+    bald_test_support_dynamic::elf_cross_dynamic::interpose_intra_dso_call(prefix, qemu, SYSROOT);
+    bald_test_support_dynamic::elf_cross_dynamic::nopie_dynamic_lazy_binding(prefix, qemu, SYSROOT);
+}
+
+const TLS_LIB: &str = "__thread int lib_tls = 100;\n\
+    static __thread int lib_local = 20;\n\
+    __attribute__((visibility(\"hidden\"))) __thread int lib_hidden = 3;\n\
+    int lib_get(void) { return lib_tls + lib_hidden; }\n\
+    int lib_ld(void) { return lib_local + lib_hidden; }\n";
+
+const TLS_MAIN: &str = "#include <stdio.h>\n\
+    extern __thread int lib_tls;\n\
+    __thread int exe_tls = 5;\n\
+    static __thread int local_tls = 7;\n\
+    int lib_get(void); int lib_ld(void);\n\
+    int main(void) { lib_tls += 1;\n\
+      printf(\"tls %d %d %d %d %d\\n\", lib_tls, exe_tls, local_tls, lib_get(), lib_ld());\n\
+      return 0; }\n";
+
+#[test]
+fn tls_models_across_a_shared_library() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write("tlslib.c", TLS_LIB);
+    t.write("tls.c", TLS_MAIN);
+    let want = "tls 101 5 7 104 23\n";
+    // Traditional general/local-dynamic and initial/local-exec, then TLS
+    // descriptors: kept in the library, relaxed in the executables.
+    for (sfx, dialect) in [("", "-mtls-dialect=gnu"), ("desc", "-mtls-dialect=gnu2")] {
+        let lib = format!("libtls{sfx}.so");
+        t.cc(&["-O2", "-fPIC", "-shared", dialect, "-o", &lib, "tlslib.c"]);
+        let link = format!("-ltls{sfx}");
+        for (exe, pic, pie) in [("exe", "-fno-pic", "-no-pie"), ("pic", "-fPIC", "-pie")] {
+            let exe = format!("{exe}{sfx}");
+            t.cc(&["-O2", pic, pie, dialect, "-o", &exe, "tls.c", "-L.", &link]);
+            t.expect(&exe, want);
+        }
+        let exe = format!("static{sfx}");
+        t.cc(&["-O2", "-static", dialect, "-o", &exe, "tls.c", "tlslib.c"]);
+        t.expect(&exe, want);
+        // A GNU-linked program over bald's library reads the same values.
+        let exe = format!("gnu{sfx}");
+        t.ok(
+            false,
+            false,
+            &["-O2", dialect, "-o", &exe, "tls.c", "-L.", &link],
+        );
+        t.expect(&exe, want);
+    }
+    let relocs = readelf(&["-r"], &t.path("libtlsdesc.so"));
+    assert!(relocs.contains("R_ARM_TLS_DESC"), "{relocs}");
+    let relocs = readelf(&["-r"], &t.path("libtls.so"));
+    assert!(
+        relocs.contains("R_ARM_TLS_DTPMOD32") && relocs.contains("R_ARM_TLS_DTPOFF32"),
+        "{relocs}"
+    );
+}
+
+#[test]
+fn ifunc_in_static_pie_and_fixed_images() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write(
+        "ifunc.c",
+        "#include <stdio.h>\n\
+         static int impl_b(int x) { return x + 2; }\n\
+         static void *resolve(void) { return impl_b; }\n\
+         int twice(int) __attribute__((ifunc(\"resolve\")));\n\
+         int (*volatile fp)(int) = twice;\n\
+         int main(void) { printf(\"ifunc %d %d %d\\n\", twice(40), fp(40), fp == twice); return 0; }\n",
+    );
+    for (exe, flag) in [("static", "-static"), ("pie", "-pie"), ("nopie", "-no-pie")] {
+        // Lazy binding too: ARM's loader resolves no IRELATIVE from JMPREL.
+        t.cc(&["-O2", flag, "-Wl,-z,lazy", "-o", exe, "ifunc.c"]);
+        t.expect(exe, "ifunc 42 42 1\n");
+    }
+}
+
+const MIX_ARM: &str = "int thumb_leaf(int); int thumb_tail(int);\n\
+    __attribute__((noinline)) int arm_leaf(int x) { return x * 3; }\n\
+    int arm_tail(int x) { return thumb_leaf(x + 1); }\n\
+    int arm_call(int x) { return thumb_tail(x) + 1; }\n\
+    extern int weak_missing(int) __attribute__((weak));\n\
+    int arm_weak(int x) { if (weak_missing) return weak_missing(x); return x; }\n";
+
+const MIX_THUMB: &str = "#include <stdio.h>\n#include <stdlib.h>\n\
+    int arm_leaf(int); int arm_tail(int); int arm_call(int); int arm_weak(int);\n\
+    __attribute__((noinline)) int thumb_leaf(int x) { return x + 100; }\n\
+    int thumb_tail(int x) { return arm_leaf(x + 2); }\n\
+    int (*volatile fps[])(int) = { arm_leaf, thumb_leaf, arm_tail, abs };\n\
+    int main(void) {\n\
+      int r = arm_tail(1) + arm_call(1) + thumb_tail(0) + arm_weak(5);\n\
+      for (int i = 0; i < 4; i++) r += fps[i](-1);\n\
+      printf(\"mix %d\\n\", r); return 0; }\n";
+
+#[test]
+fn arm_and_thumb_code_call_and_tail_call_each_other() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write("mix_arm.c", MIX_ARM);
+    t.write("mix_thumb.c", MIX_THUMB);
+    t.cc(&["-O2", "-marm", "-c", "mix_arm.c"]);
+    t.cc(&["-O2", "-mthumb", "-c", "mix_thumb.c"]);
+    t.cc(&[
+        "-O2",
+        "-marm",
+        "-fPIC",
+        "-c",
+        "mix_arm.c",
+        "-o",
+        "mix_arm_pic.o",
+    ]);
+    t.cc(&[
+        "-O2",
+        "-mthumb",
+        "-fPIC",
+        "-c",
+        "mix_thumb.c",
+        "-o",
+        "mix_thumb_pic.o",
+    ]);
+    for (exe, flag) in [("pie", "-pie"), ("static", "-static"), ("nopie", "-no-pie")] {
+        t.cc(&["-o", exe, flag, "mix_arm.o", "mix_thumb.o"]);
+        t.expect(exe, "mix 320\n");
+    }
+    // Calls between states across a DSO boundary go BL/BLX to the PLT, and a
+    // Thumb tail call enters a PLT entry through its Thumb stub.
+    t.cc(&["-shared", "-o", "libmix.so", "mix_arm_pic.o"]);
+    t.cc(&["-o", "dso", "mix_thumb_pic.o", "-L.", "-lmix"]);
+    t.expect("dso", "mix 320\n");
+    // BL became BLX where the callee is Thumb, and the ARM `b` to a Thumb
+    // function goes through a state-changing thunk.
+    let dis = Command::new("arm-linux-gnueabihf-objdump")
+        .args(["-d", "--no-show-raw-insn"])
+        .arg(t.path("nopie"))
+        .output()
+        .unwrap();
+    let dis = String::from_utf8_lossy(&dis.stdout);
+    let arm_call = dis.split("<arm_call>:").nth(1).unwrap_or("");
+    assert!(
+        arm_call.lines().take(4).any(|l| l.contains("blx")),
+        "{arm_call}"
+    );
+    let arm_tail = dis.split("<arm_tail>:").nth(1).unwrap_or("");
+    let branch = arm_tail
+        .lines()
+        .find(|l| l.contains("\tb\t"))
+        .unwrap_or_default();
+    let thumb_leaf = sym_addr(&t.path("nopie"), "thumb_leaf") & !1;
+    assert!(
+        !branch.contains(&format!("{thumb_leaf:x}")),
+        "an ARM b cannot enter Thumb code directly: {branch}"
+    );
+}
+
+#[test]
+fn range_extension_thunks_bridge_forty_megabytes() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write(
+        "far.s",
+        "\t.syntax unified\n\
+         \t.section .text.filler,\"ax\",%progbits\n\t.space 40*1024*1024\n\
+         \t.section .text.far,\"ax\",%progbits\n\
+         \t.thumb\n\t.globl far_thumb\n\t.type far_thumb, %function\n\t.thumb_func\n\
+         far_thumb:\n\tadds r0, r0, #1\n\tbx lr\n\
+         \t.arm\n\t.align 2\n\t.globl far_arm\n\t.type far_arm, %function\n\
+         far_arm:\n\tadd r0, r0, #2\n\tbx lr\n\
+         \t.globl far_arm_tail\n\t.type far_arm_tail, %function\n\
+         far_arm_tail:\n\tb near_thumb\n",
+    );
+    t.write(
+        "near.c",
+        "#include <stdio.h>\n\
+         int far_thumb(int); int far_arm(int); int far_arm_tail(int);\n\
+         __attribute__((noinline)) int near_thumb(int x) { return x + 1000; }\n\
+         __attribute__((noinline, target(\"arm\"))) int arm_caller(int x) \
+           { return far_thumb(x) + far_arm(x); }\n\
+         __attribute__((noinline)) int tail_far(int x) { return far_arm(x + 1); }\n\
+         int main(void) { printf(\"far %d %d %d %d %d\\n\", far_thumb(1), far_arm(1), \
+           arm_caller(1), tail_far(1), far_arm_tail(1)); return 0; }\n",
+    );
+    for (exe, flag) in [("pie", "-pie"), ("static", "-static")] {
+        t.cc(&["-O2", flag, "-o", exe, "near.c", "far.s"]);
+        t.expect(exe, "far 2 3 5 4 1001\n");
+    }
+}
+
+#[test]
+fn relocatable_output_and_emit_relocs_keep_rel_addends() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write("mix_arm.c", MIX_ARM);
+    t.write("mix_thumb.c", MIX_THUMB);
+    t.cc(&["-O2", "-marm", "-c", "mix_arm.c"]);
+    t.cc(&["-O2", "-mthumb", "-c", "mix_thumb.c"]);
+    // The merged object's REL addends are instruction immediates written
+    // back into the branches and MOVW/MOVT pairs they came from.
+    t.cc(&[
+        "-r",
+        "-nostdlib",
+        "-o",
+        "merged.o",
+        "mix_arm.o",
+        "mix_thumb.o",
+    ]);
+    t.cc(&["-o", "from_r", "merged.o"]);
+    t.expect("from_r", "mix 320\n");
+    t.ok(false, false, &["-o", "gnu_from_r", "merged.o"]);
+    t.expect("gnu_from_r", "mix 320\n");
+    // Per-function unwind indexes keep naming their functions (sh_link) in
+    // the merged object, so a final link can still unwind through them.
+    t.write("exc.cpp", EXCEPTIONS);
+    t.cxx(&["-O2", "-ffunction-sections", "-c", "exc.cpp"]);
+    t.cxx(&["-r", "-nostdlib", "-o", "exc_r.o", "exc.o"]);
+    t.cxx(&["-o", "exc_r", "exc_r.o"]);
+    t.expect("exc_r", "score=3\n");
+    t.ok(true, false, &["-o", "exc_r_gnu", "exc_r.o"]);
+    t.expect("exc_r_gnu", "score=3\n");
+    t.cc(&[
+        "-Wl,--emit-relocs",
+        "-o",
+        "emit",
+        "mix_arm.o",
+        "mix_thumb.o",
+    ]);
+    t.expect("emit", "mix 320\n");
+    let relocs = readelf(&["-r"], &t.path("emit"));
+    assert!(relocs.contains(".rel.text"), "{relocs}");
+}
+
+#[test]
+fn build_attributes_merge_and_float_abis_do_not_mix() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write("hello.c", HELLO);
+    t.cc(&["-O2", "-static", "-o", "hello", "hello.c"]);
+    let attrs = readelf(&["-A", "-h"], &t.path("hello"));
+    assert!(attrs.contains("hard-float ABI"), "{attrs}");
+    assert!(attrs.contains("Tag_ABI_VFP_args: VFP registers"), "{attrs}");
+    assert!(attrs.contains("Tag_CPU_arch: v7"), "{attrs}");
+    // softfp passes floats in core registers; it cannot call hard-float code.
+    t.write("f.c", "double half(double x) { return x / 2; }\n");
+    t.cc(&["-O2", "-mfloat-abi=softfp", "-c", "f.c"]);
+    t.write(
+        "m.c",
+        "double half(double); int main(void) { return half(4.0) == 2.0 ? 0 : 1; }\n",
+    );
+    t.cc(&["-O2", "-c", "m.c"]);
+    let out = t.driver(false, true, &["-o", "mixed", "m.o", "f.o"]);
+    assert!(!out.status.success(), "a hard/soft float mix linked");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("VFP register arguments"), "{err}");
+}
+
+#[test]
+fn shared_library_matches_gnu_ld_dynamic_relocations() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write(
+        "lib.cpp",
+        "#include <stdexcept>\n\
+         struct Base { virtual ~Base(){} virtual int who(){ return 0; } };\n\
+         struct Derived : Base { int v = 7; int who() override { return 1; } };\n\
+         Base* make(){ return new Derived(); }\n\
+         void do_throw(){ throw std::runtime_error(\"from-lib\"); }\n",
+    );
+    t.cxx(&["-O2", "-fPIC", "-shared", "-o", "libbald.so", "lib.cpp"]);
+    t.ok(
+        true,
+        false,
+        &["-O2", "-fPIC", "-shared", "-o", "libgnu.so", "lib.cpp"],
+    );
+    let types = |lib: &str| {
+        let mut v: Vec<String> = readelf(&["-r"], &t.path(lib))
+            .lines()
+            .filter(|l| l.contains("R_ARM_") && !l.contains("__gmon_start__"))
+            .map(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                format!("{} {}", f[2], f.get(4).copied().unwrap_or(""))
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(types("libbald.so"), types("libgnu.so"));
+}
+
+/// One of each field an ARM or Thumb relocation patches, checked by the
+/// program itself against the addresses C computes: MOVW/MOVT absolute and
+/// PC-relative in both instruction sets, REL32, the GOT-base forms, and the
+/// Thumb B<cond>.W / B<cond> / B.N branches.
+const RELOCS_ASM: &str = r#"	.syntax unified
+	.data
+	.globl target
+	.align 2
+target:	.word 7
+	.text
+	.arm
+	.globl arm_movw_abs
+	.type arm_movw_abs, %function
+arm_movw_abs:
+	movw r0, #:lower16:target+4
+	movt r0, #:upper16:target+4
+	bx lr
+	.globl arm_movw_prel
+	.type arm_movw_prel, %function
+arm_movw_prel:
+	movw r0, #:lower16:target-(1f+8)
+	movt r0, #:upper16:target-(1f+8)
+1:	add r0, r0, pc
+	bx lr
+	.globl arm_rel32
+	.type arm_rel32, %function
+arm_rel32:
+	ldr r0, 2f
+1:	add r0, r0, pc
+	bx lr
+2:	.word target-(1b+8)
+	.globl arm_gotoff
+	.type arm_gotoff, %function
+arm_gotoff:
+	ldr r0, 3f
+	ldr r1, 4f
+1:	add r0, r0, pc
+	add r0, r0, r1
+	bx lr
+3:	.word _GLOBAL_OFFSET_TABLE_-(1b+8)
+4:	.word target(GOTOFF)
+	.globl arm_got_brel
+	.type arm_got_brel, %function
+arm_got_brel:
+	ldr r0, 3f
+	ldr r1, 4f
+1:	add r0, r0, pc
+	ldr r0, [r0, r1]
+	bx lr
+3:	.word _GLOBAL_OFFSET_TABLE_-(1b+8)
+4:	.word target(GOT)
+	.globl arm_got_prel
+	.type arm_got_prel, %function
+arm_got_prel:
+	ldr r0, 3f
+1:	ldr r0, [pc, r0]
+	bx lr
+3:	.word target(GOT_PREL)+(.-(1b+8))
+	.thumb
+	.globl thumb_movw_abs
+	.type thumb_movw_abs, %function
+	.thumb_func
+thumb_movw_abs:
+	movw r0, #:lower16:target+8
+	movt r0, #:upper16:target+8
+	bx lr
+	.globl thumb_movw_prel
+	.type thumb_movw_prel, %function
+	.thumb_func
+thumb_movw_prel:
+	movw r0, #:lower16:target-(1f+4)
+	movt r0, #:upper16:target-(1f+4)
+1:	add r0, pc
+	bx lr
+	.globl thumb_branches
+	.type thumb_branches, %function
+	.thumb_func
+thumb_branches:
+	cmp r0, #0
+	beq.w thumb_other_one
+	cmp r0, #1
+	beq thumb_other_two
+	b.n thumb_other_three
+	.section .text.other,"ax",%progbits
+	.thumb
+	.globl thumb_other_one
+	.thumb_func
+thumb_other_one:
+	movs r0, #41
+	bx lr
+	.globl thumb_other_two
+	.thumb_func
+thumb_other_two:
+	movs r0, #2
+	bx lr
+	.globl thumb_other_three
+	.thumb_func
+thumb_other_three:
+	movs r0, #3
+	bx lr
+"#;
+
+const RELOCS_MAIN: &str = r#"#include <stdio.h>
+extern int target;
+char *arm_movw_abs(void), *arm_movw_prel(void), *arm_rel32(void), *arm_gotoff(void);
+int *arm_got_brel(void), *arm_got_prel(void);
+char *thumb_movw_abs(void), *thumb_movw_prel(void);
+int thumb_branches(int);
+int main(void) {
+  char *t = (char *)&target;
+  int ok = arm_movw_abs() == t + 4 && arm_movw_prel() == t && arm_rel32() == t
+        && arm_gotoff() == t && arm_got_brel() == &target && arm_got_prel() == &target
+        && thumb_movw_abs() == t + 8 && thumb_movw_prel() == t
+        && thumb_branches(0) == 41 && thumb_branches(1) == 2 && thumb_branches(5) == 3;
+  printf("relocs %s\n", ok ? "ok" : "BAD");
+  return !ok;
+}
+"#;
+
+#[test]
+fn every_instruction_field_resolves() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write("relocs.s", RELOCS_ASM);
+    t.write("main.c", RELOCS_MAIN);
+    t.cc(&["-c", "relocs.s"]);
+    for (exe, flag) in [("nopie", "-no-pie"), ("static", "-static")] {
+        t.cc(&[
+            "-O2",
+            flag,
+            "-o",
+            exe,
+            "main.c",
+            "relocs.o",
+            "-Wl,-z,noexecstack",
+        ]);
+        t.expect(exe, "relocs ok\n");
+    }
+}
+
+#[test]
+fn arm_emulation_names_are_accepted() {
+    let (_, qemu) = require_tools!();
+    let t = T::new(qemu);
+    t.write(
+        "start.s",
+        "\t.syntax unified\n\t.arm\n\t.globl _start\n_start:\n\
+         \tmov r0, #42\n\tmov r7, #1\n\tsvc #0\n",
+    );
+    t.cc(&["-c", "start.s"]);
+    for emulation in ["armelf_linux_eabi", "armelf"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(t.dir.path())
+            .args(["--no-fork", "-m", emulation, "-o", "bare", "start.o"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let (_, code) = t.run("bare");
+        assert_eq!(code, Some(42));
+    }
+}

@@ -1,0 +1,14 @@
+[package]
+name = "bald-output-rel-addends"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-arm = { path = "../bald-elf-arm" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+
+[lints]
+workspace = true

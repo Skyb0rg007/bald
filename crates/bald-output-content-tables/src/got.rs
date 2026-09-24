@@ -16,6 +16,8 @@ pub struct GotLayout<'view, 'link> {
     pub tp_addr: u64,
     pub shared: bool,
     pub preemptible: Option<&'view GlobalSet>,
+    /// No loader will fill module ids: a static image or static PIE.
+    pub no_loader: bool,
 }
 
 pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '_>) -> Result<()> {
@@ -54,8 +56,8 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     }
     for &(entry, got_offset) in &layout.got.entries {
         let write_size = match entry {
-            GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => continue,
-            GotEntry::TlsIndex(_) => word
+            GotEntry::TlsDesc(_) => continue,
+            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex => word
                 .checked_mul(2)
                 .context("GOT TLS-index width overflows usize")?,
             GotEntry::Addr(_) | GotEntry::TpOff(_) => word,
@@ -104,8 +106,19 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                         .wrapping_sub(layout.arch.dtv_bias());
                     put(output, output_offset() + word, value);
                 }
+                // A static image has no loader to fill the module id: the
+                // executable is module 1. Only RISC-V keeps general-dynamic
+                // accesses in an executable (the others relax them away).
+                if layout.no_loader {
+                    put(output, output_offset(), 1);
+                }
             }
-            GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => {}
+            GotEntry::TlsLdIndex => {
+                if layout.no_loader {
+                    put(output, output_offset(), 1);
+                }
+            }
+            GotEntry::TlsDesc(_) => {}
         }
     }
     Ok(())

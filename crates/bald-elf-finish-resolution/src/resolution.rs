@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_args_elf::{UndefAction, Unresolved};
+use bald_args_elf::{SymbolPolicy, UndefAction, Unresolved};
 use bald_elf_driver_inputs::load_just_symbols;
 use bald_resolve_run as resolve_run;
 use bald_resolve_types as resolve_types;
@@ -14,6 +14,7 @@ pub struct ResolveOptions<'a> {
     pub defsym_aliases: &'a [(String, String)],
     pub no_undefined: bool,
     pub unresolved: Unresolved,
+    pub symbols: SymbolPolicy,
     pub undef_action: UndefAction,
     pub ignore_unresolved: &'a [String],
     pub require_defined: &'a [String],
@@ -21,6 +22,7 @@ pub struct ResolveOptions<'a> {
     pub warn_common: bool,
     pub just_symbols: &'a [String],
     pub script: Option<&'a bald_script_sections::Sections>,
+    pub layout_control: &'a bald_layout_control::LayoutControl,
 }
 
 #[derive(Clone, Copy)]
@@ -72,7 +74,8 @@ enum ResolveArm<'link> {
         bald_gc_pre::GcPre<'link>,
     ),
     GcOverlapped {
-        resolution: resolve_types::Resolution<'link>,
+        // Boxed: the other arms carry the much smaller pre-resolution state.
+        resolution: Box<resolve_types::Resolution<'link>>,
         early: bald_gc_mark::GcEarly<'link>,
     },
 }
@@ -110,10 +113,18 @@ pub fn run<'link>(
         && resolve.defsym_aliases.is_empty()
         && resolve.just_symbols.is_empty();
     let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
-    let script_symbols = resolve
+    let mut script_symbols = resolve
         .script
         .map(|sections| sections.symbols())
         .unwrap_or_default();
+    // `--section-order`'s `!SYMBOL`s are defined the way a script's
+    // assignments are, and valued by the layout that places them.
+    script_symbols.extend(
+        resolve
+            .layout_control
+            .order_symbols()
+            .map(|name| (name, false, false)),
+    );
     let finish = |mid: bald_resolve_shards::ResolveMid<'link>| {
         resolve_run::resolve_finish(
             diagnostics,
@@ -129,8 +140,10 @@ pub fn run<'link>(
                 undefined,
                 no_undefined: resolve.no_undefined,
                 unresolved: resolve.unresolved,
+                symbols: resolve.symbols,
                 just_symbols: &just_symbols,
                 script_symbols: &script_symbols,
+                phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
             },
         )
     };
@@ -156,7 +169,7 @@ pub fn run<'link>(
                     let (resolution, _) =
                         rayon::join(|| finish(mid), || bald_gc_mark::gc_drain(&mut early, files));
                     Ok(ResolveArm::GcOverlapped {
-                        resolution: resolution?,
+                        resolution: Box::new(resolution?),
                         early,
                     })
                 }
@@ -232,7 +245,7 @@ pub fn run<'link>(
                 early,
                 gc_inputs(gc, files, &resolution, &mut discarded, undefined),
             );
-            (resolution, merge_roots)
+            (*resolution, merge_roots)
         }
         ResolveArm::GcAfterResolve(mid, gc_pre) => {
             let resolution = finish(mid)?;

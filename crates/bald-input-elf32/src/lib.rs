@@ -17,14 +17,18 @@
 //! The content keeps its copy, which costs nothing: applying `S + A` writes
 //! over exactly those bytes. A `-r` link reverses this and writes REL back
 //! out, which is why the content copy has to stay untouched.
+//!
+//! RV32 is RELA already, so its relocations only change width. Its machine
+//! number is riscv64's, which is why the widened header remembers that it was
+//! ELFCLASS32 (`EI_WIDENED_ELF32`).
 
 use anyhow::{Context, Result, bail};
 
 use bald_elf::{
-    DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB,
-    EM_386, ET_DYN, ET_EXEC, ET_REL, EV_CURRENT, SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC,
-    SHT_DYNSYM, SHT_GROUP, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
-    i386_rel_addend_width,
+    DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_WIDENED_ELF32, ELF_MAGIC, ELFCLASS32,
+    ELFCLASS64, ELFDATA2LSB, EM_386, EM_ARM, EM_RISCV, ET_DYN, ET_EXEC, ET_REL, EV_CURRENT,
+    SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC, SHT_DYNSYM, SHT_GROUP, SHT_NOBITS, SHT_REL,
+    SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX, i386_rel_addend_width,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
 use bald_input_storage::LinkStorage;
@@ -70,11 +74,12 @@ pub fn widen<'link>(
         bail!("{name}: unexpected 32-bit ELF type {e_type}");
     }
     let e_machine = u16_at(data, 18)?;
-    if e_machine != EM_386 && e_machine != 0 {
+    if !matches!(e_machine, EM_386 | EM_RISCV | EM_ARM | 0) {
         return Err(bald_error::unsupported(format!(
-            "{name}: unsupported 32-bit machine {e_machine} (only i386)"
+            "{name}: unsupported 32-bit machine {e_machine} (only i386, riscv32 and ARM)"
         )));
     }
+    let arm = e_machine == EM_ARM;
     let e_shoff = u32_at(data, 32)? as usize;
     let e_flags = u32_at(data, 36)?;
     let e_shentsize = u16_at(data, 46)? as usize;
@@ -185,6 +190,9 @@ pub fn widen<'link>(
                     let (sym, rtype) = (info >> 8, info & 0xff);
                     let addend = if stride == 12 {
                         u32_at(e, 8)? as i32 as i64
+                    } else if arm {
+                        // ARM's addend is often an instruction immediate.
+                        bald_elf_arm::rel_addend(rtype, target, r_offset as usize)
                     } else {
                         match i386_rel_addend_width(rtype) {
                             None => 0,
@@ -281,6 +289,7 @@ pub fn widen<'link>(
     ident[5] = ELFDATA2LSB;
     ident[6] = EV_CURRENT;
     ident[EI_OSABI] = data[EI_OSABI];
+    ident[EI_WIDENED_ELF32] = ELFCLASS32;
     let ehdr = Ehdr {
         e_ident: ident,
         e_type,

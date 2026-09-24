@@ -1,25 +1,37 @@
 //! RELR bitmap encoding.
 
+/// Encode with 64-bit RELR words.
 pub fn encode_relr(addrs: &mut [u64]) -> Vec<u64> {
+    encode_relr_words(addrs, 8)
+}
+
+/// Encode with `word`-byte RELR entries: an ELFCLASS32 image's entries are
+/// four bytes, so each bitmap covers 31 words rather than 63. The returned
+/// values fit in `word` bytes.
+pub fn encode_relr_words(addrs: &mut [u64], word: u64) -> Vec<u64> {
+    let bits = word * 8 - 1;
     addrs.sort_unstable();
     let mut out: Vec<u64> = Vec::new();
     let mut i = 0usize;
     while i < addrs.len() {
         let base = addrs[i];
         debug_assert!(
-            base.is_multiple_of(8),
-            "RELR address {base:#x} not 8-aligned"
+            base.is_multiple_of(word),
+            "RELR address {base:#x} not word-aligned"
         );
         out.push(base);
         i += 1;
-        let mut cursor = base + 8;
+        let mut cursor = base + word;
         loop {
             let mut bitmap: u64 = 0;
-            let window_end = cursor + 63 * 8;
+            let window_end = cursor + bits * word;
             while i < addrs.len() && addrs[i] < window_end {
                 let a = addrs[i];
-                debug_assert!(a.is_multiple_of(8), "RELR address {a:#x} not 8-aligned");
-                let bit = (a - cursor) / 8;
+                debug_assert!(
+                    a.is_multiple_of(word),
+                    "RELR address {a:#x} not word-aligned"
+                );
+                let bit = (a - cursor) / word;
                 bitmap |= 1u64 << bit;
                 i += 1;
             }
@@ -29,6 +41,27 @@ pub fn encode_relr(addrs: &mut [u64]) -> Vec<u64> {
             } else {
                 break;
             }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+fn decode_relr32(words: &[u64]) -> Vec<u64> {
+    let mut out = Vec::new();
+    let mut cursor = 0u64;
+    for &w in words {
+        assert!(w <= u64::from(u32::MAX));
+        if w & 1 == 0 {
+            out.push(w);
+            cursor = w + 4;
+        } else {
+            for b in 0..31 {
+                if (w >> (b + 1)) & 1 != 0 {
+                    out.push(cursor + b * 4);
+                }
+            }
+            cursor += 31 * 4;
         }
     }
     out
@@ -72,6 +105,18 @@ mod tests {
         decoded.sort_unstable();
         decoded.dedup();
         assert_eq!(decoded, sorted, "RELR roundtrip mismatch");
+    }
+
+    #[test]
+    fn thirty_two_bit_words_cover_31_slots() {
+        let mut v: Vec<u64> = (0..100).map(|i| 0x4000 + i * 4).collect();
+        v.extend([0x9000, 0x9004, 0x20000]);
+        let mut sorted = v.clone();
+        sorted.sort_unstable();
+        let words = encode_relr_words(&mut v, 4);
+        assert_eq!(decode_relr32(&words), sorted);
+        // 100 dense slots: a base plus four 31-slot bitmaps.
+        assert_eq!(words.iter().filter(|w| **w & 1 == 1).count(), 4 + 1);
     }
 
     #[test]

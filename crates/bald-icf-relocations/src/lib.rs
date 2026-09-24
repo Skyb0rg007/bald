@@ -36,7 +36,8 @@ pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
             0,
         ),
         Arch::Aarch64 => aarch64(kind),
-        Arch::Riscv64 => riscv64(kind),
+        Arch::Riscv64 | Arch::Riscv32 => riscv64(kind),
+        Arch::Arm => bald_elf_arm::icf_field(kind),
         Arch::Ppc64 => ppc64(kind),
     }
 }

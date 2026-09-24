@@ -216,10 +216,7 @@ pub fn check_shlib_undefined<'link>(
     // library commonly leans on one it names itself rather than one the
     // command line mentions, and those definitions count.
     let mut dirs: Vec<PathBuf> = paths.libraries.to_vec();
-    let lib_token = if dsos
-        .first()
-        .is_some_and(|dso| dso.e_machine == bald_elf::EM_386)
-    {
+    let lib_token = if dsos.first().is_some_and(|dso| dso.elf32) {
         "lib"
     } else {
         "lib64"
@@ -306,7 +303,7 @@ pub fn check_shlib_undefined<'link>(
             .chain(dirs.iter())
             .map(|dir| dir.join(&text))
             .find(|path| {
-                if path.exists() {
+                if bald_chroot::resolve(path).exists() {
                     true
                 } else {
                     bald_input_cache_state::note_miss(input_context.cache_recorder(), path);
@@ -322,6 +319,15 @@ pub fn check_shlib_undefined<'link>(
             continue;
         };
         let name = path.display().to_string();
+        // A 32-bit library is read in its widened form, like any 32-bit input.
+        let data = if bald_input_elf32::is_elf32(data) {
+            match bald_input_elf32::widen(input_context.storage(), &name, data) {
+                Ok(data) => data,
+                Err(_) => continue,
+            }
+        } else {
+            data
+        };
         let Ok(dep) = bald_dynamic::SharedObject::parse(
             input_context.storage(),
             name.clone(),

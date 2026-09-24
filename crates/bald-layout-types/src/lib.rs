@@ -81,9 +81,7 @@ impl GotTable {
     pub fn new(arch: bald_elf::Arch) -> GotTable {
         GotTable {
             word: arch.word_size(),
-            // ppc64's `.got[0]` holds the TOC pointer (`.TOC.`), as the
-            // psABI reserves it; entries start after it.
-            size: if arch == bald_elf::Arch::Ppc64 { 8 } else { 0 },
+            size: if arch == bald_elf::Arch::Ppc64 { 8 } else { 0 }, // .got[0] = .TOC.
             ..Default::default()
         }
     }
@@ -816,6 +814,8 @@ pub struct RelocationLayout {
     pub veneers: Vec<Veneer>,
     /// Redirect map for out-of-range branches: branch-site address → veneer.
     pub veneer_route: bald_veneer_routes::VeneerRoutes,
+    /// Instructions moved out of line for the Cortex-A53 errata, by site.
+    pub erratum_patches: Vec<bald_aarch64_errata::Patch>,
     /// Final destinations of immutable unconditional branch chains.
     pub branch_routes: FxHashMap<u64, u64>,
     pub x86_jump_flips: FxHashMap<InputSectionId, X86JumpFlip>,
@@ -844,6 +844,8 @@ pub struct ImageLayout {
     pub stack_size: u64,
     /// p_align for LOAD segments; 1 under `-N`/`-n`.
     pub load_align: u64,
+    /// `--filler`: the byte for file gaps between sections.
+    pub filler: Option<u8>,
 }
 
 pub struct SymbolLayout<'link> {

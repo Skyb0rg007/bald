@@ -1,0 +1,12 @@
+[package]
+name = "bald-elf-arm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+bald-elf = { path = "../bald-elf" }
+
+[lints]
+workspace = true

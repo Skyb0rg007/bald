@@ -33,11 +33,11 @@ pub fn build_global_flags(
     files: &[FileRef],
     resolution: &Resolution,
     preemptible: &GlobalSet,
-    // Is there a runtime loader that could still bind an undefined symbol?
-    // True for a shared library and for an executable linked against one;
-    // false for a static link and a static PIE, which relocate themselves
-    // and have nobody to ask.
-    loader_present: bool,
+    // Is a weak undefined symbol left for a runtime loader to bind? Only if
+    // there is one — a shared library or an executable linked against one,
+    // not a static link or a static PIE, which relocate themselves and have
+    // nobody to ask — and `-z nodynamic-undefined-weak` did not say no.
+    dynamic_weak_undefs: bool,
 ) -> Vec<u8> {
     use rayon::prelude::*;
     resolution
@@ -76,7 +76,7 @@ pub fn build_global_flags(
                 // Hidden/protected/internal weak undefineds are locally bound
                 // to zero. Only a default-visible weak name can be supplied
                 // by the process-wide dynamic scope.
-                Definition::WeakUndef if loader_present && glob.visibility() == 0 => {
+                Definition::WeakUndef if dynamic_weak_undefs && glob.visibility() == 0 => {
                     f |= GF_INTERPOSABLE
                 }
                 Definition::Absolute(_) | Definition::WeakUndef | Definition::DeferredUndef => {}
@@ -327,8 +327,16 @@ pub fn scan_file(
             placements,
         ),
         Arch::Aarch64 => scan_file_aarch64(&context.inputs, file_idx, obj, placements),
-        Arch::Riscv64 => scan_file_riscv64(&context.inputs, file_idx, obj, placements),
+        Arch::Riscv64 => scan_file_riscv64::<false>(&context.inputs, file_idx, obj, placements),
+        Arch::Riscv32 => scan_file_riscv64::<true>(&context.inputs, file_idx, obj, placements),
         Arch::X86 => scan_file_i386(&context.inputs, file_idx, obj, placements),
+        Arch::Arm => bald_reloc_scan_arm::scan_file_arm(
+            &context.inputs,
+            context.x86.pie,
+            file_idx,
+            obj,
+            placements,
+        ),
         Arch::Ppc64 => {
             bald_reloc_scan_ppc64::scan_file_ppc64(&context.inputs, file_idx, obj, placements)
         }

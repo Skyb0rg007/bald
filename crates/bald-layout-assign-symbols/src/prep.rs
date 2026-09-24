@@ -102,7 +102,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // inside a library that named gp would read the wrong module's data.
     // (A PIE is fine — its own startup sets gp, and the library's data and
     // gp move together.)
-    let gp_addr = (arch == Arch::Riscv64
+    let gp_addr = (arch.is_riscv()
         && relax_gp
         && !shared
         && resolution

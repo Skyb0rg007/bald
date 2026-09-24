@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-chroot = { path = "../bald-chroot" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-args-common = { path = "../bald-args-common" }
@@ -13,6 +14,7 @@ bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input = { path = "../bald-input" }
+bald-input-elf32 = { path = "../bald-input-elf32" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-types = { path = "../bald-input-types" }
 bald-version-script = { path = "../bald-version-script" }

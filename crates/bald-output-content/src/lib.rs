@@ -1,12 +1,10 @@
 mod copy;
-use bald_output_content_tables::digest;
-use bald_output_content_tables::got;
-use bald_output_content_tables::merge;
+use bald_output_content_tables::{digest, got, merge};
 
 use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{MergeWritePlan, OutputSectionId};
-use bald_layout_types::{Layout, Veneer};
+use bald_layout_types::Layout;
 use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout};
 use bald_output_build::DebugBlob;
 use bald_output_patch::DigestPartial;
@@ -45,8 +43,8 @@ pub struct ContentLayout<'a, 'link> {
     icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
     merge_inputs: &'a [InputSectionId],
     merge_writes: &'a MergeWritePlan<'a>,
-    content_end: u64,
-    veneers: &'a [Veneer],
+    image: &'a bald_layout_types::ImageLayout,
+    stubs: VeneerLayout<'a>,
     got_sec: Option<OutputSectionId>,
     iplt: Option<IpltLayout<'a>>,
     notes: NoteLayout<'a>,
@@ -60,8 +58,13 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             icf_folded: &layout.sections.icf_folded,
             merge_inputs: &layout.sections.merge_inputs,
             merge_writes: &layout.sections.merge_writes,
-            content_end: layout.image.file_data_end,
-            veneers: &layout.relocations.veneers,
+            image: &layout.image,
+            stubs: VeneerLayout {
+                outsecs: &layout.sections.outsecs,
+                veneers: &layout.relocations.veneers,
+                patches: &layout.relocations.erratum_patches,
+                arm: layout.target.arch == bald_elf::Arch::Arm,
+            },
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {
                 arch: layout.target.arch,
@@ -110,7 +113,8 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             outsecs: self.relocation.outsecs,
             placements: self.relocation.placements,
             deletions: self.relocation.deletions,
-            veneers: self.veneers,
+            stubs: self.stubs,
+            image: self.image,
         }
     }
 
@@ -129,6 +133,10 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 .dynamic
                 .as_ref()
                 .map(|dynamic| dynamic.preemptible),
+            no_loader: self
+                .relocation
+                .dynamic
+                .is_none_or(|dynamic| !dynamic.loader),
         }
     }
 }
@@ -162,16 +170,15 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
     let output = unsafe { output_view.as_mut_slice() };
     let (_, result) = rayon::join(
         || {
-            if !copy.mode.reused {
-                // SAFETY: code-fill ranges contain no copied input content and
-                // are disjoint from the other arm's writes.
-                let output = unsafe { output_view.as_mut_slice() };
-                bald_output_code_fill::write_code_fill(
-                    output,
-                    copy.inputs.files,
-                    copy.inputs.layout.code_fill(),
-                );
-            }
+            // SAFETY: code-fill and filler ranges contain no copied input
+            // content and are disjoint from the other arm's writes.
+            let output = unsafe { output_view.as_mut_slice() };
+            bald_output_code_fill::write_code_fill(
+                output,
+                copy.inputs.files,
+                copy.inputs.layout.code_fill(),
+                copy.mode.reused,
+            );
         },
         || -> Result<()> {
             let copy_run = copy::run(&copy, &copy_error, output_view)?;
@@ -200,10 +207,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 debug_blobs,
                 layout.relocation.outsecs,
                 layout.iplt,
-                VeneerLayout {
-                    outsecs: layout.relocation.outsecs,
-                    veneers: layout.veneers,
-                },
+                layout.stubs,
                 layout.notes,
             )?;
             Ok(())

@@ -34,6 +34,7 @@ pub struct ScanPrepareOptions<'a> {
     pub bsymbolic: bald_args_elf::Bsymbolic,
     pub exclude_libs: &'a [String],
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
+    pub dynamic_undefined_weak: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -75,6 +76,7 @@ pub fn scan_prepare(
         bsymbolic,
         exclude_libs,
         excluded_lto_symbols,
+        dynamic_undefined_weak,
     } = opts;
     // An executable given only a dynamic list exports exactly the symbols the
     // list names: a selective --export-dynamic.
@@ -143,7 +145,7 @@ pub fn scan_prepare(
                 }
                 Definition::Common { .. } => matches!(g.visibility(), 0 | 3),
                 Definition::LinkerDefined
-                    if bald_resolve_types::start_stop_target(g.name).is_some() =>
+                    if bald_resolve_types::start_stop_suffix(g.name).is_some() =>
                 {
                     matches!(g.visibility(), 0 | 3)
                 }
@@ -461,8 +463,12 @@ pub fn scan_prepare(
     // One dense flag byte per global answers every per-relocation predicate
     // below — the scan's hottest loads were the three-deep resolution
     // chains this replaces.
+    // A weak reference nothing defines is the loader's to bind when there
+    // is a loader — unless `-z nodynamic-undefined-weak` settles it to zero.
     let loader_present = shared || !dsos.is_empty();
-    let gflags = bald_reloc::build_global_flags(files, resolution, &preemptible, loader_present);
+    let dynamic_weak_undefs = loader_present && dynamic_undefined_weak != Some(false);
+    let gflags =
+        bald_reloc::build_global_flags(files, resolution, &preemptible, dynamic_weak_undefs);
     // A fully static link has no interposable symbol anywhere; the scan's
     // fast path skips import collection wholesale on that basis.
     let has_interposable = gflags

@@ -68,7 +68,17 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--stats" => state.common.stats = true,
         "-s" | "--strip-all" => state.common.strip_all = true,
         "-S" | "--strip-debug" => state.common.strip_debug = true,
-        "--no-fork" => state.common.fork = false,
+        "--no-fork" | "-no-fork" => state.common.fork = false,
+        "--fork" | "-fork" => state.common.fork = true,
+        // mold's --perf prints its per-pass timers; bald's per-phase timers
+        // are --stats.
+        "--perf" | "-perf" => state.common.stats = true,
+        // mold's --quick-exit skips teardown; bald's fast exit discards the
+        // link arenas and leaves without exit handlers. --no-quick-exit
+        // returns through `exit`, so atexit handlers (profilers, coverage,
+        // leak checkers) run.
+        "--quick-exit" | "-quick-exit" => state.common.quick_exit = true,
+        "--no-quick-exit" | "-no-quick-exit" => state.common.quick_exit = false,
         // Thread control, spelled as mold and lld spell it. Build systems
         // do pass these through; an unknown-flag bail on `--threads=N`
         // fails the link outright.

@@ -1,0 +1,10 @@
+[package]
+name = "bald-elf-i386"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+
+[lints]
+workspace = true

@@ -85,6 +85,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
             "--print-gc-sections" => state.elf_link.print_gc_sections = true,
             "--no-print-gc-sections" => state.elf_link.print_gc_sections = false,
+            "--start-stop" => state.elf_link.z.flags.symbols.start_stop_all = true,
             "--fatal-warnings" => state.common.fatal_warnings = true,
             "--no-fatal-warnings" => state.common.fatal_warnings = false,
             "--retain-symbols-file" => {
@@ -185,9 +186,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     bail!("--pop-state has no matching --push-state");
                 }
             }
-            "--fix-cortex-a53-843419" => bail!(
-                "--fix-cortex-a53-843419 is not implemented: it requires instruction rewriting for the Cortex-A53 erratum"
-            ),
+            // AArch64 Cortex-A53 errata fixes. Ubuntu's GCC passes the first
+            // by default; other targets have nothing to fix.
+            "--fix-cortex-a53-843419" => state.optimization.fix_cortex_a53_843419 = true,
+            "--no-fix-cortex-a53-843419" => state.optimization.fix_cortex_a53_843419 = false,
+            "--fix-cortex-a53-835769" => state.optimization.fix_cortex_a53_835769 = true,
+            "--no-fix-cortex-a53-835769" => state.optimization.fix_cortex_a53_835769 = false,
             // Every supported target is little-endian.
             "-EL" => {}
         _ => return Ok(ParseAction::Unrecognized),

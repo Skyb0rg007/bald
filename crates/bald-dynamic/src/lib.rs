@@ -63,7 +63,12 @@ pub struct DsoRef<'link> {
     /// ELF type from an undefined dynsym entry. DT_NEEDED records share this
     /// compact representation and use STT_NOTYPE.
     pub sym_type: u8,
+    /// The reference asks for a version (`foo@GLIBC_2.2.5`), which only a
+    /// library's versioned definition can answer. Fits in the padding.
+    pub versioned: bool,
 }
+
+const _: [(); 24] = [(); std::mem::size_of::<DsoRef<'static>>()];
 
 pub struct SharedObject<'link> {
     pub name: String,
@@ -98,6 +103,8 @@ pub struct SharedObject<'link> {
     /// ELF machine used both to infer DSO-only output targets and to reject a
     /// DSO from a different architecture than the regular inputs.
     pub e_machine: u16,
+    /// Widened from ELFCLASS32: tells a riscv32 DSO from a riscv64 one.
+    pub elf32: bool,
     /// Processor-specific ELF flags used when a DSO selects the target and to
     /// enforce RISC-V ABI compatibility across every input kind.
     pub e_flags: u32,
@@ -254,6 +261,9 @@ impl<'link> SharedObject<'link> {
                                         DsoRefKind::Strong
                                     },
                                     sym_type: sym.sym_type(),
+                                    versioned: versym
+                                        .and_then(|versions| versions.get(i).copied())
+                                        .is_some_and(|raw| raw & !VERSYM_HIDDEN > VER_NDX_GLOBAL),
                                 });
                             }
                             continue;
@@ -382,6 +392,7 @@ impl<'link> SharedObject<'link> {
                                         name: needed_name,
                                         kind: DsoRefKind::Needed,
                                         sym_type: STT_NOTYPE,
+                                        versioned: false,
                                     });
                                 }
                             }
@@ -415,6 +426,7 @@ impl<'link> SharedObject<'link> {
             soname,
             provides_relr_ver,
             e_machine: ehdr.e_machine,
+            elf32: ehdr.e_ident[bald_elf::EI_WIDENED_ELF32] == bald_elf::ELFCLASS32,
             e_flags: ehdr.e_flags,
             defs,
             undefs,

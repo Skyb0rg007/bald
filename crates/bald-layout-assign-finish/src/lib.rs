@@ -124,6 +124,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 relro_offset,
                 relro_size,
                 stack_exec,
+                filler,
             },
         script:
             PreparedScript {
@@ -211,7 +212,13 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     Ok(Layout {
         target: TargetLayout {
             arch,
-            e_flags: opts.e_flags,
+            // GNU ld states the float ABI the merged attributes describe.
+            e_flags: match (arch, &metadata.riscv_attributes) {
+                (bald_elf::Arch::Arm, Some(attributes)) => {
+                    bald_arm_attributes::output_eflags(opts.e_flags, &attributes.value)?
+                }
+                _ => opts.e_flags,
+            },
             gnu_osabi: opts.gnu_osabi,
         },
         script: ScriptLayout {
@@ -266,6 +273,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             deletions,
             veneers: Vec::new(),
             veneer_route: Default::default(),
+            erratum_patches: Vec::new(),
             branch_routes: FxHashMap::default(),
             x86_jump_flips: FxHashMap::default(),
         },
@@ -285,6 +293,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             no_section_headers: opts.no_section_headers,
             stack_size: opts.stack_size.unwrap_or(0),
             load_align: if one_segment { 1 } else { page },
+            filler,
         },
         symbols: SymbolLayout {
             values,

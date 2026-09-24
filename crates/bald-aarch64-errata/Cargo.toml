@@ -1,0 +1,10 @@
+[package]
+name = "bald-aarch64-errata"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
+
+[lints]
+workspace = true

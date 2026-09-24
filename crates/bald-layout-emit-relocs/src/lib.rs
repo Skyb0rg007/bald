@@ -4,7 +4,6 @@ use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_elf::{Arch, SHF_INFO_LINK, SHT_REL, SHT_RELA};
-use bald_elf_abi::{REL32_SIZE, Rela};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
@@ -52,11 +51,12 @@ pub fn plan_sections(
         .map(|(target, count)| {
             // i386 emits REL. Calling the section `.rela.*` while filling it
             // with eight-byte entries would mislead every downstream reader.
-            let (prefix, entsize, sh_type) = if arch.is_32bit() {
-                (b".rel".as_slice(), REL32_SIZE, SHT_REL)
+            let (prefix, sh_type) = if arch.uses_rela() {
+                (b".rela".as_slice(), SHT_RELA)
             } else {
-                (b".rela".as_slice(), size_of::<Rela>() as u64, SHT_RELA)
+                (b".rel".as_slice(), SHT_REL)
             };
+            let entsize = arch.reloc_entry_size();
             let name = [prefix, outsecs[target.index()].name.as_ref()]
                 .concat()
                 .into_boxed_slice();

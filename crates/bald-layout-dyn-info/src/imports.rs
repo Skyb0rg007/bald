@@ -63,6 +63,16 @@ pub(super) fn classify(
             let flags = import_flags[&global_index];
             let global = &resolution.globals[global_index.index()];
             if matches!(global.def, Definition::WeakUndef) {
+                // An executable calling a weak name the loader may still
+                // bind gets a PLT entry for the call, as with ld and lld. It
+                // is not canonical: the symbol's link-time value stays 0, so
+                // `if (&hook)` still reads the loader's answer.
+                if !policy.shared && (flags.direct || flags.plt_call) {
+                    return Ok(Outcome::Import {
+                        got: flags.got,
+                        slot: Slot::Plt { canonical: false },
+                    });
+                }
                 return Ok(if flags.got {
                     Outcome::Got
                 } else {
@@ -204,7 +214,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every non-weak reference.
         Ok(Slot::Plt {
-            canonical: candidate.flags.abs_ref || arch == Arch::Riscv64,
+            canonical: candidate.flags.abs_ref || arch.is_riscv(),
         })
     }
 }

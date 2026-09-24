@@ -30,9 +30,11 @@ pub fn is_gnu_property_section(name: &[u8]) -> bool {
     name == b".note.gnu.property"
 }
 
+/// A target build-attributes section: RISC-V's, or 32-bit ARM's, which has
+/// the same nested format (and section type) and is merged the same way.
 #[inline(always)]
 pub fn is_riscv_attributes_section(name: &[u8]) -> bool {
-    name == b".riscv.attributes"
+    name == b".riscv.attributes" || name == b".ARM.attributes"
 }
 
 #[inline(always)]
@@ -182,6 +184,21 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         || name.starts_with(b".gnu.lto_")
 }
 
+/// Under `-z keep-text-section-prefix`, the output section a `.text.hot`,
+/// `.text.unknown`, `.text.unlikely`, `.text.startup` or `.text.exit` input
+/// section (or one of theirs with a further suffix) keeps to itself, so the
+/// code the compiler marked hot or cold stays together and apart.
+pub fn kept_text_prefix(name: &[u8]) -> Option<&'static [u8]> {
+    const KEPT: [&[u8]; 5] = [
+        b".text.hot",
+        b".text.unknown",
+        b".text.unlikely",
+        b".text.startup",
+        b".text.exit",
+    ];
+    KEPT.into_iter().find(|&stem| section_prefix(name, stem))
+}
+
 pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
     // Dispatch on the first byte after '.', then preserve the old order
     // within each bucket. In particular `.data.rel.ro` must precede `.data`
@@ -212,6 +229,16 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
         Some(b'i') if section_prefix(name, b".init_array") => Some(b".init_array"),
         Some(b'f') if section_prefix(name, b".fini_array") => Some(b".fini_array"),
         Some(b'g') if section_prefix(name, b".gcc_except_table") => Some(b".gcc_except_table"),
+        // 32-bit ARM's unwind tables, one index and one table per function.
+        Some(b'A') => {
+            if section_prefix(name, b".ARM.exidx") {
+                Some(b".ARM.exidx")
+            } else if section_prefix(name, b".ARM.extab") {
+                Some(b".ARM.extab")
+            } else {
+                None
+            }
+        }
         Some(b'l') => {
             if section_prefix(name, b".ldata") {
                 Some(b".ldata")
@@ -245,6 +272,8 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
             b"lr" => b".lrodata",
             b"lb" => b".lbss",
             b"wi" => b".debug_info",
+            b"armexidx" => b".ARM.exidx",
+            b"armextab" => b".ARM.extab",
             _ => name,
         };
     }

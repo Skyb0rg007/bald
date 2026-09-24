@@ -225,57 +225,130 @@ pub fn write_plt_aarch64(
     }
 }
 
-/// Write the riscv64 PLT: a 32-byte PLT0 resolver trampoline plus 16-byte
+/// Write the RISC-V PLT: a 32-byte PLT0 resolver trampoline plus 16-byte
 /// entries, matching ld.lld. Each entry loads its .got.plt slot (via an
-/// auipc/ld pair) and jumps; the slot starts pointing at PLT0 so the first
-/// call resolves lazily. .got.plt reserves two loader-filled words ([0]
-/// resolver, [1] link_map); entry slots begin at [2].
+/// auipc/ld pair, `lw` on RV32) and jumps; the slot starts pointing at PLT0
+/// so the first call resolves lazily. .got.plt reserves two loader-filled
+/// words ([0] resolver, [1] link_map); entry slots begin at [2].
 pub fn write_plt_riscv64(
     out: &mut [u8],
+    arch: Arch,
     symbols: PltSymbols<'_>,
     plt: &OutputSection,
     gp: &OutputSection,
     rp: &OutputSection,
-) {
+) -> Result<(), Elf32RangeError> {
     use bald_riscv_encoding::{patch_hi20 as hi20, patch_lo12_i as lo12};
 
+    // The XLEN-dependent pieces, as in mold: the loads, and PLT0's scaling of
+    // the entry offset (16 bytes per entry) down to a .got.plt byte offset.
+    let rv32 = arch.is_32bit();
+    let (ld_t3_t2, srli, ld_t0, ld_t3_t3) = if rv32 {
+        (0x0003_ae03, 0x0023_5313, 0x0042_a283, 0x000e_2e03)
+    } else {
+        (0x0003_be03, 0x0013_5313, 0x0082_b283, 0x000e_3e03)
+    };
     // PLT0: derive &.got.plt PC-relatively from the first instruction.
     let p0 = plt.offset as usize;
     let v = gp.addr as i64 - plt.addr as i64;
     write32(out, p0, hi20(0x0000_0397, v)); // auipc t2, %pcrel_hi(.got.plt)
     write32(out, p0 + 4, 0x41c3_0333); // sub t1, t1, t3
-    write32(out, p0 + 8, lo12(0x0003_be03, v)); // ld t3, %pcrel_lo(.got.plt)(t2)
+    write32(out, p0 + 8, lo12(ld_t3_t2, v)); // ld t3, %pcrel_lo(.got.plt)(t2)
     write32(out, p0 + 12, 0xfd43_0313); // addi t1, t1, -44
     write32(out, p0 + 16, lo12(0x0003_8293, v)); // addi t0, t2, %pcrel_lo(.got.plt)
-    write32(out, p0 + 20, 0x0013_5313); // srli t1, t1, 1
-    write32(out, p0 + 24, 0x0082_b283); // ld t0, 8(t0)
+    write32(out, p0 + 20, srli); // srli t1, t1, 1 (2 on RV32)
+    write32(out, p0 + 24, ld_t0); // ld t0, 8(t0) (lw t0, 4(t0) on RV32)
     write32(out, p0 + 28, 0x000e_0067); // jr t3
 
-    let reserved = Arch::Riscv64.got_plt_reserved();
+    let reserved = arch.got_plt_reserved();
+    let word = arch.word_size();
+    let mut at = rp.offset as usize;
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + 32 + i as u64 * 16;
-        let slot_addr = gp.addr + (reserved + i as u64) * 8;
+        let slot_addr = gp.addr + (reserved + i as u64) * word;
         let e = (plt.offset + 32 + i as u64 * 16) as usize;
         let v = slot_addr as i64 - entry_addr as i64;
         write32(out, e, hi20(0x0000_0e17, v)); // auipc t3, %pcrel_hi(slot)
-        write32(out, e + 4, lo12(0x000e_3e03, v)); // ld t3, %pcrel_lo(slot)(t3)
+        write32(out, e + 4, lo12(ld_t3_t3, v)); // ld t3, %pcrel_lo(slot)(t3)
         write32(out, e + 8, 0x000e_0367); // jalr t1, t3
         write32(out, e + 12, 0x0000_0013); // nop
         // Lazy slot: initially PLT0, so the first call resolves.
-        write64(
+        write_word(
             out,
-            (gp.offset + (reserved + i as u64) * 8) as usize,
+            arch,
+            (gp.offset + (reserved + i as u64) * word) as usize,
             plt.addr,
         );
         let r = Rela {
             r_offset: slot_addr,
             r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
-                | Arch::Riscv64.r_jump_slot() as u64,
+                | arch.r_jump_slot() as u64,
             r_addend: 0,
         };
-        let off = (rp.offset + i as u64 * 24) as usize;
-        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+        if rv32 {
+            at += bald_elf_abi::put_reloc32(&mut out[at..], &r, true)?;
+        } else {
+            out[at..at + 24].copy_from_slice(bytemuck::bytes_of(&r));
+            at += 24;
+        }
     }
+    Ok(())
+}
+
+/// Write the ARM PLT: GNU ld's 20-byte PLT0 and 16-byte entries, each a
+/// Thumb `bx pc; nop` stub in front of three ARM instructions that load the
+/// entry's `.got.plt` slot into `pc`. The ARM code is the entry's address
+/// (and an import's canonical one); Thumb code that has to branch rather
+/// than `blx` — a `b.w` tail call — enters at the stub, 4 bytes earlier,
+/// so no PLT call ever needs an interworking thunk. The ARM code leaves the
+/// slot's address in `ip`, where the lazy resolver PLT0 enters looks for it.
+pub fn write_plt_arm(
+    out: &mut [u8],
+    symbols: PltSymbols<'_>,
+    plt: &OutputSection,
+    gp: &OutputSection,
+    rp: &OutputSection,
+    outsecs: &[OutputSection],
+) -> anyhow::Result<()> {
+    let p0 = plt.offset as usize;
+    write32(out, p0, 0xe52d_e004); // push {lr}
+    write32(out, p0 + 4, 0xe59f_e004); // ldr lr, [pc, #4]
+    write32(out, p0 + 8, 0xe08f_e00e); // add lr, pc, lr
+    write32(out, p0 + 12, 0xe5be_f008); // ldr pc, [lr, #8]!
+    write32(out, p0 + 16, gp.addr.wrapping_sub(plt.addr + 16) as u32);
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
+        let e = p0 + 20 + i * 16;
+        let arm = plt.addr + 24 + i as u64 * 16;
+        let slot = gp.addr + (3 + i as u64) * 4;
+        // `pc` reads 8 ahead in ARM state; the three immediates split the
+        // distance 8:8:12 bits, so the slot must lie within 256 MiB after.
+        let off = slot.wrapping_sub(arm + 8);
+        if off >= 1 << 28 {
+            anyhow::bail!(
+                ".got.plt slot {slot:#x} is out of reach of the ARM PLT entry at {arm:#x}"
+            );
+        }
+        let off = off as u32;
+        write32(out, e, 0x46c0_4778); // bx pc; nop
+        write32(out, e + 4, 0xe28f_c600 | (off >> 20)); // add ip, pc, #hi
+        write32(out, e + 8, 0xe28c_ca00 | ((off >> 12) & 0xff)); // add ip, ip, #mid
+        write32(out, e + 12, 0xe5bc_f000 | (off & 0xfff)); // ldr pc, [ip, #lo]!
+        // Lazy slot: PLT0 until the loader binds it.
+        write32(
+            out,
+            (gp.offset + (3 + i as u64) * 4) as usize,
+            plt.addr as u32,
+        );
+        let r = Rela {
+            r_offset: slot,
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
+                | Arch::Arm.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let mut at = (rp.offset + i as u64 * 8) as usize;
+        put_reloc(out, Arch::Arm, outsecs, &mut at, r)?;
+    }
+    Ok(())
 }
 
 /// The file offset an allocated address lands at, for the one thing a REL
@@ -294,8 +367,8 @@ fn addr_to_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
         .map(|o| (o.offset + (addr - o.addr)) as usize)
 }
 
-/// Write one dynamic relocation at the target's width, and — at 32 bits —
-/// put the addend where REL keeps it: in the slot itself.
+/// Write one dynamic relocation at the target's width, and — for i386's REL
+/// — put the addend where REL keeps it: in the slot itself.
 pub fn put_reloc(
     out: &mut [u8],
     arch: Arch,
@@ -303,7 +376,12 @@ pub fn put_reloc(
     off: &mut usize,
     r: Rela,
 ) -> Result<(), Elf32RangeError> {
-    if arch.is_32bit() {
+    if !arch.is_32bit() {
+        out[*off..*off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+        *off += 24;
+    } else if arch.uses_rela() {
+        *off += bald_elf_abi::put_reloc32(&mut out[*off..], &r, true)?;
+    } else {
         let rel = Rel32::try_from(&r)?;
         out[*off..*off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
         *off += 8;
@@ -313,9 +391,6 @@ pub fn put_reloc(
         {
             out[at..at + 4].copy_from_slice(&(r.r_addend as u32).to_le_bytes());
         }
-    } else {
-        out[*off..*off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-        *off += 24;
     }
     Ok(())
 }

@@ -332,7 +332,24 @@ its IAT slot.
 - **DWARF debug info**: non-alloc sections (.debug_*, .comment) are
   emitted, with SHF_COMPRESSED (`-gz` zlib/zstd, legacy .zdebug) inputs
   decompressed — addr2line/gdb work on the output; `-S`/`-s` strip
-- `__start_SECNAME`/`__stop_SECNAME` encapsulation symbols (GC-aware)
+- `__start_SECNAME`/`__stop_SECNAME` encapsulation symbols (GC-aware),
+  protected by default so a shared library exports the ones it references;
+  `-z start-stop-visibility=hidden` keeps them inside it (`=protected` is the
+  default; `default` and `internal` are refused). mold's `--start-stop` also
+  defines them for sections whose names are not C identifiers, spelled
+  without the leading dot and with every other non-alphanumeric byte as `_`
+  (`__start_my_sec` for `.my.sec`); as in mold, only identifier-named
+  sections are kept alive by their markers. Linker-synthesized sections
+  (`.got`, `.dynsym`, ...) get no such markers
+- **Weak references nothing defines** are left for the loader to bind
+  (in `.dynsym`) whenever there is one, as GNU ld does; `-z
+  nodynamic-undefined-weak` settles them to zero at link time instead —
+  mold's default for executables — and `-z dynamic-undefined-weak` asks for
+  bald's default explicitly, in executables and shared libraries alike
+- **`-z execstack-if-needed`** (mold): the stack is executable only if an
+  input's `.note.GNU-stack` asks, without the warning that otherwise earns. As
+  in mold, a later `-z noexecstack` does not undo it and `-z execstack` still
+  forces an executable stack
 - **bald links a Linux kernel that boots.** x86-64 `defconfig`, 6.12.103:
   `vmlinux.o` (a `-r` link of a 2847-member thin archive), `vmlinux` under
   its 500-line script with `--emit-relocs --orphan-handling=error -z
@@ -424,6 +441,31 @@ its IAT slot.
   `--keep-unique` holds a section out of it
 - **`--unique=PATTERN`** gives every matching input section an output
   section of its own instead of merging them by name
+- **mold's output-content options**: `--zero-to-bss` stores a writable data
+  section that holds only zeros and is not relocated as `SHT_NOBITS`, in a
+  NOBITS output section of the same name as mold does (`.zero` becomes BSS;
+  an all-zero `.data` becomes a second, NOBITS `.data`). Unlike mold it
+  leaves TLS data, `.data.rel.ro` and mergeable sections alone, and keeps a
+  section named like a C identifier whole, since splitting one puts part of
+  a `__start_`/`__stop_` array outside its bounds. `--discard-section=NAME`
+  drops input sections of that exact name (`--no-discard-section=NAME`
+  cancels an earlier one): a symbol defined in one is undefined, as in mold,
+  and a local reference into one from kept code is an error, as in GNU ld.
+  `--relocatable-merge-sections` makes `-r` collect sections by the final
+  link's name rules (`.text.foo` into `.text`; a mergeable `.rodata.*` into
+  mold's `.rodata.str<N>.<A>`/`.rodata.cst<N>`), sorting the
+  `.init_array.<N>` priorities it merges, which mold's `-r` does not.
+  `-z rodynamic` makes `.dynamic` read-only: it moves next to the other
+  loader tables, out of RELRO, PT_DYNAMIC says `R` (glibc writes to a
+  table it is told is writable), and there is no `DT_DEBUG`, as in mold and
+  lld. `--no-apply-dynamic-relocs` leaves zero at every place a RELA
+  dynamic relocation fills (not JUMP_SLOT's lazy-binding target, not RELR
+  places), matching mold byte for byte on the loader-filled words;
+  `--apply-dynamic-relocs` writes the link-time values, the default except
+  on riscv64. It is refused on i386, whose REL records keep their addends
+  in place. `--zero-to-bss` and `--no-apply-dynamic-relocs` turn the
+  warm-relink patch path off (a changed input relinks in full), since a
+  patch re-relocates a section in place and cannot move one out of BSS
 - **Inputs that are not object files**: `--start-lib`/`--end-lib` take
   objects only if they resolve something, as archive members are (how rustc
   hands rlib objects to lld, and outranked by `--whole-archive`), and
@@ -459,7 +501,10 @@ its IAT slot.
   members-against-extractions view of the same fixpoint,
   `--print-symbol-counts` gold's per-input accounting, and `--time-trace`
   the Chrome trace of the link's phases that `chrome://tracing`, Perfetto
-  and speedscope all read (`--time-trace-granularity` drops the short ones)
+  and speedscope all read (`--time-trace-granularity` drops the short ones).
+  mold's `--print-dependencies` prints, in mold's format, which input section
+  needs which file for which symbol, and which library needs which file —
+  COMDAT duplicates left out, garbage-collected sections kept, as in mold
 - **`--why-live=<glob>`** answers the question `--print-gc-sections` does not:
   for a symbol that survived garbage collection, the chain of references that
   kept it, ending at the entry point or whatever root it hangs from. Read
@@ -485,8 +530,8 @@ its IAT slot.
   out, i386 relocations applied. Static and dynamic executables (PIE and
   not), shared libraries, the i386 PLT in both its PIC and absolute forms,
   `.rel.dyn`/`.rel.plt` with the addends where REL keeps them, TLS through
-  local-exec, initial-exec and general-dynamic, `-r`, `--emit-relocs`, and
-  linker scripts. The tests run what they link against the host's real
+  local-exec, initial-exec and general-dynamic, `-r`, `--emit-relocs`,
+  `-z pack-relative-relocs` (four-byte RELR words), and linker scripts. The tests run what they link against the host's real
   32-bit glibc: a program prints and exits 42, a bald-built shared library
   is loaded by a gcc-linked program and by a bald-linked one, and the
   unwinder walks a bald-linked stack, and an IFUNC resolves at startup in
@@ -533,6 +578,63 @@ its IAT slot.
   `response.txt` that re-runs it: unpack it anywhere and `bald @response.txt`
   is the same link, byte for byte. Written for a failed link too, which is
   the one worth sending to someone else
+- **`--repro`** (mold's spelling) writes that same archive to
+  `<output>.repro.tar`, the name mold uses, with its members under
+  `<output>.repro/`. The layout inside is bald's (lld's), not mold's: mold
+  stores a response file that re-enters the original directory with `-C` and
+  `--chroot`, while bald rewrites the response file's paths to the archived
+  copies, so `bald @response.txt` in the unpacked directory replays the link
+  byte for byte. `--repro` and `--chroot` are left out of the replayed
+  command line. An explicit `--reproduce=FILE` takes precedence
+- **`--chroot DIR`** (also `--chroot=DIR`), as in mold, is not chroot(2):
+  every absolute path the link opens — direct inputs, `-L` directories and
+  what `-l` finds in them, `DT_NEEDED`/`-rpath-link` lookups, linker-script
+  `INPUT`/`GROUP` names, and the linker, version and dynamic-list scripts
+  and symbol files the argument parser reads — is looked up under `DIR`,
+  after lexically cleaning it so `..` stops at `DIR`. An absolute `-o`,
+  `-Map`, `--dependency-file` or `--separate-debug-file` path is written
+  under `DIR` too; relative paths stay relative to the working directory
+  (mold also prefixes a *relative* `-Map`/`--dependency-file`, which bald
+  does not). The root applies wherever the option appears on the command
+  line. Paths keep their logical spelling everywhere else, so `--sysroot`,
+  `=`/`$SYSROOT` names, `--verbose`, the dependency file's prerequisites and
+  a `--reproduce` archive all name `/usr/lib/...`, not `DIR/usr/lib/...`
+  (mold's dependency file lists the rebased input paths). The warm-relink
+  cache is disabled under `--chroot`, since it proves inputs by host path.
+  Symlinks inside `DIR` resolve as the host resolves them
+- **`-run COMMAND ARGS...`** / `--run` (mold's wrapper mode, only as the
+  first argument) runs `COMMAND` with an `LD_PRELOAD` shim that turns every
+  `exec*`/`posix_spawn*` of `ld`, `ld.bfd`, `ld.gold`, `ld.lld`, `ld.mold`
+  — and, unlike mold, their `<triple>-` prefixed cross variants — into an
+  exec of this bald (`$BALD_PATH`) with the same arguments; set
+  `BALD_WRAPPER_DEBUG=1` to trace what it sees. This is what reaches gcc's
+  `collect2`, which runs the binutils `ld` beside the compiler rather than
+  the first `ld` in `PATH`. `bald -run ld ...` runs bald directly. The shim
+  is C (it defines the variadic `execl` family), compiled by
+  `crates/bald-run-wrapper/build.rs` with the target's C compiler and
+  embedded in the binary; at run time it is written once to
+  `$XDG_RUNTIME_DIR` (or a private `$TMPDIR/bald-<uid>`) under a content-hash
+  name. A bald built without a C compiler for its target reports `-run` as
+  unavailable. Statically linked drivers ignore `LD_PRELOAD`; for those, a
+  symlink named `ld` to bald ahead of the driver's search path is the
+  alternative, since bald accepts GNU ld's command line
+- **`--perf`** is mold's request for its per-pass timers; bald prints its
+  per-phase timers, the same report as `--stats`
+- **`--fork`/`--no-fork`**: bald forks by default (the parent returns as
+  soon as the output is complete and the child tears down); `--fork`
+  restores that after a `--no-fork`
+- **`--quick-exit`** (the default) leaves through bald's fast exit, which on
+  a large link discards the link's arenas and heap in parallel and exits
+  without running exit handlers. **`--no-quick-exit`** returns from `main`
+  through `exit(3)` instead, so `atexit` handlers and library destructors run
+  — what a profiler, coverage runtime or leak checker loaded into bald needs.
+  The output is the same either way
+- **`--detach`/`--no-detach`** are accepted and write the same files. mold's
+  `--detach` releases the build before writing the separate debug file; in
+  bald the `.gnu_debuglink` CRC is computed from the finished debug image,
+  so the image is complete before the main output is final and all a detach
+  could move is the file write — whose failure could then no longer be
+  reported. bald always writes the debug file before the build is released
 - **Shake the layout to find what depends on it**: `--reverse-sections` and
   `--shuffle-sections[=SEED]` disturb the order of input sections inside
   their output section, leaving alone the orders that are contracts (the
@@ -603,6 +705,43 @@ its IAT slot.
   when nothing defines the name
 - `--exclude-libs`, `-z defs`/`--no-undefined`,
   `-init`/`-fini`, `-Map`/`-M` link maps, `-z max-page-size`
+- **Layout controls from the command line** (Mold's, plus GNU ld's segment
+  addresses):
+  - `--section-order=ORDER` lays out the whole allocated image as Mold does:
+    `TEXT`/`DATA`/`RODATA`/`BSS` groups and output-section names in order,
+    `=ADDR` and `%ALIGN` to move the address, `!SYMBOL` to define a symbol
+    there, and `EHDR PHDR` to map the headers. LOAD segments are the runs
+    that result; RELRO is off unless `-z relro` is given, and every segment
+    boundary is page-separated unless a `-z separate-*` option says
+    otherwise. An allocated section no token places is an error. bald writes
+    the program headers right after the ELF header, so it takes `EHDR PHDR`
+    together (at a page-aligned address) or neither, and a dynamically
+    linked output must list them (Mold's output without them crashes in the
+    loader). It is refused with a SECTIONS script, `--section-start` or
+    `-N`/`-n`
+  - `--section-align=SECTION=ALIGN` sets an output section's alignment,
+    lowering it as well as raising it
+  - `--physical-image-base=ADDR` numbers the LOAD segments' `p_paddr` (and
+    section LMAs) from ADDR, keeping `p_paddr == p_vaddr` for as long as the
+    image can run in place, and defines `__phys_start_X`/`__phys_stop_X`
+  - `--filler=HEX` writes that byte into every file gap between sections
+    (and between the headers and the first section) up to the symbol table.
+    Mold 2.42 accepts the option but zero-clears those gaps afterwards, so its
+    output does not change; bald's does
+  - `-z keep-text-section-prefix` keeps `.text.hot`, `.text.unknown`,
+    `.text.unlikely`, `.text.startup` and `.text.exit` as output sections of
+    their own (such a link bins its sections serially, as `--unique` does)
+  - `-z separate-loadable-segments` is bald's default: every LOAD segment
+    starts on a new page in memory and in the file. `-z separate-code` pads
+    the file only around the executable segment, and `-z noseparate-code`
+    nowhere: a segment then starts on the next page in memory at the same
+    offset within the page, sharing its first file page with the previous
+    segment (the RELRO boundary inside the writable segment is still padded)
+  - `-Trodata-segment=ADDR` places the read-only data segment that follows
+    the text, as GNU ld does; `-Tldata-segment=ADDR` moves `.lrodata` and
+    `.ldata` (x86-64 medium/large model) into segments of their own after
+    the rest of the image, starting at ADDR, with `.lbss` left behind `.bss`
+    as in GNU ld's script
 - **Real dynamic TLS in shared libraries** (DTPMOD64/DTPOFF64 tls_index
   entries, preserved `__tls_get_addr`) — dlopen-safe, no forced static TLS
 - **`-r`/`--relocatable`** merged objects (COMDAT groups preserved) and
@@ -622,6 +761,26 @@ general-dynamic via TLSDESC — kept as loader-resolved descriptors in
 shared objects, relaxed to LE/IE in executables), IFUNC (.iplt stubs +
 IRELATIVE), and range-extension veneers for calls beyond ±128 MB (thunk
 islands distributed through .text, so `.text` of any size links).
+
+**Cortex-A53 errata.** `--fix-cortex-a53-843419` (which Ubuntu's
+`aarch64-linux-gnu-gcc` passes by default) works around erratum 843419 as
+lld does: every code range of an executable input section (between its
+`$x` and `$d` mapping symbols; a section without them is not scanned) is
+checked for an ADRP at page offset 0xff8 or 0xffc followed by the
+erratum's load/store sequence, and the final load or store moves to an
+8-byte stub (`<the relocated instruction>; b <next>`), replaced by a `b`
+to it. Stubs follow the last input section of their output section, or,
+when that is beyond branch reach of a site, the site's own section.
+Because stubs move later code, layout repeats until a scan finds no new
+sequence; a site once patched stays patched. GNU ld's alternative of
+rewriting the ADRP into an ADR is not used, and the stubs carry no
+`$x` or `__CortexA53843419_*` symbols. `--fix-cortex-a53-835769` works
+around erratum 835769 as GNU ld does: a 64-bit multiply-accumulate
+directly after a memory operation it does not depend on moves to a stub
+the same way (lld has no such option). Both are off by default,
+`--no-fix-cortex-a53-843419` and `--no-fix-cortex-a53-835769` turn them
+off again, and a relocatable link ignores them. A link without either
+option does no extra work.
 
 ## RISC-V ELF
 
@@ -650,6 +809,42 @@ executable: to initial-exec through a TP-offset GOT slot for an imported
 thread-local, and to local-exec otherwise, as one `addi` from `zero` when the
 offset fits in 12 bits and `lui`/`addi` when it does not. The instructions
 the relaxed sequence no longer needs become NOPs rather than being deleted.
+The places RELA dynamic relocations fill are left zero, as GNU ld and mold
+leave them on RISC-V (mold found static PIEs that crash at startup in some
+RISC-V environments when they are not); `--apply-dynamic-relocs` writes the
+link-time values instead.
+
+In a static image (or a static PIE, which has no loader to ask) a
+general-dynamic `tls_index` carries module id 1 written at link time, as mold
+and lld write it, rather than a `DTPMOD` relocation nothing would apply.
+
+**riscv32 ELF** (RV32, `-m elf32lriscv`, `elf32lriscv_ilp32f`,
+`elf32lriscv_ilp32`) is the same backend at half the word, and bald's first
+ELFCLASS32 target with RELA relocations: 32-bit inputs are recognized by
+their class (RISC-V has one machine number for both widths), and everything
+riscv64 does above — static, PIE and static-PIE executables, dynamic
+executables, shared libraries, `-r`, `--emit-relocs`, `--gc-sections`, ICF,
+relaxation (calls, `tp`, `gp`), every TLS model including descriptors,
+IFUNC, copy relocations and canonical PLTs — is done with the RV32
+differences mold makes: `R_RISCV_32` is the pointer relocation that takes a
+dynamic `R_RISCV_RELATIVE`/symbolic `R_RISCV_32` (and `R_RISCV_64` is
+refused in allocated sections), GOT slots are four bytes, TLS dynamic relocations are
+`TLS_DTPMOD32`/`TLS_DTPREL32`/`TLS_TPREL32`, and the PLT, `.iplt` stubs and
+the initial-exec rewrite of a TLS descriptor load with `lw` (PLT0 scaling the
+entry offset by `srli 2`). Dynamic relocations are `Elf32_Rela` (12 bytes,
+`DT_RELAENT` 12) in `.rela.dyn`/`.rela.plt`, `-r` writes `.rela.*` sections
+of the same shape, and `-z pack-relative-relocs` writes four-byte RELR words.
+Inputs must agree on the float ABI and RVE, may not claim RV64ILP32, and a
+`.riscv.attributes` arch string must name the object's own width (`rv32…`).
+The default non-PIE base is 0x10000 and the page size 4 KiB, as for GNU ld.
+There is no RV32 glibc to test against, so the tests link freestanding
+programs that relocate themselves (RELA, RELR, IRELATIVE), set up TLS, and
+exercise word relocations, every TLS access model, IFUNC and relaxation
+under `qemu-riscv32-static` for the ilp32, ilp32f and ilp32d ABIs; shared
+libraries and dynamic executables are compared with ld.lld's (and were checked
+against GNU ld's and mold's) dynamic symbols, relocations, tags and program
+headers. Not done: the RV32-only `c.jal` form of call relaxation (bald does
+not relax calls to compressed jumps on riscv64 either).
 
 Both cross backends are executed under qemu-user — by the differential
 suite and by the backends' own tests, which link real glibc programs
@@ -659,6 +854,91 @@ RISC-V call relaxation), PIE function/data/TLS imports, shared-library lazy
 binding and interposition, IFUNC/IRELATIVE, and C++ exceptions across a DSO;
 normalized dynamic symbols, relocations, dependencies, TLS, and RELRO metadata
 are checked alongside explicit runtime results.
+
+## 32-bit ARM ELF
+
+**32-bit ARM (EABI5, little-endian; `-m armelf_linux_eabi` or `armelf`,
+or inferred from `EM_ARM` inputs)** links static, dynamic, PIE and
+non-PIE executables, shared libraries and `-r` objects from ARM and Thumb-2
+code, mixed freely. Inputs are ELFCLASS32/REL and are widened on the way in
+like i386's; each REL addend is decoded from the instruction field it lives
+in (branch, MOVW/MOVT, PREL31 or data word) and written back into it, both
+when a relocation is applied and when `-r` or `--emit-relocs` writes REL out.
+
+- **Relocations** follow mold's `arch-arm32.cc`: `R_ARM_ABS32`, `REL32`,
+  `TARGET1` (as ABS32) and `TARGET2` (as GOT_PREL), `CALL`, `JUMP24`,
+  `PLT32`, `THM_CALL`, `THM_JUMP24`, `THM_JUMP19`, `THM_JUMP11`,
+  `THM_JUMP8`, the ARM and Thumb `MOVW`/`MOVT` in their absolute and
+  PC-relative forms, `PREL31`, `BASE_PREL`, `GOTOFF32`, `GOT_BREL`,
+  `GOT_PREL`, `TLS_GD32`, `TLS_LDM32`, `TLS_LDO32`, `TLS_IE32`, `TLS_LE32`,
+  the TLS descriptor set (`TLS_GOTDESC`, `TLS_CALL`, `THM_TLS_CALL`),
+  `V4BX` and `NONE`. Anything else is refused by name; so are the absolute
+  MOVW/MOVT forms in a position-independent output and `TLS_LE32` in a
+  shared library, which no dynamic relocation could fix up.
+- **Interworking.** A code address's low bit names its instruction set. A
+  call becomes BL or BLX to match its target (either direction); a B or B.W
+  that would change state goes through a thunk, as does any branch beyond
+  the Thumb range (±16 MiB). Thunks are 16 bytes with a Thumb entry and an
+  ARM entry, grouped into islands between input sections by the same
+  grow-then-shrink planner aarch64 uses; a 40 MiB `.text` links and runs.
+  A call to a weak symbol nothing defines becomes a NOP.
+- **PLT and GOT.** GNU ld's 20-byte PLT0 and 16-byte entries: each entry
+  is a Thumb `bx pc` stub in front of three ARM instructions, so Thumb code
+  can tail-call (B.W) an import without a thunk and calls BLX the ARM
+  entry, which is the import's canonical address. `.got.plt` reserves three
+  words, lazy slots point at PLT0, and `_GLOBAL_OFFSET_TABLE_` names `.got`,
+  the base every GOT-relative form is measured from. COPY relocations,
+  canonical PLT entries, IFUNC (`.iplt` stubs, `R_ARM_IRELATIVE`, always in
+  `.rel.dyn` because ARM's loader applies nothing but JUMP_SLOT and TLS_DESC
+  lazily) and `.ARM.extab`'s personality references through the PLT.
+- **TLS** is variant 1 with the EABI's 8-byte TCB: local-exec,
+  initial-exec, general- and local-dynamic (`tls_index` pairs with
+  `DTPMOD32`/`DTPOFF32`), and TLS descriptors, kept in a shared library
+  (`R_ARM_TLS_DESC`, with the call trampoline synthesized as a thunk) and
+  relaxed in an executable to initial-exec for an imported thread-local and
+  to local-exec otherwise, as mold does.
+- **Unwinding.** `.ARM.exidx*` and `.ARM.extab*` inputs collect into
+  `.ARM.exidx` and `.ARM.extab`. The index is rewritten sorted by address
+  after relocation, with an `EXIDX_CANTUNWIND` entry for every piece of code
+  no input describes (crt assembly, for one) and a terminating entry after
+  the end of the text, as GNU ld writes it (adjacent entries are not
+  merged: `--no-merge-exidx-entries`). `PT_ARM_EXIDX` names it, and
+  `__exidx_start`/`__exidx_end` bound it for a static libgcc. Under
+  `--gc-sections` an index entry lives exactly as long as its code, and `-r`
+  keeps each index's `sh_link` to the section it describes.
+- **Header flags and attributes.** Every input must be EABI version 5; BE8
+  and big-endian inputs are refused. `.ARM.attributes` is merged rather
+  than concatenated (the architecture is the highest any input needs,
+  8-byte stack alignment is preserved only if every input preserves it),
+  and the output's `e_flags` state the float ABI the merged
+  `Tag_ABI_VFP_args` describes, hard or soft, as GNU ld's do. Objects that
+  pass floating-point arguments in VFP registers cannot be linked with
+  objects (or shared libraries) that pass them in core registers: the link
+  fails naming the input.
+- **Layout.** A non-PIE image loads at `0x10000`, GNU ld's ARM base, and
+  segments align to 64 KiB (mold's choice, which loads on every ARM Linux
+  page size; GNU ld on this host uses 4 KiB).
+- **Options.** `--target1-abs`, `--target2=got-rel`, `--pic-veneer`,
+  `--no-merge-exidx-entries`, `--no-long-plt`, `--no-fix-cortex-a8` and
+  `--no-fix-arm1176` describe what bald does and are accepted. `--be8`,
+  `--target1-rel`, other `--target2` values, `--merge-exidx-entries`,
+  `--long-plt`, `--fix-cortex-a8`, `--fix-arm1176`, `--fix-v4bx*`,
+  `--cmse-implib` and `--in-implib` are refused by name.
+- Not done: mapping symbols (`$a`/`$t`/`$d`) for linker-made code (PLT,
+  thunks) are not emitted, so a disassembler decodes PLT stubs as ARM;
+  inputs' own mapping symbols are kept. `R_ARM_TLS_DESCSEQ`-style GNU
+  relaxation hints and the pre-EABI relocations are refused.
+
+The tests (`crates/bald/tests/arm.rs`) link real armhf glibc C and C++
+programs with bald as the compiler driver's linker and run them under
+`qemu-arm`: static, dynamic, PIE, non-PIE and lazily bound programs, ARM
+and Thumb code calling and tail-calling each other (directly, across a
+shared library, and 40 MiB apart), every TLS model in both dialects across
+a shared library, IFUNC in static, PIE and fixed images, C++ exceptions
+(also under `--gc-sections`, `--icf=all` and through a `-r` object) and
+across a shared library with interposition, each instruction field
+checked by the program itself, and a shared library whose dynamic
+relocations match GNU ld's.
 
 ## ppc64le ELF
 

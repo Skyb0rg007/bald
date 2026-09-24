@@ -351,7 +351,7 @@ pub fn tlsld_form(sec: &[u8], r_offset: u64) -> Option<LdForm> {
 
 /// Resolve a relocation's target to an ifunc canonical-address demand, if
 /// its ultimate definition is STT_GNU_IFUNC.
-fn ifunc_target(
+pub fn ifunc_target(
     obj: &ObjectFile,
     files: &[FileRef],
     resolution: &Resolution,
@@ -589,8 +589,6 @@ pub fn scan_file_aarch64(
     })
 }
 
-/// riscv64 relocation scan: collect GOT slots and imports, and validate that
-/// every relocation type is one bald implements. Mirrors scan_file_aarch64.
 /// i386 relocation scan: what each relocation needs from the link — a GOT
 /// slot, a PLT entry, a dynamic relocation — and a refusal, by name, for
 /// every type bald's 32-bit target does not carry out.
@@ -708,7 +706,7 @@ pub fn scan_file_i386(
                     return Err(bald_error::unsupported(format!(
                         "{}: {} is not implemented for i386",
                         obj.name,
-                        bald_elf::rtype_name_i386(other)
+                        bald_elf_i386::rtype_name(other)
                     )));
                 }
             }
@@ -734,8 +732,12 @@ pub fn scan_file_i386(
     })
 }
 
+/// RISC-V relocation scan: collect GOT slots and imports, and validate that
+/// every relocation type is one bald implements. Mirrors scan_file_aarch64.
+/// `RV32` swaps the machine word: R_RISCV_32 is then the pointer that takes
+/// a dynamic relocation, and R_RISCV_64 names a field RV32 does not have.
 #[doc(hidden)]
-pub fn scan_file_riscv64(
+pub fn scan_file_riscv64<const RV32: bool>(
     context: &ScanInputs<'_>,
     file_idx: FileId,
     obj: &ObjectFile,
@@ -809,7 +811,8 @@ pub fn scan_file_riscv64(
             {
                 continue;
             }
-            if alloc && rela.rtype() == R_RISCV_64 {
+            let word = if RV32 { R_RISCV_32 } else { R_RISCV_64 };
+            if alloc && rela.rtype() == word {
                 abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }
             // Resolve the global index once and reuse it across the dynamic /
@@ -824,9 +827,12 @@ pub fn scan_file_riscv64(
             }
             let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
             match rela.rtype() {
-                // A 64-bit data pointer to a DSO import: a symbolic dynamic
+                // A data pointer to a DSO import: a symbolic dynamic
                 // relocation (loader binds it; process-wide pointer equality).
-                R_RISCV_64 if alloc && let Some(dso) = dso => {
+                kind if kind == word
+                    && alloc
+                    && let Some(dso) = dso =>
+                {
                     imports.push((dso, ImportKind::AbsRef));
                 }
                 // GOT-relative address load: the code reads the symbol's
@@ -915,10 +921,14 @@ pub fn scan_file_riscv64(
                 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16
                 | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8
                 | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128
-                | R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {}
+                | R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S
+                    // An RV32 image has no 64-bit pointer to relocate; a
+                    // 64-bit field in debug data is only arithmetic.
+                    if !(RV32 && alloc && rela.rtype() == R_RISCV_64) => {}
                 other => bail!(
-                    "{}: riscv64 relocation type {} is not supported",
+                    "{}: {} relocation type {} is not supported",
                     obj.name,
+                    if RV32 { "riscv32" } else { "riscv64" },
                     other
                 ),
             }
