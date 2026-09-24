@@ -254,5 +254,6 @@ pub fn scan_file_s390x(
         ifunc_targets: itargets,
         imports,
         absolute_sites: absolute,
+        notoc_plt: false,
     })
 }

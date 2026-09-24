@@ -223,5 +223,6 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         versym: requirements.symbols,
         verneeds: requirements.needed,
         verdefs: definitions.records,
+        ppc64_multi_toc: false,
     })
 }

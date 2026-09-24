@@ -24,6 +24,8 @@ pub struct DynamicInputs {
     pub import_order: Vec<GlobalId>,
     pub naked_dynamic_imports: Vec<GlobalId>,
     pub abs64_sites: Vec<Vec<SectionRelocationId>>,
+    /// Some file's Power10 call goes through the PLT (`ScanResult::notoc_plt`).
+    pub notoc_plt: bool,
 }
 
 pub fn collect(
@@ -62,9 +64,11 @@ pub fn collect(
     let mut import_flags = FxHashMap::default();
     let mut import_order = Vec::new();
     let mut abs64_sites = Vec::with_capacity(files.len());
+    let mut notoc_plt = false;
 
     for scan in per_file_got {
         abs64_sites.push(scan.absolute_sites);
+        notoc_plt |= scan.notoc_plt;
         for key in scan.got {
             got.add(key);
         }
@@ -110,5 +114,6 @@ pub fn collect(
         import_order,
         naked_dynamic_imports,
         abs64_sites,
+        notoc_plt,
     })
 }

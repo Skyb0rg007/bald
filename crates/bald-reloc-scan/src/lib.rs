@@ -61,6 +61,10 @@ pub struct ScanResult {
     /// Collecting these here lets layout and both emission passes walk this
     /// short list instead of re-streaming every relocation in the link.
     pub absolute_sites: Vec<SectionRelocationId>,
+    /// ppc64: a Power10 call (`R_PPC64_REL24_NOTOC`) goes through the PLT.
+    /// Such a call enters with no TOC pointer in r2, so the loader must not
+    /// bind it to a local entry point (`DT_PPC64_OPT`'s multi-TOC bit).
+    pub notoc_plt: bool,
 }
 
 /// Link-wide state shared by every per-file relocation scan.
@@ -579,6 +583,7 @@ pub fn scan_file_aarch64(
         ifunc_targets: itargets,
         imports,
         absolute_sites: abs64,
+        notoc_plt: false,
     })
 }
 
@@ -738,6 +743,7 @@ pub fn scan_file_i386(
         ifunc_targets: itargets,
         imports,
         absolute_sites: abs64,
+        notoc_plt: false,
     })
 }
 
@@ -971,6 +977,7 @@ pub fn scan_file_riscv64<const RV32: bool>(
         ifunc_targets: itargets,
         imports,
         absolute_sites: abs64,
+        notoc_plt: false,
     })
 }
 

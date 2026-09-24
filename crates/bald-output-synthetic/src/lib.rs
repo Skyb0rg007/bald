@@ -346,10 +346,9 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
             continue;
         }
         if layout.arch == Arch::Ppc64 {
-            // The layout refused a saving thunk that could not reach.
             let (to, kind) = (target & !(1 << 63 | 3), target & 3);
-            let code = bald_output_plt_ppc64::thunk_code(addr, to, kind, toc);
-            out[o..o + 16].copy_from_slice(&code.unwrap_or([0; 16]));
+            let (code, len) = bald_output_plt_ppc64::thunk_code(addr, to, kind, toc);
+            out[o..o + len].copy_from_slice(&code[..len]);
             continue;
         }
         let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;

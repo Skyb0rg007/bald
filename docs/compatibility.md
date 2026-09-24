@@ -1138,9 +1138,12 @@ ELFv1 is refused by name.
 - **PLT.** `.plt` holds the stubs' shared `mtctr r12; bctr`, mold's
   lazy-binding resolver and one glink stub per entry; `DT_PPC64_GLINK`
   points 32 bytes before the first, where glibc looks, and the loader fills
-  `.got.plt` (the psABI's `.plt`) itself. `DT_PPC64_OPT` is 0: bald makes
-  neither the `__tls_get_addr_opt` nor the local-entry PLT optimization GNU
-  ld can. A PLT stub reads r2, so it is never a function's address: imports
+  `.got.plt` (the psABI's `.plt`) itself. bald makes neither the
+  `__tls_get_addr_opt` nor the local-entry PLT optimization GNU ld can, so
+  `DT_PPC64_OPT` is 0, except that an image with a Power10 call through the
+  PLT carries the multi-TOC bit (2), as GNU ld's does: glibc otherwise binds
+  a call within one module to the callee's local entry, which skips setting
+  up the r2 that Power10 code never holds. A PLT stub reads r2, so it is never a function's address: imports
   get no canonical PLT entry, and address references (the `.toc` pointers)
   take symbolic `R_PPC64_ADDR64` relocations, as GNU ld, lld and mold emit.
   Data a non-PIC access names directly is copy-relocated.
@@ -1173,7 +1176,12 @@ ELFv1 is refused by name.
 - **Range-extension thunks** bridge `bl`s beyond ±32 MiB, planned with
   aarch64's thunk islands: a TOC caller's long branch goes through r2
   (`addis r12, r2, f@toc@ha; addi r12, r12, f@toc@l; mtctr r12; bctr`), a
-  Power10 caller's through `pla`.
+  Power10 caller's through `pla`. A thunk that saves r2 for a Power10 callee
+  is `std r2, 24(r1); b f` while its `b` reaches, and beyond that takes a
+  second 16-byte slot to save r2 and reach through it, as mold's 24-byte
+  thunks do; so does a `pla` thunk that would start four bytes before a
+  64-byte boundary, which a prefixed instruction may not cross (a `nop`
+  moves it past). So Power10 and TOC code mix across more than 32 MiB.
 - **Relocations** cover what GCC and binutils emit for the medium and small
   code models: the 16-bit TOC, GOT, TP- and DTP-relative halves (`_LO`,
   `_HI`, `_HA`, `_DS`, `_HIGH*`), `REL24`/`REL14`, `REL16*`, `ADDR16*`,

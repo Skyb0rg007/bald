@@ -200,6 +200,7 @@ pub fn scan_file_m68k(
         ifunc_targets: Vec::new(),
         imports,
         absolute_sites: absolute,
+        notoc_plt: false,
     })
 }
 

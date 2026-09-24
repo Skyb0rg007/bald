@@ -2616,6 +2616,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-ppc64-calls",
  "bald-reloc-scan-ppc32",
+ "bald-reloc-scan-ppc64",
  "bald-veneer-ranges",
  "bald-veneer-routes",
  "rayon",

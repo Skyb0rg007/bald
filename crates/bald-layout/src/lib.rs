@@ -444,9 +444,8 @@ fn thunk_layout<'link>(
             false,
             relr_size_hint,
         )?;
-        if let Some(route) =
-            veneer::route(files, veneer_view(&layout, resolution), range, &veneer_plan)?
-        {
+        let view = veneer_view(&layout, resolution);
+        if let Some(route) = veneer::route(files, view, range, &veneer_plan, &islands)? {
             break (veneer_plan, islands, layout, route);
         }
         skip_near = false;
@@ -474,7 +473,8 @@ fn thunk_layout<'link>(
             false,
             relr_size_hint,
         )?;
-        route = veneer::route(files, veneer_view(&layout, resolution), range, &veneer_plan)?
+        let view = veneer_view(&layout, resolution);
+        route = veneer::route(files, view, range, &veneer_plan, &islands)?
             .ok_or_else(|| bald_error::internal("shrinking aarch64 thunks lengthened a branch"))?;
     }
     veneer::finalize(
@@ -485,21 +485,6 @@ fn thunk_layout<'link>(
         &route,
         range,
     )?;
-    // A ppc64 thunk that saves r2 then branches must reach with that branch,
-    // and a Power10 thunk's prefixed `pla` may not cross 64 bytes.
-    let unwritable = |v: &&bald_layout_types::Veneer| match v.target & 3 {
-        1 => v.address % 64 == 60,
-        2 => ((v.target & !(1 << 63 | 3)) as i64 - (v.address + 4) as i64).abs() >= 1 << 25,
-        _ => false,
-    };
-    if layout.target.arch.is_ppc64()
-        && let Some(bad) = layout.relocations.veneers.iter().find(unwritable)
-    {
-        return Err(bald_error::unsupported(format!(
-            "cannot write the ppc64 thunk at {:#x} (to {:#x})",
-            bad.address, bad.target
-        )));
-    }
     Ok(layout)
 }
 

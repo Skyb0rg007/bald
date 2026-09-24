@@ -817,6 +817,133 @@ int main(void) {
     }
 }
 
+/// Power10 code in a shared library calls the library's own TOC export
+/// through the PLT, with no TOC pointer in r2. glibc binds a call within one
+/// module to the callee's local entry, which skips setting r2 up, unless
+/// `DT_PPC64_OPT` says the image has more than one TOC: GNU ld says so for
+/// any image with a Power10 PLT call, and so must bald, or the call crashes
+/// under lazy binding and computes garbage under eager binding.
+#[test]
+fn power10_calls_through_the_plt_bind_to_the_global_entry() {
+    let Some(p) = setup() else { return };
+    if !p.power10 {
+        eprintln!("skipping: {} has no Power10 model", p.qemu);
+        return;
+    }
+    let compile = |name: &str, source: &str, flags: &[&str]| {
+        let src = p.write(name, source);
+        let obj = src.with_extension("o");
+        let output = Command::new(GCC)
+            .args(["-O2", "-fPIC", "-c", "-o"])
+            .arg(&obj)
+            .arg(&src)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        obj
+    };
+    let p10 = compile(
+        "mt_p10.c",
+        "int toc_export(int);\nint p10_entry(int x) { return toc_export(x) + 1; }\n",
+        &["-mcpu=power10"],
+    );
+    let toc = compile(
+        "mt_toc.c",
+        "int counter = 40;\n\
+         __attribute__((noinline)) int toc_export(int x) { return x + counter; }\n",
+        &[],
+    );
+    let main = p.write(
+        "mt_main.c",
+        "#include <stdio.h>\nint p10_entry(int);\n\
+         int main(void) { int r = p10_entry(1); printf(\"library %d\\n\", r); \
+         return r == 42 ? 0 : 1; }\n",
+    );
+    for bind in ["-Wl,-z,lazy", "-Wl,-z,now"] {
+        let lib = p.build("libmt.so", GCC, &["-shared", bind], &[&p10, &toc]);
+        assert_eq!(dynamic_tag(&lib, "PPC64_OPT"), Some(2), "{bind}");
+        let exe = p.build("mt_exe", GCC, &[bind, "-lmt"], &[&main]);
+        p.expect(&exe, "library 42");
+    }
+    // TOC code alone keeps the tag at zero.
+    let lib = p.build("libtoc.so", GCC, &["-shared"], &[&toc]);
+    assert_eq!(dynamic_tag(&lib, "PPC64_OPT"), Some(0));
+}
+
+/// The same program with 40 MiB of code between the Power10 and the TOC
+/// halves, both ways round: the r2-saving thunk's `b` cannot reach, so it
+/// takes two slots and reaches through r2, and the Power10 side's thunk
+/// reaches with `pla`.
+#[test]
+fn power10_and_toc_code_interwork_across_forty_megabytes() {
+    let Some(p) = setup() else { return };
+    if !p.power10 {
+        eprintln!("skipping: {} has no Power10 model", p.qemu);
+        return;
+    }
+    let compile = |name: &str, source: &str, flags: &[&str]| {
+        let src = p.write(name, source);
+        let obj = src.with_extension("o");
+        let output = Command::new(GCC)
+            .args(["-O2", "-c", "-o"])
+            .arg(&obj)
+            .arg(&src)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        obj
+    };
+    let p10 = compile(
+        "p10far.c",
+        r#"
+extern int toc_counter;
+int toc_side(int x);
+int p10_side(int x) { return toc_side(x) + toc_counter + 7; }
+"#,
+        &["-mcpu=power10"],
+    );
+    let toc = compile(
+        "tocfar.c",
+        r#"
+#include <stdio.h>
+int toc_counter = 100;
+int p10_side(int x);
+__attribute__((noinline)) int toc_side(int x) { return x * 2 + toc_counter; }
+int main(void) {
+    int r = p10_side(5);
+    printf("far mixed %d\n", r);
+    return r == 10 + 100 + 100 + 7 ? 0 : 1;
+}
+"#,
+        &[],
+    );
+    let filler = compile(
+        "filler.s",
+        "\t.section .text.filler,\"ax\",@progbits\n\t.space 40*1024*1024\n",
+        &[],
+    );
+    for (name, order) in [
+        ("toc_first", [&toc, &filler, &p10]),
+        ("p10_first", [&p10, &filler, &toc]),
+    ] {
+        for (suffix, flags) in [("", &[][..]), ("_static", &["-static"][..])] {
+            let inputs = order.map(|path| path.as_path());
+            let exe = p.build(&format!("{name}{suffix}"), GCC, flags, &inputs);
+            p.expect(&exe, "far mixed 217");
+        }
+    }
+}
+
 /// Range-extension thunks, with the branch range shrunk to 256 KiB so that
 /// ordinary programs need them: TOC long branches in a static C++ program
 /// whose exceptions still unwind, and PC-relative ones in Power10 code.

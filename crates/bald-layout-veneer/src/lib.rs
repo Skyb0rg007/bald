@@ -28,7 +28,8 @@ use bald_layout_placement::EH_FRAME_SEC;
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
 use bald_layout_types::{DynInfo, Layout, Veneer};
-use bald_veneer_routes::VeneerRoutes;
+use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
+use bald_veneer_routes::{VeneerRoutes, distinct_keys, first_use_targets};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -259,11 +260,32 @@ struct IslandSection {
 #[derive(Clone, Default)]
 pub struct Islands {
     sections: Vec<IslandSection>,
-    /// Bytes per thunk: `VENEER_SIZE`, or ppc32's longer ones.
+    /// Bytes per thunk slot: `VENEER_SIZE`, or ppc32's longer thunks.
     stride: u64,
+    /// ppc64, whose r2-saving thunks take two slots when their `b` cannot
+    /// reach (`bald_reloc_scan_ppc64::calls::thunk_slots`).
+    ppc64: bool,
 }
 
 impl Islands {
+    /// Each of a group's thunks' offsets from the group at `base`, in slot
+    /// order, and the slots they take.
+    fn slot_offsets(&self, base: u64, targets: &[u64]) -> (Vec<u64>, usize) {
+        let mut slots = 0u64;
+        let offsets = targets
+            .iter()
+            .map(|&target| {
+                let offset = slots * self.stride;
+                slots += match self.ppc64 {
+                    true => thunk_slots(base + offset, target),
+                    false => 1,
+                };
+                offset
+            })
+            .collect();
+        (offsets, slots as usize)
+    }
+
     /// Open each thunk group before the input section at its boundary. A
     /// binary search replaces the old per-placement walk over every island.
     pub fn apply(&self, bin: &mut Bin) {
@@ -553,7 +575,18 @@ pub fn plan(
                     })
                     .collect();
 
-                let count = distinct_keys(&needed_calls, |call| call.target).len();
+                let keys = distinct_keys(&needed_calls, |call| call.target);
+                let count = match layout.ppc64 {
+                    Some(_) => {
+                        let group = osec.addr
+                            + group_position
+                            + preceding_shift(&section, group_position, stride);
+                        keys.iter()
+                            .map(|&key| thunk_slots_bound(group, key))
+                            .sum::<u64>() as usize
+                    }
+                    None => keys.len(),
+                };
                 let bytes = count as u64 * stride;
                 if bytes <= margin {
                     break (needed_calls, count);
@@ -597,7 +630,11 @@ pub fn plan(
     }
 
     Ok(Some(Plan {
-        islands: Islands { sections, stride },
+        islands: Islands {
+            sections,
+            stride,
+            ppc64: layout.ppc64.is_some(),
+        },
         calls: std::sync::Mutex::new(by_file),
         skipped_near: skip_near,
         groups,
@@ -627,6 +664,7 @@ pub fn route(
     layout: VeneerLayout<'_, '_>,
     range: i64,
     plan: &Plan,
+    islands: &Islands,
 ) -> anyhow::Result<Option<Route>> {
     let mut by_file = plan
         .calls
@@ -706,61 +744,15 @@ pub fn route(
         .map(|section| vec![0; section.positions.len()])
         .collect();
     for group in &groups {
-        counts[group.island.section][group.island.group] = group.targets.len();
+        counts[group.island.section][group.island.group] = match islands.ppc64 {
+            true => {
+                let base = islands.group_addr(layout.outsecs, group.island)?;
+                islands.slot_offsets(base, &group.targets).1
+            }
+            false => group.targets.len(),
+        };
     }
     Ok(Some(Route { counts, groups }))
-}
-
-/// A group's distinct targets, ordered by their first branch. A group has
-/// few distinct targets (Chrome: under 20k for 1.4M calls), so each part
-/// records its targets' first positions and parts merge in order.
-fn first_use_targets(parts: &[Vec<(u64, u64)>]) -> Vec<u64> {
-    let locals: Vec<Vec<(u64, usize)>> = parts
-        .par_iter()
-        .map(|part| {
-            let mut seen: FxHashMap<u64, usize> = FxHashMap::default();
-            for (offset, &(_, target)) in part.iter().enumerate() {
-                seen.entry(target).or_insert(offset);
-            }
-            seen.into_iter().collect()
-        })
-        .collect();
-    let mut firsts: FxHashMap<u64, (usize, usize)> = FxHashMap::default();
-    for (part, local) in locals.into_iter().enumerate() {
-        for (target, offset) in local {
-            firsts.entry(target).or_insert((part, offset));
-        }
-    }
-    let mut by_first: Vec<((usize, usize), u64)> = firsts
-        .into_iter()
-        .map(|(target, first)| (first, target))
-        .collect();
-    by_first.sort_unstable();
-    by_first.into_iter().map(|(_, target)| target).collect()
-}
-
-/// The distinct keys of `items`. Thunk groups have few distinct targets
-/// among many calls, so per-chunk sets merge far faster than sorting.
-fn distinct_keys<T: Sync, K: Copy + Eq + std::hash::Hash + Send>(
-    items: &[T],
-    key: impl Fn(&T) -> K + Sync,
-) -> rustc_hash::FxHashSet<K> {
-    let chunk = items
-        .len()
-        .div_ceil(rayon::current_num_threads())
-        .max(1 << 14);
-    items
-        .par_chunks(chunk)
-        .map(|part| part.iter().map(&key).collect::<rustc_hash::FxHashSet<K>>())
-        .reduce(rustc_hash::FxHashSet::default, |left, right| {
-            let (mut larger, smaller) = if left.len() < right.len() {
-                (right, left)
-            } else {
-                (left, right)
-            };
-            larger.extend(smaller);
-            larger
-        })
 }
 
 /// One thunk group's (site, veneer) redirects and its veneers by target.
@@ -809,17 +801,15 @@ fn group_routes(
         return Ok((Vec::new(), Vec::new()));
     }
     let capacity = islands.sections[group.island.section].counts[group.island.group];
-    if group.targets.len() > capacity {
+    let base = islands.group_addr(outsecs, group.island)?;
+    let (offsets, used) = islands.slot_offsets(base, &group.targets);
+    if used > capacity {
         return Err(bald_error::internal(format!(
             "aarch64 thunk group reserved {capacity} entries but needs more"
         )));
     }
-    let base = islands.group_addr(outsecs, group.island)?;
-    let slots: FxHashMap<u64, u64> = group
-        .targets
-        .iter()
-        .enumerate()
-        .map(|(slot, &target)| (target, base + slot as u64 * islands.stride))
+    let slots: FxHashMap<u64, u64> = (group.targets.iter().copied())
+        .zip(offsets.iter().map(|offset| base + offset))
         .collect();
     let redirects: Vec<(u64, u64)> = group
         .parts

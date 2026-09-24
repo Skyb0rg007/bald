@@ -182,6 +182,7 @@ pub fn build_dynamic_shape(
         import_order,
         naked_dynamic_imports,
         abs64_sites,
+        notoc_plt,
     } = inputs::collect(files, dsos, resolution, outsecs, placements, opts.scan, pre)?;
 
     let dynamic = if dynamic_sections_disabled(
@@ -201,8 +202,8 @@ pub fn build_dynamic_shape(
             &import_order,
             &naked_dynamic_imports,
         )?;
-        DynamicMetadataState::Enabled(bald_layout_dyn_info::build_dyn_info(
-            bald_layout_dyn_info::DynInfoRequest {
+        let mut metadata =
+            bald_layout_dyn_info::build_dyn_info(bald_layout_dyn_info::DynInfoRequest {
                 files,
                 dsos,
                 resolution,
@@ -216,8 +217,9 @@ pub fn build_dynamic_shape(
                 preemptible,
                 selection,
                 relr_provider: relr.provider,
-            },
-        )?)
+            })?;
+        metadata.ppc64_multi_toc = notoc_plt;
+        DynamicMetadataState::Enabled(metadata)
     };
 
     // ppc64's PLT entries are never function addresses, so never base-relative,

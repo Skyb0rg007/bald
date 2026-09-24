@@ -150,6 +150,7 @@ pub fn scan_file_sh4(
         ifunc_targets: Vec::new(),
         imports,
         absolute_sites: absolute,
+        notoc_plt: false,
     })
 }
 

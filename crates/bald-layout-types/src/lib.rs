@@ -446,6 +446,10 @@ pub struct DynamicMetadata {
     /// Version definitions from --version-script (export side). Includes the
     /// base (filename) version at index 1 when any named version exists.
     pub verdefs: Vec<VerDef>,
+    /// ppc64: a Power10 call goes through the PLT, so `DT_PPC64_OPT` says
+    /// the image has more than one TOC and the loader binds no call to a
+    /// local entry point (which would skip setting up r2), as GNU ld says.
+    pub ppc64_multi_toc: bool,
 }
 
 /// Synthetic output sections and loader flags assigned after dynamic metadata

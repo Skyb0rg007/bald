@@ -348,5 +348,6 @@ pub fn scan_file_sparc64(
         ifunc_targets: itargets,
         imports,
         absolute_sites: absolute,
+        notoc_plt: false,
     })
 }
