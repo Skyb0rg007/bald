@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use bald_args_common::{IcfArg, Input};
 use bald_args_elf::{
-    Bsymbolic, BuildId, DebugCompress, HashStyle, Magic, MemtagMode, OrphanHandling, SectionOrder,
-    UndefAction, Unresolved, ZFlags,
+    Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, MemtagMode,
+    OrphanHandling, SectionOrder, UndefAction, Unresolved, ZFlags,
 };
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
@@ -156,6 +156,7 @@ pub struct ElfLayoutState {
     pub hash_style: HashStyle,
     pub compress_debug: DebugCompress,
     pub section_start: Vec<(String, u64)>,
+    pub content: ContentOptions,
 }
 
 pub struct ElfLinkState {
@@ -323,6 +324,7 @@ impl Default for ElfLayoutState {
             hash_style: HashStyle::Both,
             compress_debug: DebugCompress::None,
             section_start: Vec::new(),
+            content: ContentOptions::default(),
         }
     }
 }

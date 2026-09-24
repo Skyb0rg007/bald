@@ -26,6 +26,7 @@ bald-elf-driver-state = { path = "../bald-elf-driver-state" }
 bald-elf-memory = { path = "../bald-elf-memory" }
 bald-elf-link-options = { path = "../bald-elf-link-options" }
 bald-elf-post = { path = "../bald-elf-post" }
+bald-elf-section-edits = { path = "../bald-elf-section-edits" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-gc-pre = { path = "../bald-gc-pre" }
 bald-input-types = { path = "../bald-input-types" }
@@ -37,6 +38,7 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-output = { path = "../bald-output" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }
+bald-output-image-edits = { path = "../bald-output-image-edits" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-rel = { path = "../bald-output-rel" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }

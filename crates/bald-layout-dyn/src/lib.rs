@@ -63,6 +63,8 @@ pub struct DynamicOutputOptions<'a> {
     /// `-z text`: a dynamic relocation against a read-only section fails the
     /// link instead of marking the output DT_TEXTREL.
     pub text: bool,
+    /// `-z rodynamic`: `.dynamic` is read-only and has no DT_DEBUG slot.
+    pub rodynamic: bool,
     /// Landing pads in the x86 PLT: the merged output claims IBT, or
     /// `-z ibtplt` asked for them.
     pub ibt_plt: bool,

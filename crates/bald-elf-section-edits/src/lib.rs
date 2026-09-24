@@ -1,0 +1,151 @@
+//! Input-section edits mold offers on the command line: `--zero-to-bss`
+//! turns all-zero data into BSS, and `--discard-section` leaves sections of
+//! a given name out. Neither pass runs unless its option was given, so an
+//! ordinary link pays nothing.
+
+use anyhow::Result;
+use rayon::prelude::*;
+
+use bald_elf::{
+    SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE,
+    SHT_NOBITS, SHT_PROGBITS,
+};
+use bald_elf_abi::Shdr;
+use bald_input_storage::LinkStorage;
+use bald_input_types::{FileRef, ObjectFile};
+use bald_layout_bin_names::{is_eh_frame_section, name_irrelevant_type, output_name};
+
+/// `--zero-to-bss`: give every writable data section that holds nothing but
+/// zero bytes and is not relocated the type `SHT_NOBITS`, so the output keeps
+/// its address range without storing it. A compiler puts zero-initialized
+/// data in `.bss` by itself, except for a section it was told to name
+/// (`__attribute__((section(".x")))`) or under `-fno-zero-initialized-in-bss`.
+///
+/// Objects are frozen once parsed, so an object with such a section is
+/// replaced by a copy whose section headers say NOBITS; the rest of the link
+/// then treats those sections as it treats any other BSS. Beyond mold's
+/// conditions this leaves alone what would break as BSS: TLS data (the TLS
+/// template's NOBITS tail is `.tbss`'s alone), `.data.rel.ro` (it must stay
+/// inside the RELRO run), and mergeable or compressed sections, whose bytes
+/// have other readers.
+pub fn zero_to_bss<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'link>]) -> Result<()> {
+    let edited = files
+        .par_iter()
+        .map(|obj| {
+            let mut zero = Vec::new();
+            for (index, shdr) in obj.sections.iter().enumerate() {
+                if converts(obj, index, shdr)? {
+                    zero.push(index);
+                }
+            }
+            if zero.is_empty() {
+                return Ok(None);
+            }
+            let mut sections = obj.sections.to_vec();
+            for index in zero {
+                sections[index].sh_type = SHT_NOBITS;
+            }
+            let sections: &'link [Shdr] = storage.retain(sections).as_slice();
+            let edited: FileRef<'link> = storage.retain(ObjectFile { sections, ..**obj });
+            Ok(Some(edited))
+        })
+        .collect::<Vec<Result<_>>>();
+    for (file, edited) in files.iter_mut().zip(edited) {
+        if let Some(edited) = edited? {
+            *file = edited;
+        }
+    }
+    Ok(())
+}
+
+fn converts(obj: &ObjectFile<'_>, index: usize, shdr: &Shdr) -> Result<bool> {
+    const REQUIRED: u64 = SHF_ALLOC | SHF_WRITE;
+    const EXCLUDED: u64 = SHF_EXECINSTR | SHF_TLS | SHF_MERGE | SHF_COMPRESSED;
+    if shdr.sh_type != SHT_PROGBITS
+        || shdr.sh_flags & (REQUIRED | EXCLUDED) != REQUIRED
+        || shdr.sh_size == 0
+        || !obj.relas_for(index)?.is_empty()
+        || output_name(obj.section_name(shdr)) == b".data.rel.ro"
+    {
+        return Ok(false);
+    }
+    // OR-folding a chunk vectorizes where a byte-at-a-time early exit
+    // would not; data sections are small enough that finishing a chunk
+    // past the first nonzero byte costs nothing.
+    Ok(obj
+        .section_bytes(index)?
+        .chunks(256)
+        .all(|chunk| chunk.iter().fold(0, |acc, &byte| acc | byte) == 0))
+}
+
+/// `--discard-section=NAME`: input sections of exactly these names join the
+/// COMDAT discard masks, so they are dropped the way a losing group member
+/// is, and a symbol defined in one is not a definition — a reference to it
+/// is undefined, as with mold. A kept allocated section that reaches into a
+/// discarded one through a local symbol would otherwise point at address
+/// zero, so that is an error, worded as GNU ld words it.
+pub fn discard_sections(
+    files: &[FileRef<'_>],
+    names: &[String],
+    discarded: &mut [Option<Vec<bool>>],
+) -> Result<()> {
+    files
+        .par_iter()
+        .zip(discarded.par_iter_mut())
+        .try_for_each(|(obj, mask)| {
+            for (index, shdr) in obj.sections.iter().enumerate() {
+                if name_irrelevant_type(shdr.sh_type) {
+                    continue;
+                }
+                let name = obj.section_name(shdr);
+                if names.iter().any(|wanted| wanted.as_bytes() == name) {
+                    mask.get_or_insert_with(|| vec![false; obj.sections.len()])[index] = true;
+                }
+            }
+            match mask {
+                Some(mask) => check_local_references(obj, mask),
+                None => Ok(()),
+            }
+        })
+}
+
+fn check_local_references(obj: &ObjectFile<'_>, mask: &[bool]) -> Result<()> {
+    for (index, shdr) in obj.sections.iter().enumerate() {
+        if mask[index] || shdr.sh_flags & SHF_ALLOC == 0 || name_irrelevant_type(shdr.sh_type) {
+            continue;
+        }
+        // `.eh_frame` drops the FDE of a discarded function, and a
+        // SHF_LINK_ORDER section goes with the section it is linked to.
+        if is_eh_frame_section(obj.section_name(shdr))
+            || (shdr.sh_flags & SHF_LINK_ORDER != 0
+                && mask.get(shdr.sh_link as usize).is_some_and(|&gone| gone))
+        {
+            continue;
+        }
+        for rela in obj.relas_for(index)? {
+            let symbol = rela.sym() as usize;
+            if symbol == 0 || symbol >= obj.first_global {
+                continue;
+            }
+            let Some(target) = obj.sym_real_section(symbol) else {
+                continue;
+            };
+            if mask.get(target.index()).is_some_and(|&gone| gone) {
+                let target = &obj.sections[target.index()];
+                let sym = &obj.symbols[symbol];
+                let name = match obj.sym_name(sym) {
+                    b"" => obj.section_name(target),
+                    name => name,
+                };
+                return Err(bald_error::invalid_invocation(format!(
+                    "`{}' referenced in section `{}' of {}: defined in discarded section `{}'",
+                    String::from_utf8_lossy(name),
+                    String::from_utf8_lossy(obj.section_name(shdr)),
+                    obj.name,
+                    String::from_utf8_lossy(obj.section_name(target)),
+                )));
+            }
+        }
+    }
+    Ok(())
+}

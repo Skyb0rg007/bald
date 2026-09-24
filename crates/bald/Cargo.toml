@@ -143,6 +143,10 @@ name = "elf_options"
 path = "tests/elf/options.rs"
 
 [[test]]
+name = "elf_output_content"
+path = "tests/elf/output_content.rs"
+
+[[test]]
 name = "elf_ordering_debug"
 path = "tests/elf/ordering_debug.rs"
 

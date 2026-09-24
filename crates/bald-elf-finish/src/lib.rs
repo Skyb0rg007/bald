@@ -29,7 +29,7 @@ pub fn finish_link_expanded<'link>(
     let PreparedLink {
         undefined,
         archive_counts,
-        files,
+        mut files,
         excluded_lto_symbols,
         file_indices,
         dsos,
@@ -50,6 +50,11 @@ pub fn finish_link_expanded<'link>(
         args.elf.script.script_sections.as_deref(),
         args.elf.optimization.emit_relocs,
     )?;
+    // Before anything reads a section's type: from here on the converted
+    // sections are BSS like any other.
+    if args.elf.layout.content.zero_to_bss && !args.elf.output_kind.is_relocatable() {
+        bald_elf_section_edits::zero_to_bss(input_context.storage(), &mut files)?;
+    }
     let total_file_bytes = files.iter().fold(0u64, |total, obj| {
         total.saturating_add(obj.data.len() as u64)
     });
@@ -110,7 +115,16 @@ pub fn finish_link_expanded<'link>(
             Ok(resolution::GcWork::Ready(pre))
         },
     );
-    let discarded = discarded?;
+    let mut discarded = discarded?;
+    // Before resolution's second phase reads the masks: a definition in a
+    // discarded section must never enter the symbol table.
+    if !args.elf.layout.content.discard_sections.is_empty() {
+        bald_elf_section_edits::discard_sections(
+            &files,
+            &args.elf.layout.content.discard_sections,
+            &mut discarded,
+        )?;
+    }
     // `--print-dependencies` leaves out what COMDAT selection dropped but
     // not what garbage collection will, so keep this stage's answer.
     let comdat_discarded = args
@@ -481,7 +495,10 @@ pub fn finish_link_expanded<'link>(
     );
     let write = || {
         output::write(output::WriteRequest {
-            rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
+            image_edits: bald_output_image_edits::ImageEdits {
+                rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
+                clear_dynamic_places: !bald_elf_link_options::apply_dynamic_relocs(args, arch),
+            },
             output_transaction,
             storage: input_context.storage(),
             cache: input_context.cache_recorder(),

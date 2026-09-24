@@ -175,6 +175,7 @@ pub(super) fn configure_dynamic_sections(
         dt_flags_1,
         word,
         opts.shared,
+        opts.rodynamic,
         opts.spare_dynamic_tags,
     );
 
@@ -515,11 +516,12 @@ fn configure_dynamic_table(
     dt_flags_1: u64,
     word: u64,
     shared: bool,
+    rodynamic: bool,
     spare_dynamic_tags: u64,
 ) -> (OutputSectionId, u64) {
     let dyn_count = metadata.needed_off.len() as u64
         + 4
-        + u64::from(!shared)
+        + u64::from(!shared && !rodynamic)
         + u64::from(symbols.hash.is_some())
         + u64::from(symbols.gnu_hash.is_some())
         + u64::from(metadata.soname_off.is_some())
@@ -545,7 +547,14 @@ fn configure_dynamic_table(
         + u64::from(dt_flags & DF_TEXTREL != 0)
         + 1
         + spare_dynamic_tags;
-    let dynamic = outsecs.get_sec(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);
+    // The writer reads a missing SHF_WRITE as "no DT_DEBUG", as mold does:
+    // the debugger's slot is a word it writes at run time.
+    let flags = if rodynamic {
+        SHF_ALLOC
+    } else {
+        SHF_ALLOC | SHF_WRITE
+    };
+    let dynamic = outsecs.get_sec(b".dynamic", flags, SHT_DYNAMIC);
     let section = &mut outsecs.secs[dynamic.index()];
     section.align = 8;
     section.size = dyn_count * word * 2;

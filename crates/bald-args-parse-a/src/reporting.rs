@@ -20,17 +20,34 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         "--no-rosegment" => state.elf_layout.rosegment = false,
         "--rosegment" => state.elf_layout.rosegment = true,
-        // Accepted because they describe what bald already does, or ask
-        // for codegen the compiler's plugin owns: the diagnostics are
-        // plain text either way, RELATIVE addends are always written in
-        // place, and ICF never folds data (so being allowed to is moot).
-        "--no-color-diagnostics" | "--apply-dynamic-relocs" | "--ignore-data-address-equality" => {}
+        // Accepted because they describe what bald already does: the
+        // diagnostics are plain text either way, and ICF never folds data
+        // (so being allowed to is moot).
+        "--no-color-diagnostics" | "--ignore-data-address-equality" => {}
         "--color-diagnostics" => {
             bail!("--color-diagnostics is not implemented: Bald emits plain-text diagnostics")
         }
-        "--no-apply-dynamic-relocs" => bail!(
-            "--no-apply-dynamic-relocs is not implemented: Bald always writes RELATIVE addends in place"
-        ),
+        "--apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(true),
+        "--no-apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(false),
+        "--zero-to-bss" => state.elf_layout.content.zero_to_bss = true,
+        "--relocatable-merge-sections" => {
+            state.elf_layout.content.relocatable_merge_sections = true
+        }
+        "--discard-section" => {
+            let name = next(arg)?.to_string();
+            let names = &mut state.elf_layout.content.discard_sections;
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        "--no-discard-section" => {
+            let name = next(arg)?;
+            state
+                .elf_layout
+                .content
+                .discard_sections
+                .retain(|n| n != name);
+        }
         "--warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = true,
         "--no-warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = false,
         "--symbol-ordering-file" => {
@@ -146,11 +163,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .diagnostics
             .why_live
             .push(s["--why-live=".len()..].to_string()),
-        "--relocatable-merge-sections" => bail!(
-            "--relocatable-merge-sections is not implemented: it would merge \
-                 SHF_MERGE sections in a -r output, which spends granularity the \
-                 final link cannot get back"
-        ),
         "--detect-odr-violations" => bail!(
             "--detect-odr-violations is not implemented: it compares the debug \
                  info of duplicate definitions, which is a check on the compiler's \

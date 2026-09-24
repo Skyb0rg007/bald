@@ -444,7 +444,10 @@ fn layout_builtin_segments(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
                 *off += aligned - *vaddr;
                 *vaddr = aligned;
             }
-            let this_relro = relro_enabled && is_relro(&section.name, now);
+            // A read-only section (`-z rodynamic`'s `.dynamic`) is protected
+            // already and does not belong in the RELRO run.
+            let this_relro =
+                relro_enabled && section.flags & SHF_WRITE != 0 && is_relro(&section.name, now);
             if prev_relro && !this_relro {
                 let aligned = align_up(*vaddr, page);
                 *off += aligned - *vaddr;

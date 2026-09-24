@@ -1,0 +1,17 @@
+[package]
+name = "bald-output-image-edits"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-output-endbr = { path = "../bald-output-endbr" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

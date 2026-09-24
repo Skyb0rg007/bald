@@ -270,6 +270,12 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         // dash and means something else entirely by it.
         "icf",
         "build-id",
+        "zero-to-bss",
+        "apply-dynamic-relocs",
+        "no-apply-dynamic-relocs",
+        "relocatable-merge-sections",
+        "discard-section",
+        "no-discard-section",
     ];
     /// Values attached with `=` whose single-dash arm accepts them that way.
     const ATTACHED_SINGLE: &[&str] = &[
@@ -379,6 +385,7 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         "norewrite-endbr" => z.flags.cet.rewrite_endbr = false,
         "text" => z.flags.text = true,
         "notext" | "textoff" => z.flags.text = false,
+        "rodynamic" => z.flags.rodynamic = true,
         // Bald already separates code.
         "separate-code" => {}
         // These change segment permissions/layout, synthesized GNU properties,
@@ -386,7 +393,6 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         // compatibility no-op.
         "noseparate-code"
         | "execute-only"
-        | "rodynamic"
         | "keep-text-section-prefix"
         | "nokeep-text-section-prefix"
         | "start-stop-gc"
