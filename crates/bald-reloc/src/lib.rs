@@ -339,6 +339,14 @@ pub fn scan_file(
             obj,
             placements,
         ),
+        Arch::LoongArch64 | Arch::LoongArch32 => {
+            bald_reloc_scan_loongarch64::scan_file_loongarch64(
+                &context.inputs,
+                file_idx,
+                obj,
+                placements,
+            )
+        }
     }
 }
 pub fn got_target(

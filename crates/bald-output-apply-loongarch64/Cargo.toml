@@ -1,0 +1,20 @@
+[package]
+name = "bald-output-apply-loongarch64"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-binary-read = { path = "../bald-binary-read" }
+bald-error = { path = "../bald-error" }
+bald-elf = { path = "../bald-elf" }
+bald-elf-loongarch = { path = "../bald-elf-loongarch" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-reloc = { path = "../bald-reloc" }
+bald-reloc-scan-loongarch64 = { path = "../bald-reloc-scan-loongarch64" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

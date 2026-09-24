@@ -33,7 +33,11 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool 
         && !args.common.strip_all
         && matches!(
             arch,
-            bald_elf::Arch::X86_64 | bald_elf::Arch::Aarch64 | bald_elf::Arch::Riscv64
+            bald_elf::Arch::X86_64
+                | bald_elf::Arch::Aarch64
+                | bald_elf::Arch::Riscv64
+                | bald_elf::Arch::LoongArch64
+                | bald_elf::Arch::LoongArch32
         )
 }
 
@@ -118,6 +122,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             bald_elf::Arch::Aarch64 => want.contains("aarch64"),
             bald_elf::Arch::Riscv64 => want.contains("riscv") && !want.contains("32"),
             bald_elf::Arch::Riscv32 => want.contains("riscv") && !want.contains("64"),
+            bald_elf::Arch::LoongArch64 => want.contains("loongarch") && !want.contains("32"),
+            bald_elf::Arch::LoongArch32 => want.contains("loongarch") && !want.contains("64"),
             // ld's name for the 32-bit target is "elf32-i386"; a script
             // written for x86-64 says "x86-64" and must not be applied here.
             bald_elf::Arch::Arm => want.contains("arm") && !want.contains("big"),
@@ -178,6 +184,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 .map(|file| (file.name, file.e_flags))
                 .chain(dsos.iter().map(|dso| (&*dso.name, dso.e_flags))),
         )?
+    } else if arch.is_loongarch() {
+        bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags))
+            .map_err(anyhow::Error::msg)?
     } else {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     };

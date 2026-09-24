@@ -13,7 +13,7 @@ use bald_elf::{
     Arch, EI_OSABI, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_REL,
     EV_CURRENT, GRP_COMDAT, NT_GNU_PROPERTY_TYPE_0, SHF_EXECINSTR, SHF_GROUP, SHF_INFO_LINK,
     SHF_LINK_ORDER, SHN_LORESERVE, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA,
-    SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX, code_fill,
+    SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::{Ehdr, Ehdr32, Rela, Shdr, Shdr32, Sym32, put_reloc32};
 use bald_input_storage::LinkStorage;
@@ -452,7 +452,7 @@ fn copy_section_contents(
                         .context("executable fill size exceeds usize")?;
                     let gap_range =
                         output_range(out.len(), gap_offset, gap_size, "executable alignment fill")?;
-                    code_fill(arch, &mut out[gap_range]);
+                    bald_elf_code_fill::code_fill(arch, &mut out[gap_range]);
                 }
                 *gap = (*gap).max(content_end);
             }

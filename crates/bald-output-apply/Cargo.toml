@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-apply-merge = { path = "../bald-output-apply-merge" }
+bald-output-apply-loongarch64 = { path = "../bald-output-apply-loongarch64" }
 bald-output-apply-routing = { path = "../bald-output-apply-routing" }
 bald-i386-tls = { path = "../bald-i386-tls" }
 bald-elf-arm = { path = "../bald-elf-arm" }

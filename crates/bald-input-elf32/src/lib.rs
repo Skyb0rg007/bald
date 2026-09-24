@@ -18,9 +18,9 @@
 //! over exactly those bytes. A `-r` link reverses this and writes REL back
 //! out, which is why the content copy has to stay untouched.
 //!
-//! RV32 is RELA already, so its relocations only change width. Its machine
-//! number is riscv64's, which is why the widened header remembers that it was
-//! ELFCLASS32 (`EI_WIDENED_ELF32`).
+//! RV32 and LA32 are RELA already, so their relocations only change width.
+//! Their machine numbers are the 64-bit targets', which is why the widened
+//! header remembers that it was ELFCLASS32 (`EI_WIDENED_ELF32`).
 //!
 //! SH-4 is RELA in form, but its objects keep the addend in the relocated
 //! word and leave `r_addend` zero; like mold, widening reads the word for the
@@ -30,9 +30,9 @@ use anyhow::{Context, Result, bail};
 
 use bald_elf::{
     DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_WIDENED_ELF32, ELF_MAGIC, ELFCLASS32,
-    ELFCLASS64, ELFDATA2LSB, EM_386, EM_ARM, EM_RISCV, ET_DYN, ET_EXEC, ET_REL, EV_CURRENT,
-    SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC, SHT_DYNSYM, SHT_GROUP, SHT_NOBITS, SHT_REL,
-    SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX, i386_rel_addend_width,
+    ELFCLASS64, ELFDATA2LSB, EM_386, EM_ARM, EM_LOONGARCH, EM_RISCV, ET_DYN, ET_EXEC, ET_REL,
+    EV_CURRENT, SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC, SHT_DYNSYM, SHT_GROUP,
+    SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX, i386_rel_addend_width,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
 use bald_elf_sh4::{EM_SH, addend_in_place};
@@ -79,9 +79,13 @@ pub fn widen<'link>(
         bail!("{name}: unexpected 32-bit ELF type {e_type}");
     }
     let e_machine = u16_at(data, 18)?;
-    if !matches!(e_machine, EM_386 | EM_RISCV | EM_ARM | EM_SH | 0) {
+    if !matches!(
+        e_machine,
+        EM_386 | EM_RISCV | EM_ARM | EM_SH | EM_LOONGARCH | 0
+    ) {
         return Err(bald_error::unsupported(format!(
-            "{name}: unsupported 32-bit machine {e_machine} (only i386, riscv32, ARM and sh4)"
+            "{name}: unsupported 32-bit machine {e_machine} \
+             (only i386, riscv32, ARM, sh4 and loongarch32)"
         )));
     }
     let arm = e_machine == EM_ARM;

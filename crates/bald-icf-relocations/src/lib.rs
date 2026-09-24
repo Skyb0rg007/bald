@@ -48,7 +48,67 @@ pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
             0,
         ),
         Arch::Arm => bald_elf_arm::icf_field(kind),
+        Arch::LoongArch64 | Arch::LoongArch32 => loongarch64(kind),
     }
+}
+
+fn loongarch64(kind: u32) -> (usize, u64) {
+    use bald_elf_loongarch::*;
+    let mask = match kind {
+        R_LARCH_32 | R_LARCH_32_PCREL => return (4, 0),
+        R_LARCH_64 | R_LARCH_64_PCREL => return (8, 0),
+        R_LARCH_CALL36 => {
+            return (
+                8,
+                u64::from(j20(u32::MAX, 0)) | (u64::from(k16(u32::MAX, 0)) << 32),
+            );
+        }
+        R_LARCH_ABS_HI20
+        | R_LARCH_ABS64_LO20
+        | R_LARCH_PCALA_HI20
+        | R_LARCH_PCALA64_LO20
+        | R_LARCH_GOT_PC_HI20
+        | R_LARCH_GOT64_PC_LO20
+        | R_LARCH_GOT_HI20
+        | R_LARCH_GOT64_LO20
+        | R_LARCH_TLS_LE_HI20
+        | R_LARCH_TLS_LE64_LO20
+        | R_LARCH_TLS_IE_PC_HI20
+        | R_LARCH_TLS_IE64_PC_LO20
+        | R_LARCH_TLS_IE_HI20
+        | R_LARCH_TLS_IE64_LO20
+        | R_LARCH_TLS_LD_PC_HI20
+        | R_LARCH_TLS_LD_HI20
+        | R_LARCH_TLS_GD_PC_HI20
+        | R_LARCH_TLS_GD_HI20
+        | R_LARCH_TLS_DESC_PC_HI20
+        | R_LARCH_TLS_LE_HI20_R
+        | R_LARCH_PCREL20_S2
+        | R_LARCH_TLS_LD_PCREL20_S2
+        | R_LARCH_TLS_GD_PCREL20_S2 => j20(u32::MAX, 0),
+        R_LARCH_ABS_LO12
+        | R_LARCH_ABS64_HI12
+        | R_LARCH_PCALA_LO12
+        | R_LARCH_PCALA64_HI12
+        | R_LARCH_GOT_PC_LO12
+        | R_LARCH_GOT64_PC_HI12
+        | R_LARCH_GOT_LO12
+        | R_LARCH_GOT64_HI12
+        | R_LARCH_TLS_LE_LO12
+        | R_LARCH_TLS_LE64_HI12
+        | R_LARCH_TLS_IE_PC_LO12
+        | R_LARCH_TLS_IE64_PC_HI12
+        | R_LARCH_TLS_IE_LO12
+        | R_LARCH_TLS_IE64_HI12
+        | R_LARCH_TLS_DESC_PC_LO12
+        | R_LARCH_TLS_LE_LO12_R => k12(u32::MAX, 0),
+        R_LARCH_B16 => k16(u32::MAX, 0),
+        R_LARCH_B21 => d5k16(u32::MAX, 0),
+        R_LARCH_B26 => d10k16(u32::MAX, 0),
+        // ADD/SUB consume existing contents; markers change no bits.
+        _ => return (0, 0),
+    };
+    (4, u64::from(mask))
 }
 
 fn aarch64(kind: u32) -> (usize, u64) {

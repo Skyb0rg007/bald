@@ -91,7 +91,7 @@ impl<'link> JobWriter<'_, 'link> {
         let end = job.output.end();
         if let Some((gap, code)) = gap {
             let fill = |range: &mut [u8]| match code {
-                Some(arch) => bald_elf::code_fill(arch, range),
+                Some(arch) => bald_elf_code_fill::code_fill(arch, range),
                 None => range.fill(0),
             };
             // SAFETY: validated jobs and their recorded gaps form disjoint,

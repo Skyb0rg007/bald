@@ -31,8 +31,11 @@ pub(super) struct IfuncRouting {
 impl IfuncRouting {
     pub fn new(has_dynamic_info: bool, shared: bool, has_dsos: bool, arch: Arch) -> Self {
         // ARM's loader resolves nothing but JUMP_SLOT and TLS_DESC lazily,
-        // so its IRELATIVE records always ride in `.rel.dyn`.
-        let loader_present = has_dynamic_info && (shared || has_dsos) && arch != Arch::Arm;
+        // and glibc's LoongArch loader accepts only JUMP_SLOT in the lazily
+        // bound table ("unexpected PLT reloc type 0x0c"), so their IRELATIVE
+        // records always ride in `.rel[a].dyn`, where GNU ld puts them.
+        let loader_present =
+            has_dynamic_info && (shared || has_dsos) && arch != Arch::Arm && !arch.is_loongarch();
         Self {
             in_jmprel: loader_present,
             in_rela_dyn: has_dynamic_info && !loader_present,

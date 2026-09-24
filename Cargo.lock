@@ -619,6 +619,7 @@ dependencies = [
 name = "bald-elf"
 version = "0.1.0"
 dependencies = [
+ "bald-elf-loongarch",
  "bald-elf-sh4",
  "bytemuck",
 ]
@@ -661,6 +662,14 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-error",
+]
+
+[[package]]
+name = "bald-elf-code-fill"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-elf-loongarch",
 ]
 
 [[package]]
@@ -869,6 +878,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf",
  "bald-elf-arm",
+ "bald-elf-loongarch",
  "bald-elf-sh4",
  "bald-error",
  "bald-input-types",
@@ -876,6 +886,10 @@ dependencies = [
  "bald-version-script",
  "rustc-hash",
 ]
+
+[[package]]
+name = "bald-elf-loongarch"
+version = "0.1.0"
 
 [[package]]
 name = "bald-elf-memory"
@@ -1198,6 +1212,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-elf",
  "bald-elf-arm",
+ "bald-elf-loongarch",
  "bald-elf-sh4",
  "bald-riscv-encoding",
 ]
@@ -1583,6 +1598,7 @@ dependencies = [
  "bald-layout-options",
  "bald-layout-placement",
  "bald-layout-relax",
+ "bald-layout-relax-loongarch64",
  "bald-layout-types",
  "bald-layout-veneer",
  "bald-output-io",
@@ -2257,6 +2273,24 @@ dependencies = [
  "bald-ragged-table",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-relax-loongarch64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-elf-loongarch",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
+ "bald-reloc-scan-loongarch64",
+ "bald-resolve-types",
+ "rayon",
 ]
 
 [[package]]
@@ -3308,6 +3342,8 @@ dependencies = [
  "bald-output-apply-aarch64",
  "bald-output-apply-arm",
  "bald-output-apply-i386",
+ "bald-output-apply-loongarch64",
+ "bald-output-apply-merge",
  "bald-output-apply-riscv64",
  "bald-output-apply-routing",
  "bald-output-apply-sh4",
@@ -3347,6 +3383,7 @@ dependencies = [
  "bald-eh-frame",
  "bald-elf",
  "bald-elf-arm",
+ "bald-elf-loongarch",
  "bald-elf-sh4",
  "bald-error",
  "bald-input-cache-state",
@@ -3367,6 +3404,34 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-error",
+]
+
+[[package]]
+name = "bald-output-apply-loongarch64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-elf",
+ "bald-elf-loongarch",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-output-apply-types",
+ "bald-reloc",
+ "bald-reloc-scan-loongarch64",
+ "bald-resolve-types",
+]
+
+[[package]]
+name = "bald-output-apply-merge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-output-apply-types",
 ]
 
 [[package]]
@@ -3506,6 +3571,7 @@ version = "0.1.0"
 dependencies = [
  "bald-bucket-sort",
  "bald-elf",
+ "bald-elf-code-fill",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -3521,6 +3587,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-code-fill",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
@@ -3692,6 +3759,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-loongarch",
  "bald-input-types",
  "bald-layout-bin-names",
  "rayon",
@@ -3748,6 +3816,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-arm",
+ "bald-elf-code-fill",
  "bald-error",
  "bald-input-cache-patch",
  "bald-layout-merge-types",
@@ -3782,6 +3851,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-loongarch",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
@@ -3834,6 +3904,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-code-fill",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-types",
@@ -3887,6 +3958,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-arm",
+ "bald-elf-loongarch",
  "bald-layout-merge-types",
  "bald-layout-types",
  "bald-output-apply-util",
@@ -4781,6 +4853,7 @@ dependencies = [
  "bald-layout-types",
  "bald-reloc-scan",
  "bald-reloc-scan-arm",
+ "bald-reloc-scan-loongarch64",
  "bald-reloc-scan-sh4",
  "bald-reloc-scan-x86-64",
  "bald-resolve-types",
@@ -4815,6 +4888,23 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-reloc-scan-loongarch64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-elf-loongarch",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
+ "bald-resolve-types",
  "rustc-hash",
 ]
 
