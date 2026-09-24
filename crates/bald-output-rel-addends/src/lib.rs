@@ -6,7 +6,7 @@
 //! before the planned RELA-shaped records are narrowed. On i386 the field is
 //! a plain integer; on ARM it is often an instruction's scattered immediate,
 //! which is re-encoded around the opcode bits. SH-4 is RELA in form but keeps
-//! its addends here too.
+//! its addends here too. Fields are in the target's byte order.
 
 use anyhow::{Context, Result, bail};
 use bald_elf::Arch;
@@ -15,11 +15,11 @@ use bald_elf_i386::i386_rel_addend_width;
 use bald_layout_merge_types::OutputSection;
 
 fn field_width(arch: Arch, rtype: u32) -> Option<usize> {
-    if arch == Arch::Arm {
+    if arch.is_arm() {
         bald_elf_arm::field(rtype)
             .map(bald_elf_arm::Field::width)
             .filter(|&width| width != 0)
-    } else if arch == Arch::Sh4 {
+    } else if arch.is_sh4() {
         bald_elf_sh4::addend_in_place(rtype).then_some(4)
     } else {
         i386_rel_addend_width(rtype)
@@ -75,22 +75,25 @@ pub fn write_rel_addends(
                 .context("REL relocation field is outside the relocatable output")?;
             let field = &mut out[at..at + width];
             let addend = relocation.r_addend;
-            match (arch, width) {
-                (Arch::Arm, _) => {
-                    let kind = bald_elf_arm::field(relocation.rtype())
-                        .context("ARM relocation without a field")?;
-                    let mut word = [0u8; 4];
-                    word[..width].copy_from_slice(field);
-                    let new =
-                        bald_elf_arm::encode::write(kind, u32::from_le_bytes(word), addend as u32);
-                    field.copy_from_slice(&new.to_le_bytes()[..width]);
+            if arch.is_arm() {
+                let kind = bald_elf_arm::field(relocation.rtype())
+                    .context("ARM relocation without a field")?;
+                if arch.big_endian() {
+                    rewrite_arm::<true>(field, kind, addend);
+                } else {
+                    rewrite_arm::<false>(field, kind, addend);
                 }
-                (_, 1) => field[0] = addend as u8,
-                (_, 2) => field.copy_from_slice(&(addend as u16).to_le_bytes()),
-                (_, 4) => field.copy_from_slice(&(addend as u32).to_le_bytes()),
-                _ => unreachable!(),
+            } else {
+                bald_elf_byteorder::write(field, 0, width, arch.big_endian(), addend as u64);
             }
         }
     }
     Ok(())
+}
+
+/// Re-encode an ARM field around its instruction bits.
+fn rewrite_arm<const BE: bool>(field: &mut [u8], kind: bald_elf_arm::Field, addend: i64) {
+    let word = bald_elf_arm::load::<BE>(field, kind);
+    let new = bald_elf_arm::encode::write(kind, word, addend as u32);
+    bald_elf_arm::store::<BE>(field, kind, new);
 }

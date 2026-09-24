@@ -50,8 +50,11 @@ struct Parsed {
     vendors: BTreeMap<Vec<u8>, Vec<u8>>,
 }
 
-fn u32_at(data: &[u8], at: usize) -> Result<u32> {
-    bald_binary_read::read_u32_le(data, at).context("truncated attribute length")
+/// A length word, in the object's byte order (big-endian for armeb).
+fn u32_at(data: &[u8], at: usize, big: bool) -> Result<u32> {
+    bald_binary_read::read_u32_le(data, at)
+        .map(|v| if big { v.swap_bytes() } else { v })
+        .context("truncated attribute length")
 }
 
 fn uleb(data: &[u8], pos: &mut usize) -> Result<u64> {
@@ -77,14 +80,14 @@ fn is_string(tag: u64) -> bool {
     }
 }
 
-fn parse(data: &[u8]) -> Result<Parsed> {
+fn parse(data: &[u8], big: bool) -> Result<Parsed> {
     if data.first() != Some(&b'A') {
         bail!("unsupported attribute format version");
     }
     let mut parsed = Parsed::default();
     let mut pos = 1;
     while pos < data.len() {
-        let len = u32_at(data, pos)? as usize;
+        let len = u32_at(data, pos, big)? as usize;
         let end = pos
             .checked_add(len)
             .filter(|&end| len >= 5 && end <= data.len())
@@ -103,7 +106,7 @@ fn parse(data: &[u8]) -> Result<Parsed> {
         while at < block.len() {
             let start = at;
             let tag = uleb(block, &mut at)?;
-            let size = u32_at(block, at)? as usize;
+            let size = u32_at(block, at, big)? as usize;
             let sub_end = start
                 .checked_add(size)
                 .filter(|&e| size >= 5 && e <= block.len())
@@ -209,9 +212,12 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
 pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<Vec<u8>> {
     let mut file = BTreeMap::new();
     let mut vendors: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    let big = inputs
+        .first()
+        .is_some_and(|section| files[section.file().index()].big_endian);
     for &section in inputs {
         let obj = files[section.file().index()];
-        let parsed = parse(obj.section_bytes(section.section().index())?)
+        let parsed = parse(obj.section_bytes(section.section().index())?, big)
             .with_context(|| format!("{}: invalid .ARM.attributes", obj.name))?;
         merge(&mut file, parsed.file, obj.name)?;
         for (vendor, raw) in parsed.vendors {
@@ -244,10 +250,18 @@ pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<
     if !attrs.is_empty() {
         let sub_len = 1 + 4 + attrs.len();
         let len = 4 + b"aeabi\0".len() + sub_len;
-        out.extend_from_slice(&(len as u32).to_le_bytes());
+        let word = |v: usize| {
+            let v = v as u32;
+            if big {
+                v.to_be_bytes()
+            } else {
+                v.to_le_bytes()
+            }
+        };
+        out.extend_from_slice(&word(len));
         out.extend_from_slice(b"aeabi\0");
         out.push(TAG_FILE as u8);
-        out.extend_from_slice(&(sub_len as u32).to_le_bytes());
+        out.extend_from_slice(&word(sub_len));
         out.extend_from_slice(&attrs);
     }
     for raw in vendors.into_values() {
@@ -260,8 +274,8 @@ pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<
 /// ABI GNU ld derives from the merged attributes — hard when arguments
 /// travel in VFP registers, soft otherwise. A shared library whose header
 /// claims the other convention cannot be called by these objects.
-pub fn output_eflags(e_flags: u32, merged: &[u8]) -> Result<u32> {
-    let parsed = parse(merged).context("merged .ARM.attributes")?;
+pub fn output_eflags(e_flags: u32, merged: &[u8], big: bool) -> Result<u32> {
+    let parsed = parse(merged, big).context("merged .ARM.attributes")?;
     let args = int(&parsed.file, TAG_ABI_VFP_ARGS);
     let float = if args == VFP_ARGS_VFP {
         EF_ARM_ABI_FLOAT_HARD
@@ -307,20 +321,22 @@ mod tests {
         let mut out = BTreeMap::new();
         merge(
             &mut out,
-            parse(&section(&[(6, 10), (23, 3), (28, 1)])).unwrap().file,
+            parse(&section(&[(6, 10), (23, 3), (28, 1)]), false)
+                .unwrap()
+                .file,
             "a",
         )
         .unwrap();
         // No floating-point use at all: compatible with anything.
         merge(
             &mut out,
-            parse(&section(&[(6, 14), (28, 0)])).unwrap().file,
+            parse(&section(&[(6, 14), (28, 0)]), false).unwrap().file,
             "b",
         )
         .unwrap();
         assert_eq!(int(&out, TAG_CPU_ARCH), 14);
         assert_eq!(int(&out, TAG_ABI_VFP_ARGS), 1);
-        let soft = parse(&section(&[(23, 3), (28, 0)])).unwrap().file;
+        let soft = parse(&section(&[(23, 3), (28, 0)]), false).unwrap().file;
         assert!(merge(&mut out, soft, "c").is_err());
     }
 }

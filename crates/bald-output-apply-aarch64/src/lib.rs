@@ -5,6 +5,9 @@
 //! ADRP/ADR split their 21-bit immediate across `immlo` (bits 30:29) and
 //! `immhi` (bits 23:5); ADD/LDST carry a 12-bit immediate at bits 21:10;
 //! B/BL a 26-bit word offset at bits 25:0.
+//!
+//! Instructions are little-endian in aarch64_be too; only the data
+//! relocations' fields follow the target's byte order (`BE`).
 
 use anyhow::{Error, Result};
 use bald_elf::{
@@ -28,6 +31,7 @@ fn read32(dst: &[u8], off: usize) -> u32 {
 fn write32(dst: &mut [u8], off: usize, v: u32) {
     dst[off..off + 4].copy_from_slice(&v.to_le_bytes());
 }
+use bald_elf_byteorder::{put16, put32, put64};
 
 use bald_aarch64_encoding::{patch_adr, patch_field as patch};
 
@@ -48,7 +52,11 @@ pub struct ApplyInput {
     pub got_addr: u64,
 }
 
-pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> Result<()> {
+pub fn apply<const BE: bool>(
+    dst: &mut [u8],
+    input: ApplyInput,
+    err: &dyn Fn(&str) -> Error,
+) -> Result<()> {
     let ApplyInput {
         offset: off,
         rtype,
@@ -73,33 +81,33 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
     let pg = |x: i64| x & !0xfff; // page base
 
     match rtype {
-        R_AARCH64_ABS64 => dst[off..off + 8].copy_from_slice(&(sa as u64).to_le_bytes()),
+        R_AARCH64_ABS64 => put64::<BE>(&mut dst[off..], sa as u64),
         R_AARCH64_ABS32 => {
             if sa < i32::MIN as i64 || sa > u32::MAX as i64 {
                 return Err(err("out of range for ABS32"));
             }
-            write32(dst, off, sa as u32);
+            put32::<BE>(&mut dst[off..], sa as u32);
         }
         R_AARCH64_ABS16 => {
             if sa < i16::MIN as i64 || sa > u16::MAX as i64 {
                 return Err(err("out of range for ABS16"));
             }
-            dst[off..off + 2].copy_from_slice(&(sa as u16).to_le_bytes());
+            put16::<BE>(&mut dst[off..], sa as u16);
         }
-        R_AARCH64_PREL64 => dst[off..off + 8].copy_from_slice(&((sa - p) as u64).to_le_bytes()),
+        R_AARCH64_PREL64 => put64::<BE>(&mut dst[off..], (sa - p) as u64),
         R_AARCH64_PREL32 => {
             let v = sa - p;
             if v < i32::MIN as i64 || v > u32::MAX as i64 {
                 return Err(err("out of range for PREL32"));
             }
-            write32(dst, off, v as u32);
+            put32::<BE>(&mut dst[off..], v as u32);
         }
         R_AARCH64_PREL16 => {
             let v = sa - p;
             if v < i16::MIN as i64 || v > u16::MAX as i64 {
                 return Err(err("out of range for PREL16"));
             }
-            dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
+            put16::<BE>(&mut dst[off..], v as u16);
         }
         // ADR: 21-bit byte offset from P.
         R_AARCH64_ADR_PREL_LO21 => {

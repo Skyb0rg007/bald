@@ -6,6 +6,9 @@
 //! every other bald target: the low bit of a code address says which
 //! instruction set lives there, so a call may have to become BLX (or back
 //! to BL), and a B or B.W that cannot change state goes through a thunk.
+//!
+//! `BE`: an armeb (BE32) object, whose instructions and data are both
+//! big-endian here; a BE8 link turns the code around afterwards.
 
 use anyhow::Result;
 
@@ -66,14 +69,15 @@ pub struct ApplyInput {
     pub symbolic: bool,
 }
 
-fn load(dst: &[u8], off: usize, width: usize) -> u32 {
-    let mut word = [0u8; 4];
-    word[..width].copy_from_slice(&dst[off..off + width]);
-    u32::from_le_bytes(word)
-}
+use bald_elf_arm::{load, store};
 
-fn store(dst: &mut [u8], off: usize, width: usize, word: u32) {
-    dst[off..off + width].copy_from_slice(&word.to_le_bytes()[..width]);
+/// The field a whole rewritten instruction occupies.
+const fn insn_field(thumb: bool) -> Field {
+    if thumb {
+        Field::ThumbBranch25
+    } else {
+        Field::Word
+    }
 }
 
 #[inline]
@@ -83,7 +87,11 @@ fn fits(v: i64, bits: u32) -> bool {
 }
 
 /// Apply one ARM relocation.
-pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
+pub fn apply<const BE: bool>(
+    dst: &mut [u8],
+    input: ApplyInput,
+    err: &dyn Fn(&str) -> anyhow::Error,
+) -> Result<()> {
     let ApplyInput {
         offset: off,
         rtype,
@@ -101,8 +109,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
     if off.checked_add(width).is_none_or(|end| end > dst.len()) {
         return Err(err("has out-of-bounds offset"));
     }
-    let word = load(dst, off, width);
-    let put = |dst: &mut [u8], v: i64| store(dst, off, width, encode(field, word, v as u32));
+    let word = load::<BE>(&dst[off..], field);
+    let put =
+        |dst: &mut [u8], v: i64| store::<BE>(&mut dst[off..], field, encode(field, word, v as u32));
     let slot = || {
         input
             .got_slot
@@ -157,7 +166,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
                 TlsDesc::Initial(_) => 0xe79f_0000,
                 TlsDesc::Local => ARM_NOP,
             };
-            store(dst, off, 4, insn);
+            store::<BE>(&mut dst[off..], Field::Word, insn);
         }
         R_ARM_THM_TLS_CALL => {
             let insn = match input.tls_desc {
@@ -171,7 +180,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
                 TlsDesc::Initial(_) => 0x6800_4478,
                 TlsDesc::Local => THUMB_NOP_W,
             };
-            store(dst, off, 4, insn);
+            store::<BE>(&mut dst[off..], Field::ThumbBranch25, insn);
         }
         R_ARM_THM_JUMP8 | R_ARM_THM_JUMP11 | R_ARM_THM_JUMP19 => {
             let bits = match rtype {
@@ -189,7 +198,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
             put(dst, v);
         }
         R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24 => {
-            apply_branch(dst, input, word, &thunk)?;
+            apply_branch::<BE>(dst, input, word, &thunk)?;
         }
         _ => {
             return Err(bald_error::unsupported(
@@ -203,7 +212,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
 /// Calls and jumps: direct when the instruction can reach the target in its
 /// state, BL/BLX rewritten as needed, and through the planned thunk when
 /// not. A weak call to nothing falls through to the next instruction.
-fn apply_branch(
+fn apply_branch<const BE: bool>(
     dst: &mut [u8],
     input: ApplyInput,
     word: u32,
@@ -220,7 +229,8 @@ fn apply_branch(
     } = input;
     let thumb = matches!(rtype, R_ARM_THM_CALL | R_ARM_THM_JUMP24);
     if input.undef_weak {
-        store(dst, off, 4, if thumb { THUMB_NOP_W } else { ARM_NOP });
+        let nop = if thumb { THUMB_NOP_W } else { ARM_NOP };
+        store::<BE>(&mut dst[off..], insn_field(thumb), nop);
         return Ok(());
     }
     let insn = match rtype {
@@ -268,6 +278,6 @@ fn apply_branch(
             }
         }
     };
-    store(dst, off, 4, insn);
+    store::<BE>(&mut dst[off..], insn_field(thumb), insn);
     Ok(())
 }

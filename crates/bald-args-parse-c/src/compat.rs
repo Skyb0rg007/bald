@@ -42,7 +42,7 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
         "--target1-abs" | "--target2=got-rel" | "--pic-veneer" | "--no-merge-exidx-entries" => {
             Ok(true)
         }
-        "--be8" => bail!("--be8 is not implemented: bald's ARM target is little-endian only"),
+
         "--target1-rel" => bail!(
             "--target1-rel is not implemented: bald reads R_ARM_TARGET1 as the \
                  absolute R_ARM_ABS32, as Linux does"

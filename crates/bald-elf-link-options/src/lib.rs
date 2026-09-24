@@ -54,7 +54,7 @@ pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bo
         .apply_dynamic_relocs
         .unwrap_or(!matches!(
             arch,
-            bald_elf::Arch::Riscv64 | bald_elf::Arch::Sparc64
+            bald_elf::Arch::Riscv64 | bald_elf::Arch::Riscv64Be | bald_elf::Arch::Sparc64
         ))
 }
 
@@ -94,6 +94,35 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             if big { "little-endian" } else { "big-endian" },
         )));
     }
+    if let Some(big) = args.elf.optimization.emulation_big_endian
+        && big != arch.big_endian()
+    {
+        return Err(bald_error::invalid_invocation(format!(
+            "the -m emulation names a {}-endian target, but the inputs are {arch:?}",
+            if big { "big" } else { "little" },
+        )));
+    }
+    // Big-endian ARM objects are BE32; a final link makes them BE8, turning
+    // the code around (mold's form, and the only one ARMv7 runs). A BE32
+    // image is refused by name, as mold does.
+    let relocatable = args.elf.output_kind.is_relocatable();
+    match (arch, args.elf.optimization.arm_be8) {
+        (bald_elf::Arch::ArmBe, Some(true)) => {}
+        (bald_elf::Arch::ArmBe, _) if relocatable => {}
+        (bald_elf::Arch::ArmBe, _) => {
+            return Err(bald_error::unsupported(
+                "a big-endian ARM link needs --be8: BE32 images (--be32, or neither \
+                 option) are not implemented",
+            ));
+        }
+        (_, Some(be8)) => {
+            return Err(bald_error::invalid_invocation(format!(
+                "--be{} applies to big-endian ARM only, not the link's {arch:?} target",
+                if be8 { 8 } else { 32 }
+            )));
+        }
+        _ => {}
+    }
     // The readers these build on speak little-endian DWARF and ELF only.
     if arch.big_endian() {
         if args.elf.diagnostics.gdb_index {
@@ -113,7 +142,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // permission bit exists in every ELF; the hardware that honours it does
     // not, and an x86-64 kernel maps an execute-only segment readable
     // anyway — which would make the option a lie rather than a hardening.
-    if args.elf.optimization.execute_only && arch != bald_elf::Arch::Aarch64 {
+    if args.elf.optimization.execute_only && !arch.is_aarch64() {
         return Err(bald_error::unsupported(
             "--execute-only is only supported on aarch64 targets",
         ));
@@ -161,6 +190,19 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             bald_elf::Arch::Aarch64 => want.contains("aarch64"),
             bald_elf::Arch::Riscv64 => want.contains("riscv") && !want.contains("32"),
             bald_elf::Arch::Riscv32 => want.contains("riscv") && !want.contains("64"),
+            // GNU ld's "elf64-bigaarch64", "elf32-bigarm", "elf64-bigriscv".
+            bald_elf::Arch::Aarch64Be => want.contains("aarch64") && !want.contains("little"),
+            bald_elf::Arch::ArmBe => want.contains("arm") && !want.contains("little"),
+            bald_elf::Arch::Riscv64Be => {
+                want.contains("riscv") && !want.contains("32") && !want.contains("little")
+            }
+            bald_elf::Arch::Riscv32Be => {
+                want.contains("riscv") && !want.contains("64") && !want.contains("little")
+            }
+            // OUTPUT_ARCH(sh), or "elf32-shbig-linux" ("elf32-sh" alone).
+            bald_elf::Arch::Sh4Be => {
+                want.starts_with("sh") || want.contains("elf32-shbig") || want == "elf32-sh"
+            }
             bald_elf::Arch::LoongArch64 => want.contains("loongarch") && !want.contains("32"),
             bald_elf::Arch::LoongArch32 => want.contains("loongarch") && !want.contains("64"),
             // ld's name for the 32-bit target is "elf32-i386"; a script
@@ -224,22 +266,25 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
     let e_flags = if arch.is_riscv() {
         bald_input_types::merge_riscv_eflags(arch, object_flags.chain(dso_flags))?
-    } else if arch == bald_elf::Arch::Sh4 {
+    } else if arch.is_sh4() {
         // GNU ld merges regular objects only; libc.so says sh4 while crt1.o
         // says sh1, and the output claims what the linked code needs.
         bald_elf_sh4::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch == bald_elf::Arch::M68k {
         bald_elf_m68k::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
-    } else if arch == bald_elf::Arch::Arm {
+    } else if arch.is_arm() {
         // EABI version and float ABI must agree; a DSO's float ABI binds
         // the calls made into it as much as an object's does.
-        bald_elf_arm::merge_eflags(
+        let flags = bald_elf_arm::merge_eflags(
             files
                 .iter()
                 .filter(|file| file.e_machine == arch.e_machine())
                 .map(|file| (file.name, file.e_flags))
                 .chain(dsos.iter().map(|dso| (&*dso.name, dso.e_flags))),
-        )?
+            arch.big_endian(),
+        )?;
+        let be8 = arch.big_endian() && !relocatable;
+        flags | if be8 { bald_elf_arm::EF_ARM_BE8 } else { 0 }
     } else if arch == bald_elf::Arch::Sparc64 {
         // Regular objects only, as GNU ld merges them.
         bald_elf_sparc64::merge_eflags(object_flags).map_err(anyhow::Error::msg)?

@@ -124,8 +124,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             // Linker emulation. bald infers the target from the input objects,
             // so -m is only checked against the arches it supports (in either
             // the `-m <emu>` or joined `-m<emu>` spelling).
-            "-m" => check_emulation(next("-m")?)?,
-            s if s.starts_with("-m") && s.len() > 2 => check_emulation(&s[2..])?,
+            "-m" => {
+                let order = check_emulation(next("-m")?)?;
+                state.optimization.emulation_big_endian = order;
+            }
+            s if s.starts_with("-m") && s.len() > 2 => {
+                state.optimization.emulation_big_endian = check_emulation(&s[2..])?;
+            }
             "-z" => handle_z(next("-z")?, &mut state.elf_link.z)?,
             // Glued -z form (`-znoexecstack`) some drivers emit.
             s if s.starts_with("-z") && s.len() > 2 => {
@@ -195,6 +200,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             // The byte order is the inputs'; link options check this agrees.
             "-EL" => state.optimization.big_endian = Some(false),
             "-EB" => state.optimization.big_endian = Some(true),
+            // Big-endian ARM only; link options check the target.
+            "--be8" => state.optimization.arm_be8 = Some(true),
+            "--be32" => state.optimization.arm_be8 = Some(false),
         _ => return Ok(ParseAction::Unrecognized),
     }
     Ok(ParseAction::Handled)

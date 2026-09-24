@@ -93,8 +93,9 @@ pub fn thunk_target(
 }
 
 /// The instructions of a thunk entry at `at` jumping to `target` (bit 0
-/// set for a Thumb target), or of the TLS descriptor trampoline.
-pub fn thunk_code(at: u64, target: u64) -> [u8; 16] {
+/// set for a Thumb target), or of the TLS descriptor trampoline. The code is
+/// little-endian in a big-endian (BE8) image too; its literal is data.
+pub fn thunk_code(at: u64, target: u64, big_endian: bool) -> [u8; 16] {
     let mut code = [0u8; 16];
     if target == TLSDESC_TRAMPOLINE {
         for (i, word) in [0xe08e_0000u32, 0xe590_1004, 0xe12f_ff11, 0xe320_f000]
@@ -114,6 +115,11 @@ pub fn thunk_code(at: u64, target: u64) -> [u8; 16] {
     code[4..8].copy_from_slice(&0xe59f_c000u32.to_le_bytes());
     code[8..12].copy_from_slice(&0xe08c_f00fu32.to_le_bytes());
     let delta = target.wrapping_sub(at + 16) as u32;
-    code[12..16].copy_from_slice(&delta.to_le_bytes());
+    let delta = if big_endian {
+        delta.to_be_bytes()
+    } else {
+        delta.to_le_bytes()
+    };
+    code[12..16].copy_from_slice(&delta);
     code
 }

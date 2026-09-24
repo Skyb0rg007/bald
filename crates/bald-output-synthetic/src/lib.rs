@@ -182,7 +182,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             {
                 write32(out, stub + k * 4, *word);
             }
-        } else if layout.arch == Arch::Aarch64 {
+        } else if layout.arch.is_aarch64() {
             // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
             // add x16, x16, #:lo12:slot; br x17.
             let page = ((slot_addr as i64 & !0xfff) - (stub_addr as i64 & !0xfff)) >> 12;
@@ -223,18 +223,16 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             };
             put(at, &stub_words);
             put(body_at, &body);
-        } else if layout.arch == Arch::Arm {
+        } else if layout.arch.is_arm() {
             // ARM code that loads the slot through a PC-relative literal,
             // mold's form: the stub is an IFUNC's canonical address, so it
             // starts with an ARM instruction, and Thumb callers `blx` it.
+            // Code is little-endian in a BE8 image too; the literal is data.
             write32(out, stub, 0xe59f_c004); // ldr ip, [pc, #4]
             write32(out, stub + 4, 0xe08c_c00f); // add ip, ip, pc
             write32(out, stub + 8, 0xe59c_f000); // ldr pc, [ip]
-            write32(
-                out,
-                stub + 12,
-                slot_addr.wrapping_sub(stub_addr + 12) as u32,
-            );
+            let literal = slot_addr.wrapping_sub(stub_addr + 12) as u32;
+            bald_elf_byteorder::write(out, stub + 12, 4, layout.arch.big_endian(), literal.into());
         } else if layout.arch == Arch::X86 {
             // i386 has no PC-relative addressing: the stub names
             // its slot outright in an absolute image, and reaches
@@ -268,9 +266,12 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
         // REL record's addend has to live, since REL has no
         // addend field of its own.
         let slot_off = (igot.offset + i as u64 * word) as usize;
+        // The resolver's address, in the first word of an ELFv1 descriptor.
+        // In the target's order directly: on ARM the dynamic writer puts the
+        // same value here concurrently, as the REL record's addend.
         let word = word.min(layout.arch.word_size());
-        out[slot_off..slot_off + word as usize]
-            .copy_from_slice(&resolver.to_le_bytes()[..word as usize]);
+        let big = layout.arch.big_endian();
+        bald_elf_byteorder::write(out, slot_off, word as usize, big, resolver);
         if let Some(rela_sec) = sections.rela_iplt {
             let rela = &layout.outsecs[rela_sec.index()];
             let r = Rela {
@@ -283,10 +284,15 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 // slot above, which is where the startup code
                 // reads it from. RV32 says it in its RELA addend.
                 let off = (rela.offset + i as u64 * layout.arch.reloc_entry_size()) as usize;
-                bald_elf_abi::put_reloc32(&mut out[off..], &r, layout.arch.uses_rela())?;
+                let len = bald_elf_abi::put_reloc32(&mut out[off..], &r, layout.arch.uses_rela())?;
                 if layout.arch.big_endian() {
                     let class = bald_elf_byteorder::Class::of(true);
-                    bald_elf_byteorder::swap_records(&mut out[off..off + 12], class.rela);
+                    let fields = if layout.arch.uses_rela() {
+                        class.rela
+                    } else {
+                        class.rel
+                    };
+                    bald_elf_byteorder::swap_records(&mut out[off..off + len], fields);
                 }
             } else {
                 let off = (rela.offset + i as u64 * 24) as usize;
@@ -296,12 +302,6 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                     bald_elf_byteorder::swap_records(&mut out[off..off + 24], class.rela);
                 }
             }
-        }
-        if layout.arch.big_endian() {
-            bald_elf_byteorder::swap_words(
-                &mut out[slot_off..slot_off + word as usize],
-                word as usize,
-            );
         }
     }
     Ok(())
@@ -325,8 +325,9 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
         let Some(o) = code_offset(layout.outsecs, addr) else {
             continue;
         };
-        if layout.arch == Arch::Arm {
-            out[o..o + 16].copy_from_slice(&bald_elf_arm::branch::thunk_code(addr, target));
+        if layout.arch.is_arm() {
+            let code = bald_elf_arm::branch::thunk_code(addr, target, layout.arch.big_endian());
+            out[o..o + 16].copy_from_slice(&code);
             continue;
         }
         if layout.arch == Arch::Ppc32 {

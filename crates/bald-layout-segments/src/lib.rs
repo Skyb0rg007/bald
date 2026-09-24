@@ -163,17 +163,22 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
     tls.filesz = filesz_end.saturating_sub(tls.vaddr);
     tls.memsz = memsz_end - tls.vaddr;
     let tp_addr = match arch {
-        Arch::Aarch64 => tls.vaddr - align_up(TCB_SIZE_AARCH64, tls.align),
+        Arch::Aarch64 | Arch::Aarch64Be => tls.vaddr - align_up(TCB_SIZE_AARCH64, tls.align),
         // Variant 1 as on aarch64, with the ARM EABI's two-word TCB.
-        Arch::Arm => tls.vaddr - align_up(8, tls.align),
+        Arch::Arm | Arch::ArmBe => tls.vaddr - align_up(8, tls.align),
         // Variant 2: TP (%g7 on SPARC) is the end of the block, on s390x
         // and SPARC as on x86.
         Arch::X86_64 | Arch::X86 | Arch::S390x | Arch::Sparc64 => {
             align_up(tls.vaddr + tls.memsz, tls.align)
         }
-        Arch::Riscv64 | Arch::Riscv32 | Arch::LoongArch64 | Arch::LoongArch32 => tls.vaddr,
+        Arch::Riscv64
+        | Arch::Riscv64Be
+        | Arch::Riscv32
+        | Arch::Riscv32Be
+        | Arch::LoongArch64
+        | Arch::LoongArch32 => tls.vaddr,
         // Variant 1 with a two-word TCB at TP, as mold's get_tp_addr.
-        Arch::Sh4 => tls.vaddr - align_up(8, tls.align),
+        Arch::Sh4 | Arch::Sh4Be => tls.vaddr - align_up(8, tls.align),
         // Variant 1 with PowerPC's bias: the thread pointer (r13, r2 on
         // ppc32) sits 0x7000 past the block.
         Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc32 => tls.vaddr + 0x7000,

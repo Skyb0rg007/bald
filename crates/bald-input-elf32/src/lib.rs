@@ -42,6 +42,7 @@ use bald_elf::{
     SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
+use bald_elf_byteorder::get32;
 use bald_elf_i386::i386_rel_addend_width;
 use bald_elf_m68k::EM_68K;
 use bald_elf_ppc32::EM_PPC;
@@ -131,9 +132,9 @@ fn widen_in<'link, const BE: bool>(
         bail!("{name}: unexpected 32-bit ELF type {e_type}");
     }
     let e_machine = u16_at::<BE>(data, 18)?;
-    // The big-endian 32-bit targets; a machine joins this list with its
-    // target.
-    if BE && !matches!(e_machine, EM_68K | EM_PPC | 0) {
+    // The 32-bit machines bald links big-endian: m68k, ppc32, and the
+    // big-endian forms of ARM, RV32 and SH-4.
+    if BE && !matches!(e_machine, EM_68K | EM_PPC | EM_ARM | EM_RISCV | EM_SH | 0) {
         return Err(bald_error::unsupported(format!(
             "{name}: unsupported big-endian 32-bit machine {e_machine}"
         )));
@@ -259,15 +260,16 @@ fn widen_in<'link, const BE: bool>(
                     let info = u32_at::<BE>(e, 4)?;
                     let (sym, rtype) = (info >> 8, info & 0xff);
                     // REL keeps its addend in the content, in the target's
-                    // order and instruction encoding; no big-endian REL
-                    // target exists to read one for yet.
-                    if BE && stride == 8 {
+                    // order and instruction encoding; big-endian REL is
+                    // armeb's.
+                    if BE && stride == 8 && !arm {
                         bail!("{name}: big-endian REL relocations are not supported");
                     }
                     let addend = if sh_addends {
                         if addend_in_place(rtype) {
-                            bald_binary_read::read_i32_le(target, r_offset as usize)
-                                .map_or(0, i64::from)
+                            let at = r_offset as usize;
+                            let word = target.get(at..at.saturating_add(4));
+                            word.map_or(0, |b| i64::from(get32::<BE>(b) as i32))
                         } else {
                             0
                         }
@@ -275,7 +277,7 @@ fn widen_in<'link, const BE: bool>(
                         u32_at::<BE>(e, 8)? as i32 as i64
                     } else if arm {
                         // ARM's addend is often an instruction immediate.
-                        bald_elf_arm::rel_addend(rtype, target, r_offset as usize)
+                        bald_elf_arm::rel_addend::<BE>(rtype, target, r_offset as usize)
                     } else {
                         match i386_rel_addend_width(rtype) {
                             None => 0,

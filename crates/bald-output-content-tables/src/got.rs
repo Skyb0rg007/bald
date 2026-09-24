@@ -72,8 +72,11 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             bail!("GOT entry range exceeds its output section");
         }
     }
+    // Straight in the target's order: on a REL target the dynamic writer
+    // puts addends in these slots concurrently, in that order too.
+    let big = layout.arch.big_endian();
     let put = |output: &mut [u8], offset: usize, value: u64| {
-        output[offset..offset + word].copy_from_slice(&value.to_le_bytes()[..word]);
+        bald_elf_byteorder::write(output, offset, word, big, value);
     };
     // The s390x psABI reserves GOT[0..3] and has GOT[0] hold the link-time
     // address of `_DYNAMIC` (see `GotTable::new`). GNU ld does the same on
@@ -129,9 +132,6 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             }
             GotEntry::TlsDesc(_) => {}
         }
-    }
-    if layout.arch.big_endian() {
-        bald_elf_byteorder::swap_words(&mut output[section_start..section_end], word);
     }
     Ok(())
 }

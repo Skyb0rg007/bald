@@ -480,10 +480,13 @@ fn emulation_and_unknown_flags() {
     assert!(p(&["-melf64lriscv", "o.o"]).is_ok());
     assert!(p(&["-melf32lriscv", "o.o"]).is_ok());
     assert!(p(&["-m", "elf32lriscv_ilp32f", "o.o"]).is_ok());
-    assert!(p(&["-m", "elf32briscv", "o.o"]).is_err()); // big-endian
+    // The big-endian forms are targets too; the inputs must agree later.
+    assert!(p(&["-m", "elf32briscv", "o.o"]).is_ok());
+    assert!(p(&["-maarch64linuxb", "o.o"]).is_ok());
+    assert!(p(&["-m", "armelfb_linux_eabi", "--be8", "o.o"]).is_ok());
     assert!(p(&["-mshlelf_linux", "o.o"]).is_ok());
     assert!(p(&["-m", "shlelf", "o.o"]).is_ok());
-    assert!(p(&["-m", "shelf_linux", "o.o"]).is_err()); // big-endian SH
+    assert!(p(&["-m", "shelf_linux", "o.o"]).is_ok());
     assert!(p(&["-m", "m68kelf", "o.o"]).is_ok());
     assert!(p(&["-mm68kelf", "o.o"]).is_ok());
     assert!(p(&["-melf64lppc", "o.o"]).is_ok());

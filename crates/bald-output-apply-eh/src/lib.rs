@@ -83,7 +83,7 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             _ => return None,
         },
         // SH-4, as mold: DIR32 and REL32 (addends were read out of place).
-        Arch::Sh4 => match rt {
+        Arch::Sh4 | Arch::Sh4Be => match rt {
             bald_elf_sh4::R_SH_DIR32 => EhReloc::Wrap32,
             bald_elf_sh4::R_SH_REL32 => EhReloc::Pc32,
             _ => return None,
@@ -94,12 +94,12 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             bald_elf_m68k::R_68K_PC32 => EhReloc::Pc32,
             _ => return None,
         },
-        Arch::Arm => match rt {
+        Arch::Arm | Arch::ArmBe => match rt {
             bald_elf::R_ARM_ABS32 => EhReloc::Wrap32,
             bald_elf_arm::R_ARM_REL32 => EhReloc::Pc32,
             _ => return None,
         },
-        Arch::Aarch64 => match rt {
+        Arch::Aarch64 | Arch::Aarch64Be => match rt {
             R_AARCH64_ABS64 => EhReloc::Abs64,
             R_AARCH64_PREL64 => EhReloc::Pc64,
             R_AARCH64_PREL32 => EhReloc::Pc32,
@@ -122,8 +122,8 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             bald_elf_sparc64::R_SPARC_32 | bald_elf_sparc64::R_SPARC_UA32 => EhReloc::Unsigned32,
             _ => return None,
         },
-        Arch::Riscv64 | Arch::Riscv32 => match rt {
-            R_RISCV_64 if arch == Arch::Riscv64 => EhReloc::Abs64,
+        Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => match rt {
+            R_RISCV_64 if !arch.is_32bit() => EhReloc::Abs64,
             R_RISCV_32 => EhReloc::Wrap32,
             R_RISCV_32_PCREL => EhReloc::Pc32,
             R_RISCV_ADD8 => EhReloc::Rv(RvKind::Add, 1),
@@ -315,9 +315,7 @@ fn write_run<const BE: bool>(
                 // byte width; SET6/SUB6 touch only the low 6 bits).
                 EhReloc::Rv(kind, w) => {
                     let v = absolute;
-                    let mut buf = [0u8; 8];
-                    buf[..w].copy_from_slice(&out[field..field + w]);
-                    let cur = u64::from_le_bytes(buf);
+                    let cur = bald_elf_byteorder::read(out, field, w, BE).unwrap_or(0);
                     let res = match kind {
                         RvKind::Add => cur.wrapping_add(v),
                         RvKind::Sub => cur.wrapping_sub(v),
@@ -326,7 +324,7 @@ fn write_run<const BE: bool>(
                         RvKind::Sub6 => (cur & !0x3f) | (cur.wrapping_sub(v) & 0x3f),
                         RvKind::Add6 => (cur & !0x3f) | (cur.wrapping_add(v) & 0x3f),
                     };
-                    out[field..field + w].copy_from_slice(&res.to_le_bytes()[..w]);
+                    bald_elf_byteorder::write(out, field, w, BE, res);
                 }
             };
         }

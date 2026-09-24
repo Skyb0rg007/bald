@@ -1,7 +1,8 @@
 //! Edits made to the written image after the copy and before the build-id
-//! digest: `-z rewrite-endbr`, `--no-apply-dynamic-relocs`, and 32-bit ARM's
-//! unwind index, sorted once it is relocated. Any one makes the digest wait
-//! for it; a link that needs none pays nothing.
+//! digest: `-z rewrite-endbr`, `--no-apply-dynamic-relocs`, 32-bit ARM's
+//! unwind index, sorted once it is relocated, and a BE8 image's code, turned
+//! little-endian. Any one makes the digest wait for it; a link that needs
+//! none pays nothing.
 
 use anyhow::Result;
 use rayon::prelude::*;
@@ -21,11 +22,14 @@ pub struct ImageEdits {
     pub clear_dynamic_places: bool,
     /// 32-bit ARM: sort and complete `.ARM.exidx` (see `bald_arm_exidx`).
     pub arm_exidx: bool,
+    /// Big-endian ARM: make the BE8 image's code little-endian (see
+    /// `bald_arm_be8`).
+    pub arm_be8: bool,
 }
 
 impl ImageEdits {
     pub fn any(self) -> bool {
-        self.rewrite_endbr || self.clear_dynamic_places || self.arm_exidx
+        self.rewrite_endbr || self.clear_dynamic_places || self.arm_exidx || self.arm_be8
     }
 
     /// Edit `out`, the image up to the symbol table.
@@ -44,7 +48,12 @@ impl ImageEdits {
         }
         if self.arm_exidx {
             let sections = &layout.sections;
-            bald_arm_exidx::finish(out, files, &sections.placements, &sections.outsecs)?;
+            let big = layout.target.arch.big_endian();
+            bald_arm_exidx::finish(out, files, &sections.placements, &sections.outsecs, big)?;
+        }
+        if self.arm_be8 {
+            let sections = &layout.sections;
+            bald_arm_be8::swap_code(out, files, &sections.placements, &sections.outsecs);
         }
         Ok(())
     }

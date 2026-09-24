@@ -28,8 +28,10 @@ struct ParsedRiscvAttributes {
     saw_riscv: bool,
 }
 
-fn read_attr_u32(data: &[u8], off: usize) -> Result<u32> {
+/// A length word, in the object's byte order.
+fn read_attr_u32(data: &[u8], off: usize, big: bool) -> Result<u32> {
     bald_binary_read::read_u32_le(data, off)
+        .map(|v| if big { v.swap_bytes() } else { v })
         .ok_or_else(|| anyhow::anyhow!("truncated 32-bit attribute length"))
 }
 
@@ -45,7 +47,7 @@ fn read_uleb(data: &[u8], pos: &mut usize, end: usize) -> Result<u64> {
     })
 }
 
-fn parse_riscv_attributes(data: &[u8]) -> Result<ParsedRiscvAttributes> {
+fn parse_riscv_attributes(data: &[u8], big: bool) -> Result<ParsedRiscvAttributes> {
     if data.first() != Some(&b'A') {
         return Err(bald_error::unsupported(
             "unsupported RISC-V attributes format (expected version A)",
@@ -55,7 +57,7 @@ fn parse_riscv_attributes(data: &[u8]) -> Result<ParsedRiscvAttributes> {
     let mut pos = 1usize;
     while pos < data.len() {
         let block_start = pos;
-        let len = read_attr_u32(data, pos)? as usize;
+        let len = read_attr_u32(data, pos, big)? as usize;
         if len < 5 {
             bail!("invalid RISC-V vendor attribute block length {len}");
         }
@@ -88,7 +90,7 @@ fn parse_riscv_attributes(data: &[u8]) -> Result<ParsedRiscvAttributes> {
         while pos < end {
             let subsection_start = pos;
             let scope = read_uleb(data, &mut pos, end)?;
-            let subsection_len = read_attr_u32(data, pos)? as usize;
+            let subsection_len = read_attr_u32(data, pos, big)? as usize;
             pos += 4;
             let subsection_end = subsection_start
                 .checked_add(subsection_len)
@@ -410,7 +412,15 @@ fn merge_riscv_attribute(
 fn encode_riscv_attributes(
     attributes: &BTreeMap<u64, RiscvAttributeValue>,
     vendors: &BTreeMap<Vec<u8>, Vec<u8>>,
+    big: bool,
 ) -> Result<Vec<u8>> {
+    let word = |v: u32| {
+        if big {
+            v.to_be_bytes()
+        } else {
+            v.to_le_bytes()
+        }
+    };
     let mut payload = Vec::new();
     for (&tag, value) in attributes {
         push_uleb(&mut payload, tag);
@@ -434,10 +444,10 @@ fn encode_riscv_attributes(
         .ok_or_else(|| anyhow::anyhow!("merged RISC-V attributes are too large"))?;
     let mut out = Vec::with_capacity(1 + vendor_len as usize);
     out.push(b'A');
-    out.extend_from_slice(&vendor_len.to_le_bytes());
+    out.extend_from_slice(&word(vendor_len));
     out.extend_from_slice(b"riscv\0");
     push_uleb(&mut out, 1);
-    out.extend_from_slice(&subsection_len.to_le_bytes());
+    out.extend_from_slice(&word(subsection_len));
     out.extend_from_slice(&payload);
     for raw in vendors.values() {
         out.extend_from_slice(raw);
@@ -449,9 +459,14 @@ pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> R
     let mut attributes = BTreeMap::new();
     let mut arch_cache = None;
     let mut vendors: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    // Length words are in the objects' order, which the target shares.
+    let big = inputs
+        .first()
+        .is_some_and(|section| files[section.file().index()].big_endian);
     for &section in inputs {
         let obj = files[section.file().index()];
-        let parsed = parse_riscv_attributes(obj.section_bytes(section.section().index())?)
+        let bytes = obj.section_bytes(section.section().index())?;
+        let parsed = parse_riscv_attributes(bytes, obj.big_endian)
             .with_context(|| format!("{}: invalid .riscv.attributes", obj.name))?;
         for (tag, value) in parsed.file {
             // Tag_RISCV_arch names the base ISA's width, which must be the
@@ -482,7 +497,7 @@ pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> R
             }
         }
     }
-    encode_riscv_attributes(&attributes, &vendors)
+    encode_riscv_attributes(&attributes, &vendors, big)
 }
 
 /// Parse the properties out of one input .note.gnu.property section:

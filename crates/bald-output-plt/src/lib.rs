@@ -302,19 +302,25 @@ pub fn write_plt_riscv64(
 /// holding its `.rela.plt` byte offset for the resolver. A PIC image names
 /// `.got.plt` and each slot relative to `.got`, whose address every PIC
 /// caller keeps in `r12`; an executable names them absolutely. A lazy slot
-/// points at PLT0, and `.got.plt[0]` is `&_DYNAMIC`.
+/// points at PLT0, and `.got.plt[0]` is `&_DYNAMIC`. The code and its
+/// literals are in the target's order (`big`: sh4eb); the slots and records
+/// are the table writers'.
 pub fn write_plt_sh4(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
     sections: [&OutputSection; 3],
     got_addr: u64,
     pic: bool,
+    big: bool,
 ) -> Result<(), Elf32RangeError> {
     let [plt, gp, rp] = sections;
     let insns = |out: &mut [u8], at: usize, code: &[u16]| {
-        for (i, insn) in code.iter().enumerate() {
-            out[at + i * 2..at + i * 2 + 2].copy_from_slice(&insn.to_le_bytes());
+        for (i, &insn) in code.iter().enumerate() {
+            bald_elf_byteorder::write(out, at + i * 2, 2, big, insn.into());
         }
+    };
+    let write32 = |out: &mut [u8], at: usize, value: u32| {
+        bald_elf_byteorder::write(out, at, 4, big, value.into());
     };
     // Addresses the stubs name: relative to .got under PIC.
     let base = if pic { got_addr } else { 0 };
@@ -409,6 +415,7 @@ pub fn write_plt_loongarch(
 /// than `blx` — a `b.w` tail call — enters at the stub, 4 bytes earlier,
 /// so no PLT call ever needs an interworking thunk. The ARM code leaves the
 /// slot's address in `ip`, where the lazy resolver PLT0 enters looks for it.
+/// `big`: armeb, whose BE8 code is little-endian all the same.
 pub fn write_plt_arm(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
@@ -416,13 +423,17 @@ pub fn write_plt_arm(
     gp: &OutputSection,
     rp: &OutputSection,
     outsecs: &[OutputSection],
+    big: bool,
 ) -> anyhow::Result<()> {
+    let arch = if big { Arch::ArmBe } else { Arch::Arm };
     let p0 = plt.offset as usize;
     write32(out, p0, 0xe52d_e004); // push {lr}
     write32(out, p0 + 4, 0xe59f_e004); // ldr lr, [pc, #4]
     write32(out, p0 + 8, 0xe08f_e00e); // add lr, pc, lr
     write32(out, p0 + 12, 0xe5be_f008); // ldr pc, [lr, #8]!
-    write32(out, p0 + 16, gp.addr.wrapping_sub(plt.addr + 16) as u32);
+    // PLT0's literal is data: big-endian in a BE8 image, whose code is not.
+    let literal = gp.addr.wrapping_sub(plt.addr + 16);
+    bald_elf_byteorder::write(out, p0 + 16, 4, big, literal & 0xffff_ffff);
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let e = p0 + 20 + i * 16;
         let arm = plt.addr + 24 + i as u64 * 16;
@@ -453,7 +464,7 @@ pub fn write_plt_arm(
             r_addend: 0,
         };
         let mut at = (rp.offset + i as u64 * 8) as usize;
-        put_reloc(out, Arch::Arm, outsecs, &mut at, r)?;
+        put_reloc(out, arch, outsecs, &mut at, r)?;
     }
     Ok(())
 }
@@ -697,11 +708,14 @@ pub fn put_reloc(
         let rel = Rel32::try_from(&r)?;
         out[*off..*off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
         *off += 8;
+        // In the target's order: the place is a GOT slot or data, which
+        // their writers put in that order directly, so either may land last.
         if r.r_addend != 0
             && let Some(at) = addr_to_offset(outsecs, r.r_offset)
             && at + 4 <= out.len()
         {
-            out[at..at + 4].copy_from_slice(&(r.r_addend as u32).to_le_bytes());
+            let big = arch.big_endian();
+            bald_elf_byteorder::write(out, at, 4, big, r.r_addend as u32 as u64);
         }
     }
     Ok(())

@@ -105,7 +105,7 @@ where
             optimize_bb_jumps: inputs.options.target.optimize_bb_jumps
                 && !inputs.options.image.relocatable,
             aarch64_branch_range: match inputs.options.target.arch {
-                Arch::Arm => inputs
+                Arch::Arm | Arch::ArmBe => inputs
                     .options
                     .target
                     .aarch64_branch_range
@@ -230,7 +230,7 @@ fn compute_inner<'link>(
     // Erratum stubs take another build whenever a site exists, and possibly
     // several, so those links keep the binning too, and copy it each time.
     let errata = match retry.arch {
-        Arch::Aarch64 => retry.errata,
+        Arch::Aarch64 | Arch::Aarch64Be => retry.errata,
         _ => Errata::default(),
     };
     let mut retained = Retained {
@@ -467,27 +467,27 @@ fn thunk_layout<'link>(
 
 /// Targets whose calls may need range-extension thunks.
 fn thunked(arch: Arch) -> bool {
-    matches!(arch, Arch::Aarch64 | Arch::Arm | Arch::Ppc32) || arch.is_ppc64()
+    arch.is_aarch64() || arch.is_arm() || arch.is_ppc64() || arch == Arch::Ppc32
 }
 
 fn veneer_view<'view, 'link>(
     layout: &'view Layout<'link>,
     resolution: &'view Resolution<'link>,
 ) -> veneer::VeneerLayout<'view, 'link> {
-    let dynamic = layout.dynamic.info.as_ref();
+    let (dynamic, arch) = (layout.dynamic.info.as_ref(), layout.target.arch);
     veneer::VeneerLayout {
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
-        arm: (layout.target.arch == Arch::Arm).then(|| bald_elf_arm::branch::BranchContext {
+        arm: arch.is_arm().then(|| bald_elf_arm::branch::BranchContext {
             plt: (layout.dynamic.info.as_ref())
                 .and_then(|dynamic| dynamic.layout.plt)
                 .map(|plt| &layout.sections.outsecs[plt.code.index()])
                 .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
             shared: layout.dynamic.shared,
         }),
-        ppc32: (layout.target.arch == Arch::Ppc32).then(|| Calls::of(resolution, layout)),
-        ppc64: layout.target.arch.is_ppc64().then(|| {
+        ppc32: (arch == Arch::Ppc32).then(|| Calls::of(resolution, layout)),
+        ppc64: arch.is_ppc64().then(|| {
             bald_ppc64_calls::Calls::new(
                 resolution,
                 &layout.symbols.values,

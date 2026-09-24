@@ -40,20 +40,26 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
         }
         // Fixed-width instructions: a whole number of no-ops, and anything
         // left over (which a 4-byte-aligned section never has) stays zero.
+        // Their big-endian forms too: aarch64 and RISC-V instructions are
+        // little-endian in either, and a BE8 armeb image's code is.
         Arch::Aarch64
+        | Arch::Aarch64Be
         | Arch::Riscv64
         | Arch::Riscv32
+        | Arch::Riscv64Be
+        | Arch::Riscv32Be
         | Arch::Arm
+        | Arch::ArmBe
         | Arch::LoongArch64
         | Arch::LoongArch32
         | Arch::Ppc64
         | Arch::Ppc64V1
         | Arch::Ppc32 => {
             let nop: [u8; 4] = match arch {
-                Arch::Aarch64 => 0xd503_201fu32.to_le_bytes(),
+                Arch::Aarch64 | Arch::Aarch64Be => 0xd503_201fu32.to_le_bytes(),
                 // ARM `nop`. Padding between Thumb functions is never
                 // executed either; mapping symbols tell a reader what it is.
-                Arch::Arm => 0xe320_f000u32.to_le_bytes(),
+                Arch::Arm | Arch::ArmBe => 0xe320_f000u32.to_le_bytes(),
                 Arch::LoongArch64 | Arch::LoongArch32 => la::NOP.to_le_bytes(),
                 Arch::Ppc64 => bald_elf_ppc64::NOP.to_le_bytes(),
                 Arch::Ppc64V1 => bald_elf_ppc64::NOP.to_be_bytes(),
@@ -74,6 +80,9 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
         Arch::Sh4 => dst
             .chunks_exact_mut(2)
             .for_each(|c| c.copy_from_slice(&[0x09, 0x00])),
+        Arch::Sh4Be => dst
+            .chunks_exact_mut(2)
+            .for_each(|c| c.copy_from_slice(&[0x00, 0x09])),
         // `nopr` (bcr 0,0): s390x instructions are halfword-aligned, and
         // crti/crtn's `.init` and `.fini` pieces fall through the padding
         // between them, which is why mold fills those with it too.
@@ -88,5 +97,15 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
         Arch::M68k => dst
             .chunks_exact_mut(2)
             .for_each(|c| c.copy_from_slice(&[0x4e, 0x71])),
+    }
+}
+
+/// `code_fill` for a relocatable output, whose code is in the objects'
+/// order: an armeb object is BE32, and only a final `--be8` link turns its
+/// instructions little-endian.
+pub fn code_fill_object(arch: Arch, dst: &mut [u8]) {
+    code_fill(arch, dst);
+    if arch == Arch::ArmBe {
+        dst.chunks_exact_mut(4).for_each(<[u8]>::reverse);
     }
 }

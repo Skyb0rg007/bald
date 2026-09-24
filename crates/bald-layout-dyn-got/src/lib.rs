@@ -25,7 +25,7 @@ impl IfuncRouting {
         // SPARC's loader rewrites `.plt` at start-up whenever JMPREL is
         // present, which it would do to a `.plt` that does not exist.
         let jmprel = loader_present
-            && !matches!(arch, Arch::Arm | Arch::Sparc64 | Arch::Ppc32)
+            && !matches!(arch, Arch::Arm | Arch::ArmBe | Arch::Sparc64 | Arch::Ppc32)
             && !arch.is_ppc64()
             && !arch.is_loongarch();
         Self {

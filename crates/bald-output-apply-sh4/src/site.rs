@@ -27,7 +27,7 @@ pub struct Site<'a, 'link> {
 
 /// Apply one SH-4 relocation. A call to a preemptible export of a shared
 /// library goes through its PLT entry, so the loader can interpose it.
-pub fn apply_site(
+pub fn apply_site<const BE: bool>(
     dst: &mut [u8],
     site: Site<'_, '_>,
     err: &dyn Fn(&str) -> anyhow::Error,
@@ -63,7 +63,7 @@ pub fn apply_site(
             symbol = address as i64;
         }
     }
-    apply(
+    apply::<BE>(
         dst,
         ApplyInput {
             offset,

@@ -12,8 +12,12 @@
 //!
 //! Relaxation decisions come from bald-layout-relax. Apply uses the same
 //! deletion mapping to relocate the compacted instruction stream.
+//!
+//! Instructions are little-endian in big-endian RISC-V too; only the data
+//! relocations' fields follow the target's byte order (`BE`).
 
 use anyhow::{Result, bail};
+use bald_elf_byteorder::{get16, get32, get64, put16, put32, put64};
 use bald_ragged_table::dense::DenseRange;
 use bald_riscv_encoding::{patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i};
 use rustc_hash::FxHashMap;
@@ -222,7 +226,7 @@ fn set_rvc_jump(insn: u32, v: i64) -> u32 {
 }
 
 /// Apply every relocation of one input section.
-pub fn apply_section<'link>(
+pub fn apply_section<'link, const BE: bool>(
     job: &Job,
     dst: &mut [u8],
     obj: &ObjectFile<'link>,
@@ -399,14 +403,18 @@ pub fn apply_section<'link>(
 
         match rtype {
             R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD => {}
-            R_RISCV_32 => write32(dst, off, (sym_val(rela.sym())? + rela.r_addend) as u32),
+            R_RISCV_32 => put32::<BE>(
+                &mut dst[off..],
+                (sym_val(rela.sym())? + rela.r_addend) as u32,
+            ),
             R_RISCV_64 => {
                 let v = (sym_val(rela.sym())? + rela.r_addend) as u64;
-                dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                put64::<BE>(&mut dst[off..], v);
             }
-            R_RISCV_32_PCREL => {
-                write32(dst, off, (sym_val(rela.sym())? + rela.r_addend - p) as u32)
-            }
+            R_RISCV_32_PCREL => put32::<BE>(
+                &mut dst[off..],
+                (sym_val(rela.sym())? + rela.r_addend - p) as u32,
+            ),
             // Absolute address split into lui/auipc (%hi) + addi/load/store
             // (%lo) — the medlow code model, for images that live low.
             // A `lui` the planner deleted is not here to write to: `off`
@@ -535,33 +543,33 @@ pub fn apply_section<'link>(
             }
             R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16 => {
                 let v = (sym_val(rela.sym())? + rela.r_addend) as u16;
-                let cur = read16(dst, off) as u16;
+                let cur = get16::<BE>(&dst[off..]);
                 let out = match rtype {
                     R_RISCV_ADD16 => cur.wrapping_add(v),
                     R_RISCV_SUB16 => cur.wrapping_sub(v),
                     _ => v,
                 };
-                write16(dst, off, out as u32);
+                put16::<BE>(&mut dst[off..], out);
             }
             R_RISCV_ADD32 | R_RISCV_SUB32 | R_RISCV_SET32 => {
                 let v = (sym_val(rela.sym())? + rela.r_addend) as u32;
-                let cur = read32(dst, off);
+                let cur = get32::<BE>(&dst[off..]);
                 let out = match rtype {
                     R_RISCV_ADD32 => cur.wrapping_add(v),
                     R_RISCV_SUB32 => cur.wrapping_sub(v),
                     _ => v,
                 };
-                write32(dst, off, out);
+                put32::<BE>(&mut dst[off..], out);
             }
             R_RISCV_ADD64 | R_RISCV_SUB64 => {
                 let v = (sym_val(rela.sym())? + rela.r_addend) as u64;
-                let cur = u64::from_le_bytes(dst[off..off + 8].try_into().unwrap());
+                let cur = get64::<BE>(&dst[off..]);
                 let out = if rtype == R_RISCV_ADD64 {
                     cur.wrapping_add(v)
                 } else {
                     cur.wrapping_sub(v)
                 };
-                dst[off..off + 8].copy_from_slice(&out.to_le_bytes());
+                put64::<BE>(&mut dst[off..], out);
             }
             // ULEB128 label differences (GCC's `.gcc_except_table` call-site
             // and action tables on recent toolchains). A SET_ULEB128 seeds the

@@ -43,7 +43,7 @@ pub struct EndbrLayout<'a, 'link> {
 pub fn rewrite(out: &mut [u8], layout: EndbrLayout<'_, '_>) -> Result<()> {
     let (pad, nop) = match layout.arch {
         Arch::X86_64 => (ENDBR64, NOPL),
-        Arch::Aarch64 => (BTI_C, NOP_A64),
+        Arch::Aarch64 | Arch::Aarch64Be => (BTI_C, NOP_A64),
         _ => bail!("-z rewrite-endbr is supported only on x86-64 and aarch64"),
     };
     let image: &[u8] = out;

@@ -452,7 +452,7 @@ fn copy_section_contents(
                         .context("executable fill size exceeds usize")?;
                     let gap_range =
                         output_range(out.len(), gap_offset, gap_size, "executable alignment fill")?;
-                    bald_elf_code_fill::code_fill(arch, &mut out[gap_range]);
+                    bald_elf_code_fill::code_fill_object(arch, &mut out[gap_range]);
                 }
                 *gap = (*gap).max(content_end);
             }
@@ -915,7 +915,7 @@ pub fn write<'link>(
     copy_section_contents(files, bin, &layout, arch, &mut output)?;
     // SH-4 is RELA in form, but its objects keep the addend in place like
     // REL and say 0 in the record, which is what GNU ld and mold write.
-    let sh4 = arch == Arch::Sh4;
+    let sh4 = arch.is_sh4();
     if layout.rel || sh4 {
         bald_output_rel_addends::write_rel_addends(
             arch,

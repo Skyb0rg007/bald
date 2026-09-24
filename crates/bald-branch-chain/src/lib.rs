@@ -44,7 +44,8 @@ pub fn collect(
     resolution: &Resolution,
     layout: &RelocationLayout<'_, '_>,
 ) -> Result<FxHashMap<u64, u64>> {
-    if !matches!(layout.arch, Arch::X86_64 | Arch::Aarch64) {
+    // aarch64_be too: its instructions are little-endian.
+    if !matches!(layout.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be) {
         return Ok(FxHashMap::default());
     }
     let per_file: Vec<Result<FileEdges>> = files
@@ -76,7 +77,7 @@ pub fn collect(
                         {
                             off - 1
                         }
-                        Arch::Aarch64
+                        Arch::Aarch64 | Arch::Aarch64Be
                             if rela.rtype() == R_AARCH64_JUMP26
                                 && bytes.get(off..off.saturating_add(4)).is_some_and(|b| {
                                     u32::from_le_bytes(b.try_into().unwrap()) & 0xfc00_0000
@@ -175,7 +176,7 @@ pub fn resolved_target(
             && let Some(plt) = dynamic.plt_addr(layout.outsecs, global)
         {
             target = plt;
-            if layout.arch == Arch::Aarch64 {
+            if layout.arch.is_aarch64() {
                 addend = 0;
             }
         }

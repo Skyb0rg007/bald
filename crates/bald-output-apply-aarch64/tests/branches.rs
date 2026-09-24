@@ -29,7 +29,8 @@ fn branch_range_and_alignment_checks_precede_writes() {
                 let mut bytes = [0xa5; 6];
                 bytes[1..5].copy_from_slice(&opcode.to_le_bytes());
                 let before = bytes;
-                let result = apply(&mut bytes, input, &|message| anyhow::anyhow!("{message}"));
+                let result =
+                    apply::<false>(&mut bytes, input, &|message| anyhow::anyhow!("{message}"));
                 let valid = (-limit..limit).contains(&displacement) && displacement % 4 == 0;
                 assert_eq!(
                     result.is_ok(),

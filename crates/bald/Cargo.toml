@@ -89,6 +89,10 @@ name = "sh4"
 path = "tests/sh4.rs"
 
 [[test]]
+name = "big_endian_variants"
+path = "tests/big_endian_variants.rs"
+
+[[test]]
 name = "sparc64"
 path = "tests/sparc64.rs"
 
