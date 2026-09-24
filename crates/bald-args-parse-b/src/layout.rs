@@ -28,6 +28,26 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--unique=") => {
             state.elf_layout.unique = Some(s["--unique=".len()..].to_string())
         }
+        // Mold's layout controls. Their `=` spellings reach these arms split
+        // by the joined-value adapter.
+        "--section-order" => {
+            state.elf_layout.control.section_order =
+                bald_layout_control::parse_section_order(next(arg)?)?
+        }
+        "--section-align" => state
+            .elf_layout
+            .control
+            .section_align
+            .push(bald_layout_control::parse_section_align(next(arg)?)?),
+        "--physical-image-base" => {
+            state.elf_layout.control.physical_image_base = Some(bald_layout_control::parse_number(
+                "--physical-image-base",
+                next(arg)?,
+            )?)
+        }
+        "--filler" => {
+            state.elf_layout.control.filler = Some(bald_layout_control::parse_filler(next(arg)?)?)
+        }
         // Bare --unique is about orphan sections: the ones no script
         // named. It is not the same as `--unique=*`, which would give
         // every `.text.foo` an output section of its own.

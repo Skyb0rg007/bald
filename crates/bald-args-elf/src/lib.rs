@@ -275,6 +275,10 @@ pub struct LayoutArgs {
     /// section a LOAD segment of its own so the file offset stays compact
     /// while the address jumps, and Bald does the same.
     pub section_start: Vec<(String, u64)>,
+    /// `--section-order`, `--section-align`, `--physical-image-base`,
+    /// `--filler`, `-z [no]keep-text-section-prefix`, `-z separate-*`,
+    /// `-Trodata-segment`, `-Tldata-segment`.
+    pub control: bald_layout_control::LayoutControl,
     /// -z max-page-size=N: loadable-segment alignment.
     pub max_page_size: Option<u64>,
 }

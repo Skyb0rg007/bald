@@ -21,6 +21,7 @@ pub struct ResolveOptions<'a> {
     pub warn_common: bool,
     pub just_symbols: &'a [String],
     pub script: Option<&'a bald_script_sections::Sections>,
+    pub layout_control: &'a bald_layout_control::LayoutControl,
 }
 
 #[derive(Clone, Copy)]
@@ -110,10 +111,18 @@ pub fn run<'link>(
         && resolve.defsym_aliases.is_empty()
         && resolve.just_symbols.is_empty();
     let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
-    let script_symbols = resolve
+    let mut script_symbols = resolve
         .script
         .map(|sections| sections.symbols())
         .unwrap_or_default();
+    // `--section-order`'s `!SYMBOL`s are defined the way a script's
+    // assignments are, and valued by the layout that places them.
+    script_symbols.extend(
+        resolve
+            .layout_control
+            .order_symbols()
+            .map(|name| (name, false, false)),
+    );
     let finish = |mid: bald_resolve_shards::ResolveMid<'link>| {
         resolve_run::resolve_finish(
             diagnostics,
@@ -131,6 +140,7 @@ pub fn run<'link>(
                 unresolved: resolve.unresolved,
                 just_symbols: &just_symbols,
                 script_symbols: &script_symbols,
+                phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
             },
         )
     };

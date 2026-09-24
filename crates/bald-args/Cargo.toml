@@ -19,5 +19,8 @@ bald-args-parse-c = { path = "../bald-args-parse-c" }
 bald-elf = { path = "../bald-elf" }
 bald-version-script = { path = "../bald-version-script" }
 
+[dev-dependencies]
+bald-layout-control = { path = "../bald-layout-control" }
+
 [lints]
 workspace = true

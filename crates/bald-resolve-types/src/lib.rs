@@ -355,6 +355,19 @@ pub fn start_stop_target(name: &[u8]) -> Option<&[u8]> {
     let sec = name
         .strip_prefix(b"__start_")
         .or_else(|| name.strip_prefix(b"__stop_"))?;
+    c_identifier(sec)
+}
+
+/// `__phys_start_SECNAME` / `__phys_stop_SECNAME`: under
+/// `--physical-image-base`, the bounds of that section's load image.
+pub fn phys_start_stop_target(name: &[u8]) -> Option<&[u8]> {
+    let sec = name
+        .strip_prefix(b"__phys_start_")
+        .or_else(|| name.strip_prefix(b"__phys_stop_"))?;
+    c_identifier(sec)
+}
+
+fn c_identifier(sec: &[u8]) -> Option<&[u8]> {
     let mut bytes = sec.iter();
     let first = bytes.next()?;
     if !(first.is_ascii_alphabetic() || *first == b'_') {

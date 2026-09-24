@@ -916,3 +916,84 @@ fn elf_mllvm_aliases_preserve_plugin_option_order() {
         assert!(p(&options).is_err(), "{options:?}");
     }
 }
+
+#[test]
+fn layout_control_options_parse_in_every_spelling() {
+    use bald_layout_control::{OrderToken, SectionGroup, SeparateCode};
+    let control = |args: &[&str]| p(args).unwrap().elf.layout.control;
+    // GNU ld's segment addresses, which `-T<script>` used to swallow.
+    for args in [
+        &["-Trodata-segment=0x800000", "a.o"][..],
+        &["-Trodata-segment", "0x800000", "a.o"],
+        &["--Trodata-segment=0x800000", "a.o"],
+    ] {
+        assert_eq!(control(args).rodata_segment, Some(0x800000), "{args:?}");
+        assert!(p(args).unwrap().elf.script.script_sections.is_none());
+    }
+    assert_eq!(
+        control(&["-Tldata-segment=0x10000000", "a.o"]).ldata_segment,
+        Some(0x1000_0000)
+    );
+    for (flag, separate) in [
+        ("separate-loadable-segments", SeparateCode::Loadable),
+        ("separate-code", SeparateCode::Code),
+        ("noseparate-code", SeparateCode::Off),
+    ] {
+        assert_eq!(control(&["-z", flag, "a.o"]).separate_code, Some(separate));
+    }
+    assert_eq!(control(&["a.o"]).separate_code(), SeparateCode::Loadable);
+    assert!(control(&["-z", "keep-text-section-prefix", "a.o"]).keep_text_section_prefix);
+    assert!(
+        !control(&[
+            "-z",
+            "keep-text-section-prefix",
+            "-znokeep-text-section-prefix",
+            "a.o"
+        ])
+        .keep_text_section_prefix
+    );
+    for args in [
+        &["--section-order=TEXT =0x1000 BSS", "a.o"][..],
+        &["--section-order", "TEXT =0x1000 BSS", "a.o"],
+        &["-section-order=TEXT =0x1000 BSS", "a.o"],
+    ] {
+        assert_eq!(
+            control(args).section_order,
+            vec![
+                OrderToken::Group(SectionGroup::Text),
+                OrderToken::Addr(0x1000),
+                OrderToken::Group(SectionGroup::Bss),
+            ],
+            "{args:?}"
+        );
+    }
+    let aligned = control(&[
+        "--section-align=.data=64",
+        "--section-align",
+        ".data=0x100",
+        "a.o",
+    ]);
+    assert_eq!(aligned.section_align(b".data"), Some(0x100));
+    assert_eq!(
+        control(&["--physical-image-base=0x8000000", "a.o"]).physical_image_base,
+        Some(0x800_0000)
+    );
+    assert_eq!(control(&["--filler", "cc", "a.o"]).filler, Some(0xcc));
+    assert!(p(&["--section-align=.data=3", "a.o"]).is_err());
+    assert!(p(&["--filler=0x100", "a.o"]).is_err());
+    // --section-order turns RELRO off, unless -z relro/norelro was said.
+    assert!(
+        !p(&["--section-order=TEXT", "a.o"])
+            .unwrap()
+            .elf
+            .layout
+            .relro
+    );
+    assert!(
+        p(&["-z", "relro", "--section-order=TEXT", "a.o"])
+            .unwrap()
+            .elf
+            .layout
+            .relro
+    );
+}

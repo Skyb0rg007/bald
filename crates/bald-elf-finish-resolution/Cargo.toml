@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-layout-control = { path = "../bald-layout-control" }
 bald-icf-types = { path = "../bald-icf-types" }
 bald-resolve-shards = { path = "../bald-resolve-shards" }
 bald-layout-placement = { path = "../bald-layout-placement" }

@@ -45,7 +45,7 @@ pub struct ContentLayout<'a, 'link> {
     icf_folded: &'a rustc_hash::FxHashSet<InputSectionId>,
     merge_inputs: &'a [InputSectionId],
     merge_writes: &'a MergeWritePlan<'a>,
-    content_end: u64,
+    image: &'a bald_layout_types::ImageLayout,
     veneers: &'a [Veneer],
     got_sec: Option<OutputSectionId>,
     iplt: Option<IpltLayout<'a>>,
@@ -60,7 +60,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             icf_folded: &layout.sections.icf_folded,
             merge_inputs: &layout.sections.merge_inputs,
             merge_writes: &layout.sections.merge_writes,
-            content_end: layout.image.file_data_end,
+            image: &layout.image,
             veneers: &layout.relocations.veneers,
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {
@@ -111,6 +111,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             placements: self.relocation.placements,
             deletions: self.relocation.deletions,
             veneers: self.veneers,
+            image: self.image,
         }
     }
 
@@ -162,16 +163,15 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
     let output = unsafe { output_view.as_mut_slice() };
     let (_, result) = rayon::join(
         || {
-            if !copy.mode.reused {
-                // SAFETY: code-fill ranges contain no copied input content and
-                // are disjoint from the other arm's writes.
-                let output = unsafe { output_view.as_mut_slice() };
-                bald_output_code_fill::write_code_fill(
-                    output,
-                    copy.inputs.files,
-                    copy.inputs.layout.code_fill(),
-                );
-            }
+            // SAFETY: code-fill and filler ranges contain no copied input
+            // content and are disjoint from the other arm's writes.
+            let output = unsafe { output_view.as_mut_slice() };
+            bald_output_code_fill::write_code_fill(
+                output,
+                copy.inputs.files,
+                copy.inputs.layout.code_fill(),
+                copy.mode.reused,
+            );
         },
         || -> Result<()> {
             let copy_run = copy::run(&copy, &copy_error, output_view)?;

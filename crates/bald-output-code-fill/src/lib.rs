@@ -5,7 +5,8 @@ use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
 use bald_layout_placement::Placement;
-use bald_layout_types::Veneer;
+use bald_layout_placement::{ehdr_size, phdr_size};
+use bald_layout_types::{ImageLayout, Veneer};
 
 #[derive(Clone, Copy)]
 pub struct CodeFillLayout<'view, 'link> {
@@ -14,9 +15,24 @@ pub struct CodeFillLayout<'view, 'link> {
     pub placements: &'view [&'link mut [Placement]],
     pub deletions: &'view Deletions,
     pub veneers: &'view [Veneer],
+    pub image: &'view ImageLayout,
 }
 
-pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout<'_, '_>) {
+/// Fill the padding between an executable section's contributions with
+/// no-ops, and under `--filler` the gaps between sections with its byte. A
+/// reused output already has the first: its copy jobs rewrite that padding.
+pub fn write_code_fill(
+    out: &mut [u8],
+    files: &[FileRef],
+    layout: CodeFillLayout<'_, '_>,
+    reused: bool,
+) {
+    if let Some(byte) = layout.image.filler {
+        write_filler(out, &layout, byte);
+    }
+    if reused {
+        return;
+    }
     let exec: Vec<bool> = layout
         .outsecs
         .iter()
@@ -181,6 +197,32 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
         || fills.par_iter().for_each(fill_gap),
         || local_gaps.par_iter().for_each(|gap| fill_gap(gap)),
     );
+}
+
+/// `--filler`: every byte of the file that neither the headers nor a section
+/// occupies — the gaps between sections and the padding that aligns them in
+/// the file, which are otherwise zero. Padding inside a section is not a gap
+/// here; it is filled as it always is, as Mold does too.
+fn write_filler(out: &mut [u8], layout: &CodeFillLayout<'_, '_>, byte: u8) {
+    let arch = layout.arch;
+    let headers_end = ehdr_size(arch) + layout.image.phnum * phdr_size(arch);
+    let mut taken: Vec<(u64, u64)> = layout
+        .outsecs
+        .iter()
+        .filter(|s| !s.is_nobits() && s.size > 0)
+        .map(|s| (s.offset, s.offset + s.size))
+        .collect();
+    taken.sort_unstable();
+    let len = out.len() as u64;
+    let mut at = headers_end.min(len);
+    for (start, end) in taken {
+        let start = start.min(len);
+        if start > at {
+            out[at as usize..start as usize].fill(byte);
+        }
+        at = at.max(end.min(len));
+    }
+    out[at as usize..].fill(byte);
 }
 
 /// One file's executable contributions, the gaps between them, and per

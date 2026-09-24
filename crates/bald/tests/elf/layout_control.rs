@@ -1,0 +1,541 @@
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: layout controls on the command line — Mold's
+//! `--section-order`, `--section-align`, `--physical-image-base`, `--filler`,
+//! `-z keep-text-section-prefix` and `-z separate-*`, and GNU ld's
+//! `-Trodata-segment`/`-Tldata-segment`.
+//!
+//! The expected layouts are the ones Mold 2.42 (and GNU ld, for its options)
+//! produce for the same inputs and options.
+
+use bald_test_support_base::elf_core::*;
+use bald_test_support_base::elf_libc::*;
+use bald_test_support_base::elf_tools::{readelf, sym_addr};
+use std::path::Path;
+use std::process::{Command, Output};
+
+const PAGE: u64 = 0x1000;
+
+#[derive(Debug)]
+struct Load {
+    offset: u64,
+    vaddr: u64,
+    paddr: u64,
+    filesz: u64,
+    memsz: u64,
+    flags: String,
+}
+
+#[derive(Debug)]
+struct Section {
+    name: String,
+    addr: u64,
+    offset: u64,
+    size: u64,
+    align: u64,
+}
+
+fn hex(text: &str) -> u64 {
+    u64::from_str_radix(text.trim_start_matches("0x"), 16).unwrap()
+}
+
+fn readelf_out(exe: &Path, flag: &str) -> String {
+    let out = Command::new(readelf())
+        .args([flag, "-W"])
+        .arg(exe)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn loads(exe: &Path) -> Vec<Load> {
+    readelf_out(exe, "-l")
+        .lines()
+        .map(str::split_whitespace)
+        .filter_map(|mut f| {
+            (f.next()? == "LOAD").then(|| {
+                let f: Vec<&str> = f.collect();
+                Load {
+                    offset: hex(f[0]),
+                    vaddr: hex(f[1]),
+                    paddr: hex(f[2]),
+                    filesz: hex(f[3]),
+                    memsz: hex(f[4]),
+                    flags: f[5..f.len() - 1].join(""),
+                }
+            })
+        })
+        .collect()
+}
+
+fn sections(exe: &Path) -> Vec<Section> {
+    readelf_out(exe, "-S")
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim_start().strip_prefix('[')?;
+            if rest.starts_with("Nr]") {
+                return None;
+            }
+            let f: Vec<&str> = rest.split_once(']')?.1.split_whitespace().collect();
+            (f.len() >= 7).then(|| Section {
+                name: f[0].to_string(),
+                addr: hex(f[2]),
+                offset: hex(f[3]),
+                size: hex(f[4]),
+                align: f[f.len() - 1].parse().unwrap(),
+            })
+        })
+        .collect()
+}
+
+fn section(exe: &Path, name: &str) -> Section {
+    sections(exe)
+        .into_iter()
+        .find(|s| s.name == name)
+        .unwrap_or_else(|| panic!("no {name} in {}", exe.display()))
+}
+
+/// Link a C program through the gcc driver with bald as `ld`, returning the
+/// driver's result rather than insisting on success.
+fn gcc_link(
+    t: &TestDir,
+    src_name: &str,
+    source: &str,
+    flags: &[&str],
+) -> (std::path::PathBuf, Output) {
+    let src = t.path(src_name);
+    std::fs::write(&src, source).unwrap();
+    let exe = t.path("out");
+    let out = Command::new("gcc")
+        .arg(format!("-B{}", bald_as_ld(t).display()))
+        .args(flags)
+        .arg("-o")
+        .arg(&exe)
+        .arg(&src)
+        .output()
+        .unwrap();
+    (exe, out)
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// A freestanding program whose exit status (34) reads .text, .rodata,
+/// .data and .bss, so a misplaced section shows as a crash or a wrong status.
+const BARE: &str = "const int table[4] = {1, 2, 3, 4};\n\
+     int idx = 3;\n\
+     int counter = 30;\n\
+     int zero[16];\n\
+     void _start(void) {\n\
+       long status = counter + table[idx] + zero[2];\n\
+       __asm__ volatile(\"syscall\" : : \"a\"(60), \"D\"(status) : \"rcx\", \"r11\", \"memory\");\n\
+       __builtin_unreachable();\n\
+     }\n";
+
+fn bare(t: &mut TestDir) {
+    t.compile(
+        "bare.c",
+        BARE,
+        &[
+            "-O1",
+            "-fno-pic",
+            "-ffreestanding",
+            "-fno-asynchronous-unwind-tables",
+        ],
+    );
+}
+
+const HELLO: &str = "#include <stdio.h>\n\
+     int data_var = 42;\n\
+     int bss_var;\n\
+     const char *msg = \"hi\";\n\
+     __attribute__((section(\".text.hot.foo\"))) int hot(void) { return 1; }\n\
+     __attribute__((section(\".text.unlikely.bar\"))) int cold(void) { return 2; }\n\
+     int main(void) { printf(\"%s %d %d %d\\n\", msg, data_var, bss_var, hot() + cold()); return 0; }\n";
+
+fn runs_hello(exe: &Path) {
+    let out = run(exe);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "hi 42 0 3\n");
+}
+
+#[test]
+fn section_order_lays_out_groups_addresses_and_symbols() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    bare(&mut t);
+    // No EHDR/PHDR: the headers sit unmapped at the start of the file, and
+    // the text starts on the next page of it, congruent to 0x10000000.
+    let exe = t.link_ok(&["--section-order==0x10000000 TEXT %4096 RODATA !marker DATA BSS"]);
+    assert_eq!(run(&exe).status.code(), Some(34));
+    let l = loads(&exe);
+    let shape: Vec<(u64, u64, &str)> = l
+        .iter()
+        .map(|l| (l.offset, l.vaddr, l.flags.as_str()))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (0x1000, 0x1000_0000, "RE"),
+            (0x2000, 0x1000_1000, "R"),
+            (0x3000, 0x1000_2000, "RW"),
+        ],
+        "{l:?}"
+    );
+    assert!(!readelf_out(&exe, "-l").contains("PHDR"));
+    // `!marker` is the address after the last read-only section.
+    let rodata_end = sections(&exe)
+        .iter()
+        .filter(|s| s.addr >= 0x1000_1000 && s.addr < 0x1000_2000)
+        .map(|s| s.addr + s.size)
+        .max()
+        .unwrap();
+    assert_eq!(sym_addr(&exe, "marker"), rodata_end);
+
+    // Under `-z separate-code` only the text is page-separated, and the data
+    // follows the read-only data without a gap, in memory as in the file,
+    // as Mold lays it out. (`-z noseparate-code` would pack the text in with
+    // them too, and then the data's mapping takes the text's page — Mold's
+    // output crashes the same way.)
+    let exe = t.link_ok(&[
+        "-z",
+        "separate-code",
+        "--section-order==0x10000000 TEXT RODATA !marker DATA BSS",
+    ]);
+    assert_eq!(run(&exe).status.code(), Some(34));
+    let l = loads(&exe);
+    assert_eq!((l[1].vaddr, l[1].offset), (0x1000_1000, 0x2000), "{l:?}");
+    let data = section(&exe, ".data");
+    assert!(data.addr - sym_addr(&exe, "marker") < 8, "{l:?}");
+    assert_eq!(data.offset - l[1].offset, data.addr - l[1].vaddr);
+}
+
+#[test]
+fn section_order_maps_headers_and_moves_the_address() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let t = TestDir::new();
+    let src = "#include <stdio.h>\n\
+         extern char text_start[], image_end[];\n\
+         int counter = 3;\n\
+         int zeroed[64];\n\
+         int main(void) {\n\
+           printf(\"%d %p %p\\n\", counter + zeroed[5], (void *)text_start, (void *)image_end);\n\
+           return 0;\n\
+         }\n";
+    let (exe, out) = gcc_link(
+        &t,
+        "ordered.c",
+        src,
+        &[
+            "-no-pie",
+            "-Wl,--section-order==0x300000 EHDR PHDR %0x10000 !text_start TEXT =0x500000 RODATA DATA BSS !image_end",
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let bss = section(&exe, ".bss");
+    let expected = format!("3 0x310000 {:#x}\n", bss.addr + bss.size);
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), expected);
+    let l = loads(&exe);
+    assert_eq!(
+        (l[0].offset, l[0].vaddr, l[0].flags.as_str()),
+        (0, 0x30_0000, "R")
+    );
+    assert_eq!((l[1].vaddr, l[1].flags.as_str()), (0x31_0000, "RE"));
+    assert_eq!((l[2].vaddr, l[2].flags.as_str()), (0x50_0000, "R"));
+    let phdrs = readelf_out(&exe, "-l");
+    let phdr = phdrs.lines().find(|l| l.contains("PHDR")).unwrap();
+    assert!(phdr.contains("0x0000000000300040"), "{phdr}");
+}
+
+#[test]
+fn section_order_refuses_what_it_cannot_lay_out() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    bare(&mut t);
+    for (args, message) in [
+        (
+            &["--section-order=TEXT DATA"][..],
+            "missing section specification for",
+        ),
+        (&["--section-order=TEXT EHDR"], "EHDR must be the first"),
+        (
+            &["--section-order=EHDR TEXT RODATA DATA BSS"],
+            "PHDR must come right after EHDR",
+        ),
+        (
+            &["--section-order==0x2000000 TEXT =0x1000000 RODATA DATA BSS"],
+            "address goes backward",
+        ),
+        (
+            &["--section-order==0x1234 EHDR PHDR TEXT RODATA DATA BSS"],
+            "page-aligned",
+        ),
+        (
+            &[
+                "--section-order=TEXT RODATA DATA BSS",
+                "--section-start=.data=0x800000",
+            ],
+            "--section-start may not be used with --section-order",
+        ),
+        (
+            &[
+                "--section-order=TEXT RODATA DATA BSS",
+                "-Trodata-segment=0x800000",
+            ],
+            "-Trodata-segment and -Tldata-segment place segments of the built-in layout",
+        ),
+    ] {
+        let (_, out) = t.link(args);
+        assert!(!out.status.success(), "{args:?} linked");
+        assert!(stderr(&out).contains(message), "{args:?}: {}", stderr(&out));
+    }
+    // The loader reads a dynamic image's program headers from memory.
+    let (_, out) = gcc_link(
+        &t,
+        "dyn.c",
+        "int main(void) { return 0; }\n",
+        &["-Wl,--section-order=TEXT RODATA DATA BSS"],
+    );
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("must list EHDR and PHDR"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn section_align_sets_output_section_alignment() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    bare(&mut t);
+    let exe = t.link_ok(&[
+        "--section-align=.data=0x100",
+        "--section-align",
+        ".bss=64",
+        "--section-align=.text=8",
+    ]);
+    assert_eq!(run(&exe).status.code(), Some(34));
+    for (name, align) in [(".data", 0x100), (".bss", 64), (".text", 8)] {
+        let s = section(&exe, name);
+        assert_eq!(s.align, align, "{s:?}");
+        assert_eq!(s.addr % align, 0, "{s:?}");
+    }
+}
+
+#[test]
+fn physical_image_base_numbers_the_load_image() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    // Exits 0 when `__phys_start_mysec` is in the load image at 0x08xxxxxx
+    // and `__start_mysec` where the section runs, at 0x40000000.
+    t.compile(
+        "phys.c",
+        "extern char __phys_start_mysec[], __phys_stop_mysec[], __start_mysec[], __stop_mysec[];\n\
+         __attribute__((section(\"mysec\"), used)) int payload[4] = {1, 2, 3, 4};\n\
+         void _start(void) {\n\
+           long ok = (__stop_mysec - __start_mysec == 16) &&\n\
+                     (__phys_stop_mysec - __phys_start_mysec == 16) &&\n\
+                     ((unsigned long)__phys_start_mysec >> 24 == 0x08) &&\n\
+                     ((unsigned long)__start_mysec >> 24 == 0x40);\n\
+           __asm__ volatile(\"syscall\" : : \"a\"(60), \"D\"(!ok) : \"rcx\", \"r11\", \"memory\");\n\
+           __builtin_unreachable();\n\
+         }\n",
+        &["-O1", "-fno-pic", "-ffreestanding", "-fno-asynchronous-unwind-tables"],
+    );
+    let exe = t.link_ok(&[
+        "--physical-image-base=0x8000000",
+        "--section-order==0x20000000 EHDR PHDR TEXT RODATA =0x40000000 DATA BSS",
+    ]);
+    assert_eq!(run(&exe).status.code(), Some(0));
+    // The image runs far from 0x8000000, so every segment is packed there,
+    // one after another.
+    let l = loads(&exe);
+    assert_eq!(l[0].paddr, 0x800_0000);
+    for pair in l.windows(2) {
+        assert_eq!(pair[1].paddr, pair[0].paddr + pair[0].memsz, "{l:?}");
+    }
+    // Where the image does run at its physical base, every segment stays
+    // in place (p_paddr == p_vaddr) for as long as the gaps are small.
+    t.objects.clear();
+    bare(&mut t);
+    let exe = t.link_ok(&[
+        "-Ttext-segment=0x10000000",
+        "--physical-image-base=0x10000000",
+    ]);
+    assert_eq!(run(&exe).status.code(), Some(34));
+    assert!(loads(&exe).iter().all(|l| l.paddr == l.vaddr));
+}
+
+#[test]
+fn filler_fills_the_gaps_between_sections() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    bare(&mut t);
+    // The gap after the text segment's last section, up to the next page.
+    let gap = |exe: &Path| {
+        let bytes = std::fs::read(exe).unwrap();
+        let text = section(exe, ".text");
+        let end = (text.offset + text.size) as usize;
+        bytes[end..(end + 1).next_multiple_of(PAGE as usize)].to_vec()
+    };
+    let plain = t.link_ok(&[]);
+    assert!(gap(&plain).iter().all(|&b| b == 0));
+    let filled = t.link_ok(&["--filler=0xcc"]);
+    assert_eq!(run(&filled).status.code(), Some(34));
+    let bytes = gap(&filled);
+    assert!(
+        !bytes.is_empty() && bytes.iter().all(|&b| b == 0xcc),
+        "{bytes:x?}"
+    );
+    // Section contents are what they were.
+    let text = section(&filled, ".text");
+    let range = text.offset as usize..(text.offset + text.size) as usize;
+    assert_eq!(
+        std::fs::read(&plain).unwrap()[range.clone()],
+        std::fs::read(&filled).unwrap()[range]
+    );
+}
+
+#[test]
+fn keep_text_section_prefix_keeps_hot_and_cold_code_apart() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let t = TestDir::new();
+    let names = |exe: &Path| -> Vec<String> {
+        sections(exe)
+            .into_iter()
+            .map(|s| s.name)
+            .filter(|n| n.starts_with(".text"))
+            .collect()
+    };
+    let exe = link_via_gcc(&t, "hot.c", HELLO, &["-Wl,-z,keep-text-section-prefix"]);
+    runs_hello(&exe);
+    assert_eq!(names(&exe), [".text", ".text.hot", ".text.unlikely"]);
+    let exe = link_via_gcc(
+        &t,
+        "hot.c",
+        HELLO,
+        &["-Wl,-z,keep-text-section-prefix,-z,nokeep-text-section-prefix"],
+    );
+    runs_hello(&exe);
+    assert_eq!(names(&exe), [".text"]);
+}
+
+#[test]
+fn separate_code_options_decide_the_padding_between_segments() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let t = TestDir::new();
+    let link = |flag: Option<&str>| {
+        let flags: Vec<String> = flag.map(|f| format!("-Wl,-z,{f}")).into_iter().collect();
+        let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+        let exe = link_via_gcc(&t, "sep.c", HELLO, &flags);
+        runs_hello(&exe);
+        let l = loads(&exe);
+        for load in &l {
+            assert_eq!(load.offset % PAGE, load.vaddr % PAGE, "{load:?}");
+        }
+        // Whatever the file does, no two segments share a page in memory.
+        for pair in l.windows(2) {
+            assert!(
+                pair[1].vaddr / PAGE > (pair[0].vaddr + pair[0].memsz - 1) / PAGE,
+                "{l:?}"
+            );
+        }
+        l
+    };
+    // bald's default is -z separate-loadable-segments.
+    for flag in [None, Some("separate-loadable-segments")] {
+        assert!(link(flag).iter().all(|l| l.offset % PAGE == 0), "{flag:?}");
+    }
+    // Only the executable segment is padded in the file.
+    let l = link(Some("separate-code"));
+    let text = l.iter().position(|l| l.flags.contains('E')).unwrap();
+    assert_eq!(l[text].offset % PAGE, 0, "{l:?}");
+    assert_eq!(l[text + 1].offset % PAGE, 0, "{l:?}");
+    assert!(l.iter().any(|l| l.offset % PAGE != 0), "{l:?}");
+    // Nothing is: each segment starts in the file where the last one ended.
+    let l = link(Some("noseparate-code"));
+    for pair in l.windows(2) {
+        assert!(
+            pair[1].offset - (pair[0].offset + pair[0].filesz) < 0x40,
+            "{l:?}"
+        );
+    }
+}
+
+#[test]
+fn rodata_and_ldata_segments_go_where_asked() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let t = TestDir::new();
+    for spelling in [
+        "-Wl,-Trodata-segment=0x800000",
+        "-Wl,-Trodata-segment,0x800000",
+    ] {
+        let exe = link_via_gcc(&t, "ro.c", HELLO, &["-no-pie", spelling]);
+        runs_hello(&exe);
+        let l = loads(&exe);
+        let text = l.iter().position(|l| l.flags == "RE").unwrap();
+        assert_eq!(
+            (l[text + 1].vaddr, l[text + 1].flags.as_str()),
+            (0x80_0000, "R")
+        );
+        assert!(l[text + 2].vaddr > 0x80_0000);
+    }
+    // -mcmodel=medium puts big objects in .lrodata/.ldata/.lbss, which
+    // -Tldata-segment moves, as GNU ld does, leaving .lbss behind .bss.
+    let large = "#include <stdio.h>\n\
+         int big_data[100000] = {1, 2, 3};\n\
+         int big_bss[100000];\n\
+         const int big_ro[100000] = {7};\n\
+         int small = 5;\n\
+         int main(void) {\n\
+           big_bss[5] = big_data[1] + big_ro[0];\n\
+           printf(\"%d %d\\n\", big_bss[5], small);\n\
+           return 0;\n\
+         }\n";
+    let exe = link_via_gcc(
+        &t,
+        "large.c",
+        large,
+        &[
+            "-no-pie",
+            "-mcmodel=medium",
+            "-Wl,-Tldata-segment=0x10000000",
+        ],
+    );
+    assert_eq!(String::from_utf8_lossy(&run(&exe).stdout), "9 5\n");
+    let lrodata = section(&exe, ".lrodata");
+    let ldata = section(&exe, ".ldata");
+    let bss = section(&exe, ".bss");
+    let lbss = section(&exe, ".lbss");
+    assert_eq!(lrodata.addr, 0x1000_0000);
+    assert!(ldata.addr > lrodata.addr);
+    assert!(bss.addr < lbss.addr && lbss.addr < lrodata.addr);
+}

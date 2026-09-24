@@ -508,6 +508,7 @@ fn build_elf_args(
         hash_style,
         compress_debug,
         section_start,
+        mut control,
     } = layout;
     let ElfLinkState {
         retain_symbols,
@@ -607,6 +608,11 @@ fn build_elf_args(
         check_sections,
         emit_relocs,
     } = optimization;
+    control.keep_text_section_prefix = z.keep_text_section_prefix;
+    control.separate_code = z.separate_code;
+    // --section-order lays out an image with no page-aligned RELRO region to
+    // protect, so it turns RELRO off unless -z relro/norelro said otherwise.
+    let relro = z.relro && (control.section_order.is_empty() || z.relro_explicit);
     ElfArgs {
         output_kind,
         layout: LayoutArgs {
@@ -626,13 +632,14 @@ fn build_elf_args(
             magic,
             package_metadata,
             build_id,
-            relro: z.relro,
+            relro,
             eh_frame_hdr,
             now: z.now,
             pack_relative_relocs: z.pack_relative_relocs,
             hash_style,
             compress_debug,
             section_start,
+            control,
             max_page_size: z.max_page_size,
         },
         linking: LinkingArgs {

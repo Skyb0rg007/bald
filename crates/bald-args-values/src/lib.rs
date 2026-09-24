@@ -8,6 +8,7 @@ use bald_elf::{
     DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
     DF_1_NODUMP, DF_1_NOOPEN, DF_1_ORIGIN, DF_ORIGIN,
 };
+use bald_layout_control::SeparateCode;
 
 /// Consume the next option value, retaining the flag in missing-value errors.
 #[inline]
@@ -243,6 +244,8 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "Ttext",
         "Tdata",
         "Tbss",
+        "Trodata-segment",
+        "Tldata-segment",
     ];
     /// Arms spelled with TWO dashes: raise `-x` to `--x`, which is how GNU
     /// spells most of these on a real command line.
@@ -270,6 +273,10 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         // dash and means something else entirely by it.
         "icf",
         "build-id",
+        "section-order",
+        "section-align",
+        "physical-image-base",
+        "filler",
     ];
     /// Values attached with `=` whose single-dash arm accepts them that way.
     const ATTACHED_SINGLE: &[&str] = &[
@@ -277,6 +284,8 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "Tdata",
         "Tbss",
         "Ttext-segment",
+        "Trodata-segment",
+        "Tldata-segment",
         "hash-style",
         "plugin-opt",
     ];
@@ -301,8 +310,10 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
     match kw {
         "execstack" => z.execstack = Some(true),
         "noexecstack" => z.execstack = Some(false),
-        "relro" => z.relro = true,
-        "norelro" => z.relro = false,
+        "relro" | "norelro" => {
+            z.relro = kw == "relro";
+            z.relro_explicit = true;
+        }
         "now" => z.now = true,
         "pack-relative-relocs" => z.pack_relative_relocs = true,
         "lazy" => z.now = false,
@@ -365,16 +376,16 @@ pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
         "norewrite-endbr" => z.flags.cet.rewrite_endbr = false,
         "text" => z.flags.text = true,
         "notext" | "textoff" => z.flags.text = false,
-        // Bald already separates code.
-        "separate-code" => {}
+        "separate-loadable-segments" => z.separate_code = Some(SeparateCode::Loadable),
+        "separate-code" => z.separate_code = Some(SeparateCode::Code),
+        "noseparate-code" => z.separate_code = Some(SeparateCode::Off),
+        "keep-text-section-prefix" => z.keep_text_section_prefix = true,
+        "nokeep-text-section-prefix" => z.keep_text_section_prefix = false,
         // These change segment permissions/layout, synthesized GNU properties,
         // GC roots, or dynamic-symbol policy. None is safe to consume as a
         // compatibility no-op.
-        "noseparate-code"
-        | "execute-only"
+        "execute-only"
         | "rodynamic"
-        | "keep-text-section-prefix"
-        | "nokeep-text-section-prefix"
         | "start-stop-gc"
         | "nostart-stop-gc"
         | "dynamic-undefined-weak"

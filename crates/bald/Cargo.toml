@@ -141,6 +141,10 @@ name = "elf_options"
 path = "tests/elf/options.rs"
 
 [[test]]
+name = "elf_layout_control"
+path = "tests/elf/layout_control.rs"
+
+[[test]]
 name = "elf_ordering_debug"
 path = "tests/elf/ordering_debug.rs"
 

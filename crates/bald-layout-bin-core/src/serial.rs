@@ -1,4 +1,5 @@
-//! Serial binning for small, relocatable, and --unique links.
+//! Serial binning for small, relocatable, --unique, and
+//! -z keep-text-section-prefix links.
 
 use anyhow::{Result, bail};
 
@@ -13,8 +14,8 @@ use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
     SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
     is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
-    is_riscv_attributes_section, name_irrelevant_type, named_by_default_script, output_name_from,
-    section_disposition,
+    is_riscv_attributes_section, kept_text_prefix, name_irrelevant_type, named_by_default_script,
+    output_name_from, section_disposition,
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
@@ -216,6 +217,12 @@ pub(super) fn bin<'link>(
             // the final link kept all of them.
             let mut name = if relocatable {
                 in_name
+            } else if let Some(kept) = opts
+                .keep_text_section_prefix
+                .then(|| kept_text_prefix(in_name))
+                .flatten()
+            {
+                kept
             } else {
                 output_name_from(obj.name, in_name)
             };

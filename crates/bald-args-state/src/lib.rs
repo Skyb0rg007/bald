@@ -154,6 +154,7 @@ pub struct ElfLayoutState {
     pub hash_style: HashStyle,
     pub compress_debug: DebugCompress,
     pub section_start: Vec<(String, u64)>,
+    pub control: bald_layout_control::LayoutControl,
 }
 
 pub struct ElfLinkState {
@@ -318,6 +319,7 @@ impl Default for ElfLayoutState {
             hash_style: HashStyle::Both,
             compress_debug: DebugCompress::None,
             section_start: Vec::new(),
+            control: Default::default(),
         }
     }
 }
@@ -443,6 +445,11 @@ pub struct ZOptions {
     pub max_page_size: Option<u64>,
     pub common_page_size: Option<u64>,
     pub no_section_headers: bool,
+    /// `-z relro`/`-z norelro` was given: `--section-order` turns RELRO
+    /// off only when neither was.
+    pub relro_explicit: bool,
+    pub keep_text_section_prefix: bool,
+    pub separate_code: Option<bald_layout_control::SeparateCode>,
     pub flags: ZFlags,
 }
 
@@ -458,6 +465,9 @@ impl Default for ZOptions {
             max_page_size: None,
             common_page_size: None,
             no_section_headers: false,
+            relro_explicit: false,
+            keep_text_section_prefix: false,
+            separate_code: None,
             flags: ZFlags::default(),
         }
     }

@@ -166,6 +166,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         relocatable: args.elf.output_kind.is_relocatable(),
         image_base: args.common.image_base,
         check_sections: args.elf.optimization.check_sections,
+        control: &args.elf.layout.control,
     };
     let sections = SectionOptions {
         section_order: args.elf.layout.section_order,

@@ -51,6 +51,7 @@ pub struct ImageOptions<'a> {
     pub relocatable: bool,
     pub image_base: Option<u64>,
     pub check_sections: bool,
+    pub control: &'a bald_layout_control::LayoutControl,
 }
 
 /// Input-section selection, ordering, and output-section representation.

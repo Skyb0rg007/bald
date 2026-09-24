@@ -174,6 +174,7 @@ pub fn finish_link_expanded<'link>(
                 warn_common: args.elf.diagnostics.warn_common,
                 just_symbols: &args.elf.linking.just_symbols,
                 script: args.elf.script.script_sections.as_deref(),
+                layout_control: &args.elf.layout.control,
             },
             gc: resolution::GcOptions {
                 enabled: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
