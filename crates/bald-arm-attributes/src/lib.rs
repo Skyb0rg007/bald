@@ -215,10 +215,18 @@ pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<
     let big = inputs
         .first()
         .is_some_and(|section| files[section.file().index()].big_endian);
+    // Objects built with the same flags carry the same bytes, and merging an
+    // input again right after itself changes nothing: skip the parse.
+    let mut previous: Option<&[u8]> = None;
     for &section in inputs {
         let obj = files[section.file().index()];
-        let parsed = parse(obj.section_bytes(section.section().index())?, big)
-            .with_context(|| format!("{}: invalid .ARM.attributes", obj.name))?;
+        let bytes = obj.section_bytes(section.section().index())?;
+        if previous == Some(bytes) {
+            continue;
+        }
+        previous = Some(bytes);
+        let parsed =
+            parse(bytes, big).with_context(|| format!("{}: invalid .ARM.attributes", obj.name))?;
         merge(&mut file, parsed.file, obj.name)?;
         for (vendor, raw) in parsed.vendors {
             vendors.entry(vendor).or_insert(raw);
