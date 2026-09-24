@@ -1,4 +1,5 @@
-//! ppc64 (ELFv2) relocation application.
+//! ppc64 relocation application, for ELFv2 (little-endian) and ELFv1
+//! (big-endian), monomorphized on the ABI.
 //!
 //! A section is applied as a unit, like riscv64's: the TLS rewrites decided
 //! by the scan depend on whether the section carries its sequence markers,
@@ -10,11 +11,14 @@
 //! two instructions that derive r2 from r12, because the caller's r2 is
 //! already right. A `bl` that reaches another module goes through a stub
 //! that saves r2 in the caller's frame, and the `nop` the compiler left after
-//! the call becomes the `ld r2, 24(r1)` that restores it.
+//! the call becomes the `ld r2, 24(r1)` that restores it. ELFv1 has no local
+//! entry points; its calls name the callee's descriptor, branch to the code
+//! the descriptor points at, and restore r2 from `40(r1)`.
 
 mod tls;
 
 use anyhow::{Result, bail};
+use bald_elf::Arch;
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::*;
 use bald_input_types::{InputSymbolId, ObjectFile, SectionId, SymbolId};
@@ -28,22 +32,38 @@ use bald_reloc_scan_ppc64::{
 };
 use bald_resolve_types::Resolution;
 
-pub(crate) fn read16(b: &[u8], o: usize) -> u16 {
-    u16::from_le_bytes([b[o], b[o + 1]])
+// Fields in the ABI's byte order. A 16-bit field's relocation names the
+// halfword itself — the instruction's first in little-endian, its second in
+// big-endian — so a rewrite of the whole instruction starts at `insn(off)`.
+#[inline(always)]
+pub(crate) fn read16<A: Abi>(b: &[u8], o: usize) -> u16 {
+    A::get16(&b[o..o + 2])
 }
-pub(crate) fn write16(b: &mut [u8], o: usize, v: u16) {
-    b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+#[inline(always)]
+pub(crate) fn write16<A: Abi>(b: &mut [u8], o: usize, v: u16) {
+    A::put16(&mut b[o..o + 2], v);
 }
-pub(crate) fn read32(b: &[u8], o: usize) -> u32 {
-    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+#[inline(always)]
+pub(crate) fn read32<A: Abi>(b: &[u8], o: usize) -> u32 {
+    A::get32(&b[o..o + 4])
 }
-pub(crate) fn write32(b: &mut [u8], o: usize, v: u32) {
-    b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+#[inline(always)]
+pub(crate) fn write32<A: Abi>(b: &mut [u8], o: usize, v: u32) {
+    A::put32(&mut b[o..o + 4], v);
+}
+#[inline(always)]
+fn write64<A: Abi>(b: &mut [u8], o: usize, v: i64) {
+    A::put64(&mut b[o..o + 8], v as u64);
+}
+/// The instruction a 16-bit field at `off` belongs to.
+#[inline(always)]
+pub(crate) const fn insn(off: usize) -> usize {
+    off & !3
 }
 /// Store a DS-form displacement, keeping the two low bits that select the
 /// instruction.
-fn write_ds(b: &mut [u8], o: usize, v: u64) {
-    write16(b, o, (read16(b, o) & 3) | (v as u16 & 0xfffc));
+fn write_ds<A: Abi>(b: &mut [u8], o: usize, v: u64) {
+    write16::<A>(b, o, (read16::<A>(b, o) & 3) | (v as u16 & 0xfffc));
 }
 
 /// How many bytes a relocation touches at its offset, for the bounds check
@@ -150,7 +170,7 @@ impl Section<'_, '_> {
     }
 }
 
-/// Apply every relocation of one input section.
+/// Apply every relocation of one input section, in the link's ABI.
 pub fn apply_section<'link>(
     job: &Job,
     dst: &mut [u8],
@@ -158,6 +178,20 @@ pub fn apply_section<'link>(
     resolution: &Resolution<'link>,
     layout: &RelocationLayout<'_, 'link>,
     _src: &'link [u8],
+) -> Result<()> {
+    if layout.arch == Arch::Ppc64V1 {
+        apply_in::<V1>(job, dst, obj, resolution, layout)
+    } else {
+        apply_in::<V2>(job, dst, obj, resolution, layout)
+    }
+}
+
+fn apply_in<'link, A: Abi>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &RelocationLayout<'_, 'link>,
 ) -> Result<()> {
     let shndx = job.section.section().index();
     let relas = obj.relas_for(shndx)?;
@@ -179,7 +213,9 @@ pub fn apply_section<'link>(
                 let plt = &layout.outsecs[dynamic.plt_sec?.index()];
                 Some((plt.addr + dynamic.plt_header_size, dynamic.plt_map))
             }),
-        ),
+            A::V1,
+        )
+        .with_files(layout.files),
     };
     let mut has_markers: Option<bool> = None;
     let mut relaxed_call = None;
@@ -210,65 +246,67 @@ pub fn apply_section<'link>(
             Ok(())
         };
         match rtype {
-            R_PPC64_ADDR64 => {
+            // `R_PPC64_TOC` is an ELFv1 descriptor's TOC word, which names
+            // `.TOC.` since the object was read.
+            R_PPC64_ADDR64 | R_PPC64_TOC => {
                 let v = s.value_of(rela, sym)?;
-                dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                write64::<A>(dst, off, v);
             }
             R_PPC64_ADDR32 => {
                 let v = s.value_of(rela, sym)?;
                 if u32::try_from(v).is_err() && i32::try_from(v).is_err() {
                     return Err(s.err(rtype, sym, "is out of range"));
                 }
-                write32(dst, off, v as u32);
+                write32::<A>(dst, off, v as u32);
             }
             R_PPC64_REL32 => {
                 let v = s.value_of(rela, sym)? - p;
                 if i32::try_from(v).is_err() {
                     return Err(s.err(rtype, sym, "is out of range"));
                 }
-                write32(dst, off, v as u32);
+                write32::<A>(dst, off, v as u32);
             }
             R_PPC64_REL64 => {
                 let v = s.value_of(rela, sym)? - p;
-                dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                write64::<A>(dst, off, v);
             }
             R_PPC64_DTPREL64 => {
                 let v = s.value_of(rela, sym)? - s.dtp;
-                dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                write64::<A>(dst, off, v);
             }
             R_PPC64_TPREL64 => {
                 let v = s.value_of(rela, sym)? - s.tp;
-                dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                write64::<A>(dst, off, v);
             }
             R_PPC64_REL24 | R_PPC64_REL24_NOTOC => {
                 if relaxed_call == Some(rela.r_offset) {
                     continue;
                 }
-                apply_call(&s, dst, rela, sym, p)?;
+                apply_call::<A>(&s, dst, rela, sym, p)?;
             }
             R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
                 let v = s.value_of(rela, sym)? - p;
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "branch is out of range"));
                 }
-                let insn = read32(dst, off);
-                write32(dst, off, (insn & !0xfffc) | (v as u32 & 0xfffc));
+                let insn = read32::<A>(dst, off);
+                write32::<A>(dst, off, (insn & !0xfffc) | (v as u32 & 0xfffc));
             }
             R_PPC64_ADDR14 | R_PPC64_ADDR14_BRTAKEN | R_PPC64_ADDR14_BRNTAKEN => {
                 let v = s.value_of(rela, sym)?;
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "is out of range"));
                 }
-                let insn = read32(dst, off);
-                write32(dst, off, (insn & !0xfffc) | (v as u32 & 0xfffc));
+                let insn = read32::<A>(dst, off);
+                write32::<A>(dst, off, (insn & !0xfffc) | (v as u32 & 0xfffc));
             }
             R_PPC64_ADDR24 => {
                 let v = s.value_of(rela, sym)?;
                 if !(-(1 << 25)..(1 << 25)).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "is out of range"));
                 }
-                let insn = read32(dst, off);
-                write32(dst, off, (insn & !0x03ff_fffc) | (v as u32 & 0x03ff_fffc));
+                let insn = read32::<A>(dst, off);
+                write32::<A>(dst, off, (insn & !0x03ff_fffc) | (v as u32 & 0x03ff_fffc));
             }
             R_PPC64_ENTRY
             | R_PPC64_PLTSEQ
@@ -279,19 +317,19 @@ pub fn apply_section<'link>(
             // 34-bit PC-relative and TP/DTP-relative forms (Power10).
             R_PPC64_PCREL34 => {
                 let v = s.value_of(rela, sym)? - p;
-                put34(&s, dst, off, v, rtype, sym)?;
+                put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
             R_PPC64_GOT_PCREL34 | R_PPC64_PLT_PCREL34 | R_PPC64_PLT_PCREL34_NOTOC => {
                 let v = s.slot(sym, GotEntry::Addr)? + rela.r_addend - p;
-                put34(&s, dst, off, v, rtype, sym)?;
+                put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
             R_PPC64_TPREL34 => {
                 let v = s.value_of(rela, sym)? - s.tp;
-                put34(&s, dst, off, v, rtype, sym)?;
+                put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
             R_PPC64_DTPREL34 => {
                 let v = s.value_of(rela, sym)? - s.dtp;
-                put34(&s, dst, off, v, rtype, sym)?;
+                put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
             // TLS: the forms the scan chose, rewritten or relocated.
             R_PPC64_GOT_TLSGD16
@@ -300,7 +338,7 @@ pub fn apply_section<'link>(
             | R_PPC64_GOT_TLSGD16_HA
             | R_PPC64_GOT_TLSGD_PCREL34 => {
                 let form = gd_form(layout.shared, s.interposable(sym), markers());
-                tls::general_dynamic(&s, dst, rela, sym, p, form)?;
+                tls::general_dynamic::<A>(&s, dst, rela, sym, p, form)?;
             }
             R_PPC64_GOT_TLSLD16
             | R_PPC64_GOT_TLSLD16_LO
@@ -308,19 +346,19 @@ pub fn apply_section<'link>(
             | R_PPC64_GOT_TLSLD16_HA
             | R_PPC64_GOT_TLSLD_PCREL34 => {
                 let form = ld_form(layout.shared, markers());
-                tls::local_dynamic(&s, dst, rela, sym, p, form)?;
+                tls::local_dynamic::<A>(&s, dst, rela, sym, p, form)?;
             }
             R_PPC64_TLSGD => {
                 let form = gd_form(layout.shared, s.interposable(sym), markers());
                 if form != TlsForm::Keep {
                     relaxed_call = Some(insn as u64);
-                    tls::gd_call(&s, dst, rela, sym, form, pcrel_marker(relas, index))?;
+                    tls::gd_call::<A>(&s, dst, rela, sym, form, pcrel_marker(relas, index))?;
                 }
             }
             R_PPC64_TLSLD => {
                 if ld_form(layout.shared, markers()) != TlsForm::Keep {
                     relaxed_call = Some(insn as u64);
-                    tls::ld_call(dst, rela, pcrel_marker(relas, index));
+                    tls::ld_call::<A>(dst, rela, pcrel_marker(relas, index));
                 }
             }
             R_PPC64_GOT_TPREL16_HA
@@ -334,7 +372,7 @@ pub fn apply_section<'link>(
                 } else {
                     ie_form(layout.shared, s.interposable(sym))
                 };
-                tls::initial_exec(&s, dst, rela, sym, p, form)?;
+                tls::initial_exec::<A>(&s, dst, rela, sym, p, form)?;
             }
             _ => {
                 // The 16-bit halves: a value, then the half the type names.
@@ -397,7 +435,7 @@ pub fn apply_section<'link>(
                     R_PPC64_ADDR16 | R_PPC64_TOC16 | R_PPC64_REL16 | R_PPC64_GOT16
                     | R_PPC64_TPREL16 | R_PPC64_DTPREL16 => {
                         check16(v)?;
-                        write16(dst, off, lo(u));
+                        write16::<A>(dst, off, lo(u));
                     }
                     R_PPC64_ADDR16_DS | R_PPC64_TOC16_DS | R_PPC64_GOT16_DS
                     | R_PPC64_TPREL16_DS | R_PPC64_DTPREL16_DS => {
@@ -405,7 +443,7 @@ pub fn apply_section<'link>(
                         if v & 3 != 0 {
                             return Err(s.err(rtype, sym, "is not 4-byte aligned"));
                         }
-                        write_ds(dst, off, u);
+                        write_ds::<A>(dst, off, u);
                     }
                     R_PPC64_ADDR16_LO_DS
                     | R_PPC64_TOC16_LO_DS
@@ -416,11 +454,11 @@ pub fn apply_section<'link>(
                         if v & 3 != 0 {
                             return Err(s.err(rtype, sym, "is not 4-byte aligned"));
                         }
-                        write_ds(dst, off, u);
+                        write_ds::<A>(dst, off, u);
                     }
                     R_PPC64_ADDR16_LO | R_PPC64_TOC16_LO | R_PPC64_REL16_LO | R_PPC64_GOT16_LO
                     | R_PPC64_PLT16_LO | R_PPC64_TPREL16_LO | R_PPC64_DTPREL16_LO => {
-                        write16(dst, off, lo(u))
+                        write16::<A>(dst, off, lo(u))
                     }
                     R_PPC64_ADDR16_HI
                     | R_PPC64_TOC16_HI
@@ -431,7 +469,7 @@ pub fn apply_section<'link>(
                     | R_PPC64_DTPREL16_HI
                     | R_PPC64_ADDR16_HIGH
                     | R_PPC64_TPREL16_HIGH
-                    | R_PPC64_DTPREL16_HIGH => write16(dst, off, hi(u)),
+                    | R_PPC64_DTPREL16_HIGH => write16::<A>(dst, off, hi(u)),
                     R_PPC64_ADDR16_HA
                     | R_PPC64_TOC16_HA
                     | R_PPC64_REL16_HA
@@ -441,17 +479,17 @@ pub fn apply_section<'link>(
                     | R_PPC64_DTPREL16_HA
                     | R_PPC64_ADDR16_HIGHA
                     | R_PPC64_TPREL16_HIGHA
-                    | R_PPC64_DTPREL16_HIGHA => write16(dst, off, ha(u)),
+                    | R_PPC64_DTPREL16_HIGHA => write16::<A>(dst, off, ha(u)),
                     R_PPC64_ADDR16_HIGHER | R_PPC64_TPREL16_HIGHER | R_PPC64_DTPREL16_HIGHER => {
-                        write16(dst, off, higher(u))
+                        write16::<A>(dst, off, higher(u))
                     }
                     R_PPC64_ADDR16_HIGHERA | R_PPC64_TPREL16_HIGHERA | R_PPC64_DTPREL16_HIGHERA => {
-                        write16(dst, off, highera(u))
+                        write16::<A>(dst, off, highera(u))
                     }
                     R_PPC64_ADDR16_HIGHEST | R_PPC64_TPREL16_HIGHEST | R_PPC64_DTPREL16_HIGHEST => {
-                        write16(dst, off, highest(u))
+                        write16::<A>(dst, off, highest(u))
                     }
-                    _ => write16(dst, off, highesta(u)),
+                    _ => write16::<A>(dst, off, highesta(u)),
                 }
             }
         }
@@ -460,7 +498,7 @@ pub fn apply_section<'link>(
 }
 
 /// Patch a prefixed instruction's 34-bit field after its range check.
-pub(crate) fn put34(
+pub(crate) fn put34<A: Abi>(
     s: &Section<'_, '_>,
     dst: &mut [u8],
     off: usize,
@@ -471,17 +509,29 @@ pub(crate) fn put34(
     if !fits34(v) {
         return Err(s.err(rtype, sym, &format!("is out of range: {v:#x}")));
     }
-    patch34(&mut dst[off..off + 8], v as u64);
+    patch34::<A>(&mut dst[off..off + 8], v as u64);
     Ok(())
 }
 
 /// A `bl`: to the target's local entry point in this module, or to a stub
 /// that saves r2 — whose caller then reloads it where the `nop` was.
-fn apply_call(s: &Section<'_, '_>, dst: &mut [u8], rela: &Rela, sym: usize, p: i64) -> Result<()> {
+fn apply_call<A: Abi>(
+    s: &Section<'_, '_>,
+    dst: &mut [u8],
+    rela: &Rela,
+    sym: usize,
+    p: i64,
+) -> Result<()> {
     let rtype = rela.rtype();
     let off = rela.r_offset as usize;
     let file = s.job.section.file().index();
-    let value = s.value_of(rela, sym)? as u64;
+    let mut value = s.value_of(rela, sym)? as u64;
+    // ELFv1: the symbol is the callee's descriptor; branch to its code.
+    if A::V1
+        && let Some(code) = s.calls.code_address(file, s.obj, sym, rela.r_addend)?
+    {
+        value = code;
+    }
     let Some(plan) = s.calls.plan(file, s.obj, rela, sym, value) else {
         return Err(s.err(
             rtype,
@@ -506,12 +556,12 @@ fn apply_call(s: &Section<'_, '_>, dst: &mut [u8], rela: &Rela, sym: usize, p: i
     if !(-(1 << 25)..(1 << 25)).contains(&v) || v & 3 != 0 {
         return Err(s.err(rtype, sym, &format!("branch is out of range: {v:#x}")));
     }
-    let insn = read32(dst, off);
-    write32(dst, off, (insn & !0x03ff_fffc) | (v as u32 & 0x03ff_fffc));
+    let insn = read32::<A>(dst, off);
+    write32::<A>(dst, off, (insn & !0x03ff_fffc) | (v as u32 & 0x03ff_fffc));
     // A tail call (`b`) has no slot and needs none: the stub saved the r2
     // its caller's caller will reload.
-    if plan.restore_r2 && off + 8 <= dst.len() && read32(dst, off + 4) == NOP {
-        write32(dst, off + 4, LD_R2_24_R1);
+    if plan.restore_r2 && off + 8 <= dst.len() && read32::<A>(dst, off + 4) == NOP {
+        write32::<A>(dst, off + 4, A::RESTORE_R2);
     }
     Ok(())
 }

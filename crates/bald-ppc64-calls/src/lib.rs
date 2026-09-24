@@ -1,20 +1,25 @@
 //! The ppc64 call plan of each `bl` in a laid-out link: the one view both
 //! the thunk planner and the relocation writer ask, so the thunks planned
 //! are the thunks the calls take.
+//!
+//! In ELFv1 a function symbol names its descriptor in `.opd`, so a call
+//! first finds the code the descriptor points at: the value of the
+//! descriptor's own `R_PPC64_ADDR64`, in whichever file defines it.
 
 use anyhow::Result;
 use bald_elf::{STT_GNU_IFUNC, STT_SECTION};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
-    R_PPC64_REL24, R_PPC64_REL24_NOTOC, R_PPC64_TLSGD, R_PPC64_TLSLD, iplt_count, iplt_notoc_shift,
-    iplt_toc_shift, plt_notoc_shift,
+    R_PPC64_ADDR64, R_PPC64_REL24, R_PPC64_REL24_NOTOC, R_PPC64_TLSGD, R_PPC64_TLSLD,
+    V1_DESCRIPTOR, iplt_count, iplt_notoc_shift, iplt_toc_shift, plt_notoc_shift,
 };
-use bald_input_types::{GlobalId, ObjectFile, SymbolId, SymbolValue};
+use bald_input_types::{FileRef, GlobalId, ObjectFile, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{PLT_ENTRY_SIZE, PltSlotId};
 use bald_reloc_scan::{GF_IFUNC, GF_INTERPOSABLE};
 use bald_reloc_scan_ppc64::calls::{CallPlan, CallSite, plan_call};
 use bald_reloc_scan_ppc64::{TlsForm, gd_form, ld_form, marker_insn, section_has_tls_markers};
+use bald_resolve_types::Definition;
 use bald_resolve_types::Resolution;
 use rustc_hash::FxHashMap;
 
@@ -36,6 +41,9 @@ pub struct Calls<'a, 'link> {
     pub plt: Option<PltStubs<'a>>,
     /// `.iplt`'s address and IFUNC count.
     pub iplt: Option<(u64, u64)>,
+    /// ELFv1: the input objects, to read a callee's descriptor wherever it
+    /// is defined, and `.igot`'s address (an IFUNC's value is its slot).
+    pub v1: Option<(&'a [FileRef<'link>], u64)>,
 }
 
 impl<'a, 'link> Calls<'a, 'link> {
@@ -47,11 +55,16 @@ impl<'a, 'link> Calls<'a, 'link> {
         shared: bool,
         outsecs: &[OutputSection],
         plt: Option<(u64, &'a FxHashMap<GlobalId, PltSlotId>)>,
+        v1: bool,
     ) -> Self {
-        let iplt = outsecs
-            .iter()
-            .find(|section| &*section.name == b".iplt")
-            .map(|section| (section.addr, iplt_count(section.size)));
+        let find = |name: &[u8]| outsecs.iter().find(|section| &*section.name == name);
+        let iplt = find(b".iplt").map(|section| {
+            let count = match v1 {
+                true => bald_elf_ppc64::v1_iplt_count(section.size),
+                false => iplt_count(section.size),
+            };
+            (section.addr, count)
+        });
         Calls {
             resolution,
             values,
@@ -59,7 +72,84 @@ impl<'a, 'link> Calls<'a, 'link> {
             shared,
             plt: plt.map(|(first, map)| PltStubs { first, map }),
             iplt,
+            v1: v1.then(|| (&[][..], find(b".igot").map_or(0, |igot| igot.addr))),
         }
+    }
+
+    /// The input objects an ELFv1 call reads its callee's descriptor from.
+    pub fn with_files(self, files: &'a [FileRef<'link>]) -> Self {
+        Calls {
+            v1: self.v1.map(|(_, igot)| (files, igot)),
+            ..self
+        }
+    }
+
+    /// ELFv1: where a call to `sym` plus `addend` branches when `sym` names
+    /// a function's descriptor in `.opd` — the value of the descriptor's
+    /// `R_PPC64_ADDR64`, plus the addend (a section symbol's addend picks
+    /// the descriptor instead). `None` when `sym` is no descriptor: a label
+    /// in code, an import, an IFUNC (whose value is its `.igot` slot).
+    pub fn code_address(
+        &self,
+        file: usize,
+        obj: &ObjectFile,
+        sym: usize,
+        addend: i64,
+    ) -> Result<Option<u64>> {
+        let Some((files, _)) = self.v1 else {
+            return Ok(None);
+        };
+        let (def_file, def_obj, def_sym) = if sym >= obj.first_global {
+            let global = self.global(file, obj, sym);
+            match global.map(|g| self.resolution.globals[g.index()].def) {
+                Some(Definition::Section(r)) => match files.get(r.file.index()) {
+                    Some(def) => (r.file.index(), *def, r.sym.index()),
+                    None => return Ok(None),
+                },
+                _ => return Ok(None),
+            }
+        } else {
+            (file, obj, sym)
+        };
+        let symbol = &def_obj.symbols[def_sym];
+        if symbol.sym_type() == STT_GNU_IFUNC {
+            return Ok(None);
+        }
+        let Some(shndx) = def_obj.sym_real_section(def_sym).map(|s| s.index()) else {
+            return Ok(None);
+        };
+        if def_obj.section_name(&def_obj.sections[shndx]) != b".opd" {
+            return Ok(None);
+        }
+        let (at, extra) = match symbol.sym_type() {
+            STT_SECTION => (symbol.st_value.wrapping_add(addend as u64), 0),
+            _ => (symbol.st_value, addend),
+        };
+        let relas = def_obj.relas_for(shndx)?;
+        // Split `.opd` sections are sorted; a whole one may not be.
+        let first = relas.partition_point(|r| r.r_offset < at);
+        let Some(rela) = relas[first..]
+            .iter()
+            .take_while(|r| r.r_offset == at)
+            .chain(relas)
+            .find(|r| r.r_offset == at && r.rtype() == R_PPC64_ADDR64)
+        else {
+            anyhow::bail!(
+                "{}: a call names `{}`, which is no function descriptor in {}'s .opd",
+                obj.name,
+                String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym])),
+                def_obj.name
+            );
+        };
+        let target = SymbolId::from_u32(rela.sym()).index();
+        let code = self.values[def_file]
+            .get(target)
+            .and_then(|value| value.get())
+            .unwrap_or(0);
+        Ok(Some(
+            code.wrapping_add(rela.r_addend as u64)
+                .wrapping_add(extra as u64),
+        ))
     }
 
     fn global(&self, file: usize, obj: &ObjectFile, sym: usize) -> Option<GlobalId> {
@@ -100,9 +190,14 @@ impl<'a, 'link> Calls<'a, 'link> {
         } else {
             symbol.sym_type() == STT_GNU_IFUNC
         };
-        // An IFUNC's value is its `.iplt` address stub.
+        // An IFUNC's value is its `.iplt` address stub — or in ELFv1 its
+        // `.igot` descriptor slot, whose call stub is at the same index.
         let stubs = plt.or_else(|| {
-            let (_, count) = self.iplt.filter(|_| ifunc)?;
+            let (iplt, count) = self.iplt.filter(|_| ifunc)?;
+            if let Some((_, igot)) = self.v1 {
+                let stub = iplt + 16 * (value.wrapping_sub(igot) / V1_DESCRIPTOR);
+                return Some((stub, stub));
+            }
             Some((
                 value + iplt_toc_shift(count),
                 value + iplt_notoc_shift(count),
@@ -158,7 +253,9 @@ impl<'a, 'link> Calls<'a, 'link> {
                     let Some(value) = values[sym].get() else {
                         continue;
                     };
-                    let value = (value as i64 + rela.r_addend) as u64;
+                    let value = self
+                        .code_address(file, obj, sym, rela.r_addend)?
+                        .unwrap_or((value as i64 + rela.r_addend) as u64);
                     let Some(plan) = self.plan(file, obj, rela, sym, value) else {
                         continue;
                     };

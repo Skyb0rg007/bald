@@ -1,7 +1,7 @@
 //! Shared output-copy and relocation-application job descriptions.
 
 use bald_elf::Arch;
-use bald_input_types::{GlobalId, InputSectionId, SymbolValue};
+use bald_input_types::{FileRef, GlobalId, InputSectionId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
 use bald_layout_placement::Placement;
@@ -192,6 +192,10 @@ pub struct RelocationLayout<'a, 'link> {
     /// does not answer (ppc64: is the call bound through a stub, and where
     /// is the local entry point).
     pub global_flags: &'a [u8],
+    /// The input objects, for a ppc64 ELFv1 call, which reads its callee's
+    /// descriptor in the file that defines it. Empty unless the writer of
+    /// allocated sections set it.
+    pub files: &'a [FileRef<'link>],
 }
 
 impl<'a, 'link> RelocationLayout<'a, 'link> {
@@ -231,6 +235,12 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 layout.sections.outsecs[dynamic.layout.dynamic_sec.index()].addr
             }),
             global_flags: &layout.relocations.global_flags,
+            files: &[],
         }
+    }
+
+    /// The same, with the input objects a ppc64 ELFv1 call reads.
+    pub fn with_files(self, files: &'a [FileRef<'link>]) -> Self {
+        Self { files, ..self }
     }
 }

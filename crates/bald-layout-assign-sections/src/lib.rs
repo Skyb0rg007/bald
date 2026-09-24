@@ -621,6 +621,7 @@ pub fn prepare<'link>(
         | Arch::LoongArch64
         | Arch::LoongArch32
         | Arch::Ppc64
+        | Arch::Ppc64V1
         | Arch::S390x
         | Arch::Sparc64
         | Arch::M68k => opts.arch.default_image_base(),

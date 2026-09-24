@@ -68,7 +68,8 @@ pub(super) fn write_iplt(
     // ARM, LoongArch and ppc64 keep them in .rela.dyn (see the layout's
     // IFUNC routing).
     if layout.iplt_resolvers.is_empty()
-        || matches!(layout.arch, Arch::Arm | Arch::Ppc64 | Arch::Sparc64)
+        || matches!(layout.arch, Arch::Arm | Arch::Sparc64)
+        || layout.arch.is_ppc64()
         || layout.arch.is_loongarch()
     {
         return Ok(());
@@ -141,6 +142,9 @@ pub(super) fn write_dynamic(
             relocation,
         )?;
     }
+    if layout.arch == Arch::Ppc64V1 {
+        write_ifunc_records(out, layout, dynamic, &mut symbolic_offset)?;
+    }
     Ok(())
 }
 
@@ -186,12 +190,28 @@ fn write_imports_and_ifuncs(
             },
         )?;
     }
+    // ELFv1's `R_PPC64_JMP_IREL` is not held back for the other records the
+    // way glibc holds back `R_PPC64_IRELATIVE`, so a resolver that reads a
+    // relocated pointer needs its records last; see `write_dynamic`.
+    if layout.arch != Arch::Ppc64V1 {
+        write_ifunc_records(out, layout, dynamic, offset)?;
+    }
+    Ok(())
+}
+
+fn write_ifunc_records(
+    out: &mut [u8],
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
+    offset: &mut usize,
+) -> Result<()> {
     // A static PIE has no loader or JMPREL reader, so its IFUNC records ride
     // in `.rela.dyn`, where startup's own relocation loop finds them.
     // So do ARM's and LoongArch's, whose loaders cannot apply IRELATIVE
     // from JMPREL, and ppc64's, whose loader never reads JMPREL for them.
     if (dynamic.rela_plt_sec.is_none()
-        || matches!(layout.arch, Arch::Arm | Arch::Ppc64 | Arch::Sparc64)
+        || matches!(layout.arch, Arch::Arm | Arch::Sparc64)
+        || layout.arch.is_ppc64()
         || layout.arch.is_loongarch())
         && !layout.iplt_resolvers.is_empty()
     {
@@ -199,7 +219,11 @@ fn write_imports_and_ifuncs(
             return Ok(());
         };
         let igot = &layout.outsecs[ifunc_sections.igot.index()];
-        let word_size = layout.arch.word_size();
+        // An ELFv1 slot is a descriptor (`R_PPC64_JMP_IREL`).
+        let word_size = match layout.arch {
+            Arch::Ppc64V1 => bald_elf_ppc64::V1_DESCRIPTOR,
+            _ => layout.arch.word_size(),
+        };
         for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
             put_reloc(
                 out,

@@ -22,6 +22,7 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-layout-dyn-got = { path = "../bald-layout-dyn-got" }
+bald-layout-dyn-init = { path = "../bald-layout-dyn-init" }
 bald-layout-dyn-info = { path = "../bald-layout-dyn-info" }
 bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
 bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }

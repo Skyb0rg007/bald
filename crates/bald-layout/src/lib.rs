@@ -110,7 +110,7 @@ where
                     .aarch64_branch_range
                     .min(bald_elf_arm::branch::THUNK_RANGE),
                 // A ppc64 `bl` reaches ±32 MiB.
-                Arch::Ppc64 => inputs.options.target.aarch64_branch_range.min(1 << 25),
+                arch if arch.is_ppc64() => inputs.options.target.aarch64_branch_range.min(1 << 25),
                 _ => inputs.options.target.aarch64_branch_range,
             },
             errata: match inputs.options.image.relocatable {
@@ -213,7 +213,7 @@ fn compute_inner<'link>(
     )?;
     // Thunk retries reuse binning and shape. Only an image at least half a
     // branch range long can contain an out-of-range call.
-    let long = matches!(retry.arch, Arch::Aarch64 | Arch::Arm | Arch::Ppc64)
+    let long = thunked(retry.arch)
         && prepared
             .bin
             .outsecs
@@ -280,7 +280,7 @@ fn compute_inner<'link>(
             },
         );
     }
-    if !matches!(retry.arch, Arch::Aarch64 | Arch::Arm | Arch::Ppc64) {
+    if !thunked(retry.arch) {
         return Ok(layout);
     }
     let mut patches = errata::Patches::default();
@@ -451,7 +451,7 @@ fn thunk_layout<'link>(
         2 => ((v.target & !(1 << 63 | 3)) as i64 - (v.address + 4) as i64).abs() >= 1 << 25,
         _ => false,
     };
-    if layout.target.arch == Arch::Ppc64
+    if layout.target.arch.is_ppc64()
         && let Some(bad) = layout.relocations.veneers.iter().find(unwritable)
     {
         return Err(bald_error::unsupported(format!(
@@ -460,6 +460,11 @@ fn thunk_layout<'link>(
         )));
     }
     Ok(layout)
+}
+
+/// Targets whose calls may need range-extension thunks.
+fn thunked(arch: Arch) -> bool {
+    matches!(arch, Arch::Aarch64 | Arch::Arm) || arch.is_ppc64()
 }
 
 fn veneer_view<'view, 'link>(
@@ -478,7 +483,7 @@ fn veneer_view<'view, 'link>(
                 .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
             shared: layout.dynamic.shared,
         }),
-        ppc64: (layout.target.arch == Arch::Ppc64).then(|| {
+        ppc64: layout.target.arch.is_ppc64().then(|| {
             bald_ppc64_calls::Calls::new(
                 resolution,
                 &layout.symbols.values,
@@ -490,6 +495,7 @@ fn veneer_view<'view, 'link>(
                     let code = &layout.sections.outsecs[plt.code.index()];
                     Some((code.addr + plt.header_size, &dynamic.metadata.plt_map))
                 }),
+                layout.target.arch == Arch::Ppc64V1,
             )
         }),
     }

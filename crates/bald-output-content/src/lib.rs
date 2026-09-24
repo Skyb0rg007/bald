@@ -49,8 +49,8 @@ pub struct ContentLayout<'a, 'link> {
 }
 
 impl<'a, 'link> ContentLayout<'a, 'link> {
-    pub fn from_layout(layout: &'a Layout<'link>) -> Self {
-        let relocation = RelocationLayout::from_layout(layout);
+    pub fn from_layout(layout: &'a Layout<'link>, files: &'a [FileRef<'link>]) -> Self {
+        let relocation = RelocationLayout::from_layout(layout).with_files(files);
         Self {
             relocation,
             icf_folded: &layout.sections.icf_folded,

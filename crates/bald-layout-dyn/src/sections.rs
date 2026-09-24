@@ -1,8 +1,7 @@
 use bald_elf::{
-    Arch, DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DF_STATIC_TLS, DF_SYMBOLIC, DF_TEXTREL, SHF_ALLOC,
-    SHF_EXECINSTR, SHF_WRITE, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH,
-    SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_PROGBITS, SHT_REL, SHT_RELA,
-    SHT_RELR, SHT_STRTAB,
+    Arch, DF_TEXTREL, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_ANDROID_RELR, SHT_DYNAMIC,
+    SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH,
+    SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
 };
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::sym_size;
@@ -17,6 +16,8 @@ use bald_layout_types::GotTarget;
 use bald_layout_types::IpltTable;
 use bald_layout_types::PltSections;
 use bald_resolve_types::{Definition, Resolution};
+
+use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini};
 
 use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
 use bald_layout_dyn_got::IfuncRouting;
@@ -62,24 +63,6 @@ struct RelocationSections {
 struct PltLayout {
     relocations: Option<OutputSectionId>,
     sections: Option<PltSections>,
-}
-
-struct InitFiniLayout {
-    init: Option<OutputSectionId>,
-    fini: Option<OutputSectionId>,
-    init_name: Option<Vec<u8>>,
-    fini_name: Option<Vec<u8>>,
-    init_array: Option<OutputSectionId>,
-    fini_array: Option<OutputSectionId>,
-}
-
-impl InitFiniLayout {
-    fn tag_count(&self) -> u64 {
-        u64::from(self.init_name.is_some() || self.init.is_some())
-            + u64::from(self.fini_name.is_some() || self.fini.is_some())
-            + u64::from(self.init_array.is_some()) * 2
-            + u64::from(self.fini_array.is_some()) * 2
-    }
 }
 
 pub(super) fn configure_dynamic_sections(
@@ -135,7 +118,7 @@ pub(super) fn configure_dynamic_sections(
         opts.arch,
         opts.ibt_plt,
     );
-    let init_fini = configure_init_fini(outsecs, resolution, opts.init, opts.fini);
+    let init_fini = configure_init_fini(outsecs, resolution, opts.init, opts.fini, opts.arch);
     let (dt_flags, dt_flags_1) = configure_dynamic_flags(
         got,
         opts.shared,
@@ -160,8 +143,14 @@ pub(super) fn configure_dynamic_sections(
         word,
         opts.shared,
         opts.rodynamic,
-        // Plus ppc64's DT_PPC64_GLINK (lazy binding needs it) and DT_PPC64_OPT.
-        opts.spare_dynamic_tags + 2 * u64::from(opts.arch == Arch::Ppc64 && plt.sections.is_some()),
+        // Plus ppc64's DT_PPC64_GLINK (lazy binding needs it) and ELFv2's
+        // DT_PPC64_OPT.
+        opts.spare_dynamic_tags
+            + match opts.arch {
+                Arch::Ppc64 => 2,
+                Arch::Ppc64V1 => 1,
+                _ => 0,
+            } * u64::from(plt.sections.is_some()),
     );
 
     DynInfo {
@@ -416,6 +405,7 @@ fn configure_plt_relocations(
         // ppc64's header carries a lazy-binding stub per entry, and its call
         // stubs are repeated for Power10 callers after the ordinary ones.
         Arch::Ppc64 => bald_elf_ppc64::plt_header_size(plt_count),
+        Arch::Ppc64V1 => bald_elf_ppc64::v1_plt_header_size(plt_count),
         _ => arch.plt0_size() + stub,
     };
     section.size = header_size - stub + plt_count * arch.plt_entry_size();
@@ -438,7 +428,11 @@ fn configure_plt_relocations(
     let got_plt = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[got_plt.index()];
     section.align = word;
-    section.size = (arch.got_plt_reserved() + plt_count) * word;
+    section.size = match arch {
+        // Descriptors, not words.
+        Arch::Ppc64V1 => bald_elf_ppc64::v1_got_plt_size(plt_count),
+        _ => (arch.got_plt_reserved() + plt_count) * word,
+    };
     PltLayout {
         relocations: Some(rela_plt),
         sections: Some(PltSections {
@@ -450,66 +444,6 @@ fn configure_plt_relocations(
             ibt: ibt && matches!(arch, Arch::X86_64 | Arch::X86),
         }),
     }
-}
-
-fn configure_init_fini(
-    outsecs: &OutSecs,
-    resolution: &Resolution,
-    init: Option<&str>,
-    fini: Option<&str>,
-) -> InitFiniLayout {
-    let find = |name: &[u8]| outsecs.by_name.get(name).copied();
-    let init_sec = find(b".init");
-    let fini_sec = find(b".fini");
-    let init_array = find(b".init_array");
-    let fini_array = find(b".fini_array");
-
-    let defined_symbol = |name: Option<&str>| {
-        let name = name?;
-        matches!(
-            resolution.lookup(name.as_bytes())?.def,
-            Definition::Section(_) | Definition::Absolute(_)
-        )
-        .then(|| name.as_bytes().to_vec())
-    };
-    InitFiniLayout {
-        init: init_sec,
-        fini: fini_sec,
-        init_name: defined_symbol(init),
-        fini_name: defined_symbol(fini),
-        init_array,
-        fini_array,
-    }
-}
-
-fn configure_dynamic_flags(
-    got: &GotTable,
-    shared: bool,
-    pie: bool,
-    bind_now: bool,
-    symbolic: bool,
-    dt_flags: u64,
-    dt_flags_1: u64,
-) -> (u64, u64) {
-    let mut flags = 0;
-    if bind_now {
-        flags |= DF_BIND_NOW;
-    }
-    if symbolic {
-        flags |= DF_SYMBOLIC;
-    }
-    if shared
-        && got
-            .entries
-            .iter()
-            .any(|(entry, _)| matches!(entry, GotEntry::TpOff(_)))
-    {
-        flags |= DF_STATIC_TLS;
-    }
-    let flags_1 = (u64::from(pie && !shared) * DF_1_PIE)
-        | (u64::from(flags & DF_BIND_NOW != 0) * DF_1_NOW)
-        | dt_flags_1;
-    (flags | dt_flags, flags_1)
 }
 
 #[expect(

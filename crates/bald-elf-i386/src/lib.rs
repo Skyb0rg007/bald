@@ -1,5 +1,5 @@
-//! i386 relocation names for diagnostics, kept out of `bald-elf`, whose
-//! size the targets share.
+//! i386 relocation names for diagnostics and REL addend widths, kept out
+//! of `bald-elf`, whose size the targets share.
 
 use bald_elf::*;
 
