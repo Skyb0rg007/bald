@@ -716,13 +716,8 @@ impl<'a, 'link> Planner<'a, 'link> {
             })
             .collect();
         // Preserve input-order errors and publication independently of scheduling.
-        let mut out = Deletions::default();
-        for file in per_file {
-            for (section, deletions) in file? {
-                out.insert(section, deletions);
-            }
-        }
-        Ok(out)
+        let per_file = per_file.into_iter().collect::<anyhow::Result<_>>()?;
+        Ok(Deletions::from_files(per_file))
     }
 }
 

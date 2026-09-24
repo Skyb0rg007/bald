@@ -371,11 +371,6 @@ pub fn plan(inputs: RelaxInputs<'_, '_>) -> Result<Deletions> {
             Ok(out)
         })
         .collect();
-    let mut deletions = Deletions::default();
-    for file in per_file {
-        for (section, d) in file? {
-            deletions.insert(section, d);
-        }
-    }
-    Ok(deletions)
+    let per_file = per_file.into_iter().collect::<Result<_>>()?;
+    Ok(Deletions::from_files(per_file))
 }

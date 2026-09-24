@@ -680,7 +680,8 @@ fn relax_layout<'link>(
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
-    let mut cycle = RelaxationCycle::new(dels.clone());
+    let mut fingerprint = dels.fingerprint();
+    let mut cycle = RelaxationCycle::new(fingerprint);
     let mut previous = unrelaxed;
     loop {
         let prepared = match &rebin {
@@ -703,15 +704,16 @@ fn relax_layout<'link>(
             relr_size_hint,
         )?;
         let next = plan(&layout, resolution)?;
-        if next == layout.relocations.deletions {
+        let next_fingerprint = next.fingerprint();
+        if next_fingerprint == fingerprint && next == layout.relocations.deletions {
             return Ok(layout);
         }
         previous = layout;
         anyhow::ensure!(
-            !cycle.repeats(&next),
+            !cycle.repeats(&next_fingerprint),
             "relaxation does not converge: deletion plans form a cycle"
         );
-        dels = next;
+        (dels, fingerprint) = (next, next_fingerprint);
     }
 }
 
