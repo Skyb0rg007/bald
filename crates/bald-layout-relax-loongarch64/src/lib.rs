@@ -26,9 +26,11 @@
 //! Every deletion sits at the offset of the relocation that asked for it,
 //! which is also mold's convention: the instruction that follows moves into
 //! its place, and the relocation writer recognises the rewrite by a deletion
-//! starting exactly at the relocation's offset. The plan is recomputed from
-//! the layout it produced until it stops changing (see bald-layout), so every
-//! range decision is taken on final addresses.
+//! starting exactly at the relocation's offset. The plan is taken once, on
+//! the unrelaxed layout, as mold takes it: every range decision holds back
+//! the margin bald-layout-relax-drift proves a distance can grow by, and the
+//! relocation writer refuses a relaxed instruction whose target the final
+//! layout put out of reach.
 
 use anyhow::{Result, bail};
 use rayon::prelude::*;
@@ -39,6 +41,7 @@ use bald_elf_loongarch::*;
 use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, SectionDels};
+use bald_layout_relax_drift::{Drift, reaches};
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, Layout};
 use bald_reloc_scan_loongarch64::{
     REBASE_GOT_TO_ADDI, TlsDescForm, pcrel_linktime_const, relaxable, relaxable_got_load,
@@ -62,6 +65,7 @@ pub struct RelaxInputs<'a, 'link> {
     pub got: &'a GotTable,
     pub got_addr: u64,
     pub tp_addr: u64,
+    pub drift: &'a Drift,
 }
 
 impl<'a, 'link> RelaxInputs<'a, 'link> {
@@ -70,6 +74,7 @@ impl<'a, 'link> RelaxInputs<'a, 'link> {
         resolution: &'a Resolution<'link>,
         layout: &'a Layout<'link>,
         relax: bool,
+        drift: &'a Drift,
     ) -> Self {
         Self {
             files,
@@ -88,6 +93,7 @@ impl<'a, 'link> RelaxInputs<'a, 'link> {
             got: &layout.synthetic.got,
             got_addr: layout.synthetic.got_addr,
             tp_addr: layout.synthetic.tp_addr,
+            drift,
         }
     }
 }
@@ -172,13 +178,14 @@ impl Section<'_, '_, '_> {
     }
 }
 
-/// Plan one executable section. `base` is its current output address.
+/// Plan one executable section, in output section `osec` at the unrelaxed
+/// address `base`.
 fn plan_section(
     cx: &Section<'_, '_, '_>,
     shndx: usize,
     relas: &[Rela],
     bytes: &[u8],
-    base: u64,
+    (osec, base): (usize, u64),
 ) -> Result<Option<SectionDels>> {
     let inputs = cx.inputs;
     let mut dels: Vec<(u32, u32)> = Vec::new();
@@ -215,6 +222,10 @@ fn plan_section(
                 }
                 a
             };
+            // Where the padding starts once the deletions before it are
+            // gone. The section keeps its address modulo its own alignment,
+            // which covers this one, so the choice stands in the final
+            // layout (see bald-layout-relax-drift).
             let p = base + off - deleted;
             let desired = p.next_multiple_of(alignment);
             let actual = p + alignment - 4;
@@ -233,11 +244,15 @@ fn plan_section(
             continue;
         }
         let sym = SymbolId::from_u32(r.sym()).index();
-        let p = base + off - deleted;
-        let dist = |cx: &Section| {
-            cx.address(sym)
-                .map(|s| s.wrapping_add_signed(addend).wrapping_sub(p) as i64)
+        // The distance to `target` on the unrelaxed layout — both ends
+        // where it has them, since the target has not moved back by the
+        // bytes deleted before it either — and how much it may grow by.
+        let p = base + off;
+        let measure = |target: u64| {
+            let margin = inputs.drift.margin(inputs.outsecs, osec, target)?;
+            Some((target.wrapping_sub(p) as i64, margin))
         };
+        let dist = |cx: &Section| measure(cx.address(sym)?.wrapping_add_signed(addend));
         match rtype {
             R_LARCH_TLS_LE_HI20_R | R_LARCH_TLS_LE_ADD_R
                 if !matches!(cx.global(sym), Some(Definition::LinkerDefined))
@@ -247,7 +262,8 @@ fn plan_section(
             }
             R_LARCH_PCALA_HI20
                 if relaxable_pcala(relas, i, bytes)
-                    && dist(cx).is_some_and(|d| d & 3 == 0 && fits(d, 22)) =>
+                    && dist(cx)
+                        .is_some_and(|(d, m)| d & 3 == 0 && reaches(d, m, -(1 << 21), 1 << 21)) =>
             {
                 remove(4, &mut deleted);
             }
@@ -255,7 +271,9 @@ fn plan_section(
                 let jirl = bytes
                     .get(off as usize + 4..off as usize + 8)
                     .map(|b| u32::from_le_bytes(b.try_into().unwrap()));
-                if jirl.is_some_and(|j| rd(j) <= 1) && dist(cx).is_some_and(|d| fits(d, 28)) {
+                if jirl.is_some_and(|j| rd(j) <= 1)
+                    && dist(cx).is_some_and(|(d, m)| reaches(d, m, -(1 << 27), 1 << 27))
+                {
                     remove(4, &mut deleted);
                 }
             }
@@ -269,11 +287,11 @@ fn plan_section(
                         inputs.preemptible,
                         sym,
                     )
-                    && let Some(d) = dist(cx)
+                    && let Some((d, m)) = dist(cx)
                 {
-                    if d & 3 == 0 && fits(d, 22) {
+                    if d & 3 == 0 && reaches(d, m, -(1 << 21), 1 << 21) {
                         remove(4, &mut deleted);
-                    } else if fits(d, 32) {
+                    } else if reaches(d, m, -(1 << 31), 1 << 31) {
                         rebase.push((off as u32, REBASE_GOT_TO_ADDI));
                     }
                 }
@@ -288,7 +306,9 @@ fn plan_section(
                         InputSymbolId::new(cx.file, SymbolId::from_usize_unchecked(sym)),
                     );
                     let slot = inputs.got_addr + inputs.got.offset_of(GotEntry::TlsDesc(target));
-                    if fits(slot.wrapping_add_signed(addend).wrapping_sub(p) as i64, 22) {
+                    if measure(slot.wrapping_add_signed(addend))
+                        .is_some_and(|(d, m)| reaches(d, m, -(1 << 21), 1 << 21))
+                    {
                         remove(4, &mut deleted);
                     }
                 }
@@ -320,17 +340,22 @@ fn plan_section(
     Ok(Some(SectionDels::with_rebase(dels, rebase)))
 }
 
-/// `plan` against a finished layout.
+/// `plan` against the unrelaxed layout. `pinned`: a script or an address
+/// option fixes where some sections go (see `Drift`).
 pub fn plan_layout<'link>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     layout: &Layout<'link>,
     relax: bool,
+    pinned: bool,
 ) -> Result<Deletions> {
-    plan(RelaxInputs::from_layout(files, resolution, layout, relax))
+    let drift = Drift::of(layout, pinned);
+    plan(RelaxInputs::from_layout(
+        files, resolution, layout, relax, &drift,
+    ))
 }
 
-/// Plan every executable section of the link against the current layout.
+/// Plan every executable section of the link, once, on the unrelaxed layout.
 pub fn plan(inputs: RelaxInputs<'_, '_>) -> Result<Deletions> {
     let per_file: Vec<Result<Vec<(InputSectionId, SectionDels)>>> = inputs
         .files
@@ -362,9 +387,11 @@ pub fn plan(inputs: RelaxInputs<'_, '_>) -> Result<Deletions> {
                     continue;
                 }
                 let bytes = obj.section_bytes(shndx)?;
-                if let Some(d) =
-                    plan_section(&cx, shndx, relas, bytes, osec.addr + placement.offset)?
-                {
+                let at = (
+                    placement.out_sec.output_index(),
+                    osec.addr + placement.offset,
+                );
+                if let Some(d) = plan_section(&cx, shndx, relas, bytes, at)? {
                     out.push((InputSectionId::from_usize_unchecked(fi, shndx), d));
                 }
             }

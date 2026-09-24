@@ -1,16 +1,15 @@
-//! Relaxation's re-binning. RISC-V and LoongArch lay a link out again for
-//! every set of code deletions they try, and deletions change nothing but
-//! the size of code sections: the merge maps, the relocation scan, the
-//! dynamic shape and the unwind tables of the unrelaxed layout all stand.
-//! So each pass bins the code again, without the name classification or
-//! any merge work, and grafts its placements into a copy of the unrelaxed
+//! Relaxation's re-binning. RISC-V and LoongArch lay a link out a second
+//! time to apply the code deletions planned on the first layout, and
+//! deletions change nothing but the size of code sections: the merge maps,
+//! the relocation scan, the dynamic shape and the unwind tables of the
+//! unrelaxed layout all stand. So the relaxed layout bins the code again,
+//! without any merge work, and grafts its placements into the unrelaxed
 //! binning.
 
 use anyhow::Result;
 
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
-use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_core::{BinOptions, MergePreparation, bin_core};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::MergeWritePlan;
@@ -18,17 +17,13 @@ use bald_layout_placement::Deletions;
 
 use crate::BinFinishOptions;
 
-/// Re-bins code for relaxation passes (see the module comment).
+/// Re-bins code for the relaxed layout (see the module comment).
 pub struct CodeRebin<'a, 'link> {
     storage: &'link LinkStorage,
     cache: bald_input_cache_state::CacheRecorder<'link>,
     files: &'a [FileRef<'link>],
     discarded: &'a [Option<Vec<bool>>],
     options: BinOptions<'a>,
-    /// The classification pre-pass, run once and reused by every pass
-    /// (packing applies the deletions); `None` below the parallel-binning
-    /// cutoff.
-    class: std::cell::OnceCell<Option<PreClass<'link>>>,
 }
 
 impl<'a, 'link> CodeRebin<'a, 'link> {
@@ -53,40 +48,33 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
             && !(finish.call_graph_profile_sort && files.iter().any(|f| f.has_cg_profile))
             && !finish.balanced_order.enabled()
             && finish.section_order == bald_args_elf::SectionOrder::Input;
-        exact.then(|| Self {
+        exact.then_some(Self {
             storage,
             cache,
             files,
             discarded,
             options,
-            class: std::cell::OnceCell::new(),
         })
     }
 
-    /// `unrelaxed` with its code laid out under `deletions`, carrying the
-    /// merge write plan out of `writes` (the plan only travels with the
-    /// final layout); `None`, with `writes` untouched, when a placement
-    /// disagrees and the caller must bin whole.
+    /// `bin`, a copy of the unrelaxed layout's binning, with its code laid
+    /// out under `deletions`, carrying the merge write plan out of `writes`
+    /// (the plan only travels with the final layout); `None`, with `writes`
+    /// untouched, when a placement disagrees and the caller must bin whole.
     pub fn rebin(
-        &self,
+        self,
         deletions: &Deletions,
-        unrelaxed: &Bin<'link>,
+        mut bin: Bin<'link>,
         writes: &mut MergeWritePlan<'link>,
     ) -> Result<Option<Bin<'link>>> {
-        let class = match self.class.get() {
-            Some(class) => class,
-            None => {
-                let class = bald_layout_bin_classify::classify_all(
-                    self.storage,
-                    self.files,
-                    self.discarded,
-                    self.options.debug,
-                    self.options.script,
-                    self.options.keep_text_section_prefix,
-                )?;
-                self.class.get_or_init(|| class)
-            }
-        };
+        let class = bald_layout_bin_classify::classify_all(
+            self.storage,
+            self.files,
+            self.discarded,
+            self.options.debug,
+            self.options.script,
+            self.options.keep_text_section_prefix,
+        )?;
         let core = bin_core(
             self.storage,
             self.cache,
@@ -94,10 +82,9 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
             self.discarded,
             self.options,
             deletions,
-            class.clone(),
+            class,
             Some(MergePreparation::Skip),
         )?;
-        let mut bin = unrelaxed.duplicate(self.storage);
         if !bin.graft_code(&core) {
             return Ok(None);
         }
@@ -106,9 +93,9 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
     }
 }
 
-/// Detects a relaxation loop that revisits a plan. Brent's cycle detection
-/// retains one plan (relaxation passes it plan fingerprints), avoiding a
-/// growing history of section maps.
+/// Detects a relaxation loop that revisits a plan: x86-64 basic-block jump
+/// relaxation (`--optimize-bb-jumps`) still iterates. Brent's cycle
+/// detection retains one plan, avoiding a growing history of section maps.
 /// Alignment padding can change without changing the number of deletions;
 /// neither that count nor a pass limit establishes convergence.
 pub struct RelaxationCycle<T> {

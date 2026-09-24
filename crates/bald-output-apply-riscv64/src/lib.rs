@@ -369,6 +369,21 @@ pub fn apply_section<'link, const BE: bool>(
 
     for rela in relas {
         let rtype = rela.rtype();
+        // Relaxation chose how much of this padding to keep on the unrelaxed
+        // layout; that holds only while the section keeps its address modulo
+        // the alignment asked for. Refuse rather than misalign.
+        if rtype == R_RISCV_ALIGN && !layout.deletions.is_empty() {
+            let n = rela.r_addend as u64;
+            let end = sec_dels.map_or(rela.r_offset + n, |d| d.remap(rela.r_offset + n));
+            if !(job.addr + end).is_multiple_of((n + 1).next_power_of_two()) {
+                bail!(
+                    "{}: R_RISCV_ALIGN at {:#x} does not align after relaxation: its \
+                     section is less aligned than the padding asks",
+                    obj.name,
+                    { rela.r_offset }
+                );
+            }
+        }
         if matches!(
             rtype,
             R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD
@@ -494,11 +509,14 @@ pub fn apply_section<'link, const BE: bool>(
             R_RISCV_CALL | R_RISCV_CALL_PLT => {
                 let v = call_target(rela.sym())? + rela.r_addend - p;
                 if layout.deletions.deleted_at(job.section, rela.r_offset + 4) {
-                    // The planner measured this target; a disagreement would
-                    // otherwise write a jal to somewhere else.
+                    // The planner measured this target on the unrelaxed
+                    // layout, with the margin it can drift by held back;
+                    // should it still be out of reach, refuse rather than
+                    // write a jal to somewhere else.
                     if !(-(1 << 20)..(1 << 20)).contains(&v) {
-                        return Err(bald_error::internal(
-                            err("was relaxed to a jal that cannot reach its target").to_string(),
+                        return Err(err(
+                            "was relaxed to a jal that cannot reach its target in the final \
+                             layout (link with --no-relax)",
                         ));
                     }
                     let rd = (read32(input, rela.r_offset as usize + 4) >> 7) & 0x1f;

@@ -12,6 +12,9 @@ bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-relax-drift = { path = "../bald-layout-relax-drift" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 bald-ragged-table = { path = "../bald-ragged-table" }
 
 [lints]

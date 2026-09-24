@@ -13,6 +13,7 @@ bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-relax-drift = { path = "../bald-layout-relax-drift" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc-scan-loongarch64 = { path = "../bald-reloc-scan-loongarch64" }
 bald-resolve-types = { path = "../bald-resolve-types" }

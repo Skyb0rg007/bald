@@ -811,9 +811,18 @@ fix-up) when in range, a thread-local within 2 KB of `tp` loses its
 `__global_pointer$` loses its `lui`/`auipc` and is reached from `gp` —
 the last only when the link actually defines `__global_pointer$`, since
 nothing else loads that register. `--no-relax` and `--no-relax-gp` turn
-them off. A relaxed `.text` matches ld.lld's size byte-for-byte, and a
-static glibc link relaxes the same calls and thread-local accesses GNU ld
-does (and more gp-relative ones). The initial-exec and general-dynamic
+them off. Relaxation is planned once, as mold plans it: every decision is
+taken on the unrelaxed layout, holding back the few bytes a distance can
+still grow by as the code shrinks (less than the largest section alignment
+between its two ends, or a page across segments; a target that a script or
+an address option pins, an absolute symbol or a linker-defined one gets no
+such bound and is left alone), and the relocation writer refuses any relaxed
+instruction, or trimmed `R_RISCV_ALIGN` padding, that the final layout put
+out of reach. A target brought into reach only by other relaxations stays
+unrelaxed, as in mold and unlike ld.lld's fixed point: on a 27 MB generated
+link the calls relaxed match mold's exactly, and `.text` is 256 bytes
+(static) to 6.5 KB (PIE) longer than iterating to a fixed point makes it. A static glibc link relaxes the same calls and thread-local accesses
+GNU ld does (and more gp-relative ones). The initial-exec and general-dynamic
 TLS sequences are kept as the compiler emitted them, which is what ld does
 with them too. TLS descriptors (`-mtls-dialect=desc`) stay descriptors in a
 shared library (a 16-byte GOT slot with `R_RISCV_TLSDESC`) and relax in an
@@ -991,9 +1000,11 @@ mold does not accept either, the absolute TLS descriptor forms, and the
   the thread pointer, and one to three instructions of a relaxed TLS
   descriptor sequence. `R_LARCH_ALIGN` padding is always trimmed to the
   alignment the following instruction needs, relaxation enabled or not, and
-  `--no-relax` turns off the rest. Decisions are recomputed on the resulting
-  layout until they stop changing, so each is taken on final addresses; a
-  static glibc link's `.text` is exactly as long as mold's. With
+  `--no-relax` turns off the rest. As on RISC-V, and as in mold, the
+  decisions are taken once, on the unrelaxed layout, with the bytes a
+  distance can still drift by held back, and the relocation writer refuses a
+  relaxed instruction or trimmed padding the final layout put out of reach;
+  a static glibc link's `.text` is exactly as long as mold's. With
   `--emit-relocs` only the padding is trimmed, so every emitted record still
   describes its instruction.
 - **Header flags**: every input must use the same float ABI (soft, single or

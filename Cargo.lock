@@ -2404,7 +2404,6 @@ dependencies = [
  "bald-elf",
  "bald-input-types",
  "bald-layout-merge-types",
- "rayon",
  "rustc-hash",
 ]
 
@@ -2418,9 +2417,22 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-relax-drift",
+ "bald-layout-types",
  "bald-ragged-table",
+ "bald-resolve-types",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-relax-drift"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-types",
 ]
 
 [[package]]
@@ -2434,6 +2446,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-relax-drift",
  "bald-layout-types",
  "bald-reloc-scan",
  "bald-reloc-scan-loongarch64",

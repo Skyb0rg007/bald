@@ -29,20 +29,6 @@ use bald_aarch64_errata::Errata;
 use bald_layout_bin::rebin::{CodeRebin, RelaxationCycle};
 use bald_layout_build_options::{BuildOptions, build_options};
 
-fn relax_state<'a, 'link>(
-    layout: &'a Layout<'link>,
-    plt: Option<&'a (dyn Fn(usize, usize) -> Option<u64> + Sync)>,
-) -> relax::RelaxLayout<'a, 'link> {
-    relax::RelaxLayout {
-        outsecs: &layout.sections.outsecs,
-        placements: &layout.sections.placements,
-        values: &layout.symbols.values,
-        gp_addr: layout.synthetic.gp_addr,
-        tp_addr: layout.synthetic.tp_addr,
-        plt,
-    }
-}
-
 /// Immutable inputs shared by every pass of one layout computation.
 #[derive(Clone, Copy)]
 pub struct LayoutInputs<'a, 'opts, 'link> {
@@ -75,6 +61,9 @@ struct RetryOptions {
     /// relocatable link, and keeps --emit-relocs records exact by planning
     /// only that.
     loongarch: Option<bool>,
+    /// A script or an address option fixes where some sections go, so code
+    /// shrinking need not move what follows it (see bald-layout-relax-drift).
+    pinned: bool,
     optimize_bb_jumps: bool,
     aarch64_branch_range: i64,
     /// Cortex-A53 errata to fix; none in a relocatable link.
@@ -108,6 +97,10 @@ where
             loongarch: (inputs.options.target.arch.is_loongarch()
                 && !inputs.options.image.relocatable)
                 .then_some(inputs.options.target.relax && !inputs.options.sections.emit_relocs),
+            pinned: inputs.options.script.sections.is_some()
+                || !inputs.options.script.section_start.is_empty()
+                || inputs.options.image.control.rodata_segment.is_some()
+                || inputs.options.image.control.ldata_segment.is_some(),
             optimize_bb_jumps: inputs.options.target.optimize_bb_jumps
                 && !inputs.options.image.relocatable,
             aarch64_branch_range: match inputs.options.target.arch {
@@ -241,7 +234,7 @@ fn compute_inner<'link>(
         Arch::Aarch64 | Arch::Aarch64Be => retry.errata,
         _ => Errata::default(),
     };
-    // Relaxation passes re-bin only code, into a copy of this binning.
+    // The relaxed layout re-bins only code, into a copy of this binning.
     let rebin = ((retry.arch.is_riscv() && retry.relax) || retry.loongarch.is_some())
         .then(|| {
             let b = &plan.build_inputs;
@@ -280,7 +273,6 @@ fn compute_inner<'link>(
         if !retry.relax {
             return Ok(layout);
         }
-        let mut planner = relax::Planner::new(files);
         return relax_layout(
             diagnostics,
             cache,
@@ -298,7 +290,7 @@ fn compute_inner<'link>(
                 let entry = entry
                     .as_ref()
                     .map(|entry| entry as &(dyn Fn(_, _) -> _ + Sync));
-                planner.plan(relax_state(layout, entry))
+                relax::plan_layout((files, resolution), layout, retry.pinned, entry)
             },
         );
     }
@@ -313,7 +305,13 @@ fn compute_inner<'link>(
             relr_size_hint,
             retained.prepared.take().zip(rebin),
             |layout, resolution| {
-                bald_layout_relax_loongarch64::plan_layout(files, resolution, layout, relax)
+                bald_layout_relax_loongarch64::plan_layout(
+                    files,
+                    resolution,
+                    layout,
+                    relax,
+                    retry.pinned,
+                )
             },
         );
     }
@@ -670,10 +668,12 @@ fn relax_basic_blocks<'link>(
 }
 
 /// riscv64 and LoongArch: relax the layout by deleting now-unnecessary
-/// instruction bytes, re-laying-out until the deletion set stops growing.
-/// Monotonic (relaxation only removes bytes, which can only enable more), so
-/// it converges quickly; the fast path already produced a correct unrelaxed
-/// layout, returned as-is when nothing relaxes.
+/// instruction bytes. Like mold, the deletions are planned once, on the
+/// unrelaxed layout, and a single further layout applies them: planning
+/// holds back how far each distance can drift as code shrinks, so every
+/// decision still holds there (see bald-layout-relax-drift). The fast path
+/// already produced a correct unrelaxed layout, returned as-is when nothing
+/// relaxes.
 #[expect(
     clippy::too_many_arguments,
     reason = "the layout phase boundary keeps independent retry state explicit"
@@ -684,50 +684,35 @@ fn relax_layout<'link>(
     inputs: &BuildInputs<'_, 'link>,
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
-    unrelaxed: Layout<'link>,
+    mut unrelaxed: Layout<'link>,
     relr_size_hint: u64,
     rebin: Option<(Prepared<'link>, CodeRebin<'_, 'link>)>,
-    mut plan: impl FnMut(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
+    plan: impl FnOnce(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
 ) -> Result<Layout<'link>> {
-    let mut dels = plan(&unrelaxed, resolution)?;
+    let dels = plan(&unrelaxed, resolution)?;
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
-    let mut fingerprint = dels.fingerprint();
-    let mut cycle = RelaxationCycle::new(fingerprint);
-    let mut previous = unrelaxed;
-    loop {
-        let prepared = match &rebin {
-            Some((first, rebin)) => rebin
-                .rebin(&dels, &first.bin, &mut previous.sections.merge_writes)?
-                .map(|bin| Prepared {
-                    bin,
-                    shape: first.shape.clone(),
-                }),
-            None => None,
-        };
-        let layout = build(
-            diagnostics,
-            cache,
-            inputs,
-            options,
-            resolution,
-            dels,
-            prepared,
-            relr_size_hint,
-        )?;
-        let next = plan(&layout, resolution)?;
-        let next_fingerprint = next.fingerprint();
-        if next_fingerprint == fingerprint && next == layout.relocations.deletions {
-            return Ok(layout);
-        }
-        previous = layout;
-        anyhow::ensure!(
-            !cycle.repeats(&next_fingerprint),
-            "relaxation does not converge: deletion plans form a cycle"
-        );
-        (dels, fingerprint) = (next, next_fingerprint);
-    }
+    let prepared = match rebin {
+        Some((first, rebin)) => rebin
+            .rebin(&dels, first.bin, &mut unrelaxed.sections.merge_writes)?
+            .map(|bin| Prepared {
+                bin,
+                shape: first.shape,
+            }),
+        None => None,
+    };
+    drop(unrelaxed);
+    build(
+        diagnostics,
+        cache,
+        inputs,
+        options,
+        resolution,
+        dels,
+        prepared,
+        relr_size_hint,
+    )
 }
 
 /// Everything layout decides before addresses: binning, the relocation

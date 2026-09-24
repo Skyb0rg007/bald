@@ -115,6 +115,26 @@ pub fn apply_section<'link>(
         let rela = &relas[i];
         i += 1;
         let rtype = rela.rtype();
+        // Relaxation chose how much of this padding to keep on the unrelaxed
+        // layout; that holds only while the section keeps its address modulo
+        // the alignment asked for. Refuse rather than misalign.
+        if rtype == R_LARCH_ALIGN && !layout.deletions.is_empty() {
+            let alignment = if rela.sym() != 0 {
+                1u64 << (rela.r_addend & 63)
+            } else {
+                (rela.r_addend as u64).wrapping_add(4)
+            };
+            let padded = rela.r_offset + alignment.saturating_sub(4);
+            let end = dels.map_or(padded, |d| d.remap(padded));
+            if !job.addr.wrapping_add(end).is_multiple_of(alignment.max(1)) {
+                bail!(
+                    "{}: R_LARCH_ALIGN at {:#x} does not align after relaxation: its \
+                     section is less aligned than the padding asks",
+                    obj.name,
+                    { rela.r_offset }
+                );
+            }
+        }
         if matches!(
             rtype,
             R_LARCH_NONE | R_LARCH_RELAX | R_LARCH_ALIGN | R_LARCH_MARK_LA | R_LARCH_MARK_PCREL
@@ -424,6 +444,9 @@ pub fn apply_section<'link>(
                     if fits(d, 22) {
                         let r = rd(read32(dst, off));
                         write32(dst, off, j20(PCADDI | r, (d >> 2) as u64));
+                    } else if dels.is_some_and(|d| d.deleted_at(rela.r_offset.wrapping_sub(4))) {
+                        // The `pcalau12i` is gone: only `pcaddi` can stand in.
+                        return Err(err("was relaxed to pcaddi out of its range"));
                     } else {
                         patch32(dst, off, |w| k12(w, g));
                     }
@@ -431,7 +454,12 @@ pub fn apply_section<'link>(
             }
             R_LARCH_TLS_DESC_LD => match desc() {
                 TlsDescForm::Descriptor => {}
-                _ if removed => {}
+                // The call slot becomes the `ori` only for a small offset.
+                _ if removed => {
+                    if !(0..0x1000).contains(&(sa.wrapping_sub(tp) as i64)) {
+                        return Err(err("was relaxed to an ori out of its range"));
+                    }
+                }
                 TlsDescForm::InitialExec => {
                     let g = slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a);
                     write32(dst, off, j20(0x1a00_0004, hi20(g, p) as u64)); // pcalau12i $a0
@@ -466,11 +494,14 @@ pub fn apply_section<'link>(
             // Local-exec's `lu12i.w`/`add.d $tp`/`addi.d` triple: the first
             // two vanish when the variable is within 2 KiB of TP, and the
             // access then reads `$tp` itself.
-            R_LARCH_TLS_LE_HI20_R => {
-                if !removed {
-                    let v = sa.wrapping_sub(tp).wrapping_add(0x800) >> 12;
-                    patch32(dst, off, |w| j20(w, v));
+            R_LARCH_TLS_LE_HI20_R | R_LARCH_TLS_LE_ADD_R if removed => {
+                if !fits(sa.wrapping_sub(tp) as i64, 12) {
+                    return Err(err("was relaxed away out of the thread pointer's reach"));
                 }
+            }
+            R_LARCH_TLS_LE_HI20_R => {
+                let v = sa.wrapping_sub(tp).wrapping_add(0x800) >> 12;
+                patch32(dst, off, |w| j20(w, v));
             }
             R_LARCH_TLS_LE_ADD_R => {}
             R_LARCH_TLS_LE_LO12_R => {

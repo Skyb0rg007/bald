@@ -377,30 +377,6 @@ pub struct Deletions {
 }
 
 impl Deletions {
-    /// A 128-bit fingerprint of the plan, independent of the map's order:
-    /// equal plans have equal fingerprints, and unequal ones collide with
-    /// negligible probability. Relaxation's cycle detection keeps these
-    /// instead of copies of whole plans; a riscv64 link with 300,000 relaxed
-    /// sections spent 45 ms cloning and comparing its checkpoints.
-    pub fn fingerprint(&self) -> u128 {
-        use rayon::prelude::*;
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        let half = |seed: u8, section: &InputSectionId, dels: &SectionDels| {
-            let mut hasher = DefaultHasher::new();
-            seed.hash(&mut hasher);
-            section.hash(&mut hasher);
-            dels.dels.hash(&mut hasher);
-            dels.rebase.hash(&mut hasher);
-            hasher.finish()
-        };
-        self.map
-            .par_iter()
-            .map(|(section, dels)| {
-                u128::from(half(0, section, dels)) | u128::from(half(1, section, dels)) << 64
-            })
-            .reduce(|| 0, u128::wrapping_add)
-    }
-
     /// Length of an input range after instruction deletion.
     #[inline]
     pub fn remap_size(&self, section: InputSectionId, start: u64, size: u64) -> u64 {

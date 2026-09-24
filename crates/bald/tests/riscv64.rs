@@ -1675,8 +1675,12 @@ fn large_local_symbol_tables_preserve_relaxed_aliases_and_backtracks() {
     }
 }
 
+/// Relaxation plans once, on the unrelaxed layout: a gp-relative target out
+/// of reach there stays unrelaxed even though shrinking the code before it
+/// would have brought it in, and the link is still correct and
+/// deterministic.
 #[test]
-fn gp_only_plan_rechecks_targets_after_other_sections_shrink() {
+fn gp_relaxation_is_planned_once_on_the_unrelaxed_layout() {
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
@@ -1771,8 +1775,8 @@ SECTIONS {
         );
         assert_eq!(
             sym_addr(&image, "check_end") - sym_addr(&image, "check"),
-            24,
-            "the initially unreachable section must be replanned"
+            36,
+            "a target out of reach on the unrelaxed layout is not replanned"
         );
         assert_eq!(
             Command::new(qemu).arg(&image).status().unwrap().code(),
@@ -1853,52 +1857,165 @@ fn readelf_sections(image: &Path) -> std::collections::HashMap<String, (u64, u64
         .collect()
 }
 
+/// Relaxation plans once, as mold does. A call whose target is just beyond
+/// `jal` reach on the unrelaxed layout stays `auipc`+`jalr`, even though the
+/// 600 relaxed calls between the two bring the target into reach in the
+/// final layout; every call that is in reach relaxes; and the program runs.
 #[test]
-fn relaxation_reaches_a_fixed_point_after_more_than_sixteen_passes() {
+fn relaxation_is_planned_once_on_the_unrelaxed_layout() {
     if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let Some((_, qemu)) = gnu_and_qemu(
+        "riscv64-linux-gnu-gcc",
+        &["qemu-riscv64-static", "qemu-riscv64"],
+    ) else {
+        eprintln!("skipping: RISC-V execution tools unavailable");
+        return;
+    };
+    let t = R::new();
+    let mut source = String::from(
+        ".option norvc\n.text\n.globl _start, far_call, far_call_end, calls_end, far\n\
+         _start:\nmv s0,zero\nfar_call:\ncall far\nfar_call_end:\n",
+    );
+    // The far call's target lies 4 bytes past `jal` reach while the 600
+    // calls between the two still take 8 bytes each.
+    for _ in 0..600 {
+        source.push_str("call leaf\n");
+    }
+    source.push_str("calls_end:\nmv a0,s0\nli a7,93\necall\nleaf:\naddi s0,s0,1\nret\n");
+    source.push_str(&format!(
+        ".space {}\nfar:\nli s0,5\nret\n",
+        (1 << 20) + 4 - (8 + 600 * 8 + 12 + 8)
+    ));
+    let object = t.cc("once.s", &source, "medany");
+    let mut previous = None;
+    for threads in ["--threads=1", "--threads=8"] {
+        let (image, output) = t.link_with("once.elf", "_start", &[&object], &[threads]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            sym_addr(&image, "calls_end") - sym_addr(&image, "far_call_end"),
+            600 * 4,
+            "every call in reach relaxes"
+        );
+        assert_eq!(
+            sym_addr(&image, "far_call_end") - sym_addr(&image, "far_call"),
+            8,
+            "a call out of reach on the unrelaxed layout is not replanned"
+        );
+        assert!(sym_addr(&image, "far") - sym_addr(&image, "far_call") < 1 << 20);
+        assert_eq!(
+            Command::new(qemu).arg(&image).status().unwrap().code(),
+            Some((5 + 600) & 0xff)
+        );
+        let bytes = std::fs::read(&image).unwrap();
+        if let Some(previous) = previous {
+            assert_eq!(bytes, previous);
+        }
+        previous = Some(bytes);
+    }
+}
+
+/// A backward call is measured with both ends on the unrelaxed layout. The
+/// 600 relaxed calls before its target move the call and the target back
+/// alike, so a call 4 bytes out of `jal` reach stays out of reach: taking
+/// the call's post-deletion position against the target's unrelaxed one
+/// would have relaxed it to a `jal` that cannot be encoded.
+#[test]
+fn backward_call_is_measured_on_the_unrelaxed_layout() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let Some((_, qemu)) = gnu_and_qemu(
+        "riscv64-linux-gnu-gcc",
+        &["qemu-riscv64-static", "qemu-riscv64"],
+    ) else {
+        eprintln!("skipping: RISC-V execution tools unavailable");
+        return;
+    };
+    let t = R::new();
+    let mut source =
+        String::from(".option norvc\n.text\n.globl _start, back, back_end\n_start:\nli s0,0\n");
+    for _ in 0..600 {
+        source.push_str("call leaf\n");
+    }
+    source.push_str(&format!(
+        "call back\ntarget:\naddi s0,s0,5\nmv a0,s0\nli a7,93\necall\n\
+         leaf:\naddi s0,s0,1\nret\n.space {}\nback:\ncall target\nback_end:\n",
+        (1 << 20) + 4 - 24
+    ));
+    let object = t.cc("back.s", &source, "medany");
+    let (image, output) = t.link_with("back.elf", "_start", &[&object], &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(sym_addr(&image, "back_end") - sym_addr(&image, "back"), 8);
+    assert_eq!(
+        Command::new(qemu).arg(&image).status().unwrap().code(),
+        Some((600 + 5) & 0xff)
+    );
+}
+
+/// The single plan holds back what a distance can drift by, but a script can
+/// move code by more: here an `ALIGN(1 MiB)` inside `.text` keeps the far
+/// target where it was while 8,000 bytes of relaxed calls pull the caller
+/// away from it. The writer must refuse the `jal` it can no longer encode
+/// rather than write one that lands elsewhere; `--no-relax` links.
+#[test]
+fn relaxed_call_pushed_out_of_reach_by_a_script_is_refused() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
         return;
     }
     let t = R::new();
-    let mut assembly = String::from(".option norvc\n");
-    let mut script = String::from("SECTIONS { . = 0x10000;\n");
-    for i in 0usize..32 {
-        assembly.push_str(&format!(
-            ".section .chain{i},\"ax\",@progbits\n.globl chain{i},end{i}\nchain{i}:\ncall chain{}\nend{i}:\n",
-            i.saturating_sub(1)
-        ));
-        if i != 0 {
-            // Initially the previous target lies four bytes beyond JAL reach.
-            // Only shrinking the previous section makes this call relaxable.
-            script.push_str(&format!(
-                ". = ADDR(.chain{}) + SIZEOF(.chain{}) + 1048572;\n",
-                i - 1,
-                i - 1
-            ));
-        }
-        script.push_str(&format!(".chain{i} : {{ *(.chain{i}) }}\n"));
+    let mut source =
+        String::from(".option norvc\n.section .text.a,\"ax\"\n.globl _start\n_start:\nnop\n");
+    for _ in 0..2000 {
+        source.push_str("call leaf\n");
     }
-    script.push_str("}\n");
-    let script_path = t.path("chain.ld");
-    std::fs::write(&script_path, script).unwrap();
-    let object = t.cc("chain.s", &assembly, "medlow");
-    let (image, output) = t.link_with(
-        "chain.elf",
-        "chain0",
+    // Enough after the far call that `.text.a` still ends past the 1 MiB
+    // boundary once relaxed, so `far` stays on the next one.
+    source.push_str("call far\nli a7,93\necall\nleaf:\nret\n.space 16384\n");
+    source.push_str(".section .text.b,\"ax\"\nfar:\nret\n");
+    let object = t.cc("pushed.s", &source, "medany");
+    // The far call sits 4 + 2000 * 8 bytes into `.text.a`, 4,112 bytes
+    // inside `jal` reach of the second 1 MiB boundary.
+    let start = 0x20_0000 - ((1 << 20) - 4096 - 16) - (4 + 2000 * 8);
+    let script = t.path("pushed.ld");
+    std::fs::write(
+        &script,
+        format!(
+            "SECTIONS {{ . = {start:#x}; .text : {{ *(.text.a) . = ALIGN(0x100000); *(.text.b) }} }}\n"
+        ),
+    )
+    .unwrap();
+    let script = script.to_str().unwrap();
+    let (_, output) = t.link_with("pushed.elf", "_start", &[&object], &["-T", script]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("cannot reach its target in the final layout"),
+        "{stderr}"
+    );
+    let (_, output) = t.link_with(
+        "pushed-norelax.elf",
+        "_start",
         &[&object],
-        &["-T", script_path.to_str().unwrap()],
+        &["-T", script, "--no-relax"],
     );
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    for i in 0usize..32 {
-        assert_eq!(
-            sym_addr(&image, &format!("end{i}")) - sym_addr(&image, &format!("chain{i}")),
-            4,
-            "unrelaxed call {i}"
-        );
-    }
 }
 
 #[test]

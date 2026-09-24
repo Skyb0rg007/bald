@@ -25,11 +25,15 @@
 //! relocation apply reads that decision back rather than trying to re-derive
 //! it from where the bytes ended up.
 //!
-//! Deleting bytes shifts every later address, which can bring further targets
-//! into range, so the plan is recomputed until it stops changing (monotonic —
-//! deletions only ever grow, so it converges). Each pass processes a section's
-//! relocations in offset order, tracking the bytes deleted so far so an ALIGN
-//! sees its true post-deletion position.
+//! The plan is taken once, as mold takes it: every section's deletions are
+//! decided on the unrelaxed layout, processing its relocations in offset
+//! order and tracking the bytes deleted so far so an ALIGN sees its
+//! post-deletion position, and the final layout only applies them. Deleting
+//! bytes can bring further targets into range; a single pass leaves those
+//! few alone. Its soundness argument — addresses only shrink, and a distance
+//! grows by less than the largest alignment between its two ends — is in
+//! bald-layout-relax-drift, and the relocation writer refuses any relaxed
+//! instruction whose target the final layout put out of reach.
 
 use rayon::prelude::*;
 
@@ -43,7 +47,10 @@ use bald_elf_abi::{Rela, Sym};
 use bald_input_types::{FileRef, InputSectionId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_relax_drift::{Drift, reaches};
+use bald_layout_types::Layout;
 use bald_ragged_table::dense::DenseRange;
+use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
 
 /// Is `relas[i]` immediately followed by an `R_RISCV_RELAX` at the same
@@ -281,6 +288,87 @@ struct GpWindow {
 }
 
 impl GpWindow {
+    /// Where a gp-relative access may point, and how much of the ±2 KB reach
+    /// to leave unspent there.
+    ///
+    /// Deleting text bytes moves everything after the text down, and the
+    /// alignment padding between two sections can then absorb a different
+    /// number of bytes than it did before — so a symbol's distance to gp is
+    /// only fixed if nothing realignable sits between the two. Inside the
+    /// section gp is anchored to, that distance cannot move at all and the
+    /// whole window is usable, which matters: the anchor is deliberately
+    /// 2 KB past the section's start, so its own contents sit at the very
+    /// edge of the reach. Across a boundary, the sections in between can each
+    /// give or take up to their alignment, and that much is held back. A
+    /// page boundary — another segment, or the end of RELRO — can drift by
+    /// more than the window, and so can anything a script or an address
+    /// option pins; sections past one take no part.
+    ///
+    /// Only allocated, non-executable sections near gp take part. Code moves
+    /// relative to gp by however many bytes were deleted in between, which
+    /// is not a bounded margin at all.
+    fn new(layout: &RelaxLayout<'_, '_>) -> Self {
+        let Some(gp) = layout.gp_addr else {
+            return Self {
+                gp: None,
+                secs: Vec::new(),
+            };
+        };
+        let outsecs = layout.outsecs;
+        let anchor = gp.wrapping_sub(0x800);
+        let mut near: Vec<usize> = (0..outsecs.len())
+            .filter(|&i| {
+                let s = &outsecs[i];
+                s.flags & SHF_ALLOC != 0
+                    && s.flags & SHF_EXECINSTR == 0
+                    && s.addr < gp + 4096
+                    && s.addr + s.size + 4096 > gp
+            })
+            .collect();
+        near.sort_by_key(|&i| outsecs[i].addr);
+        let anchor_pos = near.iter().position(|&i| {
+            let s = &outsecs[i];
+            anchor >= s.addr && anchor < s.addr + s.size.max(1)
+        });
+        let drift = layout.drift;
+        let segment = anchor_pos.and_then(|k| drift.segment_of(near[k]));
+        let secs = near
+            .iter()
+            .enumerate()
+            .filter_map(|(k, &i)| {
+                let s = &outsecs[i];
+                let margin = match anchor_pos {
+                    Some(a) if a == k => 0,
+                    // Only the anchor itself follows gp wherever it is put.
+                    _ if drift.pinned() => return None,
+                    Some(a) => {
+                        let crosses_relro = layout
+                            .relro_end
+                            .is_some_and(|end| (s.addr < end) != (anchor < end));
+                        if segment.is_none() || drift.segment_of(i) != segment || crosses_relro {
+                            return None;
+                        }
+                        let (lo, hi) = (k.min(a), k.max(a));
+                        near[lo..=hi]
+                            .iter()
+                            .skip(1)
+                            .map(|&j| outsecs[j].align)
+                            .max()
+                            .unwrap_or(0)
+                    }
+                    // gp names no section start: hold back every boundary
+                    // the segment has.
+                    None => drift.segment_of(i).map(|seg| drift.segment_align(seg))?,
+                };
+                Some((s.addr, s.addr + s.size, margin as i64))
+            })
+            .collect();
+        Self {
+            gp: Some(gp as i64),
+            secs,
+        }
+    }
+
     /// Is `values[sym] + addend` within reach of `gp` — the whole symbol,
     /// not just its first byte, and with its section's margin held back?
     fn reaches(&self, obj: &FileRef, values: &[SymbolValue], sym: u32, addend: i64) -> bool {
@@ -302,428 +390,353 @@ impl GpWindow {
     }
 }
 
-/// Compute the deletions for every relaxable section given the current layout
-/// (whose addresses reflect the previous pass's deletions).
+/// The unrelaxed layout the plan is measured on.
 #[derive(Clone, Copy)]
 pub struct RelaxLayout<'a, 'link> {
+    pub files: &'a [FileRef<'link>],
+    pub resolution: &'a Resolution<'link>,
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
     pub values: &'a [&'link [SymbolValue]],
     pub gp_addr: Option<u64>,
     pub tp_addr: u64,
+    /// Where RELRO ends, when the link has any: a page boundary.
+    pub relro_end: Option<u64>,
+    pub drift: &'a Drift,
     /// A shared library's PLT entry for (file, global offset): where a call
     /// to a preemptible export lands, as the relocation writer resolves it.
     pub plt: Option<&'a (dyn Fn(usize, usize) -> Option<u64> + Sync)>,
 }
 
-#[derive(Default)]
-struct SectionCache {
-    pairs: Option<PcRelPairs>,
-    has_absolute_or_tls: bool,
-    gp_targets: Option<Vec<(u32, i64)>>,
-    previous_gp_plan: Option<CachedGpPlan>,
+/// Whether each global's address moves with the section it lies in, so that
+/// the drift bounds hold for it. An absolute symbol stays put, and a
+/// linker-defined one is only finalized with the relaxed layout; mold leaves
+/// both unrelaxed too. Settled once per global: asking per relocation chased
+/// the definition into another file's symbol table for every call.
+fn movable_globals(layout: &RelaxLayout<'_, '_>) -> Vec<bool> {
+    layout
+        .resolution
+        .globals
+        .par_iter()
+        .map(|global| match global.def {
+            Definition::Section(r) => !layout.files[r.file.index()].symbols[r.sym.index()].is_abs(),
+            Definition::Common { .. } | Definition::Dynamic { .. } => true,
+            _ => false,
+        })
+        .collect()
 }
 
-struct CachedGpPlan {
-    reaches: Vec<bool>,
-    deletions: Option<bald_layout_placement::SectionDels>,
+/// `plan` against the unrelaxed layout. `pinned`: a script or an address
+/// option fixes where some sections go (see `Drift`).
+pub fn plan_layout<'link>(
+    (files, resolution): (&[FileRef<'link>], &Resolution<'link>),
+    layout: &Layout<'link>,
+    pinned: bool,
+    plt: Option<&(dyn Fn(usize, usize) -> Option<u64> + Sync)>,
+) -> anyhow::Result<Deletions> {
+    let drift = Drift::of(layout, pinned);
+    plan(RelaxLayout {
+        files,
+        resolution,
+        outsecs: &layout.sections.outsecs,
+        placements: &layout.sections.placements,
+        values: &layout.symbols.values,
+        gp_addr: layout.synthetic.gp_addr,
+        tp_addr: layout.synthetic.tp_addr,
+        relro_end: (layout.dynamic.relro_size != 0)
+            .then(|| layout.dynamic.relro_addr + layout.dynamic.relro_size),
+        drift: &drift,
+        plt,
+    })
 }
 
-impl SectionCache {
-    fn new(relas: &[Rela]) -> Self {
-        let mut cache = Self::default();
-        let mut targets = Vec::new();
-        let mut high_count = 0;
+/// Plan every executable section's deletions once, on the unrelaxed layout
+/// (see the module comment).
+pub fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
+    let files = layout.files;
+    let gp = GpWindow::new(&layout);
+    let movable = movable_globals(&layout);
+    // A page or less of surviving code cannot repay parallel planning.
+    // Keep tiny post-GC plans and small input sets in one task. A startup
+    // object beside one substantial code object supplies no useful split.
+    let code_bytes: u64 = layout
+        .outsecs
+        .iter()
+        .filter(|section| section.flags & SHF_EXECINSTR != 0)
+        .map(|section| section.size)
+        .sum();
+    let files_per_task = if code_bytes <= 4096 || files.len() <= 4 {
+        files.len().max(1)
+    } else {
+        // Match symbol assignment: batch small files without leaving
+        // available workers idle solely because of a fixed batch size.
+        (files.len() / rayon::current_num_threads()).clamp(1, 4)
+    };
+    let per_file: Vec<anyhow::Result<Vec<_>>> = files
+        .par_iter()
+        .with_min_len(files_per_task)
+        .enumerate()
+        .map(|(file_idx, obj)| {
+            let mut out = Vec::new();
+            for (shndx, placement) in layout.placements[file_idx].iter().enumerate() {
+                if placement.out_sec == DROPPED
+                    || placement.out_sec == MERGE_SEC
+                    || placement.out_sec == EH_FRAME_SEC
+                {
+                    continue;
+                }
+                let osec = &layout.outsecs[placement.out_sec.output_index()];
+                if osec.flags & SHF_EXECINSTR == 0 {
+                    continue;
+                }
+                let relas = obj.relas_for(shndx)?;
+                if relas.is_empty() {
+                    continue;
+                }
+                let section = Section {
+                    layout: &layout,
+                    gp: &gp,
+                    movable: &movable,
+                    file_idx,
+                    obj,
+                    shndx,
+                    osec: placement.out_sec.output_index(),
+                    base: osec.addr + placement.offset,
+                };
+                if let Some(deletions) = section.plan(relas) {
+                    out.push((
+                        InputSectionId::from_usize_unchecked(file_idx, shndx),
+                        deletions,
+                    ));
+                }
+            }
+            Ok(out)
+        })
+        .collect();
+    // Preserve input-order errors and publication independently of scheduling.
+    let per_file = per_file.into_iter().collect::<anyhow::Result<_>>()?;
+    Ok(Deletions::from_files(per_file))
+}
+
+/// One executable input section being planned.
+struct Section<'s, 'a, 'link> {
+    layout: &'s RelaxLayout<'a, 'link>,
+    gp: &'s GpWindow,
+    movable: &'s [bool],
+    file_idx: usize,
+    obj: &'s FileRef<'link>,
+    shndx: usize,
+    /// Its output section, and its unrelaxed address.
+    osec: usize,
+    base: u64,
+}
+
+impl Section<'_, '_, '_> {
+    /// See `movable_globals`.
+    fn movable(&self, sym: usize) -> bool {
+        let obj = self.obj;
+        match sym.checked_sub(obj.first_global) {
+            None => obj
+                .symbols
+                .get(sym)
+                .is_some_and(|s| !s.is_abs() && !s.is_undef()),
+            Some(global) => {
+                let g = self.layout.resolution.file_globals[self.file_idx][global];
+                self.movable[g.index()]
+            }
+        }
+    }
+
+    fn plan(&self, relas: &[Rela]) -> Option<bald_layout_placement::SectionDels> {
+        let layout = self.layout;
+        let (obj, base) = (self.obj, self.base);
+        let values = layout.values[self.file_idx];
+        let gp = self.gp;
+        let has_absolute_or_tls = relas.iter().any(|rela| absolute_or_tls(rela.rtype()));
+        let mut pairs = None;
+        // Relocations arrive sorted by offset from the assembler; process
+        // them in that order so `deleted` reflects everything earlier.
+        let mut dels: Vec<(u32, u32)> = Vec::new();
+        // Low parts whose base register relaxation changed, with the
+        // register: gp (x3) or tp (x4).
+        let mut rebase: Vec<(u32, u8)> = Vec::new();
+        let mut deleted = 0u64;
+        // Repeated accesses often name the same datum; retain one exact
+        // symbol/addend result without building another index.
+        let mut previous_reach = None;
+        let mut gp_reaches = |symbol: u32, addend| {
+            if let Some((previous_symbol, previous_addend, reachable)) = previous_reach
+                && previous_symbol == symbol
+                && previous_addend == addend
+            {
+                return reachable;
+            }
+            let reachable = gp.gp.is_some()
+                && self.movable(symbol as usize)
+                && gp.reaches(obj, values, symbol, addend);
+            previous_reach = Some((symbol, addend, reachable));
+            reachable
+        };
+        // Whether a symbol's absolute (`lui`/`%lo`) accesses in this
+        // section may all become gp-relative: in range everywhere, and with
+        // the `lui` that sets the register up in this section. One `lui`
+        // can feed several `%lo` instructions, so the decision has to be
+        // per symbol and unanimous — relaxing the `lui` away while some
+        // `%lo` still expects the register it loaded would leave that access
+        // reading a dead one.
+        let mut gp_syms: FxHashMap<u32, (bool, bool)> = FxHashMap::default();
+        // The same question for thread-locals. The compiler is free to put
+        // the access some distance from the `lui`/`add` that set the
+        // register up, and to feed several accesses from one pair, so this
+        // too is decided per symbol over the whole section rather than by
+        // position. (all parts relaxable/in range, HI20 count, ADD count). A
+        // scheduler may interleave several symbols' high and add parts, so
+        // pair them by symbol rather than assuming ADD is HI20+4.
+        let mut tls_syms: FxHashMap<u32, (bool, u32, u32)> = FxHashMap::default();
+        if has_absolute_or_tls {
+            for (i, r) in relas.iter().enumerate() {
+                if gp.gp.is_some()
+                    && matches!(r.rtype(), R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S)
+                {
+                    let ok = relaxable(relas, i) && gp_reaches(r.sym(), r.r_addend);
+                    let entry = gp_syms.entry(r.sym()).or_insert((true, false));
+                    entry.0 &= ok;
+                    entry.1 |= r.rtype() == R_RISCV_HI20;
+                }
+                let ok = match r.rtype() {
+                    R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I
+                    | R_RISCV_TPREL_LO12_S => {
+                        relaxable(relas, i)
+                            && tp_reachable(values, layout.tp_addr, r.sym(), r.r_addend)
+                    }
+                    _ => continue,
+                };
+                let e = tls_syms.entry(r.sym()).or_insert((true, 0, 0));
+                e.0 &= ok;
+                e.1 += u32::from(r.rtype() == R_RISCV_TPREL_HI20);
+                e.2 += u32::from(r.rtype() == R_RISCV_TPREL_ADD);
+            }
+        }
+        let tls_ok = |sym: u32| {
+            tls_syms
+                .get(&sym)
+                .is_some_and(|&(ok, hi, add)| ok && hi != 0 && hi == add)
+        };
         for (i, rela) in relas.iter().enumerate() {
-            if absolute_or_tls(rela.rtype()) {
-                cache.has_absolute_or_tls = true;
-                return cache;
-            }
-            // These decisions also depend on PCs, alignment or TLS. Leave
-            // their sections on the general planner path.
-            if matches!(
-                rela.rtype(),
-                R_RISCV_CALL | R_RISCV_CALL_PLT | R_RISCV_ALIGN
-            ) {
-                // GP plan reuse is ruled out, but later absolute/TLS entries
-                // still need their ordinary planning pass. Do not rescan the
-                // prefix already classified above.
-                cache.has_absolute_or_tls = relas[i + 1..]
-                    .iter()
-                    .any(|rela| absolute_or_tls(rela.rtype()));
-                return cache;
-            }
-            if rela.rtype() == R_RISCV_PCREL_HI20 && relaxable(relas, i) {
-                high_count += 1;
-                let target = (rela.sym(), rela.r_addend);
-                if targets.last() != Some(&target) {
-                    targets.push(target);
-                }
-            }
-        }
-        targets.sort_unstable();
-        targets.dedup();
-        // Rechecking shared targets must be cheaper than walking every high.
-        if !targets.is_empty() && targets.len() < high_count {
-            cache.gp_targets = Some(targets);
-        }
-        cache
-    }
-
-    fn reusable_plan(
-        &self,
-        reaches: &[bool],
-    ) -> Option<&Option<bald_layout_placement::SectionDels>> {
-        self.previous_gp_plan
-            .as_ref()
-            .filter(|plan| plan.reaches == reaches)
-            .map(|plan| &plan.deletions)
-    }
-}
-
-/// Immutable relocation-pair metadata survives address-assignment retries.
-/// Each file owns its index so independent files need no lock while planning.
-pub struct Planner<'a, 'link> {
-    files: &'a [FileRef<'link>],
-    sections: Vec<FxHashMap<usize, SectionCache>>,
-}
-
-impl<'a, 'link> Planner<'a, 'link> {
-    pub fn new(files: &'a [FileRef<'link>]) -> Self {
-        Self {
-            files,
-            sections: (0..files.len()).map(|_| FxHashMap::default()).collect(),
-        }
-    }
-
-    pub fn plan(&mut self, layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
-        let files = self.files;
-        // Where a gp-relative access may point, and how much of the ±2 KB reach
-        // to leave unspent there.
-        //
-        // Deleting text bytes moves everything after the text down, and the
-        // alignment padding between two sections can then absorb a different
-        // number of bytes than it did before — so a symbol's distance to gp is
-        // only fixed if nothing realignable sits between the two. Inside the
-        // section gp is anchored to, that distance cannot move at all and the
-        // whole window is usable, which matters: the anchor is deliberately
-        // 2 KB past the section's start, so its own contents sit at the very
-        // edge of the reach. Across a boundary, the sections in between can each
-        // give or take up to their alignment, and that much is held back.
-        //
-        // Only allocated, non-executable sections near gp take part. Code moves
-        // relative to gp as relaxation proceeds by however many bytes were
-        // deleted in between, which is not a bounded margin at all.
-        let gp_secs: Vec<(u64, u64, i64)> = match layout.gp_addr {
-            None => Vec::new(),
-            Some(gp) => {
-                let anchor = gp.wrapping_sub(0x800);
-                let near: Vec<usize> = (0..layout.outsecs.len())
-                    .filter(|&i| {
-                        let s = &layout.outsecs[i];
-                        s.flags & SHF_ALLOC != 0
-                            && s.flags & SHF_EXECINSTR == 0
-                            && s.addr < gp + 4096
-                            && s.addr + s.size + 4096 > gp
-                    })
-                    .collect();
-                let anchor_pos = near
-                    .iter()
-                    .position(|&i| {
-                        let s = &layout.outsecs[i];
-                        anchor >= s.addr && anchor < s.addr + s.size.max(1)
-                    })
-                    .unwrap_or(0);
-                near.iter()
-                    .enumerate()
-                    .map(|(k, &i)| {
-                        let s = &layout.outsecs[i];
-                        let (lo, hi) = (k.min(anchor_pos), k.max(anchor_pos));
-                        let margin = near[lo..=hi]
-                            .iter()
-                            .skip(1)
-                            .map(|&j| layout.outsecs[j].align)
-                            .max()
-                            .unwrap_or(0) as i64;
-                        (s.addr, s.addr + s.size, margin)
-                    })
-                    .collect()
-            }
-        };
-        let gp = GpWindow {
-            gp: layout.gp_addr.map(|g| g as i64),
-            secs: gp_secs,
-        };
-        // A page or less of surviving code cannot repay parallel planning.
-        // Keep tiny post-GC plans and small input sets in one task. A startup
-        // object beside one substantial code object supplies no useful split.
-        let code_bytes: u64 = layout
-            .outsecs
-            .iter()
-            .filter(|section| section.flags & SHF_EXECINSTR != 0)
-            .map(|section| section.size)
-            .sum();
-        let files_per_task = if code_bytes <= 4096 || files.len() <= 4 {
-            files.len().max(1)
-        } else {
-            // Match symbol assignment: batch small files without leaving
-            // available workers idle solely because of a fixed batch size.
-            (files.len() / rayon::current_num_threads()).clamp(1, 4)
-        };
-        let per_file: Vec<anyhow::Result<Vec<_>>> = files
-            .par_iter()
-            .zip(self.sections.par_iter_mut())
-            .with_min_len(files_per_task)
-            .enumerate()
-            .map(|(file_idx, (obj, pairs_cache))| {
-                let mut out = Vec::new();
-                let placements = &layout.placements[file_idx];
-                let values = &layout.values[file_idx];
-                for (shndx, placement) in placements.iter().enumerate() {
-                    if placement.out_sec == DROPPED
-                        || placement.out_sec == MERGE_SEC
-                        || placement.out_sec == EH_FRAME_SEC
-                    {
+            let off = rela.r_offset;
+            match rela.rtype() {
+                R_RISCV_CALL | R_RISCV_CALL_PLT if relaxable(relas, i) => {
+                    let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+                    let plt = layout.plt.filter(|_| sym >= obj.first_global);
+                    let Some(value) = plt
+                        .and_then(|plt| plt(self.file_idx, sym - obj.first_global))
+                        .or_else(|| {
+                            self.movable(sym)
+                                .then(|| values.get(sym).and_then(|value| value.get()))
+                                .flatten()
+                        })
+                    else {
                         continue;
-                    }
-                    let osec = &layout.outsecs[placement.out_sec.output_index()];
-                    if osec.flags & SHF_EXECINSTR == 0 {
-                        continue;
-                    }
-                    let relas = obj.relas_for(shndx)?;
-                    if relas.is_empty() {
-                        continue;
-                    }
-                    let mut small_cache = SectionCache::default();
-                    let cache = if relas.len() <= 8 || gp.gp.is_none() {
-                        small_cache.has_absolute_or_tls =
-                            relas.iter().any(|rela| absolute_or_tls(rela.rtype()));
-                        &mut small_cache
-                    } else {
-                        pairs_cache
-                            .entry(shndx)
-                            .or_insert_with(|| SectionCache::new(relas))
                     };
-                    let bytes = obj.section_bytes(shndx)?;
-                    let base = osec.addr + placement.offset;
-                    // Relocations arrive sorted by offset from the assembler; process
-                    // them in that order so `deleted` reflects everything earlier.
-                    let mut dels: Vec<(u32, u32)> = Vec::new();
-                    // Low parts whose base register relaxation changed, with the
-                    // register: gp (x3) or tp (x4).
-                    let mut rebase: Vec<(u32, u8)> = Vec::new();
-                    let mut deleted = 0u64;
-                    // Whether a symbol's absolute (`lui`/`%lo`) accesses in this
-                    // section may all become gp-relative: in range everywhere, and
-                    // with the `lui` that sets the register up in this section. One
-                    // `lui` can feed several `%lo` instructions, so the decision has
-                    // to be per symbol and unanimous — relaxing the `lui` away while
-                    // some `%lo` still expects the register it loaded would leave
-                    // that access reading a dead one.
-                    // Repeated accesses often name the same datum. Reachability
-                    // is fixed within this layout pass; retain one exact
-                    // symbol/addend result without building another index.
-                    let mut previous_reach = None;
-                    let mut gp_reaches = |symbol, addend| {
-                        if let Some((previous_symbol, previous_addend, reachable)) = previous_reach
-                            && previous_symbol == symbol
-                            && previous_addend == addend
-                        {
-                            return reachable;
-                        }
-                        let reachable = gp.reaches(obj, values, symbol, addend);
-                        previous_reach = Some((symbol, addend, reachable));
-                        reachable
-                    };
-                    // For GP-only sections, these freshly recomputed booleans
-                    // capture every address-dependent planning decision. The
-                    // pair/alias/collision metadata is immutable input data.
-                    let reaches: Option<Vec<bool>> = cache.gp_targets.as_ref().map(|targets| {
-                        targets
-                            .iter()
-                            .map(|&(symbol, addend)| gp_reaches(symbol, addend))
-                            .collect()
-                    });
-                    if let Some(plan) = reaches
-                        .as_deref()
-                        .and_then(|reaches| cache.reusable_plan(reaches))
-                    {
-                        if let Some(plan) = plan {
-                            out.push((
-                                InputSectionId::from_usize_unchecked(file_idx, shndx),
-                                plan.clone(),
-                            ));
-                        }
+                    let target = (value as i64 + rela.r_addend) as u64;
+                    let Some(margin) = layout.drift.margin(layout.outsecs, self.osec, target)
+                    else {
                         continue;
-                    }
-                    let mut gp_syms: FxHashMap<u32, (bool, bool)> = FxHashMap::default();
-                    // The same question for thread-locals. The compiler is free to
-                    // put the access some distance from the `lui`/`add` that set the
-                    // register up, and to feed several accesses from one pair, so
-                    // this too is decided per symbol over the whole section rather
-                    // than by position.
-                    // (all parts relaxable/in range, HI20 count, ADD count). A
-                    // scheduler may interleave several symbols' high and add parts,
-                    // so pair them by symbol rather than assuming ADD is HI20+4.
-                    let mut tls_syms: FxHashMap<u32, (bool, u32, u32)> = FxHashMap::default();
-                    if cache.has_absolute_or_tls {
-                        for (i, r) in relas.iter().enumerate() {
-                            if gp.gp.is_some()
-                                && matches!(
-                                    r.rtype(),
-                                    R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S
-                                )
-                            {
-                                let ok = relaxable(relas, i) && gp_reaches(r.sym(), r.r_addend);
-                                let entry = gp_syms.entry(r.sym()).or_insert((true, false));
-                                entry.0 &= ok;
-                                entry.1 |= r.rtype() == R_RISCV_HI20;
-                            }
-                            let ok = match r.rtype() {
-                                R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I
-                                | R_RISCV_TPREL_LO12_S => {
-                                    relaxable(relas, i)
-                                        && tp_reachable(values, layout.tp_addr, r.sym(), r.r_addend)
-                                }
-                                _ => continue,
-                            };
-                            let e = tls_syms.entry(r.sym()).or_insert((true, 0, 0));
-                            e.0 &= ok;
-                            e.1 += u32::from(r.rtype() == R_RISCV_TPREL_HI20);
-                            e.2 += u32::from(r.rtype() == R_RISCV_TPREL_ADD);
-                        }
-                    }
-                    for (i, rela) in relas.iter().enumerate() {
-                        let off = rela.r_offset;
-                        match rela.rtype() {
-                            R_RISCV_CALL | R_RISCV_CALL_PLT if relaxable(relas, i) => {
-                                let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
-                                let plt = layout.plt.filter(|_| sym >= obj.first_global);
-                                let Some(value) = plt
-                                    .and_then(|plt| plt(file_idx, sym - obj.first_global))
-                                    .or_else(|| values.get(sym).and_then(|value| value.get()))
-                                else {
-                                    continue;
-                                };
-                                let pc = base + off - deleted;
-                                let target = (value as i64 + rela.r_addend) as u64;
-                                let d = target as i64 - pc as i64;
-                                // `jal` reaches ±1 MB and needs an even target.
-                                if d & 1 == 0 && (-(1 << 20)..(1 << 20)).contains(&d) {
-                                    dels.push((off as u32 + 4, 4)); // delete the jalr
-                                    deleted += 4;
-                                }
-                            }
-                            // TLS local-exec: a `lui`, an `add tp`, and one or more
-                            // accesses. When the variable sits within 2 KB of the
-                            // thread pointer — which is where nearly every one of
-                            // them is — the high/add instructions are dead weight
-                            // and every access can name `tp` directly.
-                            R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD
-                                if tls_syms
-                                    .get(&rela.sym())
-                                    .is_some_and(|&(ok, hi, add)| ok && hi != 0 && hi == add) =>
-                            {
-                                dels.push((off as u32, 4));
-                                deleted += 4;
-                            }
-                            R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S
-                                if tls_syms
-                                    .get(&rela.sym())
-                                    .is_some_and(|&(ok, hi, add)| ok && hi != 0 && hi == add) =>
-                            {
-                                rebase.push((off as u32, TP_REG));
-                            }
-                            // An absolute `lui`/`%lo` pair whose symbol sits in the
-                            // small-data window: the high part goes, and every low
-                            // part for that symbol names gp instead.
-                            R_RISCV_HI20 if gp_syms.get(&rela.sym()) == Some(&(true, true)) => {
-                                dels.push((off as u32, 4));
-                                deleted += 4;
-                            }
-                            R_RISCV_LO12_I | R_RISCV_LO12_S
-                                if gp_syms.get(&rela.sym()) == Some(&(true, true)) =>
-                            {
-                                rebase.push((off as u32, GP_REG));
-                            }
-                            // The PC-relative form of the same thing. Here the low
-                            // parts name the `auipc` by a label rather than the
-                            // symbol, so one decision covers the pair outright and
-                            // the low parts are found by that label.
-                            R_RISCV_PCREL_HI20
-                                if gp.gp.is_some()
-                                    && relaxable(relas, i)
-                                    && gp_reaches(rela.sym(), rela.r_addend) =>
-                            {
-                                // The apply keys a pair by the output address of its
-                                // `auipc`; if the next instruction is itself a high
-                                // part, deleting this one would make the two share a
-                                // key. Cheaper to leave this pair alone than to make
-                                // that case representable.
-                                if collect_pcrel_rebases(
-                                    relas,
-                                    obj.symbols,
-                                    shndx,
-                                    off,
-                                    &mut cache.pairs,
-                                    &mut rebase,
-                                ) {
-                                    dels.push((off as u32, 4));
-                                    deleted += 4;
-                                }
-                            }
-                            R_RISCV_ALIGN => {
-                                // r_addend NOP bytes sit at [off, off+n); the alignment
-                                // is the next power of two past the addend. Keep only
-                                // enough NOPs to align the following instruction.
-                                let n = rela.r_addend as u64;
-                                let align = (n + 1).next_power_of_two();
-                                let pos = base + off - deleted;
-                                let keep = pos.next_multiple_of(align) - pos;
-                                if keep < n {
-                                    dels.push(((off + keep) as u32, (n - keep) as u32));
-                                    deleted += n - keep;
-                                }
-                                let _ = &bytes; // (call rewrite reads bytes in apply)
-                            }
-                            _ => {}
-                        }
-                    }
-                    let deletions = if !dels.is_empty() {
-                        dels.sort_unstable();
-                        // `remap` and the image copy both assume the ranges are
-                        // disjoint, and `deleted` above counts each byte once.
-                        debug_assert!(
-                            dels.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0),
-                            "relaxation deletions overlap"
-                        );
-                        rebase.sort_unstable();
-                        rebase.dedup();
-                        Some(bald_layout_placement::SectionDels::with_rebase(
-                            dels, rebase,
-                        ))
-                    } else {
-                        None
                     };
-                    if let Some(reaches) = reaches {
-                        cache.previous_gp_plan = Some(CachedGpPlan {
-                            reaches,
-                            deletions: deletions.clone(),
-                        });
-                    }
-                    if let Some(deletions) = deletions {
-                        out.push((
-                            InputSectionId::from_usize_unchecked(file_idx, shndx),
-                            deletions,
-                        ));
+                    // Both ends where the unrelaxed layout has them: the
+                    // target has not moved back by the bytes deleted before
+                    // it either, and the drift bound is from there.
+                    let d = target as i64 - (base + off) as i64;
+                    // `jal` reaches ±1 MB and needs an even target.
+                    if d & 1 == 0 && reaches(d, margin, -(1 << 20), 1 << 20) {
+                        dels.push((off as u32 + 4, 4)); // delete the jalr
+                        deleted += 4;
                     }
                 }
-                Ok(out)
-            })
-            .collect();
-        // Preserve input-order errors and publication independently of scheduling.
-        let per_file = per_file.into_iter().collect::<anyhow::Result<_>>()?;
-        Ok(Deletions::from_files(per_file))
+                // TLS local-exec: a `lui`, an `add tp`, and one or more
+                // accesses. When the variable sits within 2 KB of the
+                // thread pointer — which is where nearly every one of them
+                // is — the high/add instructions are dead weight and every
+                // access can name `tp` directly.
+                R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD if tls_ok(rela.sym()) => {
+                    dels.push((off as u32, 4));
+                    deleted += 4;
+                }
+                R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S if tls_ok(rela.sym()) => {
+                    rebase.push((off as u32, TP_REG));
+                }
+                // An absolute `lui`/`%lo` pair whose symbol sits in the
+                // small-data window: the high part goes, and every low part
+                // for that symbol names gp instead.
+                R_RISCV_HI20 if gp_syms.get(&rela.sym()) == Some(&(true, true)) => {
+                    dels.push((off as u32, 4));
+                    deleted += 4;
+                }
+                R_RISCV_LO12_I | R_RISCV_LO12_S
+                    if gp_syms.get(&rela.sym()) == Some(&(true, true)) =>
+                {
+                    rebase.push((off as u32, GP_REG));
+                }
+                // The PC-relative form of the same thing. Here the low parts
+                // name the `auipc` by a label rather than the symbol, so one
+                // decision covers the pair outright and the low parts are
+                // found by that label.
+                R_RISCV_PCREL_HI20
+                    if gp.gp.is_some()
+                        && relaxable(relas, i)
+                        && gp_reaches(rela.sym(), rela.r_addend) =>
+                {
+                    // The apply keys a pair by the output address of its
+                    // `auipc`; if the next instruction is itself a high part,
+                    // deleting this one would make the two share a key.
+                    // Cheaper to leave this pair alone than to make that case
+                    // representable.
+                    if collect_pcrel_rebases(
+                        relas,
+                        obj.symbols,
+                        self.shndx,
+                        off,
+                        &mut pairs,
+                        &mut rebase,
+                    ) {
+                        dels.push((off as u32, 4));
+                        deleted += 4;
+                    }
+                }
+                R_RISCV_ALIGN => {
+                    // r_addend NOP bytes sit at [off, off+n); the alignment
+                    // is the next power of two past the addend. Keep only
+                    // enough NOPs to align the following instruction. The
+                    // section keeps its address modulo its own alignment,
+                    // which covers this one, so the choice stands in the
+                    // final layout (see bald-layout-relax-drift).
+                    let n = rela.r_addend as u64;
+                    let align = (n + 1).next_power_of_two();
+                    let pos = base + off - deleted;
+                    let keep = pos.next_multiple_of(align) - pos;
+                    if keep < n {
+                        dels.push(((off + keep) as u32, (n - keep) as u32));
+                        deleted += n - keep;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if dels.is_empty() {
+            return None;
+        }
+        dels.sort_unstable();
+        // `remap` and the image copy both assume the ranges are disjoint,
+        // and `deleted` above counts each byte once.
+        debug_assert!(
+            dels.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0),
+            "relaxation deletions overlap"
+        );
+        rebase.sort_unstable();
+        rebase.dedup();
+        Some(bald_layout_placement::SectionDels::with_rebase(
+            dels, rebase,
+        ))
     }
 }
 
@@ -772,111 +785,6 @@ mod tests {
             assert!(pairs.lows_at(41).next().is_none());
         }
     }
-    #[test]
-    fn section_cache_tracks_absolute_and_tls_relocations() {
-        for kind in [
-            R_RISCV_HI20,
-            R_RISCV_LO12_I,
-            R_RISCV_LO12_S,
-            R_RISCV_TPREL_HI20,
-            R_RISCV_TPREL_ADD,
-            R_RISCV_TPREL_LO12_I,
-            R_RISCV_TPREL_LO12_S,
-            R_RISCV_PCREL_HI20,
-            R_RISCV_RELAX,
-        ] {
-            let relas = [Rela {
-                r_offset: 0,
-                r_info: u64::from(kind),
-                r_addend: 0,
-            }];
-            let cache = SectionCache::new(&relas);
-            assert_eq!(
-                cache.has_absolute_or_tls,
-                !matches!(kind, R_RISCV_PCREL_HI20 | R_RISCV_RELAX),
-                "kind={kind}"
-            );
-        }
-        assert!(!SectionCache::new(&[]).has_absolute_or_tls);
-    }
-
-    #[test]
-    fn ineligible_gp_sections_still_find_later_absolute_and_tls_relocations() {
-        for first in [R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_ALIGN] {
-            for later in [R_RISCV_HI20, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_S] {
-                let relas = [first, R_RISCV_RELAX, later].map(|kind| Rela {
-                    r_offset: 0,
-                    r_info: u64::from(kind),
-                    r_addend: 0,
-                });
-                let cache = SectionCache::new(&relas);
-                assert!(cache.has_absolute_or_tls, "first={first}, later={later}");
-                assert!(cache.gp_targets.is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn gp_plan_reuse_depends_on_all_targets_and_excludes_other_relaxations() {
-        let rela = |offset, kind, symbol: u32, addend| Rela {
-            r_offset: offset,
-            r_info: (u64::from(symbol) << 32) | u64::from(kind),
-            r_addend: addend,
-        };
-        let relas = vec![
-            rela(8, R_RISCV_PCREL_HI20, 3, 0),
-            rela(8, R_RISCV_RELAX, 0, 0),
-            rela(16, R_RISCV_PCREL_HI20, 4, 8),
-            rela(16, R_RISCV_RELAX, 0, 0),
-            rela(24, R_RISCV_PCREL_HI20, 3, 0),
-            rela(24, R_RISCV_RELAX, 0, 0),
-        ];
-        let mut cache = SectionCache::new(&relas);
-        assert_eq!(cache.gp_targets.as_deref(), Some(&[(3, 0), (4, 8)][..]));
-        assert!(cache.reusable_plan(&[true, false]).is_none());
-        cache.previous_gp_plan = Some(CachedGpPlan {
-            reaches: vec![true, false],
-            deletions: Some(bald_layout_placement::SectionDels::new(vec![(8, 4)])),
-        });
-        assert_eq!(
-            cache
-                .reusable_plan(&[true, false])
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .ranges(),
-            [(8, 4)]
-        );
-        assert!(cache.reusable_plan(&[false, false]).is_none());
-        assert!(cache.reusable_plan(&[true, true]).is_none());
-        cache.previous_gp_plan = Some(CachedGpPlan {
-            reaches: vec![false, false],
-            deletions: None,
-        });
-        assert!(cache.reusable_plan(&[false, false]).unwrap().is_none());
-        assert!(cache.reusable_plan(&[true, false]).is_none());
-        for kind in [
-            R_RISCV_CALL,
-            R_RISCV_CALL_PLT,
-            R_RISCV_ALIGN,
-            R_RISCV_HI20,
-            R_RISCV_LO12_I,
-            R_RISCV_LO12_S,
-            R_RISCV_TPREL_HI20,
-            R_RISCV_TPREL_ADD,
-            R_RISCV_TPREL_LO12_I,
-            R_RISCV_TPREL_LO12_S,
-        ] {
-            let mut mixed = relas.clone();
-            mixed.push(rela(40, kind, 0, 0));
-            assert!(
-                SectionCache::new(&mixed).gp_targets.is_none(),
-                "kind={kind}"
-            );
-        }
-        assert!(SectionCache::new(&relas[..4]).gp_targets.is_none());
-    }
-
     #[test]
     fn dense_and_sparse_pairs_match_unindexed_lookup_at_boundaries() {
         for labels in [
