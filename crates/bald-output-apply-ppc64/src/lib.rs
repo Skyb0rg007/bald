@@ -149,14 +149,21 @@ impl Section<'_, '_> {
     }
 
     /// Where a call to `sym` goes, and whether it goes through a stub that
-    /// parks r2 in the caller's frame (so the caller must reload it).
+    /// parks r2 in the caller's frame (so the caller must reload it). A
+    /// Power10 caller, which keeps no TOC pointer, takes the stub's
+    /// PC-relative twin instead, which saves nothing.
     fn call_target(&self, rela: &Rela, sym: usize) -> Result<(i64, bool)> {
+        let notoc = rela.rtype() == R_PPC64_REL24_NOTOC;
         let flags = self.flags(sym);
         if flags & GF_INTERPOSABLE != 0
             && let Some(global) = self.global(sym)
             && let Some(dynamic) = self.layout.dynamic.as_ref()
             && let Some(stub) = dynamic.plt_addr(self.layout.outsecs, global)
         {
+            if notoc {
+                let twin = stub + plt_notoc_shift(dynamic.plt_map.len() as u64);
+                return Ok((twin as i64 + rela.r_addend, false));
+            }
             return Ok((stub as i64 + rela.r_addend, true));
         }
         let symbol = &self.obj.symbols[sym];
@@ -167,9 +174,18 @@ impl Section<'_, '_> {
         };
         let value = self.value_of(rela, sym)?;
         if ifunc {
-            // The symbol's value is its `.iplt` stub, which is a PLT stub in
-            // all but name.
-            return Ok((value, true));
+            // The symbol's value is its `.iplt` address stub; a direct call
+            // takes the faster call stub for its kind of caller.
+            let count = self
+                .layout
+                .outsecs
+                .iter()
+                .find(|section| &*section.name == b".iplt")
+                .map_or(0, |section| iplt_count(section.size));
+            if notoc {
+                return Ok((value + iplt_notoc_shift(count) as i64, false));
+            }
+            return Ok((value + iplt_toc_shift(count) as i64, true));
         }
         if symbol.sym_type() == STT_SECTION {
             return Ok((value, false));
@@ -505,17 +521,6 @@ fn apply_call(s: &Section<'_, '_>, dst: &mut [u8], rela: &Rela, sym: usize, p: i
     let rtype = rela.rtype();
     let off = rela.r_offset as usize;
     let (target, stub) = s.call_target(rela, sym)?;
-    if rtype == R_PPC64_REL24_NOTOC && stub {
-        // A Power10 caller keeps no TOC pointer for a stub to use.
-        return Err(bald_error::unsupported(
-            s.err(
-                rtype,
-                sym,
-                "reaches a PLT or IFUNC stub; Power10 PC-relative stubs are not implemented",
-            )
-            .to_string(),
-        ));
-    }
     // A weak function nobody defined: the call is guarded and never runs,
     // so branch to the call itself rather than fail a range check.
     let v = if target == 0 && s.obj.symbols[sym].is_undef() {

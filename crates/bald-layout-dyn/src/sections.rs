@@ -430,6 +430,9 @@ fn configure_plt_relocations(
         arch.plt0_size()
     };
     section.size = header_size + plt_count * PLT_ENTRY_SIZE;
+    if arch == Arch::Ppc64 {
+        section.size += bald_elf_ppc64::plt_notoc_shift(plt_count);
+    }
     let got_plt = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[got_plt.index()];
     section.align = word;
@@ -577,9 +580,9 @@ pub(super) fn configure_ifunc_sections(
     let iplt_section = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
     outsecs.secs[iplt_section.index()].align = 16;
     outsecs.secs[iplt_section.index()].size = count * IPLT_ENTRY_SIZE;
-    // ppc64's stubs share a tail after the last one.
+    // ppc64 has an address stub and two call stubs per IFUNC.
     if arch == Arch::Ppc64 {
-        outsecs.secs[iplt_section.index()].size += IPLT_ENTRY_SIZE;
+        outsecs.secs[iplt_section.index()].size = bald_elf_ppc64::iplt_size(count);
     }
 
     let igot_section = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);

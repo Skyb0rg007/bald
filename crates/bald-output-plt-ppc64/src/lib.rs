@@ -39,6 +39,17 @@ fn write_stub(out: &mut [u8], at: usize, stub_addr: u64, slot: u64, toc: u64, ta
     write32(out, at + 12, branch(stub_addr + 12, tail));
 }
 
+/// A Power10 caller's twin of a call stub: `pld r12, slot@pcrel; mtctr r12;
+/// bctr`. 16-byte aligned, so the prefixed load cannot cross a 64-byte
+/// boundary.
+fn write_notoc_stub(out: &mut [u8], at: usize, stub_addr: u64, slot: u64) {
+    let v = slot.wrapping_sub(stub_addr);
+    write32(out, at, 0x0410_0000 | ((v >> 16) as u32 & 0x3_ffff));
+    write32(out, at + 4, 0xe580_0000 | (v as u32 & 0xffff));
+    write32(out, at + 8, MTCTR_R12);
+    write32(out, at + 12, BCTR);
+}
+
 fn write_tail(out: &mut [u8], at: usize) {
     write32(out, at, MTCTR_R12);
     write32(out, at + 4, BCTR);
@@ -105,6 +116,8 @@ pub fn write_plt(
         // `.got.plt` reserves two words for the loader: resolver, link map.
         let slot = got_plt.addr + 8 * (2 + i as u64);
         write_stub(out, base + stub as usize, plt.addr + stub, slot, toc, tail);
+        let twin = stub + bald_elf_ppc64::plt_notoc_shift(symbols.len() as u64);
+        write_notoc_stub(out, base + twin as usize, plt.addr + twin, slot);
         let r = Rela {
             r_offset: slot,
             r_info: (u64::from(dynsym_map.index(global).get()) << 32) | u64::from(R_PPC64_JMP_SLOT),
@@ -120,9 +133,9 @@ pub fn write_plt(
     }
 }
 
-/// Write IFUNC stub `index`: the PLT stub's shape, loading the `.igot` slot
-/// the resolver fills. Calls reach it as they would a PLT stub, so the same
-/// r2 save and restore brackets the call.
+/// Write IFUNC `index`'s three stubs (see `bald_elf_ppc64::iplt_size`),
+/// all loading the `.igot` slot its resolver fills, and with the first
+/// stub the shared tails.
 pub fn write_iplt_stub(
     out: &mut [u8],
     iplt: &OutputSection,
@@ -131,21 +144,52 @@ pub fn write_iplt_stub(
     slot: u64,
     got_addr: u64,
 ) {
-    let tail = 16 * count;
-    let at = iplt.offset as usize + 16 * index;
-    let stub_addr = iplt.addr + 16 * index as u64;
+    let count = count as u64;
+    let base = iplt.offset as usize;
+    let address_tail = 16 * count;
+    let toc_stubs = bald_elf_ppc64::iplt_toc_shift(count);
+    let toc_tail = toc_stubs + 16 * count;
+    let at = 16 * index as u64;
+    // The address stub: `mflr r0; bl tail; .quad slot - (stub + 8)`.
+    let here = iplt.addr + at;
+    write32(out, base + at as usize, 0x7c08_02a6);
+    write32(
+        out,
+        base + at as usize + 4,
+        branch(here + 4, iplt.addr + address_tail) | 1,
+    );
+    let disp = slot.wrapping_sub(here + 8);
+    out[base + at as usize + 8..base + at as usize + 16].copy_from_slice(&disp.to_le_bytes());
+    let toc_stub = at + toc_stubs;
     write_stub(
         out,
-        at,
-        stub_addr,
+        base + toc_stub as usize,
+        iplt.addr + toc_stub,
         slot,
         got_addr + TOC_BIAS,
-        iplt.addr + tail as u64,
+        iplt.addr + toc_tail,
     );
+    let twin = at + bald_elf_ppc64::iplt_notoc_shift(count);
+    write_notoc_stub(out, base + twin as usize, iplt.addr + twin, slot);
     if index == 0 {
-        let at = iplt.offset as usize + tail;
-        write_tail(out, at);
-        write32(out, at + 8, TRAP);
-        write32(out, at + 12, TRAP);
+        // mflr r12 (the address of the stub's displacement); mtlr r0;
+        // ld r11, 0(r12); ldx r12, r12, r11; mtctr r12; bctr.
+        let tail = base + address_tail as usize;
+        let code = [
+            0x7d88_02a6,
+            0x7c08_03a6,
+            0xe96c_0000,
+            0x7d8c_582a,
+            MTCTR_R12,
+            BCTR,
+            TRAP,
+            TRAP,
+        ];
+        for (i, insn) in code.into_iter().enumerate() {
+            write32(out, tail + 4 * i, insn);
+        }
+        write_tail(out, base + toc_tail as usize);
+        write32(out, base + toc_tail as usize + 8, TRAP);
+        write32(out, base + toc_tail as usize + 12, TRAP);
     }
 }

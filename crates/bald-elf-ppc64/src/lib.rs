@@ -288,6 +288,38 @@ pub const fn plt_header_size(count: u64) -> u64 {
     (PLT_GLINK + 4 * count).next_multiple_of(16)
 }
 
+/// After the call stubs, `.plt` repeats them for Power10 callers
+/// (`R_PPC64_REL24_NOTOC`), which keep no TOC pointer in r2: each loads its
+/// slot PC-relatively (`pld r12, slot@pcrel; mtctr r12; bctr`) and saves
+/// nothing. A caller that never uses one leaves it unexecuted, so it needs
+/// no Power10 processor. The offset from a call stub to its twin, in a PLT of
+/// `count` entries:
+pub const fn plt_notoc_shift(count: u64) -> u64 {
+    16 * count
+}
+
+/// `.iplt` holds three stubs per IFUNC. First the one that is the IFUNC's
+/// address, which any caller may reach through a pointer — from any module,
+/// with any r2 — so it finds its slot without r2 or Power10 instructions:
+/// `mflr r0; bl tail; .quad slot - here`, the shared tail reading the
+/// displacement through the link register. Then the call stubs of a TOC
+/// caller and their shared tail, the PLT stubs' shape; then the Power10
+/// twins. The offsets from the first to the other two, for `count` IFUNCs:
+pub const fn iplt_toc_shift(count: u64) -> u64 {
+    16 * count + 32
+}
+pub const fn iplt_notoc_shift(count: u64) -> u64 {
+    32 * count + 48
+}
+/// Bytes of an `.iplt` holding `count` IFUNCs.
+pub const fn iplt_size(count: u64) -> u64 {
+    48 * count + 48
+}
+/// The IFUNC count of an `.iplt` of `size` bytes.
+pub const fn iplt_count(size: u64) -> u64 {
+    size.saturating_sub(48) / 48
+}
+
 /// `DT_PPC64_GLINK`: glibc reads its lazy stubs from 32 bytes past it.
 pub const fn dt_glink(plt_addr: u64) -> u64 {
     plt_addr + PLT_GLINK - 32
