@@ -18,6 +18,10 @@ pub struct GlobalPrep {
     pub sec_shndx: Vec<u16>,
     pub bss_shndx: u16,
     pub tls_vaddr: u64,
+    /// st_other bits beyond visibility that travel from a definition to its
+    /// output symbol: ppc64's local entry point, which a debugger or a later
+    /// link against a relocatable output reads there. None elsewhere.
+    pub other_mask: u8,
 }
 
 pub struct GlobalPrepRequest<'a, 'link> {
@@ -167,5 +171,6 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         sec_shndx,
         bss_shndx,
         tls_vaddr,
+        other_mask: if arch == Arch::Ppc64 { 0xe0 } else { 0 },
     }
 }

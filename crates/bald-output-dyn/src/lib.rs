@@ -110,6 +110,7 @@ pub fn write_dynamic<'link>(
             dynamic_sec: sections.dynamic_sec,
             symbols: &metadata.plt_syms,
             dynsym_map: &metadata.dynsym_map,
+            got_addr: layout.got_addr,
         },
     )?;
     let relocation_layout = relocs::RelocationLayout {
@@ -176,6 +177,7 @@ pub fn write_dynamic<'link>(
                 relr_dyn: sections.relr_dyn_sec,
                 rela_plt: sections.rela_plt_sec,
                 got_plt: sections.plt.map(|plt| plt.got),
+                plt: sections.plt.map(|plt| plt.code),
                 gnu_version: sections.gnu_version_sec,
                 gnu_version_r: sections.gnu_version_r_sec,
                 gnu_version_d: sections.gnu_version_d_sec,
@@ -236,10 +238,8 @@ fn swap_tables(
         }
     };
     bytes(Some(sections.dynsym_sec), &|b| swap_records(b, class.sym));
-    if let Some(hash) = sections.hash_sec {
-        let width = outsecs[hash.index()].entsize.max(4) as usize;
-        bytes(Some(hash), &|b| swap_words(b, width));
-    }
+    let hash_word = arch.sysv_hash_word() as usize;
+    bytes(sections.hash_sec, &|b| swap_words(b, hash_word));
     bytes(sections.gnu_hash_sec, &|b| swap_gnu_hash(b, class, false));
     bytes(sections.plt.map(|plt| plt.got), &|b| {
         swap_words(b, class.word)

@@ -13,7 +13,7 @@ use bald_elf::{
     Arch, EI_OSABI, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_REL,
     EV_CURRENT, GRP_COMDAT, NT_GNU_PROPERTY_TYPE_0, SHF_EXECINSTR, SHF_GROUP, SHF_INFO_LINK,
     SHF_LINK_ORDER, SHN_LORESERVE, SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA,
-    SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX, code_fill,
+    SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::{Ehdr, Ehdr32, Rela, Shdr, Shdr32, Sym32, put_reloc32};
 use bald_input_storage::LinkStorage;
@@ -452,7 +452,7 @@ fn copy_section_contents(
                         .context("executable fill size exceeds usize")?;
                     let gap_range =
                         output_range(out.len(), gap_offset, gap_size, "executable alignment fill")?;
-                    code_fill(arch, &mut out[gap_range]);
+                    bald_elf_code_fill::code_fill(arch, &mut out[gap_range]);
                 }
                 *gap = (*gap).max(content_end);
             }
@@ -913,7 +913,10 @@ pub fn write<'link>(
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
     let mut output = create_output(output.path, layout.tables.total, output.transaction)?;
     copy_section_contents(files, bin, &layout, arch, &mut output)?;
-    if layout.rel {
+    // SH-4 is RELA in form, but its objects keep the addend in place like
+    // REL and say 0 in the record, which is what GNU ld and mold write.
+    let sh4 = arch == Arch::Sh4;
+    if layout.rel || sh4 {
         bald_output_rel_addends::write_rel_addends(
             arch,
             &bin.outsecs.secs,
@@ -921,6 +924,12 @@ pub fn write<'link>(
             &layout.sections,
             &mut output,
         )?;
+    }
+    if sh4 {
+        plan.out_relas
+            .iter_mut()
+            .flatten()
+            .for_each(|r| r.r_addend = 0);
     }
     write_synthetic_sections(bin, &layout, &mut output)?;
     write_payload_tables(&plan, &layout, &mut output)?;
@@ -935,7 +944,7 @@ pub fn write<'link>(
 /// Turn every table written above into a big-endian target's byte order;
 /// the section contents were copied and relocated in it already.
 fn swap_tables(bin: &Bin<'_>, plan: &RelPlan, layout: &OutputLayout, out: &mut [u8]) -> Result<()> {
-    use bald_elf_byteorder::{Class, record_size, swap_records, swap_words};
+    use bald_elf_byteorder::{Class, record_size, swap_records};
     let class = Class::of(layout.class32);
     let mut table = |offset: u64, count: usize, fields: bald_elf_byteorder::Fields| {
         let width = record_size(fields);
@@ -959,15 +968,8 @@ fn swap_tables(bin: &Bin<'_>, plan: &RelPlan, layout: &OutputLayout, out: &mut [
     if let Some(indices) = &plan.sym_xindex {
         table(layout.tables.extended_indices, indices.len(), &[4])?;
     }
-    if let Some(metadata) = &bin.metadata.gnu_property {
-        // Header words, the name's bytes, then property words.
-        let offset = layout.sections[metadata.section.index()];
-        let size = bin.outsecs.secs[metadata.section.index()].size as usize;
-        let range = output_range(out.len(), offset, size, "GNU property note")?;
-        let note = &mut out[range];
-        swap_words(&mut note[..12], 4);
-        swap_words(&mut note[16..], 4);
-    }
+    // No big-endian target has program properties to merge into a note.
+    debug_assert!(bin.metadata.gnu_property.is_none());
     out[bald_elf::EI_DATA] = bald_elf::ELFDATA2MSB;
     Ok(())
 }

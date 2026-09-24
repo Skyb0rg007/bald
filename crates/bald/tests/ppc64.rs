@@ -1,0 +1,966 @@
+//! ppc64le (ELFv2) tests.
+//!
+//! Every test here links real glibc programs with the powerpc64le cross GCC
+//! driving bald as its `ld`, and runs them under qemu-user against the cross
+//! sysroot's loader and libraries: a TOC pointer off by one slot, a call that
+//! enters a function at the wrong entry point or a TLS rewrite that lands one
+//! instruction late is a program that crashes, not merely an odd byte. Where
+//! it is useful the same inputs go through GNU ld too, and the two outputs
+//! are compared. Each test skips cleanly when the cross toolchain or qemu is
+//! missing.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use bald_test_support_base::cross::{gcc_file, gnu_and_qemu};
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_libc::bald_as_ld;
+use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_dynamic::elf_cross_dynamic::{
+    cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call,
+    nopie_dynamic_lazy_binding,
+};
+
+const GCC: &str = "powerpc64le-linux-gnu-gcc";
+const GXX: &str = "powerpc64le-linux-gnu-g++";
+const PREFIX: &str = "powerpc64le-linux-gnu-";
+const QEMUS: &[&str] = &["qemu-ppc64le-static", "qemu-ppc64le"];
+
+struct Ppc {
+    t: TestDir,
+    bdir: PathBuf,
+    qemu: &'static str,
+    sysroot: PathBuf,
+    /// The emulator models a Power10, which runs Power8/9 code as well.
+    power10: bool,
+    env: Vec<(&'static str, String)>,
+}
+
+fn setup() -> Option<Ppc> {
+    let Some((gcc, qemu)) = gnu_and_qemu(GCC, QEMUS) else {
+        eprintln!("skipping: no powerpc64le cross toolchain or qemu");
+        return None;
+    };
+    let t = TestDir::new();
+    let bdir = bald_as_ld(&t);
+    let sysroot = gcc_file(gcc, "libc.a")
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("/usr/powerpc64le-linux-gnu"));
+    let power10 = Command::new(qemu)
+        .args(["-cpu", "help"])
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("power10"));
+    Some(Ppc {
+        t,
+        bdir,
+        qemu,
+        sysroot,
+        power10,
+        env: Vec::new(),
+    })
+}
+
+impl Ppc {
+    fn write(&self, name: &str, source: &str) -> PathBuf {
+        let path = self.t.path(name);
+        std::fs::write(&path, source).unwrap();
+        path
+    }
+
+    /// Compile and link with bald as the driver's `ld`.
+    fn build(&self, out: &str, driver: &str, args: &[&str], inputs: &[&Path]) -> PathBuf {
+        self.build_with(Some(&self.bdir), out, driver, args, inputs)
+    }
+
+    /// The same, with GNU ld: the comparison baseline.
+    fn build_gnu(&self, out: &str, driver: &str, args: &[&str], inputs: &[&Path]) -> PathBuf {
+        self.build_with(None, out, driver, args, inputs)
+    }
+
+    fn build_with(
+        &self,
+        bdir: Option<&Path>,
+        out: &str,
+        driver: &str,
+        args: &[&str],
+        inputs: &[&Path],
+    ) -> PathBuf {
+        let exe = self.t.path(out);
+        let mut command = Command::new(driver);
+        if let Some(bdir) = bdir {
+            command.arg(format!("-B{}", bdir.display()));
+        }
+        let output = command
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
+            .args(inputs)
+            .args(args)
+            .arg(format!("-L{}", self.t.dir.path().display()))
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{driver} {args:?} -> {out} failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        exe
+    }
+
+    fn run(&self, exe: &Path) -> (Option<i32>, String) {
+        let mut command = Command::new(self.qemu);
+        if self.power10 {
+            command.args(["-cpu", "power10"]);
+        }
+        let output = command
+            .arg("-L")
+            .arg(&self.sysroot)
+            .env("LD_LIBRARY_PATH", self.t.dir.path())
+            .arg(exe)
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned()
+                + &String::from_utf8_lossy(&output.stderr),
+        )
+    }
+
+    fn expect(&self, exe: &Path, want: &str) {
+        let (code, out) = self.run(exe);
+        assert_eq!(
+            (code, out.trim()),
+            (Some(0), want),
+            "{} under qemu",
+            exe.display()
+        );
+    }
+}
+
+fn tool(name: &str, args: &[&str], path: &Path) -> String {
+    let output = Command::new(name).args(args).arg(path).output().unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// (name, address, size) of every section header.
+fn sections(path: &Path) -> Vec<(String, u64, u64)> {
+    tool(readelf(), &["-SW"], path)
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim_start();
+            let rest = line.strip_prefix('[')?.split_once(']')?.1;
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            let addr = u64::from_str_radix(fields.get(2)?, 16).ok()?;
+            let size = u64::from_str_radix(fields.get(4)?, 16).ok()?;
+            Some((fields.first()?.to_string(), addr, size))
+        })
+        .collect()
+}
+
+fn section(path: &Path, name: &str) -> Option<(u64, u64)> {
+    sections(path)
+        .into_iter()
+        .find(|(n, _, _)| n == name)
+        .map(|(_, addr, size)| (addr, size))
+}
+
+fn dynamic_tag(path: &Path, tag: &str) -> Option<u64> {
+    tool(readelf(), &["-dW"], path).lines().find_map(|line| {
+        let rest = line.split_once(&format!("({tag})"))?.1;
+        let value = rest.split_whitespace().next()?;
+        u64::from_str_radix(value.trim_start_matches("0x"), 16).ok()
+    })
+}
+
+/// (type, symbol) of every dynamic relocation.
+fn dynamic_relocations(path: &Path) -> Vec<(String, String)> {
+    tool(readelf(), &["-rW"], path)
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let kind = fields.get(2).filter(|k| k.starts_with("R_PPC64_"))?;
+            let symbol = fields
+                .get(4)
+                .filter(|s| !s.starts_with('+'))
+                .map_or("", |s| s.split('@').next().unwrap_or(s));
+            Some((kind.to_string(), symbol.to_string()))
+        })
+        .collect()
+}
+
+fn read_u64(path: &Path, addr: u64) -> u64 {
+    let bytes = bald_test_support_base::elf_tools::read_at_va(path, addr, 8);
+    u64::from_le_bytes(bytes.try_into().unwrap())
+}
+
+fn symbol(path: &Path, name: &str) -> Option<u64> {
+    tool(readelf(), &["-sW"], path).lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        (fields.last() == Some(&name))
+            .then(|| u64::from_str_radix(fields.get(1)?, 16).ok())
+            .flatten()
+    })
+}
+
+const HELLO: &str = r#"
+#include <stdio.h>
+#include <string.h>
+static int counter = 3;
+int global_data[4] = {1, 2, 3, 4};
+__thread int tls_var = 40;
+static __thread int tls_static = 2;
+__attribute__((noinline)) int add(int a, int b) { return a + b + counter; }
+int main(int argc, char **argv) {
+    char buf[64];
+    snprintf(buf, sizeof buf, "%d-%d", add(1, 2), global_data[argc]);
+    tls_var += tls_static;
+    printf("hello %s %zu tls=%d\n", buf, strlen(buf), tls_var);
+    return tls_var == 42 ? 0 : 1;
+}
+"#;
+const HELLO_OUT: &str = "hello 6-2 3 tls=42";
+
+/// A static glibc program: every call local, every thread-local at a
+/// link-time TP offset, libc's own IFUNCs bound by its startup code through
+/// `.rela.iplt`. And the ABI's fixed points: ELFv2 in e_flags, `.got[0]`
+/// holding `.TOC.` = `.got` + 0x8000, `.toc` right after `.got`.
+#[test]
+fn static_glibc_program_runs_and_keeps_the_toc_conventions() {
+    let Some(p) = setup() else { return };
+    let src = p.write("hello.c", HELLO);
+    let exe = p.build("hello_static", GCC, &["-O2", "-static"], &[&src]);
+    p.expect(&exe, HELLO_OUT);
+
+    assert!(
+        tool(readelf(), &["-h"], &exe).contains("abiv2"),
+        "e_flags must say ELFv2"
+    );
+    let (got, _) = section(&exe, ".got").expect(".got");
+    let toc = symbol(&exe, ".TOC.").expect(".TOC. in the symbol table");
+    assert_eq!(toc, got + 0x8000, ".TOC. is .got + 0x8000");
+    assert_eq!(read_u64(&exe, got), toc, ".got[0] holds the TOC pointer");
+    let names: Vec<String> = sections(&exe).into_iter().map(|(n, _, _)| n).collect();
+    let at = names.iter().position(|n| n == ".got").unwrap();
+    assert_eq!(names.get(at + 1).map(String::as_str), Some(".toc"));
+    // `main` keeps its local-entry offset for debuggers and later links.
+    assert!(
+        tool(readelf(), &["-sW"], &exe)
+            .lines()
+            .any(|line| line.ends_with(" main") && line.contains("localentry")),
+        "main's st_other local entry was dropped"
+    );
+}
+
+/// Dynamic executables, position-independent and not, bound eagerly and
+/// lazily: every call into libc goes through a PLT stub that saves r2, and
+/// lazy binding goes through the glink stubs the loader finds through
+/// DT_PPC64_GLINK, 32 bytes before the first.
+#[test]
+fn dynamic_executables_run_eagerly_and_lazily_bound() {
+    let Some(p) = setup() else { return };
+    let src = p.write("hello.c", HELLO);
+    for (out, flags) in [
+        ("hello_pie", &["-O2", "-pie"][..]),
+        ("hello_nopie", &["-O2", "-no-pie"][..]),
+        ("hello_lazy", &["-O2", "-Wl,-z,lazy"][..]),
+        ("hello_now", &["-O2", "-Wl,-z,now"][..]),
+    ] {
+        let exe = p.build(out, GCC, flags, &[&src]);
+        p.expect(&exe, HELLO_OUT);
+        let (plt, _) = section(&exe, ".plt").expect(".plt");
+        assert_eq!(
+            dynamic_tag(&exe, "PPC64_GLINK"),
+            Some(plt + 28),
+            "{out}: DT_PPC64_GLINK"
+        );
+        assert_eq!(dynamic_tag(&exe, "PPC64_OPT"), Some(0), "{out}");
+        let relocations = dynamic_relocations(&exe);
+        assert!(
+            relocations
+                .iter()
+                .any(|(k, s)| k == "R_PPC64_JMP_SLOT" && s == "__printf_chk"),
+            "{out}: {relocations:?}"
+        );
+        // A PLT stub is never an import's address: none is canonical.
+        assert!(
+            !tool(readelf(), &["--dyn-syms", "-W"], &exe)
+                .lines()
+                .any(|line| line.contains(" UND ")
+                    && line
+                        .split_whitespace()
+                        .nth(1)
+                        .is_some_and(|v| v != "0000000000000000")),
+            "{out}: an import was given its PLT stub's address"
+        );
+    }
+}
+
+const TLS_LIB: &str = r#"
+__thread int lib_tls = 100;
+static __thread int lib_local_tls = 5;
+__thread int lib_bss_tls;
+int lib_counter = 7;
+int lib_get(void) { return lib_tls + lib_local_tls + lib_bss_tls; }
+int *lib_addr(void) { return &lib_local_tls; }
+void lib_bump(void) { lib_tls++; lib_local_tls++; lib_bss_tls += 2; }
+int lib_call(int (*f)(int), int x) { return f(x) + lib_counter; }
+"#;
+
+const TLS_MAIN: &str = r#"
+#include <stdio.h>
+#include <pthread.h>
+extern __thread int lib_tls;
+extern __thread int lib_bss_tls;
+extern int lib_counter;
+int lib_get(void);
+int *lib_addr(void);
+void lib_bump(void);
+int lib_call(int (*f)(int), int x);
+__thread int exe_tls = 11;
+static __thread int exe_static_tls = 22;
+__thread int exe_bss_tls;
+static int twice(int x) { return 2 * x; }
+static void *thread(void *arg) {
+    (void)arg;
+    lib_bump();
+    exe_tls += 1000;
+    return (void *)(long)(lib_get() + exe_tls);
+}
+int main(void) {
+    int ok = 1;
+    lib_bump();
+    exe_bss_tls = 3;
+    exe_static_tls += exe_bss_tls;
+    ok &= lib_tls == 101;
+    ok &= lib_bss_tls == 2;
+    ok &= lib_get() == 101 + 6 + 2;
+    ok &= *lib_addr() == 6;
+    ok &= exe_tls == 11 && exe_static_tls == 25;
+    ok &= lib_call(twice, 4) == 8 + lib_counter;
+    pthread_t t;
+    void *ret;
+    pthread_create(&t, 0, thread, 0);
+    pthread_join(t, &ret);
+    ok &= (long)ret == (101 + 6 + 2) + 1011;
+    ok &= exe_tls == 11 && lib_tls == 101;
+    printf("tls %s %d %ld\n", ok ? "ok" : "BAD", lib_get(), (long)ret);
+    return ok ? 0 : 1;
+}
+"#;
+const TLS_OUT: &str = "tls ok 109 1120";
+
+/// Every TLS model, in both places it can be. The library keeps its
+/// general- and local-dynamic sequences (DTPMOD64/DTPREL64 for the loader to
+/// fill); an executable built from `-fPIC` objects rewrites the same
+/// sequences — to initial-exec for the library's variables, to local-exec
+/// for its own — and a static link rewrites all of them to local-exec, so no
+/// `__tls_get_addr` call survives at all.
+#[test]
+fn tls_models_run_in_libraries_and_are_rewritten_in_executables() {
+    let Some(p) = setup() else { return };
+    let lib_src = p.write("tlslib.c", TLS_LIB);
+    let main_src = p.write("tlsmain.c", TLS_MAIN);
+    let lib = p.build("libtls.so", GCC, &["-O2", "-fPIC", "-shared"], &[&lib_src]);
+    let lib_relocations = dynamic_relocations(&lib);
+    for kind in ["R_PPC64_DTPMOD64", "R_PPC64_DTPREL64"] {
+        assert!(
+            lib_relocations.iter().any(|(k, _)| k == kind),
+            "the library's general-dynamic slots need {kind}: {lib_relocations:?}"
+        );
+    }
+
+    for (out, flags) in [
+        ("tls_pie", &["-O2", "-ltls", "-lpthread"][..]),
+        ("tls_pic", &["-O2", "-fPIC", "-ltls", "-lpthread"][..]),
+        (
+            "tls_nopie_lazy",
+            &["-O2", "-no-pie", "-Wl,-z,lazy", "-ltls", "-lpthread"][..],
+        ),
+    ] {
+        let exe = p.build(out, GCC, flags, &[&main_src]);
+        p.expect(&exe, TLS_OUT);
+        // The imported variables are reached through initial-exec slots.
+        assert!(
+            dynamic_relocations(&exe)
+                .iter()
+                .any(|(k, s)| k == "R_PPC64_TPREL64" && s == "lib_tls"),
+            "{out}"
+        );
+    }
+
+    let exe = p.build(
+        "tls_static",
+        GCC,
+        &["-O2", "-fPIC", "-static", "-lpthread"],
+        &[&main_src, &lib_src],
+    );
+    p.expect(&exe, TLS_OUT);
+    let disassembly = tool("powerpc64le-linux-gnu-objdump", &["-d"], &exe);
+    for function in ["<lib_get>:", "<lib_bump>:", "<thread>:"] {
+        let body: String = disassembly
+            .split(function)
+            .nth(1)
+            .and_then(|rest| rest.split("\n\n").next())
+            .unwrap_or_default()
+            .to_string();
+        assert!(!body.is_empty(), "{function} not found");
+        assert!(
+            !body.contains("__tls_get_addr"),
+            "{function} still calls __tls_get_addr after relaxation:\n{body}"
+        );
+        assert!(
+            body.contains("r13"),
+            "{function} reaches no thread-local from r13:\n{body}"
+        );
+    }
+}
+
+const IFUNC: &str = r#"
+#include <stdio.h>
+#include <string.h>
+static int impl_a(int x) { return x + 1; }
+static int impl_b(int x) { return x + 2; }
+int choose(void) { return 1; }
+static int (*pick(void))(int) { return choose() ? impl_a : impl_b; }
+int twiddle(int x) __attribute__((ifunc("resolve_twiddle")));
+static void *resolve_twiddle(void) { return (void *)pick(); }
+int (*fp)(int) = twiddle;
+int main(void) {
+    char buf[32];
+    strcpy(buf, "ifunc");
+    int a = twiddle(40);
+    int b = fp(40);
+    int (*volatile q)(int) = twiddle;
+    int c = q(40);
+    printf("%s %d %d %d %d\n", buf, a, b, c, fp == q);
+    return (a == 41 && b == 41 && c == 41 && fp == q) ? 0 : 1;
+}
+"#;
+
+/// IFUNCs: called directly, through a data pointer and through a local
+/// pointer, in every kind of executable. glibc's ppc64 loader binds JMPREL
+/// lazily by index without reading it, so dynamic links must keep their
+/// IRELATIVE records in .rela.dyn — in JMPREL a lazily bound program would
+/// call the resolver instead of the function it picks.
+#[test]
+fn ifuncs_resolve_in_static_pie_and_lazy_executables() {
+    let Some(p) = setup() else { return };
+    let src = p.write("ifunc.c", IFUNC);
+    for (out, flags) in [
+        ("ifunc_static", &["-O2", "-static"][..]),
+        ("ifunc_pie", &["-O2", "-pie"][..]),
+        ("ifunc_nopie_lazy", &["-O2", "-no-pie", "-Wl,-z,lazy"][..]),
+    ] {
+        let exe = p.build(out, GCC, flags, &[&src]);
+        p.expect(&exe, "ifunc 41 41 41 1");
+    }
+}
+
+/// GCC's `-Os` prologues call `_savegpr0_N` and branch to `_restgpr0_N`,
+/// routines the linker has to provide. They cost a link nothing unless it
+/// names them.
+#[test]
+fn register_save_and_restore_routines_are_provided_on_demand() {
+    let Some(p) = setup() else { return };
+    let src = p.write(
+        "savres.c",
+        r#"
+#include <stdio.h>
+extern void maybe_missing(void) __attribute__((weak));
+__attribute__((noinline)) long churn(long *v, int n) {
+    long a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8, i = 9, j = 10;
+    long k = 11, l = 12, m = 13, o = 14, p = 15, q = 16, r = 17, s = 18;
+    for (int t = 0; t < n; t++) {
+        a += v[t] * b; b ^= c + v[t]; c += d * a; d -= e; e += f ^ g; f += h;
+        g ^= i + a; h += j * b; i -= k; j += l; k ^= m; l += o; m -= p; o += q;
+        p ^= r; q += s; r -= a; s += b;
+        printf("");
+    }
+    return a + b + c + d + e + f + g + h + i + j + k + l + m + o + p + q + r + s;
+}
+int main(void) {
+    long v[4] = {1, 2, 3, 4};
+    if (maybe_missing)
+        maybe_missing();
+    printf("savres %ld\n", churn(v, 4));
+    return 0;
+}
+"#,
+    );
+    for (out, flags) in [
+        ("savres", &["-Os", "-Wno-format-zero-length"][..]),
+        (
+            "savres_static",
+            &["-Os", "-static", "-Wno-format-zero-length"][..],
+        ),
+    ] {
+        let exe = p.build(out, GCC, flags, &[&src]);
+        p.expect(&exe, "savres -61238");
+        assert!(symbol(&exe, "_savegpr0_21").is_some(), "{out}");
+    }
+    let hello = p.write("hello.c", HELLO);
+    let exe = p.build("hello", GCC, &["-O2"], &[&hello]);
+    assert!(
+        !tool(readelf(), &["-sW"], &exe).contains("_savegpr0_"),
+        "a link that names no save/restore routine carries them anyway"
+    );
+}
+
+/// A relocatable link keeps every ppc64 relocation, the TLS markers
+/// included, and the ELFv2 flag; its output links and runs with both bald
+/// and GNU ld.
+#[test]
+fn relocatable_output_links_again_with_bald_and_gnu_ld() {
+    let Some(p) = setup() else { return };
+    let lib_src = p.write("tlslib.c", TLS_LIB);
+    let main_src = p.write("tlsmain.c", TLS_MAIN);
+    let compile = |src: &Path, out: &str| {
+        let obj = p.t.path(out);
+        let output = Command::new(GCC)
+            .args(["-O2", "-fPIC", "-c", "-o"])
+            .arg(&obj)
+            .arg(src)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        obj
+    };
+    let a = compile(&main_src, "tlsmain.o");
+    let b = compile(&lib_src, "tlslib.o");
+    let combined = p.t.path("combined.o");
+    let output = Command::new(bald_test_support_base::bald_executable())
+        .args(["-r", "-o"])
+        .arg(&combined)
+        .arg(&a)
+        .arg(&b)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(tool(readelf(), &["-h"], &combined).contains("abiv2"));
+    let relocations = tool(readelf(), &["-rW"], &combined);
+    for kind in ["R_PPC64_TLSGD", "R_PPC64_TLSLD", "R_PPC64_REL16_HA"] {
+        assert!(relocations.contains(kind), "-r dropped {kind}");
+    }
+    let exe = p.build("from_r", GCC, &["-lpthread"], &[&combined]);
+    p.expect(&exe, TLS_OUT);
+    let exe = p.build_gnu("from_r_ld", GCC, &["-lpthread"], &[&combined]);
+    p.expect(&exe, TLS_OUT);
+}
+
+/// Garbage collection and identical code folding over a C++ program whose
+/// exceptions must still unwind through the folded image.
+#[test]
+fn gc_sections_and_icf_keep_exceptions_working() {
+    let Some(p) = setup() else { return };
+    let src = p.write(
+        "exc.cpp",
+        bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP,
+    );
+    for (out, flags) in [
+        (
+            "exc_gc",
+            &["-O2", "-ffunction-sections", "-Wl,--gc-sections"][..],
+        ),
+        (
+            "exc_gc_icf_static",
+            &[
+                "-O2",
+                "-static",
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-Wl,--gc-sections",
+                "-Wl,--icf=all",
+            ][..],
+        ),
+    ] {
+        let exe = p.build(out, GXX, flags, &[&src]);
+        p.expect(&exe, "score=3");
+    }
+}
+
+#[test]
+fn cxx_exceptions_run_under_qemu() {
+    let Some(p) = setup() else { return };
+    cross_cxx_exceptions(PREFIX, p.qemu, p.sysroot.to_str().unwrap());
+}
+
+#[test]
+fn cxx_dso_polymorphism_and_exceptions_across_a_library() {
+    let Some(p) = setup() else { return };
+    cross_dso_polymorphism(PREFIX, p.qemu, p.sysroot.to_str().unwrap());
+}
+
+/// A library's call to its own exported function stays interposable: it
+/// goes through the PLT, and LD_PRELOAD can redirect it.
+#[test]
+fn intra_library_calls_stay_interposable() {
+    let Some(p) = setup() else { return };
+    interpose_intra_dso_call(PREFIX, p.qemu, p.sysroot.to_str().unwrap());
+}
+
+/// A non-PIE program, lazily bound, reading a library's data through a copy
+/// relocation.
+#[test]
+fn non_pie_lazy_binding_and_copy_relocation() {
+    let Some(p) = setup() else { return };
+    nopie_dynamic_lazy_binding(PREFIX, p.qemu, p.sysroot.to_str().unwrap());
+}
+
+/// The loader-facing tables match GNU ld's for the same inputs: the same
+/// symbolic dynamic relocations, by type and symbol. The known differences
+/// are GNU ld's: it keeps dynamic relocations for weak undefined
+/// `__gmon_start__`/`_ITM_*`, and calls `__tls_get_addr_opt`, a TLS
+/// optimization bald does not make (and says so with DT_PPC64_OPT = 0).
+#[test]
+fn dynamic_relocations_match_gnu_ld() {
+    let Some(p) = setup() else { return };
+    let lib_src = p.write("tlslib.c", TLS_LIB);
+    let main_src = p.write("tlsmain.c", TLS_MAIN);
+    let exc = p.write(
+        "exc.cpp",
+        bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP,
+    );
+    let symbolic = |path: &Path| -> Vec<(String, String)> {
+        let mut relocations: Vec<(String, String)> = dynamic_relocations(path)
+            .into_iter()
+            .filter(|(kind, symbol)| {
+                kind != "R_PPC64_RELATIVE"
+                    && !symbol.is_empty()
+                    && !symbol.starts_with("__gmon_start__")
+                    && !symbol.starts_with("_ITM_")
+                    && !symbol.starts_with("__tls_get_addr")
+            })
+            .collect();
+        relocations.sort();
+        relocations.dedup();
+        relocations
+    };
+    let pairs = [
+        (
+            p.build("libtls.so", GCC, &["-O2", "-fPIC", "-shared"], &[&lib_src]),
+            p.build_gnu(
+                "libtls_ld.so",
+                GCC,
+                &["-O2", "-fPIC", "-shared"],
+                &[&lib_src],
+            ),
+        ),
+        (
+            p.build("tls_pic", GCC, &["-O2", "-fPIC", "-ltls"], &[&main_src]),
+            p.build_gnu("tls_pic_ld", GCC, &["-O2", "-fPIC", "-ltls"], &[&main_src]),
+        ),
+        (
+            p.build("exc", GXX, &["-O2"], &[&exc]),
+            p.build_gnu("exc_ld", GXX, &["-O2"], &[&exc]),
+        ),
+    ];
+    for (bald, gnu) in pairs {
+        assert_eq!(
+            symbolic(&bald),
+            symbolic(&gnu),
+            "{} differs from GNU ld's link",
+            bald.display()
+        );
+    }
+}
+
+/// ELFv1 objects call through function descriptors bald does not build;
+/// they are refused by name rather than mislinked.
+#[test]
+fn elfv1_objects_are_refused() {
+    let Some(p) = setup() else { return };
+    let src = p.write("v1.c", "int f(void) { return 1; }\n");
+    let obj = p.t.path("v1.o");
+    let output = Command::new(GCC)
+        .args(["-O2", "-c", "-o"])
+        .arg(&obj)
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let mut bytes = std::fs::read(&obj).unwrap();
+    // e_flags sits at 48 in a 64-bit header; 1 says ELFv1.
+    bytes[48..52].copy_from_slice(&1u32.to_le_bytes());
+    std::fs::write(&obj, bytes).unwrap();
+    let output = Command::new(bald_test_support_base::bald_executable())
+        .args(["-r", "-o"])
+        .arg(p.t.path("out.o"))
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("ELFv1"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Power10 code (`-mcpu=power10`) keeps no TOC pointer: its calls are
+/// `R_PPC64_REL24_NOTOC` with no `nop` to restore r2, and it reaches data
+/// and thread-locals PC-relatively. Calls to imports take the PLT stubs'
+/// PC-relative twins; calls into the TOC code of a static libc take a thunk
+/// that enters the callee's global entry with r12 set; and the pcrel TLS
+/// sequences are rewritten like the TOC ones.
+#[test]
+fn power10_programs_run_static_and_dynamic() {
+    let Some(p) = setup() else { return };
+    if !p.power10 {
+        eprintln!("skipping: {} has no Power10 model", p.qemu);
+        return;
+    }
+    let hello = p.write("hello.c", HELLO);
+    let lib_src = p.write("tlslib.c", TLS_LIB);
+    let main_src = p.write("tlsmain.c", TLS_MAIN);
+    let ifunc = p.write("ifunc.c", IFUNC);
+    let p10 = ["-O2", "-mcpu=power10"];
+    let exe = p.build(
+        "p10_static",
+        GCC,
+        &[&p10[..], &["-static"]].concat(),
+        &[&hello],
+    );
+    p.expect(&exe, HELLO_OUT);
+    let exe = p.build("p10_pie", GCC, &p10, &[&hello]);
+    p.expect(&exe, HELLO_OUT);
+    p.build("libtls.so", GCC, &["-O2", "-fPIC", "-shared"], &[&lib_src]);
+    let exe = p.build(
+        "p10_tls",
+        GCC,
+        &[&p10[..], &["-ltls", "-lpthread"]].concat(),
+        &[&main_src],
+    );
+    p.expect(&exe, TLS_OUT);
+    let exe = p.build(
+        "p10_tls_static",
+        GCC,
+        &[&p10[..], &["-fPIC", "-static", "-lpthread"]].concat(),
+        &[&main_src, &lib_src],
+    );
+    p.expect(&exe, TLS_OUT);
+    for (out, flags) in [
+        ("p10_ifunc", &[][..]),
+        ("p10_ifunc_static", &["-static"][..]),
+    ] {
+        let exe = p.build(out, GCC, &[&p10[..], flags].concat(), &[&ifunc]);
+        p.expect(&exe, "ifunc 41 41 41 1");
+    }
+}
+
+/// Power10 and TOC code in one program, calling each other directly: the
+/// Power10 function (local entry 1) may clobber r2, so TOC code reaches it
+/// through a thunk that saves r2 first; the Power10 function reaches the
+/// TOC one through a thunk that sets r12 for its global entry.
+#[test]
+fn power10_and_toc_code_interwork() {
+    let Some(p) = setup() else { return };
+    if !p.power10 {
+        eprintln!("skipping: {} has no Power10 model", p.qemu);
+        return;
+    }
+    let compile = |name: &str, source: &str, flags: &[&str]| {
+        let src = p.write(name, source);
+        let obj = src.with_extension("o");
+        let output = Command::new(GCC)
+            .args(["-O2", "-c", "-o"])
+            .arg(&obj)
+            .arg(&src)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        obj
+    };
+    let p10 = compile(
+        "p10part.c",
+        r#"
+#include <stdio.h>
+#include <string.h>
+extern int toc_counter;
+int toc_side(int x);
+static char buffer[64];
+int p10_side(int x) {
+    snprintf(buffer, sizeof buffer, "p10:%d", x);
+    return (int)strlen(buffer) + toc_side(x) + toc_counter;
+}
+"#,
+        &["-mcpu=power10"],
+    );
+    let toc = compile(
+        "tocpart.c",
+        r#"
+#include <stdio.h>
+int toc_counter = 100;
+int p10_side(int x);
+__attribute__((noinline)) int toc_side(int x) { return x * 2 + toc_counter; }
+int main(void) {
+    int r = p10_side(5);
+    printf("mixed %d\n", r);
+    return r == 5 + 110 + 100 ? 0 : 1;
+}
+"#,
+        &[],
+    );
+    for (out, flags) in [("mixed", &[][..]), ("mixed_static", &["-static"][..])] {
+        let exe = p.build(out, GCC, flags, &[&toc, &p10]);
+        p.expect(&exe, "mixed 215");
+    }
+}
+
+/// Range-extension thunks, with the branch range shrunk to 256 KiB so that
+/// ordinary programs need them: TOC long branches in a static C++ program
+/// whose exceptions still unwind, and PC-relative ones in Power10 code.
+#[test]
+fn range_extension_thunks_bridge_far_calls() {
+    let Some(mut p) = setup() else { return };
+    let exc = p.write(
+        "exc.cpp",
+        bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP,
+    );
+    let hello = p.write("hello.c", HELLO);
+    let plain = p.build("exc_near", GXX, &["-O2", "-static"], &[&exc]);
+    p.env = vec![(
+        "BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE",
+        (1 << 18).to_string(),
+    )];
+    let exe = p.build("exc_far", GXX, &["-O2", "-static"], &[&exc]);
+    p.expect(&exe, "score=3");
+    let text = |path: &Path| section(path, ".text").map(|(_, size)| size);
+    assert!(
+        text(&exe) > text(&plain),
+        "a 256 KiB branch range added no thunks to a static C++ program"
+    );
+    let exe = p.build("hello_far", GCC, &["-O2"], &[&hello]);
+    p.expect(&exe, HELLO_OUT);
+    if p.power10 {
+        let exe = p.build(
+            "p10_far",
+            GCC,
+            &["-O2", "-mcpu=power10", "-static"],
+            &[&hello],
+        );
+        p.expect(&exe, HELLO_OUT);
+    }
+}
+
+/// A static PIE relocates itself: the cross glibc here has no static-PIE
+/// startup (`rcrt1.o`), so the program does it the way that startup would,
+/// from `_DYNAMIC`, then calls through and prints from relocated pointers.
+/// And `--emit-relocs` keeps the relocations of a program that still runs.
+#[test]
+fn static_pie_relocates_itself_and_emit_relocs_keeps_relocations() {
+    let Some(p) = setup() else { return };
+    let src = p.write("spie.c", SPIE);
+    let obj = p.t.path("spie.o");
+    let output = Command::new(GCC)
+        .args([
+            "-O2",
+            "-fPIE",
+            "-fno-stack-protector",
+            "-nostdlib",
+            "-c",
+            "-o",
+        ])
+        .arg(&obj)
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let exe = p.t.path("spie");
+    let output = Command::new(bald_test_support_base::bald_executable())
+        .args(["-static", "-pie", "--no-dynamic-linker", "-o"])
+        .arg(&exe)
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(tool(readelf(), &["-h"], &exe).contains("DYN (Position-Independent"));
+    assert!(
+        dynamic_relocations(&exe)
+            .iter()
+            .filter(|(kind, _)| kind == "R_PPC64_RELATIVE")
+            .count()
+            >= 2
+    );
+    p.expect(&exe, "static-pie ok");
+
+    let hello = p.write("hello.c", HELLO);
+    let exe = p.build("emit", GCC, &["-O2", "-Wl,--emit-relocs"], &[&hello]);
+    p.expect(&exe, HELLO_OUT);
+    assert!(tool(readelf(), &["-rW"], &exe).contains("R_PPC64_TOC16_HA"));
+}
+
+const SPIE: &str = r#"
+/* A freestanding static PIE that relocates itself, as glibc's rcrt1.o would. */
+typedef unsigned long u64;
+typedef struct { long tag; u64 val; } Dyn;
+typedef struct { u64 offset, info; long addend; } Rela;
+
+extern const Dyn _DYNAMIC[] __attribute__((visibility("hidden")));
+extern const char __ehdr_start[] __attribute__((visibility("hidden")));
+
+static long sys_write(long fd, const void *buf, u64 len) {
+    register long r0 __asm__("r0") = 4;
+    register long r3 __asm__("r3") = fd;
+    register long r4 __asm__("r4") = (long)buf;
+    register long r5 __asm__("r5") = (long)len;
+    __asm__ volatile("sc" : "+r"(r0), "+r"(r3), "+r"(r4), "+r"(r5) : : "memory", "cr0", "r6",
+                     "r7", "r8", "r9", "r10", "r11", "r12");
+    return r3;
+}
+
+static void sys_exit(long code) {
+    register long r0 __asm__("r0") = 1;
+    register long r3 __asm__("r3") = code;
+    __asm__ volatile("sc" : : "r"(r0), "r"(r3));
+    __builtin_unreachable();
+}
+
+static int answer(void) { return 42; }
+static const char message[] = "static-pie ok\n";
+/* Data holding addresses: each needs an R_PPC64_RELATIVE at run time. */
+int (*const table[])(void) = {answer};
+const char *const text = message;
+
+__attribute__((used)) void _start_c(void) {
+    u64 base = (u64)__ehdr_start;
+    const Rela *rela = 0;
+    u64 size = 0;
+    for (const Dyn *d = _DYNAMIC; d->tag; d++) {
+        if (d->tag == 7) rela = (const Rela *)(base + d->val);
+        if (d->tag == 8) size = d->val;
+    }
+    for (u64 i = 0; rela && i < size / sizeof(Rela); i++)
+        if ((rela[i].info & 0xffffffff) == 22)
+            *(u64 *)(base + rela[i].offset) = base + rela[i].addend;
+    const char *s = text;
+    u64 n = 0;
+    while (s[n]) n++;
+    sys_write(1, s, n);
+    sys_exit(table[0]() == 42 ? 0 : 1);
+}
+
+/* The kernel enters with r12 = the entry address: set r2 from it. */
+__asm__(".text\n.globl _start\n.type _start,@function\n_start:\n"
+        " addis 2,12,.TOC.-_start@ha\n addi 2,2,.TOC.-_start@l\n"
+        " .localentry _start,.-_start\n"
+        " li 0,0\n stdu 1,-64(1)\n bl _start_c\n nop\n");
+"#;

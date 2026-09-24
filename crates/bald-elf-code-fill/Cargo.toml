@@ -1,0 +1,12 @@
+[package]
+name = "bald-elf-code-fill"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-elf-loongarch = { path = "../bald-elf-loongarch" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
+
+[lints]
+workspace = true

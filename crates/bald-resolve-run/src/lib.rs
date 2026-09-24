@@ -406,7 +406,8 @@ fn classify_undefined<'link>(
                 strong_dynamic_references.push(index);
             }
         } else if (global.visibility == 0 || inputs.relocatable)
-            && global.name == b"__tls_get_addr"
+            // i386 spells it with three underscores.
+            && matches!(global.name, b"__tls_get_addr" | b"___tls_get_addr")
             && !inputs.shared
         {
             global.def = Definition::DeferredUndef;

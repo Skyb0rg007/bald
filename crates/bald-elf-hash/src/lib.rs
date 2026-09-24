@@ -1,4 +1,4 @@
-//! The two ELF symbol-name hashes: SysV `.hash` and GNU `.gnu.hash`.
+//! The ELF symbol-name hashes: SysV `.hash` and GNU `.gnu.hash`.
 
 /// Classic SysV ELF hash (used by .hash buckets and Vernaux version hashes).
 pub fn elf_hash(name: &[u8]) -> u32 {

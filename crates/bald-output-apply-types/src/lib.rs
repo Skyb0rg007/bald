@@ -8,7 +8,6 @@ use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
 use bald_layout_types::GotTable;
 use bald_layout_types::Layout;
-use bald_layout_types::PLT_ENTRY_SIZE;
 use bald_layout_types::PltSlotId;
 use rustc_hash::FxHashMap;
 
@@ -150,7 +149,8 @@ impl DynamicLayout<'_> {
     pub fn plt_addr(&self, outsecs: &[OutputSection], global: GlobalId) -> Option<u64> {
         let section = &outsecs[self.plt_sec?.index()];
         let entry = *self.plt_map.get(&global)?;
-        Some(section.addr + self.plt_header_size + entry.byte_offset(PLT_ENTRY_SIZE))
+        let size = self.arch.plt_entry_size();
+        Some(section.addr + self.plt_header_size + entry.byte_offset(size))
     }
 }
 
@@ -183,6 +183,11 @@ pub struct RelocationLayout<'a, 'link> {
     pub veneer_route: &'a bald_veneer_routes::VeneerRoutes,
     /// `_DYNAMIC`, or zero in a static image (s390x's GOT[0]).
     pub dynamic_addr: u64,
+    /// The final per-global flag bytes (`bald_reloc_scan::GF_*`), for the
+    /// targets whose relocations ask per-symbol questions the value table
+    /// does not answer (ppc64: is the call bound through a stub, and where
+    /// is the local entry point).
+    pub global_flags: &'a [u8],
 }
 
 impl<'a, 'link> RelocationLayout<'a, 'link> {
@@ -221,41 +226,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             dynamic_addr: layout.dynamic.info.as_ref().map_or(0, |dynamic| {
                 layout.sections.outsecs[dynamic.layout.dynamic_sec.index()].addr
             }),
+            global_flags: &layout.relocations.global_flags,
         }
     }
-}
-
-/// The PLT entry a call to an undefined weak symbol takes in a dynamic
-/// executable, when layout gave it one. Only call relocations route through
-/// it: an address reference must still read zero.
-#[cold]
-pub fn weak_call_plt(
-    obj: &bald_input_types::ObjectFile<'_>,
-    resolution: &bald_resolve_types::Resolution<'_>,
-    layout: &RelocationLayout<'_, '_>,
-    job: &Job,
-    sym_idx: usize,
-    rtype: u32,
-) -> Option<i64> {
-    let dynamic = layout.dynamic.as_ref()?;
-    let call = match layout.arch {
-        bald_elf::Arch::X86_64 => rtype == bald_elf::R_X86_64_PLT32,
-        bald_elf::Arch::X86 => rtype == bald_elf::R_386_PLT32,
-        bald_elf::Arch::Aarch64 => {
-            rtype == bald_elf::R_AARCH64_CALL26 || rtype == bald_elf::R_AARCH64_JUMP26
-        }
-        bald_elf::Arch::S390x => rtype == bald_elf_s390x::R_390_PLT32DBL,
-        _ => false,
-    };
-    if dynamic.shared || !call || sym_idx < obj.first_global {
-        return None;
-    }
-    let global = resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
-    matches!(
-        resolution.globals[global.index()].def,
-        bald_resolve_types::Definition::WeakUndef
-    )
-    .then(|| dynamic.plt_addr(layout.outsecs, global))
-    .flatten()
-    .map(|address| address as i64)
 }

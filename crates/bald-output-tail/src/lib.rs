@@ -483,7 +483,7 @@ pub fn write_tail(
                 // rejects the whole file as "not recognized" if a SHT_RELR
                 // section has entsize 0, even though the kernel loads it fine.
                 SHT_RELR | SHT_ANDROID_RELR => (0, 0, word),
-                SHT_HASH => (dynsym_shndx, 0, osec.entsize.max(4)),
+                SHT_HASH => (dynsym_shndx, 0, layout.arch.sysv_hash_word()),
                 SHT_GNU_HASH => (dynsym_shndx, 0, 0),
                 SHT_DYNAMIC => (dynstr_shndx, 0, word * 2),
                 SHT_GNU_VERSYM => (dynsym_shndx, 0, 2),

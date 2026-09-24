@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-bucket-sort = { path = "../bald-bucket-sort" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
@@ -13,7 +14,9 @@ bald-eh-frame = { path = "../bald-eh-frame" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 bald-elf-s390x = { path = "../bald-elf-s390x" }
+bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-elf-arm = { path = "../bald-elf-arm" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-types = { path = "../bald-input-types" }

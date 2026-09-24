@@ -9,6 +9,7 @@ bald-error = { path = "../bald-error" }
 bald-binary-read = { path = "../bald-binary-read" }
 bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }

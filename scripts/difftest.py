@@ -200,7 +200,8 @@ def needed_libraries(path):
 def dynamic_symbol_rows(path):
     rows = []
     for line in readelf(path, "--dyn-syms", "-W").splitlines():
-        cols = line.split()
+        # ppc64 readelf shows a function's local entry after its visibility.
+        cols = re.sub(r"\[<localentry>: \d+\]", "", line).split()
         if len(cols) >= 8 and cols[0].rstrip(":").isdigit():
             rows.append((cols[3], cols[4], cols[6], cols[7]))
     return rows

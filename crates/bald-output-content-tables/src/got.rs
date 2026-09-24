@@ -80,6 +80,10 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     if layout.arch == Arch::S390x && section_size >= word {
         put(output, section_start, layout.dynamic_addr);
     }
+    // The psABI's reserved `.got[0]`: the TOC pointer, a link-time value.
+    if layout.arch == Arch::Ppc64 && section_size >= word {
+        put(output, section_start, output_section.addr + 0x8000);
+    }
     for &(entry, got_offset) in &layout.got.entries {
         // The preflight above proved that every emitted offset and its
         // complete write fit this output section. A direct cast keeps the

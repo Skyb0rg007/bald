@@ -1,0 +1,503 @@
+//! 64-bit PowerPC, ELFv2 ABI (little-endian `powerpc64le`): relocation
+//! numbers, the psABI's header, symbol and dynamic-tag constants, and the
+//! instruction fields relocation, PLT and relaxation writers patch.
+//!
+//! Only ELFv2 is a bald target. Big-endian ELFv1, with its function
+//! descriptors in `.opd`, is refused by the reader before any of this runs.
+#![no_std]
+#![forbid(unsafe_code)]
+
+pub const EM_PPC64: u16 = 21;
+/// e_flags bits naming the ABI version: 1 is ELFv1, 2 ELFv2, 0 unspecified
+/// (assembler output that uses no ABI-dependent feature).
+pub const EF_PPC64_ABI: u32 = 3;
+
+/// st_other bits 5-7: where a function's local entry point sits relative to
+/// its global one. 0 means the two coincide and r2 is preserved; 1 means
+/// they coincide but the function does not preserve r2 (Power10 code that
+/// uses it as a scratch register); 2-6 give an offset of `1 << value` bytes,
+/// the size of the global entry's TOC-pointer setup; 7 is reserved.
+pub const STO_PPC64_LOCAL_SHIFT: u8 = 5;
+pub const STO_PPC64_LOCAL_MASK: u8 = 0xe0;
+
+/// Where the loader finds the lazy-binding stubs: 32 bytes before the first
+/// one. glibc points `.plt` slot `i` at `DT_PPC64_GLINK + 32 + 4 * i`.
+pub const DT_PPC64_GLINK: i64 = 0x7000_0000;
+/// The optimizations the object's PLT stubs make that the loader must allow
+/// for (`__tls_get_addr_opt`, local-entry calls). bald makes none, and says
+/// so with a zero, as GNU ld and lld do for such a link.
+pub const DT_PPC64_OPT: i64 = 0x7000_0003;
+
+pub const R_PPC64_NONE: u32 = 0;
+pub const R_PPC64_ADDR32: u32 = 1;
+pub const R_PPC64_ADDR24: u32 = 2;
+pub const R_PPC64_ADDR16: u32 = 3;
+pub const R_PPC64_ADDR16_LO: u32 = 4;
+pub const R_PPC64_ADDR16_HI: u32 = 5;
+pub const R_PPC64_ADDR16_HA: u32 = 6;
+pub const R_PPC64_ADDR14: u32 = 7;
+pub const R_PPC64_ADDR14_BRTAKEN: u32 = 8;
+pub const R_PPC64_ADDR14_BRNTAKEN: u32 = 9;
+pub const R_PPC64_REL24: u32 = 10;
+pub const R_PPC64_REL14: u32 = 11;
+pub const R_PPC64_REL14_BRTAKEN: u32 = 12;
+pub const R_PPC64_REL14_BRNTAKEN: u32 = 13;
+pub const R_PPC64_GOT16: u32 = 14;
+pub const R_PPC64_GOT16_LO: u32 = 15;
+pub const R_PPC64_GOT16_HI: u32 = 16;
+pub const R_PPC64_GOT16_HA: u32 = 17;
+pub const R_PPC64_COPY: u32 = 19;
+pub const R_PPC64_GLOB_DAT: u32 = 20;
+pub const R_PPC64_JMP_SLOT: u32 = 21;
+pub const R_PPC64_RELATIVE: u32 = 22;
+pub const R_PPC64_REL32: u32 = 26;
+pub const R_PPC64_PLT16_LO: u32 = 29;
+pub const R_PPC64_PLT16_HI: u32 = 30;
+pub const R_PPC64_PLT16_HA: u32 = 31;
+pub const R_PPC64_ADDR64: u32 = 38;
+pub const R_PPC64_ADDR16_HIGHER: u32 = 39;
+pub const R_PPC64_ADDR16_HIGHERA: u32 = 40;
+pub const R_PPC64_ADDR16_HIGHEST: u32 = 41;
+pub const R_PPC64_ADDR16_HIGHESTA: u32 = 42;
+pub const R_PPC64_REL64: u32 = 44;
+pub const R_PPC64_TOC16: u32 = 47;
+pub const R_PPC64_TOC16_LO: u32 = 48;
+pub const R_PPC64_TOC16_HI: u32 = 49;
+pub const R_PPC64_TOC16_HA: u32 = 50;
+pub const R_PPC64_TOC: u32 = 51;
+pub const R_PPC64_ADDR16_DS: u32 = 56;
+pub const R_PPC64_ADDR16_LO_DS: u32 = 57;
+pub const R_PPC64_GOT16_DS: u32 = 58;
+pub const R_PPC64_GOT16_LO_DS: u32 = 59;
+pub const R_PPC64_PLT16_LO_DS: u32 = 60;
+pub const R_PPC64_TOC16_DS: u32 = 63;
+pub const R_PPC64_TOC16_LO_DS: u32 = 64;
+pub const R_PPC64_TLS: u32 = 67;
+pub const R_PPC64_DTPMOD64: u32 = 68;
+pub const R_PPC64_TPREL16: u32 = 69;
+pub const R_PPC64_TPREL16_LO: u32 = 70;
+pub const R_PPC64_TPREL16_HI: u32 = 71;
+pub const R_PPC64_TPREL16_HA: u32 = 72;
+pub const R_PPC64_TPREL64: u32 = 73;
+pub const R_PPC64_DTPREL16: u32 = 74;
+pub const R_PPC64_DTPREL16_LO: u32 = 75;
+pub const R_PPC64_DTPREL16_HI: u32 = 76;
+pub const R_PPC64_DTPREL16_HA: u32 = 77;
+pub const R_PPC64_DTPREL64: u32 = 78;
+pub const R_PPC64_GOT_TLSGD16: u32 = 79;
+pub const R_PPC64_GOT_TLSGD16_LO: u32 = 80;
+pub const R_PPC64_GOT_TLSGD16_HI: u32 = 81;
+pub const R_PPC64_GOT_TLSGD16_HA: u32 = 82;
+pub const R_PPC64_GOT_TLSLD16: u32 = 83;
+pub const R_PPC64_GOT_TLSLD16_LO: u32 = 84;
+pub const R_PPC64_GOT_TLSLD16_HI: u32 = 85;
+pub const R_PPC64_GOT_TLSLD16_HA: u32 = 86;
+pub const R_PPC64_GOT_TPREL16_DS: u32 = 87;
+pub const R_PPC64_GOT_TPREL16_LO_DS: u32 = 88;
+pub const R_PPC64_GOT_TPREL16_HI: u32 = 89;
+pub const R_PPC64_GOT_TPREL16_HA: u32 = 90;
+pub const R_PPC64_GOT_DTPREL16_DS: u32 = 91;
+pub const R_PPC64_GOT_DTPREL16_LO_DS: u32 = 92;
+pub const R_PPC64_GOT_DTPREL16_HI: u32 = 93;
+pub const R_PPC64_GOT_DTPREL16_HA: u32 = 94;
+pub const R_PPC64_TPREL16_DS: u32 = 95;
+pub const R_PPC64_TPREL16_LO_DS: u32 = 96;
+pub const R_PPC64_TPREL16_HIGHER: u32 = 97;
+pub const R_PPC64_TPREL16_HIGHERA: u32 = 98;
+pub const R_PPC64_TPREL16_HIGHEST: u32 = 99;
+pub const R_PPC64_TPREL16_HIGHESTA: u32 = 100;
+pub const R_PPC64_DTPREL16_DS: u32 = 101;
+pub const R_PPC64_DTPREL16_LO_DS: u32 = 102;
+pub const R_PPC64_DTPREL16_HIGHER: u32 = 103;
+pub const R_PPC64_DTPREL16_HIGHERA: u32 = 104;
+pub const R_PPC64_DTPREL16_HIGHEST: u32 = 105;
+pub const R_PPC64_DTPREL16_HIGHESTA: u32 = 106;
+pub const R_PPC64_TLSGD: u32 = 107;
+pub const R_PPC64_TLSLD: u32 = 108;
+pub const R_PPC64_ADDR16_HIGH: u32 = 110;
+pub const R_PPC64_ADDR16_HIGHA: u32 = 111;
+pub const R_PPC64_TPREL16_HIGH: u32 = 112;
+pub const R_PPC64_TPREL16_HIGHA: u32 = 113;
+pub const R_PPC64_DTPREL16_HIGH: u32 = 114;
+pub const R_PPC64_DTPREL16_HIGHA: u32 = 115;
+pub const R_PPC64_REL24_NOTOC: u32 = 116;
+pub const R_PPC64_ENTRY: u32 = 118;
+pub const R_PPC64_PLTSEQ: u32 = 119;
+pub const R_PPC64_PLTCALL: u32 = 120;
+pub const R_PPC64_PLTSEQ_NOTOC: u32 = 121;
+pub const R_PPC64_PLTCALL_NOTOC: u32 = 122;
+pub const R_PPC64_PCREL_OPT: u32 = 123;
+pub const R_PPC64_PCREL34: u32 = 132;
+pub const R_PPC64_GOT_PCREL34: u32 = 133;
+pub const R_PPC64_PLT_PCREL34: u32 = 134;
+pub const R_PPC64_PLT_PCREL34_NOTOC: u32 = 135;
+pub const R_PPC64_TPREL34: u32 = 146;
+pub const R_PPC64_DTPREL34: u32 = 147;
+pub const R_PPC64_GOT_TLSGD_PCREL34: u32 = 148;
+pub const R_PPC64_GOT_TLSLD_PCREL34: u32 = 149;
+pub const R_PPC64_GOT_TPREL_PCREL34: u32 = 150;
+pub const R_PPC64_IRELATIVE: u32 = 248;
+pub const R_PPC64_REL16: u32 = 249;
+pub const R_PPC64_REL16_LO: u32 = 250;
+pub const R_PPC64_REL16_HI: u32 = 251;
+pub const R_PPC64_REL16_HA: u32 = 252;
+
+// Instructions the linker writes or recognizes.
+pub const NOP: u32 = 0x6000_0000;
+/// `std r2, 24(r1)`: a call stub parks the caller's TOC pointer in the
+/// ELFv2 TOC save slot of the caller's frame.
+pub const STD_R2_24_R1: u32 = 0xf841_0018;
+/// `ld r2, 24(r1)`: what the `nop` after a call through a stub becomes, so
+/// the caller gets its own TOC pointer back.
+pub const LD_R2_24_R1: u32 = 0xe841_0018;
+pub const MTCTR_R12: u32 = 0x7d89_03a6;
+pub const BCTR: u32 = 0x4e80_0420;
+/// `add r3, r3, r13`: a general-dynamic call relaxed to initial-exec.
+pub const ADD_R3_R3_R13: u32 = 0x7c63_6a14;
+
+/// The TP bias of variant-1 TLS on PowerPC: r13 points 0x7000 past the start
+/// of the thread's first TLS block, so a signed 16-bit offset reaches 4 KiB of
+/// the runtime's data before it and 60 KiB of the block.
+pub const TP_OFFSET: u64 = 0x7000;
+/// The DTP bias: `__tls_get_addr` returns 0x8000 past the block's start for
+/// an in-module offset of zero.
+pub const DTP_OFFSET: u64 = 0x8000;
+/// The TOC pointer (`.TOC.`, what r2 holds) is `.got` + 0x8000, so a 16-bit
+/// signed displacement from r2 reaches the first 64 KiB of the TOC.
+pub const TOC_BIAS: u64 = 0x8000;
+
+#[inline(always)]
+pub const fn lo(v: u64) -> u16 {
+    v as u16
+}
+#[inline(always)]
+pub const fn hi(v: u64) -> u16 {
+    (v >> 16) as u16
+}
+#[inline(always)]
+pub const fn ha(v: u64) -> u16 {
+    (v.wrapping_add(0x8000) >> 16) as u16
+}
+#[inline(always)]
+pub const fn higher(v: u64) -> u16 {
+    (v >> 32) as u16
+}
+#[inline(always)]
+pub const fn highera(v: u64) -> u16 {
+    (v.wrapping_add(0x8000) >> 32) as u16
+}
+#[inline(always)]
+pub const fn highest(v: u64) -> u16 {
+    (v >> 48) as u16
+}
+#[inline(always)]
+pub const fn highesta(v: u64) -> u16 {
+    (v.wrapping_add(0x8000) >> 48) as u16
+}
+
+/// Bytes from a function's global entry point to its local one, from its
+/// st_other; `None` for the reserved encoding 7.
+#[inline]
+pub const fn local_entry_offset(st_other: u8) -> Option<u64> {
+    match (st_other & STO_PPC64_LOCAL_MASK) >> STO_PPC64_LOCAL_SHIFT {
+        0 | 1 => Some(0),
+        7 => None,
+        n => Some(1 << n),
+    }
+}
+
+/// Does a function with this st_other expect r2 to hold its TOC pointer on
+/// entry through its local entry point? Power10 code (encodings 0 and 1)
+/// addresses data PC-relatively and does not.
+#[inline]
+pub const fn uses_toc(st_other: u8) -> bool {
+    (st_other & STO_PPC64_LOCAL_MASK) >> STO_PPC64_LOCAL_SHIFT > 1
+}
+
+/// Does a function with this st_other return with the caller's r2 intact?
+/// Only encoding 1 says it may not.
+#[inline]
+pub const fn preserves_r2(st_other: u8) -> bool {
+    (st_other & STO_PPC64_LOCAL_MASK) >> STO_PPC64_LOCAL_SHIFT != 1
+}
+
+/// Store a 34-bit displacement into a Power10 prefixed instruction: the high
+/// 18 bits in the prefix word, the low 16 in the suffix. Both words are
+/// little-endian in `pair`, prefix first.
+#[inline]
+pub fn patch34(pair: &mut [u8], v: u64) {
+    let prefix = u32::from_le_bytes([pair[0], pair[1], pair[2], pair[3]]);
+    let suffix = u32::from_le_bytes([pair[4], pair[5], pair[6], pair[7]]);
+    let prefix = (prefix & 0xfffc_0000) | ((v >> 16) as u32 & 0x3_ffff);
+    let suffix = (suffix & 0xffff_0000) | (v as u32 & 0xffff);
+    pair[..4].copy_from_slice(&prefix.to_le_bytes());
+    pair[4..8].copy_from_slice(&suffix.to_le_bytes());
+}
+
+/// Does a 34-bit signed displacement hold `v`?
+#[inline]
+pub const fn fits34(v: i64) -> bool {
+    v >= -(1 << 33) && v < (1 << 33)
+}
+
+/// The D-form (or DS-form, with its low bits) twin of an X-form
+/// load/store/add, for initial-exec → local-exec: `lwzx rt, ra, r13` names
+/// its thread-local through the `R_PPC64_TLS` marker, and becomes
+/// `lwz rt, x@tprel@l(ra)` once the offset is a link-time constant. Returns
+/// the new primary opcode bits and whether the displacement is DS-scaled.
+pub const fn tls_d_form(insn: u32) -> Option<(u32, bool)> {
+    if insn >> 26 != 31 {
+        return None;
+    }
+    let (op, ds) = match (insn >> 1) & 0x3ff {
+        87 => (34, false),  // lbzx -> lbz
+        279 => (40, false), // lhzx -> lhz
+        343 => (42, false), // lhax -> lha
+        23 => (32, false),  // lwzx -> lwz
+        535 => (48, false), // lfsx -> lfs
+        599 => (50, false), // lfdx -> lfd
+        215 => (38, false), // stbx -> stb
+        407 => (44, false), // sthx -> sth
+        151 => (36, false), // stwx -> stw
+        663 => (52, false), // stfsx -> stfs
+        727 => (54, false), // stfdx -> stfd
+        266 => (14, false), // add -> addi
+        21 => (58, true),   // ldx -> ld
+        149 => (62, true),  // stdx -> std
+        // lwax -> lwa: DS-form 58 with the low bits selecting lwa.
+        341 => return Some(((58 << 26) | 2, true)),
+        _ => return None,
+    };
+    Some((op << 26, ds))
+}
+
+/// `.plt` layout. The section starts with the eight-byte tail every call
+/// stub branches to (`mtctr r12; bctr`), then the 52-byte lazy-binding
+/// resolver, then one `b resolver` per entry — the glink stubs the loader
+/// points each `.plt` slot at until it binds it, found through
+/// `DT_PPC64_GLINK` — and after that, 16-byte aligned, the call stubs:
+/// `std r2, 24(r1); addis r12, r2, slot@toc@ha; ld r12, slot@toc@l(r12);
+/// b tail`, whose `bl` callers reload r2 from the frame afterwards.
+pub const PLT_TAIL: u64 = 0;
+pub const PLT_RESOLVER: u64 = 8;
+pub const PLT_RESOLVER_SIZE: u64 = 52;
+pub const PLT_GLINK: u64 = PLT_RESOLVER + PLT_RESOLVER_SIZE;
+
+/// Bytes ahead of the first call stub in a PLT of `count` entries.
+pub const fn plt_header_size(count: u64) -> u64 {
+    (PLT_GLINK + 4 * count).next_multiple_of(16)
+}
+
+/// After the call stubs, `.plt` repeats them for Power10 callers
+/// (`R_PPC64_REL24_NOTOC`), which keep no TOC pointer in r2: each loads its
+/// slot PC-relatively (`pld r12, slot@pcrel; mtctr r12; bctr`) and saves
+/// nothing. A caller that never uses one leaves it unexecuted, so it needs
+/// no Power10 processor. The offset from a call stub to its twin, in a PLT of
+/// `count` entries:
+pub const fn plt_notoc_shift(count: u64) -> u64 {
+    16 * count
+}
+
+/// `.iplt` holds three stubs per IFUNC. First the one that is the IFUNC's
+/// address, which any caller may reach through a pointer — from any module,
+/// with any r2 — so it finds its slot without r2 or Power10 instructions:
+/// `mflr r0; bl tail; .quad slot - here`, the shared tail reading the
+/// displacement through the link register. Then the call stubs of a TOC
+/// caller and their shared tail, the PLT stubs' shape; then the Power10
+/// twins. The offsets from the first to the other two, for `count` IFUNCs:
+pub const fn iplt_toc_shift(count: u64) -> u64 {
+    16 * count + 32
+}
+pub const fn iplt_notoc_shift(count: u64) -> u64 {
+    32 * count + 48
+}
+/// Bytes of an `.iplt` holding `count` IFUNCs.
+pub const fn iplt_size(count: u64) -> u64 {
+    48 * count + 48
+}
+/// The IFUNC count of an `.iplt` of `size` bytes.
+pub const fn iplt_count(size: u64) -> u64 {
+    size.saturating_sub(48) / 48
+}
+
+/// `DT_PPC64_GLINK`: glibc reads its lazy stubs from 32 bytes past it.
+pub const fn dt_glink(plt_addr: u64) -> u64 {
+    plt_addr + PLT_GLINK - 32
+}
+
+/// The name of a ppc64 relocation, for diagnostics.
+pub fn rtype_name(rtype: u32) -> Option<&'static str> {
+    Some(match rtype {
+        R_PPC64_NONE => "R_PPC64_NONE",
+        R_PPC64_ADDR32 => "R_PPC64_ADDR32",
+        R_PPC64_ADDR24 => "R_PPC64_ADDR24",
+        R_PPC64_ADDR16 => "R_PPC64_ADDR16",
+        R_PPC64_ADDR16_LO => "R_PPC64_ADDR16_LO",
+        R_PPC64_ADDR16_HI => "R_PPC64_ADDR16_HI",
+        R_PPC64_ADDR16_HA => "R_PPC64_ADDR16_HA",
+        R_PPC64_ADDR14 => "R_PPC64_ADDR14",
+        R_PPC64_ADDR14_BRTAKEN => "R_PPC64_ADDR14_BRTAKEN",
+        R_PPC64_ADDR14_BRNTAKEN => "R_PPC64_ADDR14_BRNTAKEN",
+        R_PPC64_REL24 => "R_PPC64_REL24",
+        R_PPC64_REL14 => "R_PPC64_REL14",
+        R_PPC64_REL14_BRTAKEN => "R_PPC64_REL14_BRTAKEN",
+        R_PPC64_REL14_BRNTAKEN => "R_PPC64_REL14_BRNTAKEN",
+        R_PPC64_GOT16 => "R_PPC64_GOT16",
+        R_PPC64_GOT16_LO => "R_PPC64_GOT16_LO",
+        R_PPC64_GOT16_HI => "R_PPC64_GOT16_HI",
+        R_PPC64_GOT16_HA => "R_PPC64_GOT16_HA",
+        R_PPC64_COPY => "R_PPC64_COPY",
+        R_PPC64_GLOB_DAT => "R_PPC64_GLOB_DAT",
+        R_PPC64_JMP_SLOT => "R_PPC64_JMP_SLOT",
+        R_PPC64_RELATIVE => "R_PPC64_RELATIVE",
+        R_PPC64_REL32 => "R_PPC64_REL32",
+        R_PPC64_PLT16_LO => "R_PPC64_PLT16_LO",
+        R_PPC64_PLT16_HI => "R_PPC64_PLT16_HI",
+        R_PPC64_PLT16_HA => "R_PPC64_PLT16_HA",
+        R_PPC64_ADDR64 => "R_PPC64_ADDR64",
+        R_PPC64_ADDR16_HIGHER => "R_PPC64_ADDR16_HIGHER",
+        R_PPC64_ADDR16_HIGHERA => "R_PPC64_ADDR16_HIGHERA",
+        R_PPC64_ADDR16_HIGHEST => "R_PPC64_ADDR16_HIGHEST",
+        R_PPC64_ADDR16_HIGHESTA => "R_PPC64_ADDR16_HIGHESTA",
+        R_PPC64_REL64 => "R_PPC64_REL64",
+        R_PPC64_TOC16 => "R_PPC64_TOC16",
+        R_PPC64_TOC16_LO => "R_PPC64_TOC16_LO",
+        R_PPC64_TOC16_HI => "R_PPC64_TOC16_HI",
+        R_PPC64_TOC16_HA => "R_PPC64_TOC16_HA",
+        R_PPC64_TOC => "R_PPC64_TOC",
+        R_PPC64_ADDR16_DS => "R_PPC64_ADDR16_DS",
+        R_PPC64_ADDR16_LO_DS => "R_PPC64_ADDR16_LO_DS",
+        R_PPC64_GOT16_DS => "R_PPC64_GOT16_DS",
+        R_PPC64_GOT16_LO_DS => "R_PPC64_GOT16_LO_DS",
+        R_PPC64_PLT16_LO_DS => "R_PPC64_PLT16_LO_DS",
+        R_PPC64_TOC16_DS => "R_PPC64_TOC16_DS",
+        R_PPC64_TOC16_LO_DS => "R_PPC64_TOC16_LO_DS",
+        R_PPC64_TLS => "R_PPC64_TLS",
+        R_PPC64_DTPMOD64 => "R_PPC64_DTPMOD64",
+        R_PPC64_TPREL16 => "R_PPC64_TPREL16",
+        R_PPC64_TPREL16_LO => "R_PPC64_TPREL16_LO",
+        R_PPC64_TPREL16_HI => "R_PPC64_TPREL16_HI",
+        R_PPC64_TPREL16_HA => "R_PPC64_TPREL16_HA",
+        R_PPC64_TPREL64 => "R_PPC64_TPREL64",
+        R_PPC64_DTPREL16 => "R_PPC64_DTPREL16",
+        R_PPC64_DTPREL16_LO => "R_PPC64_DTPREL16_LO",
+        R_PPC64_DTPREL16_HI => "R_PPC64_DTPREL16_HI",
+        R_PPC64_DTPREL16_HA => "R_PPC64_DTPREL16_HA",
+        R_PPC64_DTPREL64 => "R_PPC64_DTPREL64",
+        R_PPC64_GOT_TLSGD16 => "R_PPC64_GOT_TLSGD16",
+        R_PPC64_GOT_TLSGD16_LO => "R_PPC64_GOT_TLSGD16_LO",
+        R_PPC64_GOT_TLSGD16_HI => "R_PPC64_GOT_TLSGD16_HI",
+        R_PPC64_GOT_TLSGD16_HA => "R_PPC64_GOT_TLSGD16_HA",
+        R_PPC64_GOT_TLSLD16 => "R_PPC64_GOT_TLSLD16",
+        R_PPC64_GOT_TLSLD16_LO => "R_PPC64_GOT_TLSLD16_LO",
+        R_PPC64_GOT_TLSLD16_HI => "R_PPC64_GOT_TLSLD16_HI",
+        R_PPC64_GOT_TLSLD16_HA => "R_PPC64_GOT_TLSLD16_HA",
+        R_PPC64_GOT_TPREL16_DS => "R_PPC64_GOT_TPREL16_DS",
+        R_PPC64_GOT_TPREL16_LO_DS => "R_PPC64_GOT_TPREL16_LO_DS",
+        R_PPC64_GOT_TPREL16_HI => "R_PPC64_GOT_TPREL16_HI",
+        R_PPC64_GOT_TPREL16_HA => "R_PPC64_GOT_TPREL16_HA",
+        R_PPC64_GOT_DTPREL16_DS => "R_PPC64_GOT_DTPREL16_DS",
+        R_PPC64_GOT_DTPREL16_LO_DS => "R_PPC64_GOT_DTPREL16_LO_DS",
+        R_PPC64_GOT_DTPREL16_HI => "R_PPC64_GOT_DTPREL16_HI",
+        R_PPC64_GOT_DTPREL16_HA => "R_PPC64_GOT_DTPREL16_HA",
+        R_PPC64_TPREL16_DS => "R_PPC64_TPREL16_DS",
+        R_PPC64_TPREL16_LO_DS => "R_PPC64_TPREL16_LO_DS",
+        R_PPC64_TPREL16_HIGHER => "R_PPC64_TPREL16_HIGHER",
+        R_PPC64_TPREL16_HIGHERA => "R_PPC64_TPREL16_HIGHERA",
+        R_PPC64_TPREL16_HIGHEST => "R_PPC64_TPREL16_HIGHEST",
+        R_PPC64_TPREL16_HIGHESTA => "R_PPC64_TPREL16_HIGHESTA",
+        R_PPC64_DTPREL16_DS => "R_PPC64_DTPREL16_DS",
+        R_PPC64_DTPREL16_LO_DS => "R_PPC64_DTPREL16_LO_DS",
+        R_PPC64_DTPREL16_HIGHER => "R_PPC64_DTPREL16_HIGHER",
+        R_PPC64_DTPREL16_HIGHERA => "R_PPC64_DTPREL16_HIGHERA",
+        R_PPC64_DTPREL16_HIGHEST => "R_PPC64_DTPREL16_HIGHEST",
+        R_PPC64_DTPREL16_HIGHESTA => "R_PPC64_DTPREL16_HIGHESTA",
+        R_PPC64_TLSGD => "R_PPC64_TLSGD",
+        R_PPC64_TLSLD => "R_PPC64_TLSLD",
+        R_PPC64_ADDR16_HIGH => "R_PPC64_ADDR16_HIGH",
+        R_PPC64_ADDR16_HIGHA => "R_PPC64_ADDR16_HIGHA",
+        R_PPC64_TPREL16_HIGH => "R_PPC64_TPREL16_HIGH",
+        R_PPC64_TPREL16_HIGHA => "R_PPC64_TPREL16_HIGHA",
+        R_PPC64_DTPREL16_HIGH => "R_PPC64_DTPREL16_HIGH",
+        R_PPC64_DTPREL16_HIGHA => "R_PPC64_DTPREL16_HIGHA",
+        R_PPC64_REL24_NOTOC => "R_PPC64_REL24_NOTOC",
+        R_PPC64_ENTRY => "R_PPC64_ENTRY",
+        R_PPC64_PLTSEQ => "R_PPC64_PLTSEQ",
+        R_PPC64_PLTCALL => "R_PPC64_PLTCALL",
+        R_PPC64_PLTSEQ_NOTOC => "R_PPC64_PLTSEQ_NOTOC",
+        R_PPC64_PLTCALL_NOTOC => "R_PPC64_PLTCALL_NOTOC",
+        R_PPC64_PCREL_OPT => "R_PPC64_PCREL_OPT",
+        R_PPC64_PCREL34 => "R_PPC64_PCREL34",
+        R_PPC64_GOT_PCREL34 => "R_PPC64_GOT_PCREL34",
+        R_PPC64_PLT_PCREL34 => "R_PPC64_PLT_PCREL34",
+        R_PPC64_PLT_PCREL34_NOTOC => "R_PPC64_PLT_PCREL34_NOTOC",
+        R_PPC64_TPREL34 => "R_PPC64_TPREL34",
+        R_PPC64_DTPREL34 => "R_PPC64_DTPREL34",
+        R_PPC64_GOT_TLSGD_PCREL34 => "R_PPC64_GOT_TLSGD_PCREL34",
+        R_PPC64_GOT_TLSLD_PCREL34 => "R_PPC64_GOT_TLSLD_PCREL34",
+        R_PPC64_GOT_TPREL_PCREL34 => "R_PPC64_GOT_TPREL_PCREL34",
+        R_PPC64_IRELATIVE => "R_PPC64_IRELATIVE",
+        R_PPC64_REL16 => "R_PPC64_REL16",
+        R_PPC64_REL16_LO => "R_PPC64_REL16_LO",
+        R_PPC64_REL16_HI => "R_PPC64_REL16_HI",
+        R_PPC64_REL16_HA => "R_PPC64_REL16_HA",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_entry_offsets_follow_the_psabi_encoding() {
+        assert_eq!(local_entry_offset(0), Some(0));
+        assert_eq!(local_entry_offset(1 << 5), Some(0));
+        assert_eq!(local_entry_offset(3 << 5), Some(8));
+        assert_eq!(local_entry_offset(6 << 5), Some(64));
+        assert_eq!(local_entry_offset(7 << 5), None);
+        // Visibility bits do not leak into the answer.
+        assert_eq!(local_entry_offset((3 << 5) | 2), Some(8));
+        assert!(uses_toc(3 << 5) && !uses_toc(1 << 5) && !uses_toc(0));
+        assert!(!preserves_r2(1 << 5) && preserves_r2(3 << 5));
+    }
+
+    #[test]
+    fn high_adjusted_halves_carry_the_signed_low_half() {
+        for v in [
+            0u64,
+            0x7fff,
+            0x8000,
+            0x1_7fff,
+            0x1_8000,
+            (-0x8000i64) as u64,
+        ] {
+            let rebuilt = ((ha(v) as i64) << 16) + lo(v) as i16 as i64;
+            assert_eq!(rebuilt as u64 & 0xffff_ffff, v & 0xffff_ffff);
+        }
+    }
+
+    #[test]
+    fn prefixed_displacements_split_across_both_words() {
+        // pld r12, 0(0), 1 with stale displacement bits in both words.
+        let mut pair = [0xff, 0xff, 0x13, 0x04, 0xff, 0xff, 0x80, 0xe5];
+        patch34(&mut pair, 0x2_1234_5678);
+        assert_eq!(
+            u32::from_le_bytes(pair[..4].try_into().unwrap()),
+            0x0412_1234
+        );
+        assert_eq!(
+            u32::from_le_bytes(pair[4..].try_into().unwrap()),
+            0xe580_5678
+        );
+    }
+
+    #[test]
+    fn x_form_tls_accesses_have_d_form_twins() {
+        // lwzx r3, r9, r13 -> lwz; add r9, r9, r13 -> addi; ldx -> ld (DS).
+        assert_eq!(tls_d_form(0x7c69_682e), Some((32 << 26, false)));
+        assert_eq!(tls_d_form(0x7d29_6a14), Some((14 << 26, false)));
+        assert_eq!(tls_d_form(0x7c69_682a), Some((58 << 26, true)));
+        assert_eq!(tls_d_form(0x3863_0000), None);
+    }
+}

@@ -500,13 +500,18 @@ pub fn scan_pre(
         export_node,
         explicit_ver,
         preemptible,
-        gflags,
+        mut gflags,
         has_interposable,
         has_ifuncs,
     } = match prepared {
         Some(p) => p,
         None => scan_prepare(files, dsos, resolution, opts.prepare)?,
     };
+    // A ppc64 call to a global lands on its definition's local entry point,
+    // which the definition's st_other gives; keep it in the flag byte too.
+    if opts.arch == Arch::Ppc64 {
+        bald_reloc_scan_ppc64::record_local_entries(files, resolution, &mut gflags);
+    }
     // Scan relocations per file, then merge GOT demands in input order for
     // deterministic slot assignment. Indexed collect + serial unwrap preserves
     // diagnostic order; see `par_collect_ok`.

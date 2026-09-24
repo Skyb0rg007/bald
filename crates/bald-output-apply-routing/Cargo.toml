@@ -1,0 +1,18 @@
+[package]
+name = "bald-output-apply-routing"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-s390x = { path = "../bald-elf-s390x" }
+bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-i386-tls = { path = "../bald-i386-tls" }
+bald-input-types = { path = "../bald-input-types" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-reloc = { path = "../bald-reloc" }
+bald-output-apply-sh4 = { path = "../bald-output-apply-sh4" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

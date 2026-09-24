@@ -61,7 +61,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 outsecs: &layout.sections.outsecs,
                 veneers: &layout.relocations.veneers,
                 patches: &layout.relocations.erratum_patches,
-                arm: layout.target.arch == bald_elf::Arch::Arm,
+                arch: layout.target.arch,
             },
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {

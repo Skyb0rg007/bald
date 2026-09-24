@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-dyn-inputs = { path = "../bald-layout-dyn-inputs" }
 bald-resolve-types = { path = "../bald-resolve-types" }

@@ -33,7 +33,11 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool 
         && !args.common.strip_all
         && matches!(
             arch,
-            bald_elf::Arch::X86_64 | bald_elf::Arch::Aarch64 | bald_elf::Arch::Riscv64
+            bald_elf::Arch::X86_64
+                | bald_elf::Arch::Aarch64
+                | bald_elf::Arch::Riscv64
+                | bald_elf::Arch::LoongArch64
+                | bald_elf::Arch::LoongArch32
         )
 }
 
@@ -145,6 +149,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             bald_elf::Arch::Aarch64 => want.contains("aarch64"),
             bald_elf::Arch::Riscv64 => want.contains("riscv") && !want.contains("32"),
             bald_elf::Arch::Riscv32 => want.contains("riscv") && !want.contains("64"),
+            bald_elf::Arch::LoongArch64 => want.contains("loongarch") && !want.contains("32"),
+            bald_elf::Arch::LoongArch32 => want.contains("loongarch") && !want.contains("64"),
             // ld's name for the 32-bit target is "elf32-i386"; a script
             // written for x86-64 says "x86-64" and must not be applied here.
             bald_elf::Arch::Arm => want.contains("arm") && !want.contains("big"),
@@ -153,6 +159,16 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             bald_elf::Arch::X86 => {
                 want.contains("i386") && !want.contains("x86-64") && !want.contains("x86_64")
             }
+            // OUTPUT_ARCH(sh); little-endian formats are elf32-shl and
+            // elf32-sh-linux ("elf32-sh" alone is big-endian).
+            bald_elf::Arch::Sh4 => {
+                want.starts_with("sh")
+                    || want.contains("elf32-shl")
+                    || want.contains("elf32-sh-linux")
+            }
+            // ld spells the little-endian ELFv2 target "elf64-powerpcle";
+            // OUTPUT_ARCH says "powerpc:common64".
+            bald_elf::Arch::Ppc64 => want.contains("powerpc"),
         };
         if !ok {
             return Err(bald_error::invalid_invocation(format!(
@@ -186,6 +202,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
     let e_flags = if arch.is_riscv() {
         bald_input_types::merge_riscv_eflags(arch, object_flags.chain(dso_flags))?
+    } else if arch == bald_elf::Arch::Sh4 {
+        // GNU ld merges regular objects only; libc.so says sh4 while crt1.o
+        // says sh1, and the output claims what the linked code needs.
+        bald_elf_sh4::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch == bald_elf::Arch::Arm {
         // EABI version and float ABI must agree; a DSO's float ABI binds
         // the calls made into it as much as an object's does.
@@ -196,6 +216,24 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 .map(|file| (file.name, file.e_flags))
                 .chain(dsos.iter().map(|dso| (&*dso.name, dso.e_flags))),
         )?
+    } else if arch.is_loongarch() {
+        bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags))
+            .map_err(anyhow::Error::msg)?
+    } else if arch == bald_elf::Arch::Ppc64 {
+        // The ABI version: 2 is ELFv2, 0 an object that uses nothing
+        // ABI-specific. ELFv1 code calls through function descriptors this
+        // target does not build, so it is refused rather than mislinked.
+        if let Some(bad) = files
+            .iter()
+            .filter(|file| file.e_machine == arch.e_machine())
+            .find(|file| file.e_flags & bald_elf_ppc64::EF_PPC64_ABI == 1)
+        {
+            return Err(bald_error::unsupported(format!(
+                "{}: ppc64 ELFv1 objects are not supported (only the ELFv2 ABI is)",
+                bad.name
+            )));
+        }
+        2
     } else {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     };

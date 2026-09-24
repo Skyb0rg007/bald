@@ -5,6 +5,9 @@
 //! A big-endian or 32-bit input is transcoded into this form first; see
 //! `bald-input-elf32`.
 
+use bald_elf_loongarch as la;
+use bald_elf_ppc64 as ppc64;
+use bald_elf_sh4 as sh4;
 use bytemuck::{Pod, Zeroable};
 
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
@@ -24,6 +27,7 @@ pub const EM_386: u16 = 3;
 pub const EM_X86_64: u16 = 62;
 pub const EM_AARCH64: u16 = 183;
 pub const EM_RISCV: u16 = 243;
+pub const EM_LOONGARCH: u16 = bald_elf_loongarch::EM_LOONGARCH;
 pub const EM_ARM: u16 = 40;
 pub const EM_S390: u16 = 22;
 
@@ -39,11 +43,20 @@ pub enum Arch {
     /// RV32 (EM_RISCV in an ELFCLASS32 file): riscv64's instruction set and
     /// relocations at half the word, and — unlike i386 — RELA.
     Riscv32,
+    /// SuperH SH-4, little-endian (EM_SH): ELFCLASS32 and RELA, though its
+    /// objects keep addends in the relocated words (`bald_elf_sh4`).
+    Sh4,
     /// 32-bit ARM, little-endian EABI5 (ELFCLASS32, REL): ARM and Thumb code.
     Arm,
     /// IBM z/Architecture (EM_S390 in an ELFCLASS64 file): RELA, and the
     /// first big-endian target — everything bald writes is byte-swapped.
     S390x,
+    /// LoongArch LA64 (EM_LOONGARCH, ELFCLASS64, LP64D).
+    LoongArch64,
+    /// LoongArch LA32: the same machine number and relocations in ELFCLASS32.
+    LoongArch32,
+    /// 64-bit PowerPC, little-endian ELFv2 (EM_PPC64).
+    Ppc64,
 }
 
 impl Arch {
@@ -53,8 +66,11 @@ impl Arch {
             EM_AARCH64 => Some(Arch::Aarch64),
             EM_RISCV => Some(Arch::Riscv64),
             EM_386 => Some(Arch::X86),
+            sh4::EM_SH => Some(Arch::Sh4),
             EM_ARM => Some(Arch::Arm),
             EM_S390 => Some(Arch::S390x),
+            EM_LOONGARCH => Some(Arch::LoongArch64),
+            ppc64::EM_PPC64 => Some(Arch::Ppc64),
             _ => None,
         }
     }
@@ -63,6 +79,7 @@ impl Arch {
     pub fn from_machine_class(m: u16, elf32: bool) -> Option<Arch> {
         match (m, elf32) {
             (EM_RISCV, true) => Some(Arch::Riscv32),
+            (EM_LOONGARCH, true) => Some(Arch::LoongArch32),
             _ => Self::from_machine(m),
         }
     }
@@ -84,9 +101,16 @@ impl Arch {
             Arch::Aarch64 => EM_AARCH64,
             Arch::Riscv64 | Arch::Riscv32 => EM_RISCV,
             Arch::X86 => EM_386,
+            Arch::Sh4 => sh4::EM_SH,
             Arch::Arm => EM_ARM,
             Arch::S390x => EM_S390,
+            Arch::LoongArch64 | Arch::LoongArch32 => EM_LOONGARCH,
+            Arch::Ppc64 => ppc64::EM_PPC64,
         }
+    }
+    /// Either LoongArch width.
+    pub const fn is_loongarch(self) -> bool {
+        matches!(self, Arch::LoongArch64 | Arch::LoongArch32)
     }
     /// Either RISC-V width: the relocations, relaxation and PLT shape the two
     /// share.
@@ -96,7 +120,10 @@ impl Arch {
     /// Whether the target's ELF is ELFCLASS32: half-width addresses, and a
     /// different size for every structure the linker writes.
     pub const fn is_32bit(self) -> bool {
-        matches!(self, Arch::X86 | Arch::Riscv32 | Arch::Arm)
+        matches!(
+            self,
+            Arch::X86 | Arch::Riscv32 | Arch::Arm | Arch::Sh4 | Arch::LoongArch32
+        )
     }
     /// Whether relocation records carry their addend (RELA). i386 and ARM
     /// keep it in the bytes being relocated (REL); a 32-bit class says nothing.
@@ -107,8 +134,9 @@ impl Arch {
     /// Elf32_Rela or Elf64_Rela.
     pub const fn reloc_entry_size(self) -> u64 {
         match self {
+            Arch::Riscv32 | Arch::Sh4 => 12,
             Arch::X86 | Arch::Arm => 8,
-            Arch::Riscv32 => 12,
+            Arch::LoongArch32 => 12,
             _ => 24,
         }
     }
@@ -125,16 +153,23 @@ impl Arch {
             Arch::Arm => 0x1_0000,
             // GNU ld's s390x text-segment start.
             Arch::S390x => 0x100_0000,
+            // GNU ld's elf64loongarch and elf32loongarch text-segment starts.
+            Arch::LoongArch64 => 0x1_2000_0000,
+            Arch::LoongArch32 => 0x1_0000,
+            Arch::Ppc64 => 0x1000_0000,
             _ => 0x40_0000,
         }
     }
     /// Default maximum page size (segment alignment). aarch64 images use
     /// 64 KiB so they load on kernels with any of the 4/16/64 KiB page sizes;
-    /// riscv64 uses 4 KiB like x86-64.
+    /// riscv64 uses 4 KiB like x86-64. LoongArch kernels run 4, 16 or 64 KiB
+    /// pages, so mold aligns its segments for the largest.
     pub fn default_max_page_size(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::X86 | Arch::S390x => 0x1000,
-            Arch::Aarch64 | Arch::Arm => 0x1_0000,
+            // GNU ld's shlelf_linux uses 64 KiB too.
+            Arch::Aarch64 | Arch::Arm | Arch::Sh4 | Arch::Ppc64 => 0x1_0000,
+            Arch::LoongArch64 | Arch::LoongArch32 => 0x1_0000,
         }
     }
 
@@ -146,8 +181,11 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_RELATIVE,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_RELATIVE,
             Arch::X86 => R_386_RELATIVE,
+            Arch::Sh4 => sh4::R_SH_RELATIVE,
             Arch::Arm => R_ARM_RELATIVE,
             Arch::S390x => R_390_RELATIVE,
+            Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_RELATIVE,
+            Arch::Ppc64 => ppc64::R_PPC64_RELATIVE,
         }
     }
     pub fn r_glob_dat(self) -> u32 {
@@ -159,8 +197,13 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_64,
             Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_GLOB_DAT,
+            Arch::Sh4 => sh4::R_SH_GLOB_DAT,
             Arch::Arm => R_ARM_GLOB_DAT,
             Arch::S390x => R_390_GLOB_DAT,
+            // LoongArch, like riscv64, fills an imported GOT slot with a
+            // symbolic word relocation.
+            Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
+            Arch::Ppc64 => ppc64::R_PPC64_GLOB_DAT,
         }
     }
     pub fn r_jump_slot(self) -> u32 {
@@ -169,8 +212,11 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_JUMP_SLOT,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_JUMP_SLOT,
             Arch::X86 => R_386_JMP_SLOT,
+            Arch::Sh4 => sh4::R_SH_JMP_SLOT,
             Arch::Arm => R_ARM_JUMP_SLOT,
             Arch::S390x => R_390_JMP_SLOT,
+            Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_JUMP_SLOT,
+            Arch::Ppc64 => ppc64::R_PPC64_JMP_SLOT,
         }
     }
     pub fn r_abs64(self) -> u32 {
@@ -180,8 +226,11 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_64,
             Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_32,
+            Arch::Sh4 => sh4::R_SH_DIR32,
             Arch::Arm => R_ARM_ABS32,
             Arch::S390x => R_390_64,
+            Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
+            Arch::Ppc64 => ppc64::R_PPC64_ADDR64,
         }
     }
     pub fn r_copy(self) -> u32 {
@@ -190,8 +239,11 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_COPY,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_COPY,
             Arch::X86 => R_386_COPY,
+            Arch::Sh4 => sh4::R_SH_COPY,
             Arch::Arm => R_ARM_COPY,
             Arch::S390x => R_390_COPY,
+            Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_COPY,
+            Arch::Ppc64 => ppc64::R_PPC64_COPY,
         }
     }
     pub fn r_irelative(self) -> u32 {
@@ -200,8 +252,11 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_IRELATIVE,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_IRELATIVE,
             Arch::X86 => R_386_IRELATIVE,
+            Arch::Sh4 => sh4::R_SH_NONE, // no IFUNC: the scan refuses it
             Arch::Arm => R_ARM_IRELATIVE,
             Arch::S390x => R_390_IRELATIVE,
+            Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_IRELATIVE,
+            Arch::Ppc64 => ppc64::R_PPC64_IRELATIVE,
         }
     }
     /// Dynamic relocation writing a symbol's thread-pointer-relative offset
@@ -213,22 +268,29 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_TLS_TPREL64,
             Arch::Riscv32 => R_RISCV_TLS_TPREL32,
             Arch::X86 => R_386_TLS_TPOFF,
+            Arch::Sh4 => sh4::R_SH_TLS_TPOFF32,
             Arch::Arm => R_ARM_TLS_TPOFF32,
             Arch::S390x => R_390_TLS_TPOFF,
+            Arch::LoongArch64 | Arch::LoongArch32 => la::r_tpoff(self.is_32bit()),
+            Arch::Ppc64 => ppc64::R_PPC64_TPREL64,
         }
     }
     /// Dynamic relocation that resolves a 16-byte TLS descriptor (the loader
     /// installs a resolver returning the TP-relative offset). riscv64 has no
-    /// TLSDESC in the base ABI; this is unused there.
+    /// TLSDESC in the base ABI; this is unused there. Nor has ppc64, whose
+    /// scan never asks for a descriptor.
     pub fn r_tlsdesc(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_TLSDESC,
             Arch::Aarch64 => R_AARCH64_TLSDESC,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_TLSDESC,
             Arch::X86 => R_386_TLS_DESC,
+            Arch::Sh4 => sh4::R_SH_NONE, // no TLS descriptors
             Arch::Arm => R_ARM_TLS_DESC,
             // s390x has no TLS descriptors; nothing asks for one there.
             Arch::S390x => 0,
+            Arch::LoongArch64 | Arch::LoongArch32 => la::r_tlsdesc(self.is_32bit()),
+            Arch::Ppc64 => ppc64::R_PPC64_NONE,
         }
     }
     /// Dynamic relocation writing the module id half of a general-dynamic
@@ -240,8 +302,11 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_TLS_DTPMOD64,
             Arch::Riscv32 => R_RISCV_TLS_DTPMOD32,
             Arch::X86 => R_386_TLS_DTPMOD32,
+            Arch::Sh4 => sh4::R_SH_TLS_DTPMOD32,
             Arch::Arm => R_ARM_TLS_DTPMOD32,
             Arch::S390x => R_390_TLS_DTPMOD,
+            Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpmod(self.is_32bit()),
+            Arch::Ppc64 => ppc64::R_PPC64_DTPMOD64,
         }
     }
     /// Dynamic relocation writing the in-block-offset half of a tls_index.
@@ -252,8 +317,11 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_TLS_DTPREL64,
             Arch::Riscv32 => R_RISCV_TLS_DTPREL32,
             Arch::X86 => R_386_TLS_DTPOFF32,
+            Arch::Sh4 => sh4::R_SH_TLS_DTPOFF32,
             Arch::Arm => R_ARM_TLS_DTPOFF32,
             Arch::S390x => R_390_TLS_DTPOFF,
+            Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpoff(self.is_32bit()),
+            Arch::Ppc64 => ppc64::R_PPC64_DTPREL64,
         }
     }
     /// Bias applied to a DTV-relative TLS offset.
@@ -264,35 +332,63 @@ impl Arch {
     /// for the first variable in a block; x86-64 and aarch64 have no bias.
     pub fn dtv_bias(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::S390x => 0,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::Sh4 => 0,
+            Arch::S390x => 0,
+            Arch::LoongArch64 | Arch::LoongArch32 => 0,
             Arch::Riscv64 | Arch::Riscv32 => 0x800,
+            // PowerPC's bias is 0x8000, for its 16-bit signed displacements.
+            Arch::Ppc64 => ppc64::DTP_OFFSET,
         }
     }
     /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes on
     /// all three. x86-64's PLT0 is 16 bytes; aarch64's and riscv64's are 32.
     pub fn plt0_size(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::X86 => 16,
+            Arch::X86_64 | Arch::X86 | Arch::Sh4 => 16,
             Arch::Aarch64 | Arch::Riscv64 | Arch::Riscv32 => 32,
             // PLT0's five words, then each entry's 4-byte Thumb stub in
             // front of its ARM code; see `write_plt_arm`.
             Arch::Arm => 20,
             // mold's s390x PLT0; see `write_plt_s390x`.
             Arch::S390x => 48,
+            Arch::LoongArch64 | Arch::LoongArch32 => 32,
+            // ppc64's tail and resolver; its lazy-binding stubs grow with the
+            // PLT, so the section is sized by `plt_header_size` instead.
+            Arch::Ppc64 => 60,
         }
     }
-    /// Words reserved at the head of `.got`: the s390x psABI keeps three
-    /// (`_DYNAMIC` in the first), as mold and GNU ld do; no other target any.
+    /// Size of one lazy PLT entry: SH-4's 16-bit instructions cannot hold an
+    /// address, so its entries carry two literal words after six insns.
+    pub const fn plt_entry_size(self) -> u64 {
+        match self {
+            Arch::Sh4 => 20,
+            _ => 16,
+        }
+    }
+    /// Words reserved at the head of `.got`: ppc64's TOC pointer, and the
+    /// three the s390x psABI keeps (`_DYNAMIC` in the first).
     pub const fn got_reserved(self) -> u64 {
-        if matches!(self, Arch::S390x) { 3 } else { 0 }
+        match self {
+            Arch::Ppc64 => 1,
+            Arch::S390x => 3,
+            _ => 0,
+        }
+    }
+    /// Bytes in a SysV `.hash` word: eight on s390x, as glibc reads it there.
+    pub const fn sysv_hash_word(self) -> u64 {
+        if matches!(self, Arch::S390x) { 8 } else { 4 }
     }
     /// Number of reserved leading .got.plt entries. x86-64/aarch64 reserve 3
     /// (&_DYNAMIC, link_map, resolver); riscv64 reserves 2 (resolver,
     /// link_map — both loader-filled, so its .got.plt[0] is not &_DYNAMIC).
     pub fn got_plt_reserved(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::S390x => 3,
-            Arch::Riscv64 | Arch::Riscv32 => 2,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::Sh4 => 3,
+            Arch::S390x => 3,
+            // ppc64 (ELFv2) reserves 2 as well: resolver and link_map.
+            Arch::Riscv64 | Arch::Riscv32 | Arch::LoongArch64 | Arch::LoongArch32 | Arch::Ppc64 => {
+                2
+            }
         }
     }
 }
@@ -894,71 +990,5 @@ pub fn rtype_name(rtype: u32) -> String {
         R_X86_64_GOTPC32_TLSDESC => "R_X86_64_GOTPC32_TLSDESC".into(),
         R_X86_64_TLSDESC_CALL => "R_X86_64_TLSDESC_CALL".into(),
         n => format!("R_X86_64_<{n}>"),
-    }
-}
-
-/// Fill padding inside an executable section with no-ops.
-///
-/// Zeroes are not padding in a code section: a disassembler walking the
-/// bytes decodes them (`add %al,(%rax)` on x86-64) and, when the gap is not
-/// a multiple of that instruction's length, walks off the end of it and
-/// desynchronises from the real instructions that follow. The kernel's
-/// objtool reads `vmlinux.o` exactly that way and reported "can't find
-/// starting instruction" for the first function after such a gap. ld fills
-/// with the architecture's no-ops, and so does this.
-pub fn code_fill(arch: Arch, dst: &mut [u8]) {
-    match arch {
-        // The multi-byte no-ops binutils emits, longest first. Ten is the
-        // longest form it uses, and a 13-byte gap comes out as 10 + 3 —
-        // which is what ld writes.
-        Arch::X86_64 | Arch::X86 => {
-            const NOPS: [&[u8]; 10] = [
-                &[0x90],
-                &[0x66, 0x90],
-                &[0x0f, 0x1f, 0x00],
-                &[0x0f, 0x1f, 0x40, 0x00],
-                &[0x0f, 0x1f, 0x44, 0x00, 0x00],
-                &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
-                &[0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00],
-                &[0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
-                &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
-                &[0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
-            ];
-            let mut at = 0;
-            while at < dst.len() {
-                let take = (dst.len() - at).min(NOPS.len());
-                let nop = NOPS[take - 1];
-                dst[at..at + nop.len()].copy_from_slice(nop);
-                at += nop.len();
-            }
-        }
-        // Fixed-width instructions: a whole number of no-ops, and anything
-        // left over (which a 4-byte-aligned section never has) stays zero.
-        Arch::Aarch64 | Arch::Riscv64 | Arch::Riscv32 | Arch::Arm => {
-            let nop: [u8; 4] = match arch {
-                Arch::Aarch64 => 0xd503_201fu32.to_le_bytes(),
-                // ARM `nop`. Padding between Thumb functions is never
-                // executed either; mapping symbols tell a reader what it is.
-                Arch::Arm => 0xe320_f000u32.to_le_bytes(),
-                _ => 0x0000_0013u32.to_le_bytes(),
-            };
-            let mut chunks = dst.chunks_exact_mut(4);
-            for c in &mut chunks {
-                c.copy_from_slice(&nop);
-            }
-            // riscv has a two-byte no-op; aarch64 has nothing to say here.
-            let tail = chunks.into_remainder();
-            if arch.is_riscv() && tail.len() >= 2 {
-                tail[..2].copy_from_slice(&[0x01, 0x00]);
-            }
-        }
-        // `nopr` (bcr 0,0): s390x instructions are halfword-aligned, and
-        // crti/crtn's `.init` and `.fini` pieces fall through the padding
-        // between them, which is why mold fills those with it too.
-        Arch::S390x => {
-            for c in dst.chunks_exact_mut(2) {
-                c.copy_from_slice(&[0x07, 0x00]);
-            }
-        }
     }
 }

@@ -486,6 +486,11 @@ its IAT slot.
   DF_1_ORIGIN, as ld sets it) and `stack-size=N` — with
   `--audit`/`--depaudit` and `--filter`/`--auxiliary` beside them, and a
   `-z` keyword nobody acts on is reported instead of swallowed
+- **An output that is not a regular file** — `-o /dev/null` in a toolchain
+  probe, a FIFO, a character device — is written through: the link goes to a
+  private temporary file whose bytes are then streamed into the path, as GNU
+  ld and mold write through it. Renaming a new file over the path, as a
+  regular output is published, would replace the system's `/dev/null`
 - **What the build is told**: an executable stack and an RWX LOAD segment are
   reported by default as in ld (`--no-warn-`/`--error-` forms for both),
   `--print-gc-sections` names what was removed,
@@ -530,7 +535,10 @@ its IAT slot.
   out, i386 relocations applied. Static and dynamic executables (PIE and
   not), shared libraries, the i386 PLT in both its PIC and absolute forms,
   `.rel.dyn`/`.rel.plt` with the addends where REL keeps them, TLS through
-  local-exec, initial-exec and general-dynamic, `-r`, `--emit-relocs`,
+  local-exec, initial-exec, general- and local-dynamic (an executable
+  relaxes the dynamic models to local-exec, in both the `call
+  ___tls_get_addr@PLT` and `-fno-plt` forms, so a static link needs no
+  `___tls_get_addr`; a shared library keeps them), `-r`, `--emit-relocs`,
   `-z pack-relative-relocs` (four-byte RELR words), and linker scripts. The tests run what they link against the host's real
   32-bit glibc: a program prints and exits 42, a bald-built shared library
   is loaded by a gcc-linked program and by a bald-linked one, and the
@@ -939,6 +947,253 @@ a shared library, IFUNC in static, PIE and fixed images, C++ exceptions
 across a shared library with interposition, each instruction field
 checked by the program itself, and a shared library whose dynamic
 relocations match GNU ld's.
+## LoongArch ELF
+
+**LoongArch ELF** — **loongarch64** (LA64, `EM_LOONGARCH`, LP64D/LP64F/LP64S, emulation
+`elf64loongarch`; the target is inferred from the objects) links static,
+dynamic, PIE and static-PIE executables and shared libraries, with `-r`,
+`--emit-relocs`, `--gc-sections` and `--icf`. The relocation set is mold's:
+B16/B21/B26, ABS_HI20/LO12/64_LO20/64_HI12, PCALA_HI20/LO12/64_LO20/64_HI12
+(a PCALA_LO12 on a `jirl` included), GOT_PC_* and GOT_* in every code model,
+TLS_LE/IE (absolute and PC-relative, 32- and 64-bit), TLS_GD/LD, the TLS
+descriptor sequence, CALL36, 32_PCREL/64_PCREL, ADD/SUB 6/8/16/32/64 and
+ULEB128, PCREL20_S2 (and its TLS_GD/LD forms), and ALIGN, RELAX, MARK_LA and
+MARK_PCREL. The pre-2.40 stack-machine relocations (`R_LARCH_SOP_*`), which
+mold does not accept either, the absolute TLS descriptor forms, and the
+24-bit ADD/SUB are refused by name.
+
+- **Dynamic linking**: a 32-byte PLT0 and 16-byte `pcalau12i`/`ld.d`/`jirl`
+  entries (mold's and GNU ld's), a `.got.plt` whose first two words the
+  loader fills, symbolic `R_LARCH_64` for imported GOT slots, COPY
+  relocations and canonical PLT entries for non-PIC references to imports,
+  and IFUNCs through `.iplt`. IRELATIVE records go in `.rela.dyn`, where GNU
+  ld puts them — glibc's LoongArch loader rejects them in the lazily bound
+  JMPREL table.
+- **TLS**: variant 1 with the thread pointer at the start of the TLS block.
+  LoongArch names a general-dynamic tls_index with the same GOT_PC
+  relocations as an address, so the symbol's type picks the slot; its
+  local-dynamic code is general-dynamic code, so every symbol gets its own
+  tls_index, as in mold. Descriptors stay descriptors in a shared library
+  (`R_LARCH_TLS_DESC64`, as GNU ld and mold keep them) and relax in an
+  executable to initial-exec or local-exec, whether or not `--no-relax` is
+  given. A local-exec relocation in a shared object is refused ("recompile
+  with -fPIC").
+- **Relaxation** deletes what mold deletes: `pcalau12i`+`addi.d` to `pcaddi`,
+  a GOT load of a link-time-constant address to `pcaddi` (or, beyond
+  `pcaddi`'s ±2 MiB, to `pcalau12i`+`addi.d`), `pcaddu18i`+`jirl` to `b`/`bl`,
+  the local-exec `lu12i.w`/`add.d $tp` pair for a variable within 2 KiB of
+  the thread pointer, and one to three instructions of a relaxed TLS
+  descriptor sequence. `R_LARCH_ALIGN` padding is always trimmed to the
+  alignment the following instruction needs, relaxation enabled or not, and
+  `--no-relax` turns off the rest. Decisions are recomputed on the resulting
+  layout until they stop changing, so each is taken on final addresses; a
+  static glibc link's `.text` is exactly as long as mold's. With
+  `--emit-relocs` only the padding is trimmed, so every emitted record still
+  describes its instruction.
+- **Header flags**: every input must use the same float ABI (soft, single or
+  double — mixing them is refused, as GNU ld refuses it), and the output
+  carries the newest object-file ABI version among them.
+- **Layout defaults**: GNU ld's `0x120000000` text-segment base for non-PIE
+  executables, and mold's 64 KiB maximum page size (GNU ld uses 16 KiB).
+- gas's `L0^A` temporary labels, like `.L` ones, stay out of the symbol
+  table, and a label in an input `.eh_frame` (crtbeginT's
+  `__EH_FRAME_BEGIN__`, handed to `__register_frame_info` by static startup)
+  resolves to where that section's records landed.
+
+**loongarch32** (LA32, ELFCLASS32 with RELA, `-m elf32loongarch`, text at
+GNU ld's `0x10000`) shares all of the above, at word width as mold does: its
+pointer relocation is `R_LARCH_32` (RELATIVE or symbolic dynamic relocations;
+`R_LARCH_64` in an allocated section is refused), GOT slots and `.got.plt`
+are 4 bytes, TLS uses the 32-bit DTPMOD/DTPREL/TPREL/DESC records, the PLT
+loads with `ld.w` and PLT0 scales by 4, and a relaxed TLS descriptor's
+initial-exec form loads with `ld.w`. Relaxation is mold's too, which
+means the `pcalau12i` pairs are left alone (mold rewrites only their `.d`
+forms) while CALL36, local-exec and descriptor sequences shrink and ALIGN
+padding is trimmed. There is no LA32 qemu or C library here, so the tests run
+freestanding LA32 programs — static, relaxed and not, `--gc-sections`/`--icf`,
+static PIE, and `-r` output linked again — on `qemu-loongarch64` from an
+ELF64 container around the unchanged segments, compare relaxed code with
+mold's, and compare shared libraries and a dynamic executable with ld.lld's.
+
+There are no range-extension thunks on either width, as in mold: the compiler
+emits CALL36 for calls beyond B26's ±128 MiB. The LA64 tests link real glibc C programs (and C++ compiled
+by clang, since the host has no LoongArch g++) with bald and run them under
+`qemu-loongarch64-static`: every image kind, a shared library in both
+directions against GNU ld, every TLS model and dialect in the normal,
+medium and extreme code models, IFUNCs, unwinding and C++ exceptions
+across a DSO; dynamic relocations are compared with GNU ld's and relaxed
+code with mold's.
+
+## SuperH SH-4 ELF
+
+**SH-4 (little-endian, sh4-linux-gnu; `-m shlelf_linux` or `shlelf`, or
+inferred from `EM_SH` inputs)** links static, dynamic, PIE and non-PIE
+executables, shared libraries and `-r` objects. The target follows mold's
+`arch-sh4.cc`. Inputs are ELFCLASS32 and widened on the way in. SH-4
+relocations are RELA in form only: objects keep the addend in the relocated
+word and leave `r_addend` zero. Like mold and GNU ld, bald reads the word
+for the types that carry an addend and ignores `r_addend`. `-r` and
+`--emit-relocs` write the object convention back out: records with addend
+0, and in a `-r` output the rebased addends in the words, byte for byte what
+GNU ld writes. Dynamic relocations are ordinary RELA. The target data
+(relocated places) is always written too, so `--no-apply-dynamic-relocs` is
+refused, as mold refuses it.
+
+- **Relocations**: `R_SH_DIR32`, `REL32`, `PLT32`, `GOT32`, `GOTOFF`,
+  `GOTPC`, `TLS_GD_32`, `TLS_LD_32`, `TLS_LDO_32`, `TLS_IE_32`,
+  `TLS_LE_32` and `NONE`. Debug sections may use `DIR32` and `TLS_LDO_32`.
+  This is mold's set. Anything else (the relaxation-era branch forms such as
+  `R_SH_IND12W`, `R_SH_GOTPLT32`) is refused by name, and so is
+  `TLS_LE_32` in a shared library. Nothing is relaxed: an executable keeps
+  its general- and local-dynamic accesses, and the loader fills in the
+  executable's own module id.
+- **GOT and PLT.** PIC code keeps `_GLOBAL_OFFSET_TABLE_` in `r12`. That
+  symbol names the start of `.got`, the base that `GOTPC`, `GOTOFF`, `GOT32`
+  and the TLS forms are measured from. The PLT is mold's (and GNU ld's): a
+  16-byte PLT0 and 20-byte entries that load their `.got.plt` slot from a
+  literal word and pass their `.rela.plt` byte offset in `r1`. The PIC form
+  (PIE and shared libraries) reaches the slots through `r12`. The
+  executable form uses absolute addresses. `.got.plt` reserves three words
+  (`&_DYNAMIC`, link map, resolver), and lazy slots point at PLT0.
+- **Addresses of imports.** A non-PIE executable gives an imported
+  function a canonical PLT entry and copy-relocates imported data, as on
+  i386. That includes the personality routine that non-PIC `.eh_frame`
+  names by absolute address. In a PIE, a PIC PLT entry is only callable
+  with `r12` set, so an address (`Scrt1.o`'s literal pool, a function
+  pointer) is a symbolic `R_SH_DIR32` dynamic relocation instead. This is
+  mold's rule. GCC puts such pools in `.text`, so these images carry
+  `DT_TEXTREL`, as GNU ld's and mold's do.
+- **TLS** is variant 1 with an 8-byte TCB (TP is the TLS block minus 8,
+  rounded to its alignment): local-exec, initial-exec (`TLS_TPOFF32`),
+  general- and local-dynamic (`TLS_DTPMOD32`/`TLS_DTPOFF32` pairs). SH has
+  no TLS descriptors.
+- **Not supported**: IFUNC. glibc's SH loader has no `IRELATIVE`, and GCC
+  and mold refuse it too, so an `STT_GNU_IFUNC` symbol is refused by name.
+  FDPIC objects are refused. So is an absolute pointer in `.eh_frame` in a
+  PIC output, which would need a dynamic relocation in read-only frame
+  data. Only non-PIC objects produce one. Big-endian SH (`shelf_linux`) is
+  not supported.
+- **Header flags.** The objects' processor variants (sh1 ... sh4a, the
+  DSP variants and the `sh2a-or-sh*` variants glibc's own objects use)
+  merge the way GNU ld's `sh_merge_bfd_arch` merges them. The output names
+  the variant whose run set is the intersection of the inputs'. The table
+  was read back from `sh4-linux-gnu-ld -r` on every pair. Objects that no
+  processor runs are refused. mold writes 0 here.
+- **Layout.** A non-PIE image loads at `0x400000`, and segments align to
+  64 KiB (GNU ld's `shlelf_linux` defaults). `.eh_frame`'s `DW_EH_PE_absptr`
+  pointers are 4 bytes in any ELFCLASS32 input.
+- **ICF** compares the in-place addend through the relocation and ignores
+  the 32-bit word each relocation overwrites.
+
+The tests (`crates/bald/tests/sh4.rs`) link real sh4 glibc C programs with
+bald as the compiler driver's linker and run them under `qemu-sh4`. They
+cover static, dynamic, PIE, lazily and eagerly bound programs, and a shared
+library with copy relocations, canonical PLT entries, callbacks and TLS.
+Forced unwinding (`pthread_exit`) runs cleanup frames in both the library
+and the executable, with the library linked by bald or by GNU ld. Every TLS
+model runs in non-PIE, PIE, PIC and static images. There are also
+`--gc-sections` with `--icf=all` and `--emit-relocs`, and a `-r` object
+whose `.text` matches GNU ld's. The tests also check that the library's
+dynamic relocations match GNU ld's and that the static image's `e_flags`
+match GNU ld's. Debian ships no SH `g++`, so C++ programs are not linked.
+
+## ppc64le ELF
+
+**64-bit little-endian PowerPC, ELFv2 ABI** (`EM_PPC64`, e_flags ABI
+version 2; `-m elf64lppc`) links static, dynamic and position-independent
+executables, shared libraries and relocatable objects, and is inferred from
+the inputs like the other targets. Big-endian ppc64 and ELFv1 (function
+descriptors in `.opd`) are not targets: a big-endian input is refused by the
+reader and an object whose e_flags say ELFv1 by name.
+
+- **TOC.** `.TOC.` (what r2 holds) is `.got` + 0x8000, and `.got[0]` holds
+  it, as the psABI reserves. Input `.toc` sections are placed directly after
+  `.got` (both RELRO), within the 16-bit reach of r2. `.got` is writable and
+  sits with them even in a static link.
+- **Calls.** A `bl` to a function of the same module enters its local entry
+  point, from the definition's `STO_PPC64_LOCAL` bits, skipping the two
+  instructions that derive r2 from r12; the bits are kept on the output's
+  symbols. A call that leaves the module — an import, a preemptible export
+  of a shared library, an IFUNC — goes through a stub that saves r2 at
+  `24(r1)` and loads the target relative to r2, and the `nop` after the call
+  becomes `ld r2, 24(r1)`. A call to an undefined weak function branches to
+  itself (the guard around it never lets it run).
+- **PLT.** `.plt` holds the stubs' shared `mtctr r12; bctr`, mold's
+  lazy-binding resolver and one glink stub per entry; `DT_PPC64_GLINK`
+  points 32 bytes before the first, where glibc looks, and the loader fills
+  `.got.plt` (the psABI's `.plt`) itself. `DT_PPC64_OPT` is 0: bald makes
+  neither the `__tls_get_addr_opt` nor the local-entry PLT optimization GNU
+  ld can. A PLT stub reads r2, so it is never a function's address: imports
+  get no canonical PLT entry, and address references (the `.toc` pointers)
+  take symbolic `R_PPC64_ADDR64` relocations, as GNU ld, lld and mold emit.
+  Data a non-PIC access names directly is copy-relocated.
+- **TLS** is variant 1 with PowerPC's biases (TP = block + 0x7000, DTP =
+  block + 0x8000). Shared libraries keep general- and local-dynamic
+  sequences (`DTPMOD64`/`DTPREL64`). Executables rewrite them as GNU ld and
+  lld do, keyed on the `R_PPC64_TLSGD`/`R_PPC64_TLSLD`/`R_PPC64_TLS` marker
+  relocations: general-dynamic to initial-exec for a variable another module
+  may supply and to local-exec otherwise, local-dynamic and initial-exec to
+  local-exec. The Power10 PC-relative forms (`GOT_TLSGD_PCREL34` and
+  friends) are rewritten the same way. A section whose calls lack markers is
+  left as compiled.
+- **IFUNC** calls go through `.iplt` stubs of the PLT stubs' shape. An
+  IFUNC's address is a third stub that finds its `.igot` slot through the
+  link register alone (`mflr r0; bl tail; .quad slot - here`), so a pointer
+  to it works from Power10 code and from other modules whatever their r2 —
+  where GNU ld puts an `IRELATIVE` on every such pointer instead. `IRELATIVE`
+  records stay in `.rela.dyn` in every dynamic link: glibc's ppc64 loader
+  binds JMPREL lazily by index without reading it, so one there would never
+  run.
+- **Power10 code** (`-mcpu=power10`, `R_PPC64_REL24_NOTOC` calls with no TOC
+  pointer and no `nop`) calls imports and IFUNCs through PC-relative twins of
+  the PLT and `.iplt` stubs (`pld r12, slot@pcrel; mtctr r12; bctr`), which
+  code for older processors never executes. It mixes with TOC code in one
+  image through thunks, as in mold: a Power10 call to a function that uses
+  the TOC enters its global entry with r12 set (`pla r12, f@pcrel; mtctr
+  r12; bctr`), and a TOC call to a Power10 function that may clobber r2
+  (local entry 1) saves r2 first (`std r2, 24(r1); b f`, the caller's `nop`
+  restoring it).
+- **Range-extension thunks** bridge `bl`s beyond ±32 MiB, planned with
+  aarch64's thunk islands: a TOC caller's long branch goes through r2
+  (`addis r12, r2, f@toc@ha; addi r12, r12, f@toc@l; mtctr r12; bctr`), a
+  Power10 caller's through `pla`.
+- **Relocations** cover what GCC and binutils emit for the medium and small
+  code models: the 16-bit TOC, GOT, TP- and DTP-relative halves (`_LO`,
+  `_HI`, `_HA`, `_DS`, `_HIGH*`), `REL24`/`REL14`, `REL16*`, `ADDR16*`,
+  `ADDR32`/`ADDR64`, `REL32`/`REL64`, the inline-PLT markers, and the Power10
+  34-bit `PCREL34`, `GOT_PCREL34`, `PLT_PCREL34`, `TPREL34` and `DTPREL34`.
+  `.eh_frame` uses `REL32`/`ADDR64`/`REL64`. Anything else is refused by
+  name, as are local-exec forms in a shared library and absolute forms
+  against a shared library's function.
+- **`-Os` register save/restore routines** (`_savegpr0_N`, `_restgpr0_N`,
+  `_savegpr1_N`, `_restgpr1_N`, `_savefpr_N`, `_restfpr_N`, `_savevr_N`,
+  `_restvr_N`), which the psABI makes the linker provide, come from a
+  synthetic archive member offered to every ppc64 link and taken only if
+  something names one of them.
+- Default image base `0x10000000` and maximum page size 64 KiB, GNU ld's.
+  `--gc-sections`, `--icf`, `-r`, `--emit-relocs` and static PIE work as
+  elsewhere. `--emit-relocs` keeps the relocations of a rewritten TLS
+  sequence as the compiler wrote them (GNU ld rewrites them too).
+- **Not done:** GNU ld's `.toc` optimizations (turning an `addis`/`ld`
+  through a `.toc` entry into `addis`/`addi`, and dropping unused entries)
+  and lld's `pld` → `pla` relaxation, which mold does not do either; the
+  `__tls_get_addr_opt` fast path; and multiple TOCs for a `.got` and `.toc`
+  beyond the 64 KiB that small-model (`R_PPC64_TOC16_DS`) code can reach.
+
+The tests link real glibc C and C++ programs with the cross GCC driving bald
+and run them under `qemu-ppc64le`: static, PIE, non-PIE, lazily and eagerly
+bound; shared libraries with every TLS model, loaded by a bald-linked
+program; IFUNCs in static, PIE and lazily bound executables; C++ exceptions
+thrown across a library; LD_PRELOAD interposition of a library's call to its
+own export; copy relocations; `-Os` save/restore routines; `-r` output
+relinked by both bald and GNU ld; GC plus ICF; Power10 programs, static and
+dynamic, with PC-relative TLS rewritten in executables, and Power10 and TOC
+code calling each other directly (under `qemu -cpu power10`); range
+thunks, with the branch range shrunk so ordinary programs need them; and a
+freestanding static PIE that relocates itself (the cross glibc has no
+static-PIE startup to test with). The
+symbolic dynamic relocations of each output match GNU ld's for the same
+inputs.
 
 ## s390x ELF (big-endian)
 

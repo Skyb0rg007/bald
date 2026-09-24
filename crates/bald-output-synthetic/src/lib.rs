@@ -30,8 +30,10 @@ pub struct IpltLayout<'a> {
 pub struct VeneerLayout<'a> {
     pub outsecs: &'a [OutputSection],
     pub veneers: &'a [Veneer],
-    /// 32-bit ARM thunks (two-state entries) rather than aarch64 veneers.
-    pub arm: bool,
+    /// 32-bit ARM thunks (two-state entries) and ppc64 ones (by kind as
+    /// well as target, see `bald_reloc_scan_ppc64::calls`) are not aarch64
+    /// veneers.
+    pub arch: Arch,
     /// Cortex-A53 erratum stubs, written once the moved instructions are
     /// relocated in place.
     pub patches: &'a [bald_aarch64_errata::Patch],
@@ -122,7 +124,16 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
         let word = layout.arch.word_size();
         let slot_addr = igot.addr + i as u64 * word;
         let stub = (iplt.offset + i as u64 * 16) as usize;
-        if layout.arch.is_riscv() {
+        if layout.arch == Arch::Ppc64 {
+            bald_output_plt_ppc64::write_iplt_stub(
+                out,
+                iplt,
+                layout.resolvers.len(),
+                i,
+                slot_addr,
+                layout.got_base,
+            );
+        } else if layout.arch.is_riscv() {
             // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
             // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
             // loading the resolver-filled .igot slot (`lw` on RV32).
@@ -140,6 +151,15 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             write32(out, stub + 4, load | ((v as u32 & 0xfff) << 20));
             write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
             write32(out, stub + 12, 0x0000_0013); // nop
+        } else if layout.arch.is_loongarch() {
+            // The PLT entry's shape, loading the resolver-filled .igot slot.
+            for (k, word) in
+                bald_elf_loongarch::plt_entry(slot_addr, stub_addr, layout.arch.is_32bit())
+                    .iter()
+                    .enumerate()
+            {
+                write32(out, stub + k * 4, *word);
+            }
         } else if layout.arch == Arch::Aarch64 {
             // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
             // add x16, x16, #:lo12:slot; br x17.
@@ -252,13 +272,25 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) {
     // the applier redirected here; the stub bridges the remaining distance
     // (up to ±4 GB). The file offset of each veneer address is found through
     // its (executable) output section.
+    // ppc64's far thunks reach from r2, the TOC pointer (`.got` + 0x8000).
+    let toc = (layout.arch == Arch::Ppc64)
+        .then(|| layout.outsecs.iter().find(|s| &*s.name == b".got"))
+        .flatten()
+        .map_or(0x8000, |got| got.addr + 0x8000);
     for veneer in layout.veneers {
         let (addr, target) = (veneer.address, veneer.target);
         let Some(o) = code_offset(layout.outsecs, addr) else {
             continue;
         };
-        if layout.arm {
+        if layout.arch == Arch::Arm {
             out[o..o + 16].copy_from_slice(&bald_elf_arm::branch::thunk_code(addr, target));
+            continue;
+        }
+        if layout.arch == Arch::Ppc64 {
+            // The layout refused a saving thunk that could not reach.
+            let (to, kind) = (target & !(1 << 63 | 3), target & 3);
+            let code = bald_output_plt_ppc64::thunk_code(addr, to, kind, toc);
+            out[o..o + 16].copy_from_slice(&code.unwrap_or([0; 16]));
             continue;
         }
         let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;
@@ -443,7 +475,7 @@ mod tests {
             VeneerLayout {
                 outsecs: &sections,
                 veneers: &[Veneer::new(128, 4096)],
-                arm: false,
+                arch: Arch::Aarch64,
                 patches: &[],
             },
         );

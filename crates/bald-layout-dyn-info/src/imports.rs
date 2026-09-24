@@ -21,6 +21,7 @@ struct ImportCandidate<'a> {
 pub(super) struct ImportPolicy {
     pub arch: Arch,
     pub shared: bool,
+    pub pie: bool,
 }
 
 pub(super) struct ClassifiedImports {
@@ -97,6 +98,18 @@ pub(super) fn classify(
             }
             let slot = if policy.shared {
                 classify_shared(global.name, symbol_type, is_import, flags)?
+            } else if policy.pie && policy.arch == Arch::Sh4 && !flags.direct {
+                // An SH-4 PIE's PLT reaches its slots through r12, which only
+                // PIC callers set up, so no address may lead into it: an
+                // address is a symbolic dynamic relocation instead (mold's
+                // DYNREL), and a call gets an ordinary PLT entry.
+                if flags.plt_call {
+                    Slot::Plt { canonical: false }
+                } else if flags.abs_ref && is_import {
+                    Slot::AbsImport
+                } else {
+                    Slot::None
+                }
             } else if flags.direct || flags.plt_call || flags.abs_ref {
                 classify_executable(
                     ImportCandidate {
@@ -190,7 +203,10 @@ fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlag
 }
 
 fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slot> {
-    if candidate.symbol_type == STT_OBJECT && (candidate.flags.direct || candidate.flags.abs_ref) {
+    // ppc64 code reaches data through `.toc` pointers, which take symbolic
+    // relocations as a GOT would; only a direct access needs a copy.
+    let copied = candidate.flags.direct || (candidate.flags.abs_ref && arch != Arch::Ppc64);
+    if candidate.symbol_type == STT_OBJECT && copied {
         if candidate.size == 0 {
             bail!(
                 "cannot copy-relocate zero-sized object {} from a shared library",
@@ -198,6 +214,15 @@ fn classify_executable(candidate: ImportCandidate<'_>, arch: Arch) -> Result<Slo
             );
         }
         Ok(Slot::Copy)
+    } else if arch == Arch::Ppc64 {
+        // A ppc64 PLT stub is no function's address: it saves r2 for a caller
+        // that reloads it, and reads the target through this module's TOC. An
+        // address-taking reference gets a symbolic relocation instead.
+        Ok(if candidate.flags.plt_call {
+            Slot::Plt { canonical: false }
+        } else {
+            Slot::None
+        })
     } else {
         // Address-taking references need a process-wide canonical stub. GNU's
         // RISC-V backend publishes one for every non-weak reference.

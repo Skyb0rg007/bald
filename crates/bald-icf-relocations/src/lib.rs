@@ -37,9 +37,80 @@ pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
         ),
         Arch::Aarch64 => aarch64(kind),
         Arch::Riscv64 | Arch::Riscv32 => riscv64(kind),
+        // Every SH relocation bald applies rewrites a whole word, which held
+        // only the addend (already compared through the relocation).
+        Arch::Sh4 => (
+            if bald_elf_sh4::addend_in_place(kind) {
+                4
+            } else {
+                0
+            },
+            0,
+        ),
         Arch::Arm => bald_elf_arm::icf_field(kind),
         Arch::S390x => bald_elf_s390x::icf_field(kind),
+        Arch::LoongArch64 | Arch::LoongArch32 => loongarch64(kind),
+        Arch::Ppc64 => ppc64(kind),
     }
+}
+
+fn loongarch64(kind: u32) -> (usize, u64) {
+    use bald_elf_loongarch::*;
+    let mask = match kind {
+        R_LARCH_32 | R_LARCH_32_PCREL => return (4, 0),
+        R_LARCH_64 | R_LARCH_64_PCREL => return (8, 0),
+        R_LARCH_CALL36 => {
+            return (
+                8,
+                u64::from(j20(u32::MAX, 0)) | (u64::from(k16(u32::MAX, 0)) << 32),
+            );
+        }
+        R_LARCH_ABS_HI20
+        | R_LARCH_ABS64_LO20
+        | R_LARCH_PCALA_HI20
+        | R_LARCH_PCALA64_LO20
+        | R_LARCH_GOT_PC_HI20
+        | R_LARCH_GOT64_PC_LO20
+        | R_LARCH_GOT_HI20
+        | R_LARCH_GOT64_LO20
+        | R_LARCH_TLS_LE_HI20
+        | R_LARCH_TLS_LE64_LO20
+        | R_LARCH_TLS_IE_PC_HI20
+        | R_LARCH_TLS_IE64_PC_LO20
+        | R_LARCH_TLS_IE_HI20
+        | R_LARCH_TLS_IE64_LO20
+        | R_LARCH_TLS_LD_PC_HI20
+        | R_LARCH_TLS_LD_HI20
+        | R_LARCH_TLS_GD_PC_HI20
+        | R_LARCH_TLS_GD_HI20
+        | R_LARCH_TLS_DESC_PC_HI20
+        | R_LARCH_TLS_LE_HI20_R
+        | R_LARCH_PCREL20_S2
+        | R_LARCH_TLS_LD_PCREL20_S2
+        | R_LARCH_TLS_GD_PCREL20_S2 => j20(u32::MAX, 0),
+        R_LARCH_ABS_LO12
+        | R_LARCH_ABS64_HI12
+        | R_LARCH_PCALA_LO12
+        | R_LARCH_PCALA64_HI12
+        | R_LARCH_GOT_PC_LO12
+        | R_LARCH_GOT64_PC_HI12
+        | R_LARCH_GOT_LO12
+        | R_LARCH_GOT64_HI12
+        | R_LARCH_TLS_LE_LO12
+        | R_LARCH_TLS_LE64_HI12
+        | R_LARCH_TLS_IE_PC_LO12
+        | R_LARCH_TLS_IE64_PC_HI12
+        | R_LARCH_TLS_IE_LO12
+        | R_LARCH_TLS_IE64_HI12
+        | R_LARCH_TLS_DESC_PC_LO12
+        | R_LARCH_TLS_LE_LO12_R => k12(u32::MAX, 0),
+        R_LARCH_B16 => k16(u32::MAX, 0),
+        R_LARCH_B21 => d5k16(u32::MAX, 0),
+        R_LARCH_B26 => d10k16(u32::MAX, 0),
+        // ADD/SUB consume existing contents; markers change no bits.
+        _ => return (0, 0),
+    };
+    (4, u64::from(mask))
 }
 
 fn aarch64(kind: u32) -> (usize, u64) {
@@ -114,6 +185,69 @@ fn riscv64(kind: u32) -> (usize, u64) {
         R_RISCV_RVC_JUMP => (2, 0xe003),
         // ADD/SUB operations consume existing contents; markers change no bits.
         // Unknown fields stay in the byte stream rather than being erased.
+        _ => (0, 0),
+    }
+}
+
+fn ppc64(kind: u32) -> (usize, u64) {
+    use bald_elf_ppc64::*;
+    match kind {
+        R_PPC64_ADDR64 | R_PPC64_REL64 | R_PPC64_DTPREL64 | R_PPC64_TPREL64 => (8, 0),
+        R_PPC64_ADDR32 | R_PPC64_REL32 => (4, 0),
+        // Branches keep their opcode and AA/LK bits.
+        R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_ADDR24 => (4, 0xfc00_0003),
+        R_PPC64_REL14
+        | R_PPC64_REL14_BRTAKEN
+        | R_PPC64_REL14_BRNTAKEN
+        | R_PPC64_ADDR14
+        | R_PPC64_ADDR14_BRTAKEN
+        | R_PPC64_ADDR14_BRNTAKEN => (4, 0xffff_0003),
+        // DS-form displacements keep the two low bits that select the
+        // instruction variant.
+        R_PPC64_ADDR16_DS
+        | R_PPC64_ADDR16_LO_DS
+        | R_PPC64_GOT16_DS
+        | R_PPC64_GOT16_LO_DS
+        | R_PPC64_PLT16_LO_DS
+        | R_PPC64_TOC16_DS
+        | R_PPC64_TOC16_LO_DS
+        | R_PPC64_TPREL16_DS
+        | R_PPC64_TPREL16_LO_DS
+        | R_PPC64_DTPREL16_DS
+        | R_PPC64_DTPREL16_LO_DS
+        | R_PPC64_GOT_TPREL16_DS
+        | R_PPC64_GOT_TPREL16_LO_DS
+        | R_PPC64_GOT_DTPREL16_DS
+        | R_PPC64_GOT_DTPREL16_LO_DS => (2, 0x3),
+        // Prefixed instructions: 18 bits of the prefix, 16 of the suffix.
+        R_PPC64_PCREL34
+        | R_PPC64_GOT_PCREL34
+        | R_PPC64_PLT_PCREL34
+        | R_PPC64_PLT_PCREL34_NOTOC
+        | R_PPC64_TPREL34
+        | R_PPC64_DTPREL34
+        | R_PPC64_GOT_TLSGD_PCREL34
+        | R_PPC64_GOT_TLSLD_PCREL34
+        | R_PPC64_GOT_TPREL_PCREL34 => (8, !(0x3_ffff | (0xffff << 32))),
+        // Every remaining 16-bit form owns its whole halfword.
+        R_PPC64_ADDR16..=R_PPC64_ADDR16_HA
+        | R_PPC64_GOT16..=R_PPC64_GOT16_HA
+        | R_PPC64_PLT16_LO..=R_PPC64_PLT16_HA
+        | R_PPC64_ADDR16_HIGHER..=R_PPC64_ADDR16_HIGHESTA
+        | R_PPC64_TOC16..=R_PPC64_TOC16_HA
+        | R_PPC64_TPREL16..=R_PPC64_TPREL16_HA
+        | R_PPC64_DTPREL16..=R_PPC64_DTPREL16_HA
+        | R_PPC64_GOT_TLSGD16..=R_PPC64_GOT_TLSLD16_HA
+        | R_PPC64_GOT_TPREL16_HI
+        | R_PPC64_GOT_TPREL16_HA
+        | R_PPC64_GOT_DTPREL16_HI
+        | R_PPC64_GOT_DTPREL16_HA
+        | R_PPC64_TPREL16_HIGHER..=R_PPC64_TPREL16_HIGHESTA
+        | R_PPC64_DTPREL16_HIGHER..=R_PPC64_DTPREL16_HIGHESTA
+        | R_PPC64_ADDR16_HIGH..=R_PPC64_DTPREL16_HIGHA
+        | R_PPC64_REL16..=R_PPC64_REL16_HA => (2, 0),
+        // TLS and call-sequence markers carry no field; the instructions
+        // they rewrite are compared as input bytes.
         _ => (0, 0),
     }
 }

@@ -506,15 +506,18 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
 pub fn check_emulation(emu: &str) -> Result<()> {
     match emu {
         "elf_x86_64" | "i386pep" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386"
-        | "armelf_linux_eabi" | "armelf" | "armelf_linux" | "elf64_s390" => Ok(()),
+        | "elf64loongarch" | "elf32loongarch" | "armelf_linux_eabi" | "armelf" | "armelf_linux"
+        | "elf64lppc" | "elf64_s390" => Ok(()),
         // GNU ld's RV32 emulations name the float ABI; the objects' e_flags
         // decide that, and are checked against each other.
         "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" => Ok(()),
-        other => {
-            bail!(
-                "unsupported emulation {other} (x86-64/PE64, aarch64, riscv64, riscv32, i386, arm, s390x)"
-            )
-        }
+        // Little-endian SH-4; mold accepts the same two spellings.
+        "shlelf_linux" | "shlelf" => Ok(()),
+        other => bail!(
+            "unsupported emulation {other} \
+             (x86-64/PE64, aarch64, riscv64, riscv32, i386, arm, sh4, loongarch64, loongarch32, \
+             ppc64le)"
+        ),
     }
 }
 

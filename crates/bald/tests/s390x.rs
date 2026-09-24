@@ -147,7 +147,9 @@ fn relocations(t: &T, name: &str) -> Vec<String> {
         .filter(|line| line.contains("R_390_"))
         .map(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            let symbol = fields.get(4).map_or("", |s| s.split('@').next().unwrap_or(""));
+            let symbol = fields
+                .get(4)
+                .map_or("", |s| s.split('@').next().unwrap_or(""));
             format!("{} {symbol}", fields[2])
         })
         .collect();
@@ -295,8 +297,17 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
     t.write("def.c", "__thread int ext = 1000;\n");
     t.cc(&["-O2", "-fPIE", "-c", "main.c", "def.c"]);
     t.cc(&["-fPIC", "-shared", "def.c", "-o", "libdef.so"]);
-    for model in ["global-dynamic", "local-dynamic", "initial-exec", "local-exec"] {
-        let pic = if model == "local-exec" { "-fPIE" } else { "-fPIC" };
+    for model in [
+        "global-dynamic",
+        "local-dynamic",
+        "initial-exec",
+        "local-exec",
+    ] {
+        let pic = if model == "local-exec" {
+            "-fPIE"
+        } else {
+            "-fPIC"
+        };
         let object = format!("{model}.o");
         let flag = format!("-ftls-model={model}");
         t.cc(&["-O2", pic, &flag, "-c", "tls.c", "-o", &object]);
@@ -325,8 +336,14 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
         }
     }
     let relocs = relocations(&t, "libglobaldynamic.so");
-    assert!(relocs.iter().any(|r| r.starts_with("R_390_TLS_DTPMOD")), "{relocs:?}");
-    assert!(relocs.iter().any(|r| r.starts_with("R_390_TLS_DTPOFF ext")), "{relocs:?}");
+    assert!(
+        relocs.iter().any(|r| r.starts_with("R_390_TLS_DTPMOD")),
+        "{relocs:?}"
+    );
+    assert!(
+        relocs.iter().any(|r| r.starts_with("R_390_TLS_DTPOFF ext")),
+        "{relocs:?}"
+    );
 }
 
 const THROWER: &str = r#"
@@ -357,10 +374,24 @@ fn cxx_exceptions_unwind_across_a_library_and_through_gc_icf_and_relocatable_lin
     let t = T::new(qemu);
     t.write("thrower.cc", THROWER);
     t.write("catcher.cc", CATCHER);
-    t.cxx(&["-fPIC", "-shared", "-O2", "thrower.cc", "-o", "libthrower.so"]);
+    t.cxx(&[
+        "-fPIC",
+        "-shared",
+        "-O2",
+        "thrower.cc",
+        "-o",
+        "libthrower.so",
+    ]);
     t.cxx(&["-O2", "catcher.cc", "-L.", "-lthrower", "-o", "dso"]);
     t.expect("dso", "caught boom 41\n");
-    t.cxx(&["-g", "-O2", "-ffunction-sections", "-c", "thrower.cc", "catcher.cc"]);
+    t.cxx(&[
+        "-g",
+        "-O2",
+        "-ffunction-sections",
+        "-c",
+        "thrower.cc",
+        "catcher.cc",
+    ]);
     t.cxx(&["-static", "thrower.o", "catcher.o", "-o", "static"]);
     t.expect("static", "caught boom 41\n");
     t.cxx(&[

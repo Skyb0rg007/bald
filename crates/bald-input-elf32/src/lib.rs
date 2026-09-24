@@ -18,12 +18,17 @@
 //! over exactly those bytes. A `-r` link reverses this and writes REL back
 //! out, which is why the content copy has to stay untouched.
 //!
-//! RV32 is RELA already, so its relocations only change width. Its machine
-//! number is riscv64's, which is why the widened header remembers that it was
-//! ELFCLASS32 (`EI_WIDENED_ELF32`).
+//! RV32 and LA32 are RELA already, so their relocations only change width.
+//! Their machine numbers are the 64-bit targets', which is why the widened
+//! header remembers that it was ELFCLASS32 (`EI_WIDENED_ELF32`).
 //!
-//! A big-endian 64-bit file goes through the same door and comes out with
-//! its tables byte-swapped (`be64`); see `bald-elf-byteorder` for why.
+//! SH-4 is RELA in form, but its objects keep the addend in the relocated
+//! word and leave `r_addend` zero; like mold, widening reads the word for the
+//! types that carry one and ignores `r_addend` altogether.
+//!
+//! A big-endian file goes through the same door: a 64-bit one comes out with
+//! its tables byte-swapped (`be64`), a 32-bit one widened from its own byte
+//! order; see `bald-elf-byteorder` for why.
 
 mod be64;
 
@@ -31,13 +36,14 @@ use anyhow::{Context, Result, bail};
 
 use bald_elf::{
     DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_WIDENED_ELF32, ELF_MAGIC, ELFCLASS32,
-    ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EM_386, EM_ARM, EM_RISCV, ET_DYN, ET_EXEC, ET_REL,
-    EV_CURRENT, SHF_COMPRESSED, SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC, SHT_DYNSYM,
-    SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_GROUP, SHT_HASH,
+    ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EM_386, EM_ARM, EM_LOONGARCH, EM_RISCV, ET_DYN, ET_EXEC,
+    ET_REL, EV_CURRENT, SHF_COMPRESSED, SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC,
+    SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_GROUP, SHT_HASH,
     SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
     i386_rel_addend_width,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
+use bald_elf_sh4::{EM_SH, addend_in_place};
 use bald_input_storage::LinkStorage;
 
 /// Whether these bytes are a 32-bit ELF file.
@@ -130,12 +136,18 @@ fn widen_in<'link, const BE: bool>(
             "{name}: unsupported big-endian 32-bit machine {e_machine}"
         )));
     }
-    if !matches!(e_machine, EM_386 | EM_RISCV | EM_ARM | 0) {
+    if !matches!(
+        e_machine,
+        EM_386 | EM_RISCV | EM_ARM | EM_SH | EM_LOONGARCH | 0
+    ) {
         return Err(bald_error::unsupported(format!(
-            "{name}: unsupported 32-bit machine {e_machine} (only i386, riscv32 and ARM)"
+            "{name}: unsupported 32-bit machine {e_machine} \
+             (only i386, riscv32, ARM, sh4 and loongarch32)"
         )));
     }
     let arm = e_machine == EM_ARM;
+    // Only an object's relocations are the linker's to apply.
+    let sh_addends = e_machine == EM_SH && e_type == ET_REL;
     let e_shoff = u32_at::<BE>(data, 32)? as usize;
     let e_flags = u32_at::<BE>(data, 36)?;
     let e_shentsize = u16_at::<BE>(data, 46)? as usize;
@@ -250,7 +262,14 @@ fn widen_in<'link, const BE: bool>(
                     if BE && stride == 8 {
                         bail!("{name}: big-endian REL relocations are not supported");
                     }
-                    let addend = if stride == 12 {
+                    let addend = if sh_addends {
+                        if addend_in_place(rtype) {
+                            bald_binary_read::read_i32_le(target, r_offset as usize)
+                                .map_or(0, i64::from)
+                        } else {
+                            0
+                        }
+                    } else if stride == 12 {
                         u32_at::<BE>(e, 8)? as i32 as i64
                     } else if arm {
                         // ARM's addend is often an instruction immediate.

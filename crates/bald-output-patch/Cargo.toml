@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
+bald-elf-code-fill = { path = "../bald-elf-code-fill" }
 bald-arm-exidx = { path = "../bald-arm-exidx" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-layout-placement = { path = "../bald-layout-placement" }

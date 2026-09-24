@@ -64,6 +64,7 @@ fn is_relro(name: &[u8], now: bool) -> bool {
             | b".fini_array"
             | b".dynamic"
             | b".got"
+            | b".toc"
             | b".data.rel.ro"
     ) || (now && name == b".got.plt")
 }
@@ -610,11 +611,17 @@ pub fn prepare<'link>(
     let pic = pie || shared;
     // An explicit -Ttext-segment overrides.
     // Default load address for a fixed-position (non-PIC) image. GNU ld uses
-    // a per-target default: RISC-V links non-PIE executables at 0x10000 and
-    // i386 at 0x08048000, not the 0x400000 x86-64 and aarch64 use.
+    // a per-target default: RISC-V links non-PIE executables at 0x10000,
+    // i386 at 0x08048000 and LoongArch at 0x120000000, not the 0x400000
+    // x86-64 and aarch64 use.
     let default_base = match opts.arch {
         Arch::Riscv64 | Arch::Riscv32 => 0x1_0000,
-        Arch::X86 | Arch::Arm | Arch::S390x => opts.arch.default_image_base(),
+        Arch::X86
+        | Arch::Arm
+        | Arch::LoongArch64
+        | Arch::LoongArch32
+        | Arch::Ppc64
+        | Arch::S390x => opts.arch.default_image_base(),
         _ => BASE_ADDR,
     };
     let base: u64 = if pic {

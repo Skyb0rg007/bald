@@ -1,0 +1,63 @@
+//! Driver helpers that describe a link rather than perform it: the side
+//! reports written after it and the check for options only a PE link takes.
+
+use anyhow::Result as AnyResult;
+use bald_args_diagnostics::Diagnostics;
+use bald_args_types::Args;
+use bald_error::ErrorKind;
+use bald_output_io::OutputTransaction;
+
+pub fn uses_pe_only_options(args: &Args<'_>) -> bool {
+    args.pe.pdb.is_some()
+        || args.pe.out_implib.is_some()
+        || args.pe.output_def.is_some()
+        || args.pe.export_all_symbols
+        || !args.pe.exports.is_empty()
+        || !args.pe.definitions.is_empty()
+}
+
+pub fn pe_only_options_error() -> bald_error::Error {
+    bald_error::message(
+        ErrorKind::UnsupportedFeature,
+        "--pdb/--out-implib/--output-def/--export-all-symbols/--export and /DEF require a PE/COFF link",
+    )
+}
+
+/// The reports that describe the link rather than change it: the phase trace
+/// and the reproduction tar. Both are written after the link, wherever it
+/// ended.
+pub fn write_side_reports(
+    diagnostics: &Diagnostics,
+    output_transaction: &OutputTransaction,
+    args: &Args<'_>,
+    argv: &[&str],
+    dependencies: &[std::path::PathBuf],
+    phases: &[bald_timing::PhaseSample],
+) -> AnyResult<()> {
+    if let Some(path) = &args.common.time_trace {
+        bald_timing::write_time_trace(
+            path,
+            args.common.time_trace_granularity,
+            phases,
+            output_transaction,
+        )?;
+    }
+    if let Some(path) = &args.common.reproduce {
+        bald_reproduce::write(
+            path,
+            &args.common.output,
+            &args.common.aux_files,
+            dependencies.iter().cloned(),
+            argv,
+            env!("CARGO_PKG_VERSION"),
+            output_transaction,
+            |file, error| {
+                diagnostics.warn(format_args!(
+                    "--reproduce: cannot read {}: {error}",
+                    file.display()
+                ));
+            },
+        )?;
+    }
+    Ok(())
+}

@@ -168,7 +168,11 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
         Arch::Arm => tls.vaddr - align_up(8, tls.align),
         // Variant 2: TP is the end of the block, on s390x as on x86.
         Arch::X86_64 | Arch::X86 | Arch::S390x => align_up(tls.vaddr + tls.memsz, tls.align),
-        Arch::Riscv64 | Arch::Riscv32 => tls.vaddr,
+        Arch::Riscv64 | Arch::Riscv32 | Arch::LoongArch64 | Arch::LoongArch32 => tls.vaddr,
+        // Variant 1 with a two-word TCB at TP, as mold's get_tp_addr.
+        Arch::Sh4 => tls.vaddr - align_up(8, tls.align),
+        // Variant 1 with PowerPC's bias: r13 sits 0x7000 past the block.
+        Arch::Ppc64 => tls.vaddr + 0x7000,
     };
     (Some(tls), tp_addr)
 }

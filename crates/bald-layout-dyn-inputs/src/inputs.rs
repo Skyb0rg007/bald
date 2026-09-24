@@ -56,6 +56,8 @@ pub fn collect(
     } = pre;
 
     let mut got = GotTable::new(scan_options.arch);
+    // ppc64's `.TOC.` word and s390x's three psABI words head the GOT.
+    got.size = scan_options.arch.got_reserved() * got.word;
     let mut iplt = IpltTable::default();
     let mut import_flags = FxHashMap::default();
     let mut import_order = Vec::new();

@@ -4,14 +4,17 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-aarch64-errata = { path = "../bald-aarch64-errata" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-args-elf = { path = "../bald-args-elf" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-version-script = { path = "../bald-version-script" }

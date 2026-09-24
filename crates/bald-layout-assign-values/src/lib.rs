@@ -247,7 +247,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         symbol: Sym {
                             st_name: 0,
                             st_info: plain_binding(symbol.st_info, self.gnu_unique),
-                            st_other: global.visibility(),
+                            st_other: global.visibility()
+                                | (symbol.st_other & self.prep.other_mask),
                             st_shndx: shndx,
                             st_value: if symbol.sym_type() == STT_TLS {
                                 global.value.resolved_value() - self.prep.tls_vaddr
@@ -365,6 +366,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
                         b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
                         b"__global_pointer$" => self.prep.gp_anchor,
+                        b".TOC." => self.layout.synthetic.got_addr + 0x8000,
                         b"_DYNAMIC" => self.array_bounds(b".dynamic").0,
                         b"__init_array_start" => self.array_bounds(b".init_array").0,
                         b"__init_array_end" => self.array_bounds(b".init_array").1,
@@ -452,7 +454,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     symbol: Sym {
                         st_name: 0,
                         st_info: plain_binding(symbol.st_info, self.gnu_unique),
-                        st_other: global.visibility(),
+                        st_other: global.visibility() | (symbol.st_other & self.prep.other_mask),
                         st_shndx: self.prep.sec_shndx[placement.out_sec.output_index()],
                         st_value: if symbol.sym_type() == STT_TLS {
                             value - self.prep.tls_vaddr
@@ -523,6 +525,14 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
     pub gnu_unique: bool,
     pub deletions: &'a Deletions,
     pub retain: Option<&'a FxHashSet<&'retain [u8]>>,
+}
+
+/// An assembler-temporary label, which ld leaves out of the symbol table:
+/// `.L*`, and the `L0^A` LoongArch's gas gives every label it makes for
+/// relaxation's sake (tens of thousands in a static glibc link).
+#[inline]
+fn assembler_local(name_tail: &[u8]) -> bool {
+    name_tail.starts_with(b".L") || name_tail.starts_with(b"L0\x01\0")
 }
 
 pub fn build_file_symbols<'link>(
@@ -629,6 +639,29 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
         let dropped = placed.is_some_and(|(_, placement)| {
             placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
         });
+        // A label inside an input .eh_frame (crtbeginT's __EH_FRAME_BEGIN__,
+        // which static startup code hands to __register_frame_info) names
+        // where that section's records landed in the rebuilt .eh_frame. Left
+        // at zero it is unreachable from a program linked high — LoongArch's
+        // text starts at 0x120000000, beyond a pcalau12i's ±2 GiB.
+        if !undefined
+            && symbol_type != STT_SECTION
+            && let Some((section, placement)) = placed
+            && placement.out_sec == EH_FRAME_SEC
+            && let Some(eh_sec) = context.layout.synthetic.eh_sec
+        {
+            let id = bald_input_types::InputSectionId::new(
+                FileId::from_usize_unchecked(file_index),
+                section,
+            );
+            let eh = &context.layout.synthetic.eh;
+            let out_off = eh
+                .frags
+                .iter()
+                .find(|f| f.section == id && u64::from(f.in_off) >= symbol.st_value)
+                .map_or(eh.size.saturating_sub(4), |f| f.out_off);
+            values[index] = SymbolValue::resolved(outsecs[eh_sec.index()].addr + out_off);
+        }
         if !undefined && !dropped {
             let value = if CURSOR
                 && !symbol.is_abs()
@@ -688,7 +721,7 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
             continue;
         }
         let name_tail = object.sym_name_tail(symbol);
-        if name_tail.first().copied().unwrap_or(0) == 0 || name_tail.starts_with(b".L") {
+        if name_tail.first().copied().unwrap_or(0) == 0 || assembler_local(name_tail) {
             continue;
         }
         if context
@@ -717,7 +750,7 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
                 .iter()
                 .filter(|symbol| {
                     let name = object.sym_name_tail(symbol);
-                    name.first().copied().unwrap_or(0) != 0 && !name.starts_with(b".L")
+                    name.first().copied().unwrap_or(0) != 0 && !assembler_local(name)
                 })
                 .count();
             let capacity = local_count + remaining;
@@ -736,7 +769,7 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
             Sym {
                 st_name: 0,
                 st_info: plain_binding(symbol.st_info, context.gnu_unique),
-                st_other: 0,
+                st_other: symbol.st_other & context.prep.other_mask,
                 st_shndx: shndx,
                 st_value: if symbol_type == STT_TLS {
                     values[index].resolved_value() - context.prep.tls_vaddr

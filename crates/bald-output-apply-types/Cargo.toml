@@ -4,8 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-elf-s390x = { path = "../bald-elf-s390x" }
-bald-resolve-types = { path = "../bald-resolve-types" }
 bald-veneer-routes = { path = "../bald-veneer-routes" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 rustc-hash.workspace = true

@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-special-output = { path = "../bald-special-output" }
+bald-driver-reports = { path = "../bald-driver-reports" }
 bald-output-unmap = { path = "../bald-output-unmap" }
 bald-pe-driver-types = { path = "../bald-pe-driver-types" }
 bald-pool-policy = { path = "../bald-pool-policy" }
@@ -75,12 +77,20 @@ name = "s390x"
 path = "tests/s390x.rs"
 
 [[test]]
+name = "sh4"
+path = "tests/sh4.rs"
+
+[[test]]
 name = "aarch64"
 path = "tests/aarch64/core.rs"
 
 [[test]]
 name = "aarch64_errata"
 path = "tests/aarch64/errata.rs"
+
+[[test]]
+name = "ppc64"
+path = "tests/ppc64.rs"
 
 [[test]]
 name = "aarch64_features"

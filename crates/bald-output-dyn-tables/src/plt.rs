@@ -6,8 +6,8 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynsymMap, PltSections};
 use bald_output_apply_util::{write32, write64};
 use bald_output_plt::{
-    PltSymbols, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_riscv64,
-    write_plt_s390x, write_word,
+    PltSymbols, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_loongarch,
+    write_plt_riscv64, write_plt_s390x, write_plt_sh4, write_word,
 };
 
 #[derive(Clone, Copy)]
@@ -16,6 +16,9 @@ pub struct PltLayout<'a> {
     pub dynamic_sec: OutputSectionId,
     pub symbols: &'a [GlobalId],
     pub dynsym_map: &'a DynsymMap,
+    /// `.got`'s address: what SH-4's PIC stubs are relative to, and what
+    /// ppc64's reach `.got.plt` from (the TOC pointer, `.got` + 0x8000).
+    pub got_addr: u64,
 }
 
 pub fn write(
@@ -36,10 +39,25 @@ pub fn write(
         dynsym_map: layout.dynsym_map,
     };
     match arch {
+        Arch::Ppc64 => bald_output_plt_ppc64::write_plt(
+            out,
+            layout.symbols,
+            layout.dynsym_map,
+            bald_output_plt_ppc64::PltSections {
+                plt,
+                got_plt,
+                rela_plt,
+                header_size: sections.header_size,
+                got_addr: layout.got_addr,
+            },
+        ),
         Arch::Riscv64 | Arch::Riscv32 => {
             // riscv .got.plt[0]/[1] are loader-filled (resolver, link_map),
             // left zero here; entry slots begin at [2].
             write_plt_riscv64(out, arch, symbols, plt, got_plt, rela_plt)?;
+        }
+        Arch::LoongArch64 | Arch::LoongArch32 => {
+            write_plt_loongarch(out, arch, symbols, plt, got_plt, rela_plt)?;
         }
         Arch::Aarch64 => {
             // .got.plt[0] = &.dynamic (loader convention); [1], [2] filled.
@@ -78,6 +96,16 @@ pub fn write(
                 outsecs[layout.dynamic_sec.index()].addr,
             );
             write_plt_s390x(out, symbols, plt, got_plt, rela_plt);
+        }
+        Arch::Sh4 => {
+            write_word(
+                out,
+                Arch::Sh4,
+                got_plt.offset as usize,
+                outsecs[layout.dynamic_sec.index()].addr,
+            );
+            let sections = [plt, got_plt, rela_plt];
+            write_plt_sh4(out, symbols, sections, layout.got_addr, pic)?;
         }
         Arch::Arm => {
             write_word(

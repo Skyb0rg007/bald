@@ -64,6 +64,10 @@ struct BuildInputs<'a, 'link> {
 struct RetryOptions {
     arch: Arch,
     relax: bool,
+    /// LoongArch always plans (R_LARCH_ALIGN is mandatory) except in a
+    /// relocatable link, and keeps --emit-relocs records exact by planning
+    /// only that.
+    loongarch: Option<bool>,
     optimize_bb_jumps: bool,
     aarch64_branch_range: i64,
     /// Cortex-A53 errata to fix; none in a relocatable link.
@@ -94,6 +98,9 @@ where
         retry: RetryOptions {
             arch: inputs.options.target.arch,
             relax: inputs.options.target.relax,
+            loongarch: (inputs.options.target.arch.is_loongarch()
+                && !inputs.options.image.relocatable)
+                .then_some(inputs.options.target.relax && !inputs.options.sections.emit_relocs),
             optimize_bb_jumps: inputs.options.target.optimize_bb_jumps
                 && !inputs.options.image.relocatable,
             aarch64_branch_range: match inputs.options.target.arch {
@@ -102,6 +109,8 @@ where
                     .target
                     .aarch64_branch_range
                     .min(bald_elf_arm::branch::THUNK_RANGE),
+                // A ppc64 `bl` reaches ±32 MiB.
+                Arch::Ppc64 => inputs.options.target.aarch64_branch_range.min(1 << 25),
                 _ => inputs.options.target.aarch64_branch_range,
             },
             errata: match inputs.options.image.relocatable {
@@ -204,7 +213,7 @@ fn compute_inner<'link>(
     )?;
     // Thunk retries reuse binning and shape. Only an image at least half a
     // branch range long can contain an out-of-range call.
-    let long = matches!(retry.arch, Arch::Aarch64 | Arch::Arm)
+    let long = matches!(retry.arch, Arch::Aarch64 | Arch::Arm | Arch::Ppc64)
         && prepared
             .bin
             .outsecs
@@ -242,20 +251,36 @@ fn compute_inner<'link>(
         return relax_basic_blocks(diagnostics, cache, plan, resolution, layout, relr_size_hint);
     }
     if retry.arch.is_riscv() {
-        return match retry.relax {
-            true => relax_layout(
-                diagnostics,
-                cache,
-                &plan.build_inputs,
-                &plan.build_options,
-                resolution,
-                layout,
-                relr_size_hint,
-            ),
-            false => Ok(layout),
-        };
+        if !retry.relax {
+            return Ok(layout);
+        }
+        let mut planner = relax::Planner::new(files);
+        return relax_layout(
+            diagnostics,
+            cache,
+            &plan.build_inputs,
+            &plan.build_options,
+            resolution,
+            layout,
+            relr_size_hint,
+            |layout, _| planner.plan(relax_state(layout)),
+        );
     }
-    if !matches!(retry.arch, Arch::Aarch64 | Arch::Arm) {
+    if let Some(relax) = retry.loongarch {
+        return relax_layout(
+            diagnostics,
+            cache,
+            &plan.build_inputs,
+            &plan.build_options,
+            resolution,
+            layout,
+            relr_size_hint,
+            |layout, resolution| {
+                bald_layout_relax_loongarch64::plan_layout(files, resolution, layout, relax)
+            },
+        );
+    }
+    if !matches!(retry.arch, Arch::Aarch64 | Arch::Arm | Arch::Ppc64) {
         return Ok(layout);
     }
     let mut patches = errata::Patches::default();
@@ -339,7 +364,8 @@ fn thunk_layout<'link>(
     // routing says so and every branch is planned instead.
     let mut skip_near = true;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
-        let Some(veneer_plan) = veneer::plan(files, veneer_view(&planning), range, skip_near)?
+        let Some(veneer_plan) =
+            veneer::plan(files, veneer_view(&planning, resolution), range, skip_near)?
         else {
             // Every branch reaches: finish the stripped planning layout for real.
             if !stripped {
@@ -377,7 +403,9 @@ fn thunk_layout<'link>(
             false,
             relr_size_hint,
         )?;
-        if let Some(route) = veneer::route(files, veneer_view(&layout), range, &veneer_plan)? {
+        if let Some(route) =
+            veneer::route(files, veneer_view(&layout, resolution), range, &veneer_plan)?
+        {
             break (veneer_plan, islands, layout, route);
         }
         skip_near = false;
@@ -405,7 +433,7 @@ fn thunk_layout<'link>(
             false,
             relr_size_hint,
         )?;
-        route = veneer::route(files, veneer_view(&layout), range, &veneer_plan)?
+        route = veneer::route(files, veneer_view(&layout, resolution), range, &veneer_plan)?
             .ok_or_else(|| bald_error::internal("shrinking aarch64 thunks lengthened a branch"))?;
     }
     veneer::finalize(
@@ -416,10 +444,29 @@ fn thunk_layout<'link>(
         &route,
         range,
     )?;
+    // A ppc64 thunk that saves r2 then branches must reach with that branch,
+    // and a Power10 thunk's prefixed `pla` may not cross 64 bytes.
+    let unwritable = |v: &&bald_layout_types::Veneer| match v.target & 3 {
+        1 => v.address % 64 == 60,
+        2 => ((v.target & !(1 << 63 | 3)) as i64 - (v.address + 4) as i64).abs() >= 1 << 25,
+        _ => false,
+    };
+    if layout.target.arch == Arch::Ppc64
+        && let Some(bad) = layout.relocations.veneers.iter().find(unwritable)
+    {
+        return Err(bald_error::unsupported(format!(
+            "cannot write the ppc64 thunk at {:#x} (to {:#x})",
+            bad.address, bad.target
+        )));
+    }
     Ok(layout)
 }
 
-fn veneer_view<'view, 'link>(layout: &'view Layout<'link>) -> veneer::VeneerLayout<'view, 'link> {
+fn veneer_view<'view, 'link>(
+    layout: &'view Layout<'link>,
+    resolution: &'view Resolution<'link>,
+) -> veneer::VeneerLayout<'view, 'link> {
+    let dynamic = layout.dynamic.info.as_ref();
     veneer::VeneerLayout {
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
@@ -430,6 +477,20 @@ fn veneer_view<'view, 'link>(layout: &'view Layout<'link>) -> veneer::VeneerLayo
                 .map(|plt| &layout.sections.outsecs[plt.code.index()])
                 .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
             shared: layout.dynamic.shared,
+        }),
+        ppc64: (layout.target.arch == Arch::Ppc64).then(|| {
+            bald_ppc64_calls::Calls::new(
+                resolution,
+                &layout.symbols.values,
+                &layout.relocations.global_flags,
+                layout.dynamic.shared,
+                &layout.sections.outsecs,
+                dynamic.and_then(|dynamic| {
+                    let plt = dynamic.layout.plt?;
+                    let code = &layout.sections.outsecs[plt.code.index()];
+                    Some((code.addr + plt.header_size, &dynamic.metadata.plt_map))
+                }),
+            )
         }),
     }
 }
@@ -565,11 +626,15 @@ fn relax_basic_blocks<'link>(
     }
 }
 
-/// riscv64: relax the layout by deleting now-unnecessary instruction bytes,
-/// re-laying-out until the deletion set stops growing. Monotonic (relaxation
-/// only removes bytes, which can only enable more), so it converges quickly;
-/// the fast path already produced a correct unrelaxed layout, returned as-is
-/// when nothing relaxes.
+/// riscv64 and LoongArch: relax the layout by deleting now-unnecessary
+/// instruction bytes, re-laying-out until the deletion set stops growing.
+/// Monotonic (relaxation only removes bytes, which can only enable more), so
+/// it converges quickly; the fast path already produced a correct unrelaxed
+/// layout, returned as-is when nothing relaxes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the layout phase boundary keeps independent retry state explicit"
+)]
 fn relax_layout<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     cache: bald_input_cache_state::CacheRecorder<'link>,
@@ -578,10 +643,9 @@ fn relax_layout<'link>(
     resolution: &mut Resolution<'link>,
     unrelaxed: Layout<'link>,
     relr_size_hint: u64,
+    mut plan: impl FnMut(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
 ) -> Result<Layout<'link>> {
-    let files = inputs.files;
-    let mut planner = relax::Planner::new(files);
-    let mut dels = planner.plan(relax_state(&unrelaxed))?;
+    let mut dels = plan(&unrelaxed, resolution)?;
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
@@ -597,13 +661,13 @@ fn relax_layout<'link>(
             None,
             relr_size_hint,
         )?;
-        let next = planner.plan(relax_state(&layout))?;
+        let next = plan(&layout, resolution)?;
         if next == layout.relocations.deletions {
             return Ok(layout);
         }
         anyhow::ensure!(
             !cycle.repeats(&next),
-            "RISC-V relaxation does not converge: deletion plans form a cycle"
+            "relaxation does not converge: deletion plans form a cycle"
         );
         dels = next;
     }

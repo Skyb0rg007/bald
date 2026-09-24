@@ -24,6 +24,8 @@ enum RvKind {
     Set,
     Set6,
     Sub6,
+    /// LoongArch's low-6-bit add (DW_CFA_advance_loc deltas).
+    Add6,
 }
 
 /// The relocations that appear in `.eh_frame`, classified by effect so the
@@ -79,6 +81,12 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             R_386_PC32 | R_386_PLT32 => EhReloc::Pc32,
             _ => return None,
         },
+        // SH-4, as mold: DIR32 and REL32 (addends were read out of place).
+        Arch::Sh4 => match rt {
+            bald_elf_sh4::R_SH_DIR32 => EhReloc::Wrap32,
+            bald_elf_sh4::R_SH_REL32 => EhReloc::Pc32,
+            _ => return None,
+        },
         Arch::Arm => match rt {
             bald_elf::R_ARM_ABS32 => EhReloc::Wrap32,
             bald_elf_arm::R_ARM_REL32 => EhReloc::Pc32,
@@ -115,6 +123,35 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             R_RISCV_SET32 => EhReloc::Rv(RvKind::Set, 4),
             R_RISCV_ADD64 => EhReloc::Rv(RvKind::Add, 8),
             R_RISCV_SUB64 => EhReloc::Rv(RvKind::Sub, 8),
+            _ => return None,
+        },
+        // LoongArch's CFI label differences are ADD/SUB pairs like riscv's,
+        // which relaxation keeps honest by moving the labels.
+        Arch::LoongArch64 | Arch::LoongArch32 => {
+            use bald_elf_loongarch::*;
+            match rt {
+                R_LARCH_64 => EhReloc::Abs64,
+                R_LARCH_32 => EhReloc::Wrap32,
+                R_LARCH_32_PCREL => EhReloc::Pc32,
+                R_LARCH_64_PCREL => EhReloc::Pc64,
+                R_LARCH_ADD6 => EhReloc::Rv(RvKind::Add6, 1),
+                R_LARCH_SUB6 => EhReloc::Rv(RvKind::Sub6, 1),
+                R_LARCH_ADD8 => EhReloc::Rv(RvKind::Add, 1),
+                R_LARCH_SUB8 => EhReloc::Rv(RvKind::Sub, 1),
+                R_LARCH_ADD16 => EhReloc::Rv(RvKind::Add, 2),
+                R_LARCH_SUB16 => EhReloc::Rv(RvKind::Sub, 2),
+                R_LARCH_ADD32 => EhReloc::Rv(RvKind::Add, 4),
+                R_LARCH_SUB32 => EhReloc::Rv(RvKind::Sub, 4),
+                R_LARCH_ADD64 => EhReloc::Rv(RvKind::Add, 8),
+                R_LARCH_SUB64 => EhReloc::Rv(RvKind::Sub, 8),
+                _ => return None,
+            }
+        }
+        Arch::Ppc64 => match rt {
+            bald_elf_ppc64::R_PPC64_ADDR64 => EhReloc::Abs64,
+            bald_elf_ppc64::R_PPC64_REL64 => EhReloc::Pc64,
+            bald_elf_ppc64::R_PPC64_REL32 => EhReloc::Pc32,
+            bald_elf_ppc64::R_PPC64_ADDR32 => EhReloc::Unsigned32,
             _ => return None,
         },
     })
@@ -262,6 +299,7 @@ fn write_run<const BE: bool>(
                         RvKind::Set => v,
                         RvKind::Set6 => (cur & !0x3f) | (v & 0x3f),
                         RvKind::Sub6 => (cur & !0x3f) | (cur.wrapping_sub(v) & 0x3f),
+                        RvKind::Add6 => (cur & !0x3f) | (cur.wrapping_add(v) & 0x3f),
                     };
                     out[field..field + w].copy_from_slice(&res.to_le_bytes()[..w]);
                 }
@@ -282,6 +320,7 @@ fn write_run<const BE: bool>(
                 &out[dst_off + 8..dst_off + bytes.len()],
                 pc_enc,
                 frag_addr + 8,
+                layout.arch.word_size() as usize,
                 BE,
             )
             .with_context(|| format!("{}: bad FDE", obj.name))?;

@@ -2,18 +2,17 @@
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
 
-use bald_layout_merge_types::{
-    FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
-};
-use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_elf::Arch;
 use bald_elf_abi::{Phdr, Rela, Sym};
 use bald_input_types::{
     DynamicSymbolId, FileId, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId,
     SymbolId, SymbolValue,
 };
+use bald_layout_merge_types::{
+    FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
+};
+use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_layout_placement::*;
 
@@ -81,7 +80,6 @@ impl GotTable {
     pub fn new(arch: bald_elf::Arch) -> GotTable {
         GotTable {
             word: arch.word_size(),
-            size: arch.got_reserved() * arch.word_size(),
             ..Default::default()
         }
     }
@@ -258,6 +256,8 @@ pub struct PltSections {
     pub relocations: OutputSectionId,
     /// PLT0's size: an x86-64 IBT PLT grows it to 32 bytes.
     pub header_size: u64,
+    /// One entry's size: 16, but 20 on SH-4.
+    pub entry_size: u64,
     /// Entries start with a landing pad and resolve lazily through PLT0.
     pub ibt: bool,
 }
@@ -624,7 +624,7 @@ impl DynInfo {
         let sections = self.layout.plt?;
         let entry = *self.metadata.plt_map.get(&gidx)?;
         let sec = &outsecs[sections.code.index()];
-        Some(sec.addr + sections.header_size + entry.byte_offset(PLT_ENTRY_SIZE))
+        Some(sec.addr + sections.header_size + entry.byte_offset(sections.entry_size))
     }
 }
 
@@ -948,7 +948,8 @@ mod placement_target_tests {
         const FLAT_LAYOUT_SIZE: usize = ORIGINAL_FLAT_LAYOUT_SIZE
             + std::mem::size_of::<Vec<LinkWarning<'static>>>()
             + std::mem::size_of::<FxHashMap<u64, u64>>() // branch_routes
-            + std::mem::size_of::<FxHashMap<InputSectionId, X86JumpFlip>>();
+            + std::mem::size_of::<FxHashMap<InputSectionId, X86JumpFlip>>()
+            + std::mem::size_of::<(Vec<bald_aarch64_errata::Patch>, usize)>(); // stubs, scalars
         assert!(
             std::mem::size_of::<Layout<'static>>()
                 <= FLAT_LAYOUT_SIZE + 2 * std::mem::size_of::<usize>()
