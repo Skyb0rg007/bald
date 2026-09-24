@@ -224,6 +224,15 @@ fn apply_relocations_arch<
     // PLT routing applies only when emitting a shared library; hoist the
     // Option + flag probe out of the per-relocation PC32/PLT32 arm.
     let shared_dyn = layout.dynamic.as_ref().filter(|dynamic| dynamic.shared);
+    // Calls to undefined weak functions route through a PLT entry only in a
+    // dynamic executable, and only code makes calls: decide once per job so
+    // the value-0 relocations every debug section is full of never pay the
+    // out-of-line routing probe.
+    let weak_calls = layout
+        .dynamic
+        .as_ref()
+        .is_some_and(|dynamic| !dynamic.shared)
+        && obj.sections[shndx].sh_flags & bald_elf::SHF_EXECINSTR != 0;
     // DTP (what __tls_get_addr would return for offset 0) is the start of
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
     let dtp = layout.tls_vaddr as i64;
@@ -319,7 +328,9 @@ fn apply_relocations_arch<
         let mut s = value as i64;
         // A call to an undefined weak symbol the loader may still bind goes
         // through its PLT entry; only such a symbol has value 0 and an entry.
-        if s == 0
+        if weak_calls
+            && s == 0
+            && !is_merge
             && let Some(address) = bald_output_apply_routing::weak_call_plt(
                 obj, resolution, layout, job, sym_idx, rtype,
             )
