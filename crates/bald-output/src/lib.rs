@@ -429,6 +429,18 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 && dyn_eh_res.is_ok()
             {
                 content_res = image_edits.apply(content, files, resolution, layout, &prepared);
+                let redo = image_edits
+                    .redigest(layout)
+                    .filter(|_| early_digest_discard);
+                for chunk in redo.map_or(0..0, |r| {
+                    r.start / DIGEST_CHUNK..r.end.div_ceil(DIGEST_CHUNK)
+                }) {
+                    if let Some(partial) = early_partials.get(chunk) {
+                        *partial
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+                    }
+                }
             }
             if hash_id
                 && let Err(error) =

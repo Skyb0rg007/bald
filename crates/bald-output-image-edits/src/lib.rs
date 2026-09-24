@@ -27,9 +27,19 @@ impl ImageEdits {
 
     /// Whether an edit may change bytes outside executable output sections,
     /// the only ones the streaming build-id digest takes before the copy
-    /// finishes. The landing-pad rewrite edits code alone.
+    /// finishes, other than those `redigest` names. The landing-pad rewrite
+    /// edits code alone.
     pub fn outside_code(self) -> bool {
-        self.arm_exidx || self.arm_be8
+        self.arm_be8
+    }
+
+    /// The file range of `.ARM.exidx`, which the unwind-index edit rewrites
+    /// after the streaming digest may have taken it: its chunks digest again.
+    /// Every ARM link has the table, and giving up the streaming digest of the
+    /// whole image for it cost the digest's full pass after the copy.
+    pub fn redigest(self, layout: &Layout<'_>) -> Option<std::ops::Range<usize>> {
+        let exidx = bald_arm_exidx::segment(&layout.sections.outsecs).filter(|_| self.arm_exidx)?;
+        Some(exidx.offset as usize..(exidx.offset + exidx.size) as usize)
     }
 
     /// What the edits can learn from the inputs and the layout alone, while
