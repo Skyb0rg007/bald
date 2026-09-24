@@ -49,6 +49,7 @@ pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
         ),
         Arch::Arm | Arch::ArmBe => bald_elf_arm::icf_field(kind),
         Arch::S390x => bald_elf_s390x::icf_field(kind),
+        Arch::Sparc64 => bald_elf_sparc64::icf_field(kind),
         Arch::M68k => bald_elf_m68k::icf_field(kind),
         Arch::LoongArch64 | Arch::LoongArch32 => loongarch64(kind),
         Arch::Ppc64 => ppc64(kind),

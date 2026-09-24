@@ -118,6 +118,7 @@ impl PatchBlobHeader {
             | Arch::LoongArch32
             | Arch::Ppc64
             | Arch::S390x
+            | Arch::Sparc64
             | Arch::M68k
             | Arch::Aarch64Be
             | Arch::ArmBe

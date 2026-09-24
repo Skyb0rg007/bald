@@ -45,6 +45,8 @@ pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool 
 /// fills also holds its link-time value. Yes by default, except on riscv64,
 /// where GNU ld and mold both leave it zero: mold found static PIEs that
 /// crash on startup in some RISC-V environments when the addends are there.
+/// And on SPARC, whose loader adds the place's contents to the record's
+/// addend, so a value there would be counted twice.
 pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bool {
     args.elf
         .layout
@@ -52,7 +54,7 @@ pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: bald_elf::Arch) -> bo
         .apply_dynamic_relocs
         .unwrap_or(!matches!(
             arch,
-            bald_elf::Arch::Riscv64 | bald_elf::Arch::Riscv64Be
+            bald_elf::Arch::Riscv64 | bald_elf::Arch::Riscv64Be | bald_elf::Arch::Sparc64
         ))
 }
 
@@ -152,6 +154,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             "--no-apply-dynamic-relocs may not be used on {arch:?}: its dynamic relocations keep their addends in place"
         )));
     }
+    if args.elf.layout.content.apply_dynamic_relocs == Some(true) && arch == bald_elf::Arch::Sparc64
+    {
+        return Err(bald_error::unsupported(
+            "--apply-dynamic-relocs may not be used on Sparc64: its loader adds the \
+             place's contents to the relocation's addend",
+        ));
+    }
     if let Some(bad) = files
         .iter()
         // EM_NONE means the input has no architecture to disagree with —
@@ -214,6 +223,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             // ld spells the little-endian ELFv2 target "elf64-powerpcle";
             // OUTPUT_ARCH says "powerpc:common64".
             bald_elf::Arch::Ppc64 => want.contains("powerpc"),
+            // GNU ld's "elf64-sparc", OUTPUT_ARCH(sparc:v9).
+            bald_elf::Arch::Sparc64 => want.contains("sparc"),
             // "elf32-m68k", OUTPUT_ARCH(m68k).
             bald_elf::Arch::M68k => want.contains("m68k"),
         };
@@ -268,6 +279,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         )?;
         let be8 = arch.big_endian() && !relocatable;
         flags | if be8 { bald_elf_arm::EF_ARM_BE8 } else { 0 }
+    } else if arch == bald_elf::Arch::Sparc64 {
+        // Regular objects only, as GNU ld merges them.
+        bald_elf_sparc64::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch.is_loongarch() {
         bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags))
             .map_err(anyhow::Error::msg)?

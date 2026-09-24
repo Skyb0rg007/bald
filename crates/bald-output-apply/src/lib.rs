@@ -94,6 +94,24 @@ pub fn apply_relocations<'link>(
             |sym, addend| merge_state.resolve::<false>(job, obj, &merge_layout, sym, addend),
         );
     }
+    // SPARC applies a section backwards, as a unit: a relaxed TLS call takes
+    // the instruction in its delay slot, which must be final by then.
+    if layout.arch == Arch::Sparc64 {
+        let merge_layout = merge::MergeLayout {
+            placements: layout.placements,
+            merge: layout.merge,
+            outsecs: layout.outsecs,
+        };
+        let mut merge_state = MergeState::new();
+        return bald_output_apply_sparc64::apply_section(
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            |sym, addend| merge_state.resolve::<false>(job, obj, &merge_layout, sym, addend),
+        );
+    }
     // Monomorphize the per-relocation loop on the architecture: the arch
     // test ran once per relocation (half a million wasted tests on a large
     // link), and the compile-time split also drops the entire aarch64

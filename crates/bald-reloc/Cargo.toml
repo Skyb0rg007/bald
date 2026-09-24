@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-reloc-scan-m68k = { path = "../bald-reloc-scan-m68k" }
 bald-reloc-scan-s390x = { path = "../bald-reloc-scan-s390x" }
+bald-reloc-scan-sparc64 = { path = "../bald-reloc-scan-sparc64" }
 bald-reloc-scan-loongarch64 = { path = "../bald-reloc-scan-loongarch64" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }

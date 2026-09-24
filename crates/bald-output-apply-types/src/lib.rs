@@ -149,6 +149,10 @@ impl DynamicLayout<'_> {
     pub fn plt_addr(&self, outsecs: &[OutputSection], global: GlobalId) -> Option<u64> {
         let section = &outsecs[self.plt_sec?.index()];
         let entry = *self.plt_map.get(&global)?;
+        if self.arch == Arch::Sparc64 {
+            // Past the small entries, SPARC's come in blocks.
+            return Some(section.addr + bald_elf_sparc64::plt_entry_offset(entry.get() as u64));
+        }
         let size = self.arch.plt_entry_size();
         Some(section.addr + self.plt_header_size + entry.byte_offset(size))
     }

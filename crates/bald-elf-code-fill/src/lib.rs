@@ -85,6 +85,10 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
         Arch::S390x => dst
             .chunks_exact_mut(2)
             .for_each(|c| c.copy_from_slice(&[0x07, 0x00])),
+        // SPARC's big-endian `nop`.
+        Arch::Sparc64 => dst
+            .chunks_exact_mut(4)
+            .for_each(|c| c.copy_from_slice(&bald_elf_sparc64::NOP.to_be_bytes())),
         // m68k `nop`, big-endian; instructions are whole halfwords.
         Arch::M68k => dst
             .chunks_exact_mut(2)

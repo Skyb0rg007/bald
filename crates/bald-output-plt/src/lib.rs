@@ -525,6 +525,64 @@ pub fn write_plt_s390x(
     }
 }
 
+/// Write the SPARC PLT, as mold does.
+///
+/// The header is the loader's: it writes its lazy resolver into the first
+/// four entries (`.PLT0`..`.PLT3`) at start-up, so the file leaves them zero.
+/// There is no `.got.plt`: a small entry's `JMP_SLOT` names the entry
+/// itself, and binding rewrites the entry's `nop`s into a jump. Past the
+/// small entries' 1 MiB reach, a large entry jumps through a data word its
+/// `JMP_SLOT` names instead, with minus its `call`'s address as the addend,
+/// so the loader stores the target's distance from that `call`.
+pub fn write_plt_sparc64(
+    out: &mut [u8],
+    symbols: PltSymbols<'_>,
+    plt: &OutputSection,
+    rp: &OutputSection,
+) {
+    use bald_elf_sparc64 as sparc;
+    let count = symbols.symbols.len() as u64;
+    let words = |out: &mut [u8], at: u64, words: &[u32]| {
+        let at = (plt.offset + at) as usize;
+        for (i, word) in words.iter().enumerate() {
+            out[at + i * 4..at + i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+    };
+    out[plt.offset as usize..(plt.offset + sparc::PLT_HEADER_SIZE) as usize].fill(0);
+    for (i, &gidx) in symbols.symbols.iter().enumerate() {
+        let index = i as u64;
+        let entry = plt.addr + sparc::plt_entry_offset(index);
+        let (r_offset, r_addend) = if index < sparc::NUM_SMALL_PLT {
+            words(
+                out,
+                entry - plt.addr,
+                &sparc::small_plt_entry(plt.addr, entry),
+            );
+            (entry, 0)
+        } else {
+            let data = sparc::plt_data_offset(index, count);
+            words(
+                out,
+                entry - plt.addr,
+                &sparc::large_plt_entry(entry, plt.addr + data),
+            );
+            // Until the loader binds it, the word leads to `.PLT0`.
+            let call = entry + 4;
+            let at = (plt.offset + data) as usize;
+            out[at..at + 8].copy_from_slice(&plt.addr.wrapping_sub(call).to_be_bytes());
+            (plt.addr + data, call.wrapping_neg() as i64)
+        };
+        let r = Rela {
+            r_offset,
+            r_info: ((symbols.dynsym_map.index(gidx).get() as u64) << 32)
+                | Arch::Sparc64.r_jump_slot() as u64,
+            r_addend,
+        };
+        let off = (rp.offset + index * 24) as usize;
+        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+    }
+}
+
 /// Write the m68k PLT: mold's 18-byte PLT0 and 14-byte entries, which reach
 /// `.got.plt` PC-relatively (memory-indirect `jmp ([d32,%pc])`), so one form
 /// serves executables and shared libraries. An entry puts its `.rela.plt`

@@ -187,6 +187,20 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 0xc0, 0x10, 0, 0, 0, 0, 0xe3, 0x10, 0x10, 0x00, 0x00, 0x04, 0x07, 0xf1, 0x00, 0x00,
             ]);
             out[stub + 2..stub + 6].copy_from_slice(&larl.to_be_bytes());
+        } else if layout.arch == Arch::Sparc64 {
+            // A 16-byte canonical stub that calls a body past all the stubs;
+            // see `bald_elf_sparc64::iplt_stub`.
+            let count = layout.resolvers.len() as u64;
+            let (at, stub_words, body_at, body) =
+                bald_elf_sparc64::iplt_stub(iplt.addr, count, i as u64, slot_addr);
+            let mut put = |at: u64, words: &[u32]| {
+                for (k, word) in words.iter().enumerate() {
+                    let o = (iplt.offset + at) as usize + k * 4;
+                    out[o..o + 4].copy_from_slice(&word.to_be_bytes());
+                }
+            };
+            put(at, &stub_words);
+            put(body_at, &body);
         } else if layout.arch.is_arm() {
             // ARM code that loads the slot through a PC-relative literal,
             // mold's form: the stub is an IFUNC's canonical address, so it

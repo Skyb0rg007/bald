@@ -113,6 +113,15 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             bald_elf_s390x::R_390_32 => EhReloc::Unsigned32,
             _ => return None,
         },
+        // GCC's SPARC CFI is PC-relative 32-bit; the word forms come
+        // aligned or not.
+        Arch::Sparc64 => match bald_elf_sparc64::r_type(rt) {
+            bald_elf_sparc64::R_SPARC_64 | bald_elf_sparc64::R_SPARC_UA64 => EhReloc::Abs64,
+            bald_elf_sparc64::R_SPARC_DISP64 => EhReloc::Pc64,
+            bald_elf_sparc64::R_SPARC_DISP32 => EhReloc::Pc32,
+            bald_elf_sparc64::R_SPARC_32 | bald_elf_sparc64::R_SPARC_UA32 => EhReloc::Unsigned32,
+            _ => return None,
+        },
         Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => match rt {
             R_RISCV_64 if !arch.is_32bit() => EhReloc::Abs64,
             R_RISCV_32 => EhReloc::Wrap32,
@@ -246,6 +255,8 @@ fn write_run<const BE: bool>(
                     obj.name,
                     if layout.arch == Arch::S390x {
                         bald_elf_s390x::rtype_name(rela.rtype())
+                    } else if layout.arch == Arch::Sparc64 {
+                        bald_elf_sparc64::rtype_name(rela.rtype())
                     } else if layout.arch == Arch::M68k {
                         bald_elf_m68k::rtype_name(rela.rtype())
                     } else {

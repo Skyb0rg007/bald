@@ -283,6 +283,9 @@ pub fn canonical_option(arg: &str) -> Option<String> {
         "section-align",
         "physical-image-base",
         "filler",
+        // GCC's SPARC driver passes `-relax` whenever it optimizes.
+        "relax",
+        "no-relax",
     ];
     /// Values attached with `=` whose single-dash arm accepts them that way.
     const ATTACHED_SINGLE: &[&str] = &[
@@ -511,7 +514,7 @@ pub fn check_emulation(emu: &str) -> Result<Option<bool>> {
         "elf_x86_64" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386"
         | "elf64loongarch" | "elf32loongarch" | "armelf_linux_eabi" | "armelf" | "armelf_linux"
         | "elf64lppc" => Ok(Some(false)),
-        "elf64_s390" => Ok(Some(true)),
+        "elf64_s390" | "elf64_sparc" => Ok(Some(true)),
         // GNU ld's RV32 emulations name the float ABI; the objects' e_flags
         // decide that, and are checked against each other.
         "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" => Ok(Some(false)),
@@ -527,7 +530,8 @@ pub fn check_emulation(emu: &str) -> Result<Option<bool>> {
         other => bail!(
             "unsupported emulation {other} \
              (x86-64/PE64, aarch64, riscv64, riscv32, i386, arm, sh4, loongarch64, loongarch32, \
-             ppc64le, s390x, m68k; aarch64_be, armeb, riscv64/riscv32 big-endian, sh4eb)"
+             ppc64le, s390x, m68k, sparc64; aarch64_be, armeb, riscv64/riscv32 big-endian, \
+             sh4eb)"
         ),
     }
 }

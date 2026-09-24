@@ -14,37 +14,12 @@ use bald_layout_types::GlobalSet;
 use bald_layout_types::GotEntry;
 use bald_layout_types::GotTable;
 use bald_layout_types::GotTarget;
-use bald_layout_types::IPLT_ENTRY_SIZE;
-use bald_layout_types::IfuncSections;
 use bald_layout_types::IpltTable;
 use bald_layout_types::PltSections;
 use bald_resolve_types::{Definition, Resolution};
 
 use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
-
-#[derive(Clone, Copy)]
-pub(super) struct IfuncRouting {
-    pub in_jmprel: bool,
-    pub in_rela_dyn: bool,
-}
-
-impl IfuncRouting {
-    pub fn new(has_dynamic_info: bool, shared: bool, has_dsos: bool, arch: Arch) -> Self {
-        // ARM's loader resolves nothing but JUMP_SLOT and TLS_DESC lazily,
-        // glibc's LoongArch loader accepts only JUMP_SLOT in the lazily bound
-        // table ("unexpected PLT reloc type 0x0c"), and its ppc64 one binds
-        // JMPREL by index without reading it, so their IRELATIVE records
-        // always ride in `.rel[a].dyn`, where GNU ld puts them.
-        let loader_present = has_dynamic_info && (shared || has_dsos);
-        let jmprel = loader_present
-            && !matches!(arch, Arch::Arm | Arch::ArmBe | Arch::Ppc64)
-            && !arch.is_loongarch();
-        Self {
-            in_jmprel: jmprel,
-            in_rela_dyn: has_dynamic_info && !jmprel,
-        }
-    }
-}
+use bald_layout_dyn_got::IfuncRouting;
 
 pub(super) struct DynamicSectionPlan {
     pub counts: DynamicRelocCounts,
@@ -426,7 +401,11 @@ fn configure_plt_relocations(
         };
     }
     let plt_count = metadata.plt_syms.len() as u64;
-    let plt = outsecs.get_sec(b".plt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
+    // SPARC's loader binds a symbol by rewriting its PLT entry's code, so its
+    // `.plt` is writable.
+    let sparc = arch == Arch::Sparc64;
+    let plt_flags = SHF_ALLOC | SHF_EXECINSTR | if sparc { SHF_WRITE } else { 0 };
+    let plt = outsecs.get_sec(b".plt", plt_flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[plt.index()];
     section.align = 16;
     // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
@@ -441,6 +420,21 @@ fn configure_plt_relocations(
     };
     section.size = header_size - stub + plt_count * arch.plt_entry_size();
     section.size += u64::from(arch == Arch::Ppc64) * bald_elf_ppc64::plt_notoc_shift(plt_count);
+    // It doubles as the `.got.plt` the other targets keep: DT_PLTGOT names it.
+    if sparc {
+        section.align = 256;
+        return PltLayout {
+            relocations: Some(rela_plt),
+            sections: Some(PltSections {
+                code: plt,
+                got: plt,
+                relocations: rela_plt,
+                header_size,
+                entry_size: arch.plt_entry_size(),
+                ibt: false,
+            }),
+        };
+    }
     let got_plt = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
     let section = &mut outsecs.secs[got_plt.index()];
     section.align = word;
@@ -579,74 +573,4 @@ fn configure_dynamic_table(
     section.align = word;
     section.size = dyn_count * word * 2;
     (dynamic, dyn_count)
-}
-
-pub(super) fn configure_ifunc_sections(
-    outsecs: &mut OutSecs,
-    iplt: &IpltTable,
-    routing: IfuncRouting,
-    arch: Arch,
-) -> Option<IfuncSections> {
-    if iplt.keys.is_empty() {
-        return None;
-    }
-
-    let count = iplt.keys.len() as u64;
-    let word = arch.word_size();
-    let rel_bytes = arch.reloc_entry_size();
-    let iplt_section = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
-    outsecs.secs[iplt_section.index()].align = 16;
-    // ppc64 has an address stub and two call stubs per IFUNC.
-    outsecs.secs[iplt_section.index()].size = match arch {
-        Arch::Ppc64 => bald_elf_ppc64::iplt_size(count),
-        _ => count * IPLT_ENTRY_SIZE,
-    };
-
-    let igot_section = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-    outsecs.secs[igot_section.index()].align = word;
-    outsecs.secs[igot_section.index()].size = count * word;
-
-    let rela_iplt = if routing.in_jmprel || routing.in_rela_dyn {
-        None
-    } else {
-        let (name, section_type) = if arch.uses_rela() {
-            (b".rela.iplt".as_slice(), SHT_RELA)
-        } else {
-            (b".rel.iplt".as_slice(), SHT_REL)
-        };
-        let section_index = outsecs.get_sec(name, SHF_ALLOC, section_type);
-        outsecs.secs[section_index.index()].align = word;
-        outsecs.secs[section_index.index()].size = count * rel_bytes;
-        Some(section_index)
-    };
-    Some(IfuncSections {
-        iplt: iplt_section,
-        igot: igot_section,
-        rela_iplt,
-    })
-}
-
-pub(super) fn configure_got_section(
-    outsecs: &mut OutSecs,
-    got: &GotTable,
-    resolution: &Resolution,
-    dynamic: bool,
-) -> Option<OutputSectionId> {
-    // ppc64 code names `.TOC.` (`.got` + 0x8000) wherever it sets up r2, so
-    // a link that mentions it has a GOT, writable to sit with `.toc`.
-    let toc = resolution.lookup(b".TOC.").is_some();
-    if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() && !toc {
-        return None;
-    }
-    let flags = if dynamic || toc {
-        SHF_ALLOC | SHF_WRITE
-    } else {
-        SHF_ALLOC
-    };
-    let index = outsecs.get_sec(b".got", flags, SHT_PROGBITS);
-    let section = &mut outsecs.secs[index.index()];
-    section.flags |= flags;
-    section.align = 8;
-    section.size = got.size;
-    Some(index)
 }

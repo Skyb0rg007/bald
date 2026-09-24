@@ -1,0 +1,583 @@
+//! SPARC V9 relocation application, after mold's `arch-sparc64.cc`.
+//!
+//! Every field is big-endian, and almost every one is a piece of a 32-bit
+//! instruction the relocation ORs its bits into: `sethi`'s 22 high bits,
+//! a 10- or 13-bit immediate, a branch's word displacement. The `HIX22` /
+//! `LOX10` pairs build a negative value with `sethi` of its complement and
+//! an `xor` whose immediate has the sign bits set.
+//!
+//! A section is applied as a unit, backwards, as mold does: a
+//! general-dynamic `call __tls_get_addr` relaxed to initial-exec swaps
+//! places with the instruction in its delay slot, which must already be
+//! final when the call is rewritten.
+//!
+//! What the scan decided is decided again here from the same predicates
+//! (`bald_reloc_scan_sparc64`): which TLS form an access takes, and whether
+//! a `GOTDATA_OP` load keeps its GOT slot.
+
+use anyhow::{Result, bail};
+use bald_elf::{STB_WEAK, STT_TLS};
+use bald_elf_sparc64::*;
+use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
+use bald_layout_types::{GotEntry, GotTarget};
+use bald_output_apply_types::{Job, RelocationLayout};
+use bald_reloc::got_target;
+use bald_reloc_scan::{GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE};
+use bald_reloc_scan_sparc64::{GotData, TlsForm, gotdata_form, tls_form, tls_get_addr_symbol};
+use bald_resolve_types::{Definition, Resolution};
+
+/// `add %g7, %o0, %o0`: the delay slot of a general-dynamic call relaxed
+/// to initial-exec, adding the loaded TP offset to the thread pointer.
+const ADD_G7_O0_O0: u32 = 0x9001_c008;
+/// The `%hix`/`%lox` sign bits: `xor`'s 13-bit immediate is sign-extended,
+/// and these three bits above the low ten make it negative.
+const LOX_SIGN: u32 = 0x1c00;
+
+#[inline]
+fn read32(b: &[u8], o: usize) -> u32 {
+    u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+#[inline]
+fn write32(b: &mut [u8], o: usize, v: u32) {
+    b[o..o + 4].copy_from_slice(&v.to_be_bytes());
+}
+#[inline]
+fn or32(b: &mut [u8], o: usize, v: u32) {
+    write32(b, o, read32(b, o) | v);
+}
+/// Bits `hi..=lo` of `v`, shifted down.
+#[inline]
+fn bits(v: u64, hi: u32, lo: u32) -> u32 {
+    ((v >> lo) & ((1u64 << (hi - lo + 1)) - 1)) as u32
+}
+#[inline]
+fn fits_signed(v: i64, n: u32) -> bool {
+    (-(1i64 << (n - 1))..(1i64 << (n - 1))).contains(&v)
+}
+/// An absolute n-bit field accepts a value that fits signed or unsigned,
+/// GNU ld's "bitfield" overflow rule.
+#[inline]
+fn fits_field(v: i64, n: u32) -> bool {
+    (-(1i64 << (n - 1))..(1i64 << n)).contains(&v)
+}
+
+/// The rs1/rs2/rd register fields of a format-3 instruction.
+#[inline]
+fn rs1(insn: u32) -> u32 {
+    insn & (0x1f << 14)
+}
+#[inline]
+fn rs2(insn: u32) -> u32 {
+    insn & 0x1f
+}
+#[inline]
+fn rd(insn: u32) -> u32 {
+    insn & (0x1f << 25)
+}
+
+/// Bytes a relocation touches at its offset, for the bounds check ahead
+/// of it. A general-dynamic call may take the instruction after it.
+fn width(rtype: u32) -> usize {
+    match rtype {
+        R_SPARC_8 | R_SPARC_DISP8 => 1,
+        R_SPARC_16 | R_SPARC_UA16 | R_SPARC_DISP16 => 2,
+        R_SPARC_64 | R_SPARC_UA64 | R_SPARC_DISP64 | R_SPARC_PLT64 | R_SPARC_REGISTER
+        | R_SPARC_TLS_DTPOFF64 | R_SPARC_TLS_GD_CALL => 8,
+        _ => 4,
+    }
+}
+
+/// Per-section facts every relocation reads.
+struct Section<'a, 'link> {
+    job: &'a Job,
+    obj: &'a ObjectFile<'link>,
+    resolution: &'a Resolution<'link>,
+    layout: &'a RelocationLayout<'a, 'link>,
+}
+
+impl Section<'_, '_> {
+    fn global(&self, sym: usize) -> Option<GlobalId> {
+        (sym >= self.obj.first_global).then(|| {
+            self.resolution.file_globals[self.job.section.file().index()]
+                [sym - self.obj.first_global]
+        })
+    }
+
+    fn flags(&self, sym: usize) -> u8 {
+        self.global(sym)
+            .map_or(0, |g| self.layout.global_flags[g.index()])
+    }
+
+    fn interposable(&self, sym: usize) -> bool {
+        self.flags(sym) & GF_INTERPOSABLE != 0
+    }
+
+    /// The symbol's value is a constant, not an address that moves with
+    /// the image: an absolute symbol, or a weak one nothing defines.
+    fn absolute(&self, sym: usize) -> bool {
+        match self.global(sym) {
+            Some(_) => self.flags(sym) & (GF_BASE_REL | GF_DYNAMIC) == 0,
+            None => {
+                let esym = &self.obj.symbols[sym];
+                esym.is_abs() || esym.is_undef()
+            }
+        }
+    }
+
+    /// The address of this symbol's GOT slot of one kind (allocated in scan).
+    fn slot(&self, sym: usize, kind: fn(GotTarget) -> GotEntry) -> Result<u64> {
+        let target = got_target(
+            self.obj,
+            self.resolution,
+            InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym)),
+        )?;
+        Ok(self.layout.got_addr + self.layout.got.offset_of(kind(target)))
+    }
+
+    /// A call's target: a preemptible export of this library, or a weak
+    /// function an executable may still bind, through its PLT entry.
+    fn call(&self, sym: usize, value: u64) -> u64 {
+        if let Some(dynamic) = self.layout.dynamic.as_ref()
+            && let Some(g) = self.global(sym)
+        {
+            let routed = if dynamic.shared {
+                dynamic.preemptible.contains(&g)
+            } else {
+                value == 0
+                    && matches!(
+                        self.resolution.globals[g.index()].def,
+                        Definition::WeakUndef
+                    )
+            };
+            if routed && let Some(plt) = dynamic.plt_addr(self.layout.outsecs, g) {
+                return plt;
+            }
+        }
+        value
+    }
+
+    /// `__tls_get_addr`, which a kept general- or local-dynamic call
+    /// reaches without naming it.
+    fn tls_get_addr(&self) -> Result<u64> {
+        let sym = tls_get_addr_symbol(self.obj)
+            .ok_or_else(|| anyhow::anyhow!("{}: no `__tls_get_addr` to call", self.obj.name))?;
+        if let (Some(dynamic), Some(g)) = (self.layout.dynamic.as_ref(), self.global(sym))
+            && let Some(plt) = dynamic.plt_addr(self.layout.outsecs, g)
+        {
+            return Ok(plt);
+        }
+        self.layout.values[self.job.section.file().index()][sym]
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("{}: `__tls_get_addr` is undefined", self.obj.name))
+    }
+}
+
+/// Apply every relocation of one input section. `merged` answers `S + A`
+/// for a relocation against a section symbol of an SHF_MERGE section,
+/// whose value depends on the addend.
+pub fn apply_section<'link>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &RelocationLayout<'_, 'link>,
+    mut merged: impl FnMut(usize, i64) -> Result<u64>,
+) -> Result<()> {
+    let file = job.section.file();
+    let shndx = job.section.section().index();
+    let relas = obj.relas_scratch(shndx)?;
+    let relas = &*relas;
+    let values = &layout.values[file.index()];
+    let merge_sym = &layout.merge_sym[file.index()];
+    let s = Section {
+        job,
+        obj,
+        resolution,
+        layout,
+    };
+    let tp = layout.tp_addr;
+    let dtp = layout.tls_vaddr;
+    let got = layout.got_base;
+
+    for rela in relas.iter().rev() {
+        let word = rela.rtype();
+        let rtype = r_type(word);
+        if rtype == R_SPARC_NONE {
+            continue;
+        }
+        let sym = SymbolId::from_u32(rela.sym()).index();
+        if sym >= values.len() {
+            bail!("{}: relocation references bad symbol index {sym}", obj.name);
+        }
+        let esym = &obj.symbols[sym];
+        let err = |what: &str| {
+            anyhow::anyhow!(
+                "{}: relocation {} against `{}` {what}",
+                obj.name,
+                rtype_name(word),
+                String::from_utf8_lossy(obj.sym_name(esym))
+            )
+        };
+        let off = rela.r_offset as usize;
+        if off
+            .checked_add(width(rtype))
+            .is_none_or(|end| end > dst.len())
+        {
+            return Err(err("has out-of-bounds offset"));
+        }
+        let weak_undef = esym.is_undef() && esym.binding() == STB_WEAK;
+        // A weak undefined thread-local has no block to be relative to;
+        // mold leaves its references alone, and so does this.
+        if weak_undef && esym.sym_type() == STT_TLS {
+            continue;
+        }
+        let a = rela.r_addend;
+        let sa = if merge_sym.get(sym).copied().unwrap_or(false) {
+            merged(sym, a)?
+        } else {
+            let Some(value) = values[sym].get() else {
+                return Err(err("is undefined"));
+            };
+            value.wrapping_add_signed(a)
+        };
+        let p = job.addr.wrapping_add(rela.r_offset);
+        let pc = sa.wrapping_sub(p);
+        // What a PLT form names: the PLT entry where the loader may bind
+        // the call elsewhere.
+        let via_plt = || {
+            s.call(sym, sa.wrapping_sub_signed(a))
+                .wrapping_add_signed(a)
+        };
+        let check = |v: i64, ok: bool| {
+            if ok {
+                Ok(v)
+            } else {
+                Err(err("is out of range"))
+            }
+        };
+        let insn = if width(rtype) >= 4 {
+            read32(dst, off)
+        } else {
+            0
+        };
+        match rtype {
+            R_SPARC_64 | R_SPARC_UA64 | R_SPARC_REGISTER => {
+                dst[off..off + 8].copy_from_slice(&sa.to_be_bytes())
+            }
+            R_SPARC_PLT64 => dst[off..off + 8].copy_from_slice(&via_plt().to_be_bytes()),
+            R_SPARC_PLT32 => {
+                let v = via_plt() as i64;
+                write32(dst, off, check(v, fits_field(v, 32))? as u32);
+            }
+            R_SPARC_32 | R_SPARC_UA32 => write32(
+                dst,
+                off,
+                check(sa as i64, fits_field(sa as i64, 32))? as u32,
+            ),
+            R_SPARC_16 | R_SPARC_UA16 => {
+                let v = check(sa as i64, fits_field(sa as i64, 16))?;
+                dst[off..off + 2].copy_from_slice(&(v as u16).to_be_bytes());
+            }
+            R_SPARC_8 => dst[off] = check(sa as i64, fits_field(sa as i64, 8))? as u8,
+            R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11 | R_SPARC_13
+            | R_SPARC_22 => {
+                let n = match rtype {
+                    R_SPARC_5 => 5,
+                    R_SPARC_6 => 6,
+                    R_SPARC_7 => 7,
+                    R_SPARC_10 => 10,
+                    R_SPARC_11 => 11,
+                    R_SPARC_13 => 13,
+                    _ => 22,
+                };
+                let v = check(sa as i64, fits_field(sa as i64, n))?;
+                or32(dst, off, bits(v as u64, n - 1, 0));
+            }
+            R_SPARC_DISP8 => dst[off] = check(pc as i64, fits_signed(pc as i64, 8))? as u8,
+            R_SPARC_DISP16 => {
+                let v = check(pc as i64, fits_signed(pc as i64, 16))?;
+                dst[off..off + 2].copy_from_slice(&(v as u16).to_be_bytes());
+            }
+            R_SPARC_PCPLT32 => {
+                let v = via_plt().wrapping_sub(p) as i64;
+                write32(dst, off, check(v, fits_signed(v, 32))? as u32);
+            }
+            R_SPARC_DISP32 => write32(
+                dst,
+                off,
+                check(pc as i64, fits_signed(pc as i64, 32))? as u32,
+            ),
+            R_SPARC_DISP64 => dst[off..off + 8].copy_from_slice(&pc.to_be_bytes()),
+            // A 16-bit word displacement split around the register fields
+            // (bits 21:20 and 13:0), as GNU ld places it.
+            R_SPARC_WDISP16 => {
+                let v = check(pc as i64, fits_signed(pc as i64, 18))? as u64;
+                or32(dst, off, (bits(v, 17, 16) << 20) | bits(v, 15, 2));
+            }
+            R_SPARC_WDISP19 => {
+                let v = check(pc as i64, fits_signed(pc as i64, 21))? as u64;
+                or32(dst, off, bits(v, 20, 2));
+            }
+            R_SPARC_WDISP22 => {
+                let v = check(pc as i64, fits_signed(pc as i64, 24))? as u64;
+                or32(dst, off, bits(v, 23, 2));
+            }
+            // A call: 30 bits of words, so all of a 32-bit address space
+            // either way. A weak function nothing defines is never called.
+            R_SPARC_WDISP30 | R_SPARC_WPLT30 => {
+                let v = via_plt().wrapping_sub(p) as i64;
+                if !weak_undef && !fits_signed(v, 32) {
+                    return Err(err("is out of branch range"));
+                }
+                or32(dst, off, bits(v as u64, 31, 2));
+            }
+            R_SPARC_HI22 | R_SPARC_LM22 => or32(dst, off, bits(sa, 31, 10)),
+            R_SPARC_LO10 => or32(dst, off, bits(sa, 9, 0)),
+            R_SPARC_HIPLT22 => or32(dst, off, bits(via_plt(), 31, 10)),
+            R_SPARC_LOPLT10 => or32(dst, off, bits(via_plt(), 9, 0)),
+            R_SPARC_PC10 => or32(dst, off, bits(pc, 9, 0)),
+            R_SPARC_PC22 | R_SPARC_PC_LM22 => or32(dst, off, bits(pc, 31, 10)),
+            R_SPARC_PCPLT10 => or32(dst, off, bits(via_plt().wrapping_sub(p), 9, 0)),
+            R_SPARC_PCPLT22 => or32(dst, off, bits(via_plt().wrapping_sub(p), 31, 10)),
+            // `or`'s 13-bit immediate: the low ten bits of the address, plus
+            // the second addend carried in the type word.
+            R_SPARC_OLO10 => or32(
+                dst,
+                off,
+                bits(u64::from(bits(sa, 9, 0) + type_data(word)), 12, 0),
+            ),
+            R_SPARC_HH22 => or32(dst, off, bits(sa, 63, 42)),
+            R_SPARC_HM10 => or32(dst, off, bits(sa, 41, 32)),
+            R_SPARC_PC_HH22 => or32(dst, off, bits(pc, 63, 42)),
+            R_SPARC_PC_HM10 => or32(dst, off, bits(pc, 41, 32)),
+            R_SPARC_HIX22 => or32(dst, off, bits(!sa, 31, 10)),
+            R_SPARC_LOX10 => or32(dst, off, bits(sa, 9, 0) | LOX_SIGN),
+            R_SPARC_H44 => or32(dst, off, bits(sa, 43, 22)),
+            R_SPARC_M44 => or32(dst, off, bits(sa, 21, 12)),
+            R_SPARC_L44 => or32(dst, off, bits(sa, 11, 0)),
+            // GOT-relative slot offsets (the psABI's G, with no addend).
+            R_SPARC_GOT10 | R_SPARC_GOT13 | R_SPARC_GOT22 => {
+                let g = s.slot(sym, GotEntry::Addr)?.wrapping_sub(got);
+                match rtype {
+                    R_SPARC_GOT10 => or32(dst, off, bits(g, 9, 0)),
+                    R_SPARC_GOT13 => {
+                        let g = check(g as i64, g < 1 << 12)? as u64;
+                        or32(dst, off, bits(g, 12, 0));
+                    }
+                    _ => or32(dst, off, bits(g, 31, 10)),
+                }
+            }
+            // An address relative to the GOT, as a `%hix`/`%lox` pair.
+            R_SPARC_GOTDATA_HIX22 => or32(dst, off, hix22(sa.wrapping_sub(got))),
+            R_SPARC_GOTDATA_LOX10 => or32(dst, off, lox10(sa.wrapping_sub(got))),
+            R_SPARC_GOTDATA_OP_HIX22 | R_SPARC_GOTDATA_OP_LOX10 | R_SPARC_GOTDATA_OP => {
+                let form = gotdata_form(s.interposable(sym), s.absolute(sym));
+                let value = match form {
+                    GotData::Slot => s.slot(sym, GotEntry::Addr)?.wrapping_sub(got),
+                    GotData::Absolute => sa,
+                    GotData::GotRelative => sa.wrapping_sub(got),
+                };
+                match (rtype, form) {
+                    (R_SPARC_GOTDATA_OP_HIX22, GotData::Slot) => {
+                        or32(dst, off, bits(value, 31, 10))
+                    }
+                    (R_SPARC_GOTDATA_OP_HIX22, _) => or32(dst, off, hix22(value)),
+                    (R_SPARC_GOTDATA_OP_LOX10, GotData::Slot) => or32(dst, off, bits(value, 9, 0)),
+                    (R_SPARC_GOTDATA_OP_LOX10, _) => or32(dst, off, lox10(value)),
+                    (_, GotData::Slot) => {}
+                    // ldx [%rs1 + %rs2], %rd  ->  mov %rs2, %rd
+                    (_, GotData::Absolute) => write32(dst, off, 0x8010_0000 | rs2(insn) | rd(insn)),
+                    // ldx [%rs1 + %rs2], %rd  ->  add %rs1, %rs2, %rd
+                    (_, GotData::GotRelative) => {
+                        write32(dst, off, 0x8000_0000 | rs1(insn) | rs2(insn) | rd(insn))
+                    }
+                }
+            }
+            R_SPARC_TLS_GD_HI22 | R_SPARC_TLS_GD_LO10 | R_SPARC_TLS_GD_ADD
+            | R_SPARC_TLS_GD_CALL => {
+                general_dynamic(&s, dst, rela, sym, sa, p, insn)?;
+            }
+            R_SPARC_TLS_LDM_HI22 | R_SPARC_TLS_LDM_LO10 => {
+                let v = if layout.shared {
+                    (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex))
+                        .wrapping_add_signed(a)
+                        .wrapping_sub(got)
+                } else {
+                    tp.wrapping_sub(dtp)
+                };
+                if rtype == R_SPARC_TLS_LDM_HI22 {
+                    or32(dst, off, bits(v, 31, 10));
+                } else {
+                    or32(dst, off, bits(v, 9, 0));
+                }
+            }
+            // add %rs1, %rs2, %rd  ->  sub %g7, %rs2, %rd: the block's start
+            // is TP minus its size, which the HI22/LO10 pair now loads.
+            R_SPARC_TLS_LDM_ADD if !layout.shared => {
+                write32(dst, off, 0x8021_c000 | rs2(insn) | rd(insn))
+            }
+            R_SPARC_TLS_LDM_CALL => {
+                if layout.shared {
+                    let v = s.tls_get_addr()?.wrapping_add_signed(a).wrapping_sub(p);
+                    or32(dst, off, bits(v, 31, 2));
+                } else {
+                    write32(dst, off, NOP);
+                }
+            }
+            R_SPARC_TLS_LDO_HIX22 => or32(dst, off, bits(sa.wrapping_sub(dtp), 31, 10)),
+            R_SPARC_TLS_LDO_LOX10 => or32(dst, off, bits(sa.wrapping_sub(dtp), 9, 0)),
+            R_SPARC_TLS_IE_HI22 | R_SPARC_TLS_IE_LO10 => {
+                let v = s
+                    .slot(sym, GotEntry::TpOff)?
+                    .wrapping_add_signed(a)
+                    .wrapping_sub(got);
+                if rtype == R_SPARC_TLS_IE_HI22 {
+                    or32(dst, off, bits(v, 31, 10));
+                } else {
+                    or32(dst, off, bits(v, 9, 0));
+                }
+            }
+            R_SPARC_TLS_LE_HIX22 => or32(dst, off, bits(!sa.wrapping_sub(tp), 31, 10)),
+            R_SPARC_TLS_LE_LOX10 => or32(dst, off, lox10_tp(sa.wrapping_sub(tp))),
+            R_SPARC_TLS_DTPOFF32 => write32(dst, off, sa.wrapping_sub(dtp) as u32),
+            R_SPARC_TLS_DTPOFF64 => {
+                dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(dtp).to_be_bytes())
+            }
+            R_SPARC_SIZE32 => write32(dst, off, symbol_size(&s, sym).wrapping_add_signed(a) as u32),
+            // Markers of sequences whose other members do the work.
+            R_SPARC_TLS_LDM_ADD | R_SPARC_TLS_LDO_ADD | R_SPARC_TLS_IE_LD | R_SPARC_TLS_IE_LDX
+            | R_SPARC_TLS_IE_ADD => {}
+            _ => {
+                return Err(bald_error::unsupported(
+                    err("is not supported for sparc64").to_string(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `%hix(v)`: `sethi` of the complement for a negative value.
+#[inline]
+fn hix22(v: u64) -> u32 {
+    let v = v as i64;
+    bits(if v < 0 { !v } else { v } as u64, 31, 10)
+}
+
+/// `%lox(v)`: the low ten bits, sign bits set for a negative value.
+#[inline]
+fn lox10(v: u64) -> u32 {
+    bits(v, 9, 0) | if (v as i64) < 0 { LOX_SIGN } else { 0 }
+}
+
+/// `%tle_lox10`: a TP offset is always negative in variant 2.
+#[inline]
+fn lox10_tp(v: u64) -> u32 {
+    bits(v, 9, 0) | LOX_SIGN
+}
+
+/// The size of the symbol's definition, for `R_SPARC_SIZE32`.
+fn symbol_size(s: &Section<'_, '_>, sym: usize) -> u64 {
+    match s.global(sym).map(|g| s.resolution.globals[g.index()].def) {
+        Some(Definition::Dynamic { size, .. } | Definition::Common { size, .. }) => size,
+        _ => s.obj.symbols[sym].st_size,
+    }
+}
+
+/// One member of a general-dynamic sequence:
+///
+/// ```text
+/// sethi %tgd_hi22(x), %l1
+/// add   %l1, %tgd_lo10(x), %l1
+/// add   %l7, %l1, %o0, %tgd_add(x)
+/// call  __tls_get_addr, %tgd_call(x)
+/// ```
+///
+/// kept in a library, or rewritten to load the TP offset from its GOT slot
+/// (initial-exec) or to compute the address from TP itself (local-exec).
+fn general_dynamic(
+    s: &Section<'_, '_>,
+    dst: &mut [u8],
+    rela: &bald_elf_abi::Rela,
+    sym: usize,
+    sa: u64,
+    p: u64,
+    insn: u32,
+) -> Result<()> {
+    let rtype = r_type(rela.rtype());
+    let off = rela.r_offset as usize;
+    let a = rela.r_addend;
+    let layout = s.layout;
+    let got = layout.got_base;
+    let tpoff = sa.wrapping_sub(layout.tp_addr);
+    let form = tls_form(layout.shared, s.interposable(sym));
+    let slot =
+        |kind| -> Result<u64> { Ok(s.slot(sym, kind)?.wrapping_add_signed(a).wrapping_sub(got)) };
+    match (rtype, form) {
+        (R_SPARC_TLS_GD_HI22, TlsForm::GeneralDynamic) => {
+            or32(dst, off, bits(slot(GotEntry::TlsIndex)?, 31, 10))
+        }
+        (R_SPARC_TLS_GD_HI22, TlsForm::InitialExec) => {
+            or32(dst, off, bits(slot(GotEntry::TpOff)?, 31, 10))
+        }
+        (R_SPARC_TLS_GD_HI22, TlsForm::LocalExec) => or32(dst, off, bits(!tpoff, 31, 10)),
+        (R_SPARC_TLS_GD_LO10, TlsForm::GeneralDynamic) => {
+            or32(dst, off, bits(slot(GotEntry::TlsIndex)?, 9, 0))
+        }
+        // add %rs1, %rs2, %rd  ->  or %rs1, slot, %rd
+        (R_SPARC_TLS_GD_LO10, TlsForm::InitialExec) => write32(
+            dst,
+            off,
+            0x8010_2000 | rs1(insn) | rd(insn) | bits(slot(GotEntry::TpOff)?, 9, 0),
+        ),
+        // add %rs1, %rs2, %rd  ->  xor %rs1, %lox(offset), %rd
+        (R_SPARC_TLS_GD_LO10, TlsForm::LocalExec) => write32(
+            dst,
+            off,
+            0x8018_2000 | rs1(insn) | rd(insn) | lox10_tp(tpoff),
+        ),
+        (R_SPARC_TLS_GD_ADD, TlsForm::GeneralDynamic) => {}
+        // add %rs1, %rs2, %rd  ->  ldx [%rs1 + %rs2], %rd
+        (R_SPARC_TLS_GD_ADD, TlsForm::InitialExec) => {
+            write32(dst, off, 0xc058_0000 | rs1(insn) | rs2(insn) | rd(insn))
+        }
+        // add %rs1, %rs2, %rd  ->  add %g7, %rs2, %rd
+        (R_SPARC_TLS_GD_ADD, TlsForm::LocalExec) => {
+            write32(dst, off, 0x8001_c000 | rs2(insn) | rd(insn))
+        }
+        (R_SPARC_TLS_GD_CALL, TlsForm::GeneralDynamic) => {
+            let v = s.tls_get_addr()?.wrapping_add_signed(a).wrapping_sub(p);
+            or32(dst, off, bits(v, 31, 2));
+        }
+        // The call becomes the instruction from its delay slot (the load,
+        // already rewritten: relocations apply backwards), and the delay
+        // slot adds TP, keeping the order the branch's delay gave them.
+        (R_SPARC_TLS_GD_CALL, TlsForm::InitialExec) => {
+            let delayed = read32(dst, off + 4);
+            write32(dst, off, delayed);
+            write32(dst, off + 4, ADD_G7_O0_O0);
+        }
+        (R_SPARC_TLS_GD_CALL, TlsForm::LocalExec) => write32(dst, off, NOP),
+        _ => unreachable!("not a general-dynamic relocation"),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn field_helpers() {
+        assert_eq!(bits(0x1234_5678, 31, 10), 0x1234_5678 >> 10);
+        assert_eq!(bits(0x1234_5678, 9, 0), 0x278);
+        // -8: sethi %hix(-8) loads the complement's high bits, and the
+        // xor's immediate carries the sign.
+        let v = (-8i64) as u64;
+        assert_eq!(hix22(v), 0);
+        assert_eq!(lox10(v), 0x3f8 | LOX_SIGN);
+        assert_eq!(lox10(8), 8);
+        assert!(fits_field(-1, 8) && fits_field(255, 8) && !fits_field(256, 8));
+        assert!(fits_signed(-128, 8) && !fits_signed(128, 8));
+    }
+}

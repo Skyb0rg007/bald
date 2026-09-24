@@ -25,14 +25,12 @@ use bald_layout_types::IfuncSections;
 use bald_layout_types::IpltTable;
 use bald_resolve_types::Resolution;
 
+use bald_layout_dyn_got::{IfuncRouting, configure_got_section, configure_ifunc_sections};
 use inputs::DynamicInputs;
 use relocations::{
     count_abs64_dynamic_relocations, count_got_relative_relocations, finalize_global_flags,
 };
-use sections::{
-    DynamicSectionPlan, IfuncRouting, configure_dynamic_sections, configure_got_section,
-    configure_ifunc_sections,
-};
+use sections::{DynamicSectionPlan, configure_dynamic_sections};
 
 /// Dynamic-layout policy grouped by the downstream subsystem that consumes
 /// each part. The root linker options never cross this crate boundary.
@@ -290,7 +288,11 @@ pub fn build_dynamic_shape(
         )
     });
     let ifunc_sections = configure_ifunc_sections(outsecs, &iplt, ifunc_routing, opts.output.arch);
-    let got_sec = configure_got_section(outsecs, &got, resolution, dyn_info.is_some());
+    // SPARC code reaches its GOT with a `sethi`/`add` of the distance from
+    // the PC, which `sethi` zero-extends: the GOT must lie above the code,
+    // with the writable data, even in a static image.
+    let writable = dyn_info.is_some() || opts.output.arch == bald_elf::Arch::Sparc64;
+    let got_sec = configure_got_section(outsecs, &got, resolution, writable);
 
     Ok(DynShape {
         got,

@@ -89,6 +89,10 @@ name = "big_endian_variants"
 path = "tests/big_endian_variants.rs"
 
 [[test]]
+name = "sparc64"
+path = "tests/sparc64.rs"
+
+[[test]]
 name = "aarch64"
 path = "tests/aarch64/core.rs"
 

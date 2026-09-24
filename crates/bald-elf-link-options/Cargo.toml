@@ -15,6 +15,7 @@ bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
 bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-options = { path = "../bald-layout-options" }

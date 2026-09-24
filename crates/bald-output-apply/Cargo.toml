@@ -12,6 +12,7 @@ bald-output-apply-s390x = { path = "../bald-output-apply-s390x" }
 bald-elf-i386 = { path = "../bald-elf-i386" }
 bald-output-apply-merge = { path = "../bald-output-apply-merge" }
 bald-output-apply-loongarch64 = { path = "../bald-output-apply-loongarch64" }
+bald-output-apply-sparc64 = { path = "../bald-output-apply-sparc64" }
 bald-output-apply-routing = { path = "../bald-output-apply-routing" }
 bald-i386-tls = { path = "../bald-i386-tls" }
 bald-elf-arm = { path = "../bald-elf-arm" }
