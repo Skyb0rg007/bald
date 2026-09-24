@@ -7,7 +7,7 @@ linking and incremental relink support.
 
 | Format | Targets | Outputs |
 |---|---|---|
-| ELF | x86-64, i386, AArch64, RISC-V 64, RISC-V 32, LoongArch 64/32, 32-bit ARM (EABI5, little-endian), SuperH SH-4 (little-endian), ppc64le (ELFv2), s390x (big-endian), m68k (big-endian), SPARC V9 (sparc64, big-endian) | Static and dynamic executables, shared libraries, relocatable objects |
+| ELF | x86-64, i386, AArch64, RISC-V 64, RISC-V 32, LoongArch 64/32, 32-bit ARM (EABI5, little-endian), SuperH SH-4 (little-endian), ppc64le (ELFv2), s390x (big-endian), m68k (big-endian), SPARC V9 (sparc64, big-endian), and the big-endian forms of AArch64, 32-bit ARM (BE8), RISC-V 64/32 and SH-4 | Static and dynamic executables, shared libraries, relocatable objects |
 | Mach-O | arm64, x86-64 | Executables, dylibs, relocatable objects |
 | PE/COFF | x86-64, ARM64 | Executables and DLLs |
 | WebAssembly (experimental) | wasm32, wasm64 | See the [backend guide](crates/bald-wasm/README.md) |

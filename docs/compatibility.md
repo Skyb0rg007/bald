@@ -918,7 +918,8 @@ when a relocation is applied and when `-r` or `--emit-relocs` writes REL out.
   `--gc-sections` an index entry lives exactly as long as its code, and `-r`
   keeps each index's `sh_link` to the section it describes.
 - **Header flags and attributes.** Every input must be EABI version 5; BE8
-  and big-endian inputs are refused. `.ARM.attributes` is merged rather
+  inputs are refused (big-endian ARM is its own target: see "Big-endian
+  forms of the little-endian targets"). `.ARM.attributes` is merged rather
   than concatenated (the architecture is the highest any input needs,
   8-byte stack alignment is preserved only if every input preserves it),
   and the output's `e_flags` state the float ABI the merged
@@ -931,7 +932,8 @@ when a relocation is applied and when `-r` or `--emit-relocs` writes REL out.
   page size; GNU ld on this host uses 4 KiB).
 - **Options.** `--target1-abs`, `--target2=got-rel`, `--pic-veneer`,
   `--no-merge-exidx-entries`, `--no-long-plt`, `--no-fix-cortex-a8` and
-  `--no-fix-arm1176` describe what bald does and are accepted. `--be8`,
+  `--no-fix-arm1176` describe what bald does and are accepted. `--be8` and
+  `--be32` are refused here (they belong to big-endian ARM), and
   `--target1-rel`, other `--target2` values, `--merge-exidx-entries`,
   `--long-plt`, `--fix-cortex-a8`, `--fix-arm1176`, `--fix-v4bx*`,
   `--cmse-implib` and `--in-implib` are refused by name.
@@ -1075,7 +1077,7 @@ refused, as mold refuses it.
   FDPIC objects are refused. So is an absolute pointer in `.eh_frame` in a
   PIC output, which would need a dynamic relocation in read-only frame
   data. Only non-PIC objects produce one. Big-endian SH (`shelf_linux`) is
-  not supported.
+  a target of its own: see "Big-endian forms of the little-endian targets".
 - **Header flags.** The objects' processor variants (sh1 ... sh4a, the
   DSP variants and the `sh2a-or-sh*` variants glibc's own objects use)
   merge the way GNU ld's `sh_merge_bfd_arch` merges them. The output names
@@ -1464,6 +1466,76 @@ with `clang++ --target=sparc64-linux-gnu` against the sysroot's
 `libstdc++.so.6` where that works: exceptions across a library and through
 `--gc-sections`, `--icf=all` and a big-endian `-r` object both linkers take
 back.
+
+## Big-endian forms of the little-endian targets
+
+**aarch64_be, armeb, big-endian RV64 and RV32, and sh4eb** (mold's ARM64BE,
+ARM32BE, RV64BE, RV32BE and SH4BE) are linked as their little-endian
+namesakes are, with everything those sections above describe — static,
+static-PIE, dynamic and PIE executables, shared libraries, `-r`,
+`--emit-relocs`, `--gc-sections`, ICF, PLT/GOT, copy relocations,
+IFUNC/IRELATIVE (not on SH-4, which has none), every TLS model and its
+relaxations, aarch64 veneers and ARM thunks, `.eh_frame` and its header,
+merged `.ARM.attributes` and `.riscv.attributes` — in the other byte order.
+They share machine numbers with the little-endian targets, so the target is
+the input's machine *and* byte order (`EI_DATA`): each is an `Arch` of its
+own, a link of objects in both orders is refused naming the odd one, and the
+emulations `aarch64linuxb`/`aarch64elfb`, `armelfb_linux_eabi`/`armelfb`,
+`elf64briscv`/`elf32briscv` (and GNU ld's `_lp64`/`_ilp32` float-ABI
+spellings) and `shelf_linux`/`shelf` are accepted for them — and, like every
+emulation, refused for a link whose inputs are in the other order. `-EB` is
+accepted and `-EL` refused.
+
+- **Input.** Big-endian objects, archive members and shared libraries are
+  transcoded into bald's little-endian tables on the way in, as for s390x;
+  section contents keep the target's order. ARM's REL addends are decoded
+  from big-endian fields (a 32-bit Thumb-2 instruction being two big-endian
+  halfwords), and so are SH-4's in-place addends.
+- **Instructions and data.** Each byte order has its own monomorphized
+  relocation loop, so the little-endian targets' loops are unchanged.
+  AArch64 and RISC-V instructions are little-endian in either order, so only
+  the data relocations (`ABS`/`PREL` and RISC-V's word, `ADD`/`SUB`/`SET`
+  and `32_PCREL` forms) write big-endian fields; linker-made code (PLT,
+  IPLT stubs, veneers) and padding stay little-endian. SH-4 code is
+  big-endian like its data, PLT and `nop` padding included.
+- **BE8.** Big-endian ARM objects are BE32: their code is big-endian. A final
+  link makes the image BE8 — code little-endian, data big-endian, what
+  ARMv6 and later run — as mold does: relocations are applied in BE32 order,
+  then every `$a` run (32-bit words) and `$t` run (halfwords) of an input
+  section is turned around, while `$d` runs (literal pools) are left alone;
+  the header says `EF_ARM_BE8`. Code bald writes itself (PLT, IFUNC stubs,
+  thunks, `nop` padding) is little-endian to begin with, with big-endian
+  literal words. `.ARM.exidx` is data, big-endian. As in mold, the image
+  must be asked for with `--be8` (what compiler drivers pass for ARMv7);
+  BE32 images (`--be32`, or neither option) are refused by name. A `-r`
+  output stays BE32, without the flag, and its REL addends are re-encoded
+  into big-endian fields.
+- **Dynamic tables.** Everything the target's dynamic tables hold is
+  written big-endian; on armeb (REL) the addends the loader reads from the
+  relocated places are too, from the GOT and IFUNC writers as from the
+  dynamic writer, so neither can undo the other.
+- **Layout.** As for the little-endian namesakes.
+- `--gdb-index` and `--separate-debug-file` are refused, as for every
+  big-endian target.
+
+There is no big-endian glibc on the host, so the tests
+(`crates/bald/tests/big_endian_variants.rs`) link freestanding programs
+whose start code applies the image's own RELATIVE/RELR/IRELATIVE records,
+sets up the TLS block and thread pointer and supplies `__tls_get_addr`,
+then checks data words of every width, function pointers, every TLS model,
+IFUNC, ARM/Thumb interworking and thunks, and ARM TLS descriptors. Each is
+also linked from its little-endian twin — the same sources compiled for the
+little-endian target — and the two images must be one image in two byte
+orders: the same sections, segments, symbols, relocation records, notes,
+version tables, unwind tables and disassembly, and the same value in every
+data object and table word. The aarch64_be, armeb (BE8) and sh4eb programs
+and all the twins run under qemu, statically, as static PIEs (with and
+without RELR), under `--gc-sections --icf=all` and `--emit-relocs`, from a
+`-r` object (which GNU ld relinks too), and through veneers and thunks;
+big-endian RISC-V has no qemu, and is checked through its twin, which runs.
+Shared libraries and the executables and PIEs that use them are compared
+with mold's (and GNU ld's where the host's binutils link that target) and
+with their twins.
 
 ## WebAssembly
 
