@@ -682,6 +682,9 @@ dependencies = [
 [[package]]
 name = "bald-elf-byteorder"
 version = "0.1.0"
+dependencies = [
+ "rayon",
+]
 
 [[package]]
 name = "bald-elf-code-fill"
@@ -1345,6 +1348,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-be64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-elf",
+ "bald-elf-abi",
+ "bald-elf-byteorder",
+ "bald-elf-ppc64",
+ "bald-elf-sparc64",
+ "bald-error",
+ "bald-input-ppc64-opd",
+ "bald-input-storage",
+ "bytemuck",
+]
+
+[[package]]
 name = "bald-input-cache-fingerprint"
 version = "0.1.0"
 dependencies = [
@@ -1459,11 +1479,9 @@ dependencies = [
  "bald-elf-i386",
  "bald-elf-m68k",
  "bald-elf-ppc32",
- "bald-elf-ppc64",
  "bald-elf-sh4",
- "bald-elf-sparc64",
  "bald-error",
- "bald-input-ppc64-opd",
+ "bald-input-be64",
  "bald-input-storage",
  "bytemuck",
 ]
@@ -1520,7 +1538,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-chroot",
+ "bald-input-be64",
  "bald-input-cache-state",
+ "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-storage",
  "bald-performance-policy",

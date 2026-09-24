@@ -28,8 +28,8 @@
 
 use anyhow::{Context, Result};
 use bald_elf::{
-    ET_REL, SHF_GROUP, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_PROGBITS, SHT_RELA, SHT_SYMTAB,
-    SHT_SYMTAB_SHNDX, STB_GLOBAL, STT_NOTYPE, STT_SECTION,
+    ET_REL, SHF_GROUP, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_PROGBITS, SHT_RELA, SHT_STRTAB,
+    SHT_SYMTAB, SHT_SYMTAB_SHNDX, STB_GLOBAL, STT_NOTYPE, STT_SECTION,
 };
 use bald_elf_abi::{Ehdr, Rela, Shdr, Sym};
 use bald_elf_ppc64::{EF_PPC64_ABI, R_PPC64_ADDR64, R_PPC64_TOC};
@@ -58,12 +58,50 @@ fn store<T: Pod>(data: &mut [u8], at: usize, items: &[T]) {
     }
 }
 
-/// Append `bytes` 8-byte aligned; returns where they start.
-fn append(out: &mut Vec<u8>, bytes: &[u8]) -> usize {
-    out.resize(out.len().next_multiple_of(8), 0);
-    let at = out.len();
-    out.extend_from_slice(bytes);
-    at
+/// Append `bytes` 8-byte aligned after the image's first `len` bytes, in
+/// the room `growth_bound` reserved; returns where they start.
+fn append(out: &mut [u8], len: &mut usize, bytes: &[u8]) -> Result<usize> {
+    let at = len.next_multiple_of(8);
+    let end = at + bytes.len();
+    out.get_mut(*len..end)
+        .context("ppc64 .opd rewrite outgrew its reserved room")?
+        .fill(0);
+    out[at..end].copy_from_slice(bytes);
+    *len = end;
+    Ok(at)
+}
+
+/// How many bytes `prepare` may append to this object, from its (already
+/// little-endian) section headers and the raw file, whose strings read the
+/// same in either byte order. The transcoded image is allocated this much
+/// larger so the rewrite happens in place; the unused room is handed back.
+pub fn growth_bound(headers: &[Shdr], shstrndx: usize, data: &[u8]) -> usize {
+    let names = headers
+        .get(shstrndx)
+        .and_then(|h| {
+            let at = usize::try_from(h.sh_offset).ok()?;
+            data.get(at..at.checked_add(usize::try_from(h.sh_size).ok()?)?)
+        })
+        .unwrap_or_default();
+    // Sizes are untrusted until the parser checks them; none can usefully
+    // exceed the file.
+    let size = |h: &Shdr| usize::try_from(h.sh_size).map_or(data.len(), |s| s.min(data.len()));
+    let (mut tables, mut descriptors) = (0usize, 0usize);
+    for h in headers {
+        match h.sh_type {
+            // Rewritten copies of the symbol table, its strings and its
+            // extended indices, each one entry longer and 8-aligned.
+            SHT_SYMTAB | SHT_STRTAB | SHT_SYMTAB_SHNDX => tables += size(h) + 8 + 24,
+            SHT_PROGBITS if c_str(names, h.sh_name as usize) == b".opd" => {
+                descriptors += size(h) / 8;
+            }
+            _ => {}
+        }
+    }
+    // The header table moves to the end with two headers per descriptor;
+    // `split` refuses to go past the reserved section indices.
+    let count = (headers.len() + 2 * descriptors).min(headers.len() + usize::from(SHN_LORESERVE));
+    tables + count * size_of::<Shdr>() + 8
 }
 
 fn c_str(data: &[u8], at: usize) -> &[u8] {
@@ -80,12 +118,15 @@ struct Object {
 }
 
 /// Rewrite a transcoded (little-endian) ELFv1 relocatable object in place;
-/// see the crate documentation. Anything else is left alone.
-pub fn prepare(out: &mut Vec<u8>, name: &str) -> Result<()> {
+/// see the crate documentation. Anything else is left alone. The image is
+/// `out[..len]`, followed by at least `growth_bound` bytes of room; returns
+/// the rewritten image's length.
+pub fn prepare(out: &mut [u8], len: usize, name: &str) -> Result<usize> {
     let ehdr: Ehdr = read(out, 0).context("truncated ELF header")?;
     if ehdr.e_type != ET_REL || ehdr.e_flags & EF_PPC64_ABI == 2 {
-        return Ok(());
+        return Ok(len);
     }
+    let mut len = len;
     let shoff = ehdr.e_shoff as usize;
     let first: Shdr = read(out, shoff).with_context(|| format!("{name}: no section headers"))?;
     let shnum = match ehdr.e_shnum {
@@ -101,7 +142,7 @@ pub fn prepare(out: &mut Vec<u8>, name: &str) -> Result<()> {
         n => n as usize,
     };
     let Some(symtab) = headers.iter().position(|h| h.sh_type == SHT_SYMTAB) else {
-        return Ok(());
+        return Ok(len);
     };
     let mut object = Object {
         syms: table(out, &headers[symtab], name)?,
@@ -135,7 +176,7 @@ pub fn prepare(out: &mut Vec<u8>, name: &str) -> Result<()> {
     }
     let (toc, added) = object.point_toc_at_symbol(out, symtab);
     if !split && !toc {
-        return Ok(());
+        return Ok(len);
     }
     for (section, list) in &object.relas {
         // Split tables keep their bytes where they were; their headers
@@ -148,11 +189,11 @@ pub fn prepare(out: &mut Vec<u8>, name: &str) -> Result<()> {
         let (offset, size) = (strings.sh_offset as usize, strings.sh_size as usize);
         let mut bytes = out[offset..offset + size].to_vec();
         bytes.extend_from_slice(b".TOC.\0");
-        let at = append(out, &bytes);
+        let at = append(out, &mut len, &bytes)?;
         object.headers[strtab].sh_offset = at as u64;
         object.headers[strtab].sh_size = bytes.len() as u64;
-        let bytes: Vec<u8> = bytemuck::cast_slice(&object.syms).to_vec();
-        let at = append(out, &bytes);
+        let bytes: &[u8] = bytemuck::cast_slice(&object.syms);
+        let at = append(out, &mut len, bytes)?;
         object.headers[symtab].sh_offset = at as u64;
         object.headers[symtab].sh_size = bytes.len() as u64;
         // An extended-index table has a word per symbol: one more.
@@ -165,7 +206,7 @@ pub fn prepare(out: &mut Vec<u8>, name: &str) -> Result<()> {
             let (offset, size) = (words.sh_offset as usize, words.sh_size as usize);
             let mut bytes = out[offset..offset + size].to_vec();
             bytes.extend_from_slice(&[0; 4]);
-            let at = append(out, &bytes);
+            let at = append(out, &mut len, &bytes)?;
             object.headers[shndx].sh_offset = at as u64;
             object.headers[shndx].sh_size = bytes.len() as u64;
         }
@@ -177,15 +218,14 @@ pub fn prepare(out: &mut Vec<u8>, name: &str) -> Result<()> {
     if ehdr.e_shnum == 0 {
         headers[0].sh_size = headers.len() as u64;
     }
-    let bytes: Vec<u8> = bytemuck::cast_slice(&headers).to_vec();
-    let at = append(out, &bytes);
+    let at = append(out, &mut len, bytemuck::cast_slice(&headers))?;
     let mut ehdr = ehdr;
     ehdr.e_shoff = at as u64;
     if ehdr.e_shnum != 0 {
         ehdr.e_shnum = headers.len() as u16;
     }
     out[..size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&ehdr));
-    Ok(())
+    Ok(len)
 }
 
 impl Object {
@@ -376,7 +416,7 @@ impl Object {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_elf::{EM_S390, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_STRTAB, STB_LOCAL, STT_FUNC};
+    use bald_elf::{EM_S390, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, STB_LOCAL, STT_FUNC};
 
     fn rela(offset: u64, sym: u64, rtype: u32, addend: i64) -> Rela {
         Rela {
@@ -419,6 +459,25 @@ mod tests {
         }
     }
 
+    /// Append `bytes` 8-byte aligned; returns where they start.
+    fn push(out: &mut Vec<u8>, bytes: &[u8]) -> usize {
+        out.resize(out.len().next_multiple_of(8), 0);
+        let at = out.len();
+        out.extend_from_slice(bytes);
+        at
+    }
+
+    /// `prepare` as the transcoder runs it: in the room `growth_bound`
+    /// reserves, which must be enough.
+    fn run(out: &mut Vec<u8>) {
+        let ehdr: Ehdr = read(out, 0).unwrap();
+        let bound = growth_bound(&headers(out), ehdr.e_shstrndx.into(), out);
+        let len = out.len();
+        out.resize(len + bound, 0);
+        let len = prepare(out, len, "t").unwrap();
+        out.truncate(len);
+    }
+
     /// `.text`, a two-descriptor `.opd` and its relocations (out of order,
     /// as nothing promises otherwise), `.data` naming the second descriptor
     /// through `.opd`'s section symbol, and the tables.
@@ -438,7 +497,7 @@ mod tests {
         ];
         let data_relas = [rela(0, 2, R_PPC64_ADDR64, 24)];
         let mut out = vec![0u8; 64];
-        let mut place = |bytes: &[u8]| (append(&mut out, bytes), bytes.len());
+        let mut place = |bytes: &[u8]| (push(&mut out, bytes), bytes.len());
         let text = place(&[0x60; 32]);
         let opd = place(&[0; 48]);
         let opd_rel = place(bytemuck::cast_slice(&opd_relas));
@@ -459,7 +518,7 @@ mod tests {
             header(47, SHT_STRTAB, 0, strings, 0, 0),
             header(55, SHT_STRTAB, 0, names, 0, 0),
         ];
-        let shoff = append(&mut out, bytemuck::cast_slice(&headers));
+        let shoff = push(&mut out, bytemuck::cast_slice(&headers));
         let ehdr = Ehdr {
             e_ident: *b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\x02\0",
             e_type: ET_REL,
@@ -490,7 +549,7 @@ mod tests {
     #[test]
     fn each_descriptor_becomes_a_section_and_toc_names_a_symbol() {
         let mut out = object();
-        prepare(&mut out, "t").unwrap();
+        run(&mut out);
         let headers = headers(&out);
         // A descriptor section and its relocations were added.
         assert_eq!(headers.len(), 11);
@@ -526,7 +585,7 @@ mod tests {
         out[18..20].copy_from_slice(&EM_S390.to_le_bytes());
         out[48..52].copy_from_slice(&2u32.to_le_bytes());
         let before = out.clone();
-        prepare(&mut out, "t").unwrap();
+        run(&mut out);
         assert_eq!(out, before, "an ELFv2 object is not rewritten");
     }
 }

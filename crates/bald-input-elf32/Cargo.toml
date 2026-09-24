@@ -12,13 +12,11 @@ bald-binary-read = { path = "../bald-binary-read" }
 bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
 bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-input-ppc64-opd = { path = "../bald-input-ppc64-opd" }
+bald-input-be64 = { path = "../bald-input-be64" }
 bald-input-storage = { path = "../bald-input-storage" }
 
 [lints]
