@@ -22,7 +22,7 @@ pub enum Pattern {
     /// `*` alone: everything.
     Any,
     /// Literal runs separated only by stars; searched with byte substrings.
-    StarGlob(String),
+    StarGlob(StarGlob),
     /// Anything else: `?` or character classes.
     Glob(String),
 }
@@ -47,7 +47,7 @@ impl Pattern {
             return Pattern::Suffix(s[1..].to_string());
         }
         if !b.iter().any(|c| matches!(c, b'?' | b'[')) {
-            return Pattern::StarGlob(s.to_string());
+            return Pattern::StarGlob(StarGlob::new(s));
         }
         Pattern::Glob(s.to_string())
     }
@@ -57,7 +57,7 @@ impl Pattern {
             Pattern::Prefix(p) => name.starts_with(p.as_bytes()),
             Pattern::Suffix(p) => name.ends_with(p.as_bytes()),
             Pattern::Any => true,
-            Pattern::StarGlob(g) => star_glob_match(g.as_bytes(), name),
+            Pattern::StarGlob(g) => g.matches(name),
             Pattern::Glob(g) => glob_match(g.as_bytes(), name),
         }
     }
@@ -74,8 +74,8 @@ impl Pattern {
             Pattern::Exact(s)
             | Pattern::Prefix(s)
             | Pattern::Suffix(s)
-            | Pattern::StarGlob(s)
             | Pattern::Glob(s) => s,
+            Pattern::StarGlob(g) => &g.text,
             Pattern::Any => "*",
         }
     }
@@ -396,23 +396,50 @@ impl From<&str> for ParseError {
 /// that remaining range, the earliest match of each literal leaves the most
 /// room for all later literals, so no character-by-character backtracking is
 /// needed. Names are arbitrary bytes, as in the general matcher.
-fn star_glob_match(pat: &[u8], name: &[u8]) -> bool {
-    let mut pieces = pat.split(|&byte| byte == b'*');
-    let prefix = pieces.next().unwrap_or_default();
-    let suffix = pieces.next_back().unwrap_or_default();
-    let Some(mut remaining) = name
-        .strip_prefix(prefix)
-        .and_then(|s| s.strip_suffix(suffix))
-    else {
-        return false;
-    };
-    for piece in pieces.filter(|piece| !piece.is_empty()) {
-        let Some(at) = memchr::memmem::find(remaining, piece) else {
+/// A star-only glob with its middle runs' substring searchers built once:
+/// every exported name is tested against every such pattern, and building a
+/// searcher per test dominated classification (TensorFlow: 1.5M names, 24
+/// `*literal*` patterns).
+#[derive(Debug, Clone)]
+pub struct StarGlob {
+    text: String,
+    prefix: usize,
+    suffix: usize,
+    pieces: Vec<memchr::memmem::Finder<'static>>,
+}
+
+impl StarGlob {
+    fn new(text: &str) -> StarGlob {
+        let mut pieces = text.as_bytes().split(|&byte| byte == b'*');
+        let prefix = pieces.next().unwrap_or_default().len();
+        let suffix = pieces.next_back().unwrap_or_default().len();
+        StarGlob {
+            text: text.to_string(),
+            prefix,
+            suffix,
+            pieces: pieces
+                .filter(|piece| !piece.is_empty())
+                .map(|piece| memchr::memmem::Finder::new(piece).into_owned())
+                .collect(),
+        }
+    }
+
+    fn matches(&self, name: &[u8]) -> bool {
+        let text = self.text.as_bytes();
+        let Some(mut remaining) = name
+            .strip_prefix(&text[..self.prefix])
+            .and_then(|s| s.strip_suffix(&text[text.len() - self.suffix..]))
+        else {
             return false;
         };
-        remaining = &remaining[at + piece.len()..];
+        for piece in &self.pieces {
+            let Some(at) = piece.find(remaining) else {
+                return false;
+            };
+            remaining = &remaining[at + piece.needle().len()..];
+        }
+        true
     }
-    true
 }
 
 /// Shell-style glob match supporting `*`, `?`, and `[...]` classes.
