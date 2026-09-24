@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-sh4 = { path = "../bald-elf-sh4" }
-bytemuck.workspace = true
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 

@@ -7,7 +7,8 @@ mod arch;
 
 use anyhow::{Result, bail};
 
-use bald_elf::{Arch, EM_386, R_X86_64_32, R_X86_64_64, R_X86_64_NONE, rtype_name};
+use bald_elf::{Arch, EM_386, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
+use bald_elf_x86_64::rtype_name;
 use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_riscv64 as riscv64;
@@ -62,7 +63,10 @@ pub fn apply_relocations<'link>(
     // RISC-V processes a section as a unit (its PC-relative low parts must
     // look up the paired high part), so it takes an entirely separate path.
     if layout.arch.is_riscv() {
-        return riscv64::apply_section(job, dst, obj, resolution, layout, src);
+        if layout.arch.big_endian() {
+            return riscv64::apply_section::<true>(job, dst, obj, resolution, layout, src);
+        }
+        return riscv64::apply_section::<false>(job, dst, obj, resolution, layout, src);
     }
     // ppc64 applies a section as a unit too: a relaxed TLS call carries a
     // marker and a call relocation of which only the marker may act.
@@ -92,22 +96,36 @@ pub fn apply_relocations<'link>(
     // test ran once per relocation (half a million wasted tests on a large
     // link), and the compile-time split also drops the entire aarch64
     // block out of the x86-64 instantiation's hot loop.
+    // The big-endian forms of aarch64, ARM and SH-4 get their own
+    // instantiations (`BE`), so their byte order costs the others nothing.
     if layout.arch == Arch::Aarch64 {
-        apply_relocations_arch::<true, false, false, false, false, false>(
+        apply_relocations_arch::<true, false, false, false, false, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
+    } else if layout.arch == Arch::Aarch64Be {
+        apply_relocations_arch::<true, false, false, false, false, false, true>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::Sh4 {
         // Never the merge-first loop: its shortcuts are x86-64 type numbers,
         // and R_X86_64_64 is R_SH_DIR32.
-        apply_relocations_arch::<false, false, false, false, true, false>(
+        apply_relocations_arch::<false, false, false, false, true, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
+    } else if layout.arch == Arch::Sh4Be {
+        apply_relocations_arch::<false, false, false, false, true, false, true>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::S390x {
-        apply_relocations_arch::<false, false, false, false, false, true>(
+        apply_relocations_arch::<false, false, false, false, false, true, false>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::Arm {
-        apply_relocations_arch::<false, false, false, true, false, false>(
+        apply_relocations_arch::<false, false, false, true, false, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
+    } else if layout.arch == Arch::ArmBe {
+        apply_relocations_arch::<false, false, false, true, false, false, true>(
             job, dst, obj, resolution, layout, src,
         )
     } else if layout.arch == Arch::X86 {
@@ -115,20 +133,20 @@ pub fn apply_relocations<'link>(
         // deferred-value checks are all class-independent — and differs only
         // in the arithmetic at the end.
         if layout.many_merge_frags {
-            apply_relocations_arch::<false, true, true, false, false, false>(
+            apply_relocations_arch::<false, true, true, false, false, false, false>(
                 job, dst, obj, resolution, layout, src,
             )
         } else {
-            apply_relocations_arch::<false, false, true, false, false, false>(
+            apply_relocations_arch::<false, false, true, false, false, false, false>(
                 job, dst, obj, resolution, layout, src,
             )
         }
     } else if layout.many_merge_frags {
-        apply_relocations_arch::<false, true, false, false, false, false>(
+        apply_relocations_arch::<false, true, false, false, false, false, false>(
             job, dst, obj, resolution, layout, src,
         )
     } else {
-        apply_relocations_arch::<false, false, false, false, false, false>(
+        apply_relocations_arch::<false, false, false, false, false, false, false>(
             job, dst, obj, resolution, layout, src,
         )
     }
@@ -142,6 +160,7 @@ fn apply_relocations_arch<
     const ARM: bool,
     const SH4: bool,
     const S390: bool,
+    const BE: bool,
 >(
     job: &Job,
     dst: &mut [u8],
@@ -308,7 +327,7 @@ fn apply_relocations_arch<
         let p = (job.addr + off as u64) as i64;
 
         if A64 {
-            arch::apply_aarch64(
+            arch::apply_aarch64::<BE>(
                 dst,
                 arch::ApplyInput {
                     job,
@@ -363,12 +382,12 @@ fn apply_relocations_arch<
                 addend: a,
             };
             let err = |what: &str| reloc_err(obj, rtype, sym_idx, what);
-            bald_output_apply_sh4::site::apply_site(dst, site, &err)?;
+            bald_output_apply_sh4::site::apply_site::<BE>(dst, site, &err)?;
             continue;
         }
 
         if ARM {
-            arch::apply_arm(
+            arch::apply_arm::<BE>(
                 dst,
                 arch::ApplyInput {
                     job,

@@ -265,7 +265,8 @@ pub fn write_elf_headers(
         });
     }
     // The unwind index table, which the EHABI unwinder finds through this.
-    if let Some(exidx) = (arch == Arch::Arm)
+    if let Some(exidx) = arch
+        .is_arm()
         .then(|| bald_arm_exidx::segment(layout.outsecs))
         .flatten()
     {

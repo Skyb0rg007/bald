@@ -36,8 +36,9 @@ impl IfuncRouting {
         // JMPREL by index without reading it, so their IRELATIVE records
         // always ride in `.rel[a].dyn`, where GNU ld puts them.
         let loader_present = has_dynamic_info && (shared || has_dsos);
-        let jmprel =
-            loader_present && !matches!(arch, Arch::Arm | Arch::Ppc64) && !arch.is_loongarch();
+        let jmprel = loader_present
+            && !matches!(arch, Arch::Arm | Arch::ArmBe | Arch::Ppc64)
+            && !arch.is_loongarch();
         Self {
             in_jmprel: jmprel,
             in_rela_dyn: has_dynamic_info && !jmprel,
@@ -430,7 +431,7 @@ fn configure_plt_relocations(
     section.align = 16;
     // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
     // is also an import's canonical address, is the ARM code after it.
-    let stub = if arch == Arch::Arm { 4 } else { 0 };
+    let stub = if arch.is_arm() { 4 } else { 0 };
     let header_size = match arch {
         Arch::X86_64 if ibt => 32,
         // ppc64's header carries a lazy-binding stub per entry, and its call

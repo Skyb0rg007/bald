@@ -68,7 +68,7 @@ pub(super) fn write_iplt(
     // ARM, LoongArch and ppc64 keep them in .rela.dyn (see the layout's
     // IFUNC routing).
     if layout.iplt_resolvers.is_empty()
-        || matches!(layout.arch, Arch::Arm | Arch::Ppc64)
+        || matches!(layout.arch, Arch::Arm | Arch::ArmBe | Arch::Ppc64)
         || layout.arch.is_loongarch()
     {
         return Ok(());
@@ -191,7 +191,7 @@ fn write_imports_and_ifuncs(
     // So do ARM's and LoongArch's, whose loaders cannot apply IRELATIVE
     // from JMPREL, and ppc64's, whose loader never reads JMPREL for them.
     if (dynamic.rela_plt_sec.is_none()
-        || matches!(layout.arch, Arch::Arm | Arch::Ppc64)
+        || matches!(layout.arch, Arch::Arm | Arch::ArmBe | Arch::Ppc64)
         || layout.arch.is_loongarch())
         && !layout.iplt_resolvers.is_empty()
     {

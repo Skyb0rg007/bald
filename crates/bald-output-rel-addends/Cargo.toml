@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-byteorder = { path = "../bald-elf-byteorder" }
+bald-elf-i386 = { path = "../bald-elf-i386" }
 anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }

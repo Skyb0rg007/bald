@@ -615,9 +615,10 @@ pub fn prepare<'link>(
     // i386 at 0x08048000 and LoongArch at 0x120000000, not the 0x400000
     // x86-64 and aarch64 use.
     let default_base = match opts.arch {
-        Arch::Riscv64 | Arch::Riscv32 => 0x1_0000,
+        Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x1_0000,
         Arch::X86
         | Arch::Arm
+        | Arch::ArmBe
         | Arch::LoongArch64
         | Arch::LoongArch32
         | Arch::Ppc64
@@ -730,7 +731,7 @@ pub fn prepare<'link>(
         + note_groups.len() as u64
         + metadata.gnu_property.is_some() as u64
         + relro_enabled as u64
-        + (arch == Arch::Arm && bald_arm_exidx::segment(&outsecs).is_some()) as u64
+        + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
         + match &dyn_info {
             Some(d) => 2 + d.layout.interp_sec.is_some() as u64,
             None => 0,

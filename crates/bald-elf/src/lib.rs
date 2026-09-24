@@ -8,7 +8,6 @@
 use bald_elf_loongarch as la;
 use bald_elf_ppc64 as ppc64;
 use bald_elf_sh4 as sh4;
-use bytemuck::{Pod, Zeroable};
 
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 pub const ELFCLASS32: u8 = 1;
@@ -57,6 +56,18 @@ pub enum Arch {
     LoongArch32,
     /// 64-bit PowerPC, little-endian ELFv2 (EM_PPC64).
     Ppc64,
+    // The big-endian forms of targets above, sharing their machine numbers,
+    // ABIs and relocations; `little_endian` names each one's twin.
+    /// aarch64_be: data big-endian, instructions little-endian as always.
+    Aarch64Be,
+    /// armeb: BE32 objects, linked into a BE8 (code little-endian) or BE32
+    /// image.
+    ArmBe,
+    /// RISC-V big-endian: data big-endian, instructions little-endian.
+    Riscv64Be,
+    Riscv32Be,
+    /// SH-4 big-endian: code and data.
+    Sh4Be,
 }
 
 impl Arch {
@@ -83,26 +94,57 @@ impl Arch {
             _ => Self::from_machine(m),
         }
     }
-    /// The target an input names, byte order included: bald supports each
-    /// machine in one byte order, and an input in the other is not an input
-    /// for that target.
+    /// The target an input names, byte order included: a machine bald links
+    /// in both orders has a variant for each.
     pub fn from_ident(m: u16, elf32: bool, big_endian: bool) -> Option<Arch> {
-        Self::from_machine_class(m, elf32).filter(|arch| arch.big_endian() == big_endian)
+        const BIG: [Arch; 5] = [
+            Arch::Aarch64Be,
+            Arch::ArmBe,
+            Arch::Riscv64Be,
+            Arch::Riscv32Be,
+            Arch::Sh4Be,
+        ];
+        let arch = Self::from_machine_class(m, elf32)?;
+        if big_endian && !arch.big_endian() {
+            return BIG.into_iter().find(|twin| twin.little_endian() == arch);
+        }
+        (arch.big_endian() == big_endian).then_some(arch)
+    }
+    /// The little-endian target with this one's instruction set and ABI
+    /// (itself for a little-endian target, and for s390x). Questions whose
+    /// answers do not depend on byte order are asked of it.
+    pub const fn little_endian(self) -> Arch {
+        match self {
+            Arch::Aarch64Be => Arch::Aarch64,
+            Arch::ArmBe => Arch::Arm,
+            Arch::Riscv64Be => Arch::Riscv64,
+            Arch::Riscv32Be => Arch::Riscv32,
+            Arch::Sh4Be => Arch::Sh4,
+            other => other,
+        }
     }
     /// Whether the target is big-endian. Inputs arrive transcoded into
     /// little-endian tables (their section contents keep the target's
     /// order), and the writers byte-swap every structure they synthesize.
     pub const fn big_endian(self) -> bool {
-        matches!(self, Arch::S390x)
+        matches!(
+            self,
+            Arch::S390x
+                | Arch::Aarch64Be
+                | Arch::ArmBe
+                | Arch::Riscv64Be
+                | Arch::Riscv32Be
+                | Arch::Sh4Be
+        )
     }
     pub fn e_machine(self) -> u16 {
         match self {
             Arch::X86_64 => EM_X86_64,
-            Arch::Aarch64 => EM_AARCH64,
-            Arch::Riscv64 | Arch::Riscv32 => EM_RISCV,
+            Arch::Aarch64 | Arch::Aarch64Be => EM_AARCH64,
+            Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => EM_RISCV,
             Arch::X86 => EM_386,
-            Arch::Sh4 => sh4::EM_SH,
-            Arch::Arm => EM_ARM,
+            Arch::Sh4 | Arch::Sh4Be => sh4::EM_SH,
+            Arch::Arm | Arch::ArmBe => EM_ARM,
             Arch::S390x => EM_S390,
             Arch::LoongArch64 | Arch::LoongArch32 => EM_LOONGARCH,
             Arch::Ppc64 => ppc64::EM_PPC64,
@@ -115,7 +157,22 @@ impl Arch {
     /// Either RISC-V width: the relocations, relaxation and PLT shape the two
     /// share.
     pub const fn is_riscv(self) -> bool {
-        matches!(self, Arch::Riscv64 | Arch::Riscv32)
+        matches!(
+            self,
+            Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be
+        )
+    }
+    /// aarch64 in either byte order.
+    pub const fn is_aarch64(self) -> bool {
+        matches!(self, Arch::Aarch64 | Arch::Aarch64Be)
+    }
+    /// 32-bit ARM in either byte order.
+    pub const fn is_arm(self) -> bool {
+        matches!(self, Arch::Arm | Arch::ArmBe)
+    }
+    /// SH-4 in either byte order.
+    pub const fn is_sh4(self) -> bool {
+        matches!(self, Arch::Sh4 | Arch::Sh4Be)
     }
     /// Whether the target's ELF is ELFCLASS32: half-width addresses, and a
     /// different size for every structure the linker writes.
@@ -123,19 +180,19 @@ impl Arch {
         matches!(
             self,
             Arch::X86 | Arch::Riscv32 | Arch::Arm | Arch::Sh4 | Arch::LoongArch32
-        )
+        ) || matches!(self, Arch::Riscv32Be | Arch::ArmBe | Arch::Sh4Be)
     }
     /// Whether relocation records carry their addend (RELA). i386 and ARM
     /// keep it in the bytes being relocated (REL); a 32-bit class says nothing.
     pub const fn uses_rela(self) -> bool {
-        !matches!(self, Arch::X86 | Arch::Arm)
+        !matches!(self, Arch::X86 | Arch::Arm | Arch::ArmBe)
     }
     /// Bytes in one relocation record the linker writes: Elf32_Rel,
     /// Elf32_Rela or Elf64_Rela.
     pub const fn reloc_entry_size(self) -> u64 {
         match self {
-            Arch::Riscv32 | Arch::Sh4 => 12,
-            Arch::X86 | Arch::Arm => 8,
+            Arch::Riscv32 | Arch::Riscv32Be | Arch::Sh4 | Arch::Sh4Be => 12,
+            Arch::X86 | Arch::Arm | Arch::ArmBe => 8,
             Arch::LoongArch32 => 12,
             _ => 24,
         }
@@ -150,7 +207,7 @@ impl Arch {
     pub fn default_image_base(self) -> u64 {
         match self {
             Arch::X86 => 0x0804_8000,
-            Arch::Arm => 0x1_0000,
+            Arch::Arm | Arch::ArmBe => 0x1_0000,
             // GNU ld's s390x text-segment start.
             Arch::S390x => 0x100_0000,
             // GNU ld's elf64loongarch and elf32loongarch text-segment starts.
@@ -166,9 +223,21 @@ impl Arch {
     /// pages, so mold aligns its segments for the largest.
     pub fn default_max_page_size(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::X86 | Arch::S390x => 0x1000,
+            Arch::X86_64
+            | Arch::Riscv64
+            | Arch::Riscv64Be
+            | Arch::Riscv32
+            | Arch::Riscv32Be
+            | Arch::X86
+            | Arch::S390x => 0x1000,
             // GNU ld's shlelf_linux uses 64 KiB too.
-            Arch::Aarch64 | Arch::Arm | Arch::Sh4 | Arch::Ppc64 => 0x1_0000,
+            Arch::Aarch64
+            | Arch::Aarch64Be
+            | Arch::Arm
+            | Arch::ArmBe
+            | Arch::Sh4
+            | Arch::Sh4Be
+            | Arch::Ppc64 => 0x1_0000,
             Arch::LoongArch64 | Arch::LoongArch32 => 0x1_0000,
         }
     }
@@ -178,11 +247,11 @@ impl Arch {
     pub fn r_relative(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_RELATIVE,
-            Arch::Aarch64 => R_AARCH64_RELATIVE,
-            Arch::Riscv64 | Arch::Riscv32 => R_RISCV_RELATIVE,
+            Arch::Aarch64 | Arch::Aarch64Be => R_AARCH64_RELATIVE,
+            Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => R_RISCV_RELATIVE,
             Arch::X86 => R_386_RELATIVE,
-            Arch::Sh4 => sh4::R_SH_RELATIVE,
-            Arch::Arm => R_ARM_RELATIVE,
+            Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_RELATIVE,
+            Arch::Arm | Arch::ArmBe => R_ARM_RELATIVE,
             Arch::S390x => R_390_RELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_RELATIVE,
             Arch::Ppc64 => ppc64::R_PPC64_RELATIVE,
@@ -191,14 +260,14 @@ impl Arch {
     pub fn r_glob_dat(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_GLOB_DAT,
-            Arch::Aarch64 => R_AARCH64_GLOB_DAT,
+            Arch::Aarch64 | Arch::Aarch64Be => R_AARCH64_GLOB_DAT,
             // riscv64 has no GLOB_DAT: a GOT entry for an imported symbol is
             // filled by a symbolic R_RISCV_64 dynamic relocation.
-            Arch::Riscv64 => R_RISCV_64,
-            Arch::Riscv32 => R_RISCV_32,
+            Arch::Riscv64 | Arch::Riscv64Be => R_RISCV_64,
+            Arch::Riscv32 | Arch::Riscv32Be => R_RISCV_32,
             Arch::X86 => R_386_GLOB_DAT,
-            Arch::Sh4 => sh4::R_SH_GLOB_DAT,
-            Arch::Arm => R_ARM_GLOB_DAT,
+            Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_GLOB_DAT,
+            Arch::Arm | Arch::ArmBe => R_ARM_GLOB_DAT,
             Arch::S390x => R_390_GLOB_DAT,
             // LoongArch, like riscv64, fills an imported GOT slot with a
             // symbolic word relocation.
@@ -209,11 +278,11 @@ impl Arch {
     pub fn r_jump_slot(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_JUMP_SLOT,
-            Arch::Aarch64 => R_AARCH64_JUMP_SLOT,
-            Arch::Riscv64 | Arch::Riscv32 => R_RISCV_JUMP_SLOT,
+            Arch::Aarch64 | Arch::Aarch64Be => R_AARCH64_JUMP_SLOT,
+            Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => R_RISCV_JUMP_SLOT,
             Arch::X86 => R_386_JMP_SLOT,
-            Arch::Sh4 => sh4::R_SH_JMP_SLOT,
-            Arch::Arm => R_ARM_JUMP_SLOT,
+            Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_JMP_SLOT,
+            Arch::Arm | Arch::ArmBe => R_ARM_JUMP_SLOT,
             Arch::S390x => R_390_JMP_SLOT,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_JUMP_SLOT,
             Arch::Ppc64 => ppc64::R_PPC64_JMP_SLOT,
@@ -222,12 +291,12 @@ impl Arch {
     pub fn r_abs64(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_64,
-            Arch::Aarch64 => R_AARCH64_ABS64,
-            Arch::Riscv64 => R_RISCV_64,
-            Arch::Riscv32 => R_RISCV_32,
+            Arch::Aarch64 | Arch::Aarch64Be => R_AARCH64_ABS64,
+            Arch::Riscv64 | Arch::Riscv64Be => R_RISCV_64,
+            Arch::Riscv32 | Arch::Riscv32Be => R_RISCV_32,
             Arch::X86 => R_386_32,
-            Arch::Sh4 => sh4::R_SH_DIR32,
-            Arch::Arm => R_ARM_ABS32,
+            Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_DIR32,
+            Arch::Arm | Arch::ArmBe => R_ARM_ABS32,
             Arch::S390x => R_390_64,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_ADDR64,
@@ -236,11 +305,11 @@ impl Arch {
     pub fn r_copy(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_COPY,
-            Arch::Aarch64 => R_AARCH64_COPY,
-            Arch::Riscv64 | Arch::Riscv32 => R_RISCV_COPY,
+            Arch::Aarch64 | Arch::Aarch64Be => R_AARCH64_COPY,
+            Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => R_RISCV_COPY,
             Arch::X86 => R_386_COPY,
-            Arch::Sh4 => sh4::R_SH_COPY,
-            Arch::Arm => R_ARM_COPY,
+            Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_COPY,
+            Arch::Arm | Arch::ArmBe => R_ARM_COPY,
             Arch::S390x => R_390_COPY,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_COPY,
             Arch::Ppc64 => ppc64::R_PPC64_COPY,
@@ -249,11 +318,11 @@ impl Arch {
     pub fn r_irelative(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_IRELATIVE,
-            Arch::Aarch64 => R_AARCH64_IRELATIVE,
-            Arch::Riscv64 | Arch::Riscv32 => R_RISCV_IRELATIVE,
+            Arch::Aarch64 | Arch::Aarch64Be => R_AARCH64_IRELATIVE,
+            Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => R_RISCV_IRELATIVE,
             Arch::X86 => R_386_IRELATIVE,
-            Arch::Sh4 => sh4::R_SH_NONE, // no IFUNC: the scan refuses it
-            Arch::Arm => R_ARM_IRELATIVE,
+            Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_NONE, // no IFUNC: the scan refuses it
+            Arch::Arm | Arch::ArmBe => R_ARM_IRELATIVE,
             Arch::S390x => R_390_IRELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_IRELATIVE,
             Arch::Ppc64 => ppc64::R_PPC64_IRELATIVE,
@@ -264,12 +333,12 @@ impl Arch {
     pub fn r_tpoff64(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_TPOFF64,
-            Arch::Aarch64 => R_AARCH64_TLS_TPREL64,
-            Arch::Riscv64 => R_RISCV_TLS_TPREL64,
-            Arch::Riscv32 => R_RISCV_TLS_TPREL32,
+            Arch::Aarch64 | Arch::Aarch64Be => R_AARCH64_TLS_TPREL64,
+            Arch::Riscv64 | Arch::Riscv64Be => R_RISCV_TLS_TPREL64,
+            Arch::Riscv32 | Arch::Riscv32Be => R_RISCV_TLS_TPREL32,
             Arch::X86 => R_386_TLS_TPOFF,
-            Arch::Sh4 => sh4::R_SH_TLS_TPOFF32,
-            Arch::Arm => R_ARM_TLS_TPOFF32,
+            Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_TLS_TPOFF32,
+            Arch::Arm | Arch::ArmBe => R_ARM_TLS_TPOFF32,
             Arch::S390x => R_390_TLS_TPOFF,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tpoff(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_TPREL64,
@@ -282,11 +351,11 @@ impl Arch {
     pub fn r_tlsdesc(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_TLSDESC,
-            Arch::Aarch64 => R_AARCH64_TLSDESC,
-            Arch::Riscv64 | Arch::Riscv32 => R_RISCV_TLSDESC,
+            Arch::Aarch64 | Arch::Aarch64Be => R_AARCH64_TLSDESC,
+            Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => R_RISCV_TLSDESC,
             Arch::X86 => R_386_TLS_DESC,
-            Arch::Sh4 => sh4::R_SH_NONE, // no TLS descriptors
-            Arch::Arm => R_ARM_TLS_DESC,
+            Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_NONE, // no TLS descriptors
+            Arch::Arm | Arch::ArmBe => R_ARM_TLS_DESC,
             // s390x has no TLS descriptors; nothing asks for one there.
             Arch::S390x => 0,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tlsdesc(self.is_32bit()),
@@ -298,12 +367,12 @@ impl Arch {
     pub fn r_dtpmod(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_DTPMOD64,
-            Arch::Aarch64 => R_AARCH64_TLS_DTPMOD64,
-            Arch::Riscv64 => R_RISCV_TLS_DTPMOD64,
-            Arch::Riscv32 => R_RISCV_TLS_DTPMOD32,
+            Arch::Aarch64 | Arch::Aarch64Be => R_AARCH64_TLS_DTPMOD64,
+            Arch::Riscv64 | Arch::Riscv64Be => R_RISCV_TLS_DTPMOD64,
+            Arch::Riscv32 | Arch::Riscv32Be => R_RISCV_TLS_DTPMOD32,
             Arch::X86 => R_386_TLS_DTPMOD32,
-            Arch::Sh4 => sh4::R_SH_TLS_DTPMOD32,
-            Arch::Arm => R_ARM_TLS_DTPMOD32,
+            Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_TLS_DTPMOD32,
+            Arch::Arm | Arch::ArmBe => R_ARM_TLS_DTPMOD32,
             Arch::S390x => R_390_TLS_DTPMOD,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpmod(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_DTPMOD64,
@@ -313,12 +382,12 @@ impl Arch {
     pub fn r_dtpoff(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_DTPOFF64,
-            Arch::Aarch64 => R_AARCH64_TLS_DTPREL64,
-            Arch::Riscv64 => R_RISCV_TLS_DTPREL64,
-            Arch::Riscv32 => R_RISCV_TLS_DTPREL32,
+            Arch::Aarch64 | Arch::Aarch64Be => R_AARCH64_TLS_DTPREL64,
+            Arch::Riscv64 | Arch::Riscv64Be => R_RISCV_TLS_DTPREL64,
+            Arch::Riscv32 | Arch::Riscv32Be => R_RISCV_TLS_DTPREL32,
             Arch::X86 => R_386_TLS_DTPOFF32,
-            Arch::Sh4 => sh4::R_SH_TLS_DTPOFF32,
-            Arch::Arm => R_ARM_TLS_DTPOFF32,
+            Arch::Sh4 | Arch::Sh4Be => sh4::R_SH_TLS_DTPOFF32,
+            Arch::Arm | Arch::ArmBe => R_ARM_TLS_DTPOFF32,
             Arch::S390x => R_390_TLS_DTPOFF,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpoff(self.is_32bit()),
             Arch::Ppc64 => ppc64::R_PPC64_DTPREL64,
@@ -332,10 +401,17 @@ impl Arch {
     /// for the first variable in a block; x86-64 and aarch64 have no bias.
     pub fn dtv_bias(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::Sh4 => 0,
+            Arch::X86_64
+            | Arch::Aarch64
+            | Arch::Aarch64Be
+            | Arch::X86
+            | Arch::Arm
+            | Arch::ArmBe
+            | Arch::Sh4
+            | Arch::Sh4Be => 0,
             Arch::S390x => 0,
             Arch::LoongArch64 | Arch::LoongArch32 => 0,
-            Arch::Riscv64 | Arch::Riscv32 => 0x800,
+            Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x800,
             // PowerPC's bias is 0x8000, for its 16-bit signed displacements.
             Arch::Ppc64 => ppc64::DTP_OFFSET,
         }
@@ -344,11 +420,16 @@ impl Arch {
     /// all three. x86-64's PLT0 is 16 bytes; aarch64's and riscv64's are 32.
     pub fn plt0_size(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::X86 | Arch::Sh4 => 16,
-            Arch::Aarch64 | Arch::Riscv64 | Arch::Riscv32 => 32,
+            Arch::X86_64 | Arch::X86 | Arch::Sh4 | Arch::Sh4Be => 16,
+            Arch::Aarch64
+            | Arch::Aarch64Be
+            | Arch::Riscv64
+            | Arch::Riscv64Be
+            | Arch::Riscv32
+            | Arch::Riscv32Be => 32,
             // PLT0's five words, then each entry's 4-byte Thumb stub in
             // front of its ARM code; see `write_plt_arm`.
-            Arch::Arm => 20,
+            Arch::Arm | Arch::ArmBe => 20,
             // mold's s390x PLT0; see `write_plt_s390x`.
             Arch::S390x => 48,
             Arch::LoongArch64 | Arch::LoongArch32 => 32,
@@ -361,7 +442,7 @@ impl Arch {
     /// address, so its entries carry two literal words after six insns.
     pub const fn plt_entry_size(self) -> u64 {
         match self {
-            Arch::Sh4 => 20,
+            Arch::Sh4 | Arch::Sh4Be => 20,
             _ => 16,
         }
     }
@@ -383,12 +464,23 @@ impl Arch {
     /// link_map — both loader-filled, so its .got.plt[0] is not &_DYNAMIC).
     pub fn got_plt_reserved(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::Sh4 => 3,
+            Arch::X86_64
+            | Arch::Aarch64
+            | Arch::Aarch64Be
+            | Arch::X86
+            | Arch::Arm
+            | Arch::ArmBe
+            | Arch::Sh4
+            | Arch::Sh4Be => 3,
             Arch::S390x => 3,
             // ppc64 (ELFv2) reserves 2 as well: resolver and link_map.
-            Arch::Riscv64 | Arch::Riscv32 | Arch::LoongArch64 | Arch::LoongArch32 | Arch::Ppc64 => {
-                2
-            }
+            Arch::Riscv64
+            | Arch::Riscv64Be
+            | Arch::Riscv32
+            | Arch::Riscv32Be
+            | Arch::LoongArch64
+            | Arch::LoongArch32
+            | Arch::Ppc64 => 2,
         }
     }
 }
@@ -504,45 +596,6 @@ pub const VERSYM_HIDDEN: u16 = 0x8000;
 pub const VER_FLG_BASE: u16 = 1;
 pub const DT_VERDEF: i64 = 0x6fff_fffc;
 pub const DT_VERDEFNUM: i64 = 0x6fff_fffd;
-
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-#[repr(C)]
-pub struct Verdef {
-    pub vd_version: u16,
-    pub vd_flags: u16,
-    pub vd_ndx: u16,
-    pub vd_cnt: u16,
-    pub vd_hash: u32,
-    pub vd_aux: u32,
-    pub vd_next: u32,
-}
-
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-#[repr(C)]
-pub struct Verdaux {
-    pub vda_name: u32,
-    pub vda_next: u32,
-}
-
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-#[repr(C)]
-pub struct Verneed {
-    pub vn_version: u16,
-    pub vn_cnt: u16,
-    pub vn_file: u32,
-    pub vn_aux: u32,
-    pub vn_next: u32,
-}
-
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-#[repr(C)]
-pub struct Vernaux {
-    pub vna_hash: u32,
-    pub vna_flags: u16,
-    pub vna_other: u16,
-    pub vna_name: u32,
-    pub vna_next: u32,
-}
 
 // Dynamic tags
 pub const DT_NULL: i64 = 0;
@@ -794,18 +847,6 @@ pub const R_390_TLS_DTPOFF: u32 = 55;
 pub const R_390_TLS_TPOFF: u32 = 56;
 pub const R_390_IRELATIVE: u32 = 61;
 
-/// Width of the implicit addend stored at an i386 REL relocation site.
-/// Instruction-marker relocations do not occupy a field of their own.
-pub fn i386_rel_addend_width(rtype: u32) -> Option<usize> {
-    Some(match rtype {
-        R_386_NONE | R_386_TLS_DESC_CALL | R_386_TLS_GD_PUSH | R_386_TLS_GD_POP
-        | R_386_TLS_LDM_PUSH | R_386_TLS_LDM_POP => return None,
-        R_386_8 | R_386_PC8 => 1,
-        R_386_16 | R_386_PC16 => 2,
-        _ => 4,
-    })
-}
-
 pub const R_X86_64_RELATIVE: u32 = 8;
 pub const R_X86_64_IRELATIVE: u32 = 37;
 pub const R_X86_64_GOTPC32: u32 = 26;
@@ -948,47 +989,3 @@ pub const R_RISCV_32_PCREL: u32 = 57;
 pub const R_RISCV_IRELATIVE: u32 = 58;
 pub const R_RISCV_SET_ULEB128: u32 = 60;
 pub const R_RISCV_SUB_ULEB128: u32 = 61;
-
-pub fn rtype_name(rtype: u32) -> String {
-    match rtype {
-        R_X86_64_NONE => "R_X86_64_NONE".into(),
-        R_X86_64_64 => "R_X86_64_64".into(),
-        R_X86_64_PC32 => "R_X86_64_PC32".into(),
-        R_X86_64_GOT32 => "R_X86_64_GOT32".into(),
-        R_X86_64_PLT32 => "R_X86_64_PLT32".into(),
-        R_X86_64_GOTPCREL => "R_X86_64_GOTPCREL".into(),
-        R_X86_64_32 => "R_X86_64_32".into(),
-        R_X86_64_32S => "R_X86_64_32S".into(),
-        R_X86_64_16 => "R_X86_64_16".into(),
-        R_X86_64_PC16 => "R_X86_64_PC16".into(),
-        R_X86_64_8 => "R_X86_64_8".into(),
-        R_X86_64_PC8 => "R_X86_64_PC8".into(),
-        R_X86_64_PC64 => "R_X86_64_PC64".into(),
-        R_X86_64_GOTPC32 => "R_X86_64_GOTPC32".into(),
-        R_X86_64_GOTOFF64 => "R_X86_64_GOTOFF64".into(),
-        R_X86_64_GOT64 => "R_X86_64_GOT64".into(),
-        R_X86_64_GOTPC64 => "R_X86_64_GOTPC64".into(),
-        R_X86_64_PLTOFF64 => "R_X86_64_PLTOFF64".into(),
-        R_X86_64_GOTPCRELX => "R_X86_64_GOTPCRELX".into(),
-        R_X86_64_REX_GOTPCRELX => "R_X86_64_REX_GOTPCRELX".into(),
-        R_X86_64_CODE_4_GOTPCRELX => "R_X86_64_CODE_4_GOTPCRELX".into(),
-        R_X86_64_CODE_4_GOTTPOFF => "R_X86_64_CODE_4_GOTTPOFF".into(),
-        R_X86_64_CODE_4_GOTPC32_TLSDESC => "R_X86_64_CODE_4_GOTPC32_TLSDESC".into(),
-        R_X86_64_CODE_5_GOTPCRELX => "R_X86_64_CODE_5_GOTPCRELX".into(),
-        R_X86_64_CODE_5_GOTTPOFF => "R_X86_64_CODE_5_GOTTPOFF".into(),
-        R_X86_64_CODE_5_GOTPC32_TLSDESC => "R_X86_64_CODE_5_GOTPC32_TLSDESC".into(),
-        R_X86_64_CODE_6_GOTPCRELX => "R_X86_64_CODE_6_GOTPCRELX".into(),
-        R_X86_64_CODE_6_GOTTPOFF => "R_X86_64_CODE_6_GOTTPOFF".into(),
-        R_X86_64_CODE_6_GOTPC32_TLSDESC => "R_X86_64_CODE_6_GOTPC32_TLSDESC".into(),
-        R_X86_64_DTPOFF64 => "R_X86_64_DTPOFF64".into(),
-        R_X86_64_TPOFF64 => "R_X86_64_TPOFF64".into(),
-        R_X86_64_TLSGD => "R_X86_64_TLSGD".into(),
-        R_X86_64_TLSLD => "R_X86_64_TLSLD".into(),
-        R_X86_64_DTPOFF32 => "R_X86_64_DTPOFF32".into(),
-        R_X86_64_GOTTPOFF => "R_X86_64_GOTTPOFF".into(),
-        R_X86_64_TPOFF32 => "R_X86_64_TPOFF32".into(),
-        R_X86_64_GOTPC32_TLSDESC => "R_X86_64_GOTPC32_TLSDESC".into(),
-        R_X86_64_TLSDESC_CALL => "R_X86_64_TLSDESC_CALL".into(),
-        n => format!("R_X86_64_<{n}>"),
-    }
-}

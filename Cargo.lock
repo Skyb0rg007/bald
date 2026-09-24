@@ -328,6 +328,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-arm-be8"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "rayon",
+]
+
+[[package]]
 name = "bald-arm-exidx"
 version = "0.1.0"
 dependencies = [
@@ -622,7 +633,6 @@ dependencies = [
  "bald-elf-loongarch",
  "bald-elf-ppc64",
  "bald-elf-sh4",
- "bytemuck",
 ]
 
 [[package]]
@@ -662,6 +672,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-byteorder",
  "bald-error",
 ]
 
@@ -1010,6 +1021,13 @@ name = "bald-elf-sh4"
 version = "0.1.0"
 
 [[package]]
+name = "bald-elf-x86-64"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+]
+
+[[package]]
 name = "bald-elf64-view"
 version = "0.1.0"
 dependencies = [
@@ -1238,6 +1256,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-elf",
  "bald-elf-arm",
+ "bald-elf-i386",
  "bald-elf-loongarch",
  "bald-elf-ppc64",
  "bald-elf-s390x",
@@ -1415,6 +1434,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-arm",
  "bald-elf-byteorder",
+ "bald-elf-i386",
  "bald-elf-sh4",
  "bald-error",
  "bald-input-storage",
@@ -3372,6 +3392,7 @@ dependencies = [
  "bald-elf-i386",
  "bald-elf-s390x",
  "bald-elf-sh4",
+ "bald-elf-x86-64",
  "bald-i386-tls",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -3401,6 +3422,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
  "bald-elf",
+ "bald-elf-byteorder",
  "bald-error",
 ]
 
@@ -3428,6 +3450,7 @@ dependencies = [
  "bald-elf-ppc64",
  "bald-elf-s390x",
  "bald-elf-sh4",
+ "bald-elf-x86-64",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
@@ -3503,6 +3526,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-elf",
+ "bald-elf-byteorder",
  "bald-error",
  "bald-input-types",
  "bald-layout-types",
@@ -3551,6 +3575,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf-abi",
+ "bald-elf-byteorder",
  "bald-elf-sh4",
  "bald-error",
  "bald-input-types",
@@ -3587,6 +3612,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-x86-64",
  "bald-error",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -3845,6 +3871,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-loongarch",
+ "bald-elf-x86-64",
  "bald-input-types",
  "bald-layout-bin-names",
  "rayon",
@@ -3867,6 +3894,7 @@ name = "bald-output-image-edits"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-arm-be8",
  "bald-arm-exidx",
  "bald-elf",
  "bald-input-types",
@@ -3937,6 +3965,7 @@ dependencies = [
  "bald-aarch64-encoding",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-byteorder",
  "bald-elf-loongarch",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -4028,6 +4057,8 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-arm",
+ "bald-elf-byteorder",
+ "bald-elf-i386",
  "bald-elf-sh4",
  "bald-layout-merge-types",
 ]
@@ -5103,6 +5134,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-elf-abi",
+ "bald-elf-x86-64",
  "bald-error",
  "bald-input-types",
  "bald-layout-placement",

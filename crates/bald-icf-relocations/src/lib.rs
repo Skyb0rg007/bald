@@ -1,6 +1,7 @@
 //! Relocation fields for ICF. Preserve opcodes, registers and input addends;
 //! only bits replaced by relocation application may be ignored.
 use bald_elf::*;
+use bald_elf_i386::i386_rel_addend_width;
 
 /// Field size and the mask of input bits that survive relocation application.
 pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
@@ -35,11 +36,11 @@ pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
             },
             0,
         ),
-        Arch::Aarch64 => aarch64(kind),
-        Arch::Riscv64 | Arch::Riscv32 => riscv64(kind),
+        Arch::Aarch64 | Arch::Aarch64Be => aarch64(kind),
+        Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => riscv64(kind),
         // Every SH relocation bald applies rewrites a whole word, which held
         // only the addend (already compared through the relocation).
-        Arch::Sh4 => (
+        Arch::Sh4 | Arch::Sh4Be => (
             if bald_elf_sh4::addend_in_place(kind) {
                 4
             } else {
@@ -47,7 +48,7 @@ pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
             },
             0,
         ),
-        Arch::Arm => bald_elf_arm::icf_field(kind),
+        Arch::Arm | Arch::ArmBe => bald_elf_arm::icf_field(kind),
         Arch::S390x => bald_elf_s390x::icf_field(kind),
         Arch::LoongArch64 | Arch::LoongArch32 => loongarch64(kind),
         Arch::Ppc64 => ppc64(kind),
@@ -257,6 +258,19 @@ pub fn preserved(arch: Arch, kind: u32, bytes: &[u8], offset: usize) -> u64 {
     if mask == 0 {
         return 0;
     }
+    // An armeb object's Thumb-2 instructions are halfword pairs; the masks
+    // are stated as `load` reads them.
+    if arch == Arch::ArmBe
+        && let Some(field) = bald_elf_arm::field(kind)
+    {
+        let end = offset.saturating_add(width);
+        return bytes.get(offset..end).map_or(0, |b| {
+            u64::from(bald_elf_arm::load::<true>(b, field)) & mask
+        });
+    }
+    // Instructions are little-endian on aarch64 and RISC-V in either byte
+    // order, and only instruction fields have masks there.
+    let big = arch.big_endian() && !arch.is_aarch64() && !arch.is_riscv();
     let mut value = 0;
     for (i, &byte) in bytes
         .get(offset..offset.saturating_add(width))
@@ -265,7 +279,7 @@ pub fn preserved(arch: Arch, kind: u32, bytes: &[u8], offset: usize) -> u64 {
         .enumerate()
     {
         // The mask is stated as the field value, in the target's order.
-        let shift = if arch.big_endian() { width - 1 - i } else { i };
+        let shift = if big { width - 1 - i } else { i };
         value |= u64::from(byte) << (8 * shift);
     }
     value & mask

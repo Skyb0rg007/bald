@@ -214,8 +214,9 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             arch,
             // GNU ld states the float ABI the merged attributes describe.
             e_flags: match (arch, &metadata.riscv_attributes) {
-                (bald_elf::Arch::Arm, Some(attributes)) => {
-                    bald_arm_attributes::output_eflags(opts.e_flags, &attributes.value)?
+                (bald_elf::Arch::Arm | bald_elf::Arch::ArmBe, Some(attributes)) => {
+                    let big = arch.big_endian();
+                    bald_arm_attributes::output_eflags(opts.e_flags, &attributes.value, big)?
                 }
                 _ => opts.e_flags,
             },

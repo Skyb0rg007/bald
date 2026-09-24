@@ -62,8 +62,13 @@ pub const fn is_call(rtype: u32) -> bool {
     rtype == R_SH_PLT32
 }
 
-/// Apply one SH-4 relocation to `dst`.
-pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
+/// Apply one SH-4 relocation to `dst`, in the target's byte order (`BE`:
+/// sh4eb, code and data alike).
+pub fn apply<const BE: bool>(
+    dst: &mut [u8],
+    input: ApplyInput,
+    err: &dyn Fn(&str) -> anyhow::Error,
+) -> Result<()> {
     let ApplyInput {
         offset,
         rtype,
@@ -106,6 +111,6 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
             ));
         }
     };
-    field.copy_from_slice(&(value as u32).to_le_bytes());
+    bald_elf_byteorder::put32::<BE>(field, value as u32);
     Ok(())
 }

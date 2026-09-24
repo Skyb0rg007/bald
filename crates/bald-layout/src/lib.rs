@@ -104,7 +104,7 @@ where
             optimize_bb_jumps: inputs.options.target.optimize_bb_jumps
                 && !inputs.options.image.relocatable,
             aarch64_branch_range: match inputs.options.target.arch {
-                Arch::Arm => inputs
+                Arch::Arm | Arch::ArmBe => inputs
                     .options
                     .target
                     .aarch64_branch_range
@@ -213,21 +213,23 @@ fn compute_inner<'link>(
     )?;
     // Thunk retries reuse binning and shape. Only an image at least half a
     // branch range long can contain an out-of-range call.
-    let long = matches!(retry.arch, Arch::Aarch64 | Arch::Arm | Arch::Ppc64)
-        && prepared
-            .bin
-            .outsecs
-            .secs
-            .iter()
-            .filter(|section| section.flags & SHF_ALLOC != 0)
-            .map(|section| section.size)
-            .sum::<u64>()
-            .saturating_mul(2)
-            >= retry.aarch64_branch_range.unsigned_abs();
+    let long = matches!(
+        retry.arch,
+        Arch::Aarch64 | Arch::Aarch64Be | Arch::Arm | Arch::ArmBe | Arch::Ppc64
+    ) && prepared
+        .bin
+        .outsecs
+        .secs
+        .iter()
+        .filter(|section| section.flags & SHF_ALLOC != 0)
+        .map(|section| section.size)
+        .sum::<u64>()
+        .saturating_mul(2)
+        >= retry.aarch64_branch_range.unsigned_abs();
     // Erratum stubs take another build whenever a site exists, and possibly
     // several, so those links keep the binning too, and copy it each time.
     let errata = match retry.arch {
-        Arch::Aarch64 => retry.errata,
+        Arch::Aarch64 | Arch::Aarch64Be => retry.errata,
         _ => Errata::default(),
     };
     let mut retained = Retained {
@@ -280,7 +282,10 @@ fn compute_inner<'link>(
             },
         );
     }
-    if !matches!(retry.arch, Arch::Aarch64 | Arch::Arm | Arch::Ppc64) {
+    if !matches!(
+        retry.arch,
+        Arch::Aarch64 | Arch::Aarch64Be | Arch::Arm | Arch::ArmBe | Arch::Ppc64
+    ) {
         return Ok(layout);
     }
     let mut patches = errata::Patches::default();
@@ -471,13 +476,17 @@ fn veneer_view<'view, 'link>(
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
-        arm: (layout.target.arch == Arch::Arm).then(|| bald_elf_arm::branch::BranchContext {
-            plt: (layout.dynamic.info.as_ref())
-                .and_then(|dynamic| dynamic.layout.plt)
-                .map(|plt| &layout.sections.outsecs[plt.code.index()])
-                .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
-            shared: layout.dynamic.shared,
-        }),
+        arm: layout
+            .target
+            .arch
+            .is_arm()
+            .then(|| bald_elf_arm::branch::BranchContext {
+                plt: (layout.dynamic.info.as_ref())
+                    .and_then(|dynamic| dynamic.layout.plt)
+                    .map(|plt| &layout.sections.outsecs[plt.code.index()])
+                    .map_or((0, 0), |plt| (plt.addr, plt.addr + plt.size)),
+                shared: layout.dynamic.shared,
+            }),
         ppc64: (layout.target.arch == Arch::Ppc64).then(|| {
             bald_ppc64_calls::Calls::new(
                 resolution,

@@ -502,21 +502,30 @@ pub fn parse_dylib_version(v: &str) -> Result<u32> {
     Ok((major << 16) | (minor << 8) | patch)
 }
 
-/// Accept a linker emulation name for one of bald's supported targets.
-pub fn check_emulation(emu: &str) -> Result<()> {
+/// Accept a linker emulation name for one of bald's supported targets, and
+/// say which byte order it names (`Some(true)`: big-endian), which the
+/// inputs must then have; `i386pep` is not an ELF target.
+pub fn check_emulation(emu: &str) -> Result<Option<bool>> {
     match emu {
-        "elf_x86_64" | "i386pep" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386"
+        "i386pep" => Ok(None),
+        "elf_x86_64" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386"
         | "elf64loongarch" | "elf32loongarch" | "armelf_linux_eabi" | "armelf" | "armelf_linux"
-        | "elf64lppc" | "elf64_s390" => Ok(()),
+        | "elf64lppc" => Ok(Some(false)),
+        "elf64_s390" => Ok(Some(true)),
         // GNU ld's RV32 emulations name the float ABI; the objects' e_flags
         // decide that, and are checked against each other.
-        "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" => Ok(()),
+        "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" => Ok(Some(false)),
         // Little-endian SH-4; mold accepts the same two spellings.
-        "shlelf_linux" | "shlelf" => Ok(()),
+        "shlelf_linux" | "shlelf" => Ok(Some(false)),
+        // The big-endian forms, as mold names them (and GNU ld's float-ABI
+        // RISC-V variants).
+        "aarch64linuxb" | "aarch64elfb" | "armelfb_linux_eabi" | "armelfb" | "shelf_linux"
+        | "shelf" | "elf64briscv" | "elf64briscv_lp64f" | "elf64briscv_lp64" | "elf32briscv"
+        | "elf32briscv_ilp32f" | "elf32briscv_ilp32" => Ok(Some(true)),
         other => bail!(
             "unsupported emulation {other} \
              (x86-64/PE64, aarch64, riscv64, riscv32, i386, arm, sh4, loongarch64, loongarch32, \
-             ppc64le)"
+             ppc64le, s390x; aarch64_be, armeb, riscv64/riscv32 big-endian, sh4eb)"
         ),
     }
 }

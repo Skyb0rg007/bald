@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-arm-be8 = { path = "../bald-arm-be8" }
 anyhow.workspace = true
 rayon.workspace = true
 bald-arm-exidx = { path = "../bald-arm-exidx" }

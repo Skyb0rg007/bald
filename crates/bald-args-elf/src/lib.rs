@@ -552,6 +552,12 @@ pub struct OptimizationArgs {
     /// `-EB` / `-EL`: the byte order the command line asked for. The inputs
     /// decide the target; this only has to agree with them.
     pub big_endian: Option<bool>,
+    /// `--be8` / `--be32`: a big-endian ARM image with little-endian code
+    /// (BE8, what ARMv6 and later run) or big-endian code (BE32).
+    pub arm_be8: Option<bool>,
+    /// The byte order the `-m` emulation names (`aarch64linuxb` is
+    /// big-endian aarch64): the inputs must have it too.
+    pub emulation_big_endian: Option<bool>,
     /// `--oformat binary`: write the loadable image itself — no ELF headers,
     /// sections laid out by load address — which is what a flash programmer
     /// takes and what `objcopy -O binary` produces from an ELF.

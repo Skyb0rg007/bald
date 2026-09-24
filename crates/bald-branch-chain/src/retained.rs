@@ -54,7 +54,7 @@ pub(super) fn rewrite(
                 };
                 let x86 =
                     view.arch == Arch::X86_64 && (rela.rtype() == R_X86_64_PLT32 || flip.is_some());
-                let arm = view.arch == Arch::Aarch64
+                let arm = view.arch.is_aarch64()
                     && matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26);
                 if !x86 && !arm {
                     continue;

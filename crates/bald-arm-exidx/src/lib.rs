@@ -80,13 +80,23 @@ fn prel31(word: u32, at: u64) -> u64 {
 }
 
 /// Rewrite the relocated table in `out` (indexed by file offset) sorted by
-/// address and completed with the entries [`reserve`] made room for.
+/// address and completed with the entries [`reserve`] made room for. Its
+/// words are data, big-endian (`big`) in an armeb image.
 pub fn finish(
     out: &mut [u8],
     files: &[FileRef],
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
+    big: bool,
 ) -> Result<()> {
+    let word = |bytes: &[u8]| {
+        let bytes = bytes[..4].try_into().unwrap();
+        if big {
+            u32::from_be_bytes(bytes)
+        } else {
+            u32::from_le_bytes(bytes)
+        }
+    };
     let Some(exidx) = exidx_section(outsecs) else {
         return Ok(());
     };
@@ -108,8 +118,8 @@ pub fn finish(
         .enumerate()
         .map(|(i, entry)| {
             let at = section.addr + i as u64 * 8;
-            let function = prel31(u32::from_le_bytes(entry[..4].try_into().unwrap()), at);
-            let unwind = u32::from_le_bytes(entry[4..].try_into().unwrap());
+            let function = prel31(word(&entry[..4]), at);
+            let unwind = word(&entry[4..]);
             let inline = unwind == EXIDX_CANTUNWIND || unwind & 0x8000_0000 != 0;
             (function, unwind, (!inline).then(|| prel31(unwind, at + 4)))
         })
@@ -134,8 +144,15 @@ pub fn finish(
             Some(extab) => (extab.wrapping_sub(at + 4) as u32) & 0x7fff_ffff,
             None => unwind,
         };
-        table[i * 8..i * 8 + 4].copy_from_slice(&word0.to_le_bytes());
-        table[i * 8 + 4..i * 8 + 8].copy_from_slice(&word1.to_le_bytes());
+        let put = |v: u32| {
+            if big {
+                v.to_be_bytes()
+            } else {
+                v.to_le_bytes()
+            }
+        };
+        table[i * 8..i * 8 + 4].copy_from_slice(&put(word0));
+        table[i * 8 + 4..i * 8 + 8].copy_from_slice(&put(word1));
     }
     Ok(())
 }

@@ -38,7 +38,10 @@ pub(super) struct ApplyInput<'a, 'link> {
 /// Apply one AArch64 relocation. Inlining retains the compile-time removal of
 /// this entire path from both x86 instantiations of the outer loop.
 #[inline(always)]
-pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
+pub(super) fn apply_aarch64<const BE: bool>(
+    dst: &mut [u8],
+    input: ApplyInput<'_, '_>,
+) -> Result<()> {
     let ApplyInput {
         job,
         obj,
@@ -112,7 +115,7 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result
             branch_symbol = target as i64;
             branch_addend = 0;
             // A direct in-range destination supersedes a veneer for the old chain.
-            return aarch64::apply(
+            return aarch64::apply::<BE>(
                 dst,
                 aarch64::ApplyInput {
                     offset: off,
@@ -135,7 +138,7 @@ pub(super) fn apply_aarch64(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result
         branch_symbol = veneer as i64;
         branch_addend = 0;
     }
-    aarch64::apply(
+    aarch64::apply::<BE>(
         dst,
         aarch64::ApplyInput {
             offset: off,
@@ -203,7 +206,7 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
 /// PLT or thunk route and branch-target state, then hand the arithmetic to
 /// the ARM crate. Inlining keeps this out of the other instantiations.
 #[inline(always)]
-pub(super) fn apply_arm(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
+pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     use bald_elf_arm::{
         R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_TARGET2,
         R_ARM_THM_CALL, R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32,
@@ -302,7 +305,7 @@ pub(super) fn apply_arm(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()>
             });
     let thumb_target = !plt_entry
         && branch::target_is_thumb(branch::is_thumb_reloc(rtype), s as u64, place_symbol);
-    bald_output_apply_arm::apply(
+    bald_output_apply_arm::apply::<BE>(
         dst,
         bald_output_apply_arm::ApplyInput {
             offset: off,

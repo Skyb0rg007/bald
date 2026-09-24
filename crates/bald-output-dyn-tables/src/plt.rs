@@ -51,7 +51,7 @@ pub fn write(
                 got_addr: layout.got_addr,
             },
         ),
-        Arch::Riscv64 | Arch::Riscv32 => {
+        Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => {
             // riscv .got.plt[0]/[1] are loader-filled (resolver, link_map),
             // left zero here; entry slots begin at [2].
             write_plt_riscv64(out, arch, symbols, plt, got_plt, rela_plt)?;
@@ -59,7 +59,7 @@ pub fn write(
         Arch::LoongArch64 | Arch::LoongArch32 => {
             write_plt_loongarch(out, arch, symbols, plt, got_plt, rela_plt)?;
         }
-        Arch::Aarch64 => {
+        Arch::Aarch64 | Arch::Aarch64Be => {
             // .got.plt[0] = &.dynamic (loader convention); [1], [2] filled.
             write64(
                 out,
@@ -97,24 +97,26 @@ pub fn write(
             );
             write_plt_s390x(out, symbols, plt, got_plt, rela_plt);
         }
-        Arch::Sh4 => {
+        Arch::Sh4 | Arch::Sh4Be => {
             write_word(
                 out,
-                Arch::Sh4,
+                arch,
                 got_plt.offset as usize,
                 outsecs[layout.dynamic_sec.index()].addr,
             );
             let sections = [plt, got_plt, rela_plt];
-            write_plt_sh4(out, symbols, sections, layout.got_addr, pic)?;
+            let big = arch.big_endian();
+            write_plt_sh4(out, symbols, sections, layout.got_addr, pic, big)?;
         }
-        Arch::Arm => {
+        Arch::Arm | Arch::ArmBe => {
             write_word(
                 out,
-                Arch::Arm,
+                arch,
                 got_plt.offset as usize,
                 outsecs[layout.dynamic_sec.index()].addr,
             );
-            write_plt_arm(out, symbols, plt, got_plt, rela_plt, outsecs)?;
+            let big = arch.big_endian();
+            write_plt_arm(out, symbols, plt, got_plt, rela_plt, outsecs, big)?;
         }
         _ if sections.ibt => write_x86_64_ibt(
             out,

@@ -1,5 +1,5 @@
-//! 32-bit ARM (EABI5, little-endian) ELF definitions: relocation numbers,
-//! the instruction fields they patch, and the header flags a link merges.
+//! 32-bit ARM (EABI5) ELF definitions: relocation numbers, the instruction
+//! fields they patch, and the header flags a link merges.
 //!
 //! ARM keeps a relocation's addend in the bytes it patches (REL), and for a
 //! branch or a MOVW/MOVT those bytes are an instruction: the addend is an
@@ -193,12 +193,51 @@ impl Field {
             _ => 4,
         }
     }
+    /// A 32-bit Thumb-2 instruction: two halfwords, not one word.
+    pub const fn is_thumb32(self) -> bool {
+        matches!(
+            self,
+            Field::ThumbBranch25 | Field::ThumbBranch21 | Field::ThumbMov
+        )
+    }
+}
+
+/// The bytes of a field as the word `encode` works on, from an object in
+/// the given order: a Thumb-2 instruction is two halfwords with the first in
+/// the low half. Little-endian, that is just the word; an armeb (BE32)
+/// object stores each halfword big-endian, first one first.
+#[inline(always)]
+pub fn load<const BE: bool>(bytes: &[u8], field: Field) -> u32 {
+    use bald_elf_byteorder::{get16, get32};
+    match field.width() {
+        0 => 0,
+        2 => u32::from(get16::<BE>(bytes)),
+        _ if BE && field.is_thumb32() => {
+            u32::from(get16::<BE>(bytes)) | (u32::from(get16::<BE>(&bytes[2..])) << 16)
+        }
+        _ => get32::<BE>(bytes),
+    }
+}
+
+/// Store a word `load` read (and `encode` rewrote) back into its field.
+#[inline(always)]
+pub fn store<const BE: bool>(bytes: &mut [u8], field: Field, word: u32) {
+    use bald_elf_byteorder::{put16, put32};
+    match field.width() {
+        0 => {}
+        2 => put16::<BE>(bytes, word as u16),
+        _ if BE && field.is_thumb32() => {
+            put16::<BE>(bytes, word as u16);
+            put16::<BE>(&mut bytes[2..], (word >> 16) as u16);
+        }
+        _ => put32::<BE>(bytes, word),
+    }
 }
 
 /// The implicit addend of a REL relocation, decoded from the bytes at `off`.
 /// A type with no known field, or one that does not fit in `content`, reads
 /// as zero; the scan refuses the former and the parser the latter.
-pub fn rel_addend(rtype: u32, content: &[u8], off: usize) -> i64 {
+pub fn rel_addend<const BE: bool>(rtype: u32, content: &[u8], off: usize) -> i64 {
     let Some(field) = field(rtype) else {
         return 0;
     };
@@ -208,13 +247,11 @@ pub fn rel_addend(rtype: u32, content: &[u8], off: usize) -> i64 {
     else {
         return 0;
     };
-    let mut word = [0u8; 4];
-    word[..bytes.len()].copy_from_slice(bytes);
-    encode::read(field, u32::from_le_bytes(word))
+    encode::read(field, load::<BE>(bytes, field))
 }
 
 /// ICF's view of a relocated field: its width and the input bits that
-/// survive application. Branches may be rewritten between BL and BLX, so
+/// survive application, as `load` reads them. Branches may be rewritten between BL and BLX, so
 /// that bit is not part of what makes two functions identical.
 pub fn icf_field(rtype: u32) -> (usize, u64) {
     let Some(field) = field(rtype) else {
@@ -239,8 +276,13 @@ pub fn icf_field(rtype: u32) -> (usize, u64) {
 /// Merge the ELF header flags of every input: all must be EABI version 5,
 /// and none may disagree about the floating-point calling convention. The
 /// output says hard-float when any input does, soft when any input does,
-/// and neither when no input made a claim — as GNU ld writes it.
-pub fn merge_eflags<'a>(inputs: impl IntoIterator<Item = (&'a str, u32)>) -> Result<u32> {
+/// and neither when no input made a claim — as GNU ld writes it. A
+/// big-endian link's shared libraries are BE8 images; its objects are BE32
+/// until the link makes them BE8, which the caller then says.
+pub fn merge_eflags<'a>(
+    inputs: impl IntoIterator<Item = (&'a str, u32)>,
+    big_endian: bool,
+) -> Result<u32> {
     let mut float: Option<(&str, u32)> = None;
     for (name, flags) in inputs {
         if flags & EF_ARM_EABIMASK != EF_ARM_EABI_VER5 {
@@ -249,7 +291,7 @@ pub fn merge_eflags<'a>(inputs: impl IntoIterator<Item = (&'a str, u32)>) -> Res
                 flags >> 24
             )));
         }
-        if flags & EF_ARM_BE8 != 0 {
+        if flags & EF_ARM_BE8 != 0 && !big_endian {
             return Err(bald_error::unsupported(format!(
                 "{name}: big-endian (BE8) ARM is not supported"
             )));
@@ -291,10 +333,16 @@ mod tests {
         let hard = EF_ARM_EABI_VER5 | EF_ARM_ABI_FLOAT_HARD;
         let soft = EF_ARM_EABI_VER5 | EF_ARM_ABI_FLOAT_SOFT;
         assert_eq!(
-            merge_eflags([("a.o", hard), ("b.o", EF_ARM_EABI_VER5)]).unwrap(),
+            merge_eflags([("a.o", hard), ("b.o", EF_ARM_EABI_VER5)], false).unwrap(),
             hard
         );
-        assert!(merge_eflags([("a.o", hard), ("b.o", soft)]).is_err());
-        assert!(merge_eflags([("a.o", 0x0400_0000)]).is_err());
+        assert!(merge_eflags([("a.o", hard), ("b.o", soft)], false).is_err());
+        assert!(merge_eflags([("a.o", 0x0400_0000)], false).is_err());
+        let be8 = EF_ARM_EABI_VER5 | EF_ARM_BE8;
+        assert!(merge_eflags([("libc.so", be8)], false).is_err());
+        assert_eq!(
+            merge_eflags([("libc.so", be8), ("a.o", hard)], true).unwrap(),
+            hard
+        );
     }
 }

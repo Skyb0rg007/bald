@@ -297,7 +297,7 @@ pub fn merge_riscv_eflags(
     let mut flags = flags.into_iter().peekable();
     // RV64ILP32 names 64-bit code with 32-bit pointers; on an ELFCLASS32
     // object it describes a machine the file is not for.
-    if arch == bald_elf::Arch::Riscv32
+    if matches!(arch, bald_elf::Arch::Riscv32 | bald_elf::Arch::Riscv32Be)
         && flags
             .peek()
             .is_some_and(|first| first & EF_RISCV_RV64ILP32 != 0)
