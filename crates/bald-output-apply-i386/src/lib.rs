@@ -51,6 +51,8 @@ pub struct ApplyInput {
     pub addend: i64,
     pub place: i64,
     pub thread_pointer: i64,
+    /// The start of this module's TLS block, what a DTP offset counts from.
+    pub tls_base: i64,
     pub got: i64,
     pub got_slot: Option<u64>,
 }
@@ -64,6 +66,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         addend: a,
         place: p,
         thread_pointer: tp,
+        tls_base,
         got,
         got_slot,
     } = input;
@@ -132,8 +135,9 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         // Local-exec TLS: the variable's offset from the thread pointer,
         // which on i386 (variant 2) is negative.
         R_386_TLS_LE | R_386_TLS_LE_32 => write32(dst, off, (s + a - tp) as u32),
-        // Local-dynamic offset within this module's TLS block.
-        R_386_TLS_LDO_32 => write32(dst, off, (s + a) as u32),
+        // Local-dynamic offset within this module's TLS block. i386 keeps
+        // every local-dynamic sequence, so this is always the DTP offset.
+        R_386_TLS_LDO_32 => write32(dst, off, (s + a - tls_base) as u32),
         // Initial-exec: the code loads the TP-relative offset out of a GOT
         // slot. `_32` spells the slot's offset from the GOT base, the plain
         // form its absolute address.

@@ -4,7 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-apply-merge = { path = "../bald-output-apply-merge" }
 bald-output-apply-loongarch64 = { path = "../bald-output-apply-loongarch64" }
+bald-output-apply-routing = { path = "../bald-output-apply-routing" }
+bald-i386-tls = { path = "../bald-i386-tls" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-output-apply-arm = { path = "../bald-output-apply-arm" }
 bald-layout-placement = { path = "../bald-layout-placement" }
@@ -17,6 +20,8 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
 bald-output-apply-i386 = { path = "../bald-output-apply-i386" }
+bald-output-apply-sh4 = { path = "../bald-output-apply-sh4" }
+bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-output-apply-riscv64 = { path = "../bald-output-apply-riscv64" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-apply-util = { path = "../bald-output-apply-util" }

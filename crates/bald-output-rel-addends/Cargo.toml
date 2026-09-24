@@ -8,6 +8,7 @@ anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-arm = { path = "../bald-elf-arm" }
+bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 
 [lints]

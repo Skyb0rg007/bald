@@ -7,7 +7,7 @@ use bald_layout_types::{DynsymMap, PltSections};
 use bald_output_apply_util::{write32, write64};
 use bald_output_plt::{
     PltSymbols, write_plt_aarch64, write_plt_arm, write_plt_i386, write_plt_loongarch,
-    write_plt_riscv64, write_word,
+    write_plt_riscv64, write_plt_sh4, write_word,
 };
 
 #[derive(Clone, Copy)]
@@ -16,6 +16,8 @@ pub struct PltLayout<'a> {
     pub dynamic_sec: OutputSectionId,
     pub symbols: &'a [GlobalId],
     pub dynsym_map: &'a DynsymMap,
+    /// `.got`'s address: what SH-4's PIC stubs are relative to.
+    pub got_addr: u64,
 }
 
 pub fn write(
@@ -72,6 +74,16 @@ pub fn write(
                 pic,
                 sections.ibt,
             )?;
+        }
+        Arch::Sh4 => {
+            write_word(
+                out,
+                Arch::Sh4,
+                got_plt.offset as usize,
+                outsecs[layout.dynamic_sec.index()].addr,
+            );
+            let sections = [plt, got_plt, rela_plt];
+            write_plt_sh4(out, symbols, sections, layout.got_addr, pic)?;
         }
         Arch::Arm => {
             write_word(

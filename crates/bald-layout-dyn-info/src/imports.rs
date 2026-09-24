@@ -21,6 +21,7 @@ struct ImportCandidate<'a> {
 pub(super) struct ImportPolicy {
     pub arch: Arch,
     pub shared: bool,
+    pub pie: bool,
 }
 
 pub(super) struct ClassifiedImports {
@@ -97,6 +98,18 @@ pub(super) fn classify(
             }
             let slot = if policy.shared {
                 classify_shared(global.name, symbol_type, is_import, flags)?
+            } else if policy.pie && policy.arch == Arch::Sh4 && !flags.direct {
+                // An SH-4 PIE's PLT reaches its slots through r12, which only
+                // PIC callers set up, so no address may lead into it: an
+                // address is a symbolic dynamic relocation instead (mold's
+                // DYNREL), and a call gets an ordinary PLT entry.
+                if flags.plt_call {
+                    Slot::Plt { canonical: false }
+                } else if flags.abs_ref && is_import {
+                    Slot::AbsImport
+                } else {
+                    Slot::None
+                }
             } else if flags.direct || flags.plt_call || flags.abs_ref {
                 classify_executable(
                     ImportCandidate {

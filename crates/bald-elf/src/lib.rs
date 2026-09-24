@@ -4,6 +4,7 @@
 //! mapped bytes — no parsing into intermediate representations, no copies.
 
 use bald_elf_loongarch as la;
+use bald_elf_sh4 as sh4;
 use bytemuck::{Pod, Zeroable};
 
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
@@ -35,6 +36,9 @@ pub enum Arch {
     /// RV32 (EM_RISCV in an ELFCLASS32 file): riscv64's instruction set and
     /// relocations at half the word, and — unlike i386 — RELA.
     Riscv32,
+    /// SuperH SH-4, little-endian (EM_SH): ELFCLASS32 and RELA, though its
+    /// objects keep addends in the relocated words (`bald_elf_sh4`).
+    Sh4,
     /// 32-bit ARM, little-endian EABI5 (ELFCLASS32, REL): ARM and Thumb code.
     Arm,
     /// LoongArch LA64 (EM_LOONGARCH, ELFCLASS64, LP64D).
@@ -50,6 +54,7 @@ impl Arch {
             EM_AARCH64 => Some(Arch::Aarch64),
             EM_RISCV => Some(Arch::Riscv64),
             EM_386 => Some(Arch::X86),
+            sh4::EM_SH => Some(Arch::Sh4),
             EM_ARM => Some(Arch::Arm),
             EM_LOONGARCH => Some(Arch::LoongArch64),
             _ => None,
@@ -70,6 +75,7 @@ impl Arch {
             Arch::Aarch64 => EM_AARCH64,
             Arch::Riscv64 | Arch::Riscv32 => EM_RISCV,
             Arch::X86 => EM_386,
+            Arch::Sh4 => sh4::EM_SH,
             Arch::Arm => EM_ARM,
             Arch::LoongArch64 | Arch::LoongArch32 => EM_LOONGARCH,
         }
@@ -88,7 +94,7 @@ impl Arch {
     pub const fn is_32bit(self) -> bool {
         matches!(
             self,
-            Arch::X86 | Arch::Riscv32 | Arch::Arm | Arch::LoongArch32
+            Arch::X86 | Arch::Riscv32 | Arch::Arm | Arch::Sh4 | Arch::LoongArch32
         )
     }
     /// Whether relocation records carry their addend (RELA). i386 and ARM
@@ -100,8 +106,9 @@ impl Arch {
     /// Elf32_Rela or Elf64_Rela.
     pub const fn reloc_entry_size(self) -> u64 {
         match self {
+            Arch::Riscv32 | Arch::Sh4 => 12,
             Arch::X86 | Arch::Arm => 8,
-            Arch::Riscv32 | Arch::LoongArch32 => 12,
+            Arch::LoongArch32 => 12,
             _ => 24,
         }
     }
@@ -129,7 +136,9 @@ impl Arch {
     pub fn default_max_page_size(self) -> u64 {
         match self {
             Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::X86 => 0x1000,
-            Arch::Aarch64 | Arch::Arm | Arch::LoongArch64 | Arch::LoongArch32 => 0x1_0000,
+            // GNU ld's shlelf_linux uses 64 KiB too.
+            Arch::Aarch64 | Arch::Arm | Arch::Sh4 => 0x1_0000,
+            Arch::LoongArch64 | Arch::LoongArch32 => 0x1_0000,
         }
     }
 
@@ -141,6 +150,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_RELATIVE,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_RELATIVE,
             Arch::X86 => R_386_RELATIVE,
+            Arch::Sh4 => sh4::R_SH_RELATIVE,
             Arch::Arm => R_ARM_RELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_RELATIVE,
         }
@@ -154,6 +164,7 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_64,
             Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_GLOB_DAT,
+            Arch::Sh4 => sh4::R_SH_GLOB_DAT,
             Arch::Arm => R_ARM_GLOB_DAT,
             // LoongArch, like riscv64, fills an imported GOT slot with a
             // symbolic word relocation.
@@ -166,6 +177,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_JUMP_SLOT,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_JUMP_SLOT,
             Arch::X86 => R_386_JMP_SLOT,
+            Arch::Sh4 => sh4::R_SH_JMP_SLOT,
             Arch::Arm => R_ARM_JUMP_SLOT,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_JUMP_SLOT,
         }
@@ -177,6 +189,7 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_64,
             Arch::Riscv32 => R_RISCV_32,
             Arch::X86 => R_386_32,
+            Arch::Sh4 => sh4::R_SH_DIR32,
             Arch::Arm => R_ARM_ABS32,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_word(self.is_32bit()),
         }
@@ -187,6 +200,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_COPY,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_COPY,
             Arch::X86 => R_386_COPY,
+            Arch::Sh4 => sh4::R_SH_COPY,
             Arch::Arm => R_ARM_COPY,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_COPY,
         }
@@ -197,6 +211,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_IRELATIVE,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_IRELATIVE,
             Arch::X86 => R_386_IRELATIVE,
+            Arch::Sh4 => sh4::R_SH_NONE, // no IFUNC: the scan refuses it
             Arch::Arm => R_ARM_IRELATIVE,
             Arch::LoongArch64 | Arch::LoongArch32 => bald_elf_loongarch::R_LARCH_IRELATIVE,
         }
@@ -210,6 +225,7 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_TLS_TPREL64,
             Arch::Riscv32 => R_RISCV_TLS_TPREL32,
             Arch::X86 => R_386_TLS_TPOFF,
+            Arch::Sh4 => sh4::R_SH_TLS_TPOFF32,
             Arch::Arm => R_ARM_TLS_TPOFF32,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tpoff(self.is_32bit()),
         }
@@ -223,6 +239,7 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_TLSDESC,
             Arch::Riscv64 | Arch::Riscv32 => R_RISCV_TLSDESC,
             Arch::X86 => R_386_TLS_DESC,
+            Arch::Sh4 => sh4::R_SH_NONE, // no TLS descriptors
             Arch::Arm => R_ARM_TLS_DESC,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_tlsdesc(self.is_32bit()),
         }
@@ -236,6 +253,7 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_TLS_DTPMOD64,
             Arch::Riscv32 => R_RISCV_TLS_DTPMOD32,
             Arch::X86 => R_386_TLS_DTPMOD32,
+            Arch::Sh4 => sh4::R_SH_TLS_DTPMOD32,
             Arch::Arm => R_ARM_TLS_DTPMOD32,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpmod(self.is_32bit()),
         }
@@ -248,6 +266,7 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_TLS_DTPREL64,
             Arch::Riscv32 => R_RISCV_TLS_DTPREL32,
             Arch::X86 => R_386_TLS_DTPOFF32,
+            Arch::Sh4 => sh4::R_SH_TLS_DTPOFF32,
             Arch::Arm => R_ARM_TLS_DTPOFF32,
             Arch::LoongArch64 | Arch::LoongArch32 => la::r_dtpoff(self.is_32bit()),
         }
@@ -260,7 +279,7 @@ impl Arch {
     /// for the first variable in a block; x86-64 and aarch64 have no bias.
     pub fn dtv_bias(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm => 0,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::Sh4 => 0,
             Arch::LoongArch64 | Arch::LoongArch32 => 0,
             Arch::Riscv64 | Arch::Riscv32 => 0x800,
         }
@@ -269,7 +288,7 @@ impl Arch {
     /// all three. x86-64's PLT0 is 16 bytes; aarch64's and riscv64's are 32.
     pub fn plt0_size(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::X86 => 16,
+            Arch::X86_64 | Arch::X86 | Arch::Sh4 => 16,
             Arch::Aarch64 | Arch::Riscv64 | Arch::Riscv32 => 32,
             // PLT0's five words, then each entry's 4-byte Thumb stub in
             // front of its ARM code; see `write_plt_arm`.
@@ -277,12 +296,20 @@ impl Arch {
             Arch::LoongArch64 | Arch::LoongArch32 => 32,
         }
     }
+    /// Size of one lazy PLT entry: SH-4's 16-bit instructions cannot hold an
+    /// address, so its entries carry two literal words after six insns.
+    pub const fn plt_entry_size(self) -> u64 {
+        match self {
+            Arch::Sh4 => 20,
+            _ => 16,
+        }
+    }
     /// Number of reserved leading .got.plt entries. x86-64/aarch64 reserve 3
     /// (&_DYNAMIC, link_map, resolver); riscv64 reserves 2 (resolver,
     /// link_map — both loader-filled, so its .got.plt[0] is not &_DYNAMIC).
     pub fn got_plt_reserved(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm => 3,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 | Arch::Arm | Arch::Sh4 => 3,
             Arch::Riscv64 | Arch::Riscv32 | Arch::LoongArch64 | Arch::LoongArch32 => 2,
         }
     }
@@ -830,38 +857,6 @@ pub const R_RISCV_IRELATIVE: u32 = 58;
 pub const R_RISCV_SET_ULEB128: u32 = 60;
 pub const R_RISCV_SUB_ULEB128: u32 = 61;
 
-/// Classic SysV ELF hash (used by .hash buckets and Vernaux version hashes).
-pub fn elf_hash(name: &[u8]) -> u32 {
-    let mut h: u32 = 0;
-    for &b in name {
-        h = (h << 4).wrapping_add(b as u32);
-        let g = h & 0xf000_0000;
-        h ^= g >> 24;
-        h &= !g;
-    }
-    h
-}
-
-/// GNU hash (djb2 variant), used by .gnu.hash buckets, bloom filter, chains.
-pub fn gnu_hash(name: &[u8]) -> u32 {
-    let mut h: u32 = 5381;
-    let (groups, tail) = name.as_chunks::<4>();
-    for &[a, b, c, d] in groups {
-        // The same DJB polynomial, with four independent byte terms per
-        // recurrence instead of four dependent updates to h. Arithmetic is
-        // modulo 2^32, including for non-ASCII symbol names.
-        let first = u32::from(a) * 33 + u32::from(b);
-        let second = u32::from(c) * 33 + u32::from(d);
-        h = h
-            .wrapping_mul(1_185_921)
-            .wrapping_add(first * 1_089 + second);
-    }
-    for &b in tail {
-        h = h.wrapping_mul(33).wrapping_add(b as u32);
-    }
-    h
-}
-
 /// An i386 relocation's name. The numbers overlap x86-64's — `R_386_32` is
 /// 1, which is `R_X86_64_64` — so a diagnostic that used the wrong table
 /// named a relocation the object does not contain.
@@ -949,24 +944,5 @@ pub fn rtype_name(rtype: u32) -> String {
         R_X86_64_GOTPC32_TLSDESC => "R_X86_64_GOTPC32_TLSDESC".into(),
         R_X86_64_TLSDESC_CALL => "R_X86_64_TLSDESC_CALL".into(),
         n => format!("R_X86_64_<{n}>"),
-    }
-}
-
-#[cfg(test)]
-mod hash_tests {
-    #[test]
-    fn gnu_hash_matches_byte_recurrence() {
-        let bytes: Vec<u8> = (0..4096).map(|i| (i * 113 + i / 256) as u8).collect();
-        for start in 0..4 {
-            let mut expected = 5381u32;
-            assert_eq!(super::gnu_hash(&[]), expected);
-            for end in start..bytes.len() {
-                expected = expected
-                    .wrapping_mul(33)
-                    .wrapping_add(u32::from(bytes[end]));
-                assert_eq!(super::gnu_hash(&bytes[start..=end]), expected);
-            }
-        }
-        assert_eq!(super::gnu_hash(b"printf"), 0x156b_2bb8);
     }
 }

@@ -64,5 +64,9 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
                 tail[..2].copy_from_slice(&[0x01, 0x00]);
             }
         }
+        // SH's nop is 0x0009, and its instructions are two bytes wide.
+        Arch::Sh4 => dst
+            .chunks_exact_mut(2)
+            .for_each(|c| c.copy_from_slice(&[0x09, 0x00])),
     }
 }

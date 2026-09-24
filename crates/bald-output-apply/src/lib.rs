@@ -4,7 +4,6 @@
 use bald_output_apply_i386 as i386;
 
 mod arch;
-mod merge;
 
 use anyhow::{Result, bail};
 
@@ -19,7 +18,7 @@ use bald_output_apply_util::{write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
 use bald_resolve_types::Resolution;
 
-use merge::MergeState;
+use bald_output_apply_merge::{self as merge, MergeState};
 
 /// Build the "relocation R against `sym` <what>" error. Kept out of line and
 /// cold so the per-relocation hot loop never materializes a capturing closure
@@ -34,6 +33,8 @@ pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str
         rtype_name_i386(rtype)
     } else if obj.e_machine == bald_elf::EM_ARM {
         bald_elf_arm::rtype_name(rtype)
+    } else if obj.e_machine == Arch::Sh4.e_machine() {
+        bald_elf_sh4::rtype_name(rtype)
     } else {
         rtype_name(rtype)
     };
@@ -87,26 +88,40 @@ pub fn apply_relocations<'link>(
     // link), and the compile-time split also drops the entire aarch64
     // block out of the x86-64 instantiation's hot loop.
     if layout.arch == Arch::Aarch64 {
-        apply_relocations_arch::<true, false, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<true, false, false, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
+    } else if layout.arch == Arch::Sh4 {
+        // Never the merge-first loop: its shortcuts are x86-64 type numbers,
+        // and R_X86_64_64 is R_SH_DIR32.
+        apply_relocations_arch::<false, false, false, false, true>(
+            job, dst, obj, resolution, layout, src,
+        )
     } else if layout.arch == Arch::Arm {
-        apply_relocations_arch::<false, false, false, true>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, false, false, true, false>(
+            job, dst, obj, resolution, layout, src,
+        )
     } else if layout.arch == Arch::X86 {
         // i386 shares this loop's prologue — symbol values, merge fragments,
         // deferred-value checks are all class-independent — and differs only
         // in the arithmetic at the end.
         if layout.many_merge_frags {
-            apply_relocations_arch::<false, true, true, false>(
+            apply_relocations_arch::<false, true, true, false, false>(
                 job, dst, obj, resolution, layout, src,
             )
         } else {
-            apply_relocations_arch::<false, false, true, false>(
+            apply_relocations_arch::<false, false, true, false, false>(
                 job, dst, obj, resolution, layout, src,
             )
         }
     } else if layout.many_merge_frags {
-        apply_relocations_arch::<false, true, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, true, false, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
     } else {
-        apply_relocations_arch::<false, false, false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, false, false, false, false>(
+            job, dst, obj, resolution, layout, src,
+        )
     }
 }
 
@@ -116,6 +131,7 @@ fn apply_relocations_arch<
     const MERGE_FIRST: bool,
     const X86: bool,
     const ARM: bool,
+    const SH4: bool,
 >(
     job: &Job,
     dst: &mut [u8],
@@ -205,6 +221,7 @@ fn apply_relocations_arch<
         if !A64
             && !X86
             && !ARM
+            && !SH4
             && !is_merge
             && !layout.deletions.is_empty()
             && obj.symbols[sym_idx].sym_type() == bald_elf::STT_SECTION
@@ -229,7 +246,9 @@ fn apply_relocations_arch<
         // A call to an undefined weak symbol the loader may still bind goes
         // through its PLT entry; only such a symbol has value 0 and an entry.
         if s == 0
-            && let Some(address) = weak_call_plt(obj, resolution, layout, job, sym_idx, rtype)
+            && let Some(address) = bald_output_apply_routing::weak_call_plt(
+                obj, resolution, layout, job, sym_idx, rtype,
+            )
         {
             s = address;
         }
@@ -245,7 +264,9 @@ fn apply_relocations_arch<
             // Debug-heavy merge jobs are almost entirely absolute 32-bit
             // references (W10: 98.8%). Finish that dominant arm here instead
             // of re-entering the generic PC calculation and relocation match.
-            if MERGE_FIRST && rtype == R_X86_64_32 {
+            // These shortcuts are x86-64 type numbers: on i386, 1 and 10
+            // are R_386_32 and R_386_GOTPC, which take the generic path.
+            if MERGE_FIRST && !X86 && rtype == R_X86_64_32 {
                 if off + 4 > dst.len() {
                     return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));
                 }
@@ -266,7 +287,7 @@ fn apply_relocations_arch<
         // The other common absolute debug relocation is 64-bit. It has no
         // range check, so the merge-heavy loop can finish it before computing
         // an unused place address and entering the generic relocation match.
-        if MERGE_FIRST && rtype == R_X86_64_64 {
+        if MERGE_FIRST && !X86 && rtype == R_X86_64_64 {
             if off + 8 > dst.len() {
                 return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));
             }
@@ -297,6 +318,22 @@ fn apply_relocations_arch<
             continue;
         }
 
+        if SH4 {
+            let site = bald_output_apply_sh4::site::Site {
+                job,
+                obj,
+                resolution,
+                layout,
+                rela,
+                shared_dyn,
+                symbol: s,
+                addend: a,
+            };
+            let err = |what: &str| reloc_err(obj, rtype, sym_idx, what);
+            bald_output_apply_sh4::site::apply_site(dst, site, &err)?;
+            continue;
+        }
+
         if ARM {
             arch::apply_arm(
                 dst,
@@ -316,6 +353,31 @@ fn apply_relocations_arch<
                     thread_pointer: tp,
                 },
             )?;
+            continue;
+        }
+
+        if X86
+            && (rtype == bald_elf::R_386_TLS_GD || rtype == bald_elf::R_386_TLS_LDM)
+            && !layout.shared
+            && let Some(call) = bald_output_apply_routing::i386_relaxed_tls(
+                obj,
+                resolution,
+                layout,
+                job,
+                relas,
+                i - 1,
+                src,
+            )
+        {
+            // The scan made the same decision and left out the slot and the
+            // call's symbol; the call's relocation is consumed here.
+            if rtype == bald_elf::R_386_TLS_GD {
+                bald_i386_tls::gd_to_le(dst, off, call, (s - tp) as i32);
+            } else {
+                let block = (tp - layout.tls_vaddr as i64) as u32;
+                bald_i386_tls::ld_to_le(dst, off, call, block);
+            }
+            i += 1;
             continue;
         }
 
@@ -365,38 +427,4 @@ fn apply_relocations_arch<
         }
     }
     Ok(())
-}
-
-/// The PLT entry a call to an undefined weak symbol takes in a dynamic
-/// executable, when layout gave it one. Only call relocations route through
-/// it: an address reference must still read zero.
-#[cold]
-fn weak_call_plt(
-    obj: &ObjectFile<'_>,
-    resolution: &Resolution<'_>,
-    layout: &RelocationLayout<'_, '_>,
-    job: &Job,
-    sym_idx: usize,
-    rtype: u32,
-) -> Option<i64> {
-    let dynamic = layout.dynamic.as_ref()?;
-    let call = match layout.arch {
-        bald_elf::Arch::X86_64 => rtype == bald_elf::R_X86_64_PLT32,
-        bald_elf::Arch::X86 => rtype == bald_elf::R_386_PLT32,
-        bald_elf::Arch::Aarch64 => {
-            rtype == bald_elf::R_AARCH64_CALL26 || rtype == bald_elf::R_AARCH64_JUMP26
-        }
-        _ => false,
-    };
-    if dynamic.shared || !call || sym_idx < obj.first_global {
-        return None;
-    }
-    let global = resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
-    matches!(
-        resolution.globals[global.index()].def,
-        bald_resolve_types::Definition::WeakUndef
-    )
-    .then(|| dynamic.plt_addr(layout.outsecs, global))
-    .flatten()
-    .map(|address| address as i64)
 }

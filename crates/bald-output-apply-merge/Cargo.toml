@@ -1,0 +1,14 @@
+[package]
+name = "bald-output-apply-merge"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+
+[lints]
+workspace = true

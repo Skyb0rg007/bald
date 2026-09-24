@@ -1,0 +1,18 @@
+[package]
+name = "bald-reloc-scan-sh4"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-elf-sh4 = { path = "../bald-elf-sh4" }
+bald-error = { path = "../bald-error" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

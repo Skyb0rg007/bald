@@ -481,6 +481,9 @@ fn emulation_and_unknown_flags() {
     assert!(p(&["-melf32lriscv", "o.o"]).is_ok());
     assert!(p(&["-m", "elf32lriscv_ilp32f", "o.o"]).is_ok());
     assert!(p(&["-m", "elf32briscv", "o.o"]).is_err()); // big-endian
+    assert!(p(&["-mshlelf_linux", "o.o"]).is_ok());
+    assert!(p(&["-m", "shlelf", "o.o"]).is_ok());
+    assert!(p(&["-m", "shelf_linux", "o.o"]).is_err()); // big-endian SH
     assert!(p(&["-mfoobar", "o.o"]).is_err()); // still rejects unknown targets
     assert!(p(&["-b", "elf32-i386", "o.o"]).is_ok());
     let bundle = p(&["-bundle", "o.o"]).unwrap();

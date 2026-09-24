@@ -1,8 +1,9 @@
 //! ELF dynamic hash and symbol-version table emission.
 
 use anyhow::{Context, Result, bail};
-use bald_elf::{Arch, Verdaux, Verdef, Vernaux, Verneed, elf_hash, gnu_hash};
+use bald_elf::{Arch, Verdaux, Verdef, Vernaux, Verneed};
 use bald_elf_abi::Sym;
+use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_input_types::DynamicSymbolId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynamicSymbolHash, VerDef, VerNeed};

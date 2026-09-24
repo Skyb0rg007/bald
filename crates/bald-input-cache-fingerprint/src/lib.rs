@@ -113,6 +113,7 @@ impl PatchBlobHeader {
             | Arch::Riscv32
             | Arch::X86
             | Arch::Arm
+            | Arch::Sh4
             | Arch::LoongArch64
             | Arch::LoongArch32 => {
                 unreachable!("only x86-64 and aarch64 fingerprints are written")

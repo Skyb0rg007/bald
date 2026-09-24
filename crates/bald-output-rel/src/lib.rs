@@ -913,7 +913,10 @@ pub fn write<'link>(
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
     let mut output = create_output(output.path, layout.tables.total, output.transaction)?;
     copy_section_contents(files, bin, &layout, arch, &mut output)?;
-    if layout.rel {
+    // SH-4 is RELA in form, but its objects keep the addend in place like
+    // REL and say 0 in the record, which is what GNU ld and mold write.
+    let sh4 = arch == Arch::Sh4;
+    if layout.rel || sh4 {
         bald_output_rel_addends::write_rel_addends(
             arch,
             &bin.outsecs.secs,
@@ -921,6 +924,12 @@ pub fn write<'link>(
             &layout.sections,
             &mut output,
         )?;
+    }
+    if sh4 {
+        plan.out_relas
+            .iter_mut()
+            .flatten()
+            .for_each(|r| r.r_addend = 0);
     }
     write_synthetic_sections(bin, &layout, &mut output)?;
     write_payload_tables(&plan, &layout, &mut output)?;

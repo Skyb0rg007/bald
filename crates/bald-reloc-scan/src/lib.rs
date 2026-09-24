@@ -627,7 +627,13 @@ pub fn scan_file_i386(
             continue;
         }
         let alloc = sec_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
-        for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
+        let relas = obj.relas_for(shndx)?;
+        let mut skip_call = false;
+        for (ri, rela) in relas.iter().enumerate() {
+            // The `___tls_get_addr` call of a sequence relaxed below is gone.
+            if std::mem::take(&mut skip_call) {
+                continue;
+            }
             let rtype = rela.rtype();
             // An absolute address baked into allocated data: base-relative in
             // a PIC image (R_386_RELATIVE), symbolic when it names an import.
@@ -691,6 +697,16 @@ pub fn scan_file_i386(
                 }
                 // General dynamic: a two-word tls_index the loader fills,
                 // read by __tls_get_addr.
+                // An executable relaxes a local thread-local's sequence (and
+                // any LD sequence) to local-exec: no slot, no call.
+                R_386_TLS_GD | R_386_TLS_LDM
+                    if !shared
+                        && (rtype == R_386_TLS_LDM || interposable.is_none())
+                        && bald_i386_tls::relaxable(obj.section_bytes(shndx)?, relas, ri)
+                            .is_some() =>
+                {
+                    skip_call = true;
+                }
                 R_386_TLS_GD | R_386_TLS_GD_32 => {
                     keys.push(GotEntry::TlsIndex(target_of(gidx, target)));
                     if let Some(g) = interposable {
