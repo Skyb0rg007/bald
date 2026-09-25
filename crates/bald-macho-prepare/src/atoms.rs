@@ -29,7 +29,7 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
     // Without dead stripping, only weak functions need atoms: to coalesce
     // their copies, and for deduplication to fold them.
     if !opts.dead_strip && opts.icf != IcfMode::All {
-        bald_macho_atoms::split_weak_functions(objects);
+        bald_macho_atoms::split_weak_functions(objects, opts.icf == IcfMode::Deduplicate);
         return Split {
             literal_folds: Folds::default(),
             unwind_edges: None,

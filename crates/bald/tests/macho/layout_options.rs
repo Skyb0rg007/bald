@@ -1362,11 +1362,11 @@ fn dead_strip_drops_unreferenced_commons() {
     assert!(!symbols.contains("_unused_common"), "{symbols}");
 }
 
-/// At `-O1` and above ld64 folds identical functions whose addresses no one
-/// can observe: auto-hidden weak definitions, the `linkonce_odr
-/// unnamed_addr` inline and template code of C++. An ordinary weak
-/// definition keeps its own address, and `-no_deduplicate` (which clang
-/// passes at -O0) folds nothing.
+/// At `-O1` and above ld64 folds identical functions no other image can
+/// see: local and hidden functions, and auto-hidden weak definitions (the
+/// `linkonce_odr unnamed_addr` inline and template code of C++). An
+/// exported function keeps its own address, and `-no_deduplicate` (which
+/// clang passes at -O0) folds nothing.
 #[test]
 fn optimized_links_deduplicate_unobservable_functions() {
     if !can_execute_macho() || sdk_path().is_none() {
@@ -1386,12 +1386,20 @@ fn optimized_links_deduplicate_unobservable_functions() {
              \x20   mov w8, #9\n    madd w0, w0, w8, w8\n    ret\n"
         ));
     }
+    // Hidden functions are not exported either, so they fold too.
+    for name in ["_p1", "_p2"] {
+        functions.push_str(&format!(
+            "    .globl {name}\n    .private_extern {name}\n    .p2align 2\n{name}:\n\
+             \x20   mov w8, #11\n    madd w0, w0, w8, w8\n    ret\n"
+        ));
+    }
     functions.push_str("    .subsections_via_symbols\n");
     let functions = t.cc("functions.S", &functions);
     let main = t.cc(
         "main.c",
-        "int h1(int), h2(int), h3(int), h4(int);\n\
-         int main(int c, char **v){ (void)v; return h1(c) + h2(c) + h3(c) + h4(c) == 72 ? 0 : 1; }",
+        "int h1(int), h2(int), h3(int), h4(int), p1(int), p2(int);\n\
+         int main(int c, char **v){ (void)v;\n\
+           return h1(c) + h2(c) + h3(c) + h4(c) == 72 && p1(c) + p2(c) == 44 ? 0 : 1; }",
     );
     let sdk = sdk_path().unwrap();
     let lib_dir = format!("{sdk}/usr/lib");
@@ -1413,6 +1421,11 @@ fn optimized_links_deduplicate_unobservable_functions() {
         assert_ne!(address(&exe, "_h1"), address(&exe, "_h2"), "{flags:?}");
         assert_eq!(
             address(&exe, "_h3") == address(&exe, "_h4"),
+            folded,
+            "{flags:?}"
+        );
+        assert_eq!(
+            address(&exe, "_p1") == address(&exe, "_p2"),
             folded,
             "{flags:?}"
         );

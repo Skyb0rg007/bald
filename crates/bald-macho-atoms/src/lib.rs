@@ -1,7 +1,7 @@
 //! Mach-O atom splitting and ICF mode types.
 
 use bald_macho::{
-    ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, RelocationInfo,
+    ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, N_WEAK_REF, RelocationInfo,
     S_ATTR_PURE_INSTRUCTIONS,
 };
 use bald_macho_ids::{AtomId, InputSectionId};
@@ -142,7 +142,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
     // Each object splits independently.
     objects
         .par_iter_mut()
-        .for_each(|object| split_object(object, false));
+        .for_each(|object| split_object(object, None));
 }
 
 /// Cut only around weak functions: each weak definition in a code section
@@ -150,25 +150,51 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
 /// ld64's coalescing of weak copies and its deduplication need, and
 /// splitting a whole link for them doubled the cost of relocating and
 /// writing clang.
-pub fn split_weak_functions(objects: &mut [MachoObject]) {
+///
+/// With `unexported`, local and hidden functions get atoms too, for
+/// deduplication, which folds whatever no other image can see.
+pub fn split_weak_functions(objects: &mut [MachoObject], unexported: bool) {
+    let mode = if unexported {
+        Narrow::Unexported
+    } else {
+        Narrow::Weak
+    };
     objects
         .par_iter_mut()
-        .for_each(|object| split_object(object, true));
+        .for_each(|object| split_object(object, Some(mode)));
 }
 
-fn is_weak_definition(symbol: &bald_macho::Nlist64) -> bool {
-    symbol.is_ext() && symbol.is_weak_def()
+/// Which functions a narrow split gives atoms of their own.
+#[derive(Clone, Copy)]
+enum Narrow {
+    Weak,
+    Unexported,
 }
 
-fn split_object(obj: &mut MachoObject, weak_only: bool) {
+impl Narrow {
+    fn wants(self, obj: &MachoObject, symbol: &bald_macho::Nlist64) -> bool {
+        let weak = symbol.is_ext() && symbol.is_weak_def();
+        match self {
+            Self::Weak => weak,
+            Self::Unexported => {
+                let exported = symbol.is_ext()
+                    && !symbol.is_private_ext()
+                    && !(weak && symbol.n_desc & N_WEAK_REF != 0);
+                weak || !(exported || (!symbol.is_ext() && obj.sym_name(symbol).starts_with(b"l")))
+            }
+        }
+    }
+}
+
+fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>) {
     if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
         return;
     }
     // An object with no weak function has nothing to cut, and need not
     // have its relocations scanned.
-    if weak_only
+    if let Some(narrow) = narrow
         && !(obj.symbols.iter().enumerate()).any(|(index, symbol)| {
-            is_weak_definition(symbol)
+            narrow.wants(obj, symbol)
                 && symbol.is_defined_sect()
                 && obj
                     .sections
@@ -228,11 +254,11 @@ fn split_object(obj: &mut MachoObject, weak_only: bool) {
     // Cut points per old section: where a symbol starts, or — for C
     // strings, which carry no symbols — after each terminator.
     let mut cuts: Vec<Vec<u64>> = vec![Vec::new(); old.len()];
-    if weak_only {
-        weak_function_cuts(obj, &old, &keep_whole, &mut cuts);
+    if let Some(narrow) = narrow {
+        weak_function_cuts(obj, narrow, &old, &keep_whole, &mut cuts);
     }
     for (si, sec) in old.iter().enumerate() {
-        if weak_only || sec.sect_type() != 0x2 || keep_whole[si] {
+        if narrow.is_some() || sec.sect_type() != 0x2 || keep_whole[si] {
             continue;
         }
         let bytes = {
@@ -255,7 +281,11 @@ fn split_object(obj: &mut MachoObject, weak_only: bool) {
         // An alternate entry lies inside the atom before it. Cutting there
         // lets dead stripping keep a Swift metadata record's address point
         // but drop the words before it, which the runtime reads.
-        if weak_only || sym.is_stab() || !sym.is_defined_sect() || sym.n_desc & N_ALT_ENTRY != 0 {
+        if narrow.is_some()
+            || sym.is_stab()
+            || !sym.is_defined_sect()
+            || sym.n_desc & N_ALT_ENTRY != 0
+        {
             continue;
         }
         let si = obj.sym_sect[syi].index();
@@ -458,6 +488,7 @@ fn split_object(obj: &mut MachoObject, weak_only: bool) {
 /// the next symbol, where it ends.
 fn weak_function_cuts(
     obj: &MachoObject,
+    narrow: Narrow,
     old: &[MachoSection],
     keep_whole: &[bool],
     cuts: &mut [Vec<u64>],
@@ -476,7 +507,7 @@ fn weak_function_cuts(
         if sym.n_value < sec.addr || sym.n_value >= sec.addr + sec.size {
             continue;
         }
-        starts[si].push((sym.n_value - sec.addr, is_weak_definition(sym)));
+        starts[si].push((sym.n_value - sec.addr, narrow.wants(obj, sym)));
     }
     for (si, mut symbols) in starts.into_iter().enumerate() {
         if !symbols.iter().any(|&(_, weak)| weak) {

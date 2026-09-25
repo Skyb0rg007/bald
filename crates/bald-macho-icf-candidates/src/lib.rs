@@ -43,10 +43,11 @@ fn target_of(
     }
 }
 
-/// Per atom: named by at least one auto-hidden weak definition, and by
-/// nothing whose address could be observed.
+/// Per atom: named, and by nothing another image can see. ld64 folds
+/// local and hidden functions and auto-hidden weak definitions, and keeps
+/// an exported function's address its own.
 fn unobservable_atoms(obj: &MachoObject) -> Vec<bool> {
-    // 0: unnamed, 1: only auto-hidden, 2: observable.
+    // 0: unnamed, 1: named privately, 2: exported.
     let mut state = vec![0u8; obj.sections.len()];
     for (index, symbol) in obj.symbols.iter().enumerate() {
         if symbol.is_stab() || !symbol.is_defined_sect() {
@@ -58,13 +59,14 @@ fn unobservable_atoms(obj: &MachoObject) -> Vec<bool> {
         let Some(slot) = state.get_mut(atom) else {
             continue;
         };
-        let name = obj.sym_name(symbol);
-        let auto_hidden =
-            symbol.is_ext() && symbol.is_weak_def() && symbol.n_desc & N_WEAK_REF != 0;
-        if auto_hidden {
-            *slot = (*slot).max(1);
-        } else if !(name.starts_with(b"ltmp") || name.starts_with(b"l") || name.starts_with(b"L")) {
+        let auto_hidden = symbol.is_weak_def() && symbol.n_desc & N_WEAK_REF != 0;
+        let exported = symbol.is_ext() && !symbol.is_private_ext() && !auto_hidden;
+        // Assembler-local labels (`ltmp0`, `l_...`) name nothing.
+        let label = !symbol.is_ext() && obj.sym_name(symbol).starts_with(b"l");
+        if exported {
             *slot = 2;
+        } else if !label {
+            *slot = (*slot).max(1);
         }
     }
     state.into_iter().map(|state| state == 1).collect()
@@ -88,10 +90,8 @@ fn shape(obj: &MachoObject, sec: &MachoSection, targets: &[RefinementTarget]) ->
     }
     h
 }
-/// `only_unobservable` limits folding to atoms whose addresses no one can
-/// compare, as ld64's deduplication does: every symbol in the atom is an
-/// auto-hidden weak definition (`linkonce_odr unnamed_addr`), apart from
-/// assembler-local labels.
+/// `only_unobservable` limits folding to what ld64's deduplication folds:
+/// atoms no exported symbol names.
 pub fn build(
     objects: &[MachoObject],
     object_names: &ObjectNames,
