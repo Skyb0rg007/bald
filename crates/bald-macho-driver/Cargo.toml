@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
+bald-macho-sign = { path = "../bald-macho-sign" }
+bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
 bald-macho-load-types = { path = "../bald-macho-load-types" }
 anyhow.workspace = true
 rustc-hash.workspace = true

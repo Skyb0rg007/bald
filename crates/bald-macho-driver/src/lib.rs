@@ -281,12 +281,7 @@ fn link_inner(
         write_artifact(path, map.as_bytes(), output_transaction)
             .with_context(|| format!("cannot write map file {}", path.display()))?;
     }
-    write_file(
-        output,
-        &linked.image,
-        output_transaction,
-        OutputMode::Executable,
-    )?;
+    write_signed(output, linked.image, &linked.signature, output_transaction)?;
     timer.phase("macho-write");
     Ok(())
 }
@@ -363,4 +358,45 @@ fn write_dependency_info(
     record(0x40, &output.display().to_string());
     write_artifact(path, &bytes, output_transaction)
         .with_context(|| format!("cannot write -dependency_info {}", path.display()))
+}
+
+/// Sign `image` and write it. Only the pages holding the UUID, and the
+/// signature itself, depend on the page hashes, so every other page is
+/// written while the hashes are computed, and those follow.
+fn write_signed(
+    path: &std::path::Path,
+    mut image: Vec<u8>,
+    signature: &bald_macho_finish_emit::PendingSignature,
+    transaction: &OutputTransaction,
+) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
+        let (file, _) = bald_output_io::open_output(path, transaction)?;
+        file.set_len(0)
+            .with_context(|| format!("cannot truncate output file {}", path.display()))?;
+        let [uuid, blob] = signature.deferred(&image);
+        let (written, hashes) = rayon::join(
+            || -> std::io::Result<()> {
+                file.write_all_at(&image[..uuid.start], 0)?;
+                file.write_all_at(&image[uuid.end..blob.start], uuid.end as u64)?;
+                file.write_all_at(&image[blob.end..], blob.end as u64)
+            },
+            || bald_macho_sign::page_hashes(signature.signed(&image)),
+        );
+        written.with_context(|| format!("cannot write {}", path.display()))?;
+        bald_macho_finish_emit::complete_signature(&mut image, signature, hashes)?;
+        for range in [uuid, blob] {
+            file.write_all_at(&image[range.clone()], range.start as u64)
+                .with_context(|| format!("cannot write {}", path.display()))?;
+        }
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("cannot set permissions on {}", path.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        let hashes = bald_macho_sign::page_hashes(signature.signed(&image));
+        bald_macho_finish_emit::complete_signature(&mut image, signature, hashes)?;
+        write_file(path, &image, transaction, OutputMode::Executable)
+    }
 }

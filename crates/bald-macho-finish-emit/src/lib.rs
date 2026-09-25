@@ -100,9 +100,75 @@ pub struct EmitInput<'a> {
     pub config: EmitConfig,
 }
 
+/// An image whose UUID and ad-hoc code signature are still zero. Both
+/// digest the signature's page hashes, so a caller can hash (and write the
+/// other pages) before completing them; see `complete_signature`.
 pub struct EmitOutput {
     pub image: Vec<u8>,
     pub map: Option<String>,
+    pub signature: PendingSignature,
+}
+
+/// What signing an emitted image needs besides its page hashes.
+pub struct PendingSignature {
+    identifier: String,
+    code_signature: usize,
+    size: usize,
+    exec_limit: u64,
+    main_binary: bool,
+}
+
+impl PendingSignature {
+    /// The signed prefix of the image, whose page hashes signing takes.
+    pub fn signed<'a>(&self, image: &'a [u8]) -> &'a [u8] {
+        &image[..self.code_signature]
+    }
+
+    /// The bytes `complete_signature` writes: whole hashing pages holding the
+    /// UUID field, and the signature. Every other byte is final already.
+    pub fn deferred(&self, image: &[u8]) -> [std::ops::Range<usize>; 2] {
+        let page = 1usize << bald_macho::CS_PAGE_SIZE_LOG2;
+        let uuid = find_uuid_field(image).map_or(0..0, |field| {
+            let start = field / page * page;
+            start
+                ..(field + 16)
+                    .div_ceil(page)
+                    .saturating_mul(page)
+                    .min(self.code_signature)
+        });
+        [uuid, self.code_signature..self.code_signature + self.size]
+    }
+}
+
+/// Write the UUID derived from `hashes`, the `page_hashes` of the image's
+/// signed prefix with the UUID still zero, then sign the image.
+pub fn complete_signature(
+    image: &mut [u8],
+    signature: &PendingSignature,
+    mut hashes: Vec<[u8; 32]>,
+) -> Result<()> {
+    let code_signature = signature.code_signature;
+    if let Some(field) = write_uuid(image, &hashes)? {
+        bald_macho_sign::rehash_pages(&image[..code_signature], &mut hashes, field);
+    }
+    let blob = bald_macho_sign::build_with_hashes(
+        &signature.identifier,
+        &image[..code_signature],
+        code_signature as u64,
+        0,
+        signature.exec_limit,
+        signature.main_binary,
+        &hashes,
+    )?;
+    if blob.len() != signature.size {
+        anyhow::bail!(
+            "Mach-O code-signature plan reserved {} bytes, but the signer produced {}",
+            signature.size,
+            blob.len()
+        );
+    }
+    image[code_signature..code_signature + blob.len()].copy_from_slice(&blob);
+    Ok(())
 }
 
 pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOutput> {
@@ -333,43 +399,23 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
     )?;
     let code_signature = usize::try_from(layout.code_signature)
         .context("Mach-O code-signature offset exceeds usize")?;
-    // The UUID digests the signature's page hashes, taken with the UUID field
-    // zeroed, so the image is hashed once; only its own page is rehashed.
-    let signed = image
-        .get(..code_signature)
-        .context("Mach-O code-signature offset exceeds the image")?;
-    let mut hashes = bald_macho_sign::page_hashes(signed);
-    if let Some(field) = write_uuid(&mut image, &hashes)? {
-        bald_macho_sign::rehash_pages(&image[..code_signature], &mut hashes, field);
-    }
-    phase("macho-commands");
-
-    let signature = bald_macho_sign::build_with_hashes(
-        &layout.signature_identifier,
-        &image[..code_signature],
-        u64::from(layout.code_signature),
-        0,
-        text_filesize,
-        !dylib,
-        &hashes,
-    )?;
-    let planned_signature_size = usize::try_from(layout.code_signature_size)
-        .context("Mach-O code-signature size exceeds usize")?;
-    if signature.len() != planned_signature_size {
-        anyhow::bail!(
-            "Mach-O code-signature plan reserved {planned_signature_size} bytes, but the signer produced {}",
-            signature.len()
-        );
-    }
-    let signature_end = code_signature
-        .checked_add(signature.len())
-        .context("Mach-O code-signature range overflows usize")?;
+    let signature = PendingSignature {
+        identifier: layout.signature_identifier.clone(),
+        code_signature,
+        size: usize::try_from(layout.code_signature_size)
+            .context("Mach-O code-signature size exceeds usize")?,
+        exec_limit: text_filesize,
+        main_binary: !dylib,
+    };
     image
-        .get_mut(code_signature..signature_end)
-        .context("Mach-O code signature exceeds the image")?
-        .copy_from_slice(&signature);
-    phase("macho-sign");
-    Ok(EmitOutput { image, map })
+        .get(..code_signature + signature.size)
+        .context("Mach-O code signature exceeds the image")?;
+    phase("macho-commands");
+    Ok(EmitOutput {
+        image,
+        map,
+        signature,
+    })
 }
 
 struct IndirectInputs<'a> {

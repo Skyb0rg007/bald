@@ -2861,11 +2861,14 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-driver-dylibs",
  "bald-macho-driver-load",
+ "bald-macho-finish-emit",
  "bald-macho-link",
  "bald-macho-load-types",
  "bald-macho-rel",
+ "bald-macho-sign",
  "bald-output-io",
  "bald-timing",
+ "rayon",
  "rustc-hash",
 ]
 

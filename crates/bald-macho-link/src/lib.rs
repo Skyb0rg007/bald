@@ -30,9 +30,11 @@ use bald_macho_link_synthetics::SyntheticRequest;
 use image::{BuiltImage, ImageLink, ImageOptions, ImageRequest, ImageSynthetics};
 
 pub struct LinkedImage {
+    /// Complete except for the UUID and code signature: see `signature`.
     pub image: Vec<u8>,
     pub map: Option<String>,
     pub unused_dylibs: Vec<String>,
+    pub signature: bald_macho_finish_emit::PendingSignature,
 }
 
 pub fn link(
@@ -338,5 +340,6 @@ pub fn link(
         image: emitted.image,
         map: emitted.map,
         unused_dylibs,
+        signature: emitted.signature,
     })
 }
