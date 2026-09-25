@@ -2977,6 +2977,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-chain-encoding",
  "bald-macho-ids",
+ "rayon",
 ]
 
 [[package]]
@@ -3006,6 +3007,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-exports"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-dyld",
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-names",
+ "bald-macho-reloc-target",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-fat"
 version = "0.1.0"
 dependencies = [
@@ -3021,7 +3037,9 @@ dependencies = [
  "anyhow",
  "bald-macho-atoms",
  "bald-macho-core",
+ "bald-macho-dyld",
  "bald-macho-dylib",
+ "bald-macho-exports",
  "bald-macho-finish-dyld",
  "bald-macho-finish-emit",
  "bald-macho-finish-relocate",
@@ -3045,7 +3063,6 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-link-util",
  "bald-macho-names",
- "bald-macho-reloc-target",
  "bald-output-field",
  "rayon",
  "rustc-hash",
