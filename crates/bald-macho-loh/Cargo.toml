@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
+bald-parallel-write = { path = "../bald-parallel-write" }
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 anyhow.workspace = true
 rustc-hash.workspace = true

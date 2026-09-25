@@ -434,89 +434,116 @@ pub struct GotTail {
 const _: [(); std::mem::size_of::<(usize, u64, bool)>()] = [(); std::mem::size_of::<GotTail>()];
 
 /// Apply safe ARM64 linker optimization hints after ordinary relocations.
+/// Apply every object's hints. `parallel` requires that no folded atom be
+/// code: then each object's hints write only its own atoms' instructions
+/// (reading the finished GOT), so objects need no ordering between them.
 pub fn apply_optimization_hints_arm64(
     out: &mut [u8],
     out_secs: &[OutSec],
     placements: &MachoPlacements,
     objects: &[MachoObject],
+    parallel: bool,
 ) -> usize {
+    if !parallel {
+        return (objects.iter().enumerate())
+            .map(|(oi, object)| apply_object(out, out_secs, placements, oi, object))
+            .sum();
+    }
+    use rayon::prelude::*;
+    let view = bald_parallel_write::SharedMut::new(out);
+    let view = &view;
+    objects
+        .par_iter()
+        .enumerate()
+        .map(|(oi, object)| {
+            // SAFETY: each object's hints write only instructions inside its
+            // own placed code atoms, which no other object's atoms overlap.
+            let out = unsafe { view.as_mut_slice() };
+            apply_object(out, out_secs, placements, oi, object)
+        })
+        .sum()
+}
+
+fn apply_object(
+    out: &mut [u8],
+    out_secs: &[OutSec],
+    placements: &MachoPlacements,
+    oi: usize,
+    object: &MachoObject,
+) -> usize {
+    let oi = ObjectId::from_usize_unchecked(oi);
+    if object.optimization_hints.is_empty() {
+        return 0;
+    }
     let mut applied = 0usize;
-    for (oi, object) in objects.iter().enumerate() {
-        let oi = ObjectId::from_usize_unchecked(oi);
-        if object.optimization_hints.is_empty() {
+    let code = code_ranges(object);
+    for hint in &object.optimization_hints {
+        let Some(first) = loh_location(out.len(), out_secs, placements, &code, oi, hint.args[0])
+        else {
+            continue;
+        };
+        let Some(second) = loh_location(out.len(), out_secs, placements, &code, oi, hint.args[1])
+        else {
+            continue;
+        };
+        if first.section != second.section || second.pc <= first.pc {
             continue;
         }
-        let code = code_ranges(object);
-        for hint in &object.optimization_hints {
-            let Some(first) =
-                loh_location(out.len(), out_secs, placements, &code, oi, hint.args[0])
-            else {
-                continue;
-            };
-            let Some(second) =
-                loh_location(out.len(), out_secs, placements, &code, oi, hint.args[1])
-            else {
-                continue;
-            };
-            if first.section != second.section || second.pc <= first.pc {
-                continue;
+        let changed = match hint.kind {
+            LOH_ARM64_ADRP_ADRP => {
+                relax_adrp_adrp(out, first.field, first.pc, second.field, second.pc)
             }
-            let changed = match hint.kind {
-                LOH_ARM64_ADRP_ADRP => {
-                    relax_adrp_adrp(out, first.field, first.pc, second.field, second.pc)
+            LOH_ARM64_ADRP_ADD => relax_adrp_add(out, first.field, first.pc, second.field),
+            LOH_ARM64_ADRP_LDR => {
+                relax_adrp_ldr(out, first.field, first.pc, second.field, second.pc)
+            }
+            LOH_ARM64_ADRP_ADD_LDR | LOH_ARM64_ADRP_ADD_STR => {
+                let Some(third) =
+                    loh_location(out.len(), out_secs, placements, &code, oi, hint.args[2])
+                else {
+                    continue;
+                };
+                if third.section != first.section || third.pc <= second.pc {
+                    continue;
                 }
-                LOH_ARM64_ADRP_ADD => relax_adrp_add(out, first.field, first.pc, second.field),
-                LOH_ARM64_ADRP_LDR => {
-                    relax_adrp_ldr(out, first.field, first.pc, second.field, second.pc)
+                relax_adrp_add_memory(
+                    out,
+                    first.field,
+                    first.pc,
+                    second.field,
+                    third.field,
+                    third.pc,
+                    hint.kind == LOH_ARM64_ADRP_ADD_LDR,
+                )
+            }
+            LOH_ARM64_ADRP_LDR_GOT => {
+                relax_adrp_ldr_got(out, out_secs, first.field, first.pc, second.field, None)
+            }
+            LOH_ARM64_ADRP_LDR_GOT_LDR | LOH_ARM64_ADRP_LDR_GOT_STR => {
+                let Some(third) =
+                    loh_location(out.len(), out_secs, placements, &code, oi, hint.args[2])
+                else {
+                    continue;
+                };
+                if third.section != first.section || third.pc <= second.pc {
+                    continue;
                 }
-                LOH_ARM64_ADRP_ADD_LDR | LOH_ARM64_ADRP_ADD_STR => {
-                    let Some(third) =
-                        loh_location(out.len(), out_secs, placements, &code, oi, hint.args[2])
-                    else {
-                        continue;
-                    };
-                    if third.section != first.section || third.pc <= second.pc {
-                        continue;
-                    }
-                    relax_adrp_add_memory(
-                        out,
-                        first.field,
-                        first.pc,
-                        second.field,
-                        third.field,
-                        third.pc,
-                        hint.kind == LOH_ARM64_ADRP_ADD_LDR,
-                    )
-                }
-                LOH_ARM64_ADRP_LDR_GOT => {
-                    relax_adrp_ldr_got(out, out_secs, first.field, first.pc, second.field, None)
-                }
-                LOH_ARM64_ADRP_LDR_GOT_LDR | LOH_ARM64_ADRP_LDR_GOT_STR => {
-                    let Some(third) =
-                        loh_location(out.len(), out_secs, placements, &code, oi, hint.args[2])
-                    else {
-                        continue;
-                    };
-                    if third.section != first.section || third.pc <= second.pc {
-                        continue;
-                    }
-                    relax_adrp_ldr_got(
-                        out,
-                        out_secs,
-                        first.field,
-                        first.pc,
-                        second.field,
-                        Some(GotTail {
-                            field: third.field,
-                            pc: third.pc,
-                            is_load: hint.kind == LOH_ARM64_ADRP_LDR_GOT_LDR,
-                        }),
-                    )
-                }
-                _ => false,
-            };
-            applied += usize::from(changed);
-        }
+                relax_adrp_ldr_got(
+                    out,
+                    out_secs,
+                    first.field,
+                    first.pc,
+                    second.field,
+                    Some(GotTail {
+                        field: third.field,
+                        pc: third.pc,
+                        is_load: hint.kind == LOH_ARM64_ADRP_LDR_GOT_LDR,
+                    }),
+                )
+            }
+            _ => false,
+        };
+        applied += usize::from(changed);
     }
     applied
 }

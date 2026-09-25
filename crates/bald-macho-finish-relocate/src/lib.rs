@@ -106,7 +106,12 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
     }
 
     if optimize_hints && arch == Arch::Arm64 {
-        apply_optimization_hints_arm64(output, sections, placements, objects);
+        // A folded code atom is placed at its representative, where
+        // another object's hints also write: keep those links serial.
+        let parallel = folds
+            .keys()
+            .all(|atom| !objects[atom.object().index()].sections[atom.section().index()].is_code());
+        apply_optimization_hints_arm64(output, sections, placements, objects, parallel);
     }
     rewrite_tls_descriptor_offsets(output, sections)
 }
