@@ -7,11 +7,17 @@ pub fn hash(mut x: u64, v: u64) -> u64 {
     x ^ (x >> 29)
 }
 
+/// Eight bytes per step: a multiply per byte made hashing clang's
+/// candidate functions the slowest part of deduplication.
 pub fn hash_bytes(mut x: u64, b: &[u8]) -> u64 {
-    for &c in b {
+    let mut words = b.chunks_exact(8);
+    for word in &mut words {
+        x = hash(x, u64::from_le_bytes(word.try_into().expect("8 bytes")));
+    }
+    for &c in words.remainder() {
         x = hash(x, c as u64);
     }
-    x
+    hash(x, b.len() as u64)
 }
 /// What a relocation points at, as an identity comparable across objects.
 pub enum RefinementTarget {

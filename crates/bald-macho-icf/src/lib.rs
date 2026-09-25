@@ -30,15 +30,23 @@
 //! equivalent, and the existing rule for an object without the table is to
 //! contribute no folds. `all` may legally change the result of comparing two
 //! function pointers, which is the documented contract of the flag everywhere.
+//!
+//! `Deduplicate` is ld64's default at `-O1` and above. It folds only atoms
+//! whose every name is an auto-hidden weak definition, which the compiler
+//! marks as having no observable address, so pointer comparisons keep
+//! their meaning.
 
 use bald_macho_atoms::{Folds, IcfMode};
 use bald_macho_input::MachoObject;
 use bald_macho_names::ObjectNames;
 pub fn compute(objects: &[MachoObject], mode: IcfMode, object_names: &ObjectNames) -> Folds {
-    if mode != IcfMode::All {
+    if !mode.folds_code() {
         return Folds::default();
     }
-    let Some(candidates) = bald_macho_icf_candidates::build(objects, object_names) else {
+    let only_unobservable = mode == IcfMode::Deduplicate;
+    let Some(candidates) =
+        bald_macho_icf_candidates::build(objects, object_names, only_unobservable)
+    else {
         return Folds::default();
     };
     bald_macho_icf_refine::fold(objects, candidates)

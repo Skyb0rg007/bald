@@ -35,6 +35,10 @@ pub struct MachoArgs {
     /// `(platform id, minimum OS, SDK)` in `LC_BUILD_VERSION` encoding.
     pub platform_version: (u32, u32, u32),
     pub no_fixup_chains: bool,
+    /// The `-O<n>` level; ld64 deduplicates from 1.
+    pub optimize: u8,
+    /// `-deduplicate` / `-no_deduplicate`, when given.
+    pub deduplicate: Option<bool>,
     pub ignore_optimization_hints: bool,
     pub exported_symbols: Option<Vec<String>>,
     /// `-why_load`: report the symbol that selected each archive member.
@@ -75,6 +79,8 @@ impl Default for MachoArgs {
             syslibroot: None,
             platform_version: (1, 11 << 16, 11 << 16),
             no_fixup_chains: false,
+            optimize: 0,
+            deduplicate: None,
             ignore_optimization_hints: false,
             exported_symbols: None,
             why_load: false,

@@ -1,4 +1,4 @@
-use bald_macho::{MH_SUBSECTIONS_VIA_SYMBOLS, RelocationInfo};
+use bald_macho::{MH_SUBSECTIONS_VIA_SYMBOLS, N_WEAK_REF, RelocationInfo};
 use bald_macho_atoms::splittable;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
@@ -43,6 +43,33 @@ fn target_of(
     }
 }
 
+/// Per atom: named by at least one auto-hidden weak definition, and by
+/// nothing whose address could be observed.
+fn unobservable_atoms(obj: &MachoObject) -> Vec<bool> {
+    // 0: unnamed, 1: only auto-hidden, 2: observable.
+    let mut state = vec![0u8; obj.sections.len()];
+    for (index, symbol) in obj.symbols.iter().enumerate() {
+        if symbol.is_stab() || !symbol.is_defined_sect() {
+            continue;
+        }
+        let Some(atom) = obj.sym_sect.get(index).map(|atom| atom.index()) else {
+            continue;
+        };
+        let Some(slot) = state.get_mut(atom) else {
+            continue;
+        };
+        let name = obj.sym_name(symbol);
+        let auto_hidden =
+            symbol.is_ext() && symbol.is_weak_def() && symbol.n_desc & N_WEAK_REF != 0;
+        if auto_hidden {
+            *slot = (*slot).max(1);
+        } else if !(name.starts_with(b"ltmp") || name.starts_with(b"l") || name.starts_with(b"L")) {
+            *slot = 2;
+        }
+    }
+    state.into_iter().map(|state| state == 1).collect()
+}
+
 /// Everything about an atom that does not depend on what its relocations
 /// resolve to: size, bytes, and the shape of the relocation list.
 fn shape(obj: &MachoObject, sec: &MachoSection, targets: &[RefinementTarget]) -> u64 {
@@ -61,15 +88,24 @@ fn shape(obj: &MachoObject, sec: &MachoSection, targets: &[RefinementTarget]) ->
     }
     h
 }
-pub fn build(objects: &[MachoObject], object_names: &ObjectNames) -> Option<Candidates> {
+/// `only_unobservable` limits folding to atoms whose addresses no one can
+/// compare, as ld64's deduplication does: every symbol in the atom is an
+/// auto-hidden weak definition (`linkonce_odr unnamed_addr`), apart from
+/// assembler-local labels.
+pub fn build(
+    objects: &[MachoObject],
+    object_names: &ObjectNames,
+    only_unobservable: bool,
+) -> Option<Candidates> {
     // Candidates: code atoms out of objects that allowed splitting.
     let mut atoms: Vec<AtomId> = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
         if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
             continue;
         }
+        let unobservable = only_unobservable.then(|| unobservable_atoms(obj));
         for (si, sec) in obj.sections.iter().enumerate() {
-            if splittable(sec) {
+            if splittable(sec) && unobservable.as_ref().is_none_or(|atoms| atoms[si]) {
                 atoms.push(AtomId::from_indices_unchecked(oi, si));
             }
         }

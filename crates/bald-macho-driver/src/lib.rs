@@ -253,6 +253,9 @@ fn link_inner(
         emit_map: map_file.is_some(),
         discard_locals: discard_locals || strip_all,
         icf: match icf {
+            IcfArg::None if macho_args.deduplicate.unwrap_or(macho_args.optimize > 0) => {
+                bald_macho_atoms::IcfMode::Deduplicate
+            }
             IcfArg::None => bald_macho_atoms::IcfMode::None,
             IcfArg::Safe => bald_macho_atoms::IcfMode::Safe,
             IcfArg::All => bald_macho_atoms::IcfMode::All,

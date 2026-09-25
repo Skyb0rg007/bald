@@ -54,7 +54,7 @@ pub fn prepare<'link>(
     weak_dylibs: &[bool],
     phase: &mut dyn FnMut(&str),
 ) -> Result<Prepared<'link>> {
-    let splits_atoms = opts.icf == bald_macho_atoms::IcfMode::All || opts.dead_strip;
+    let splits_atoms = opts.icf.folds_code() || opts.dead_strip;
     let total_sections = objects.iter().try_fold(0usize, |total, object| {
         u32::try_from(object.sections.len()).context("Mach-O object section count exceeds u32")?;
         let section_bound = if splits_atoms {

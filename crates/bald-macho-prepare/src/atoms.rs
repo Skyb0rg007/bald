@@ -25,7 +25,14 @@ pub struct Split {
 
 /// Split atoms when ICF or dead stripping wants them.
 pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
-    let want_atoms = opts.icf == IcfMode::All || opts.dead_strip;
+    if !opts.dead_strip && opts.icf == IcfMode::Deduplicate {
+        bald_macho_atoms::split_auto_hidden_functions(objects);
+        return Split {
+            literal_folds: Folds::default(),
+            unwind_edges: None,
+        };
+    }
+    let want_atoms = opts.icf.folds_code() || opts.dead_strip;
     if !want_atoms {
         return Split {
             literal_folds: Folds::default(),
@@ -49,7 +56,7 @@ pub fn plan(
     names: &NameTable,
     object_names: &ObjectNames,
 ) -> Plan {
-    let mut folds = if opts.icf == IcfMode::All {
+    let mut folds = if opts.icf.folds_code() {
         bald_macho_icf::compute(objects, opts.icf, object_names)
     } else {
         Folds::default()

@@ -1361,3 +1361,60 @@ fn dead_strip_drops_unreferenced_commons() {
     assert!(symbols.contains("_used_common"), "{symbols}");
     assert!(!symbols.contains("_unused_common"), "{symbols}");
 }
+
+/// At `-O1` and above ld64 folds identical functions whose addresses no one
+/// can observe: auto-hidden weak definitions, the `linkonce_odr
+/// unnamed_addr` inline and template code of C++. An ordinary weak
+/// definition keeps its own address, and `-no_deduplicate` (which clang
+/// passes at -O0) folds nothing.
+#[test]
+fn optimized_links_deduplicate_unobservable_functions() {
+    if !can_execute_macho() || sdk_path().is_none() {
+        eprintln!("skipping: not a macOS arm64 host with an SDK");
+        return;
+    }
+    let t = Md::new();
+    let mut functions = String::from("    .section __TEXT,__text,regular,pure_instructions\n");
+    for (name, hidden) in [("_h1", false), ("_h2", false), ("_h3", true), ("_h4", true)] {
+        let directive = if hidden {
+            ".weak_def_can_be_hidden"
+        } else {
+            ".weak_definition"
+        };
+        functions.push_str(&format!(
+            "    .globl {name}\n    {directive} {name}\n    .p2align 2\n{name}:\n\
+             \x20   mov w8, #9\n    madd w0, w0, w8, w8\n    ret\n"
+        ));
+    }
+    functions.push_str("    .subsections_via_symbols\n");
+    let functions = t.cc("functions.S", &functions);
+    let main = t.cc(
+        "main.c",
+        "int h1(int), h2(int), h3(int), h4(int);\n\
+         int main(int c, char **v){ (void)v; return h1(c) + h2(c) + h3(c) + h4(c) == 72 ? 0 : 1; }",
+    );
+    let sdk = sdk_path().unwrap();
+    let lib_dir = format!("{sdk}/usr/lib");
+    let address = |exe: &Path, name: &str| sym_addr(exe, name);
+    for (flags, folded) in [
+        (vec!["-O2"], true),
+        (vec!["-O2", "-no_deduplicate"], false),
+        (vec![], false),
+    ] {
+        let mut args = flags.clone();
+        args.extend(["-lSystem", "-L", &lib_dir]);
+        let (exe, out) = t.link(&[&main, &functions], &args);
+        assert!(
+            out.status.success(),
+            "bald: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(Command::new(&exe).status().unwrap().code(), Some(0));
+        assert_ne!(address(&exe, "_h1"), address(&exe, "_h2"), "{flags:?}");
+        assert_eq!(
+            address(&exe, "_h3") == address(&exe, "_h4"),
+            folded,
+            "{flags:?}"
+        );
+    }
+}

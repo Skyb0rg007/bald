@@ -1,7 +1,7 @@
 //! Mach-O atom splitting and ICF mode types.
 
 use bald_macho::{
-    ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, RelocationInfo,
+    ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, N_WEAK_REF, RelocationInfo,
     S_ATTR_PURE_INSTRUCTIONS,
 };
 use bald_macho_ids::{AtomId, InputSectionId};
@@ -14,6 +14,17 @@ pub enum IcfMode {
     None,
     Safe,
     All,
+    /// ld64's deduplication, on at `-O1` and above unless `-no_deduplicate`:
+    /// fold identical functions whose addresses no one can observe, the
+    /// auto-hidden weak definitions of C++ inline and template code.
+    Deduplicate,
+}
+
+impl IcfMode {
+    /// Whether this mode folds code atoms, and so needs them split.
+    pub fn folds_code(self) -> bool {
+        matches!(self, Self::All | Self::Deduplicate)
+    }
 }
 
 /// Folded atom -> the representative whose output bytes it shares.
@@ -129,10 +140,26 @@ fn distribute_relocations(
 /// path keeps ordinary links byte-for-byte what they were.
 pub fn split_atoms(objects: &mut [MachoObject]) {
     // Each object splits independently.
-    objects.par_iter_mut().for_each(split_object);
+    objects
+        .par_iter_mut()
+        .for_each(|object| split_object(object, false));
 }
 
-fn split_object(obj: &mut MachoObject) {
+/// Cut only what ld64's deduplication can fold: each auto-hidden weak
+/// function in a code section becomes its own atom, and everything else
+/// stays whole. Splitting a whole link for it doubled the cost of
+/// relocating and writing clang.
+pub fn split_auto_hidden_functions(objects: &mut [MachoObject]) {
+    objects
+        .par_iter_mut()
+        .for_each(|object| split_object(object, true));
+}
+
+fn is_auto_hidden(symbol: &bald_macho::Nlist64) -> bool {
+    symbol.is_ext() && symbol.is_weak_def() && symbol.n_desc & N_WEAK_REF != 0
+}
+
+fn split_object(obj: &mut MachoObject, auto_hidden_only: bool) {
     if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
         return;
     }
@@ -186,8 +213,11 @@ fn split_object(obj: &mut MachoObject) {
     // Cut points per old section: where a symbol starts, or — for C
     // strings, which carry no symbols — after each terminator.
     let mut cuts: Vec<Vec<u64>> = vec![Vec::new(); old.len()];
+    if auto_hidden_only {
+        auto_hidden_cuts(obj, &old, &keep_whole, &mut cuts);
+    }
     for (si, sec) in old.iter().enumerate() {
-        if sec.sect_type() != 0x2 || keep_whole[si] {
+        if auto_hidden_only || sec.sect_type() != 0x2 || keep_whole[si] {
             continue;
         }
         let bytes = {
@@ -210,7 +240,11 @@ fn split_object(obj: &mut MachoObject) {
         // An alternate entry lies inside the atom before it. Cutting there
         // lets dead stripping keep a Swift metadata record's address point
         // but drop the words before it, which the runtime reads.
-        if sym.is_stab() || !sym.is_defined_sect() || sym.n_desc & N_ALT_ENTRY != 0 {
+        if auto_hidden_only
+            || sym.is_stab()
+            || !sym.is_defined_sect()
+            || sym.n_desc & N_ALT_ENTRY != 0
+        {
             continue;
         }
         let si = obj.sym_sect[syi].index();
@@ -407,6 +441,53 @@ fn split_object(obj: &mut MachoObject) {
         obj.sym_sect[syi] = InputSectionId::from_usize_unchecked(idx);
     }
     obj.sections = new_secs;
+}
+
+/// Cuts around each auto-hidden weak function in a code section: at its
+/// start, and at the next symbol, where it ends.
+fn auto_hidden_cuts(
+    obj: &MachoObject,
+    old: &[MachoSection],
+    keep_whole: &[bool],
+    cuts: &mut [Vec<u64>],
+) {
+    // Per section: (offset, auto-hidden) for every symbol that starts an atom.
+    let mut starts: Vec<Vec<(u64, bool)>> = vec![Vec::new(); old.len()];
+    for (syi, sym) in obj.symbols.iter().enumerate() {
+        if sym.is_stab() || !sym.is_defined_sect() || sym.n_desc & N_ALT_ENTRY != 0 {
+            continue;
+        }
+        let si = obj.sym_sect[syi].index();
+        let Some(sec) = old.get(si) else { continue };
+        if keep_whole[si] || sec.flags & S_ATTR_PURE_INSTRUCTIONS == 0 {
+            continue;
+        }
+        if sym.n_value < sec.addr || sym.n_value >= sec.addr + sec.size {
+            continue;
+        }
+        starts[si].push((sym.n_value - sec.addr, is_auto_hidden(sym)));
+    }
+    for (si, mut symbols) in starts.into_iter().enumerate() {
+        if !symbols.iter().any(|&(_, auto_hidden)| auto_hidden) {
+            continue;
+        }
+        symbols.sort_unstable();
+        // Aliases at one offset: the atom is foldable only if every name is.
+        symbols.dedup_by(|next, kept| {
+            let same = next.0 == kept.0;
+            if same {
+                kept.1 &= next.1;
+            }
+            same
+        });
+        for index in 0..symbols.len() {
+            let (offset, auto_hidden) = symbols[index];
+            let after_auto_hidden = index > 0 && symbols[index - 1].1;
+            if offset > 0 && (auto_hidden || after_auto_hidden) {
+                cuts[si].push(offset);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
