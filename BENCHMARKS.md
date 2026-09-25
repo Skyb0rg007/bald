@@ -272,11 +272,11 @@ Mach-O on arm64, Bald's median, with Apple `ld` and `ld64.lld` 23.1 over Bald:
 
 | Program | Bald | Apple `ld` | `ld64.lld` |
 |---|---:|---:|---:|
-| Bald, debug | 326 ms | 1.25 [1.23, 1.26] | 2.26 [2.25, 2.27] |
-| rust-analyzer, debug | 316 ms | 1.25 [1.24, 1.26] | 2.49 [2.47, 2.49] |
-| rust-analyzer, release | 94 ms | 1.30 [1.28, 1.32] | 2.06 [2.02, 2.08] |
-| ripgrep, debug | 30 ms | 1.80 [1.75, 1.83] | 2.76 [2.75, 2.78] |
-| ripgrep, release | 16 ms | 2.03 [1.97, 2.04] | 2.67 [2.66, 2.70] |
+| Bald, debug | 307 ms | 1.30 [1.28, 1.32] | 2.37 [2.33, 2.38] |
+| rust-analyzer, debug | 302 ms | 1.30 [1.28, 1.31] | 2.57 [2.54, 2.58] |
+| rust-analyzer, release | 83 ms | 1.44 [1.42, 1.46] | 2.31 [2.29, 2.33] |
+| ripgrep, debug | 30 ms | 1.84 [1.81, 1.86] | 2.82 [2.80, 2.85] |
+| ripgrep, release | 16 ms | 2.15 [2.14, 2.19] | 2.78 [2.75, 2.79] |
 
 The 2,000-object synthetic Mach-O corpus above had hidden a large loss here.
 Before this work, Apple `ld` was 3.7 times faster on the Bald debug link:
