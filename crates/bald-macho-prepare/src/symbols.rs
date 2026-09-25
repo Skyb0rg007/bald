@@ -63,7 +63,12 @@ fn defined_symbols(
     object_names: &ObjectNames,
     demangle: bool,
 ) -> Result<FxHashMap<NameId, Def>> {
-    let mut globals = FxHashMap::default();
+    let definitions = objects
+        .iter()
+        .flat_map(|object| &object.symbols)
+        .filter(|symbol| !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect())
+        .count();
+    let mut globals = FxHashMap::with_capacity_and_hasher(definitions, Default::default());
     let mut weak_defs: FxHashSet<NameId> = FxHashSet::default();
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
@@ -193,25 +198,38 @@ fn weak_imports(
     import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
     object_names: &ObjectNames,
 ) -> FxHashSet<NameId> {
-    let mut strong = FxHashSet::default();
-    let mut weak = FxHashSet::default();
-    for (object_index, object) in objects.iter().enumerate() {
-        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_undef() {
-                continue;
-            }
-            let name = object_names.get(InputSymbolId::from_indices_unchecked(
-                object_index,
-                symbol_index,
-            ));
-            if symbol.n_desc & N_WEAK_REF != 0 {
-                weak.insert(name);
-            } else {
-                strong.insert(name);
-            }
+    // A name is weakly imported when every reference to it is weak. Most
+    // links have no weak references at all, so gather those first and only
+    // then strike the names some other reference needs strongly.
+    let references = |weak_reference: bool| {
+        objects
+            .iter()
+            .enumerate()
+            .flat_map(move |(object_index, object)| {
+                object
+                    .symbols
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, symbol)| {
+                        !symbol.is_stab()
+                            && symbol.is_ext()
+                            && symbol.is_undef()
+                            && (symbol.n_desc & N_WEAK_REF != 0) == weak_reference
+                    })
+                    .map(move |(symbol_index, _)| {
+                        object_names.get(InputSymbolId::from_indices_unchecked(
+                            object_index,
+                            symbol_index,
+                        ))
+                    })
+            })
+    };
+    let mut weak: FxHashSet<NameId> = references(true).collect();
+    if !weak.is_empty() {
+        for name in references(false) {
+            weak.remove(&name);
         }
     }
-    weak.retain(|name| !strong.contains(name));
     let weak_ordinals: FxHashSet<DylibOrdinal> = weak_dylibs
         .iter()
         .enumerate()
