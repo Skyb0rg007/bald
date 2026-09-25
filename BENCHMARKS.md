@@ -273,16 +273,18 @@ The C++ rows are final links from an LLVM 21 build (clang, lld and libLLVM
 enabled); the Swift row is swift-format's SwiftPM release link. Every output
 was run: clang compiled a program, lld and opt reported their versions,
 swift-format formatted and linted its own sources identically to Apple
-`ld`'s build, and ruff and typst matched it on their own inputs. libLLVM, a
-dylib exporting 37,507 symbols, is the one link where Bald and Apple `ld`
-are close:
+`ld`'s build, and ruff and typst matched it on their own inputs. The LLVM
+links pass `-O2`, at which both linkers now fold identical auto-hidden
+functions (ld64's deduplication), so these rows compare equal work.
+libLLVM reads about 13 GB of RelWithDebInfo archives; on this 16 GB machine
+its medians are bounded by the page cache, and Bald and Apple `ld` tie:
 
 | Program | Bald | Apple `ld` | `ld64.lld` |
 |---|---:|---:|---:|
-| clang 21, RelWithDebInfo | 181 ms | 1.69 [1.49, 1.76] | 3.60 [3.24, 3.75] |
-| lld 21 | 108 ms | 1.57 [1.54, 1.58] | 3.48 [3.42, 3.64] |
-| opt 21 | 98 ms | 1.56 [1.51, 1.67] | 3.57 [3.44, 3.60] |
-| libLLVM.dylib 21 | 170 ms | 1.04 [1.01, 1.08] | 2.65 [2.58, 2.69] |
+| clang 21, RelWithDebInfo | 233 ms | 1.28 [1.19, 1.41] | 2.90 [2.54, 3.05] |
+| lld 21 | 137 ms | 1.24 [1.19, 1.27] | 2.95 [2.87, 3.03] |
+| opt 21 | 127 ms | 1.25 [1.23, 1.29] | 3.00 [2.89, 3.05] |
+| libLLVM.dylib 21 | 183 ms | 1.01 [0.97, 1.03] | 2.62 [2.50, 2.69] |
 | swift-format, release (SwiftPM) | 80 ms | 1.46 [1.43, 1.49] | 2.18 [2.14, 2.25] |
 | ruff, debug | 316 ms | 1.30 [1.23, 1.35] | 2.50 [2.38, 2.57] |
 | ruff, release (ThinLTO) | 99 ms | 1.44 [1.37, 1.56] | 2.46 [2.37, 2.50] |
