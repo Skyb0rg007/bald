@@ -246,6 +246,7 @@ pub enum FragKind {
 
 #[derive(Clone, Default)]
 pub struct EhFrames {
+    /// Ordered by input section, then input offset.
     pub frags: Vec<Frag>,
     /// Total output .eh_frame size (including the 4-byte terminator).
     pub size: u64,

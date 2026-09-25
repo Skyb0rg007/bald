@@ -20,6 +20,32 @@ use bald_layout_types::CopyRelocation;
 use bald_layout_types::GotTarget;
 use bald_resolve_types::{Definition, Resolution};
 
+/// Where a label inside an input .eh_frame landed in the rebuilt .eh_frame:
+/// the first of that section's records at or after `offset`, else the
+/// output terminator. crtbeginT's __EH_FRAME_BEGIN__, which static startup
+/// code hands to __register_frame_info, is one such label. Left at zero it is
+/// unreachable from a program linked high — LoongArch's text starts at
+/// 0x120000000, beyond a pcalau12i's ±2 GiB.
+fn eh_frame_label(
+    layout: &PreparedLayout<'_>,
+    section: bald_input_types::InputSectionId,
+    offset: u64,
+) -> Option<u64> {
+    let eh_sec = layout.synthetic.eh_sec?;
+    let eh = &layout.synthetic.eh;
+    // Every AArch64 and ARM object labels its .eh_frame with a `$d`
+    // mapping symbol, so a scan per label is quadratic in a large link.
+    let at = eh
+        .frags
+        .partition_point(|f| (f.section, u64::from(f.in_off)) < (section, offset));
+    let out_off = eh
+        .frags
+        .get(at)
+        .filter(|f| f.section == section)
+        .map_or(eh.size.saturating_sub(4), |f| f.out_off);
+    Some(layout.sections.outsecs[eh_sec.index()].addr + out_off)
+}
+
 #[derive(Clone, Copy)]
 pub struct GlobalOut<'link> {
     pub symbol: Sym,
@@ -195,6 +221,19 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 // unreferenced by construction; give them address 0.
                 if placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED) {
                     global.value = SymbolValue::ZERO;
+                    return Ok(None);
+                }
+                // compiler-rt's crtend defines a hidden global
+                // __EH_FRAME_LIST_END__ on its .eh_frame terminator.
+                if let Some((section, placement)) = placed
+                    && placement.out_sec == EH_FRAME_SEC
+                    && let Some(address) = eh_frame_label(
+                        self.layout,
+                        bald_input_types::InputSectionId::new(reference.file, section),
+                        symbol.st_value,
+                    )
+                {
+                    global.value = SymbolValue::resolved(address);
                     return Ok(None);
                 }
                 global.value = SymbolValue::resolved(
@@ -655,28 +694,20 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
         let dropped = placed.is_some_and(|(_, placement)| {
             placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
         });
-        // A label inside an input .eh_frame (crtbeginT's __EH_FRAME_BEGIN__,
-        // which static startup code hands to __register_frame_info) names
-        // where that section's records landed in the rebuilt .eh_frame. Left
-        // at zero it is unreachable from a program linked high — LoongArch's
-        // text starts at 0x120000000, beyond a pcalau12i's ±2 GiB.
         if !undefined
             && symbol_type != STT_SECTION
             && let Some((section, placement)) = placed
             && placement.out_sec == EH_FRAME_SEC
-            && let Some(eh_sec) = context.layout.synthetic.eh_sec
+            && let Some(address) = eh_frame_label(
+                context.layout,
+                bald_input_types::InputSectionId::new(
+                    FileId::from_usize_unchecked(file_index),
+                    section,
+                ),
+                symbol.st_value,
+            )
         {
-            let id = bald_input_types::InputSectionId::new(
-                FileId::from_usize_unchecked(file_index),
-                section,
-            );
-            let eh = &context.layout.synthetic.eh;
-            let out_off = eh
-                .frags
-                .iter()
-                .find(|f| f.section == id && u64::from(f.in_off) >= symbol.st_value)
-                .map_or(eh.size.saturating_sub(4), |f| f.out_off);
-            values[index] = SymbolValue::resolved(outsecs[eh_sec.index()].addr + out_off);
+            values[index] = SymbolValue::resolved(address);
         }
         if !undefined && !dropped {
             let value = if CURSOR
