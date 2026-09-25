@@ -3461,6 +3461,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-names",
  "bald-name-table",
+ "rayon",
  "rustc-hash",
 ]
 

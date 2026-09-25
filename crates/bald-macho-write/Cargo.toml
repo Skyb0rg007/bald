@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-name-table = { path = "../bald-name-table" }
 anyhow.workspace = true
+rayon.workspace = true
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
 bald-macho-commands = { path = "../bald-macho-commands" }

@@ -1,0 +1,331 @@
+//! Per-object symbol-table records, built in parallel.
+//!
+//! Everything about an object's debug-map, local and defined symbols except
+//! its string-table offset depends on that object alone. Objects produce
+//! their events concurrently; the builder then interns and appends them in
+//! object order, so the output is exactly what a serial walk writes.
+
+use anyhow::{Context, Result};
+use rayon::prelude::*;
+
+use bald_macho::{N_EXT, N_FUN, N_GSYM, N_OSO, N_SECT, N_SO, S_ATTR_PURE_INSTRUCTIONS};
+use bald_macho_core::Def;
+use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
+use bald_macho_input::MachoObject;
+use bald_macho_names::NameId;
+use rustc_hash::FxHashMap;
+
+use crate::{
+    SymtabInputs, is_exported, is_temporary_name, output_section_number, translate_input_address,
+};
+
+pub(crate) enum Name<'data> {
+    Bytes(&'data [u8]),
+    Owned(String),
+    Named(NameId),
+}
+
+pub(crate) enum Event<'data> {
+    Symbol {
+        name: Name<'data>,
+        n_type: u8,
+        n_sect: u8,
+        n_desc: u16,
+        n_value: u64,
+    },
+    /// A name interned for a symbol that is then left out.
+    Intern(Name<'data>),
+    /// Where a defined name landed, for alias emission.
+    Defined(&'data [u8], u8, u64),
+}
+
+fn symbol<'data>(name: Name<'data>, n_type: u8, n_sect: u8, n_value: u64) -> Event<'data> {
+    Event::Symbol {
+        name,
+        n_type,
+        n_sect,
+        n_desc: 0,
+        n_value,
+    }
+}
+
+/// Each object's events, in object order.
+pub(crate) fn per_object<'data, S: Send>(
+    input: &SymtabInputs<'data>,
+    init: impl Fn() -> S + Sync + Send,
+    events: impl Fn(&mut S, ObjectId, &'data MachoObject<'data>) -> Result<Vec<Event<'data>>>
+    + Sync
+    + Send,
+) -> Result<Vec<Vec<Event<'data>>>> {
+    input
+        .objects
+        .par_iter()
+        .enumerate()
+        .map_init(init, |state, (index, object)| {
+            events(state, ObjectId::from_usize_unchecked(index), object)
+        })
+        .collect()
+}
+
+pub(crate) fn debug_map<'data>(
+    input: &SymtabInputs<'data>,
+    oso_paths: &mut bald_macho_debug::OsoPathResolver,
+    object_id: ObjectId,
+    object: &'data MachoObject<'data>,
+) -> Result<Vec<Event<'data>>> {
+    if object.symbols.iter().any(|symbol| symbol.is_stab()) {
+        forward_debug_map(input, object_id, object)
+    } else if object
+        .sections
+        .iter()
+        .any(|section| section.segname == "__DWARF")
+    {
+        debug_object(input, object_id, object, oso_paths)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+fn forward_debug_map<'data>(
+    input: &SymtabInputs<'data>,
+    object_id: ObjectId,
+    object: &'data MachoObject<'data>,
+) -> Result<Vec<Event<'data>>> {
+    let mut events = Vec::new();
+    for (symbol_index, symbol) in object
+        .symbols
+        .iter()
+        .enumerate()
+        .filter(|(_, symbol)| symbol.is_stab())
+    {
+        let name = object.sym_name(symbol);
+        let interned = Name::Named(
+            input
+                .object_names
+                .get(InputSymbolId::from_indices_unchecked(
+                    object_id.index(),
+                    symbol_index,
+                )),
+        );
+        let mut output = *symbol;
+        match symbol.n_type {
+            N_SO | N_OSO | bald_macho::N_AST => {}
+            N_FUN if name.is_empty() => {}
+            _ => {
+                let Some((section, address)) =
+                    translate_input_address(input, object_id, symbol.n_value)?
+                else {
+                    events.push(Event::Intern(interned));
+                    continue;
+                };
+                output.n_sect = section;
+                output.n_value = address;
+            }
+        }
+        events.push(Event::Symbol {
+            name: interned,
+            n_type: output.n_type,
+            n_sect: output.n_sect,
+            n_desc: output.n_desc,
+            n_value: output.n_value,
+        });
+    }
+    Ok(events)
+}
+
+fn debug_object<'data>(
+    input: &SymtabInputs<'data>,
+    object_id: ObjectId,
+    object: &'data MachoObject<'data>,
+    oso_paths: &mut bald_macho_debug::OsoPathResolver,
+) -> Result<Vec<Event<'data>>> {
+    let source = bald_macho_debug::dwarf_source_path(object).unwrap_or_else(|| object.name.clone());
+    let mut events = vec![symbol(Name::Owned(source), N_SO, 0, 0)];
+    let object_path = oso_paths
+        .resolve(&object.name)
+        .with_context(|| format!("cannot resolve debug object path {}", object.name))?;
+    events.push(Event::Symbol {
+        name: Name::Owned(object_path),
+        n_type: N_OSO,
+        n_sect: 0,
+        n_desc: 1,
+        n_value: 0,
+    });
+
+    let mut symbols_by_section: FxHashMap<InputSectionId, Vec<(u64, SymbolId)>> =
+        FxHashMap::default();
+    for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+        if symbol.is_stab()
+            || !symbol.is_defined_sect()
+            || is_temporary_name(object.sym_name(symbol))
+        {
+            continue;
+        }
+        let symbol_id = SymbolId::from_usize_unchecked(symbol_index);
+        symbols_by_section
+            .entry(object.sym_sect[symbol_id.index()])
+            .or_default()
+            .push((symbol.n_value, symbol_id));
+    }
+    let mut sections: Vec<InputSectionId> = symbols_by_section.keys().copied().collect();
+    sections.sort_unstable();
+    for section_index in sections {
+        let symbols = symbols_by_section
+            .remove(&section_index)
+            .unwrap_or_default();
+        debug_section(
+            input,
+            object_id,
+            object,
+            section_index,
+            symbols,
+            &mut events,
+        )?;
+    }
+    events.push(symbol(Name::Bytes(b""), N_SO, 1, 0));
+    Ok(events)
+}
+
+fn debug_section<'data>(
+    input: &SymtabInputs<'data>,
+    object_id: ObjectId,
+    object: &'data MachoObject<'data>,
+    section_id: InputSectionId,
+    mut symbols: Vec<(u64, SymbolId)>,
+    events: &mut Vec<Event<'data>>,
+) -> Result<()> {
+    let Some(input_section) = object.sections.get(section_id.index()) else {
+        return Ok(());
+    };
+    let Some(placement) = input.placements.get(AtomId::new(object_id, section_id)) else {
+        return Ok(());
+    };
+    symbols.sort_unstable();
+    let is_code = input_section.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
+    for (position, &(value, symbol_id)) in symbols.iter().enumerate() {
+        let name = input
+            .object_names
+            .get(InputSymbolId::new(object_id, symbol_id));
+        let address = input.out_secs[placement.out_sec.index()].addr
+            + placement.offset
+            + (value - input_section.addr);
+        let output_section = output_section_number(input, placement.out_sec)?;
+        if is_code {
+            let end = symbols
+                .get(position + 1)
+                .map(|&(next, _)| next)
+                .unwrap_or(input_section.addr + input_section.size);
+            events.push(symbol(Name::Named(name), N_FUN, output_section, address));
+            events.push(symbol(
+                Name::Bytes(b""),
+                N_FUN,
+                0,
+                end.saturating_sub(value),
+            ));
+        } else if object.symbols[symbol_id.index()].is_ext() {
+            events.push(symbol(Name::Named(name), N_GSYM, output_section, address));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn local_symbols<'data>(
+    input: &SymtabInputs<'data>,
+    object_id: ObjectId,
+    object: &'data MachoObject<'data>,
+) -> Result<Vec<Event<'data>>> {
+    let mut events = Vec::new();
+    for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+        if symbol.is_stab() || !symbol.is_defined_sect() {
+            continue;
+        }
+        let name = object.sym_name(symbol);
+        if (symbol.is_ext() && is_exported(input, name)) || is_temporary_name(name) {
+            continue;
+        }
+        let section_id = object.sym_sect[symbol_index];
+        let Some(placement) = input.placements.get(AtomId::new(object_id, section_id)) else {
+            continue;
+        };
+        let input_section = &object.sections[section_id.index()];
+        let address = input.out_secs[placement.out_sec.index()].addr
+            + placement.offset
+            + (symbol.n_value - input_section.addr);
+        events.push(symbol_named(
+            input,
+            object_id,
+            symbol_index,
+            N_SECT,
+            output_section_number(input, placement.out_sec)?,
+            address,
+        ));
+    }
+    Ok(events)
+}
+
+pub(crate) fn defined_symbols<'data>(
+    input: &SymtabInputs<'data>,
+    object_id: ObjectId,
+    object: &'data MachoObject<'data>,
+) -> Result<Vec<Event<'data>>> {
+    let mut events = Vec::new();
+    for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+        if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
+            continue;
+        }
+        let section_id = object.sym_sect[symbol_index];
+        if symbol.is_weak_def()
+            && !matches!(
+                input.globals.get(&input.object_names.get(InputSymbolId::new(
+                    object_id,
+                    SymbolId::from_usize_unchecked(symbol_index),
+                ))),
+                Some(&Def::Section { obj, sect, value })
+                    if obj == object_id && sect == section_id && value == symbol.n_value
+            )
+        {
+            continue;
+        }
+        let Some(placement) = input.placements.get(AtomId::new(object_id, section_id)) else {
+            continue;
+        };
+        let input_section = &object.sections[section_id.index()];
+        let address = input.out_secs[placement.out_sec.index()].addr
+            + placement.offset
+            + (symbol.n_value - input_section.addr);
+        let name = object.sym_name(symbol);
+        let output_section = output_section_number(input, placement.out_sec)?;
+        // Only alias emission needs the name-to-address map.
+        if !input.aliases.is_empty() {
+            events.push(Event::Defined(name, output_section, address));
+        }
+        if is_exported(input, name) {
+            events.push(symbol_named(
+                input,
+                object_id,
+                symbol_index,
+                N_SECT | N_EXT,
+                output_section,
+                address,
+            ));
+        }
+    }
+    Ok(events)
+}
+
+fn symbol_named<'data>(
+    input: &SymtabInputs<'data>,
+    object_id: ObjectId,
+    symbol_index: usize,
+    n_type: u8,
+    n_sect: u8,
+    n_value: u64,
+) -> Event<'data> {
+    let name = input
+        .object_names
+        .get(InputSymbolId::from_indices_unchecked(
+            object_id.index(),
+            symbol_index,
+        ));
+    symbol(Name::Named(name), n_type, n_sect, n_value)
+}

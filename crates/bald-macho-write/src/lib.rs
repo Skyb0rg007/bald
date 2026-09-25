@@ -4,18 +4,16 @@
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
-use bald_macho::{
-    N_EXT, N_FUN, N_GSYM, N_OSO, N_SECT, N_SO, N_UNDF, Nlist64, REFERENCED_DYNAMICALLY,
-    S_ATTR_PURE_INSTRUCTIONS,
-};
+use bald_macho::{N_EXT, N_SECT, N_UNDF, Nlist64, REFERENCED_DYNAMICALLY};
 use bald_macho_commands::out_sec_number;
 use bald_macho_core::{Def, MachoPlacements, OutSec, matches_symbol_pattern};
 use bald_macho_ids::{
-    AtomId, DylibOrdinal, InputSectionId, InputSymbolId, ObjectId, OutputSectionId, OutputSymbolId,
-    SymbolId,
+    AtomId, DylibOrdinal, InputSectionId, ObjectId, OutputSectionId, OutputSymbolId,
 };
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
+
+mod records;
 
 /// One offset per distinct name in the string table.
 #[derive(Default)]
@@ -248,254 +246,77 @@ impl<'data> SymtabBuilder<'data> {
                 n_value: 0,
             });
         }
-        let mut oso_paths = bald_macho_debug::OsoPathResolver::default();
-        for (object_index, object) in input.objects.iter().enumerate() {
-            let object_id = ObjectId::from_usize_unchecked(object_index);
-            if object.symbols.iter().any(|symbol| symbol.is_stab()) {
-                self.forward_debug_map(input, object_id, object)?;
-            } else if object
-                .sections
-                .iter()
-                .any(|section| section.segname == "__DWARF")
-            {
-                self.write_debug_object(input, object_id, object, &mut oso_paths)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn forward_debug_map(
-        &mut self,
-        input: &SymtabInputs<'data>,
-        object_id: ObjectId,
-        object: &'data MachoObject,
-    ) -> Result<()> {
-        for (symbol_index, symbol) in object
-            .symbols
-            .iter()
-            .enumerate()
-            .filter(|(_, symbol)| symbol.is_stab())
-        {
-            let name = object.sym_name(symbol);
-            let mut output = *symbol;
-            output.n_strx = self.intern_named(
-                input.names,
-                input
-                    .object_names
-                    .get(InputSymbolId::from_indices_unchecked(
-                        object_id.index(),
-                        symbol_index,
-                    )),
-            )?;
-            match symbol.n_type {
-                N_SO | N_OSO | bald_macho::N_AST => {}
-                N_FUN if name.is_empty() => {}
-                _ => {
-                    let Some((section, address)) =
-                        translate_input_address(input, object_id, symbol.n_value)?
-                    else {
-                        continue;
-                    };
-                    output.n_sect = section;
-                    output.n_value = address;
-                }
-            }
-            self.nlists.push(output);
-        }
-        Ok(())
-    }
-
-    fn write_debug_object(
-        &mut self,
-        input: &SymtabInputs<'data>,
-        object_id: ObjectId,
-        object: &'data MachoObject,
-        oso_paths: &mut bald_macho_debug::OsoPathResolver,
-    ) -> Result<()> {
-        let source =
-            bald_macho_debug::dwarf_source_path(object).unwrap_or_else(|| object.name.clone());
-        self.push_symbol(source.as_bytes(), N_SO, 0, 0)?;
-
-        let object_path = oso_paths
-            .resolve(&object.name)
-            .with_context(|| format!("cannot resolve debug object path {}", object.name))?;
-        let n_strx = intern(&mut self.strtab, &mut self.interned, object_path.as_bytes())?;
-        self.nlists.push(Nlist64 {
-            n_strx,
-            n_type: N_OSO,
-            n_sect: 0,
-            n_desc: 1,
-            n_value: 0,
-        });
-
-        let mut symbols_by_section: FxHashMap<InputSectionId, Vec<(u64, SymbolId)>> =
-            FxHashMap::default();
-        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_defined_sect() {
-                continue;
-            }
-            let name = object.sym_name(symbol);
-            if is_temporary_name(name) {
-                continue;
-            }
-            let symbol_id = SymbolId::from_usize_unchecked(symbol_index);
-            symbols_by_section
-                .entry(object.sym_sect[symbol_id.index()])
-                .or_default()
-                .push((symbol.n_value, symbol_id));
-        }
-
-        let mut sections: Vec<InputSectionId> = symbols_by_section.keys().copied().collect();
-        sections.sort_unstable();
-        for section_index in sections {
-            let symbols = symbols_by_section
-                .remove(&section_index)
-                .unwrap_or_default();
-            self.write_debug_section(input, object_id, object, section_index, symbols)?;
-        }
-        self.push_symbol(b"", N_SO, 1, 0)?;
-        Ok(())
-    }
-
-    fn write_debug_section(
-        &mut self,
-        input: &SymtabInputs<'data>,
-        object_id: ObjectId,
-        object: &'data MachoObject,
-        section_id: InputSectionId,
-        mut symbols: Vec<(u64, SymbolId)>,
-    ) -> Result<()> {
-        let section_index = section_id.index();
-        let Some(input_section) = object.sections.get(section_index) else {
-            return Ok(());
-        };
-        let Some(placement) = input.placements.get(AtomId::new(object_id, section_id)) else {
-            return Ok(());
-        };
-        symbols.sort_unstable();
-        let is_code = input_section.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
-        for (position, &(value, symbol_id)) in symbols.iter().enumerate() {
-            let symbol = &object.symbols[symbol_id.index()];
-            let name = input
-                .object_names
-                .get(InputSymbolId::new(object_id, symbol_id));
-            let address = input.out_secs[placement.out_sec.index()].addr
-                + placement.offset
-                + (value - input_section.addr);
-            let output_section = output_section_number(input, placement.out_sec)?;
-            if is_code {
-                let end = symbols
-                    .get(position + 1)
-                    .map(|&(next, _)| next)
-                    .unwrap_or(input_section.addr + input_section.size);
-                self.push_named(input.names, name, N_FUN, output_section, address)?;
-                self.push_symbol(b"", N_FUN, 0, end.saturating_sub(value))?;
-            } else if symbol.is_ext() {
-                self.push_named(input.names, name, N_GSYM, output_section, address)?;
-            }
-        }
-        Ok(())
+        let events = records::per_object(
+            input,
+            bald_macho_debug::OsoPathResolver::default,
+            |oso_paths, object_id, object| records::debug_map(input, oso_paths, object_id, object),
+        )?;
+        self.emit(input.names, events)
     }
 
     fn write_local_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
         if input.discard_locals {
             return Ok(());
         }
-        for (object_index, object) in input.objects.iter().enumerate() {
-            let object_id = ObjectId::from_usize_unchecked(object_index);
-            for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-                if symbol.is_stab() || !symbol.is_defined_sect() {
-                    continue;
+        let events = records::per_object(
+            input,
+            || (),
+            |(), object_id, object| records::local_symbols(input, object_id, object),
+        )?;
+        self.emit(input.names, events)
+    }
+
+    fn write_defined_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
+        let events = records::per_object(
+            input,
+            || (),
+            |(), object_id, object| records::defined_symbols(input, object_id, object),
+        )?;
+        self.emit(input.names, events)
+    }
+
+    /// Intern and append each object's events in object order.
+    fn emit(&mut self, names: &NameTable, events: Vec<Vec<records::Event<'data>>>) -> Result<()> {
+        let count = events.iter().map(Vec::len).sum();
+        self.nlists.reserve(count);
+        self.interned.primary.reserve(count);
+        for event in events.into_iter().flatten() {
+            match event {
+                records::Event::Symbol {
+                    name,
+                    n_type,
+                    n_sect,
+                    n_desc,
+                    n_value,
+                } => {
+                    let n_strx = self.intern_name(names, &name)?;
+                    self.nlists.push(Nlist64 {
+                        n_strx,
+                        n_type,
+                        n_sect,
+                        n_desc,
+                        n_value,
+                    });
                 }
-                let name = object.sym_name(symbol);
-                if (symbol.is_ext() && is_exported(input, name)) || is_temporary_name(name) {
-                    continue;
+                records::Event::Intern(name) => {
+                    self.intern_name(names, &name)?;
                 }
-                let section_id = object.sym_sect[symbol_index];
-                let section_index = section_id.index();
-                let Some(placement) = input.placements.get(AtomId::new(object_id, section_id))
-                else {
-                    continue;
-                };
-                let input_section = &object.sections[section_index];
-                let address = input.out_secs[placement.out_sec.index()].addr
-                    + placement.offset
-                    + (symbol.n_value - input_section.addr);
-                self.push_named(
-                    input.names,
-                    input
-                        .object_names
-                        .get(InputSymbolId::from_indices_unchecked(
-                            object_index,
-                            symbol_index,
-                        )),
-                    N_SECT,
-                    output_section_number(input, placement.out_sec)?,
-                    address,
-                )?;
+                records::Event::Defined(name, section, address) => {
+                    self.defined_at.insert(name, (section, address));
+                }
             }
         }
         Ok(())
     }
 
-    fn write_defined_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
-        for (object_index, object) in input.objects.iter().enumerate() {
-            let object_id = ObjectId::from_usize_unchecked(object_index);
-            for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-                if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
-                    continue;
-                }
-                let section_id = object.sym_sect[symbol_index];
-                let section_index = section_id.index();
-                if symbol.is_weak_def()
-                    && !matches!(
-                        input
-                            .globals
-                            .get(&input
-                                .object_names
-                                .get(InputSymbolId::new(
-                                    object_id,
-                                    SymbolId::from_usize_unchecked(symbol_index),
-                                ))),
-                        Some(&Def::Section { obj, sect, value })
-                            if obj == object_id
-                                && sect == section_id
-                                && value == symbol.n_value
-                    )
-                {
-                    continue;
-                }
-                let Some(placement) = input.placements.get(AtomId::new(object_id, section_id))
-                else {
-                    continue;
-                };
-                let input_section = &object.sections[section_index];
-                let address = input.out_secs[placement.out_sec.index()].addr
-                    + placement.offset
-                    + (symbol.n_value - input_section.addr);
-                let name = object.sym_name(symbol);
-                let output_section = output_section_number(input, placement.out_sec)?;
-                // Only alias emission needs the name-to-address map.
-                if !input.aliases.is_empty() {
-                    self.defined_at.insert(name, (output_section, address));
-                }
-                if is_exported(input, name) {
-                    self.push_named(
-                        input.names,
-                        input
-                            .object_names
-                            .get(InputSymbolId::from_indices_unchecked(
-                                object_index,
-                                symbol_index,
-                            )),
-                        N_SECT | N_EXT,
-                        output_section,
-                        address,
-                    )?;
-                }
+    fn intern_name(&mut self, names: &NameTable, name: &records::Name<'_>) -> Result<u32> {
+        match name {
+            records::Name::Bytes(bytes) => intern(&mut self.strtab, &mut self.interned, bytes),
+            records::Name::Owned(text) => {
+                intern(&mut self.strtab, &mut self.interned, text.as_bytes())
             }
+            records::Name::Named(id) => self.intern_named(names, *id),
         }
-        Ok(())
     }
 
     fn write_common_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
