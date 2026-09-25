@@ -238,7 +238,9 @@ impl UnwindLayout {
 /// that is already optional, so a section we cannot parse should cost missing
 /// entries, not the link.
 pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<(u64, u32)> {
-    // FDE pointer encoding per CIE, by the CIE's offset in the section.
+    // FDE pointer encoding per CIE, by the CIE's offset in the section, in
+    // section order. Mach-O keeps one CIE per object, so a large link has
+    // thousands: FDEs find theirs by binary search.
     let mut cie_enc: Vec<(usize, u8)> = Vec::new();
     let mut out: Vec<(u64, u32)> = Vec::new();
     for entry in bald_eh_frame_read::records(eh) {
@@ -265,7 +267,8 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<(u64, u32)> {
             let cie_distance = usize::try_from(record.id()).ok();
             let cie_at = cie_distance.and_then(|distance| record.id_offset().checked_sub(distance));
             if let Some(cie_at) = cie_at
-                && let Some(&(_, enc)) = cie_enc.iter().find(|&&(o, _)| o == cie_at)
+                && let Ok(index) = cie_enc.binary_search_by_key(&cie_at, |&(o, _)| o)
+                && let Some(&(_, enc)) = cie_enc.get(index)
             {
                 let at = record.id_offset() + 4;
                 if let Some(func) = read_encoded(eh, at, enc, eh_addr) {
