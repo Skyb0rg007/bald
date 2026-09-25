@@ -37,7 +37,13 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
         object_names,
         demangle,
     } = input;
-    let mut globals = defined_symbols(objects, object_names, demangle)?;
+    // Weak imports read only the objects' references, so they are found
+    // while definitions resolve.
+    let (globals, weak_imports) = rayon::join(
+        || defined_symbols(objects, object_names, demangle),
+        || weak_imports(objects, weak_dylibs, import_ordinal, object_names),
+    );
+    let mut globals = globals?;
     globals
         .entry(names.intern_unchecked(b"___dso_handle"))
         .or_insert(Def::Common { addr: base });
@@ -49,7 +55,6 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
     globals.entry(header).or_insert(Def::Common { addr: base });
     let commons = common_symbols(objects, &globals, object_names);
     let alias_common_targets = resolve_aliases(aliases, &commons, &mut globals, names, demangle)?;
-    let weak_imports = weak_imports(objects, weak_dylibs, import_ordinal, object_names);
     Ok(Plan {
         globals,
         commons,
@@ -63,42 +68,53 @@ fn defined_symbols(
     object_names: &ObjectNames,
     demangle: bool,
 ) -> Result<FxHashMap<NameId, Def>> {
-    let definitions = objects
-        .iter()
-        .flat_map(|object| &object.symbols)
-        .filter(|symbol| !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect())
-        .count();
+    use rayon::prelude::*;
+    // Each object's external definitions, found in parallel; the merge
+    // below stays in object order, so which definition wins is unchanged.
+    let per_object: Vec<Vec<(NameId, Def, bool, usize)>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(object_index, object)| {
+            (object.symbols.iter().enumerate())
+                .filter(|(_, symbol)| {
+                    !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect()
+                })
+                .map(|(symbol_index, symbol)| {
+                    let name = object_names.get(InputSymbolId::from_indices_unchecked(
+                        object_index,
+                        symbol_index,
+                    ));
+                    let definition = Def::Section {
+                        obj: ObjectId::from_usize_unchecked(object_index),
+                        sect: object.sym_sect[symbol_index],
+                        value: symbol.n_value,
+                    };
+                    (name, definition, symbol.is_weak_def(), symbol_index)
+                })
+                .collect()
+        })
+        .collect();
+    let definitions = per_object.iter().map(Vec::len).sum();
     let mut globals = FxHashMap::with_capacity_and_hasher(definitions, Default::default());
     let mut weak_defs: FxHashSet<NameId> = FxHashSet::default();
-    for (object_index, object) in objects.iter().enumerate() {
-        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
-                continue;
-            }
-            let name_bytes = object.sym_name(symbol);
-            let name = object_names.get(InputSymbolId::from_indices_unchecked(
-                object_index,
-                symbol_index,
-            ));
-            let definition = Def::Section {
-                obj: ObjectId::from_usize_unchecked(object_index),
-                sect: object.sym_sect[symbol_index],
-                value: symbol.n_value,
-            };
-            match globals.get(&name) {
-                Some(_) if symbol.is_weak_def() => {}
-                Some(_) if weak_defs.remove(&name) => {
-                    globals.insert(name, definition);
+    for (object, list) in objects.iter().zip(&per_object) {
+        for &(name, definition, weak, symbol_index) in list {
+            match globals.entry(name) {
+                std::collections::hash_map::Entry::Occupied(_) if weak => {}
+                std::collections::hash_map::Entry::Occupied(mut entry)
+                    if weak_defs.remove(&name) =>
+                {
+                    entry.insert(definition);
                 }
-                Some(_) => bail!(
+                std::collections::hash_map::Entry::Occupied(_) => bail!(
                     "duplicate symbol: {}",
-                    diagnostic_symbol(name_bytes, demangle)
+                    diagnostic_symbol(object.sym_name(&object.symbols[symbol_index]), demangle)
                 ),
-                None => {
-                    if symbol.is_weak_def() {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    if weak {
                         weak_defs.insert(name);
                     }
-                    globals.insert(name, definition);
+                    entry.insert(definition);
                 }
             }
         }
@@ -111,23 +127,31 @@ fn common_symbols(
     globals: &FxHashMap<NameId, Def>,
     object_names: &ObjectNames,
 ) -> FxHashMap<NameId, (u64, u32)> {
-    let mut commons = FxHashMap::default();
-    for (object_index, object) in objects.iter().enumerate() {
-        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if !symbol.is_common() {
-                continue;
-            }
-            let name = object_names.get(InputSymbolId::from_indices_unchecked(
-                object_index,
-                symbol_index,
-            ));
-            if globals.contains_key(&name) {
-                continue;
-            }
-            let entry = commons.entry(name).or_insert((0, 0));
-            entry.0 = entry.0.max(symbol.n_value);
-            entry.1 = entry.1.max(symbol.comm_align());
-        }
+    use rayon::prelude::*;
+    // Each name keeps its largest size and alignment, whatever the order,
+    // so objects are scanned in parallel.
+    let found: Vec<Vec<(NameId, u64, u32)>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(object_index, object)| {
+            (object.symbols.iter().enumerate())
+                .filter(|(_, symbol)| symbol.is_common())
+                .filter_map(|(symbol_index, symbol)| {
+                    let name = object_names.get(InputSymbolId::from_indices_unchecked(
+                        object_index,
+                        symbol_index,
+                    ));
+                    (!globals.contains_key(&name))
+                        .then(|| (name, symbol.n_value, symbol.comm_align()))
+                })
+                .collect()
+        })
+        .collect();
+    let mut commons: FxHashMap<NameId, (u64, u32)> = FxHashMap::default();
+    for (name, size, align) in found.into_iter().flatten() {
+        let entry = commons.entry(name).or_insert((0, 0));
+        entry.0 = entry.0.max(size);
+        entry.1 = entry.1.max(align);
     }
     commons
 }
@@ -201,11 +225,12 @@ fn weak_imports(
     // A name is weakly imported when every reference to it is weak. Most
     // links have no weak references at all, so gather those first and only
     // then strike the names some other reference needs strongly.
+    use rayon::prelude::*;
     let references = |weak_reference: bool| {
         objects
-            .iter()
+            .par_iter()
             .enumerate()
-            .flat_map(move |(object_index, object)| {
+            .flat_map_iter(move |(object_index, object)| {
                 object
                     .symbols
                     .iter()
@@ -226,7 +251,7 @@ fn weak_imports(
     };
     let mut weak: FxHashSet<NameId> = references(true).collect();
     if !weak.is_empty() {
-        for name in references(false) {
+        for name in references(false).collect::<Vec<_>>() {
             weak.remove(&name);
         }
     }
