@@ -97,7 +97,8 @@ pub fn prepare<'link>(
     let mode = OutputMode::resolve(opts.kind, !dylibs.is_empty());
     let dylib = mode.is_dylib_like();
     let base = mode.base();
-    let mut names = NameTable::default();
+    // Most symbols repeat a name; half the count bounds a large link's names.
+    let mut names = NameTable::with_capacity(total_symbols / 2);
     let mut object_names = ObjectNames::with_capacity(objects.len(), total_symbols);
     for object in &objects {
         object_names.start_object();

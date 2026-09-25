@@ -56,16 +56,34 @@ pub struct NameTable {
     ids: HashTable<NameId>,
 }
 
+/// Every name's bytes, back to back in one allocation.
 #[derive(Default)]
 struct NameStorage {
-    names: Vec<Box<[u8]>>,
+    bytes: Vec<u8>,
+    /// `ends[i]` is where name `i` ends in `bytes`.
+    ends: Vec<usize>,
     hashes: Vec<u64>,
+}
+
+impl NameStorage {
+    #[inline]
+    fn get(&self, index: usize) -> &[u8] {
+        let start = index.checked_sub(1).map_or(0, |previous| self.ends[previous]);
+        &self.bytes[start..self.ends[index]]
+    }
+
+    #[inline]
+    fn push(&mut self, name: &[u8], hash: u64) {
+        self.bytes.extend_from_slice(name);
+        self.ends.push(self.bytes.len());
+        self.hashes.push(hash);
+    }
 }
 
 impl bald_name_table::NameEntry<NameStorage> for NameId {
     type Id = Self;
     fn name<'a>(&'a self, storage: &'a NameStorage) -> &'a [u8] {
-        &storage.names[self.index()]
+        storage.get(self.index())
     }
     fn hash(&self, storage: &NameStorage) -> u64 {
         storage.hashes[self.index()]
@@ -125,6 +143,18 @@ impl ObjectNames {
 }
 
 impl NameTable {
+    /// A table with room for `names` distinct names before it grows.
+    pub fn with_capacity(names: usize) -> Self {
+        Self {
+            storage: NameStorage {
+                bytes: Vec::new(),
+                ends: Vec::with_capacity(names),
+                hashes: Vec::with_capacity(names),
+            },
+            ids: HashTable::with_capacity(names),
+        }
+    }
+
     #[inline]
     pub fn intern_unchecked(&mut self, name: &[u8]) -> NameId {
         let hash = name_hash(name);
@@ -141,8 +171,7 @@ impl NameTable {
             name,
             |storage, name, next| {
                 let id = NameId::from_usize_unchecked(next);
-                storage.names.push(name.into());
-                storage.hashes.push(hash);
+                storage.push(name, hash);
                 Some(id)
             },
         )
@@ -160,8 +189,7 @@ impl NameTable {
             name,
             |storage, name, next| {
                 let id = NameId(u32::try_from(next).ok()?);
-                storage.names.push(name.into());
-                storage.hashes.push(hash);
+                storage.push(name, hash);
                 Some(id)
             },
         )
@@ -180,17 +208,17 @@ impl NameTable {
 
     #[inline]
     pub fn get(&self, id: NameId) -> &[u8] {
-        &self.storage.names[id.index()]
+        self.storage.get(id.index())
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.storage.names.len()
+        self.storage.ends.len()
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.storage.names.is_empty()
+        self.storage.ends.is_empty()
     }
 }
 
