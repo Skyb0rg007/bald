@@ -277,6 +277,7 @@ impl Drop for StorageOwnerInner {
 /// per input file), and the borrow-flag bookkeeping plus the take/split_at
 /// slice reconstruction measured ~50 instructions per call — for a pointer
 /// bump. `Cell<*mut u8>` gets the fast path down to load/compare/store.
+#[cfg(target_os = "linux")]
 mod exit;
 
 pub struct AlignArena {

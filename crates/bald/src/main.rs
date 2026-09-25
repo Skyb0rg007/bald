@@ -833,6 +833,19 @@ fn link<'arg: 'link, 'link>(
             "a linker script's SECTIONS command is an ELF feature; this link is not ELF",
         ));
     }
+    // --be8/--be32 choose a big-endian ARM ELF image's form; no Mach-O or
+    // COFF image has one.
+    if let Some(be8) = args.elf.optimization.arm_be8
+        && input_format != InputFormat::Elf
+    {
+        return Err(bald_error::message(
+            ErrorKind::InvalidInvocation,
+            format!(
+                "--be{} applies to big-endian ARM ELF only; this link is {input_format:?}",
+                if be8 { 8 } else { 32 }
+            ),
+        ));
+    }
     match input_format {
         InputFormat::Macho => {
             let request = bald_macho_driver::LinkRequest {

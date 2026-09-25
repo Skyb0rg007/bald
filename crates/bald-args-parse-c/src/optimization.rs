@@ -30,6 +30,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.optimization.balanced_order.startup_compression = false
         }
         "--verbose-bp-section-orderer" => state.optimization.balanced_order.verbose = true,
+        s if s == "--bp-compression-sort-section"
+            || s.starts_with("--bp-compression-sort-section=") =>
+        {
+            bail!(
+                "--bp-compression-sort-section is not implemented: bald's balanced \
+                 partitioning groups sections only by --bp-compression-sort's kinds"
+            )
+        }
         s if s == "--bp-compression-sort" || s.starts_with("--bp-compression-sort=") => {
             use bald_balanced_order_types::Compression;
             let value = match s.split_once('=') {

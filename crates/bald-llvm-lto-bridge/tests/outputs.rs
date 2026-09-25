@@ -111,7 +111,8 @@ fn filesystem_errors_are_returned() {
     );
 }
 
-#[cfg(unix)]
+// APFS stores only UTF-8 names, so macOS cannot create the module's file.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn preserves_non_utf8_module_paths() {
     use std::os::unix::ffi::OsStrExt;

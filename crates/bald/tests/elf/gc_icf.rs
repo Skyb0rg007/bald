@@ -1200,6 +1200,22 @@ fn icf_deep_chains_converge_without_losing_valid_folds() {
 
 #[test]
 fn icf_target_fields_keep_registers_and_implicit_addends() {
+    let available = |program: &str| {
+        Command::new(program)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    };
+    if !available("clang") || !available(readelf()) {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    // Apple's clang registers no RISC-V backend.
+    let registered = Command::new("clang")
+        .arg("-print-targets")
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default();
     for (target, first, different) in [
         (
             "x86_64-linux-gnu",
@@ -1222,6 +1238,18 @@ fn icf_target_fields_keep_registers_and_implicit_addends() {
             "lui a1, %hi(datum)\nret",
         ),
     ] {
+        let backend = match target.split('-').next().unwrap() {
+            "x86_64" => "x86-64",
+            "i386" => "x86",
+            other => other,
+        };
+        if !registered
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some(backend))
+        {
+            eprintln!("skipping: clang has no {backend} backend");
+            continue;
+        }
         let mut t = TestDir::new();
         let mut source = String::new();
         for (name, body) in [("a", first), ("b", different), ("c", first)] {

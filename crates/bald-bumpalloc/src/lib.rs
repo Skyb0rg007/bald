@@ -123,8 +123,8 @@ fn magazine_size(size: usize) -> bool {
 #[inline]
 pub fn configure_one_shot_process() {
     // glibc can mmap large allocations and trim freed heap pages. Retaining
-    // them until exit avoids refaulting work buffers (other platforms: as is).
-    #[cfg(target_os = "linux")]
+    // them until exit avoids refaulting work buffers (other libcs: as is).
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {
         libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 30);
         libc::mallopt(libc::M_TRIM_THRESHOLD, i32::MAX);

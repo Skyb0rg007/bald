@@ -16,7 +16,8 @@ calls out of branch range. Objects are compiled with -ffunction-sections,
 Hosted targets link through the target compiler driver's own ld command
 line (captured with -###), so crt files, libc and libgcc are the real ones,
 and main prints a checksum that bench-cross-elf.py --verify compares
-between linkers. --freestanding (automatic for targets without a hosted
+between linkers. --cc replaces the target's compiler, for example with
+clang --target=... on a macOS host. --freestanding (automatic for targets without a hosted
 toolchain) emits `-m EMULATION` command lines with local TLS runtime stubs;
 those outputs are timed but not run.
 
@@ -199,7 +200,7 @@ def run(command: list[str]) -> None:
 
 def generate(directory: Path, target: str, a: argparse.Namespace) -> dict:
     config = TARGETS[target]
-    cc = shlex.split(config['cc'])
+    cc = a.cc or shlex.split(config['cc'])
     if shutil.which(cc[0]) is None:
         sys.exit(f'{cc[0]} not found')
     hosted = not a.freestanding and config.get('hosted', False)
@@ -280,6 +281,9 @@ def parse(argv=None) -> argparse.Namespace:
     parser.add_argument('--pads', type=int, default=0, help='number of padded units')
     parser.add_argument('--freestanding', action='store_true', help='link with -m instead of the libc driver')
     parser.add_argument('--no-debug', action='store_true', help='omit -g')
+    parser.add_argument('--cc', type=shlex.split,
+                        help='C compiler command replacing the target default, e.g. '
+                             '"clang --target=x86_64-linux-gnu" on a host without cross GCC')
     parser.add_argument('--cflags', default='', type=shlex.split,
                         help='extra compiler flags, e.g. "-fcf-protection" or "-mbranch-protection=standard"')
     return parser.parse_args(argv)

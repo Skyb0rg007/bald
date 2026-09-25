@@ -113,6 +113,7 @@ pub fn plan(symbols: &[(&[u8], CuVector)]) -> Result<Plan> {
 
 fn place(hashes: &[u32], table_size: usize, mask: u32) -> Vec<u32> {
     let mut slots = vec![0u32; table_size];
+    #[cfg(target_arch = "x86_64")]
     const AHEAD: usize = 16;
     for (i, &hash) in hashes.iter().enumerate() {
         #[cfg(target_arch = "x86_64")]

@@ -78,7 +78,10 @@ fn native_lto_comdat_rules_match_emitted_coff() {
     };
     let clang = bin.join("clang");
     let readobj = bin.join("llvm-readobj");
-    let lld = bin.join("lld-link");
+    // Homebrew installs LLD in its own prefix, beside no llvm-config.
+    let lld = Some(bin.join("lld-link"))
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| PathBuf::from("lld-link"));
     let bald = Path::new(env!("CARGO_BIN_EXE_bald"));
     let root = tempfile::tempdir().unwrap();
     let session = Session::open(&lib).unwrap();
