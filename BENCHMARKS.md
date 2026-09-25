@@ -221,6 +221,30 @@ That is 2.2--2.3x against the fastest alternative and 2.5--2.6x against LLD.
 An older 11.8 ms headline reused an existing output inode and was withdrawn.
 The unchanged-input null-link path remains separate at roughly 3 ms median.
 
+### ELF cross-links on macOS against Mold
+
+Homebrew Mold 2.41 has no Mach-O backend on macOS, but it runs there as an ELF
+cross-linker. On 2026-09-25, on an Apple M4 (4P+6E, APFS), `bench-cross-elf.py`
+timed 11 order-balanced rounds of fresh `--no-fork` links with `BALD_CACHE=0`
+and default thread policies. The synthetic corpora are freestanding
+`generate-cross-elf-corpus.py --cc "clang --target=..."` workloads. The Rust rows
+replay Bald's own debug build for `*-unknown-linux-musl` (static-pie x86-64,
+static aarch64; ~0.7 GB output, full DWARF). Outputs were checked structurally,
+not executed. Medians, with Mold/Bald ratio and bootstrap 95% interval:
+
+| Workload | Bald | Mold | Mold/Bald |
+|---|---:|---:|---:|
+| x86-64 static / pie / shared / dyn | 16.3 / 16.2 / 20.1 / 3.6 ms | 43.1 / 43.4 / 50.8 / 18.6 ms | 2.66 / 2.69 / 2.51 / 5.11 |
+| aarch64 static / pie / shared / dyn | 18.5 / 18.9 / 23.9 / 3.7 ms | 54.0 / 54.3 / 64.7 / 18.9 ms | 2.90 / 2.86 / 2.71 / 5.06 |
+| riscv64 static / pie / shared / dyn | 31.9 / 31.9 / 33.7 / 3.8 ms | 76.2 / 75.8 / 82.6 / 19.0 ms | 2.41 / 2.37 / 2.45 / 4.95 |
+| Rust debug, x86-64 | 594 ms | 705 ms | 1.18 [1.13, 1.30] |
+| Rust debug, aarch64 | 604 ms | 670 ms | 1.11 [1.08, 1.15] |
+
+Every interval excludes 1. Before this round, Bald lost the aarch64 Rust link
+(0.66). Each AArch64 object's `.eh_frame` `$d` mapping symbol was resolved by a
+linear scan over every output frame, a quadratic 220 ms. Output writing is now
+about half of either large link for both linkers.
+
 Mac source comparisons use a 0.5% cumulative slowdown budget per workload,
 with simultaneous 95% bounds and A/A equivalence controls. The exploratory
 optimization campaign did not establish that bound across its workload set;
