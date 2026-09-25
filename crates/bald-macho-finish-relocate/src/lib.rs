@@ -49,28 +49,34 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
         use rayon::prelude::*;
         let view = bald_parallel_write::SharedMut::new(output);
         let view = &view;
-        let mut jobs: Vec<(ObjectId, InputSectionId, Placement)> = Vec::new();
-        for (object_index, object) in objects.iter().enumerate() {
-            for (section_index, section) in object.sections.iter().enumerate() {
-                let atom = AtomId::from_indices_unchecked(object_index, section_index);
-                let Some(placement) = placements.get(atom) else {
-                    continue;
-                };
-                if sections[placement.out_sec.index()].zerofill || section.relocs.is_empty() {
-                    continue;
-                }
-                // A folded atom shares its representative's bytes and must not
-                // schedule a second writer for that range.
-                if folds.contains_key(&atom) {
-                    continue;
-                }
-                jobs.push((
-                    ObjectId::from_usize_unchecked(object_index),
-                    InputSectionId::from_usize_unchecked(section_index),
-                    placement,
-                ));
-            }
-        }
+        let jobs: Vec<(ObjectId, InputSectionId, Placement)> = objects
+            .par_iter()
+            .enumerate()
+            .flat_map_iter(|(object_index, object)| {
+                object
+                    .sections
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(section_index, section)| {
+                        let atom = AtomId::from_indices_unchecked(object_index, section_index);
+                        let placement = placements.get(atom)?;
+                        if sections[placement.out_sec.index()].zerofill || section.relocs.is_empty()
+                        {
+                            return None;
+                        }
+                        // A folded atom shares its representative's bytes and must
+                        // not schedule a second writer for that range.
+                        if folds.contains_key(&atom) {
+                            return None;
+                        }
+                        Some((
+                            ObjectId::from_usize_unchecked(object_index),
+                            InputSectionId::from_usize_unchecked(section_index),
+                            placement,
+                        ))
+                    })
+            })
+            .collect();
         let section_index = bald_macho_reloc_target::SectionIndex::new(objects);
         let context = RelocContext {
             sections: &section_index,
