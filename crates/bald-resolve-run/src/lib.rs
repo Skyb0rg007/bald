@@ -680,11 +680,16 @@ pub fn resolve_finish<'link>(
         .par_iter()
         .enumerate()
         .filter_map(|(index, global)| {
+            // Only a definition can be a default version; skip scanning the
+            // names of the rest.
+            if global.rank == RANK_UNDEF {
+                return None;
+            }
             let at = memchr::memchr(b'@', global.name)?;
             if global.name.get(at + 1) != Some(&b'@') {
                 return None;
             }
-            (global.rank != RANK_UNDEF).then_some((
+            Some((
                 GlobalId::from_usize_unchecked(index),
                 global.name,
                 at,

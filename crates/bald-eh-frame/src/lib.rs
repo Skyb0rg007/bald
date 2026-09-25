@@ -221,8 +221,21 @@ pub fn collect<'link>(
                 .with_context(|| format!("{}: bad .eh_frame", obj.name))
         })
         .collect();
-    let mut parsed = parsed.into_iter().collect::<Result<Vec<_>>>()?;
+    let parsed = parsed.into_iter().collect::<Result<Vec<_>>>()?;
+    let records: usize = parsed.iter().map(|(recs, _)| recs.len()).sum();
+    if !bald_performance_policy::unwind::PRODUCTION.parallel_fragments(records) {
+        return collect_serial(&sections, parsed);
+    }
 
+    collect_parallel(&sections, parsed)
+}
+
+/// The fragment list built in parallel: per-section counts, a serial plan
+/// over CIEs only, then each section's fragments into its own slice.
+fn collect_parallel<'link>(
+    sections: &[InputSectionId],
+    mut parsed: Vec<(Vec<Rec>, Vec<CieKey<'link>>)>,
+) -> Result<EhFrames> {
     // Records keep section order. Only CIE deduplication is order-dependent,
     // and each section has few CIEs: count every section's FDEs in parallel,
     // assign fragment indices and offsets with a serial walk over CIEs only,
@@ -315,7 +328,7 @@ pub fn collect<'link>(
     }
     let written = slots
         .into_par_iter()
-        .zip(&sections)
+        .zip(sections)
         .zip(&parsed)
         .zip(&plans)
         .map(|(((slot, &section), (recs, _)), plan)| -> Result<()> {
@@ -367,6 +380,68 @@ pub fn collect<'link>(
         size,
         fde_count,
     };
+    if !eh.frags.is_empty() {
+        eh.size += 4; // null terminator record
+    }
+    Ok(eh)
+}
+
+/// The fragment list in one pass over every section's records, for links
+/// too small to repay the parallel count/plan/emit passes. Produces the same
+/// fragments: CIEs deduplicated in record order, each FDE owned by the latest
+/// preceding CIE at its payload offset.
+fn collect_serial<'link>(
+    sections: &[InputSectionId],
+    parsed: Vec<(Vec<Rec>, Vec<CieKey<'link>>)>,
+) -> Result<EhFrames> {
+    let mut cie_dedup: FxHashMap<CieKey<'link>, EhFrameFragmentId> = FxHashMap::default();
+    let mut eh = EhFrames::default();
+    // This section's CIEs so far: input offset and fragment.
+    let mut local_cies: Vec<(u32, EhFrameFragmentId)> = Vec::new();
+    for (&section, (recs, keys)) in sections.iter().zip(parsed) {
+        let mut keys: Vec<Option<CieKey<'link>>> = keys.into_iter().map(Some).collect();
+        local_cies.clear();
+        for rec in recs {
+            let kind = if rec.is_cie {
+                let key = keys
+                    .get_mut(rec.payload as usize)
+                    .and_then(Option::take)
+                    .context("CIE record has no deduplication key")?;
+                match cie_dedup.entry(key) {
+                    std::collections::hash_map::Entry::Occupied(e) => {
+                        local_cies.push((rec.in_off, *e.get()));
+                        continue;
+                    }
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        let idx = EhFrameFragmentId::try_from_usize(eh.frags.len())
+                            .context("too many rebuilt .eh_frame records")?;
+                        e.insert(idx);
+                        local_cies.push((rec.in_off, idx));
+                        FragKind::Cie
+                    }
+                }
+            } else {
+                let cie = local_cies
+                    .iter()
+                    .find(|&&(in_off, _)| in_off == rec.payload)
+                    .map(|&(_, idx)| idx)
+                    .with_context(|| format!("FDE at {}: CIE not found", rec.in_off))?;
+                eh.fde_count += 1;
+                FragKind::Fde {
+                    cie,
+                    pc_enc: rec.pc_enc,
+                }
+            };
+            eh.frags.push(Frag {
+                section,
+                in_off: rec.in_off,
+                len: rec.len,
+                out_off: eh.size,
+                kind,
+            });
+            eh.size += u64::from(rec.len);
+        }
+    }
     if !eh.frags.is_empty() {
         eh.size += 4; // null terminator record
     }
@@ -614,5 +689,94 @@ mod tests {
 
         let error = parse_cie_fde_enc(&cie, 8).unwrap_err();
         assert!(error.to_string().contains("truncated"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod fragment_tests {
+    use super::*;
+
+    fn cie(in_off: u32, len: u32, key: u32) -> Rec {
+        Rec {
+            in_off,
+            len,
+            payload: key,
+            pc_enc: 0,
+            is_cie: true,
+        }
+    }
+
+    fn fde(in_off: u32, len: u32, cie_off: u32, pc_enc: u8) -> Rec {
+        Rec {
+            in_off,
+            len,
+            payload: cie_off,
+            pc_enc,
+            is_cie: false,
+        }
+    }
+
+    fn key(bytes: &'static [u8]) -> CieKey<'static> {
+        CieKey {
+            bytes,
+            relocs: Vec::new(),
+        }
+    }
+
+    fn parsed() -> Vec<(Vec<Rec>, Vec<CieKey<'static>>)> {
+        vec![
+            (
+                vec![cie(0, 20, 0), fde(20, 24, 0, 0x1b), fde(44, 32, 0, 0x1b)],
+                vec![key(b"cie-a")],
+            ),
+            // A duplicate CIE, then a new one owning the last FDE.
+            (
+                vec![
+                    cie(0, 20, 0),
+                    fde(20, 24, 0, 0x1b),
+                    cie(44, 28, 1),
+                    fde(72, 16, 44, 0x03),
+                ],
+                vec![key(b"cie-a"), key(b"cie-b")],
+            ),
+        ]
+    }
+
+    #[test]
+    fn serial_and_parallel_fragment_lists_agree() {
+        let sections = [
+            InputSectionId::from_usize_unchecked(0, 3),
+            InputSectionId::from_usize_unchecked(1, 5),
+        ];
+        let serial = collect_serial(&sections, parsed()).unwrap();
+        let parallel = collect_parallel(&sections, parsed()).unwrap();
+        // File, input offset, length, output offset and owning CIE/encoding.
+        type Flat = (usize, u32, u32, u64, Option<(usize, u8)>);
+        let flat = |eh: &EhFrames| -> Vec<Flat> {
+            eh.frags
+                .iter()
+                .map(|frag| {
+                    let fde = match frag.kind {
+                        FragKind::Cie => None,
+                        FragKind::Fde { cie, pc_enc } => Some((cie.index(), pc_enc)),
+                    };
+                    (
+                        frag.section.file().index(),
+                        frag.in_off,
+                        frag.len,
+                        frag.out_off,
+                        fde,
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(flat(&serial), flat(&parallel));
+        assert_eq!(
+            (serial.size, serial.fde_count),
+            (parallel.size, parallel.fde_count)
+        );
+        // Six fragments: the second section's first CIE deduplicates away.
+        assert_eq!(serial.frags.len(), 6);
+        assert_eq!(serial.fde_count, 4);
     }
 }

@@ -616,6 +616,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-parallel-write",
+ "bald-performance-policy",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
