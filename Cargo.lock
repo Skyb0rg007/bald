@@ -3086,6 +3086,7 @@ dependencies = [
  "bald-macho-loh",
  "bald-macho-names",
  "bald-macho-reloc",
+ "bald-macho-reloc-target",
  "bald-macho-unwind",
  "bald-macho-unwind-write",
  "bald-output-field",

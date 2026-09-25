@@ -19,7 +19,7 @@ use bald_macho_core::{
 use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
-use bald_macho_reloc_target::{RelocTargetContext, addr_in_object, reloc_target, section_in_addr};
+use bald_macho_reloc_target::{RelocTargetContext, reloc_target, section_in_addr};
 
 /// Link-wide tables shared by every per-section relocation job.
 #[derive(Clone, Copy)]
@@ -31,6 +31,7 @@ pub struct RelocContext<'a> {
     pub globals: &'a FxHashMap<NameId, Def>,
     pub imports: &'a Imports,
     pub demangle: bool,
+    pub sections: &'a bald_macho_reloc_target::SectionIndex<'a>,
 }
 
 use bald_macho_loh::*;
@@ -224,7 +225,10 @@ pub fn apply_relocs_arm64(
             && !(sym.is_weak_def() && sym.is_ext())
         {
             let want = (sym.n_value as i64 + addend) as u64;
-            if let Some(a) = addr_in_object(out_secs, placements, objects, oi, want) {
+            if let Some(a) = context
+                .sections
+                .addr_in_object(out_secs, placements, oi, want)
+            {
                 s = a;
             }
         }
@@ -280,7 +284,10 @@ pub fn apply_relocs_arm64(
                     && !(sym.is_weak_def() && sym.is_ext())
                 {
                     let want = sym.n_value.wrapping_add(implicit);
-                    if let Some(a) = addr_in_object(out_secs, placements, objects, oi, want) {
+                    if let Some(a) = context
+                        .sections
+                        .addr_in_object(out_secs, placements, oi, want)
+                    {
                         v = a;
                     }
                 }

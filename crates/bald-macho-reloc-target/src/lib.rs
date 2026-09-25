@@ -37,6 +37,51 @@ pub fn section_out_addr(
     Some(out_secs[pl.out_sec.index()].addr + pl.offset)
 }
 
+/// Each object's nonempty sections as `(start, end, index)`, by address,
+/// built on the object's first lookup. An object's sections never overlap,
+/// so a value lies in at most one.
+pub struct SectionIndex<'a> {
+    objects: &'a [MachoObject<'a>],
+    ranges: Vec<std::sync::OnceLock<Vec<(u64, u64, usize)>>>,
+}
+
+impl<'a> SectionIndex<'a> {
+    pub fn new(objects: &'a [MachoObject<'a>]) -> Self {
+        Self {
+            objects,
+            ranges: objects.iter().map(|_| std::sync::OnceLock::new()).collect(),
+        }
+    }
+
+    /// `addr_in_object`, by binary search.
+    pub fn addr_in_object(
+        &self,
+        out_secs: &[OutSec],
+        placements: &MachoPlacements,
+        oi: ObjectId,
+        value: u64,
+    ) -> Option<u64> {
+        let ranges = self.ranges.get(oi.index())?.get_or_init(|| {
+            let object = &self.objects[oi.index()];
+            let mut ranges: Vec<_> = (object.sections.iter().enumerate())
+                .filter(|(_, sec)| sec.size > 0)
+                .map(|(si, sec)| (sec.addr, sec.addr.saturating_add(sec.size), si))
+                .collect();
+            ranges.sort_unstable();
+            ranges
+        });
+        let at = ranges
+            .partition_point(|&(start, _, _)| start <= value)
+            .checked_sub(1)?;
+        let (start, end, si) = ranges[at];
+        if value >= end {
+            return None;
+        }
+        let pl = placements.get(AtomId::new(oi, InputSectionId::from_usize_unchecked(si)))?;
+        Some(out_secs[pl.out_sec.index()].addr + pl.offset + (value - start))
+    }
+}
+
 pub fn addr_in_object(
     out_secs: &[OutSec],
     placements: &MachoPlacements,

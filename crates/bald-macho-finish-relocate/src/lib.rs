@@ -71,7 +71,9 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
                 ));
             }
         }
+        let section_index = bald_macho_reloc_target::SectionIndex::new(objects);
         let context = RelocContext {
+            sections: &section_index,
             out_secs: sections,
             placements,
             objects,
