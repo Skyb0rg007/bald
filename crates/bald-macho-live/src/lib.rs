@@ -12,9 +12,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub struct LiveSections {
     sections: RaggedTable<bool>,
+    /// By name index: whether a live atom or a root names it. `None` when
+    /// every global is kept.
+    names: Option<Vec<bool>>,
 }
 
 impl LiveSections {
+    /// Whether anything live refers to this name. A common (tentative)
+    /// definition no live code names is stripped, as ld64 strips it.
+    #[inline]
+    pub fn name_is_referenced(&self, name: usize) -> bool {
+        self.names
+            .as_ref()
+            .is_none_or(|names| names.get(name).copied().unwrap_or(true))
+    }
+
     #[inline]
     pub fn get(&self, atom: AtomId) -> Option<bool> {
         self.sections
@@ -83,7 +95,12 @@ pub fn compute_with_edges(
         names,
     );
     let taken = not_taken(names.len());
-    reachable(
+    for candidate in root_candidates {
+        if let Some(name) = names.find(candidate) {
+            taken[name.index()].store(true, Ordering::Relaxed);
+        }
+    }
+    let mut live = reachable(
         objects,
         object_names,
         &graph::Taken {
@@ -92,7 +109,14 @@ pub fn compute_with_edges(
         },
         &edges,
         roots,
-    )
+    );
+    live.names = (!keep_all_globals).then(|| {
+        taken
+            .iter()
+            .map(|taken| taken.load(Ordering::Relaxed))
+            .collect()
+    });
+    live
 }
 
 fn index_names(objects: &[MachoObject]) -> (NameTable, ObjectNames) {
@@ -155,6 +179,7 @@ fn reachable(
         sections: RaggedTable::from_fn(edges.iter().map(|row| row.len()), |object, section| {
             marks[starts[object] + section].load(Ordering::Relaxed)
         }),
+        names: None,
     }
 }
 
@@ -201,7 +226,7 @@ mod tests {
                 n_value: 0,
             })
             .collect();
-        object.sym_sect = [0, 2, 3, 1, 5]
+        object.sym_sect = [0, 3, 2, 1, 5]
             .map(InputSectionId::from_usize_unchecked)
             .to_vec();
         let named = |symbol: u32| RelocationInfo {
@@ -255,7 +280,10 @@ mod tests {
                 taken: &taken,
             };
             let live = reachable(&objects, &object_names, &taker, &edges, roots);
-            for (section, expected) in [false, true, true, true, true, false]
+            // "shared" is defined in sections 3 and 2 here and once in the
+            // other object; only the definition resolution chooses, the
+            // first (section 3), is reached through the name.
+            for (section, expected) in [false, true, false, true, true, false]
                 .into_iter()
                 .enumerate()
             {
@@ -268,7 +296,7 @@ mod tests {
                 |name: &[u8]| taken[names.find(name).unwrap().index()].load(Ordering::Relaxed);
             assert!(taken_name(b"shared"));
             assert!(!taken_name(b"unused"));
-            assert_eq!(live.sections[1], [false, true]);
+            assert_eq!(live.sections[1], [false, false]);
         }
         let live = compute(&objects, &[], false);
         assert!(live.sections.iter().flatten().all(|&value| !value));

@@ -179,6 +179,7 @@ pub fn prepare<'link>(
         names: &mut names,
         object_names: &object_names,
         demangle: opts.demangle,
+        live: live.as_ref(),
     })?;
     phase("macho-resolve");
 

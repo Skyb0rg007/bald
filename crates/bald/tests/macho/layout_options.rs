@@ -1263,3 +1263,101 @@ fn headerpad_size_is_hexadecimal() {
     let (_, out) = t.link_to("hx_bad.out", &[&o], &args);
     assert!(!out.status.success(), "-headerpad zz was accepted");
 }
+
+fn dead_strip_run(t: &Md, objects: &[&Path]) -> (PathBuf, Option<i32>) {
+    let sdk = sdk_path().expect("SDK");
+    let lib_dir = format!("{sdk}/usr/lib");
+    let (exe, out) = t.link(objects, &["-dead_strip", "-lSystem", "-L", &lib_dir]);
+    assert!(
+        out.status.success(),
+        "bald: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let code = Command::new(&exe).status().unwrap().code();
+    (exe, code)
+}
+
+/// Dead stripping keeps only the copy of a weak function that resolution
+/// chose. Every reference resolves to that copy, but liveness used to mark
+/// all copies, and a same-object reference kept that object's own copy:
+/// libLLVM carried 11 MB of duplicate inline functions ld64 drops.
+#[test]
+fn dead_strip_keeps_only_the_chosen_weak_copy() {
+    if !can_execute_macho() || sdk_path().is_none() {
+        eprintln!("skipping: not a macOS arm64 host with an SDK");
+        return;
+    }
+    let t = Md::new();
+    let first = t.cc(
+        "first.c",
+        "__attribute__((weak, noinline)) int f(void){ return 0x12; }",
+    );
+    let second = t.cc(
+        "second.c",
+        "__attribute__((weak, noinline)) int f(void){ return 0x5678; }\n\
+         __attribute__((noinline)) int g(void){ return f(); }",
+    );
+    let main = t.cc("main.c", "int g(void); int main(void){ return g(); }");
+    let (exe, code) = dead_strip_run(&t, &[&main, &first, &second]);
+    assert_eq!(code, Some(0x12));
+    let text = objdump_d(&exe);
+    assert!(
+        !text.contains("#0x5678"),
+        "the unchosen weak copy survived dead stripping:\n{text}"
+    );
+}
+
+/// ARM64_RELOC_ADDEND carries the next relocation's addend where a
+/// section-based relocation keeps its section number. Liveness read an
+/// addend of 3 as a reference to the third atom and kept it.
+#[test]
+fn dead_strip_does_not_read_addends_as_sections() {
+    if !can_execute_macho() || sdk_path().is_none() {
+        eprintln!("skipping: not a macOS arm64 host with an SDK");
+        return;
+    }
+    let t = Md::new();
+    let asm = t.cc(
+        "addend.S",
+        "    .section __TEXT,__text,regular,pure_instructions\n\
+         \x20   .globl _live\n    .p2align 2\n_live:\n\
+         \x20   adrp x0, _table@PAGE+3\n    add x0, x0, _table@PAGEOFF+3\n\
+         \x20   ldrb w0, [x0]\n    ret\n\
+         \x20   .globl _dead_a\n    .p2align 2\n_dead_a:\n    mov w0, #0x6666\n    ret\n\
+         \x20   .globl _dead_b\n    .p2align 2\n_dead_b:\n    mov w0, #0x7777\n    ret\n\
+         \x20   .section __TEXT,__const\n    .globl _table\n_table:\n\
+         \x20   .byte 1, 2, 3, 29, 5\n    .subsections_via_symbols\n",
+    );
+    let main = t.cc("main.c", "int live(void); int main(void){ return live(); }");
+    let (exe, code) = dead_strip_run(&t, &[&main, &asm]);
+    assert_eq!(code, Some(29));
+    let text = objdump_d(&exe);
+    for marker in ["#0x6666", "#0x7777"] {
+        assert!(!text.contains(marker), "{marker} survived:\n{text}");
+    }
+}
+
+/// A common (tentative) definition nothing live names is stripped, as
+/// ld64 strips it; one that is named stays.
+#[test]
+fn dead_strip_drops_unreferenced_commons() {
+    if !can_execute_macho() || sdk_path().is_none() {
+        eprintln!("skipping: not a macOS arm64 host with an SDK");
+        return;
+    }
+    let t = Md::new();
+    let commons = t.cc(
+        "commons.S",
+        "    .comm _used_common, 4, 2\n    .comm _unused_common, 64, 3\n",
+    );
+    let main = t.cc(
+        "main.c",
+        "extern int used_common;\n\
+         int main(void){ used_common = 5; return used_common + 1; }",
+    );
+    let (exe, code) = dead_strip_run(&t, &[&main, &commons]);
+    assert_eq!(code, Some(6));
+    let symbols = nm(&exe);
+    assert!(symbols.contains("_used_common"), "{symbols}");
+    assert!(!symbols.contains("_unused_common"), "{symbols}");
+}

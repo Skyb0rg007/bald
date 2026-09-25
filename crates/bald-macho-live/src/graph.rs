@@ -1,5 +1,6 @@
 use bald_macho::{
-    ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR,
+    ARM64_RELOC_ADDEND, ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo,
+    X86_64_RELOC_SUBTRACTOR,
 };
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
@@ -8,40 +9,30 @@ use bald_ragged_table::RaggedTable;
 
 use crate::unwind;
 
-/// Most names have one definition. Keep that target inline and allocate only
-/// when another definition of the same name needs to be retained.
-#[derive(Clone, Copy, Default)]
-enum DefinitionTargets {
-    #[default]
-    Empty,
-    One(AtomId),
-    Many(usize),
-}
-
+/// Each external name's definition as resolution will choose it: the first
+/// strong one, else the first weak one. Every reference resolves to that
+/// one, so reaching the name keeps only it alive: retaining every weak copy
+/// kept 11 MB of duplicate inline functions in libLLVM. Local names are
+/// left out; they are reached only from their own object, which adds the
+/// atom directly. rustc refers to section-start labels such as `ltmp4` by
+/// name, and one such reference kept every object's `ltmp4` alive.
 pub struct Definitions {
-    targets: Vec<DefinitionTargets>,
-    // Keep the uncommon vectors out of the densely indexed name table.
-    multiple: Vec<Vec<AtomId>>,
+    targets: Vec<Option<(AtomId, bool)>>,
 }
 
 impl Definitions {
-    fn push(&mut self, name: usize, atom: AtomId) {
+    fn push(&mut self, name: usize, atom: AtomId, weak: bool) {
         match self.targets[name] {
-            DefinitionTargets::Empty => self.targets[name] = DefinitionTargets::One(atom),
-            DefinitionTargets::One(first) => {
-                let index = self.multiple.len();
-                self.multiple.push(vec![first, atom]);
-                self.targets[name] = DefinitionTargets::Many(index);
-            }
-            DefinitionTargets::Many(index) => self.multiple[index].push(atom),
+            None => self.targets[name] = Some((atom, weak)),
+            Some((_, true)) if !weak => self.targets[name] = Some((atom, weak)),
+            Some(_) => {}
         }
     }
 
     pub fn get(&self, name: usize) -> Option<&[AtomId]> {
         Some(match self.targets.get(name)? {
-            DefinitionTargets::Empty => &[],
-            DefinitionTargets::One(atom) => std::slice::from_ref(atom),
-            DefinitionTargets::Many(index) => &self.multiple[*index],
+            None => &[],
+            Some((atom, _)) => std::slice::from_ref(atom),
         })
     }
 }
@@ -76,12 +67,11 @@ pub fn definitions(
     // Name IDs are already contiguous within the link; indexing them directly
     // avoids hashing for every definition and every reached named relocation.
     let mut definitions = Definitions {
-        targets: vec![DefinitionTargets::Empty; name_count],
-        multiple: Vec::new(),
+        targets: vec![None; name_count],
     };
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_defined_sect() {
+            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
                 continue;
             }
             let section = object.sym_sect[symbol_index];
@@ -93,6 +83,7 @@ pub fn definitions(
                 definitions.push(
                     name.index(),
                     AtomId::new(ObjectId::from_usize_unchecked(object_index), section),
+                    symbol.is_weak_def(),
                 );
             }
         }
@@ -207,17 +198,56 @@ fn add_section_dependencies(
     relocations: &[RelocationInfo],
     dependencies: &mut Vec<AtomId>,
 ) {
+    let arm64 = object.cputype != CPU_TYPE_X86_64;
+    // ARM64_RELOC_ADDEND is no relocation of its own: it carries the next
+    // entry's addend in the field a section-based relocation uses for its
+    // section. Read as one, an addend of 35 kept atom 34 alive, and through
+    // it hundreds of functions ld64 strips.
+    let mut addend = 0;
     for reloc in relocations {
+        if arm64 && reloc.r_type() == ARM64_RELOC_ADDEND {
+            addend = u64::from(reloc.symbolnum());
+            continue;
+        }
+        let offset = std::mem::take(&mut addend);
         if reloc.is_extern() {
             let symbol_id = SymbolId::from_raw(reloc.symbolnum());
             let Some(symbol) = object.symbols.get(symbol_id.index()) else {
                 continue;
             };
+            // A weak external resolves to the chosen copy, perhaps another
+            // object's, which the name lookup below reaches.
             if symbol.is_defined_sect()
+                && !(symbol.is_ext() && symbol.is_weak_def())
                 && let Some(&section) = object.sym_sect.get(symbol_id.index())
                 && section.index() < object.sections.len()
             {
                 dependencies.push(AtomId::new(object_index, section));
+                // rustc and clang name data by a local label plus an
+                // addend, such as `ltmp2 + 35`; the atom holding that
+                // address is the target, and splitting keeps a section's
+                // atoms consecutive and in address order.
+                if offset != 0 && !symbol.is_ext() {
+                    let target = symbol.n_value.saturating_add(offset);
+                    let first = &object.sections[section.index()];
+                    let holder = (section.index()..object.sections.len())
+                        .take_while(|&index| {
+                            let atom = &object.sections[index];
+                            atom.sectname == first.sectname
+                                && atom.segname == first.segname
+                                && atom.addr <= target
+                        })
+                        .find(|&index| {
+                            let atom = &object.sections[index];
+                            target < atom.addr + atom.size
+                        });
+                    if let Some(index) = holder
+                        && index != section.index()
+                    {
+                        dependencies
+                            .push(AtomId::from_indices_unchecked(object_index.index(), index));
+                    }
+                }
             }
             let name = object_names.get(InputSymbolId::new(object_index, symbol_id));
             definitions.take_into(name.index(), dependencies);
@@ -261,21 +291,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn targets_preserve_order_and_are_taken_once() {
+    fn a_name_keeps_the_definition_resolution_chooses_and_is_taken_once() {
         let mut definitions = Definitions {
-            targets: vec![DefinitionTargets::Empty; 3],
-            multiple: Vec::new(),
+            targets: vec![None; 3],
         };
         let a = AtomId::from_indices_unchecked(0, 1);
         let b = AtomId::from_indices_unchecked(1, 0);
-        definitions.push(1, a);
-        assert!(definitions.multiple.is_empty());
+        let c = AtomId::from_indices_unchecked(2, 0);
+        definitions.push(1, a, false);
+        definitions.push(1, b, true);
         assert_eq!(definitions.get(1), Some([a].as_slice()));
-        definitions.push(2, b);
-        definitions.push(2, a);
-        definitions.push(2, b);
+        // The first weak copy, until a strong definition replaces it.
+        definitions.push(2, b, true);
+        definitions.push(2, a, true);
+        assert_eq!(definitions.get(2), Some([b].as_slice()));
+        definitions.push(2, c, false);
+        definitions.push(2, a, true);
+        assert_eq!(definitions.get(2), Some([c].as_slice()));
         assert_eq!(definitions.get(0), Some([].as_slice()));
-        assert_eq!(definitions.get(2), Some([b, a, b].as_slice()));
         assert_eq!(definitions.get(3), None);
 
         let taken: Vec<_> = (0..3)
@@ -289,7 +322,7 @@ mod tests {
         for name in [0, 1, 1, 2, 2, 3] {
             taker.take_into(name, &mut dependencies);
         }
-        assert_eq!(dependencies, [b, a, b, a, b]);
+        assert_eq!(dependencies, [b, a, c]);
         assert!(
             taken
                 .iter()

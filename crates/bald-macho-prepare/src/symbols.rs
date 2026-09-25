@@ -26,6 +26,8 @@ pub struct ResolveInputs<'a> {
     pub names: &'a mut NameTable,
     pub object_names: &'a ObjectNames,
     pub demangle: bool,
+    /// Dead-strip liveness, which drops commons nothing live names.
+    pub live: Option<&'a bald_macho_live::LiveSections>,
 }
 
 pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
@@ -39,6 +41,7 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
         names,
         object_names,
         demangle,
+        live,
     } = input;
     // Weak imports read only the objects' references, so they are found
     // while definitions resolve.
@@ -56,7 +59,10 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
         b"__mh_execute_header"
     });
     globals.entry(header).or_insert(Def::Common { addr: base });
-    let commons = common_symbols(objects, &globals, object_names);
+    let mut commons = common_symbols(objects, &globals, object_names);
+    if let Some(live) = live {
+        commons.retain(|name, _| live.name_is_referenced(name.index()));
+    }
     let alias_common_targets = resolve_aliases(aliases, &commons, &mut globals, names, demangle)?;
     Ok(Plan {
         globals,
