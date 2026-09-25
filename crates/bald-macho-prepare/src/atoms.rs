@@ -59,33 +59,48 @@ pub fn plan(
     names: &NameTable,
     object_names: &ObjectNames,
 ) -> Plan {
-    let mut folds = if opts.icf.folds_code() {
-        bald_macho_icf::compute(objects, opts.icf, object_names)
-    } else {
-        Folds::default()
-    };
-    for (atom, representative) in split.literal_folds {
-        folds.entry(atom).or_insert(representative);
-    }
-    let live = split.unwind_edges.map(|edges| {
-        let prefixed_entry = format!("_{}", opts.entry);
-        let mut roots: Vec<&[u8]> = vec![
-            prefixed_entry.as_bytes(),
-            b"_main",
-            opts.entry.as_bytes(),
-            b"main",
-        ];
-        if let Some(init) = opts.init {
-            roots.push(init.as_bytes());
-        }
-        roots.extend(opts.aliases.iter().map(|(real, _)| real.as_bytes()));
-        bald_macho_live::compute_with_edges(objects, &roots, dylib, (names, object_names), edges)
-    });
-    let live = live.or_else(|| {
-        (!opts.dead_strip)
-            .then(|| bald_macho_coalesce::coalesce_weak_copies(objects, names, object_names))
-            .flatten()
-    });
+    // Folding and liveness read the same atoms and neither needs the
+    // other, so they run together; folds are reconciled with liveness after.
+    let objects_view: &[MachoObject] = objects;
+    let (mut folds, live) = rayon::join(
+        || {
+            let mut folds = if opts.icf.folds_code() {
+                bald_macho_icf::compute(objects_view, opts.icf, object_names)
+            } else {
+                Folds::default()
+            };
+            for (atom, representative) in split.literal_folds {
+                folds.entry(atom).or_insert(representative);
+            }
+            folds
+        },
+        || match split.unwind_edges {
+            Some(edges) => {
+                let prefixed_entry = format!("_{}", opts.entry);
+                let mut roots: Vec<&[u8]> = vec![
+                    prefixed_entry.as_bytes(),
+                    b"_main",
+                    opts.entry.as_bytes(),
+                    b"main",
+                ];
+                if let Some(init) = opts.init {
+                    roots.push(init.as_bytes());
+                }
+                roots.extend(opts.aliases.iter().map(|(real, _)| real.as_bytes()));
+                Some(bald_macho_live::compute_with_edges(
+                    objects_view,
+                    &roots,
+                    dylib,
+                    (names, object_names),
+                    edges,
+                ))
+            }
+            None if !opts.dead_strip => {
+                bald_macho_coalesce::coalesce_weak_copies(objects_view, names, object_names)
+            }
+            None => None,
+        },
+    );
     if let Some(live) = &live {
         bald_macho_eh_prune::prune_eh_frame(objects, |atom| live.get(atom).unwrap_or(true));
         rehome_folds(&mut folds, live);

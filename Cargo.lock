@@ -3147,7 +3147,6 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-names",
  "rayon",
- "rustc-hash",
 ]
 
 [[package]]

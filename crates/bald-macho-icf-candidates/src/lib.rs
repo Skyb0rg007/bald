@@ -4,7 +4,6 @@ use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::{NameId, ObjectNames};
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
 
 use bald_macho_icf_types::{Candidates, RefinementTarget, hash, hash_bytes};
 #[derive(Clone, Copy)]
@@ -97,31 +96,52 @@ pub fn build(
     object_names: &ObjectNames,
     only_unobservable: bool,
 ) -> Option<Candidates> {
-    // Candidates: code atoms out of objects that allowed splitting.
-    let mut atoms: Vec<AtomId> = Vec::new();
-    for (oi, obj) in objects.iter().enumerate() {
-        if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
-            continue;
-        }
-        let unobservable = only_unobservable.then(|| unobservable_atoms(obj));
-        for (si, sec) in obj.sections.iter().enumerate() {
-            if splittable(sec) && unobservable.as_ref().is_none_or(|atoms| atoms[si]) {
-                atoms.push(AtomId::from_indices_unchecked(oi, si));
+    // Candidates: code atoms out of objects that allowed splitting, each
+    // object's found in parallel and concatenated in object order.
+    let per_object: Vec<Vec<usize>> = (objects.par_iter())
+        .map(|obj| {
+            if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
+                return Vec::new();
             }
-        }
+            let unobservable = only_unobservable.then(|| unobservable_atoms(obj));
+            (obj.sections.iter().enumerate())
+                .filter(|&(si, sec)| {
+                    splittable(sec) && unobservable.as_ref().is_none_or(|atoms| atoms[si])
+                })
+                .map(|(si, _)| si)
+                .collect()
+        })
+        .collect();
+    // Each candidate's dense id, by object and atom: a table per object
+    // instead of a map probed for every relocation.
+    let mut first_id = Vec::with_capacity(objects.len());
+    let mut total = 0usize;
+    for sections in &per_object {
+        first_id.push(total);
+        total += sections.len();
     }
-    if atoms.len() < 2 {
+    if total < 2 {
         return None;
     }
+    let atoms: Vec<AtomId> = (per_object.iter().enumerate())
+        .flat_map(|(oi, sections)| {
+            sections
+                .iter()
+                .map(move |&si| AtomId::from_indices_unchecked(oi, si))
+        })
+        .collect();
+    let ids: Vec<Vec<u32>> = (per_object.par_iter().enumerate())
+        .map(|(oi, sections)| {
+            let mut ids = vec![u32::MAX; objects[oi].sections.len()];
+            for (index, &si) in sections.iter().enumerate() {
+                ids[si] = (first_id[oi] + index) as u32;
+            }
+            ids
+        })
+        .collect();
 
     // Resolve relocation identities once. Refinement then visits dense class
     // arrays, as on ELF, without rehashing names or probing an atom map.
-    let ids: FxHashMap<AtomId, usize> = atoms
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(id, atom)| (atom, id))
-        .collect();
     let prepared: Vec<_> = atoms
         .par_iter()
         .map(|&atom| {
@@ -134,8 +154,11 @@ pub fn build(
                     match target_of(object, atom.object(), object_names, relocation) {
                         Some(Target::Name(name)) => RefinementTarget::Name(name),
                         Some(Target::Local(section, offset)) => {
-                            match ids.get(&AtomId::new(atom.object(), section)) {
-                                Some(&id) => RefinementTarget::Candidate(id, offset),
+                            match ids[atom.object().index()]
+                                .get(section.index())
+                                .filter(|&&id| id != u32::MAX)
+                            {
+                                Some(&id) => RefinementTarget::Candidate(id as usize, offset),
                                 None => RefinementTarget::Local(section, offset),
                             }
                         }
