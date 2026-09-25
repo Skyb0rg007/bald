@@ -79,27 +79,37 @@ pub fn import_ord(
     imports.get(&name).copied()
 }
 
+/// An object's code sections as `(start, end, index)`, by start address.
+/// Code sections never overlap, and dead stripping splits an object into a
+/// section per function, so hints find theirs by binary search.
+pub fn code_ranges(object: &MachoObject) -> Vec<(u64, u64, usize)> {
+    let mut ranges: Vec<_> = (object.sections.iter().enumerate())
+        .filter(|(_, sec)| sec.is_code())
+        .filter_map(|(si, sec)| Some((sec.addr, sec.addr.checked_add(sec.size)?, si)))
+        .collect();
+    ranges.sort_unstable();
+    ranges
+}
+
 pub fn loh_location(
     out_len: usize,
     out_secs: &[OutSec],
     placements: &MachoPlacements,
-    objects: &[MachoObject],
+    code: &[(u64, u64, usize)],
     oi: ObjectId,
     address: u64,
 ) -> Option<HintLocation> {
     if address & 3 != 0 {
         return None;
     }
-    let obj = objects.get(oi.index())?;
     let address_end = address.checked_add(4)?;
-    let (si, sec) = obj.sections.iter().enumerate().find(|(_, sec)| {
-        sec.is_code()
-            && address >= sec.addr
-            && sec
-                .addr
-                .checked_add(sec.size)
-                .is_some_and(|section_end| address_end <= section_end)
-    })?;
+    let at = code
+        .partition_point(|&(start, _, _)| start <= address)
+        .checked_sub(1)?;
+    let &(start, end, si) = code.get(at)?;
+    if address_end > end {
+        return None;
+    }
     let placement = placements.get(bald_macho_ids::AtomId::new(
         oi,
         InputSectionId::from_usize_unchecked(si),
@@ -108,7 +118,7 @@ pub fn loh_location(
     if output.zerofill {
         return None;
     }
-    let offset = address - sec.addr;
+    let offset = address - start;
     let field = u64::from(output.offset)
         .checked_add(placement.offset)?
         .checked_add(offset)?;
@@ -433,14 +443,18 @@ pub fn apply_optimization_hints_arm64(
     let mut applied = 0usize;
     for (oi, object) in objects.iter().enumerate() {
         let oi = ObjectId::from_usize_unchecked(oi);
+        if object.optimization_hints.is_empty() {
+            continue;
+        }
+        let code = code_ranges(object);
         for hint in &object.optimization_hints {
             let Some(first) =
-                loh_location(out.len(), out_secs, placements, objects, oi, hint.args[0])
+                loh_location(out.len(), out_secs, placements, &code, oi, hint.args[0])
             else {
                 continue;
             };
             let Some(second) =
-                loh_location(out.len(), out_secs, placements, objects, oi, hint.args[1])
+                loh_location(out.len(), out_secs, placements, &code, oi, hint.args[1])
             else {
                 continue;
             };
@@ -457,7 +471,7 @@ pub fn apply_optimization_hints_arm64(
                 }
                 LOH_ARM64_ADRP_ADD_LDR | LOH_ARM64_ADRP_ADD_STR => {
                     let Some(third) =
-                        loh_location(out.len(), out_secs, placements, objects, oi, hint.args[2])
+                        loh_location(out.len(), out_secs, placements, &code, oi, hint.args[2])
                     else {
                         continue;
                     };
@@ -479,7 +493,7 @@ pub fn apply_optimization_hints_arm64(
                 }
                 LOH_ARM64_ADRP_LDR_GOT_LDR | LOH_ARM64_ADRP_LDR_GOT_STR => {
                     let Some(third) =
-                        loh_location(out.len(), out_secs, placements, objects, oi, hint.args[2])
+                        loh_location(out.len(), out_secs, placements, &code, oi, hint.args[2])
                     else {
                         continue;
                     };

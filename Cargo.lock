@@ -2901,7 +2901,9 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-input",
  "bald-macho-load-types",
+ "bald-name-table",
  "bald-performance-policy",
+ "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
 ]

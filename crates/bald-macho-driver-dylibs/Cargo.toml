@@ -9,7 +9,9 @@ bald-macho-dylib = { path = "../bald-macho-dylib" }
 bald-input-load = { path = "../bald-input-load" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
+hashbrown.workspace = true
 rayon.workspace = true
+bald-name-table = { path = "../bald-name-table" }
 rustc-hash.workspace = true
 bald-input-storage = { path = "../bald-input-storage" }
 bald-macho-core = { path = "../bald-macho-core" }

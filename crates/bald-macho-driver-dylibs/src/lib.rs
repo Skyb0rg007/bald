@@ -88,45 +88,8 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         .sum::<usize>();
     let resolve_stub_imports =
         bald_performance_policy::macho::PRODUCTION.filter_stub_definitions(stub_bytes);
-    let mut wanted: rustc_hash::FxHashSet<&[u8]> = {
-        use rayon::prelude::*;
-        let mut undefined = objects
-            .par_iter()
-            .map(|object| {
-                object
-                    .symbols
-                    .iter()
-                    .filter(|symbol| {
-                        !symbol.is_stab()
-                            && symbol.is_ext()
-                            && symbol.is_undef()
-                            && !symbol.is_common()
-                    })
-                    .map(|symbol| object.sym_name(symbol))
-                    .collect::<rustc_hash::FxHashSet<&[u8]>>()
-            })
-            .reduce(rustc_hash::FxHashSet::default, |mut left, mut right| {
-                if left.len() < right.len() {
-                    std::mem::swap(&mut left, &mut right);
-                }
-                left.extend(right);
-                left
-            });
-        if resolve_stub_imports {
-            for object in objects {
-                for symbol in &object.symbols {
-                    if !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect() {
-                        undefined.remove(object.sym_name(symbol));
-                    }
-                }
-            }
-        }
-        undefined
-    };
-    if wanted
-        .iter()
-        .any(|name| name.starts_with(b"_objc_msgSend$"))
-    {
+    let mut wanted = Wanted::build(objects, resolve_stub_imports);
+    if wanted.any(|name| name.starts_with(b"_objc_msgSend$")) {
         wanted.insert(b"_objc_msgSend");
     }
     let metadata_only = wanted.is_empty();
@@ -206,4 +169,93 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         result.dependency_paths.extend(paths);
     }
     Ok(result)
+}
+
+/// The names a dylib may satisfy: every undefined external of the objects,
+/// less, for large stubs, the ones some object defines. Debug Rust objects
+/// each name thousands of the same symbols, so rather than merging one set
+/// per object, names are bucketed by their parse-time hash and each shard is
+/// built at once, without hashing a name again.
+struct Wanted<'a> {
+    shards: Vec<hashbrown::HashTable<(u64, &'a [u8])>>,
+}
+
+impl<'a> Wanted<'a> {
+    const SHARDS: usize = 64;
+
+    /// Middle bits: hashbrown takes buckets from the low bits and tags from
+    /// the top seven.
+    fn shard(hash: u64) -> usize {
+        (hash >> 32) as usize % Self::SHARDS
+    }
+
+    fn build(objects: &'a [MachoObject<'a>], subtract_definitions: bool) -> Self {
+        use rayon::prelude::*;
+        type Names<'n> = Vec<(u64, &'n [u8])>;
+        // Per object and shard: undefined names, then defined ones.
+        let buckets: Vec<Vec<(Names<'a>, Names<'a>)>> = objects
+            .par_iter()
+            .map(|object| {
+                let mut buckets = vec![(Vec::new(), Vec::new()); Self::SHARDS];
+                for symbol in &object.symbols {
+                    if symbol.is_stab() || !symbol.is_ext() {
+                        continue;
+                    }
+                    let (name, hash) = object.sym_name_hashed(symbol);
+                    if symbol.is_undef() && !symbol.is_common() {
+                        buckets[Self::shard(hash)].0.push((hash, name));
+                    } else if subtract_definitions && symbol.is_defined_sect() {
+                        buckets[Self::shard(hash)].1.push((hash, name));
+                    }
+                }
+                buckets
+            })
+            .collect();
+        let shards = (0..Self::SHARDS)
+            .into_par_iter()
+            .map(|shard| {
+                let mut table = hashbrown::HashTable::new();
+                for &(hash, name) in buckets.iter().flat_map(|object| &object[shard].0) {
+                    if let hashbrown::hash_table::Entry::Vacant(slot) =
+                        table.entry(hash, |&(_, known)| known == name, |&(hash, _)| hash)
+                    {
+                        slot.insert((hash, name));
+                    }
+                }
+                for &(hash, name) in buckets.iter().flat_map(|object| &object[shard].1) {
+                    if let Ok(entry) = table.find_entry(hash, |&(_, known)| known == name) {
+                        entry.remove();
+                    }
+                }
+                table
+            })
+            .collect();
+        Self { shards }
+    }
+
+    fn contains(&self, name: &[u8]) -> bool {
+        let hash = bald_name_table::hash_bytes(name);
+        self.shards[Self::shard(hash)]
+            .find(hash, |&(_, known)| known == name)
+            .is_some()
+    }
+
+    fn insert(&mut self, name: &'a [u8]) {
+        let hash = bald_name_table::hash_bytes(name);
+        let shard = &mut self.shards[Self::shard(hash)];
+        if shard.find(hash, |&(_, known)| known == name).is_none() {
+            shard.insert_unique(hash, (hash, name), |&(hash, _)| hash);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.shards.iter().all(|shard| shard.is_empty())
+    }
+
+    fn any(&self, mut predicate: impl FnMut(&[u8]) -> bool) -> bool {
+        self.shards
+            .iter()
+            .flatten()
+            .any(|&(_, name)| predicate(name))
+    }
 }
