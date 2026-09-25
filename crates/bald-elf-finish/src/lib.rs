@@ -532,6 +532,12 @@ pub fn finish_link_expanded<'link>(
             debug_blobs: &debug_blobs,
             prepared_output: layout_prepopulate,
             tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),
+            // Closing a large mapped output on macOS writes it back first;
+            // a fork parent need not wait for that. Without one, exit would
+            // pay it later and slower.
+            defer_close: cfg!(target_os = "macos")
+                && args.common.fork
+                && input_context.storage().is_one_shot(),
         })
     };
     // Pubnames omitted from the output are read from the inputs while the

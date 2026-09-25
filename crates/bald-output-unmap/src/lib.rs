@@ -90,6 +90,17 @@ pub fn join_deferred() {
     drop(pending);
 }
 
+static OPEN_UNTIL_EXIT: std::sync::Mutex<Vec<std::fs::File>> = std::sync::Mutex::new(Vec::new());
+
+/// Keep `file` open until the process exits, which closes it. Only for a
+/// one-shot process whose fork parent is released before that exit.
+pub fn close_at_exit(file: std::fs::File) {
+    OPEN_UNTIL_EXIT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(file);
+}
+
 /// Drop a finished output mapping's page translations before unmapping it.
 /// Discarding bounded chunks from two threads measured faster than one
 /// unmap of the whole range (godot: 18 -> 10 ms); more threads contend on

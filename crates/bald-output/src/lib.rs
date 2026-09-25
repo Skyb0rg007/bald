@@ -134,6 +134,10 @@ pub struct WriteRequest<'a, 'link> {
     pub prepared_output: Option<LayoutPrepopulate>,
     /// A post-link step rewrites the ELF tail and sets the final length.
     pub tail_follows: bool,
+    /// Leave the output open for the exiting process to close, after the
+    /// fork parent is released: macOS writes back the mapping's dirty pages
+    /// when the descriptor closes.
+    pub defer_close: bool,
 }
 
 struct SectionNames {
@@ -574,6 +578,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         debug_blobs,
         prepared_output,
         tail_follows,
+        defer_close,
     } = request;
     let retained_merge_bytes = retained_merge_output_bytes(layout.sections.merge_writes.groups());
     let streaming_route = cfg!(target_os = "linux")
@@ -874,6 +879,9 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
         bald_output_unmap::discard_pages(out);
     }
     drop(map);
+    if defer_close {
+        bald_output_unmap::close_at_exit(file);
+    }
     Ok(None)
 }
 
