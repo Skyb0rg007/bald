@@ -2795,6 +2795,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-coalesce"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-live",
+ "bald-macho-names",
+ "rayon",
+]
+
+[[package]]
 name = "bald-macho-commands"
 version = "0.1.0"
 dependencies = [
@@ -3338,6 +3350,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-macho",
  "bald-macho-atoms",
+ "bald-macho-coalesce",
  "bald-macho-core",
  "bald-macho-dylib",
  "bald-macho-eh-prune",

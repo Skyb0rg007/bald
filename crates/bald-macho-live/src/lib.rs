@@ -18,6 +18,16 @@ pub struct LiveSections {
 }
 
 impl LiveSections {
+    /// Per object, per atom; every name counts as referenced.
+    pub fn from_rows(rows: &[Vec<bool>]) -> Self {
+        Self {
+            sections: RaggedTable::from_fn(rows.iter().map(Vec::len), |object, section| {
+                rows[object][section]
+            }),
+            names: None,
+        }
+    }
+
     /// Whether anything live refers to this name. A common (tentative)
     /// definition no live code names is stripped, as ld64 strips it.
     #[inline]

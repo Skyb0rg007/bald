@@ -1,0 +1,132 @@
+//! Coalescing of weak copies for Mach-O links that do not dead strip.
+
+use bald_macho::{ARM64_RELOC_ADDEND, CPU_TYPE_X86_64};
+use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
+use bald_macho_input::MachoObject;
+use bald_macho_live::LiveSections;
+use bald_macho_names::{NameTable, ObjectNames};
+
+/// Each external name's definition as resolution will choose it, with
+/// whether it is weak: the first strong one, else the first weak one.
+fn chosen_definitions(
+    objects: &[MachoObject],
+    object_names: &ObjectNames,
+    name_count: usize,
+) -> Vec<Option<(AtomId, bool)>> {
+    let mut chosen: Vec<Option<(AtomId, bool)>> = vec![None; name_count];
+    for (object_index, object) in objects.iter().enumerate() {
+        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
+                continue;
+            }
+            let name = object_names.get(InputSymbolId::new(
+                ObjectId::from_usize_unchecked(object_index),
+                SymbolId::from_usize_unchecked(symbol_index),
+            ));
+            let atom =
+                AtomId::from_indices_unchecked(object_index, object.sym_sect[symbol_index].index());
+            let weak = symbol.is_weak_def();
+            match chosen.get(name.index()).copied().flatten() {
+                None => chosen[name.index()] = Some((atom, weak)),
+                Some((_, true)) if !weak => chosen[name.index()] = Some((atom, weak)),
+                Some(_) => {}
+            }
+        }
+    }
+    chosen
+}
+
+/// Liveness for a link that does not dead strip: every atom, except the
+/// copies of weak functions resolution did not choose, which ld64 discards
+/// as it coalesces them. Every reference by name reaches the chosen copy;
+/// a copy anything reaches otherwise, through a section or a local label,
+/// is kept. `None` when there is nothing to discard.
+pub fn coalesce_weak_copies(
+    objects: &[MachoObject],
+    names: &NameTable,
+    object_names: &ObjectNames,
+) -> Option<LiveSections> {
+    use rayon::prelude::*;
+    let definitions = chosen_definitions(objects, object_names, names.len());
+    let rows: Vec<Vec<bool>> = (objects.par_iter().enumerate())
+        .map(|(object_index, object)| {
+            coalesced_row(object, object_index, &definitions, object_names)
+        })
+        .collect();
+    rows.iter()
+        .any(|row| row.contains(&false))
+        .then(|| LiveSections::from_rows(&rows))
+}
+
+/// One object's atoms: false for an unchosen weak copy nothing else in
+/// the object reaches.
+fn coalesced_row(
+    object: &MachoObject,
+    object_index: usize,
+    definitions: &[Option<(AtomId, bool)>],
+    object_names: &ObjectNames,
+) -> Vec<bool> {
+    // 0: unnamed, 1: only unchosen weak copies, 2: kept.
+    let mut state = vec![0u8; object.sections.len()];
+    for (index, symbol) in object.symbols.iter().enumerate() {
+        if symbol.is_stab() || !symbol.is_defined_sect() {
+            continue;
+        }
+        let atom = object.sym_sect[index].index();
+        let Some(slot) = state.get_mut(atom) else {
+            continue;
+        };
+        let unchosen = symbol.is_ext() && symbol.is_weak_def() && {
+            let name = object_names.get(InputSymbolId::from_indices_unchecked(object_index, index));
+            definitions
+                .get(name.index())
+                .copied()
+                .flatten()
+                .is_some_and(|(chosen, _)| {
+                    chosen != AtomId::from_indices_unchecked(object_index, atom)
+                })
+        };
+        let label = !symbol.is_ext() && object.sym_name(symbol).starts_with(b"l");
+        if unchosen {
+            *slot = (*slot).max(1);
+        } else if !label {
+            *slot = 2;
+        }
+    }
+    let mut live: Vec<bool> = state.iter().map(|&state| state != 1).collect();
+    if live.iter().all(|&live| live) {
+        return live;
+    }
+    // Keep a copy that a kept atom reaches other than by name. Unwind
+    // records describe the copy they sit beside, and go with it; debug
+    // sections are not linked, and name every function they describe.
+    let arm64 = object.cputype != CPU_TYPE_X86_64;
+    let kept = live.clone();
+    for (atom, section) in object.sections.iter().enumerate() {
+        if !kept[atom]
+            || section.segname == "__DWARF"
+            || matches!(section.sectname.as_str(), "__compact_unwind" | "__eh_frame")
+        {
+            continue;
+        }
+        for reloc in &section.relocs {
+            if arm64 && reloc.r_type() == ARM64_RELOC_ADDEND {
+                continue;
+            }
+            let target = if reloc.is_extern() {
+                let symbol_id = SymbolId::from_raw(reloc.symbolnum());
+                object
+                    .symbols
+                    .get(symbol_id.index())
+                    .filter(|symbol| symbol.is_defined_sect() && !symbol.is_ext())
+                    .map(|_| object.sym_sect[symbol_id.index()].index())
+            } else {
+                InputSectionId::from_macho_ordinal(reloc.symbolnum()).map(|id| id.index())
+            };
+            if let Some(target) = target.filter(|&target| target < live.len()) {
+                live[target] = true;
+            }
+        }
+    }
+    live
+}

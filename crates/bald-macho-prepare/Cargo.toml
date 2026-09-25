@@ -14,6 +14,7 @@ rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-coalesce = { path = "../bald-macho-coalesce" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-icf = { path = "../bald-macho-icf" }
 bald-macho-input = { path = "../bald-macho-input" }

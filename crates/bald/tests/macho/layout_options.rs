@@ -1418,3 +1418,87 @@ fn optimized_links_deduplicate_unobservable_functions() {
         );
     }
 }
+
+fn weak_function(name: &str, hidden: bool, value: u32) -> String {
+    let directive = if hidden {
+        ".weak_def_can_be_hidden"
+    } else {
+        ".weak_definition"
+    };
+    format!(
+        "    .globl {name}\n    {directive} {name}\n    .p2align 2\n{name}:\n\
+         \x20   mov w0, #{value:#x}\n    ret\n"
+    )
+}
+
+fn weak_functions(functions: &[(&str, bool, u32)]) -> String {
+    let mut source = String::from("    .section __TEXT,__text,regular,pure_instructions\n");
+    for &(name, hidden, value) in functions {
+        source.push_str(&weak_function(name, hidden, value));
+    }
+    source + "    .subsections_via_symbols\n"
+}
+
+/// Without dead stripping, ld64 still discards the copies of a weak
+/// function resolution did not choose. bald placed every copy, which left
+/// clang 5% bigger than Apple ld's build.
+#[test]
+fn unchosen_weak_copies_are_discarded_without_dead_stripping() {
+    if !can_execute_macho() || sdk_path().is_none() {
+        eprintln!("skipping: not a macOS arm64 host with an SDK");
+        return;
+    }
+    let t = Md::new();
+    let first = t.cc("first.S", &weak_functions(&[("_w", false, 0x12)]));
+    let second = t.cc("second.S", &weak_functions(&[("_w", false, 0x5678)]));
+    let main = t.cc("main.c", "int w(void); int main(void){ return w(); }");
+    let sdk = sdk_path().unwrap();
+    let lib_dir = format!("{sdk}/usr/lib");
+    let (exe, out) = t.link(&[&main, &first, &second], &["-lSystem", "-L", &lib_dir]);
+    assert!(
+        out.status.success(),
+        "bald: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(Command::new(&exe).status().unwrap().code(), Some(0x12));
+    let text = objdump_d(&exe);
+    assert!(
+        !text.contains("#0x5678"),
+        "the unchosen copy was placed:\n{text}"
+    );
+}
+
+/// A folded function is placed where its class's representative is. When
+/// that representative is a discarded weak copy, a live member must take
+/// its place; otherwise every call to the class branched to address zero.
+#[test]
+fn folds_survive_their_representative_being_discarded() {
+    if !can_execute_macho() || sdk_path().is_none() {
+        eprintln!("skipping: not a macOS arm64 host with an SDK");
+        return;
+    }
+    let t = Md::new();
+    // The chosen `_k` differs from the second object's copy, which is
+    // identical to `_j`: the class is {second's `_k`, `_j`}.
+    let first = t.cc("first.S", &weak_functions(&[("_k", true, 1)]));
+    let second = t.cc(
+        "second.S",
+        &weak_functions(&[("_k", true, 2), ("_j", true, 2)]),
+    );
+    let main = t.cc(
+        "main.c",
+        "int k(void), j(void); int main(void){ return k() * 10 + j(); }",
+    );
+    let sdk = sdk_path().unwrap();
+    let lib_dir = format!("{sdk}/usr/lib");
+    let (exe, out) = t.link(
+        &[&main, &first, &second],
+        &["-O2", "-lSystem", "-L", &lib_dir],
+    );
+    assert!(
+        out.status.success(),
+        "bald: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(Command::new(&exe).status().unwrap().code(), Some(12));
+}
