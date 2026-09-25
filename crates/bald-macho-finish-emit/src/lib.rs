@@ -11,7 +11,7 @@ use bald_macho_dylib::MachoDylib;
 use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_ids::{OutputSectionId, OutputSymbolId, TlvpSlotId};
 use bald_macho_input::MachoObject;
-use bald_macho_link_util::{find_uuid_field, image_digest};
+use bald_macho_link_util::find_uuid_field;
 use bald_macho_map::{MapInputs, render_map};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
@@ -333,18 +333,25 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
     )?;
     let code_signature = usize::try_from(layout.code_signature)
         .context("Mach-O code-signature offset exceeds usize")?;
-    write_uuid(&mut image, code_signature)?;
+    // The UUID digests the signature's page hashes, taken with the UUID field
+    // zeroed, so the image is hashed once; only its own page is rehashed.
+    let signed = image
+        .get(..code_signature)
+        .context("Mach-O code-signature offset exceeds the image")?;
+    let mut hashes = bald_macho_sign::page_hashes(signed);
+    if let Some(field) = write_uuid(&mut image, &hashes)? {
+        bald_macho_sign::rehash_pages(&image[..code_signature], &mut hashes, field);
+    }
     phase("macho-commands");
 
-    let signature = bald_macho_sign::build(
+    let signature = bald_macho_sign::build_with_hashes(
         &layout.signature_identifier,
-        image
-            .get(..code_signature)
-            .context("Mach-O code-signature offset exceeds the image")?,
+        &image[..code_signature],
         u64::from(layout.code_signature),
         0,
         text_filesize,
         !dylib,
+        &hashes,
     )?;
     let planned_signature_size = usize::try_from(layout.code_signature_size)
         .context("Mach-O code-signature size exceeds usize")?;
@@ -597,15 +604,16 @@ impl LinkeditLayout {
     }
 }
 
-fn write_uuid(output: &mut [u8], code_signature: usize) -> Result<()> {
+/// Write the UUID derived from `page_hashes` and return its byte range, or
+/// `None` when the image has no LC_UUID.
+fn write_uuid(
+    output: &mut [u8],
+    page_hashes: &[[u8; 32]],
+) -> Result<Option<std::ops::Range<usize>>> {
     let Some(offset) = find_uuid_field(output) else {
-        return Ok(());
+        return Ok(None);
     };
-    let digest = image_digest(
-        output
-            .get(..code_signature)
-            .context("Mach-O code-signature offset exceeds the image")?,
-    );
+    let digest = bald_sha256::sha256(page_hashes.as_flattened());
     let mut uuid = [0u8; 16];
     uuid.copy_from_slice(&digest[..16]);
     uuid[6] = (uuid[6] & 0x0f) | 0x40;
@@ -617,7 +625,7 @@ fn write_uuid(output: &mut [u8], code_signature: usize) -> Result<()> {
         .get_mut(offset..end)
         .context("Mach-O UUID field exceeds the image")?
         .copy_from_slice(&uuid);
-    Ok(())
+    Ok(Some(offset..end))
 }
 
 #[cfg(test)]

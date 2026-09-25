@@ -3065,6 +3065,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-sign",
  "bald-macho-write",
+ "bald-sha256",
  "bytemuck",
  "rustc-hash",
 ]

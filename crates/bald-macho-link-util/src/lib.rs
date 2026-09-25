@@ -20,22 +20,6 @@ fn relocation_field(bytes: &[u8], offset: usize) -> Result<FixedRecord<'_, 8>> {
         .internal_context("Mach-O relocation field escaped its validated section bounds")
 }
 
-pub fn image_digest(data: &[u8]) -> [u8; 32] {
-    use rayon::prelude::*;
-    // Big enough that the per-task overhead disappears, small enough that a
-    // handful of megabytes still spreads over every core.
-    const CHUNK: usize = 1 << 16;
-    if data.len() <= CHUNK {
-        return bald_sha256::sha256(data);
-    }
-    let parts: Vec<[u8; 32]> = data.par_chunks(CHUNK).map(bald_sha256::sha256).collect();
-    let mut flat = Vec::with_capacity(parts.len() * 32);
-    for p in &parts {
-        flat.extend_from_slice(p);
-    }
-    bald_sha256::sha256(&flat)
-}
-
 /// Byte offset of the 16-byte payload of the LC_UUID load command.
 ///
 /// Walks the commands rather than trusting a computed position: the command

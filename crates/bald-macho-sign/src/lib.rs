@@ -52,6 +52,22 @@ pub fn signature_size(ident: &str, n_slots: usize) -> Result<usize> {
 /// Build the embedded signature blob. `file` is the output up to `code_limit`
 /// (its bytes are hashed by page). `exec_base`/`exec_limit` describe the
 /// executable segment; `main_binary` sets CS_EXECSEG_MAIN_BINARY.
+/// SHA-256 of each code-signature page of `file`, in slot order. The pages
+/// are independent, so they are hashed in parallel.
+pub fn page_hashes(file: &[u8]) -> Vec<[u8; 32]> {
+    let page = 1usize << CS_PAGE_SIZE_LOG2;
+    file.par_chunks(page).map(sha256).collect()
+}
+
+/// Rehash the pages overlapping `range` after an in-place edit of `file`.
+pub fn rehash_pages(file: &[u8], hashes: &mut [[u8; 32]], range: std::ops::Range<usize>) {
+    let page = 1usize << CS_PAGE_SIZE_LOG2;
+    for index in range.start / page..range.end.div_ceil(page) {
+        let end = ((index + 1) * page).min(file.len());
+        hashes[index] = sha256(&file[index * page..end]);
+    }
+}
+
 pub fn build(
     ident: &str,
     file: &[u8],
@@ -59,6 +75,30 @@ pub fn build(
     exec_base: u64,
     exec_limit: u64,
     main_binary: bool,
+) -> Result<Vec<u8>> {
+    let limit = usize::try_from(code_limit)
+        .context("Mach-O CodeDirectory code limit exceeds usize")?
+        .min(file.len());
+    build_with_hashes(
+        ident,
+        file,
+        code_limit,
+        exec_base,
+        exec_limit,
+        main_binary,
+        &page_hashes(&file[..limit]),
+    )
+}
+
+/// `build`, with `hashes` the `page_hashes` of `file` up to `code_limit`.
+pub fn build_with_hashes(
+    ident: &str,
+    file: &[u8],
+    code_limit: u64,
+    exec_base: u64,
+    exec_limit: u64,
+    main_binary: bool,
+    hashes: &[[u8; 32]],
 ) -> Result<Vec<u8>> {
     let code_limit_u32 =
         u32::try_from(code_limit).context("Mach-O CodeDirectory code limit exceeds 4 GiB")?;
@@ -114,18 +154,13 @@ pub fn build(
     // Identifier string.
     cd.extend_from_slice(ident.as_bytes());
     cd.push(0);
-    // Per-page code hashes. The pages are independent and hashing dominates a
-    // Mach-O link, so compute them in parallel, then append in slot order.
-    let page = 1usize << CS_PAGE_SIZE_LOG2;
-    let hashes: Vec<[u8; 32]> = (0..n_slots)
-        .into_par_iter()
-        .map(|i| {
-            let start = i * page;
-            let end = ((i + 1) * page).min(code_limit);
-            sha256(&file[start..end])
-        })
-        .collect();
-    for h in &hashes {
+    if hashes.len() != n_slots {
+        bail!(
+            "Mach-O CodeDirectory has {n_slots} code slots, but {} page hashes",
+            hashes.len()
+        );
+    }
+    for h in hashes {
         cd.extend_from_slice(h);
     }
     debug_assert_eq!(cd.len(), cd_len);
