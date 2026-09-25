@@ -48,6 +48,32 @@ pub fn compute_with_names(
     names: &NameTable,
     object_names: &ObjectNames,
 ) -> LiveSections {
+    compute_with_edges(
+        objects,
+        root_candidates,
+        keep_all_globals,
+        (names, object_names),
+        unwind_edges(objects),
+    )
+}
+
+/// The unwind-table edges liveness adds to relocations: each function keeps
+/// its LSDA. They need no names, so a caller may build them early.
+pub struct UnwindEdges(RaggedTable<Vec<AtomId>>);
+
+/// Build `UnwindEdges` for the objects' current (split) atoms.
+pub fn unwind_edges(objects: &[MachoObject]) -> UnwindEdges {
+    UnwindEdges(graph::unwind_edges(objects))
+}
+
+/// `compute_with_names`, with `edges` from `unwind_edges` of these objects.
+pub fn compute_with_edges(
+    objects: &[MachoObject],
+    root_candidates: &[&[u8]],
+    keep_all_globals: bool,
+    (names, object_names): (&NameTable, &ObjectNames),
+    UnwindEdges(edges): UnwindEdges,
+) -> LiveSections {
     let definitions = graph::definitions(objects, object_names, names.len());
     let roots = roots::collect(
         objects,
@@ -56,7 +82,6 @@ pub fn compute_with_names(
         &definitions,
         names,
     );
-    let edges = graph::unwind_edges(objects);
     let taken = not_taken(names.len());
     reachable(
         objects,

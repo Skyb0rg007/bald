@@ -16,26 +16,48 @@ pub struct AtomOptions<'a> {
     pub aliases: &'a [(String, String)],
 }
 
+/// What atom splitting yields before names are known: the literal folds,
+/// and for dead stripping the unwind edges. Both only read the split atoms.
+pub struct Split {
+    pub literal_folds: Folds,
+    pub unwind_edges: Option<bald_macho_live::UnwindEdges>,
+}
+
+/// Split atoms when ICF or dead stripping wants them.
+pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
+    let want_atoms = opts.icf == IcfMode::All || opts.dead_strip;
+    if !want_atoms {
+        return Split {
+            literal_folds: Folds::default(),
+            unwind_edges: None,
+        };
+    }
+    bald_macho_atoms::split_atoms(objects);
+    Split {
+        literal_folds: bald_macho_literal_fold::fold_literals(objects),
+        unwind_edges: opts
+            .dead_strip
+            .then(|| bald_macho_live::unwind_edges(objects)),
+    }
+}
+
 pub fn plan(
     opts: AtomOptions<'_>,
     objects: &mut [MachoObject],
+    split: Split,
     dylib: bool,
     names: &NameTable,
     object_names: &ObjectNames,
 ) -> Plan {
-    // The caller has already split atoms when this is set.
-    let want_atoms = opts.icf == IcfMode::All || opts.dead_strip;
     let mut folds = if opts.icf == IcfMode::All {
         bald_macho_icf::compute(objects, opts.icf, object_names)
     } else {
         Folds::default()
     };
-    if want_atoms {
-        for (atom, representative) in bald_macho_literal_fold::fold_literals(objects) {
-            folds.entry(atom).or_insert(representative);
-        }
+    for (atom, representative) in split.literal_folds {
+        folds.entry(atom).or_insert(representative);
     }
-    let live = opts.dead_strip.then(|| {
+    let live = split.unwind_edges.map(|edges| {
         let prefixed_entry = format!("_{}", opts.entry);
         let mut roots: Vec<&[u8]> = vec![
             prefixed_entry.as_bytes(),
@@ -47,7 +69,7 @@ pub fn plan(
             roots.push(init.as_bytes());
         }
         roots.extend(opts.aliases.iter().map(|(real, _)| real.as_bytes()));
-        bald_macho_live::compute_with_names(objects, &roots, dylib, names, object_names)
+        bald_macho_live::compute_with_edges(objects, &roots, dylib, (names, object_names), edges)
     });
     if let Some(live) = &live {
         bald_macho_eh_prune::prune_eh_frame(objects, |atom| live.get(atom).unwrap_or(true));

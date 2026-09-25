@@ -100,12 +100,20 @@ pub fn prepare<'link>(
     // Most symbols repeat a name; half the count bounds a large link's names.
     let mut names = NameTable::with_capacity(total_symbols / 2);
     // Interning reads only names, and atom splitting rewrites only sections
-    // and each symbol's section index, so the two run concurrently.
+    // and each symbol's section index, so the two run concurrently; so do
+    // literal folding and the unwind edges, which read only the atoms.
     let symbol_names: Vec<Vec<(&[u8], u64)>> = {
         use rayon::prelude::*;
         objects.par_iter().map(MachoObject::symbol_names).collect()
     };
-    let (object_names, ()) = rayon::join(
+    let atom_options = atoms::AtomOptions {
+        icf: opts.icf,
+        dead_strip: opts.dead_strip,
+        entry: opts.entry,
+        init: opts.init,
+        aliases: opts.aliases,
+    };
+    let (object_names, split) = rayon::join(
         || {
             let mut object_names = ObjectNames::with_capacity(symbol_names.len(), total_symbols);
             for object in &symbol_names {
@@ -117,11 +125,7 @@ pub fn prepare<'link>(
             object_names.finish();
             object_names
         },
-        || {
-            if splits_atoms {
-                bald_macho_atoms::split_atoms(&mut objects);
-            }
-        },
+        || atoms::split(atom_options, &mut objects),
     );
     drop(symbol_names);
     for (real, alias) in opts.aliases {
@@ -137,14 +141,9 @@ pub fn prepare<'link>(
     let dylib_plan = dylibs::plan(dylibs, weak_dylibs, &mut names);
 
     let atoms::Plan { folds, live } = atoms::plan(
-        atoms::AtomOptions {
-            icf: opts.icf,
-            dead_strip: opts.dead_strip,
-            entry: opts.entry,
-            init: opts.init,
-            aliases: opts.aliases,
-        },
+        atom_options,
         &mut objects,
+        split,
         dylib,
         &names,
         &object_names,
