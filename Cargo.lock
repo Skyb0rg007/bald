@@ -3323,6 +3323,7 @@ dependencies = [
  "bald-macho-literal-fold",
  "bald-macho-live",
  "bald-macho-names",
+ "rayon",
  "rustc-hash",
 ]
 

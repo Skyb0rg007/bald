@@ -11,25 +11,73 @@ pub struct Plan {
     pub placements: MachoPlacements,
 }
 
+/// A kept atom, its section-name key, and what layout reads of it.
+struct Kept {
+    atom: AtomId,
+    key: usize,
+    size: u64,
+    align_pow2: u32,
+    flags: u32,
+}
+
 pub fn merge(
     order_file: Option<&[String]>,
     objects: &[MachoObject],
     folds: &Folds,
     live: Option<&LiveSections>,
 ) -> Result<Plan> {
+    use rayon::prelude::*;
     let visit = visit_order(order_file, objects);
+    // Hashing each atom's section names is most of the cost here, and there
+    // are only a few distinct pairs. Key every kept atom in parallel; the
+    // serial layout below then numbers output sections by first use.
+    let keys: Vec<(&str, &str)> = objects
+        .par_iter()
+        .fold(rustc_hash::FxHashSet::default, |mut keys, object| {
+            for section in &object.sections {
+                keys.insert((section.segname.as_str(), section.sectname.as_str()));
+            }
+            keys
+        })
+        .reduce(rustc_hash::FxHashSet::default, |mut left, right| {
+            left.extend(right);
+            left
+        })
+        .into_iter()
+        .collect();
+    let key_ids: FxHashMap<(&str, &str), usize> = keys
+        .iter()
+        .enumerate()
+        .map(|(id, &key)| (key, id))
+        .collect();
+    // With what layout reads, so the serial pass need not stream every
+    // section record again.
+    let kept: Vec<Kept> = visit
+        .par_iter()
+        .filter_map(|&atom| {
+            let section = &objects[atom.object().index()].sections[atom.section().index()];
+            (!should_skip(section, folds, live, atom)).then(|| Kept {
+                atom,
+                key: key_ids[&(section.segname.as_str(), section.sectname.as_str())],
+                size: section.size,
+                align_pow2: section.align_pow2,
+                flags: section.flags,
+            })
+        })
+        .collect();
     let mut output = Vec::new();
-    let mut output_index = FxHashMap::default();
+    let mut output_of_key: Vec<Option<usize>> = vec![None; keys.len()];
     let mut placements = MachoPlacements::new(objects.iter().map(|object| object.sections.len()));
-    for atom in visit {
-        let object_index = atom.object().index();
-        let section_index = atom.section().index();
-        let section = &objects[object_index].sections[section_index];
-        if should_skip(section, folds, live, atom) {
-            continue;
-        }
-        let key = (section.segname.as_str(), section.sectname.as_str());
-        let index = *output_index.entry(key).or_insert_with(|| {
+    for Kept {
+        atom,
+        key,
+        size,
+        align_pow2,
+        flags,
+    } in kept
+    {
+        let index = *output_of_key[key].get_or_insert_with(|| {
+            let section = &objects[atom.object().index()].sections[atom.section().index()];
             output.push(OutSec {
                 segname: section.segname.clone(),
                 sectname: section.sectname.clone(),
@@ -46,18 +94,18 @@ pub fn merge(
             output.len() - 1
         });
         let out = &mut output[index];
-        out.align_pow2 = out.align_pow2.max(section.align_pow2);
-        out.flags |= section.flags
-            & (bald_macho::S_ATTR_PURE_INSTRUCTIONS | bald_macho::S_ATTR_SOME_INSTRUCTIONS);
+        out.align_pow2 = out.align_pow2.max(align_pow2);
+        out.flags |=
+            flags & (bald_macho::S_ATTR_PURE_INSTRUCTIONS | bald_macho::S_ATTR_SOME_INSTRUCTIONS);
         let alignment = 1u64
-            .checked_shl(section.align_pow2)
+            .checked_shl(align_pow2)
             .context("Mach-O input-section alignment exponent is too large")?;
         out.size = checked_align_up(out.size, alignment)?;
         let offset = out.size;
         out.parts.push((atom, offset));
         out.size = out
             .size
-            .checked_add(section.size)
+            .checked_add(size)
             .context("merged Mach-O output section exceeds u64")?;
         placements.set(
             atom,
