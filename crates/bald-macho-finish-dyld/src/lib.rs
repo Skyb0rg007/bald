@@ -297,30 +297,33 @@ fn build_function_starts(
     sections: &[OutSec],
     base: u64,
 ) -> Vec<u8> {
-    let mut starts = Vec::new();
-    for (object_index, object) in objects.iter().enumerate() {
-        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_defined_sect() {
-                continue;
-            }
-            let section_index = object.sym_sect[symbol_index].index();
-            let Some(placement) =
-                placements.get(AtomId::from_indices_unchecked(object_index, section_index))
-            else {
-                continue;
-            };
-            if sections[placement.out_sec.index()].flags & S_ATTR_PURE_INSTRUCTIONS == 0
-                || object.sym_name(symbol).starts_with(b"L")
-            {
-                continue;
-            }
-            let input_section = &object.sections[section_index];
-            let address = sections[placement.out_sec.index()].addr
-                + placement.offset
-                + (symbol.n_value - input_section.addr);
-            starts.push(address - base);
-        }
-    }
+    use rayon::prelude::*;
+    // Per object in parallel; the encoder's sort then meets sorted input.
+    let mut starts: Vec<u64> = objects
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(object_index, object)| {
+            (object.symbols.iter().enumerate()).filter_map(move |(symbol_index, symbol)| {
+                if symbol.is_stab() || !symbol.is_defined_sect() {
+                    return None;
+                }
+                let section_index = object.sym_sect[symbol_index].index();
+                let placement =
+                    placements.get(AtomId::from_indices_unchecked(object_index, section_index))?;
+                if sections[placement.out_sec.index()].flags & S_ATTR_PURE_INSTRUCTIONS == 0
+                    || object.sym_name(symbol).starts_with(b"L")
+                {
+                    return None;
+                }
+                let input_section = &object.sections[section_index];
+                let address = sections[placement.out_sec.index()].addr
+                    + placement.offset
+                    + (symbol.n_value - input_section.addr);
+                Some(address - base)
+            })
+        })
+        .collect();
+    starts.par_sort_unstable();
     macho_dyld::encode_function_starts(starts)
 }
 
@@ -346,33 +349,35 @@ fn collect_exports(input: &ExportInputs<'_>) -> Vec<Export> {
         aliases,
         base,
     } = input;
-    let mut exports = Vec::new();
-    for (object_index, object) in objects.iter().enumerate() {
-        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab()
-                || !symbol.is_ext()
-                || !symbol.is_defined_sect()
-                || symbol.is_private_ext()
-            {
-                continue;
-            }
-            let section_index = object.sym_sect[symbol_index].index();
-            let Some(placement) =
-                placements.get(AtomId::from_indices_unchecked(object_index, section_index))
-            else {
-                continue;
-            };
-            let input_section = &object.sections[section_index];
-            let address = sections[placement.out_sec.index()].addr
-                + placement.offset
-                + (symbol.n_value - input_section.addr);
-            exports.push(Export {
-                name: object.sym_name(symbol).to_vec(),
-                addr: address - base,
-                weak: symbol.is_weak_def(),
-            });
-        }
-    }
+    use rayon::prelude::*;
+    // Per object in parallel, concatenated in object order.
+    let mut exports: Vec<Export> = objects
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(object_index, object)| {
+            (object.symbols.iter().enumerate()).filter_map(move |(symbol_index, symbol)| {
+                if symbol.is_stab()
+                    || !symbol.is_ext()
+                    || !symbol.is_defined_sect()
+                    || symbol.is_private_ext()
+                {
+                    return None;
+                }
+                let section_index = object.sym_sect[symbol_index].index();
+                let placement =
+                    placements.get(AtomId::from_indices_unchecked(object_index, section_index))?;
+                let input_section = &object.sections[section_index];
+                let address = sections[placement.out_sec.index()].addr
+                    + placement.offset
+                    + (symbol.n_value - input_section.addr);
+                Some(Export {
+                    name: object.sym_name(symbol).to_vec(),
+                    addr: address - base,
+                    weak: symbol.is_weak_def(),
+                })
+            })
+        })
+        .collect();
     exports.extend(common_symbols.iter().map(|(name, address, _)| Export {
         name: names[*name].to_vec(),
         addr: address - base,

@@ -3047,6 +3047,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-reloc-target",
  "bald-output-field",
+ "rayon",
  "rustc-hash",
 ]
 
