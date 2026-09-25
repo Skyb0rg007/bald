@@ -90,6 +90,105 @@ fn intern_hashed(
     Ok(offset)
 }
 
+/// Strings `emit` has placed but not yet copied: their offsets run on from
+/// the committed table, in order, so a lookup is a binary search.
+struct Pending<'s> {
+    committed: usize,
+    end: usize,
+    strings: Vec<(u32, &'s [u8])>,
+}
+
+impl<'s> Pending<'s> {
+    fn bytes<'t>(&'t self, strtab: &'t [u8], offset: usize, len: usize) -> &'t [u8] {
+        if offset < self.committed {
+            return &strtab[offset..offset + len];
+        }
+        let index = self
+            .strings
+            .binary_search_by_key(&(offset as u32), |&(start, _)| start)
+            .expect("a pending offset names a pending string");
+        self.strings[index].1
+    }
+}
+
+/// `intern_hashed`, placing a new string after the pending ones instead of
+/// copying it now: the same offsets, in the same order.
+fn intern_deferred<'s>(
+    strtab: &[u8],
+    names: &mut InternedNames,
+    pending: &mut Pending<'s>,
+    name: &'s [u8],
+    hash: u64,
+    record: bool,
+) -> Result<u32> {
+    if let Some(&packed) = names.primary.get(&hash) {
+        let offset = (packed & u64::from(u32::MAX)) as usize;
+        let len = (packed >> 32) as usize;
+        if pending.bytes(strtab, offset, len) == name {
+            return Ok(offset as u32);
+        }
+        for collision in &names.collisions {
+            if collision.hash == hash
+                && pending.bytes(strtab, collision.offset as usize, collision.len as usize) == name
+            {
+                return Ok(collision.offset);
+            }
+        }
+    }
+    let offset = u32::try_from(pending.end).context("Mach-O string table exceeds 4 GiB")?;
+    let name_len = u32::try_from(name.len()).context("Mach-O symbol name exceeds 4 GiB")?;
+    let end = (pending.end)
+        .checked_add(name.len() + 1)
+        .context("Mach-O string-table size overflows usize")?;
+    u32::try_from(end).context("Mach-O string table exceeds 4 GiB")?;
+    pending.end = end;
+    pending.strings.push((offset, name));
+    if !record {
+        return Ok(offset);
+    }
+    let packed = (u64::from(name_len) << 32) | u64::from(offset);
+    match names.primary.entry(hash) {
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert(packed);
+        }
+        std::collections::hash_map::Entry::Occupied(_) => {
+            names.collisions.push(NameCollision {
+                hash,
+                offset,
+                len: name_len,
+            });
+        }
+    }
+    Ok(offset)
+}
+
+/// Copy the pending strings, each NUL-terminated, onto the end of `strtab`
+/// on several threads: they are contiguous, and on a debug link they are
+/// most of a 76 MB table.
+fn commit_pending(strtab: &mut Vec<u8>, pending: Pending<'_>) {
+    use rayon::prelude::*;
+    use std::mem::MaybeUninit;
+    let added = pending.end - pending.committed;
+    strtab.reserve(added);
+    let base = strtab.len();
+    let spare = &mut strtab.spare_capacity_mut()[..added];
+    let shared = bald_parallel_write::SharedMut::new(spare);
+    pending.strings.par_chunks(4096).for_each(|chunk| {
+        for &(offset, bytes) in chunk {
+            let start = offset as usize - base;
+            // SAFETY: pending strings tile `base..pending.end` exactly, each
+            // with its NUL, and every one belongs to a single chunk.
+            let destination = unsafe { shared.range(start..start + bytes.len() + 1) };
+            for (slot, &byte) in destination.iter_mut().zip(bytes) {
+                *slot = MaybeUninit::new(byte);
+            }
+            destination[bytes.len()] = MaybeUninit::new(0);
+        }
+    });
+    // SAFETY: every byte of `base..pending.end` was written above.
+    unsafe { strtab.set_len(pending.end) };
+}
+
 pub struct SymtabInputs<'a> {
     pub out_secs: &'a [OutSec],
     pub sec_order: &'a [OutputSectionId],
@@ -143,14 +242,48 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
         .unwrap_or(1);
     let header_is_local = !is_exported(input, header_name);
 
-    builder.write_debug_map(input)?;
-    builder.write_local_symbols(input)?;
+    // Local and defined symbols' events are gathered while the debug map's
+    // are placed: they read only the inputs, and placing is mostly serial.
+    let debug_events = if input.debug_map && !input.discard_locals {
+        Some(records::per_object(
+            input,
+            bald_macho_debug::OsoPathResolver::default,
+            |oso_paths, object_id, object| records::debug_map(input, oso_paths, object_id, object),
+        )?)
+    } else {
+        None
+    };
+    let (debug_map, later) = rayon::join(
+        || builder.write_debug_map(input, debug_events),
+        || -> Result<_> {
+            let locals = (!input.discard_locals)
+                .then(|| {
+                    records::per_object(
+                        input,
+                        || (),
+                        |(), object_id, object| records::local_symbols(input, object_id, object),
+                    )
+                })
+                .transpose()?;
+            let defined = records::per_object(
+                input,
+                || (),
+                |(), object_id, object| records::defined_symbols(input, object_id, object),
+            )?;
+            Ok((locals, defined))
+        },
+    );
+    debug_map?;
+    let (local_events, defined_events) = later?;
+    if let Some(events) = local_events {
+        builder.emit(input.names, events)?;
+    }
     if header_is_local {
         builder.write_header_symbol(header_name, text_section, input.base, false)?;
     }
     let nlocal = u32::try_from(builder.nlists.len()).context("too many local Mach-O symbols")?;
 
-    builder.write_defined_symbols(input)?;
+    builder.emit(input.names, defined_events)?;
     builder.write_common_symbols(input)?;
     if !header_is_local {
         builder.write_header_symbol(header_name, text_section, input.base, true)?;
@@ -250,10 +383,14 @@ impl<'data> SymtabBuilder<'data> {
         Ok(())
     }
 
-    fn write_debug_map(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
-        if !input.debug_map || input.discard_locals {
+    fn write_debug_map(
+        &mut self,
+        input: &SymtabInputs<'data>,
+        events: Option<Vec<Vec<records::Event<'data>>>>,
+    ) -> Result<()> {
+        let Some(events) = events else {
             return Ok(());
-        }
+        };
         for path in input.ast_paths {
             let n_strx = intern(&mut self.strtab, &mut self.interned, path.as_bytes())?;
             self.nlists.push(Nlist64 {
@@ -264,36 +401,11 @@ impl<'data> SymtabBuilder<'data> {
                 n_value: 0,
             });
         }
-        let events = records::per_object(
-            input,
-            bald_macho_debug::OsoPathResolver::default,
-            |oso_paths, object_id, object| records::debug_map(input, oso_paths, object_id, object),
-        )?;
         self.emit(input.names, events)
     }
 
-    fn write_local_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
-        if input.discard_locals {
-            return Ok(());
-        }
-        let events = records::per_object(
-            input,
-            || (),
-            |(), object_id, object| records::local_symbols(input, object_id, object),
-        )?;
-        self.emit(input.names, events)
-    }
-
-    fn write_defined_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {
-        let events = records::per_object(
-            input,
-            || (),
-            |(), object_id, object| records::defined_symbols(input, object_id, object),
-        )?;
-        self.emit(input.names, events)
-    }
-
-    /// Intern and append each object's events in object order.
+    /// Intern and append each object's events in object order. Names are
+    /// placed in order but copied into the table afterwards, in parallel.
     fn emit(&mut self, names: &NameTable, events: Vec<Vec<records::Event<'data>>>) -> Result<()> {
         let count = events.iter().map(Vec::len).sum();
         self.nlists.reserve(count);
@@ -304,7 +416,15 @@ impl<'data> SymtabBuilder<'data> {
         if self.strtab.capacity() < bound {
             self.strtab.reserve(bound - self.strtab.len());
         }
-        for event in events.into_iter().flatten() {
+        if self.named.len() < names.len() {
+            self.named.resize(names.len(), 0);
+        }
+        let mut pending = Pending {
+            committed: self.strtab.len(),
+            end: self.strtab.len(),
+            strings: Vec::new(),
+        };
+        for event in events.iter().flatten() {
             match event {
                 records::Event::Symbol {
                     name,
@@ -313,34 +433,67 @@ impl<'data> SymtabBuilder<'data> {
                     n_desc,
                     n_value,
                 } => {
-                    let n_strx = self.intern_name(names, &name)?;
+                    let n_strx = self.intern_pending(names, name, &mut pending)?;
                     self.nlists.push(Nlist64 {
                         n_strx,
-                        n_type,
-                        n_sect,
-                        n_desc,
-                        n_value,
+                        n_type: *n_type,
+                        n_sect: *n_sect,
+                        n_desc: *n_desc,
+                        n_value: *n_value,
                     });
                 }
                 records::Event::Intern(name) => {
-                    self.intern_name(names, &name)?;
+                    self.intern_pending(names, name, &mut pending)?;
                 }
                 records::Event::Defined(name, section, address) => {
-                    self.defined_at.insert(name, (section, address));
+                    self.defined_at.insert(name, (*section, *address));
                 }
             }
         }
+        commit_pending(&mut self.strtab, pending);
         Ok(())
     }
 
-    fn intern_name(&mut self, names: &NameTable, name: &records::Name<'_>) -> Result<u32> {
-        match name {
-            records::Name::Bytes(bytes) => intern(&mut self.strtab, &mut self.interned, bytes),
-            records::Name::Owned(text) => {
-                intern(&mut self.strtab, &mut self.interned, text.as_bytes())
+    fn intern_pending<'s>(
+        &mut self,
+        names: &'s NameTable,
+        name: &'s records::Name<'_>,
+        pending: &mut Pending<'s>,
+    ) -> Result<u32> {
+        let (bytes, hash) = match name {
+            records::Name::Bytes(bytes) => (*bytes, bald_name_table::hash_bytes(bytes)),
+            records::Name::Owned(text) => (
+                text.as_bytes(),
+                bald_name_table::hash_bytes(text.as_bytes()),
+            ),
+            records::Name::Named(id) => {
+                let offset = self.named[id.index()];
+                if offset != 0 {
+                    return Ok(offset);
+                }
+                let bytes = names.get(*id);
+                if bytes.is_empty() {
+                    return Ok(0);
+                }
+                // The name table holds each name once, so no later name can
+                // repeat this one: it is looked up, against earlier paths,
+                // but not recorded, which kept a map of every symbol name.
+                let offset = intern_deferred(
+                    &self.strtab,
+                    &mut self.interned,
+                    pending,
+                    bytes,
+                    names.hash(*id),
+                    false,
+                )?;
+                self.named[id.index()] = offset;
+                return Ok(offset);
             }
-            records::Name::Named(id) => self.intern_named(names, *id),
+        };
+        if bytes.is_empty() {
+            return Ok(0);
         }
+        intern_deferred(&self.strtab, &mut self.interned, pending, bytes, hash, true)
     }
 
     fn write_common_symbols(&mut self, input: &SymtabInputs<'data>) -> Result<()> {

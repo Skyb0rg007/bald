@@ -278,10 +278,12 @@ fn is_hidden(input: &SymtabInputs<'_>, object_id: ObjectId, symbol_index: usize)
     if !symbol.is_weak_def() {
         return symbol.is_private_ext();
     }
-    input.hidden_weak.contains(&input.object_names.get(InputSymbolId::new(
-        object_id,
-        SymbolId::from_usize_unchecked(symbol_index),
-    )))
+    input
+        .hidden_weak
+        .contains(&input.object_names.get(InputSymbolId::new(
+            object_id,
+            SymbolId::from_usize_unchecked(symbol_index),
+        )))
 }
 
 /// Whether resolution chose this copy of a weak definition.
