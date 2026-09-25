@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-reloc-scan-aarch64 = { path = "../bald-reloc-scan-aarch64" }
 bald-reloc-scan-m68k = { path = "../bald-reloc-scan-m68k" }
 bald-reloc-scan-s390x = { path = "../bald-reloc-scan-s390x" }
 bald-reloc-scan-sparc64 = { path = "../bald-reloc-scan-sparc64" }

@@ -130,11 +130,12 @@ pub fn apply<const BE: bool>(
         // GOT-relative: ADRP to the GOT slot's page, then a 64-bit load at
         // its 12-bit offset (>>3 for an 8-byte slot). The addend is ignored
         // (the slot already resolves the symbol).
+        // Without a slot the scan relaxed this ADRP+LDR pair: the ADRP
+        // addresses the symbol's page and the LDR becomes an ADD of its
+        // low 12 bits (see bald-aarch64-got-relax).
         R_AARCH64_ADR_GOT_PAGE => {
-            let slot = got_slot.ok_or_else(|| {
-                bald_error::internal(err("internal error: no GOT slot").to_string())
-            })? as i64;
-            let v = (pg(slot) - pg(p)) >> 12;
+            let target = got_slot.map_or(sa, |slot| slot as i64);
+            let v = (pg(target) - pg(p)) >> 12;
             if !(-(1 << 20)..(1 << 20)).contains(&v) {
                 return Err(err("GOT page out of ±4GB range"));
             }
@@ -142,10 +143,10 @@ pub fn apply<const BE: bool>(
             write32(dst, off, insn);
         }
         R_AARCH64_LD64_GOT_LO12_NC => {
-            let slot = got_slot.ok_or_else(|| {
-                bald_error::internal(err("internal error: no GOT slot").to_string())
-            })?;
-            let insn = patch(read32(dst, off), 10, 12, ((slot & 0xfff) >> 3) as u32);
+            let insn = match got_slot {
+                Some(slot) => patch(read32(dst, off), 10, 12, ((slot & 0xfff) >> 3) as u32),
+                None => bald_aarch64_got_relax::add_replacing(read32(dst, off), sa as u64),
+            };
             write32(dst, off, insn);
         }
         // TLS initial-exec: the GOT slot holds the symbol's TP-relative

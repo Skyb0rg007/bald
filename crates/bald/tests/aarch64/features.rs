@@ -422,3 +422,107 @@ fn android_memtag_note_is_the_one_the_loader_reads() {
     let segments = String::from_utf8_lossy(&segments.stdout);
     assert!(segments.contains("NOTE"), "{segments}");
 }
+
+/// An `adrp`/`ldr` GOT load of an address fixed relative to the code becomes
+/// `adrp`/`add`, as lld and mold do: no slot, no load. A target the loader
+/// may preempt, an absolute value, or one with a pair whose load does not
+/// reuse the `adrp` register keeps its slot, for every reference.
+#[test]
+fn got_loads_of_image_addresses_relax_to_adrp_add() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let src = t.path("relax.s");
+    std::fs::write(
+        &src,
+        ".text\n.globl _start\n_start:\n\
+         adrp x0, :got:hidden_data\nldr x0, [x0, :got_lo12:hidden_data]\n\
+         adrp x1, :got:exported\nldr x1, [x1, :got_lo12:exported]\n\
+         adrp x2, :got:other\nldr x3, [x2, :got_lo12:other]\n\
+         adrp x4, :got:abs_sym\nldr x4, [x4, :got_lo12:abs_sym]\nret\n\
+         .data\n.globl hidden_data\n.hidden hidden_data\nhidden_data: .quad 1\n\
+         .globl exported\nexported: .quad 2\n.globl other\n.hidden other\nother: .quad 3\n",
+    )
+    .unwrap();
+    let obj = t.path("relax.o");
+    let out = Command::new("clang")
+        .args(["-target", "aarch64-linux-gnu", "-c"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let word = |image: &std::path::Path, va: u64| {
+        let bytes = bald_test_support_base::elf_tools::read_at_va(image, va, 4);
+        u32::from_le_bytes(bytes.try_into().unwrap())
+    };
+    for (kind, flags, exported_relaxes) in [
+        ("static", &["-static", "-e", "_start"][..], true),
+        ("pie", &["-pie", "-e", "_start"][..], true),
+        ("shared", &["-shared"][..], false),
+    ] {
+        let image = t.path(&format!("relax-{kind}"));
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--defsym=abs_sym=0x1238"])
+            .args(flags)
+            .arg("-o")
+            .arg(&image)
+            .arg(&obj)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{kind}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let start = sym_addr(&image, "_start");
+        let relaxed_to = |pair: u64, register: u32| {
+            let (adrp, second) = (
+                word(&image, start + pair * 8),
+                word(&image, start + pair * 8 + 4),
+            );
+            let immediate = (((adrp >> 5) & 0x7ffff) << 2 | (adrp >> 29) & 3) as i64;
+            let page =
+                ((start + pair * 8) & !0xfff).wrapping_add_signed((immediate << 43 >> 43) << 12);
+            (second & 0xffc0_0000 == 0x9100_0000).then(|| {
+                assert_eq!(
+                    second & 0x3ff,
+                    register << 5 | register,
+                    "{kind}: add registers"
+                );
+                page + u64::from((second >> 10) & 0xfff)
+            })
+        };
+        assert_eq!(
+            relaxed_to(0, 0),
+            Some(sym_addr(&image, "hidden_data")),
+            "{kind}"
+        );
+        let exported = relaxed_to(1, 1);
+        if exported_relaxes {
+            assert_eq!(exported, Some(sym_addr(&image, "exported")), "{kind}");
+        } else {
+            assert_eq!(
+                exported, None,
+                "{kind}: a preemptible export keeps its slot"
+            );
+        }
+        assert_eq!(
+            relaxed_to(2, 3),
+            None,
+            "{kind}: the load uses another register"
+        );
+        assert_eq!(
+            relaxed_to(3, 4),
+            None,
+            "{kind}: an absolute symbol keeps its slot"
+        );
+    }
+}

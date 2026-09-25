@@ -63,9 +63,11 @@ pub(super) fn apply_aarch64<const BE: bool>(
     // Address loads use an Addr slot, TLS initial-exec a TpOff slot, and a
     // kept TLSDESC descriptor a 16-byte TlsDesc slot.
     let got_slot = match rtype {
+        // The scan keeps no slot for a target it relaxed every pair of.
         R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
             let target = got_target(obj, resolution, target_id)?;
-            Some(layout.got_addr + layout.got.offset_of(GotEntry::Addr(target)))
+            let offset = layout.got.offsets.get(&GotEntry::Addr(target));
+            offset.map(|offset| layout.got_addr + offset)
         }
         R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
             let target = got_target(obj, resolution, target_id)?;

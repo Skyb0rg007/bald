@@ -1,0 +1,11 @@
+[package]
+name = "bald-aarch64-got-relax"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+
+[lints]
+workspace = true

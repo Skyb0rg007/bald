@@ -237,9 +237,9 @@ fn branch_out_of_range_is_diagnosed() {
 #[test]
 fn got_relative_relocations_resolve() {
     // -fpic access to an external global goes through the GOT (ADR_GOT_PAGE
-    // + LD64_GOT_LO12_NC). In a static link the slot holds the absolute
-    // address, filled at link time; decode the ADRP+LDR pair and confirm
-    // the slot it targets contains the symbol's address.
+    // + LD64_GOT_LO12_NC). A static link knows the address, so it relaxes
+    // the ADRP+LDR pair to ADRP+ADD; decode the pair and confirm it computes
+    // the symbol's address.
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
@@ -290,47 +290,25 @@ int access(int x){ return shared_fn(x) + shared_global; }
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // Decode the GOT slot the ADRP+LDR pair targets, read it, and confirm it
-    // equals shared_global's address.
     let dis = objdump(&exe, "access");
-    let page = dis
-        .lines()
-        .find_map(|l| {
-            l.contains("\tadrp\t")
-                .then(|| {
-                    u64::from_str_radix(
-                        l.rsplit(", ")
-                            .next()
-                            .unwrap()
-                            .trim()
-                            .trim_start_matches("0x"),
-                        16,
-                    )
-                    .ok()
-                })
-                .flatten()
-        })
-        .expect("adrp");
-    let ldr_off = dis
-        .lines()
-        .find_map(|l| {
-            (l.contains("\tldr\t") && l.contains("#0x"))
-                .then(|| {
-                    u64::from_str_radix(
-                        l.rsplit("#0x").next().unwrap().trim_end_matches(']').trim(),
-                        16,
-                    )
-                    .ok()
-                })
-                .flatten()
-        })
-        .expect("ldr #imm");
-    let slot_va = page + ldr_off;
-    let slot = u64::from_le_bytes(read_at_va(&exe, slot_va, 8).try_into().unwrap());
+    let hex = |text: &str| u64::from_str_radix(text.trim().trim_start_matches("0x"), 16).ok();
+    let mut lines = dis.lines().skip_while(|l| !l.contains("\tadrp\t"));
+    let adrp = lines.next().expect("adrp");
+    let page = adrp
+        .rsplit(", ")
+        .next()
+        .and_then(|operand| hex(operand.split_whitespace().next()?))
+        .expect("adrp page");
+    let second = lines.next().expect("instruction after adrp");
+    let offset = hex(second.rsplit("#0x").next().unwrap().trim_end_matches(']')).expect("offset");
+    assert!(
+        second.contains("\tadd\t"),
+        "a static link relaxes the GOT load: {second}"
+    );
     assert_eq!(
-        slot,
+        page + offset,
         sym_addr(&exe, "shared_global"),
-        "GOT slot != shared_global address"
+        "ADRP+ADD != shared_global address"
     );
 }
 

@@ -3,7 +3,7 @@
 //! ELF end-to-end tests: core.
 
 use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{read_at_va, readelf, sym_addr};
 use bald_test_support_elf::elf_fixtures::*;
 use std::process::Command;
 
@@ -332,6 +332,73 @@ _start:
         })
         .unwrap_or(0);
     assert!(got_size > 0, "legacy GOTPCREL data must retain a GOT slot");
+}
+
+/// An absolute symbol's value does not move with a position-independent
+/// image, so there `mov abs@GOTPCREL(%rip)` keeps its GOT load: rewritten to
+/// `lea abs(%rip)` it would add the load base. Only an executable at a fixed
+/// address relaxes it.
+#[test]
+fn gotpcrel_to_an_absolute_symbol_relaxes_only_at_a_fixed_address() {
+    let available = |program: &str| {
+        Command::new(program)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    };
+    if !available("clang") || !available("llvm-nm") || !available(readelf()) {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = TestDir::new();
+    let mut objects = Vec::new();
+    for (name, source) in [
+        (
+            "use.s",
+            ".text\n.globl _start\n_start:\nmovq abs_sym@GOTPCREL(%rip), %rax\nret\n",
+        ),
+        ("def.s", ".globl abs_sym\nabs_sym = 0x1234\n"),
+    ] {
+        let src = t.path(name);
+        std::fs::write(&src, source).unwrap();
+        let obj = src.with_extension("o");
+        let out = Command::new("clang")
+            .args(["-target", "x86_64-linux-gnu", "-c"])
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        objects.push(obj);
+    }
+    // 48 8b 05 is the GOT load; 48 8d 05 the relaxed lea.
+    for (flags, opcode) in [
+        (&["-static"][..], 0x8d),
+        (&["-pie"][..], 0x8b),
+        (&["-shared"][..], 0x8b),
+    ] {
+        let image = t.path("out");
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-e", "_start"])
+            .args(flags)
+            .arg("-o")
+            .arg(&image)
+            .args(&objects)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let start = sym_addr(&image, "_start");
+        assert_eq!(read_at_va(&image, start + 1, 1)[0], opcode, "{flags:?}");
+    }
 }
 
 #[test]

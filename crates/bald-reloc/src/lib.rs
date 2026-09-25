@@ -16,7 +16,7 @@ use bald_layout_types::GotTarget;
 use bald_layout_types::PltSlotId;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanContext, ScanResult,
-    scan_file_aarch64, scan_file_i386, scan_file_riscv64, target_of,
+    scan_file_i386, scan_file_riscv64, target_of,
 };
 use bald_reloc_scan_sh4::scan_file_sh4;
 use bald_reloc_scan_x86_64::scan_file_x86_64;
@@ -180,40 +180,6 @@ pub fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: G
     ) || preemptible.contains(&gidx)
 }
 
-/// Core of `gotpcrel_relaxable` for a global whose index is already known.
-#[inline]
-pub fn gotpcrel_relaxable_global(
-    resolution: &Resolution,
-    preemptible: Option<&GlobalSet>,
-    gidx: GlobalId,
-) -> bool {
-    if preemptible.is_some_and(|p| p.contains(&gidx)) {
-        return false;
-    }
-    matches!(
-        resolution.globals[gidx.index()].def,
-        Definition::Section(_) | Definition::Common { .. } | Definition::LinkerDefined
-    )
-}
-
-pub fn gotpcrel_relaxable(
-    obj: &ObjectFile,
-    resolution: &Resolution,
-    preemptible: Option<&GlobalSet>,
-    target: InputSymbolId,
-) -> bool {
-    let i = target.sym.index();
-    if i >= obj.symbols.len() {
-        return false;
-    }
-    if i >= obj.first_global {
-        let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
-        gotpcrel_relaxable_global(resolution, preemptible, gidx)
-    } else {
-        !obj.symbols[i].is_undef()
-    }
-}
-
 /// Find loader-mediated relocation targets: symbols whose
 /// references must stay loader-mediated (PLT / GLOB_DAT / symbolic reloc)
 /// whether the definition lives in a DSO or in this shared library itself.
@@ -343,7 +309,7 @@ pub fn scan_file(
             placements,
         ),
         Arch::Aarch64 | Arch::Aarch64Be => {
-            scan_file_aarch64(&context.inputs, file_idx, obj, placements)
+            bald_reloc_scan_aarch64::scan_file_aarch64(&context.inputs, file_idx, obj, placements)
         }
         Arch::Riscv64 | Arch::Riscv64Be => {
             scan_file_riscv64::<false>(&context.inputs, file_idx, obj, placements)

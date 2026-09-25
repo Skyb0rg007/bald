@@ -2,7 +2,7 @@ use anyhow::Result;
 use bald_elf::SHF_EXECINSTR;
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
-use bald_reloc_scan::{GotUse, classify_gotpcrel};
+use bald_reloc_scan::{GotUse, classify_gotpcrel, gotpcrel_relaxable};
 
 use crate::{ApplyInput, got_addr_offset, preemptible_plt_target, reloc_err};
 
@@ -66,15 +66,16 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             write64_at_off(dst, off, (sv + a - layout.got_addr as i64) as u64);
         }
         Kind::GotPcRelative => {
-            // Must mirror the scan pass: only relaxable targets (concrete
-            // link-time address) may become lea/direct; imports and
-            // undefined-weak symbols keep the GOT slot.
-            let use_kind = if bald_reloc::gotpcrel_relaxable(
-                obj,
-                resolution,
-                layout.dynamic.as_ref().map(|dynamic| dynamic.preemptible),
-                target,
-            ) {
+            // Must mirror the scan pass: only a target whose address is a
+            // link-time constant relative to this code may become lea/direct;
+            // imports, undefined-weak symbols, and absolute values in a
+            // position-independent image keep the GOT slot.
+            let global = (sym_idx >= obj.first_global).then(|| {
+                let file_globals = &resolution.file_globals[job.section.file().index()];
+                layout.global_flags[file_globals[sym_idx - obj.first_global].index()]
+            });
+            let pic = layout.pie || layout.shared;
+            let use_kind = if gotpcrel_relaxable(global, &obj.symbols[sym_idx], pic) {
                 classify_gotpcrel(
                     rtype,
                     src,

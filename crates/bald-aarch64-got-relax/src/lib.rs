@@ -1,0 +1,128 @@
+//! AArch64 GOT-load relaxation, as lld and mold perform it.
+//!
+//! `adrp xN, :got:sym` then `ldr xN, [xN, :got_lo12:sym]` loads sym's address
+//! from a GOT slot. When that address sits at a link-time distance from the
+//! code — a defined, non-preemptible, non-IFUNC symbol inside the image —
+//! `adrp xN, sym` then `add xN, xN, :lo12:sym` computes it without the slot
+//! or the load. The scan leaves out the slot of a target whose every GOT
+//! reference is such a pair, so the apply pass relaxes exactly the GOT
+//! references whose target has no slot.
+#![forbid(unsafe_code)]
+
+use bald_elf::{R_AARCH64_ADR_GOT_PAGE, R_AARCH64_LD64_GOT_LO12_NC, STT_GNU_IFUNC};
+use bald_elf_abi::{Rela, Sym};
+
+/// Whether the GOT load at relocation `index` needs no slot. `global` says
+/// whether a global target is defined in the image at a link-time distance
+/// from the code, not preemptible and not an IFUNC; with `None` the target is
+/// the local `symbol`, which qualifies when defined, not absolute and not an
+/// IFUNC.
+pub fn relaxed(
+    relas: &[Rela],
+    index: usize,
+    section: &[u8],
+    symbol: &Sym,
+    global: Option<bool>,
+) -> bool {
+    global.unwrap_or_else(|| {
+        !symbol.is_undef() && !symbol.is_abs() && symbol.sym_type() != STT_GNU_IFUNC
+    }) && in_relaxable_pair(relas, index, section)
+}
+
+/// Whether relocation `index` is half of a relaxable pair: an ADR_GOT_PAGE
+/// on an ADRP, followed in both the relocation list and the code by a
+/// LD64_GOT_LO12_NC on a 64-bit LDR, against the same symbol with zero
+/// addends, where the LDR loads into the register the ADRP wrote and it
+/// addresses from.
+pub fn in_relaxable_pair(relas: &[Rela], index: usize, section: &[u8]) -> bool {
+    let start = match relas.get(index).map(Rela::rtype) {
+        Some(R_AARCH64_ADR_GOT_PAGE) => index,
+        Some(R_AARCH64_LD64_GOT_LO12_NC) if index > 0 => index - 1,
+        _ => return false,
+    };
+    let (Some(page), Some(load)) = (relas.get(start), relas.get(start + 1)) else {
+        return false;
+    };
+    let word = |at: u64| {
+        let at = usize::try_from(at).ok()?;
+        let bytes = section.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    page.rtype() == R_AARCH64_ADR_GOT_PAGE
+        && load.rtype() == R_AARCH64_LD64_GOT_LO12_NC
+        && load.r_offset == page.r_offset.wrapping_add(4)
+        && load.sym() == page.sym()
+        && page.r_addend == 0
+        && load.r_addend == 0
+        && word(page.r_offset)
+            .zip(word(load.r_offset))
+            .is_some_and(|(adrp, ldr)| got_load(adrp, ldr))
+}
+
+/// `adrp xN, ...` then `ldr xN, [xN, #imm]` (64-bit, unsigned offset).
+pub const fn got_load(adrp: u32, ldr: u32) -> bool {
+    let register = ldr & 0x1f;
+    adrp & 0x9f00_0000 == 0x9000_0000
+        && ldr & 0xffc0_0000 == 0xf940_0000
+        && adrp & 0x1f == register
+        && (ldr >> 5) & 0x1f == register
+}
+
+/// The `add xN, xN, #:lo12:address` that replaces `ldr xN, [xN, ...]`.
+pub const fn add_replacing(ldr: u32, address: u64) -> u32 {
+    let register = ldr & 0x1f;
+    0x9100_0000 | ((address as u32 & 0xfff) << 10) | (register << 5) | register
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rela(offset: u64, rtype: u32, sym: u32, addend: i64) -> Rela {
+        Rela {
+            r_offset: offset,
+            r_info: (u64::from(sym) << 32) | u64::from(rtype),
+            r_addend: addend,
+        }
+    }
+
+    // adrp x3, 0; ldr x3, [x3]; adrp x1, 0; ldr x2, [x1]
+    const CODE: [u8; 16] = [
+        0x03, 0x00, 0x00, 0x90, 0x63, 0x00, 0x40, 0xf9, 0x01, 0x00, 0x00, 0x90, 0x22, 0x00, 0x40,
+        0xf9,
+    ];
+
+    #[test]
+    fn only_a_matching_pair_relaxes() {
+        let pair = [
+            rela(0, R_AARCH64_ADR_GOT_PAGE, 7, 0),
+            rela(4, R_AARCH64_LD64_GOT_LO12_NC, 7, 0),
+        ];
+        assert!(in_relaxable_pair(&pair, 0, &CODE));
+        assert!(in_relaxable_pair(&pair, 1, &CODE));
+        // A different symbol, a nonzero addend, a gap, or an LDR into
+        // another register keeps the slot.
+        for broken in [
+            [pair[0], rela(4, R_AARCH64_LD64_GOT_LO12_NC, 8, 0)],
+            [rela(0, R_AARCH64_ADR_GOT_PAGE, 7, 8), pair[1]],
+            [pair[0], rela(8, R_AARCH64_LD64_GOT_LO12_NC, 7, 0)],
+        ] {
+            assert!(!in_relaxable_pair(&broken, 0, &CODE));
+            assert!(!in_relaxable_pair(&broken, 1, &CODE));
+        }
+        let other_register = [
+            rela(8, R_AARCH64_ADR_GOT_PAGE, 7, 0),
+            rela(12, R_AARCH64_LD64_GOT_LO12_NC, 7, 0),
+        ];
+        assert!(!in_relaxable_pair(&other_register, 0, &CODE));
+        // A lone load, or a pair running off the section.
+        assert!(!in_relaxable_pair(&pair[1..], 0, &CODE));
+        assert!(!in_relaxable_pair(&pair, 0, &CODE[..6]));
+    }
+
+    #[test]
+    fn add_keeps_the_register_and_takes_the_low_twelve_bits() {
+        // ldr x3, [x3, #8] becomes add x3, x3, #0x234.
+        assert_eq!(add_replacing(0xf940_0463, 0x1234), 0x9108_d063);
+    }
+}

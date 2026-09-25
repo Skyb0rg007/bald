@@ -26,8 +26,8 @@ use bald_layout_types::GotEntry;
 use bald_layout_types::GotTarget;
 use bald_layout_types::ImportKind;
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, GotUse, ScanCommonInputs,
-    ScanResult, X86ScanOptions, classify_gotpcrel, gottpoff_relaxable, target_of,
+    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GotUse, ScanCommonInputs, ScanResult,
+    X86ScanOptions, classify_gotpcrel, gotpcrel_relaxable, gottpoff_relaxable, target_of,
     tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
 };
 use std::mem::MaybeUninit;
@@ -620,13 +620,12 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
             | R_X86_64_CODE_5_GOTPCRELX
             | R_X86_64_CODE_6_GOTPCRELX) => {
                 let symbol_index = symbol.index();
-                let relaxable = match global {
-                    Some(global) => self.inputs.global_flags[global.index()] & GF_RELAXABLE != 0,
-                    None => {
-                        symbol_index < self.object.first_global
-                            && !self.object.symbols[symbol_index].is_undef()
-                    }
-                };
+                let relaxable = (global.is_some() || symbol_index < self.object.first_global)
+                    && gotpcrel_relaxable(
+                        global.map(|global| self.inputs.global_flags[global.index()]),
+                        &self.object.symbols[symbol_index],
+                        self.options.pie || self.inputs.shared,
+                    );
                 if !relaxable
                     || classify_gotpcrel(
                         relocation_type,
