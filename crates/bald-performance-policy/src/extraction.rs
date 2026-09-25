@@ -6,6 +6,8 @@ pub struct ExtractionPolicy {
     direct_raw_min_members: usize,
     parsed_spawn_min_extracted_bytes: usize,
     parsed_spawn_min_member_bytes: usize,
+    eager_resolution_min_symbols: usize,
+    parallel_seed_min_entries: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,6 +22,14 @@ pub const PRODUCTION: ExtractionPolicy = ExtractionPolicy {
     direct_raw_min_members: 8_192,
     parsed_spawn_min_extracted_bytes: 8 << 20,
     parsed_spawn_min_member_bytes: 4 << 10,
+    // Resolving every lazy member's symbols up front repays itself only when
+    // the table is large enough that the drain's own probes dominate
+    // (Chrome); below it, members resolve when the drain first scans them,
+    // and the many never extracted (most of a libc.a) cost nothing.
+    eager_resolution_min_symbols: 1 << 16,
+    // The per-file parallel seed merge builds and concatenates per-file
+    // vectors; below this many seeds the single serial pass is less work.
+    parallel_seed_min_entries: 1 << 16,
 };
 
 impl ExtractionPolicy {
@@ -83,6 +93,16 @@ impl ExtractionPolicy {
     }
 
     #[inline]
+    pub fn eager_member_resolution(self, lazy_symbols: usize) -> bool {
+        lazy_symbols >= self.eager_resolution_min_symbols
+    }
+
+    #[inline]
+    pub fn parallel_seed_merge(self, seeds: usize) -> bool {
+        seeds >= self.parallel_seed_min_entries
+    }
+
+    #[inline]
     pub fn spawn_parsed_member(self, extracted_bytes: usize, member_bytes: usize) -> bool {
         extracted_bytes >= self.parsed_spawn_min_extracted_bytes
             && member_bytes >= self.parsed_spawn_min_member_bytes
@@ -103,6 +123,10 @@ mod tests {
         assert!(!PRODUCTION.spawn_parsed_member((8 << 20) - 1, 4 << 10));
         assert!(!PRODUCTION.spawn_parsed_member(8 << 20, (4 << 10) - 1));
         assert!(PRODUCTION.spawn_parsed_member(8 << 20, 4 << 10));
+        assert!(!PRODUCTION.eager_member_resolution((1 << 16) - 1));
+        assert!(PRODUCTION.eager_member_resolution(1 << 16));
+        assert!(!PRODUCTION.parallel_seed_merge((1 << 16) - 1));
+        assert!(PRODUCTION.parallel_seed_merge(1 << 16));
         assert_eq!(
             PRODUCTION.archive_parse(false, 63, 0, || 64),
             ArchiveParseRoute::Serial

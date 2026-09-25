@@ -24,6 +24,10 @@ pub fn prescan(argv: &[&str]) {
     let mut root = None;
     let mut words = argv.iter();
     while let Some(arg) = words.next() {
+        // Most words are input paths; only an option can name the root.
+        if !arg.starts_with('-') {
+            continue;
+        }
         match *arg {
             "--chroot" | "-chroot" => root = words.next().copied(),
             s => {

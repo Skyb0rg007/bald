@@ -98,15 +98,17 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let lazy_metadata = collect_lazy_metadata(files, pre);
     let lazy = build_lazy_table(files, &lazy_metadata);
-    // Resolve every lazy member's symbols against the table in parallel; the
-    // serial drain then follows entries instead of probing names.
+    // Resolve lazy members' symbols against the table (see ResolvedMembers);
+    // the drain then follows entries instead of probing names.
     let resolved = resolve_lazy_members(
-        name_hash_keys,
         files,
-        &lazy_metadata,
-        &lazy,
-        &rename,
-        !wrap_rename.is_empty(),
+        MemberResolver {
+            name_hash_keys,
+            lazy_metadata: &lazy_metadata,
+            lazy: &lazy,
+            rename: &rename,
+            has_wrap: !wrap_rename.is_empty(),
+        },
     );
     let mut worklist = Worklist {
         lazy: &lazy,
@@ -441,6 +443,29 @@ fn merge_file_seeds<'link, 'table>(
     queue: &mut Vec<QueueEntry<'table>>,
     causes: &mut Vec<Cause<'link>>,
 ) {
+    let seeds: usize = file_seeds
+        .iter()
+        .map(|file| file.definitions.len() + file.queue.len())
+        .sum();
+    if !bald_performance_policy::extraction::PRODUCTION.parallel_seed_merge(seeds) {
+        for file in &file_seeds {
+            for definition in &file.definitions {
+                definition.apply();
+            }
+        }
+        for (file_index, file) in file_seeds.iter().enumerate() {
+            let referrer = WhyReferrer::File(FileId::from_usize_unchecked(file_index));
+            for (symbol_index, entry) in file.queue.iter().enumerate() {
+                if keeps_seed(entry) {
+                    queue.push(*entry);
+                    if want_why {
+                        causes.push((file.names[symbol_index], referrer));
+                    }
+                }
+            }
+        }
+        return;
+    }
     // Definition states form a monotone max lattice, so this fold is order
     // independent and runs per file in parallel. Queue seeds remain in
     // file/symbol order: each file filters its own after every definition.
@@ -457,13 +482,7 @@ fn merge_file_seeds<'link, 'table>(
             let mut entries = Vec::new();
             let mut file_causes = Vec::new();
             for (symbol_index, entry) in file.queue.iter().enumerate() {
-                let (state, _, _) = entry.entry.state_and_members();
-                let keep = if entry.upgrade_common {
-                    state != REAL_DEF
-                } else {
-                    state == NO_DEF
-                };
-                if keep {
+                if keeps_seed(entry) {
                     entries.push(*entry);
                     if want_why {
                         file_causes.push((file.names[symbol_index], referrer));
@@ -478,34 +497,134 @@ fn merge_file_seeds<'link, 'table>(
     causes.extend(bald_parallel_write::par_flatten(file_causes));
 }
 
-/// Every lazy member's symbols, resolved against the extraction table in
-/// symbol order. Undefined names are resolved after --wrap renaming.
-struct ResolvedMembers<'table> {
-    starts: Vec<usize>,
-    entries: Vec<Option<EntryRef<'table>>>,
-}
-
-impl<'table> ResolvedMembers<'table> {
-    fn member(&self, index: usize) -> &[Option<EntryRef<'table>>] {
-        &self.entries[self.starts[index]..self.starts[index + 1]]
+/// Whether a seed reference still needs a provider once every definition is
+/// applied.
+#[inline]
+fn keeps_seed(entry: &QueueEntry<'_>) -> bool {
+    let (state, _, _) = entry.entry.state_and_members();
+    if entry.upgrade_common {
+        state != REAL_DEF
+    } else {
+        state == NO_DEF
     }
 }
 
-fn resolve_lazy_members<'link, 'table, T, R>(
-    name_hash_keys: &NameHashKeys,
-    files: &[T],
-    lazy_metadata: &[(&'link [GsymMeta], usize)],
+/// Every lazy member's symbols, resolved against the extraction table in
+/// symbol order. Undefined names are resolved after --wrap renaming. A large
+/// table resolves every member up front, in parallel; otherwise a member is
+/// resolved when the drain first scans it, so the many never extracted cost
+/// nothing.
+struct ResolvedMembers<'r, 'link, 'table> {
+    starts: Vec<usize>,
+    entries: Vec<Option<EntryRef<'table>>>,
+    on_demand: Option<OnDemand<'r, 'link, 'table>>,
+}
+
+struct OnDemand<'r, 'link, 'table> {
+    cells: Vec<std::sync::OnceLock<Box<[Option<EntryRef<'table>>]>>>,
+    syms: Vec<&'link [LazySym<'link>]>,
+    resolver: MemberResolver<'r, 'link, 'table>,
+}
+
+struct MemberResolver<'r, 'link, 'table> {
+    name_hash_keys: &'r NameHashKeys,
+    lazy_metadata: &'r [(&'link [GsymMeta], usize)],
     lazy: &'table LazyTable,
-    rename: &R,
+    rename: &'r (dyn Fn(&[u8]) -> Option<&'link [u8]> + Sync),
     has_wrap: bool,
-) -> ResolvedMembers<'table>
-where
-    T: ExtractionInput<'link>,
-    R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
-{
+}
+
+impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
+    fn resolve(
+        &self,
+        index: usize,
+        syms: &[LazySym<'link>],
+        slots: &mut [Option<EntryRef<'table>>],
+    ) {
+        let metadata = self.lazy_metadata[index].0;
+        for ((slot, symbol), meta) in slots.iter_mut().zip(syms).zip(metadata) {
+            *slot = match *symbol {
+                LazySym::WeakUndef(_) => None,
+                LazySym::StrongUndef(name) if self.has_wrap => match (self.rename)(name) {
+                    Some(renamed) => self.lazy.entry(
+                        name_hash(renamed),
+                        name_confirm(self.name_hash_keys, renamed),
+                        renamed.len(),
+                    ),
+                    None => self.lazy.entry(meta.h, meta.c, name.len()),
+                },
+                LazySym::StrongUndef(name)
+                | LazySym::Common(name)
+                | LazySym::Def(name)
+                | LazySym::StrongDef(name) => self.lazy.entry(meta.h, meta.c, name.len()),
+            };
+        }
+    }
+}
+
+impl<'table> ResolvedMembers<'_, '_, 'table> {
+    fn member(&self, index: usize) -> &[Option<EntryRef<'table>>] {
+        match &self.on_demand {
+            None => &self.entries[self.starts[index]..self.starts[index + 1]],
+            Some(on_demand) => on_demand.cells[index].get_or_init(|| {
+                let syms = on_demand.syms[index];
+                let mut slots = vec![None; syms.len()].into_boxed_slice();
+                on_demand.resolver.resolve(index, syms, &mut slots);
+                slots
+            }),
+        }
+    }
+}
+
+fn resolve_lazy_members<'r, 'link, 'table, T: ExtractionInput<'link>>(
+    files: &[T],
+    resolver: MemberResolver<'r, 'link, 'table>,
+) -> ResolvedMembers<'r, 'link, 'table> {
+    let total: usize = resolver
+        .lazy_metadata
+        .iter()
+        .map(|(metadata, _)| metadata.len())
+        .sum();
+    if bald_performance_policy::extraction::PRODUCTION.eager_member_resolution(total) {
+        resolve_eagerly(files, resolver)
+    } else {
+        resolve_on_demand(files, resolver)
+    }
+}
+
+fn lazy_syms<'link, T: ExtractionInput<'link>>(file: &T) -> &'link [LazySym<'link>] {
+    match file.extraction_view() {
+        ExtractionView::Summary {
+            syms, lazy: true, ..
+        } => syms,
+        _ => &[],
+    }
+}
+
+fn resolve_on_demand<'r, 'link, 'table, T: ExtractionInput<'link>>(
+    files: &[T],
+    resolver: MemberResolver<'r, 'link, 'table>,
+) -> ResolvedMembers<'r, 'link, 'table> {
+    ResolvedMembers {
+        starts: Vec::new(),
+        entries: Vec::new(),
+        on_demand: Some(OnDemand {
+            cells: (0..files.len())
+                .map(|_| std::sync::OnceLock::new())
+                .collect(),
+            syms: files.iter().map(lazy_syms).collect(),
+            resolver,
+        }),
+    }
+}
+
+fn resolve_eagerly<'r, 'link, 'table, T: ExtractionInput<'link>>(
+    files: &[T],
+    resolver: MemberResolver<'r, 'link, 'table>,
+) -> ResolvedMembers<'r, 'link, 'table> {
     let mut starts = Vec::with_capacity(files.len() + 1);
     let mut total = 0usize;
-    for &(metadata, _) in lazy_metadata {
+    for &(metadata, _) in resolver.lazy_metadata {
         starts.push(total);
         total += metadata.len();
     }
@@ -513,7 +632,7 @@ where
     let mut entries = vec![None; total];
     let mut rest = entries.as_mut_slice();
     let mut slots = Vec::with_capacity(files.len());
-    for &(metadata, _) in lazy_metadata {
+    for &(metadata, _) in resolver.lazy_metadata {
         let (head, tail) = std::mem::take(&mut rest).split_at_mut(metadata.len());
         slots.push(head);
         rest = tail;
@@ -521,39 +640,21 @@ where
     slots
         .into_par_iter()
         .zip(files)
-        .zip(lazy_metadata)
-        .for_each(|((slots, file), &(metadata, _))| {
-            let ExtractionView::Summary {
-                syms, lazy: true, ..
-            } = file.extraction_view()
-            else {
-                return;
-            };
-            for ((slot, symbol), meta) in slots.iter_mut().zip(syms).zip(metadata) {
-                *slot = match *symbol {
-                    LazySym::WeakUndef(_) => None,
-                    LazySym::StrongUndef(name) if has_wrap => match rename(name) {
-                        Some(renamed) => lazy.entry(
-                            name_hash(renamed),
-                            name_confirm(name_hash_keys, renamed),
-                            renamed.len(),
-                        ),
-                        None => lazy.entry(meta.h, meta.c, name.len()),
-                    },
-                    LazySym::StrongUndef(name)
-                    | LazySym::Common(name)
-                    | LazySym::Def(name)
-                    | LazySym::StrongDef(name) => lazy.entry(meta.h, meta.c, name.len()),
-                };
-            }
+        .enumerate()
+        .for_each(|(index, (slots, file))| {
+            resolver.resolve(index, lazy_syms(file), slots);
         });
-    ResolvedMembers { starts, entries }
+    ResolvedMembers {
+        starts,
+        entries,
+        on_demand: None,
+    }
 }
 
 fn drain_with_pipeline<'link, 'table, T, R>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[T],
-    resolved: &ResolvedMembers<'table>,
+    resolved: &ResolvedMembers<'_, 'link, 'table>,
     rename: &R,
     want_why: bool,
     pipeline: Pipeline<'_, 'link>,
@@ -608,7 +709,7 @@ where
 
 fn drain<'link, 'table, T, R, S>(
     files: &[T],
-    resolved: &ResolvedMembers<'table>,
+    resolved: &ResolvedMembers<'_, 'link, 'table>,
     rename: &R,
     want_why: bool,
     mut why: Option<&mut Vec<WhyExtract<'link>>>,
@@ -663,6 +764,80 @@ mod tests {
     use super::*;
     use bald_input_name::NameHashContext;
     use bald_input_types::LoadedFile;
+
+    /// Members resolved on demand, as small archive sets are, match the eager
+    /// parallel resolution large ones take, --wrap renaming included.
+    #[test]
+    fn on_demand_member_resolution_matches_eager() {
+        let context = NameHashContext::default();
+        let keys = context.keys();
+        let meta = |name: &[u8]| GsymMeta {
+            len: name.len() as u32,
+            _pad: 0,
+            h: name_hash(name),
+            c: name_confirm(keys, name),
+        };
+        let first_syms = [
+            LazySym::StrongDef(b"alpha"),
+            LazySym::StrongUndef(b"beta"),
+            LazySym::WeakUndef(b"gamma"),
+            LazySym::StrongUndef(b"wrapped"),
+        ];
+        let second_syms = [LazySym::StrongDef(b"beta"), LazySym::Def(b"__wrap_wrapped")];
+        let first_meta: Vec<GsymMeta> = [&b"alpha"[..], b"beta", b"gamma", b"wrapped"]
+            .iter()
+            .map(|name| meta(name))
+            .collect();
+        let second_meta: Vec<GsymMeta> = [&b"beta"[..], b"__wrap_wrapped"]
+            .iter()
+            .map(|name| meta(name))
+            .collect();
+        let files = [
+            LoadedFile::Lazy {
+                name: "a.a(first.o)",
+                data: &[],
+                syms: &first_syms,
+                meta: &first_meta,
+            },
+            LoadedFile::Lazy {
+                name: "a.a(second.o)",
+                data: &[],
+                syms: &second_syms,
+                meta: &second_meta,
+            },
+        ];
+        let lazy_metadata = [(&first_meta[..], 1), (&second_meta[..], 2)];
+        let table = build_lazy_table(&files, &lazy_metadata);
+        let rename = |name: &[u8]| (name == b"wrapped").then_some(&b"__wrap_wrapped"[..]);
+        let resolver = || MemberResolver {
+            name_hash_keys: keys,
+            lazy_metadata: &lazy_metadata,
+            lazy: &table,
+            rename: &rename,
+            has_wrap: true,
+        };
+        let eager = resolve_eagerly(&files, resolver());
+        let on_demand = resolve_on_demand(&files, resolver());
+        // A handful of symbols is the on-demand route's territory.
+        assert!(resolve_lazy_members(&files, resolver()).on_demand.is_some());
+        let keys_of = |members: &[Option<EntryRef<'_>>]| -> Vec<Option<usize>> {
+            members
+                .iter()
+                .map(|entry| entry.map(EntryRef::key))
+                .collect()
+        };
+        for index in 0..files.len() {
+            assert_eq!(
+                keys_of(on_demand.member(index)),
+                keys_of(eager.member(index))
+            );
+        }
+        let first = keys_of(eager.member(0));
+        // The weak reference resolves to nothing; the wrapped one to its
+        // __wrap_ definition in the second member.
+        assert!(first[2].is_none());
+        assert_eq!(first[3], keys_of(eager.member(1))[1]);
+    }
 
     #[test]
     fn route_filter_collisions_still_require_keyed_name_identity() {

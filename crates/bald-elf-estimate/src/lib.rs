@@ -42,21 +42,31 @@ static PRIMED: std::sync::OnceLock<PrimedSizes> = std::sync::OnceLock::new();
 /// lines keep direct pricing.
 pub fn prime_input_sizes(inputs: &[Input]) {
     const MIN_INPUTS: usize = 256;
-    const WORKERS: usize = 16;
+    // A thread costs more than hundreds of cached stats to create and tear
+    // down, so give each at least this many inputs. Chrome-sized command
+    // lines still use every worker; a few hundred inputs are priced here.
+    const INPUTS_PER_WORKER: usize = 512;
+    const MAX_WORKERS: usize = 16;
     if inputs.len() < MIN_INPUTS || PRIMED.get().is_some() {
         return;
     }
     let mut bytes = vec![0u64; inputs.len()];
-    let chunk = inputs.len().div_ceil(WORKERS);
-    std::thread::scope(|scope| {
-        for (out, inputs) in bytes.chunks_mut(chunk).zip(inputs.chunks(chunk)) {
-            scope.spawn(move || {
-                for (out, input) in out.iter_mut().zip(inputs) {
-                    *out = price(input);
-                }
-            });
+    let workers = (inputs.len() / INPUTS_PER_WORKER).clamp(1, MAX_WORKERS);
+    let chunk = inputs.len().div_ceil(workers);
+    let price_chunk = |out: &mut [u64], inputs: &[Input]| {
+        for (out, input) in out.iter_mut().zip(inputs) {
+            *out = price(input);
         }
-    });
+    };
+    if workers == 1 {
+        price_chunk(&mut bytes, inputs);
+    } else {
+        std::thread::scope(|scope| {
+            for (out, inputs) in bytes.chunks_mut(chunk).zip(inputs.chunks(chunk)) {
+                scope.spawn(move || price_chunk(out, inputs));
+            }
+        });
+    }
     let _ = PRIMED.set(PrimedSizes {
         start: inputs.as_ptr() as usize,
         bytes,
@@ -161,17 +171,20 @@ pub fn input_bytes_estimate(inputs: &[Input], allow_archive_rescue: bool) -> Inp
     // dynamic-library references.
     // A shared library named by path is a library to link against like any
     // `-l`, not object work: only its dynamic symbols are read.
-    let direct_files = inputs.iter().filter(|input| object_file(input)).count();
-    let dynamic_libraries = inputs
-        .iter()
-        .filter(|input| {
-            let library = match &input.kind {
-                InputKind::Lib(_) | InputKind::Framework(_) => true,
-                InputKind::File(path) => names_shared_library(path),
-            };
-            library && !input.link_static && !input.whole_archive
-        })
-        .count();
+    let (mut direct_files, mut dynamic_libraries) = (0usize, 0usize);
+    for input in inputs {
+        let library = match &input.kind {
+            InputKind::Lib(_) | InputKind::Framework(_) => true,
+            InputKind::File(path) if names_shared_library(path) => true,
+            InputKind::File(_) => {
+                direct_files += 1;
+                false
+            }
+        };
+        if library && !input.link_static && !input.whole_archive {
+            dynamic_libraries += 1;
+        }
+    }
     let mut small_dynamic_link =
         is_small_dynamic_link(inputs.len(), direct_files, dynamic_libraries, 0);
     let mut direct_file_bytes = 0u64;

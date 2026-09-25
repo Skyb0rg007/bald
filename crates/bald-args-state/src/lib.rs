@@ -102,6 +102,24 @@ pub struct InputState<'arg> {
     pub lazy_objects: bool,
 }
 
+impl<'arg> InputState<'arg> {
+    /// A positional input file, with the input switches in force where it
+    /// appears.
+    #[inline]
+    pub fn push_file(&mut self, path: &'arg str) {
+        self.inputs.push(Input {
+            kind: bald_args_common::InputKind::File(path.into()),
+            direct: true,
+            as_needed: self.as_needed,
+            weak: false,
+            whole_archive: self.whole_archive,
+            link_static: self.link_static,
+            binary: self.binary_format,
+            lazy: self.lazy_objects,
+        });
+    }
+}
+
 pub struct CommonState {
     pub output: PathBuf,
     pub entry: String,

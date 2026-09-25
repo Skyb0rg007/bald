@@ -395,9 +395,6 @@ fn run() -> std::result::Result<(), CliFailure> {
     let input_estimate = if defer_pool || fixed_macho_pool || pe_route.is_some() {
         None
     } else {
-        if elf_input {
-            bald_elf_estimate::prime_input_sizes(&parsed.common.inputs);
-        }
         Some(bald_elf_estimate::input_bytes_estimate(
             &parsed.common.inputs,
             allow_automatic_route,
@@ -416,6 +413,9 @@ fn run() -> std::result::Result<(), CliFailure> {
             .and_then(|estimate| estimate.bytes)
             .is_some_and(|bytes| bytes >= 16 << 20)
     {
+        // Price every input once, in parallel, only on the route that needs
+        // them all: the sampled estimate above stats at most 64.
+        bald_elf_estimate::prime_input_sizes(&parsed.common.inputs);
         let input_bytes = parsed
             .common
             .inputs

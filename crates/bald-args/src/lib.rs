@@ -67,6 +67,12 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     let mut explicit_icf = false;
 
     while let Some(arg) = argv.next() {
+        // Neither '-' nor '/' (PE's slash options): only an input file. Take
+        // it before the checks below, which every object would otherwise walk.
+        if !arg.starts_with(['-', '/']) {
+            state.input.push_file(arg);
+            continue;
+        }
         let arg = if arg.starts_with('-') {
             argv.split(arg)
         } else {
@@ -172,16 +178,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
         // dozen of them per object file was ~4% of the whole link's
         // instructions.
         if !arg.starts_with('-') {
-            state.input.inputs.push(Input {
-                kind: InputKind::File(arg.into()),
-                direct: true,
-                as_needed: state.input.as_needed,
-                weak: false,
-                whole_archive: state.input.whole_archive,
-                link_static: state.input.link_static,
-                binary: state.input.binary_format,
-                lazy: state.input.lazy_objects,
-            });
+            state.input.push_file(arg);
             continue;
         }
         // One dash or two: the same option either way.
