@@ -218,10 +218,12 @@ corpus produced:
 | B | **27.71 / 28.36 ms** | 69.08 / 70.35 ms | 60.99 / 63.20 ms |
 
 That is 2.2--2.3x against the fastest alternative and 2.5--2.6x against LLD.
+This small-object corpus did not predict real Rust links; see the real-program
+tables below.
 An older 11.8 ms headline reused an existing output inode and was withdrawn.
 The unchanged-input null-link path remains separate at roughly 3 ms median.
 
-### ELF cross-links on macOS against Mold
+### macOS: ELF cross-links against Mold, and real programs
 
 Homebrew Mold 2.41 has no Mach-O backend on macOS, but it runs there as an ELF
 cross-linker. On 2026-09-25, on an Apple M4 (4P+6E, APFS), `bench-cross-elf.py`
@@ -244,6 +246,44 @@ Every interval excludes 1. Before this round, Bald lost the aarch64 Rust link
 (0.66). Each AArch64 object's `.eh_frame` `$d` mapping symbol was resolved by a
 linear scan over every output frame, a quadratic 220 ms. Output writing is now
 about half of either large link for both linkers.
+
+#### Real programs
+
+The same harness replayed real Rust links captured on the Mac: ripgrep 15.2.0
+(`3fce3b5`, with its musl-only jemalloc allocator removed, since no musl C
+toolchain was available), rust-analyzer (`1ad44dc`) and Bald itself, each debug
+and release. The ELF rows cross-build for `*-unknown-linux-musl`, and every
+aarch64 GOT relaxation was checked against its target symbol. The Mach-O rows
+link natively with the SDK, run in default fork mode, and every linker's output
+ran with identical ripgrep search output. Medians of 11 rounds, as ratios over
+Bald, with 95% bootstrap intervals.
+
+ELF, Mold 2.41 over Bald, default fork mode for both (no-fork ranges from 1.12
+to 2.04):
+
+| Program | x86-64 debug | x86-64 release | aarch64 debug | aarch64 release |
+|---|---:|---:|---:|---:|
+| ripgrep | 1.85 [1.81, 1.88] | 2.06 [2.02, 2.09] | 1.97 [1.94, 1.99] | 2.08 [2.05, 2.09] |
+| rust-analyzer | 1.51 [1.46, 1.55] | 1.55 [1.55, 1.57] | 1.33 [1.30, 1.36] | 1.60 [1.57, 1.62] |
+| Bald | 1.23 [1.20, 1.30] | 1.74 [1.69, 1.95] | 1.12 [1.07, 1.20] | 1.73 [1.69, 1.76] |
+
+Mach-O on arm64, Bald's median, with Apple `ld` and `ld64.lld` 23.1 over Bald:
+
+| Program | Bald | Apple `ld` | `ld64.lld` |
+|---|---:|---:|---:|
+| Bald, debug | 392 ms | 1.04 [1.03, 1.04] | 1.87 [1.86, 1.88] |
+| rust-analyzer, debug | 387 ms | 1.03 [1.02, 1.03] | 2.02 [2.02, 2.03] |
+| rust-analyzer, release | 109 ms | 1.11 [1.08, 1.13] | 1.76 [1.74, 1.78] |
+| ripgrep, debug | 36 ms | 1.51 [1.49, 1.53] | 2.31 [2.29, 2.32] |
+| ripgrep, release | 18 ms | 1.83 [1.81, 1.85] | 2.34 [2.32, 2.35] |
+
+The 2,000-object synthetic Mach-O corpus above had hidden a large loss here.
+Before this round, Apple `ld` was 3.7 times faster on the Bald debug link:
+finding each FDE's CIE, and each ARM64 optimization hint's section, scanned
+linearly in objects that dead stripping splits into thousands of sections.
+The remaining gains parallelized per-object phases with byte-identical output.
+The UUID is now derived from the code signature's page hashes, so the image
+is hashed once.
 
 Mac source comparisons use a 0.5% cumulative slowdown budget per workload,
 with simultaneous 95% bounds and A/A equivalence controls. The exploratory
