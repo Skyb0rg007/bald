@@ -68,7 +68,9 @@ struct NameStorage {
 impl NameStorage {
     #[inline]
     fn get(&self, index: usize) -> &[u8] {
-        let start = index.checked_sub(1).map_or(0, |previous| self.ends[previous]);
+        let start = index
+            .checked_sub(1)
+            .map_or(0, |previous| self.ends[previous]);
         &self.bytes[start..self.ends[index]]
     }
 
