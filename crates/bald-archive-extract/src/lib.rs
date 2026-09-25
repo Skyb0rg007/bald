@@ -33,6 +33,10 @@ where
     F: FnMut(M, &K) -> Result<Symbols<K>>,
 {
     let mut state = SymbolState::from_definitions(defined);
+    // Selection references and defines on the order of the names the
+    // archives define; size both sets for that instead of rehashing.
+    state.referenced.reserve(definer.len());
+    state.defined.reserve(definer.len());
     let mut queue = Vec::new();
     for root in roots {
         if state.reference(root.clone()) {
