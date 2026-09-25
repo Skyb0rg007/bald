@@ -44,15 +44,24 @@ impl Definitions {
             DefinitionTargets::Many(index) => &self.multiple[*index],
         })
     }
+}
 
-    fn take_into(&mut self, name: usize, dependencies: &mut Vec<AtomId>) {
-        let Some(targets) = self.targets.get_mut(name) else {
-            return;
-        };
-        match std::mem::take(targets) {
-            DefinitionTargets::Empty => {}
-            DefinitionTargets::One(atom) => dependencies.push(atom),
-            DefinitionTargets::Many(index) => dependencies.append(&mut self.multiple[index]),
+/// The definitions reachability has not asked for yet. Each name's atoms
+/// join the first dependency list that names it, from whichever thread; a
+/// later reference adds nothing, as the atoms are already on their way.
+pub struct Taken<'a> {
+    pub definitions: &'a Definitions,
+    pub taken: &'a [std::sync::atomic::AtomicBool],
+}
+
+impl Taken<'_> {
+    pub fn take_into(&self, name: usize, dependencies: &mut Vec<AtomId>) {
+        let first = self
+            .taken
+            .get(name)
+            .is_some_and(|taken| !taken.swap(true, std::sync::atomic::Ordering::Relaxed));
+        if first && let Some(atoms) = self.definitions.get(name) {
+            dependencies.extend_from_slice(atoms);
         }
     }
 }
@@ -106,7 +115,7 @@ pub fn unwind_edges(objects: &[MachoObject]) -> Edges {
 pub fn add_dependencies(
     objects: &[MachoObject],
     source: AtomId,
-    definitions: &mut Definitions,
+    definitions: &Taken<'_>,
     object_names: &ObjectNames,
     dependencies: &mut Vec<AtomId>,
 ) {
@@ -143,7 +152,7 @@ pub fn add_dependencies(
 fn add_eh_frame_dependencies(
     object: &MachoObject,
     object_id: ObjectId,
-    definitions: &mut Definitions,
+    definitions: &Taken<'_>,
     object_names: &ObjectNames,
     section: &bald_macho_input::MachoSection,
     dependencies: &mut Vec<AtomId>,
@@ -171,7 +180,7 @@ fn add_eh_frame_dependencies(
 fn add_compact_unwind_dependencies(
     object: &MachoObject,
     object_id: ObjectId,
-    definitions: &mut Definitions,
+    definitions: &Taken<'_>,
     object_names: &ObjectNames,
     section: &bald_macho_input::MachoSection,
     dependencies: &mut Vec<AtomId>,
@@ -193,7 +202,7 @@ fn add_compact_unwind_dependencies(
 fn add_section_dependencies(
     object: &MachoObject,
     object_index: ObjectId,
-    definitions: &mut Definitions,
+    definitions: &Taken<'_>,
     object_names: &ObjectNames,
     relocations: &[RelocationInfo],
     dependencies: &mut Vec<AtomId>,
@@ -223,7 +232,7 @@ fn add_section_dependencies(
 fn add_named_target(
     object: &MachoObject,
     object_id: ObjectId,
-    definitions: &mut Definitions,
+    definitions: &Taken<'_>,
     object_names: &ObjectNames,
     reloc: &RelocationInfo,
     dependencies: &mut Vec<AtomId>,
@@ -252,7 +261,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn targets_preserve_order_and_are_consumed_once() {
+    fn targets_preserve_order_and_are_taken_once() {
         let mut definitions = Definitions {
             targets: vec![DefinitionTargets::Empty; 3],
             multiple: Vec::new(),
@@ -269,11 +278,22 @@ mod tests {
         assert_eq!(definitions.get(2), Some([b, a, b].as_slice()));
         assert_eq!(definitions.get(3), None);
 
+        let taken: Vec<_> = (0..3)
+            .map(|_| std::sync::atomic::AtomicBool::new(false))
+            .collect();
+        let taker = Taken {
+            definitions: &definitions,
+            taken: &taken,
+        };
         let mut dependencies = vec![b];
         for name in [0, 1, 1, 2, 2, 3] {
-            definitions.take_into(name, &mut dependencies);
+            taker.take_into(name, &mut dependencies);
         }
         assert_eq!(dependencies, [b, a, b, a, b]);
-        assert!((0..3).all(|name| definitions.get(name).unwrap().is_empty()));
+        assert!(
+            taken
+                .iter()
+                .all(|taken| taken.load(std::sync::atomic::Ordering::Relaxed))
+        );
     }
 }

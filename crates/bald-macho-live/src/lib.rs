@@ -8,6 +8,7 @@ use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_ragged_table::RaggedTable;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub struct LiveSections {
     sections: RaggedTable<bool>,
@@ -20,12 +21,6 @@ impl LiveSections {
             .get(atom.object().index())
             .and_then(|sections| sections.get(atom.section().index()))
             .copied()
-    }
-
-    #[inline]
-    fn mark(&mut self, atom: AtomId) -> bool {
-        self.sections
-            .mark(atom.object().index(), atom.section().index())
     }
 }
 
@@ -53,7 +48,7 @@ pub fn compute_with_names(
     names: &NameTable,
     object_names: &ObjectNames,
 ) -> LiveSections {
-    let mut definitions = graph::definitions(objects, object_names, names.len());
+    let definitions = graph::definitions(objects, object_names, names.len());
     let roots = roots::collect(
         objects,
         root_candidates,
@@ -61,8 +56,18 @@ pub fn compute_with_names(
         &definitions,
         names,
     );
-    let mut edges = graph::unwind_edges(objects);
-    reachable(objects, object_names, &mut definitions, &mut edges, roots)
+    let edges = graph::unwind_edges(objects);
+    let taken = not_taken(names.len());
+    reachable(
+        objects,
+        object_names,
+        &graph::Taken {
+            definitions: &definitions,
+            taken: &taken,
+        },
+        &edges,
+        roots,
+    )
 }
 
 fn index_names(objects: &[MachoObject]) -> (NameTable, ObjectNames) {
@@ -81,33 +86,50 @@ fn index_names(objects: &[MachoObject]) -> (NameTable, ObjectNames) {
     (names, object_names)
 }
 
+fn not_taken(names: usize) -> Vec<AtomicBool> {
+    (0..names).map(|_| AtomicBool::new(false)).collect()
+}
+
+/// Everything reachable from `roots`, a level at a time. The set does not
+/// depend on the order atoms are visited in, so each level's atoms find
+/// their dependencies in parallel, claiming atoms and names atomically.
 fn reachable(
     objects: &[MachoObject],
     object_names: &ObjectNames,
-    definitions: &mut graph::Definitions,
-    edges: &mut RaggedTable<Vec<AtomId>>,
+    definitions: &graph::Taken<'_>,
+    edges: &RaggedTable<Vec<AtomId>>,
     roots: Vec<AtomId>,
 ) -> LiveSections {
-    let mut live = LiveSections {
-        sections: RaggedTable::from_fn(edges.iter().map(|sections| sections.len()), |_, _| false),
+    use rayon::prelude::*;
+    let mut starts = Vec::with_capacity(edges.row_count() + 1);
+    let mut atoms = 0;
+    for row in edges.iter() {
+        starts.push(atoms);
+        atoms += row.len();
+    }
+    let marks: Vec<AtomicBool> = (0..atoms).map(|_| AtomicBool::new(false)).collect();
+    let claim = |atom: &AtomId| {
+        let row = starts[atom.object().index()];
+        !marks[row + atom.section().index()].swap(true, Ordering::Relaxed)
     };
-    let mut work = Vec::new();
-    for root in roots {
-        mark(&mut live, &mut work, root);
+    let expand = |atom: &AtomId| {
+        let mut dependencies = edges[atom.object().index()][atom.section().index()].clone();
+        graph::add_dependencies(objects, *atom, definitions, object_names, &mut dependencies);
+        dependencies.retain(|dependency| claim(dependency));
+        dependencies
+    };
+    let mut frontier: Vec<AtomId> = roots.into_iter().filter(|root| claim(root)).collect();
+    while !frontier.is_empty() {
+        frontier = if frontier.len() < 64 {
+            frontier.iter().flat_map(expand).collect()
+        } else {
+            frontier.par_iter().flat_map_iter(expand).collect()
+        };
     }
-    while let Some(atom) = work.pop() {
-        let dependencies = &mut edges[atom.object().index()][atom.section().index()];
-        graph::add_dependencies(objects, atom, definitions, object_names, dependencies);
-        for dependency in dependencies.drain(..) {
-            mark(&mut live, &mut work, dependency);
-        }
-    }
-    live
-}
-
-fn mark(live: &mut LiveSections, work: &mut Vec<AtomId>, atom: AtomId) {
-    if live.mark(atom) {
-        work.push(atom);
+    LiveSections {
+        sections: RaggedTable::from_fn(edges.iter().map(|row| row.len()), |object, section| {
+            marks[starts[object] + section].load(Ordering::Relaxed)
+        }),
     }
 }
 
@@ -199,10 +221,15 @@ mod tests {
         // such as dylib exports. They must not introduce any roots.
         names.intern_unchecked(b"imported_only");
         for root in [b"entry".as_slice(), b"shared".as_slice()] {
-            let mut definitions = graph::definitions(&objects, &object_names, names.len());
+            let definitions = graph::definitions(&objects, &object_names, names.len());
             let roots = roots::collect(&objects, &[root], false, &definitions, &names);
-            let mut edges = graph::unwind_edges(&objects);
-            let live = reachable(&objects, &object_names, &mut definitions, &mut edges, roots);
+            let edges = graph::unwind_edges(&objects);
+            let taken = not_taken(names.len());
+            let taker = graph::Taken {
+                definitions: &definitions,
+                taken: &taken,
+            };
+            let live = reachable(&objects, &object_names, &taker, &edges, roots);
             for (section, expected) in [false, true, true, true, true, false]
                 .into_iter()
                 .enumerate()
@@ -212,19 +239,10 @@ mod tests {
                     Some(expected)
                 );
             }
-            assert!(
-                definitions
-                    .get(names.find(b"shared").unwrap().index())
-                    .unwrap()
-                    .is_empty()
-            );
-            assert_eq!(
-                definitions
-                    .get(names.find(b"unused").unwrap().index())
-                    .unwrap()
-                    .len(),
-                2
-            );
+            let taken_name =
+                |name: &[u8]| taken[names.find(name).unwrap().index()].load(Ordering::Relaxed);
+            assert!(taken_name(b"shared"));
+            assert!(!taken_name(b"unused"));
             assert_eq!(live.sections[1], [false, true]);
         }
         let live = compute(&objects, &[], false);
