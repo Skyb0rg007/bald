@@ -1,7 +1,7 @@
 //! Version-matched LLVM shared helper for controls absent from libLTO.
 //! The caller supplies selected modules and per-symbol resolutions.
 use anyhow::{ensure, Context, Result};
-use bald_llvm_lto_core::runtime::Runtime;
+use bald_llvm_lto_core::runtime::{HelperMismatch, Runtime};
 use bald_lto_request as request_data;
 use std::{
     borrow::Cow,
@@ -175,6 +175,7 @@ impl Options {
         ));
         let mut checked = std::collections::HashSet::new();
         let mut rejected = Vec::new();
+        let mut broken = false;
         for dir in dirs {
             for name in &names {
                 let path = dir.join(name);
@@ -187,14 +188,35 @@ impl Options {
                 }
                 match Compiler::open(&path, runtime) {
                     Ok(_) => return Ok(path),
-                    Err(error) => rejected.push(format!("{}: {error:#}", path.display())),
+                    Err(error) => {
+                        broken |= !error.is::<HelperMismatch>();
+                        rejected.push(format!("{}: {error:#}", path.display()));
+                    }
                 }
             }
         }
-        anyhow::bail!("LTO requires a shared helper matching libLTO ({version}); build scripts/build-lto-adapter.py with the matching --llvm-config and pass --lto-adapter=PATH{}",
+        let message = format!("LTO requires a shared helper matching libLTO ({version}); build scripts/build-lto-adapter.py with the matching --llvm-config and pass --lto-adapter=PATH{}",
             if rejected.is_empty() { String::new() } else { format!("; rejected: {}", rejected.join(", ")) });
+        // A helper that fails to load is a broken installation, not a missing one.
+        if broken {
+            anyhow::bail!(message);
+        }
+        Err(NoMatchingHelper(message).into())
     }
 }
+/// No helper, or only helpers built for another LLVM: a driver with another
+/// way to compile may use it.
+#[derive(Debug)]
+pub struct NoMatchingHelper(pub String);
+
+impl std::fmt::Display for NoMatchingHelper {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoMatchingHelper {}
+
 fn llvm_major(text: &str) -> Option<u32> {
     text.split(|c: char| !c.is_ascii_digit())
         .find(|s| !s.is_empty())?

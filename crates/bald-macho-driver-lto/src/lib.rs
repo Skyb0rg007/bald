@@ -53,9 +53,21 @@ pub fn run_lto<'link>(
         };
         let bitcode: Vec<_> = state.bitcode.iter().collect();
         let mut compilation = lto.native_link(&bitcode, options);
-        let worker = compilation.adapter(request.options.lto_adapter.as_deref(), |path| {
+        let explicit = request.options.lto_adapter.as_deref();
+        let worker = match compilation.adapter(explicit, |path| {
             bald_input_load::record_file_probe(input_context, path)
-        })?;
+        }) {
+            Ok(worker) => Some(worker),
+            // No helper can be built for Xcode's libLTO (Apple ships its LLVM
+            // without headers), so libLTO compiles on its own.
+            Err(error)
+                if explicit.is_none()
+                    && bald_llvm_lto::native::NativeLink::no_matching_adapter(&error) =>
+            {
+                None
+            }
+            Err(error) => return Err(error),
+        };
         let objects = {
             let mut native = std::collections::BTreeSet::new();
             for object in &state.objects {
@@ -86,15 +98,25 @@ pub fn run_lto<'link>(
                     }
                 }
             }
-            compilation.compile_adapter(
-                &worker,
-                bald_llvm_lto_types::NativeSymbols {
-                    definitions: &native.into_iter().collect::<Vec<_>>(),
-                    visible: &visible,
-                    interposable: &interposable,
-                },
-                true,
-            )?
+            match &worker {
+                Some(worker) => compilation.compile_adapter(
+                    worker,
+                    bald_llvm_lto_types::NativeSymbols {
+                        definitions: &native.into_iter().collect::<Vec<_>>(),
+                        visible: &visible,
+                        interposable: &interposable,
+                    },
+                    true,
+                )?,
+                // A name a native object also defines stays external, so the
+                // native link chooses between the two definitions.
+                None => compilation.compile_liblto(
+                    &preserve
+                        .iter()
+                        .chain(native.iter().map(|name| name.as_bytes()))
+                        .collect::<Vec<_>>(),
+                )?,
+            }
         };
         let multiple = objects.len() > 1;
         for (i, object) in objects.into_iter().enumerate() {

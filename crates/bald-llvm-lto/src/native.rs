@@ -87,6 +87,12 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         .discover(self.session.lib.path(), self.session.runtime(), probe)
     }
 
+    /// Whether discovery found no helper for this libLTO, as opposed to a
+    /// broken one.
+    pub fn no_matching_adapter(error: &anyhow::Error) -> bool {
+        error.is::<adapter::NoMatchingHelper>()
+    }
+
     /// The helper preserves native COMDAT choices until object-format linking.
     pub fn compile_selected<'a>(
         &mut self,
@@ -103,6 +109,13 @@ impl<'session, 'input> NativeLink<'session, 'input> {
             pic,
             Some(select),
         )
+    }
+    /// Compile through libLTO's own code generators, keeping `preserve` and
+    /// internalizing the rest, as Apple's linker does. For a libLTO no
+    /// resolution helper can match, such as Xcode's.
+    pub fn compile_liblto(&mut self, preserve: &[&[u8]]) -> Result<Vec<Vec<u8>>> {
+        self.session.configure(self.options)?;
+        bald_llvm_lto_capi::compile(&self.session.lib, &self.modules, preserve, self.options)
     }
     pub fn compile_adapter(
         &mut self,

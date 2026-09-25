@@ -1,0 +1,14 @@
+[package]
+name = "bald-llvm-lto-capi"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-dynamic-library = { path = "../bald-dynamic-library" }
+bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
+bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+bald-sha256 = { path = "../bald-sha256" }
+
+[lints]
+workspace = true

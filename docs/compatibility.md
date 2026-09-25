@@ -142,7 +142,16 @@ Mach-O and PE LTO require the matching LLVM shared helper. Build it using
 `python3 scripts/build-lto-adapter.py --llvm-config /path/to/llvm-config` and
 select the matching compiler's libLTO. Bald searches beside libLTO, in its
 adjacent `bin` directory, beside bald, and on `PATH`; `--lto-adapter PATH` provides
-an explicit toolchain override. Missing or incompatible helpers produce an error.
+an explicit toolchain override. On PE, missing or incompatible helpers produce
+an error. On Mach-O, when no helper matches libLTO, which is always the case for
+Xcode's (Apple ships its LLVM without the headers a helper builds against), Bald
+compiles through libLTO's own C API, as Apple's linker does. That path
+preserves the same roots and every name a native object also defines, and
+internalizes the rest. Without the helper's prevailing-definition resolution,
+ThinLTO and full-LTO inputs defining a common name compile together as full
+LTO. libLTO parses the optimization level once per process. A helper that is
+present but fails to load, or one named with `--lto-adapter`, is still an
+error.
 The helper runs synchronously in process and shares the LLVM runtime with
 libLTO. Wasm uses the same helper with format-specific symbol resolutions.
 Native and Wasm ThinLTO caches include fingerprints of the helper and loaded
@@ -191,7 +200,8 @@ its IAT slot.
 - Zero-copy mmap parsing, with parallel phase work
 - Fused parallel copy + relocate into the output mmap
 - GOTPCREL relaxation (psABI `mov`→`lea`, `call *`→direct) with real GOT
-  fallback; large code model (`-mcmodel=large`) via the 64-bit GOT-relative
+  fallback. An absolute symbol keeps its slot in a PIE or shared library,
+  where `lea abs(%rip)` would add the load base, as in mold; large code model (`-mcmodel=large`) via the 64-bit GOT-relative
   relocations (GOTPC64/GOTOFF64/GOT64/PLTOFF64)
 - Archives (GNU + thin) with lazy extraction via a reachability fixpoint —
   circular archive deps link without `--start-group`
@@ -773,6 +783,15 @@ general-dynamic via TLSDESC — kept as loader-resolved descriptors in
 shared objects, relaxed to LE/IE in executables), IFUNC (.iplt stubs +
 IRELATIVE), and range-extension veneers for calls beyond ±128 MB (thunk
 islands distributed through .text, so `.text` of any size links).
+
+**GOT relaxation.** As in lld and mold, an `adrp`/`ldr` GOT load
+(`R_AARCH64_ADR_GOT_PAGE` then `R_AARCH64_LD64_GOT_LO12_NC` on the next
+instruction, same symbol, zero addends, the load reusing the `adrp`
+register) of a defined, non-preemptible, non-IFUNC, non-absolute symbol
+becomes `adrp`/`add`, with no GOT slot or load. A target that any other
+GOT reference needs a slot for keeps it for every reference. On a debug
+Rust `aarch64-unknown-linux-musl` link this removes 9,200 of 9,250 GOT
+slots.
 
 **Cortex-A53 errata.** `--fix-cortex-a53-843419` (which Ubuntu's
 `aarch64-linux-gnu-gcc` passes by default) works around erratum 843419 as

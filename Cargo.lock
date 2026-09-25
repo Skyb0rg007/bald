@@ -103,6 +103,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-aarch64-got-relax"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-elf-abi",
+]
+
+[[package]]
 name = "bald-alloc-pages"
 version = "0.1.0"
 dependencies = [
@@ -2656,6 +2664,7 @@ dependencies = [
  "bald-dynamic-library",
  "bald-llvm-lto-adapter",
  "bald-llvm-lto-bridge",
+ "bald-llvm-lto-capi",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
  "bald-llvm-wasm-metadata",
@@ -2688,6 +2697,17 @@ dependencies = [
  "bald-lto-request",
  "bald-sha256",
  "tempfile",
+]
+
+[[package]]
+name = "bald-llvm-lto-capi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic-library",
+ "bald-llvm-lto-core",
+ "bald-llvm-lto-types",
+ "bald-sha256",
 ]
 
 [[package]]
@@ -3539,6 +3559,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-aarch64-got-relax",
  "bald-elf",
  "bald-elf-byteorder",
  "bald-error",
@@ -5209,6 +5230,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc-scan",
+ "bald-reloc-scan-aarch64",
  "bald-reloc-scan-arm",
  "bald-reloc-scan-loongarch64",
  "bald-reloc-scan-m68k",
@@ -5229,6 +5251,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-elf-i386",
  "bald-error",
  "bald-i386-tls",
@@ -5236,6 +5259,20 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-reloc-scan-aarch64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-got-relax",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-reloc-scan",
  "rustc-hash",
 ]
 

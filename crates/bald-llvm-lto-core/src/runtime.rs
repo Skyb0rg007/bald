@@ -64,9 +64,14 @@ impl Runtime {
         type Identity = unsafe extern "C" fn() -> *const c_char;
         let get = bald_dynamic_library::symbol!(library, "bald_lto_runtime_identity", Identity);
         let identity = unsafe { get() };
-        ensure!(identity as usize == self.identity,
-            "LLVM helper and libLTO use different loaded runtimes (libLTO: {}, image: {}); matching version strings are insufficient",
-            self.version, self.image.display());
+        if identity as usize != self.identity {
+            return Err(HelperMismatch(format!(
+                "LLVM helper and libLTO use different loaded runtimes (libLTO: {}, image: {}); matching version strings are insufficient",
+                self.version,
+                self.image.display()
+            ))
+            .into());
+        }
         Ok(())
     }
     pub(crate) fn configure(
@@ -102,3 +107,15 @@ impl Runtime {
         Ok(())
     }
 }
+
+/// A loadable helper built for a different LLVM than the loaded libLTO.
+#[derive(Debug)]
+pub struct HelperMismatch(pub String);
+
+impl std::fmt::Display for HelperMismatch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for HelperMismatch {}

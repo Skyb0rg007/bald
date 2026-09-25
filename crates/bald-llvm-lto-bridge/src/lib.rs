@@ -59,10 +59,12 @@ impl Compiler {
         let actual = unsafe { get() };
         ensure!(!actual.is_null(), "null LLVM helper version");
         let actual = unsafe { CStr::from_ptr(actual) }.to_str()?;
-        ensure!(
-            version == format!("LLVM version {actual}"),
-            "LLVM helper {actual} does not match libLTO ({version})"
-        );
+        if version != format!("LLVM version {actual}") {
+            return Err(bald_llvm_lto_core::runtime::HelperMismatch(format!(
+                "LLVM helper {actual} does not match libLTO ({version})"
+            ))
+            .into());
+        }
         runtime.check_helper(&library)?;
         bald_llvm_lto_core::runtime::keep_loaded(path)?;
         Ok(Self {
