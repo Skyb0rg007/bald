@@ -156,6 +156,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                     dependency_paths.push(stub);
                 }
                 dylib.exports.append(&mut nested.exports);
+                dylib.weak_exports.append(&mut nested.weak_exports);
                 queue.append(&mut nested.reexported);
             }
             Ok((dylib, dependency_paths))

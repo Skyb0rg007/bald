@@ -65,6 +65,7 @@ pub fn link(
         commons,
         alias_common_targets,
         weak_imports,
+        hidden_weak,
     } = prepare(
         PrepareOptions {
             kind: opts.kind,
@@ -256,6 +257,7 @@ pub fn link(
                 names: &names,
                 object_names: &object_names,
                 globals: &globals,
+                hidden_weak: &hidden_weak,
             },
             dynamic: FinishDynamic {
                 dylibs: &dylibs,

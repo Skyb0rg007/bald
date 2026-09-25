@@ -2,7 +2,7 @@
 //! symbol table, and the header/load-command writer.
 
 use anyhow::{Context, Result};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho::{N_EXT, N_SECT, N_UNDF, Nlist64, REFERENCED_DYNAMICALLY};
 use bald_macho_commands::out_sec_number;
@@ -101,6 +101,8 @@ pub struct SymtabInputs<'a> {
     pub import_syms: &'a [NameId],
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub globals: &'a FxHashMap<NameId, Def>,
+    /// Weak names resolution found hidden; see `symbols::Plan::hidden_weak`.
+    pub hidden_weak: &'a FxHashSet<NameId>,
     pub dylib: bool,
     pub base: u64,
     pub discard_locals: bool,

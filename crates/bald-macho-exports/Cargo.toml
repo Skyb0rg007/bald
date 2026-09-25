@@ -1,0 +1,18 @@
+[package]
+name = "bald-macho-exports"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho = { path = "../bald-macho" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-dyld = { path = "../bald-macho-dyld" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

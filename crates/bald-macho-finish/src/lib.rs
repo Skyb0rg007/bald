@@ -3,6 +3,7 @@
 use anyhow::Result;
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, OutputMode, SegOut};
 use bald_macho_dylib::MachoDylib;
+use bald_macho_exports::{ExportInputs, Exports, collect as collect_exports};
 use bald_macho_finish_dyld::{
     DyldContext, DyldFixups, DyldImage, DyldInput, DyldMode, build as build_dyld,
 };
@@ -38,6 +39,7 @@ pub struct FinishLink<'a> {
     pub names: &'a NameTable,
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
+    pub hidden_weak: &'a FxHashSet<NameId>,
 }
 
 pub struct FinishDynamic<'a> {
@@ -108,75 +110,102 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     } = input;
     let base = config.mode.base();
 
-    relocate(RelocateInput {
-        output: &mut image.out,
-        sections: &image.out_secs,
-        placements: context.link.placements,
+    let dylib_weak_exports: FxHashSet<&[u8]> = (context.dynamic.dylibs.iter())
+        .flat_map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice))
+        .collect();
+    // Addresses are final, so the exports are known now. Their trie is
+    // mostly serial work, so it is encoded on its own thread while the
+    // image is relocated and the other dyld blobs are built.
+    let Exports {
+        exports,
+        weak_defines,
+    } = collect_exports(&ExportInputs {
         objects: context.link.objects,
-        folds: context.link.folds,
-        object_names: context.link.object_names,
+        placements: context.link.placements,
+        sections: &image.out_secs,
         globals: context.link.globals,
-        imports: &fixups.imports,
-        arch: config.arch,
-        optimize_hints: context.policies.optimize_hints,
-        demangle: context.policies.demangle,
-    })?;
-    (context.phase)("macho-relocate");
-
-    write_unwind(UnwindInput {
-        output: &mut image.out,
-        sections: &image.out_secs,
-        placements: context.link.placements,
-        objects: context.link.objects,
-        imports: &fixups.imports,
+        hidden_weak: context.link.hidden_weak,
         object_names: context.link.object_names,
-        personality_indices: context.dynamic.pers_idx,
-        unwind_section: fixups.unwind_sec,
-        base,
-    })?;
-    (context.phase)("macho-unwind");
+        common_symbols: &fixups.common_syms,
+        names: context.link.names,
+        aliases: context.policies.emit.symbols.aliases,
+        exported: context.policies.emit.symbols.exported,
+        unexported: context.policies.emit.symbols.unexported,
+        dylib_weak_exports: &dylib_weak_exports,
+        mode: config.mode,
+    });
+    let (export, dyld) = std::thread::scope(|scope| {
+        let export = scope.spawn(|| bald_macho_dyld::encode_exports(exports));
+        let dyld = (|| -> Result<_> {
+            relocate(RelocateInput {
+                output: &mut image.out,
+                sections: &image.out_secs,
+                placements: context.link.placements,
+                objects: context.link.objects,
+                folds: context.link.folds,
+                object_names: context.link.object_names,
+                globals: context.link.globals,
+                imports: &fixups.imports,
+                arch: config.arch,
+                optimize_hints: context.policies.optimize_hints,
+                demangle: context.policies.demangle,
+            })?;
+            (context.phase)("macho-relocate");
 
-    let dyld = build_dyld(DyldInput {
-        context: DyldContext {
-            objects: context.link.objects,
-            placements: context.link.placements,
-            names: context.link.names,
-            object_names: context.link.object_names,
-            globals: context.link.globals,
-            import_ordinals: context.dynamic.import_ordinal,
-            weak_imports: context.dynamic.weak_imports,
-        },
-        image: DyldImage {
-            output: &mut image.out,
-            sections: &image.out_secs,
-            data_segments: &image.data_segs,
-            base,
-            page: config.page,
-            text_vmsize: image.text_vmsize,
-            data_fileoff: image.data_fileoff,
-            data_vmaddr: image.data_vmaddr,
-            data_vmsize: image.data_vmsize,
-        },
-        fixups: DyldFixups {
-            imports: &fixups.imports,
-            common_symbols: &fixups.common_syms,
-            local_got_rebases: &fixups.local_got_rebases,
-            tlvp_rebases: &fixups.tlvp_rebases,
-            tlvp_imports: &fixups.tlvp_imports,
-            got_names: context.dynamic.got_names,
-            got_addr: fixups.got_addr,
-            tlvp_addr: fixups.tlvp_addr,
-        },
-        mode: DyldMode {
-            output: config.mode,
-            chained: config.chained,
-            arm64e: config.arm64e,
-            aliases: context.policies.emit.symbols.aliases,
-            exported_symbols: context.policies.emit.symbols.exported,
-            unexported_symbols: context.policies.emit.symbols.unexported,
-        },
-    })?;
-    (context.phase)("macho-blobs");
+            write_unwind(UnwindInput {
+                output: &mut image.out,
+                sections: &image.out_secs,
+                placements: context.link.placements,
+                objects: context.link.objects,
+                imports: &fixups.imports,
+                object_names: context.link.object_names,
+                personality_indices: context.dynamic.pers_idx,
+                unwind_section: fixups.unwind_sec,
+                base,
+            })?;
+            (context.phase)("macho-unwind");
+
+            let dyld = build_dyld(DyldInput {
+                context: DyldContext {
+                    objects: context.link.objects,
+                    placements: context.link.placements,
+                    names: context.link.names,
+                    object_names: context.link.object_names,
+                    import_ordinals: context.dynamic.import_ordinal,
+                    weak_imports: context.dynamic.weak_imports,
+                },
+                image: DyldImage {
+                    output: &mut image.out,
+                    sections: &image.out_secs,
+                    data_segments: &image.data_segs,
+                    base,
+                    page: config.page,
+                    text_vmsize: image.text_vmsize,
+                    data_fileoff: image.data_fileoff,
+                    data_vmaddr: image.data_vmaddr,
+                    data_vmsize: image.data_vmsize,
+                },
+                fixups: DyldFixups {
+                    imports: &fixups.imports,
+                    local_got_rebases: &fixups.local_got_rebases,
+                    tlvp_rebases: &fixups.tlvp_rebases,
+                    tlvp_imports: &fixups.tlvp_imports,
+                    got_names: context.dynamic.got_names,
+                    got_addr: fixups.got_addr,
+                    tlvp_addr: fixups.tlvp_addr,
+                },
+                mode: DyldMode {
+                    output: config.mode,
+                    chained: config.chained,
+                    arm64e: config.arm64e,
+                },
+            })?;
+            (context.phase)("macho-blobs");
+            Ok(dyld)
+        })();
+        (export.join().expect("export trie encoding panicked"), dyld)
+    });
+    let dyld = dyld?;
 
     emit(
         EmitInput {
@@ -189,9 +218,12 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                 names: context.link.names,
                 object_names: context.link.object_names,
                 globals: context.link.globals,
+                hidden_weak: context.link.hidden_weak,
             },
             symbols: EmitSymbols {
                 dyld,
+                export,
+                weak_defines,
                 common: &fixups.common_syms,
                 local_got_names: context.dynamic.local_got_names,
                 tlvp_names: context.dynamic.tlvp_names,

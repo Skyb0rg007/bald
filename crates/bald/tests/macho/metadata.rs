@@ -459,3 +459,113 @@ fn symbol_section_numbers_name_the_containing_section() {
         "only {checked} section symbols checked; test is not exercising anything"
     );
 }
+
+/// Executables carry an export trie, and hidden definitions stay out of it.
+///
+/// A private extern is local to the image: ld64 writes it as a local
+/// symbol ("was a private external") and leaves it out of the exports. bald
+/// once kept every such symbol external and wrote no trie for executables,
+/// so dyld fell back to the symbol table and `dlsym` reached 57,000 hidden
+/// clang internals. Copies of a weak name merge their visibility: the name
+/// is hidden only if every copy is, so one visible copy exports it.
+#[test]
+fn hidden_definitions_stay_out_of_the_exports() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 cross toolchain unavailable");
+        return;
+    }
+    let t = Md::new();
+    let a = t.cc(
+        "a.c",
+        "__attribute__((visibility(\"hidden\"))) int hidden_fn(int x){ return x + 1; }\n\
+         __attribute__((weak, visibility(\"hidden\"))) int mixed_weak(void){ return 1; }\n\
+         __attribute__((weak, visibility(\"hidden\"))) int hidden_weak(void){ return 2; }\n\
+         int visible_fn(int x){ return hidden_fn(x) + mixed_weak() + hidden_weak(); }",
+    );
+    let b = t.cc(
+        "b.c",
+        "__attribute__((weak)) int mixed_weak(void){ return 1; }\n\
+         __attribute__((weak, visibility(\"hidden\"))) int hidden_weak(void){ return 2; }\n\
+         int visible_fn(int);\n\
+         int main(void){ return visible_fn(1) + hidden_weak() + mixed_weak(); }",
+    );
+    let (exe, out) = t.link(&[&a, &b], &[]);
+    assert!(
+        out.status.success(),
+        "bald: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let exports = exports_text(&exe);
+    let exported = |name: &str| {
+        exports
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some(name))
+    };
+    for name in ["_main", "_visible_fn", "_mixed_weak", "__mh_execute_header"] {
+        assert!(exported(name), "{name} must be exported:\n{exports}");
+    }
+    for name in ["_hidden_fn", "_hidden_weak"] {
+        assert!(!exported(name), "{name} must stay hidden:\n{exports}");
+    }
+    let symbols = nm(&exe);
+    for name in ["_hidden_fn", "_hidden_weak"] {
+        assert!(
+            symbols
+                .lines()
+                .any(|line| line.ends_with(&format!(" t {name}"))),
+            "{name} must be a local symbol:\n{symbols}"
+        );
+    }
+}
+
+/// An executable replacing a weak definition from a dylib says so.
+///
+/// libc++ exports `operator new` as a weak definition and calls it through
+/// weak-coalesced binds, which dyld points at the first image advertising
+/// MH_WEAK_DEFINES that exports the name. Without the flag the executable's
+/// replacement served only its own calls: every allocation inside libc++
+/// went to libc++'s own `new`, and a replacement allocator's `delete` would
+/// free memory it never handed out.
+#[test]
+fn operator_new_replacement_serves_the_library_too() {
+    if !can_execute_macho() {
+        eprintln!("skipping: not a macOS arm64 host");
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        eprintln!("skipping: no SDK");
+        return;
+    };
+    let t = Md::new();
+    let o = t.cc(
+        "new.cpp",
+        "#include <cstdlib>\n#include <new>\n#include <sstream>\n\
+         static int count;\n\
+         void* operator new(std::size_t n){ ++count; return std::malloc(n); }\n\
+         void operator delete(void* p) noexcept { std::free(p); }\n\
+         int main(){ std::ostringstream s;\n\
+           for (int i = 0; i < 100; ++i) s << \"long enough to allocate \" << i;\n\
+           return count > 0 ? 7 : 1; }",
+    );
+    let (exe, out) = t.link(
+        &[&o],
+        &["-lc++", "-lSystem", "-L", &format!("{sdk}/usr/lib")],
+    );
+    assert!(
+        out.status.success(),
+        "bald: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        file_headers(&exe).contains("WEAK_DEFINES") || {
+            let h = Command::new("otool").arg("-hv").arg(&exe).output().unwrap();
+            String::from_utf8_lossy(&h.stdout).contains("WEAK_DEFINES")
+        },
+        "the header must advertise MH_WEAK_DEFINES"
+    );
+    assert_eq!(
+        Command::new(&exe).status().unwrap().code(),
+        Some(7),
+        "libc++'s allocations must reach the replacement operator new"
+    );
+}

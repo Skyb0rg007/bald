@@ -1,0 +1,174 @@
+//! The symbols a Mach-O image exports through its dyld export trie.
+
+use bald_macho::{S_THREAD_LOCAL_VARIABLES, SECTION_TYPE};
+use bald_macho_core::{Def, MachoPlacements, OutSec, OutputMode, matches_symbol_pattern};
+use bald_macho_dyld::Export;
+use bald_macho_ids::{AtomId, InputSymbolId};
+use bald_macho_input::MachoObject;
+use bald_macho_names::{NameId, NameTable, ObjectNames};
+use bald_macho_reloc_target::final_addr;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub struct ExportInputs<'a, 'image> {
+    pub objects: &'a [MachoObject<'a>],
+    pub placements: &'a MachoPlacements,
+    pub sections: &'image [OutSec],
+    pub globals: &'a FxHashMap<NameId, Def>,
+    /// Weak names resolution found hidden.
+    pub hidden_weak: &'a FxHashSet<NameId>,
+    pub object_names: &'a ObjectNames,
+    pub common_symbols: &'a [(NameId, u64, u8)],
+    pub names: &'a NameTable,
+    pub aliases: &'a [(String, String)],
+    pub exported: Option<&'a [String]>,
+    pub unexported: Option<&'a [String]>,
+    /// Names linked dylibs export as weak definitions.
+    pub dylib_weak_exports: &'a FxHashSet<&'a [u8]>,
+    pub mode: OutputMode,
+}
+
+pub struct Exports<'a> {
+    pub exports: Vec<Export<'a>>,
+    /// MH_WEAK_DEFINES: the image exports a weak definition, or overrides
+    /// one a linked dylib exports, so dyld must coalesce against it.
+    pub weak_defines: bool,
+}
+
+/// The image's exports. Executables export too: dyld resolves `dlsym`,
+/// plugins' flat lookups and weak coalescing against the main image
+/// through its trie.
+pub fn collect<'a>(input: &ExportInputs<'a, '_>) -> Exports<'a> {
+    if !input.mode.has_dyld() {
+        return Exports {
+            exports: Vec::new(),
+            weak_defines: false,
+        };
+    }
+    let mut exports = collect_exports(input);
+    if !input.mode.is_dylib_like() {
+        exports.push(Export {
+            name: b"__mh_execute_header",
+            addr: 0,
+            weak: false,
+            thread_local: false,
+        });
+    }
+    filter_exports(&mut exports, input.exported, input.unexported);
+    // Names a dylib exports weak are few; only those defined here can be
+    // overridden, so the exports are scanned only if one is.
+    let overridden: FxHashSet<&[u8]> = (input.dylib_weak_exports.iter().copied())
+        .filter(|name| {
+            (input.names.find(name))
+                .is_some_and(|name| matches!(input.globals.get(&name), Some(Def::Section { .. })))
+        })
+        .collect();
+    let weak_defines = exports.iter().any(|export| export.weak)
+        || (!overridden.is_empty()
+            && exports
+                .iter()
+                .any(|export| overridden.contains(export.name)));
+    Exports {
+        exports,
+        weak_defines,
+    }
+}
+
+fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
+    let &ExportInputs {
+        objects,
+        placements,
+        sections,
+        globals,
+        hidden_weak,
+        object_names,
+        common_symbols,
+        names,
+        aliases,
+        mode,
+        ..
+    } = input;
+    let base = mode.base();
+    use rayon::prelude::*;
+    // Per object in parallel, concatenated in object order.
+    let mut exports: Vec<Export<'a>> = objects
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(object_index, object)| {
+            (object.symbols.iter().enumerate()).filter_map(move |(symbol_index, symbol)| {
+                if symbol.is_stab()
+                    || !symbol.is_ext()
+                    || !symbol.is_defined_sect()
+                    || (symbol.is_private_ext() && !symbol.is_weak_def())
+                {
+                    return None;
+                }
+                let section = object.sym_sect[symbol_index];
+                // Only the copy resolution chose exports a weak definition,
+                // and only if the merged visibility is not hidden.
+                if symbol.is_weak_def() {
+                    let name = object_names.get(InputSymbolId::from_indices_unchecked(
+                        object_index,
+                        symbol_index,
+                    ));
+                    let chosen = matches!(
+                        globals.get(&name),
+                        Some(&Def::Section { obj, sect, value })
+                            if obj.index() == object_index
+                                && sect == section
+                                && value == symbol.n_value
+                    );
+                    if !chosen || hidden_weak.contains(&name) {
+                        return None;
+                    }
+                }
+                let section_index = section.index();
+                let placement =
+                    placements.get(AtomId::from_indices_unchecked(object_index, section_index))?;
+                let input_section = &object.sections[section_index];
+                let address = sections[placement.out_sec.index()].addr
+                    + placement.offset
+                    + (symbol.n_value - input_section.addr);
+                Some(Export {
+                    name: object.sym_name(symbol),
+                    addr: address - base,
+                    weak: symbol.is_weak_def(),
+                    thread_local: sections[placement.out_sec.index()].flags & SECTION_TYPE
+                        == S_THREAD_LOCAL_VARIABLES,
+                })
+            })
+        })
+        .collect();
+    exports.extend(common_symbols.iter().map(|(name, address, _)| Export {
+        name: &names[*name],
+        addr: address - base,
+        weak: false,
+        thread_local: false,
+    }));
+    for (real_name, alias) in aliases {
+        if let Some(&definition) = names
+            .find(real_name.as_bytes())
+            .and_then(|name| globals.get(&name))
+        {
+            exports.push(Export {
+                name: alias.as_bytes(),
+                addr: final_addr(sections, placements, objects, definition) - base,
+                weak: false,
+                thread_local: false,
+            });
+        }
+    }
+    exports
+}
+
+fn filter_exports(
+    exports: &mut Vec<Export<'_>>,
+    exported: Option<&[String]>,
+    unexported: Option<&[String]>,
+) {
+    if let Some(patterns) = exported {
+        exports.retain(|export| matches_symbol_pattern(export.name, patterns));
+    }
+    if let Some(patterns) = unexported {
+        exports.retain(|export| !matches_symbol_pattern(export.name, patterns));
+    }
+}

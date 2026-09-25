@@ -8,7 +8,9 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 
-use bald_macho::{N_EXT, N_FUN, N_GSYM, N_OSO, N_SECT, N_SO, S_ATTR_PURE_INSTRUCTIONS};
+use bald_macho::{
+    N_EXT, N_FUN, N_GSYM, N_OSO, N_PEXT, N_SECT, N_SO, N_WEAK_DEF, S_ATTR_PURE_INSTRUCTIONS,
+};
 use bald_macho_core::Def;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
@@ -240,10 +242,15 @@ pub(crate) fn local_symbols<'data>(
             continue;
         }
         let name = object.sym_name(symbol);
-        if (symbol.is_ext() && is_exported(input, name)) || is_temporary_name(name) {
+        let hidden = symbol.is_ext() && is_hidden(input, object_id, symbol_index);
+        if (symbol.is_ext() && !hidden && is_exported(input, name)) || is_temporary_name(name) {
             continue;
         }
         let section_id = object.sym_sect[symbol_index];
+        if hidden && symbol.is_weak_def() && !is_chosen(input, object_id, symbol_index, section_id)
+        {
+            continue;
+        }
         let Some(placement) = input.placements.get(AtomId::new(object_id, section_id)) else {
             continue;
         };
@@ -251,16 +258,48 @@ pub(crate) fn local_symbols<'data>(
         let address = input.out_secs[placement.out_sec.index()].addr
             + placement.offset
             + (symbol.n_value - input_section.addr);
+        // A private extern ends up local, as "was a private external".
         events.push(symbol_named(
             input,
             object_id,
             symbol_index,
-            N_SECT,
+            if hidden { N_SECT | N_PEXT } else { N_SECT },
             output_section_number(input, placement.out_sec)?,
             address,
         ));
     }
     Ok(events)
+}
+
+/// Whether an external definition's merged visibility is hidden, as for a
+/// private extern or a weak name resolution found hidden.
+fn is_hidden(input: &SymtabInputs<'_>, object_id: ObjectId, symbol_index: usize) -> bool {
+    let symbol = &input.objects[object_id.index()].symbols[symbol_index];
+    if !symbol.is_weak_def() {
+        return symbol.is_private_ext();
+    }
+    input.hidden_weak.contains(&input.object_names.get(InputSymbolId::new(
+        object_id,
+        SymbolId::from_usize_unchecked(symbol_index),
+    )))
+}
+
+/// Whether resolution chose this copy of a weak definition.
+fn is_chosen(
+    input: &SymtabInputs<'_>,
+    object_id: ObjectId,
+    symbol_index: usize,
+    section_id: InputSectionId,
+) -> bool {
+    let symbol = &input.objects[object_id.index()].symbols[symbol_index];
+    matches!(
+        input.globals.get(&input.object_names.get(InputSymbolId::new(
+            object_id,
+            SymbolId::from_usize_unchecked(symbol_index),
+        ))),
+        Some(&Def::Section { obj, sect, value })
+            if obj == object_id && sect == section_id && value == symbol.n_value
+    )
 }
 
 pub(crate) fn defined_symbols<'data>(
@@ -274,16 +313,7 @@ pub(crate) fn defined_symbols<'data>(
             continue;
         }
         let section_id = object.sym_sect[symbol_index];
-        if symbol.is_weak_def()
-            && !matches!(
-                input.globals.get(&input.object_names.get(InputSymbolId::new(
-                    object_id,
-                    SymbolId::from_usize_unchecked(symbol_index),
-                ))),
-                Some(&Def::Section { obj, sect, value })
-                    if obj == object_id && sect == section_id && value == symbol.n_value
-            )
-        {
+        if symbol.is_weak_def() && !is_chosen(input, object_id, symbol_index, section_id) {
             continue;
         }
         let Some(placement) = input.placements.get(AtomId::new(object_id, section_id)) else {
@@ -299,15 +329,19 @@ pub(crate) fn defined_symbols<'data>(
         if !input.aliases.is_empty() {
             events.push(Event::Defined(name, output_section, address));
         }
-        if is_exported(input, name) {
-            events.push(symbol_named(
+        if !is_hidden(input, object_id, symbol_index) && is_exported(input, name) {
+            let mut event = symbol_named(
                 input,
                 object_id,
                 symbol_index,
                 N_SECT | N_EXT,
                 output_section,
                 address,
-            ));
+            );
+            if let Event::Symbol { n_desc, .. } = &mut event {
+                *n_desc = symbol.n_desc & N_WEAK_DEF;
+            }
+            events.push(event);
         }
     }
     Ok(events)

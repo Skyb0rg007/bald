@@ -15,7 +15,7 @@ use bald_macho_link_util::find_uuid_field;
 use bald_macho_map::{MapInputs, render_map};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 
 pub struct EmitContext<'a> {
@@ -27,6 +27,7 @@ pub struct EmitContext<'a> {
     pub names: &'a NameTable,
     pub object_names: &'a ObjectNames,
     pub globals: &'a FxHashMap<NameId, Def>,
+    pub hidden_weak: &'a FxHashSet<NameId>,
 }
 
 #[derive(Clone, Copy)]
@@ -57,6 +58,10 @@ pub struct EmitCommandOptions<'a> {
 
 pub struct EmitSymbols<'a> {
     pub dyld: DyldBlobs,
+    /// The encoded export trie.
+    pub export: Vec<u8>,
+    /// MH_WEAK_DEFINES; see `bald_macho_exports::Exports::weak_defines`.
+    pub weak_defines: bool,
     pub common: &'a [(NameId, u64, u8)],
     pub local_got_names: &'a [NameId],
     pub tlvp_names: &'a [NameId],
@@ -183,10 +188,13 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
                 names,
                 object_names,
                 globals,
+                hidden_weak,
             },
         symbols:
             EmitSymbols {
                 dyld,
+                export,
+                weak_defines,
                 common,
                 local_got_names,
                 tlvp_names,
@@ -228,20 +236,13 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
     let DyldBlobs {
         rebase,
         bind,
-        export,
         chained: chained_fixups,
         function_starts,
         import_symbols,
         import_ordinals,
     } = dyld;
 
-    let BuiltSymtab {
-        nlists,
-        strtab,
-        import_index,
-        nlocal,
-        ndef,
-    } = build_symtab(&SymtabInputs {
+    let symtab = build_symtab(&SymtabInputs {
         out_secs: &sections,
         sec_order: &section_order,
         placements,
@@ -252,6 +253,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
         import_syms: &import_symbols,
         import_ordinal: &import_ordinals,
         globals,
+        hidden_weak,
         dylib,
         base,
         discard_locals: options.symbols.discard_locals,
@@ -260,7 +262,14 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
         exported: options.symbols.exported,
         unexported: options.symbols.unexported,
         aliases: options.symbols.aliases,
-    })?;
+    });
+    let BuiltSymtab {
+        nlists,
+        strtab,
+        import_index,
+        nlocal,
+        ndef,
+    } = symtab?;
 
     let map = options.map.then(|| {
         render_map(&MapInputs {
@@ -339,6 +348,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
             mode,
             install_name: &install_name,
             weak_dylibs,
+            weak_defines,
             dylib_names: dylibs
                 .iter()
                 .map(|dylib| dylib.install_name.clone())

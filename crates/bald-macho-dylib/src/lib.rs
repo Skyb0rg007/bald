@@ -10,8 +10,9 @@ use bald_error::{ErrorKind, ResultExt as _};
 use std::path::Path;
 
 use bald_macho::{
-    DyldInfoCommand, DylibCommand, LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_SYMTAB,
-    LoadCommand, MH_DYLIB, MachHeader64, Nlist64, SymtabCommand,
+    DyldInfoCommand, DylibCommand, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, LC_DYLD_INFO,
+    LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_SYMTAB, LoadCommand, MH_DYLIB, MachHeader64, Nlist64,
+    SymtabCommand,
 };
 use bald_macho_fat::{fat_slice, is_fat};
 
@@ -21,6 +22,10 @@ use bald_macho_read::{array_bounds, filetype, read_at, validate_string_table};
 pub struct MachoDylib {
     pub install_name: String,
     pub exports: Vec<Vec<u8>>,
+    /// The exports that are weak definitions, whether wanted or not. An
+    /// image defining one of these, like an `operator new` replacement, must
+    /// advertise MH_WEAK_DEFINES so dyld coalesces the library's uses to it.
+    pub weak_exports: Vec<Vec<u8>>,
     /// `reexported-libraries` from a text stub: install names whose exports
     /// this library republishes as its own.
     ///
@@ -74,6 +79,7 @@ fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<Mach
     let mut compatibility_version = 0x1_0000u32;
     let mut current_version = 0x1_0000u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
+    let mut weak_exports: Vec<Vec<u8>> = Vec::new();
     let mut symtab: Option<(usize, usize, usize, usize)> = None; // symoff,nsyms,stroff,strsize
 
     let mut off = 32usize;
@@ -117,10 +123,10 @@ fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<Mach
                 if di.export_size > 0 {
                     let s = di.export_off as usize;
                     let e = array_bounds(data, s, di.export_size as usize, 1, "export trie")?;
-                    exports.extend(
-                        decode_export_trie(&data[s..e])
-                            .with_context(|| format!("{name}: malformed export trie"))?,
-                    );
+                    let names = decode_export_trie(&data[s..e])
+                        .with_context(|| format!("{name}: malformed export trie"))?;
+                    exports.extend(names.all);
+                    weak_exports.extend(names.weak);
                 }
             }
             LC_SYMTAB => {
@@ -159,6 +165,9 @@ fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<Mach
             let base = stroff + sym.n_strx as usize;
             let rest = &data[base..strtab_end];
             let end = rest.iter().position(|&b| b == 0).unwrap();
+            if sym.is_weak_def() {
+                weak_exports.push(rest[..end].to_vec());
+            }
             exports.push(rest[..end].to_vec());
         }
     }
@@ -166,6 +175,7 @@ fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<Mach
     Ok(MachoDylib {
         install_name,
         exports,
+        weak_exports,
         reexported,
         compatibility_version,
         current_version,
@@ -173,7 +183,14 @@ fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<Mach
 }
 
 /// Walk an export trie, collecting the full exported symbol names.
-fn decode_export_trie(blob: &[u8]) -> Result<Vec<Vec<u8>>> {
+/// An export trie's names, and separately those that are weak definitions.
+#[derive(Debug, Default, PartialEq)]
+struct TrieNames {
+    all: Vec<Vec<u8>>,
+    weak: Vec<Vec<u8>>,
+}
+
+fn decode_export_trie(blob: &[u8]) -> Result<TrieNames> {
     fn read_uleb(blob: &[u8], pos: &mut usize) -> Result<u64> {
         bald_binary_read::leb128::read_uleb128(blob, pos).map_err(|error| match error {
             bald_binary_read::leb128::Leb128Error::Truncated => anyhow::anyhow!("truncated ULEB"),
@@ -185,7 +202,7 @@ fn decode_export_trie(blob: &[u8]) -> Result<Vec<Vec<u8>>> {
         blob: &[u8],
         node: usize,
         prefix: &mut Vec<u8>,
-        out: &mut Vec<Vec<u8>>,
+        out: &mut TrieNames,
         visited: &mut [bool],
         depth: usize,
     ) -> Result<()> {
@@ -210,7 +227,11 @@ fn decode_export_trie(blob: &[u8]) -> Result<Vec<Vec<u8>>> {
         if term_size > 0 {
             // A full name ends here (skip re-exports for now, which carry a
             // different flags encoding; a plain export is enough for imports).
-            out.push(prefix.to_vec());
+            out.all.push(prefix.to_vec());
+            let mut flags_at = after_term - term_size;
+            if read_uleb(blob, &mut flags_at)? & EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION != 0 {
+                out.weak.push(prefix.to_vec());
+            }
         }
         let mut p = after_term;
         let child_count = *blob
@@ -234,7 +255,7 @@ fn decode_export_trie(blob: &[u8]) -> Result<Vec<Vec<u8>>> {
         Ok(())
     }
 
-    let mut out = Vec::new();
+    let mut out = TrieNames::default();
     let mut prefix = Vec::new();
     let mut visited = vec![false; blob.len()];
     walk(blob, 0, &mut prefix, &mut out, &mut visited, 0)?;
@@ -382,6 +403,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     // undefined symbol.
     let mut tbd_version = 4u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
+    let mut weak_exports: Vec<Vec<u8>> = Vec::new();
     let mut reexported: Vec<String> = Vec::new();
     let mut in_exports = false; // inside an exports:/reexports: block
     // `reexported-libraries` lists LIBRARY PATHS, not symbols, so it needs
@@ -475,9 +497,15 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         };
         match key.trim() {
             "targets" | "archs" => entry_live = arch_matches(value),
-            "symbols" | "weak-symbols" | "weak-def-symbols" | "thread-local-symbols"
-                if entry_live && EXPORTS =>
-            {
+            "weak-symbols" | "weak-def-symbols" if entry_live && EXPORTS => {
+                for name in tbd_list(value) {
+                    weak_exports.push(name.as_bytes().to_vec());
+                    if keep(name.as_bytes()) {
+                        exports.push(name.as_bytes().to_vec());
+                    }
+                }
+            }
+            "symbols" | "thread-local-symbols" if entry_live && EXPORTS => {
                 for name in tbd_list(value) {
                     if keep(name.as_bytes()) {
                         exports.push(name.as_bytes().to_vec());
@@ -552,6 +580,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         reexported,
         install_name,
         exports,
+        weak_exports,
         compatibility_version: tbd_compat.unwrap_or(0x1_0000),
         current_version: tbd_current.unwrap_or(0x1_0000),
     })
@@ -565,7 +594,7 @@ mod export_trie_tests {
     fn decodes_export_names() {
         // Root: one `_foo` edge to a terminal leaf at offset 8.
         let blob = [0, 1, b'_', b'f', b'o', b'o', 0, 8, 2, 0, 1, 0];
-        assert_eq!(decode_export_trie(&blob).unwrap(), [b"_foo".to_vec()]);
+        assert_eq!(decode_export_trie(&blob).unwrap().all, [b"_foo".to_vec()]);
     }
 
     #[test]

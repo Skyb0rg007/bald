@@ -37,6 +37,7 @@ pub const MH_BUNDLE: u32 = 0x8;
 pub const MH_NOUNDEFS: u32 = 0x1;
 pub const MH_DYLDLINK: u32 = 0x4;
 pub const MH_TWOLEVEL: u32 = 0x80;
+pub const MH_WEAK_DEFINES: u32 = 0x0000_8000;
 pub const MH_PIE: u32 = 0x0020_0000;
 /// The image contains thread-local variable descriptors. dyld only walks
 /// `__DATA,__thread_vars` and installs the real accessor when this is set;
@@ -262,6 +263,7 @@ pub const UNWIND_SECOND_LEVEL_REGULAR: u32 = 2;
 // --- Export trie flags -----------------------------------------------------
 
 pub const EXPORT_SYMBOL_FLAGS_KIND_REGULAR: u64 = 0x00;
+pub const EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL: u64 = 0x01;
 pub const EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION: u64 = 0x04;
 
 // --- Structures ------------------------------------------------------------

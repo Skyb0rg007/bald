@@ -7,7 +7,7 @@ use bald_macho::{
     LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO_ONLY, LC_DYSYMTAB, LC_FUNCTION_STARTS, LC_ID_DYLIB,
     LC_LOAD_DYLINKER, LC_MAIN, LC_SEGMENT_64, LC_SYMTAB, LC_UNIXTHREAD, LC_UUID,
     LinkeditDataCommand, MH_BUNDLE, MH_DYLDLINK, MH_DYLIB, MH_EXECUTE, MH_HAS_TLV_DESCRIPTORS,
-    MH_MAGIC_64, MH_NOUNDEFS, MH_PIE, MH_TWOLEVEL, MachHeader64, S_THREAD_LOCAL_VARIABLES,
+    MH_MAGIC_64, MH_NOUNDEFS, MH_PIE, MH_TWOLEVEL, MH_WEAK_DEFINES, MachHeader64, S_THREAD_LOCAL_VARIABLES,
     SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, UUID_CMD_SIZE, VM_PROT_EXECUTE,
     VM_PROT_READ, to_name16,
 };
@@ -53,6 +53,8 @@ pub struct CommandHeader<'a> {
     pub platform_version: (u32, u32, u32),
     /// Parallel to `dylib_names`: emit LC_LOAD_WEAK_DYLIB instead.
     pub weak_dylibs: Vec<bool>,
+    /// MH_WEAK_DEFINES; see `DyldBlobs::weak_defines`.
+    pub weak_defines: bool,
     pub dylib_names: Vec<String>,
     /// Parallel to `dylib_names`: each dependency's (compatibility, current)
     /// version, taken from its own LC_ID_DYLIB or text stub.
@@ -188,7 +190,8 @@ fn build_mach_header(
     let has_tlv = out_secs
         .iter()
         .any(|section| section.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES);
-    let tlv_flag = if has_tlv { MH_HAS_TLV_DESCRIPTORS } else { 0 };
+    let tlv_flag = if has_tlv { MH_HAS_TLV_DESCRIPTORS } else { 0 }
+        | if header.weak_defines { MH_WEAK_DEFINES } else { 0 };
 
     // The historical command counts assumed one data segment. The signed
     // adjustment also handles images with no data segment at all.
@@ -685,6 +688,7 @@ mod tests {
                 current_version: None,
                 platform_version: (1, 0, 0),
                 weak_dylibs: Vec::new(),
+                weak_defines: false,
                 dylib_names: Vec::new(),
                 dylib_versions: Vec::new(),
                 rpaths: Vec::new(),

@@ -11,6 +11,9 @@ pub struct Plan {
     pub commons: FxHashMap<NameId, (u64, u32)>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub weak_imports: FxHashSet<NameId>,
+    /// Weak names whose merged visibility is hidden: every copy is private
+    /// extern or auto-hidden. They stay out of the exports.
+    pub hidden_weak: FxHashSet<NameId>,
 }
 
 pub struct ResolveInputs<'a> {
@@ -43,7 +46,7 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
         || defined_symbols(objects, object_names, demangle),
         || weak_imports(objects, weak_dylibs, import_ordinal, object_names),
     );
-    let mut globals = globals?;
+    let (mut globals, hidden_weak) = globals?;
     globals
         .entry(names.intern_unchecked(b"___dso_handle"))
         .or_insert(Def::Common { addr: base });
@@ -60,6 +63,7 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
         commons,
         alias_common_targets,
         weak_imports,
+        hidden_weak,
     })
 }
 
@@ -67,11 +71,13 @@ fn defined_symbols(
     objects: &[MachoObject],
     object_names: &ObjectNames,
     demangle: bool,
-) -> Result<FxHashMap<NameId, Def>> {
+) -> Result<(FxHashMap<NameId, Def>, FxHashSet<NameId>)> {
     use rayon::prelude::*;
     // Each object's external definitions, found in parallel; the merge
     // below stays in object order, so which definition wins is unchanged.
-    let per_object: Vec<Vec<(NameId, Def, bool, usize)>> = objects
+    // (name, definition, if weak whether hidden, symbol index)
+    type Definition = (NameId, Def, Option<bool>, usize);
+    let per_object: Vec<Vec<Definition>> = objects
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
@@ -89,20 +95,29 @@ fn defined_symbols(
                         sect: object.sym_sect[symbol_index],
                         value: symbol.n_value,
                     };
-                    (name, definition, symbol.is_weak_def(), symbol_index)
+                    // A weak copy is hidden if private extern or auto-hidden.
+                    let weak = symbol
+                        .is_weak_def()
+                        .then(|| symbol.is_private_ext() || symbol.n_desc & N_WEAK_REF != 0);
+                    (name, definition, weak, symbol_index)
                 })
                 .collect()
         })
         .collect();
     let definitions = per_object.iter().map(Vec::len).sum();
     let mut globals = FxHashMap::with_capacity_and_hasher(definitions, Default::default());
-    let mut weak_defs: FxHashSet<NameId> = FxHashSet::default();
+    // Each still-weak name, and whether every copy so far is hidden.
+    let mut weak_defs: FxHashMap<NameId, bool> = FxHashMap::default();
     for (object, list) in objects.iter().zip(&per_object) {
         for &(name, definition, weak, symbol_index) in list {
             match globals.entry(name) {
-                std::collections::hash_map::Entry::Occupied(_) if weak => {}
+                std::collections::hash_map::Entry::Occupied(_) if weak.is_some() => {
+                    if let (Some(hidden), Some(merged)) = (weak, weak_defs.get_mut(&name)) {
+                        *merged &= hidden;
+                    }
+                }
                 std::collections::hash_map::Entry::Occupied(mut entry)
-                    if weak_defs.remove(&name) =>
+                    if weak_defs.remove(&name).is_some() =>
                 {
                     entry.insert(definition);
                 }
@@ -111,15 +126,19 @@ fn defined_symbols(
                     diagnostic_symbol(object.sym_name(&object.symbols[symbol_index]), demangle)
                 ),
                 std::collections::hash_map::Entry::Vacant(entry) => {
-                    if weak {
-                        weak_defs.insert(name);
+                    if let Some(hidden) = weak {
+                        weak_defs.insert(name, hidden);
                     }
                     entry.insert(definition);
                 }
             }
         }
     }
-    Ok(globals)
+    let hidden_weak = (weak_defs.into_iter())
+        .filter(|&(_, hidden)| hidden)
+        .map(|(name, _)| name)
+        .collect();
+    Ok((globals, hidden_weak))
 }
 
 fn common_symbols(

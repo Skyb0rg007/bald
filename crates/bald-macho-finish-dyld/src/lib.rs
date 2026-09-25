@@ -4,17 +4,14 @@ use std::collections::hash_map::Entry;
 
 use anyhow::{Context, Result};
 use bald_macho::{BIND_SPECIAL_DYLIB_FLAT_LOOKUP, S_ATTR_PURE_INSTRUCTIONS};
-use bald_macho_core::{
-    Def, Imports, MachoPlacements, OutSec, OutputMode, SegOut, matches_symbol_pattern,
-};
-use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
+use bald_macho_core::{Imports, MachoPlacements, OutSec, OutputMode, SegOut};
+use bald_macho_dyld::{self as macho_dyld, Bind, Rebase};
 use bald_macho_ids::{AtomId, DylibOrdinal, OutputSegmentId, TlvpSlotId};
 use bald_macho_input::MachoObject;
 use bald_macho_link_util::{
     DirectBindInputs, NamedBind, RebaseInputs, collect_direct_binds, collect_rebases,
 };
 use bald_macho_names::{NameId, NameTable, ObjectNames};
-use bald_macho_reloc_target::final_addr;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct DyldContext<'a> {
@@ -22,7 +19,6 @@ pub struct DyldContext<'a> {
     pub placements: &'a MachoPlacements,
     pub names: &'a NameTable,
     pub object_names: &'a ObjectNames,
-    pub globals: &'a FxHashMap<NameId, Def>,
     pub import_ordinals: &'a FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: &'a FxHashSet<NameId>,
 }
@@ -41,7 +37,6 @@ pub struct DyldImage<'a> {
 
 pub struct DyldFixups<'a> {
     pub imports: &'a Imports,
-    pub common_symbols: &'a [(NameId, u64, u8)],
     pub local_got_rebases: &'a [u64],
     pub tlvp_rebases: &'a [(u64, u64)],
     pub tlvp_imports: &'a [(TlvpSlotId, NameId)],
@@ -50,33 +45,29 @@ pub struct DyldFixups<'a> {
     pub tlvp_addr: u64,
 }
 
-pub struct DyldMode<'a> {
+pub struct DyldMode {
     pub output: OutputMode,
     pub chained: bool,
     pub arm64e: bool,
-    pub aliases: &'a [(String, String)],
-    pub exported_symbols: Option<&'a [String]>,
-    pub unexported_symbols: Option<&'a [String]>,
 }
 
-pub struct DyldInput<'a> {
+pub struct DyldInput<'a, 'image> {
     pub context: DyldContext<'a>,
-    pub image: DyldImage<'a>,
+    pub image: DyldImage<'image>,
     pub fixups: DyldFixups<'a>,
-    pub mode: DyldMode<'a>,
+    pub mode: DyldMode,
 }
 
 pub struct DyldBlobs {
     pub rebase: Vec<u8>,
     pub bind: Vec<u8>,
-    pub export: Vec<u8>,
     pub chained: Vec<u8>,
     pub function_starts: Vec<u8>,
     pub import_symbols: Vec<NameId>,
     pub import_ordinals: FxHashMap<NameId, DylibOrdinal>,
 }
 
-pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
+pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
     let DyldInput {
         context:
             DyldContext {
@@ -84,7 +75,6 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
                 placements,
                 names,
                 object_names,
-                globals,
                 import_ordinals,
                 weak_imports,
             },
@@ -103,7 +93,6 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
         fixups:
             DyldFixups {
                 imports,
-                common_symbols,
                 local_got_rebases,
                 tlvp_rebases,
                 tlvp_imports,
@@ -116,9 +105,6 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
                 output: output_mode,
                 chained,
                 arm64e,
-                aliases,
-                exported_symbols,
-                unexported_symbols,
             },
     } = input;
     let dylib = output_mode.is_dylib_like();
@@ -154,7 +140,6 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
     let function_starts = build_function_starts(objects, placements, sections, base);
     let mut rebase_blob = Vec::new();
     let mut bind_blob = Vec::new();
-    let mut export_blob = Vec::new();
     let mut all_rebases: Vec<Rebase> = Vec::new();
     let mut all_binds: Vec<Bind> = Vec::new();
     let mut import_symbols: Vec<NameId> = Vec::new();
@@ -193,21 +178,6 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
         } else {
             rebase_blob = macho_dyld::encode_rebase(rebases);
         }
-    }
-
-    if dylib {
-        let mut exports = collect_exports(&ExportInputs {
-            objects,
-            placements,
-            sections,
-            globals,
-            common_symbols,
-            names,
-            aliases,
-            base,
-        });
-        filter_exports(&mut exports, exported_symbols, unexported_symbols);
-        export_blob = macho_dyld::encode_exports(exports);
     }
 
     if output_mode.has_dyld() {
@@ -283,7 +253,6 @@ pub fn build(input: DyldInput<'_>) -> Result<DyldBlobs> {
     Ok(DyldBlobs {
         rebase: rebase_blob,
         bind: bind_blob,
-        export: export_blob,
         chained: chained_blob,
         function_starts,
         import_symbols,
@@ -325,90 +294,6 @@ fn build_function_starts(
         .collect();
     starts.par_sort_unstable();
     macho_dyld::encode_function_starts(starts)
-}
-
-struct ExportInputs<'a> {
-    objects: &'a [MachoObject<'a>],
-    placements: &'a MachoPlacements,
-    sections: &'a [OutSec],
-    globals: &'a FxHashMap<NameId, Def>,
-    common_symbols: &'a [(NameId, u64, u8)],
-    names: &'a NameTable,
-    aliases: &'a [(String, String)],
-    base: u64,
-}
-
-fn collect_exports(input: &ExportInputs<'_>) -> Vec<Export> {
-    let &ExportInputs {
-        objects,
-        placements,
-        sections,
-        globals,
-        common_symbols,
-        names,
-        aliases,
-        base,
-    } = input;
-    use rayon::prelude::*;
-    // Per object in parallel, concatenated in object order.
-    let mut exports: Vec<Export> = objects
-        .par_iter()
-        .enumerate()
-        .flat_map_iter(|(object_index, object)| {
-            (object.symbols.iter().enumerate()).filter_map(move |(symbol_index, symbol)| {
-                if symbol.is_stab()
-                    || !symbol.is_ext()
-                    || !symbol.is_defined_sect()
-                    || symbol.is_private_ext()
-                {
-                    return None;
-                }
-                let section_index = object.sym_sect[symbol_index].index();
-                let placement =
-                    placements.get(AtomId::from_indices_unchecked(object_index, section_index))?;
-                let input_section = &object.sections[section_index];
-                let address = sections[placement.out_sec.index()].addr
-                    + placement.offset
-                    + (symbol.n_value - input_section.addr);
-                Some(Export {
-                    name: object.sym_name(symbol).to_vec(),
-                    addr: address - base,
-                    weak: symbol.is_weak_def(),
-                })
-            })
-        })
-        .collect();
-    exports.extend(common_symbols.iter().map(|(name, address, _)| Export {
-        name: names[*name].to_vec(),
-        addr: address - base,
-        weak: false,
-    }));
-    for (real_name, alias) in aliases {
-        if let Some(&definition) = names
-            .find(real_name.as_bytes())
-            .and_then(|name| globals.get(&name))
-        {
-            exports.push(Export {
-                name: alias.as_bytes().to_vec(),
-                addr: final_addr(sections, placements, objects, definition) - base,
-                weak: false,
-            });
-        }
-    }
-    exports
-}
-
-fn filter_exports(
-    exports: &mut Vec<Export>,
-    exported: Option<&[String]>,
-    unexported: Option<&[String]>,
-) {
-    if let Some(patterns) = exported {
-        exports.retain(|export| matches_symbol_pattern(&export.name, patterns));
-    }
-    if let Some(patterns) = unexported {
-        exports.retain(|export| !matches_symbol_pattern(&export.name, patterns));
-    }
 }
 
 fn push_import(name: NameId, imports: &mut Vec<NameId>, seen: &mut FxHashSet<NameId>) {

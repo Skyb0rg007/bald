@@ -31,6 +31,7 @@ pub struct Prepared<'link> {
     pub commons: FxHashMap<NameId, (u64, u32)>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub weak_imports: FxHashSet<NameId>,
+    pub hidden_weak: FxHashSet<NameId>,
 }
 
 #[derive(Clone, Copy)]
@@ -167,6 +168,7 @@ pub fn prepare<'link>(
         commons,
         alias_common_targets,
         weak_imports,
+        hidden_weak,
     } = symbols::resolve(symbols::ResolveInputs {
         aliases: opts.aliases,
         objects: &objects,
@@ -200,6 +202,7 @@ pub fn prepare<'link>(
         commons,
         alias_common_targets,
         weak_imports,
+        hidden_weak,
     })
 }
 

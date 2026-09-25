@@ -8,6 +8,7 @@ bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
 bald-binary-write = { path = "../bald-binary-write" }
 bald-macho = { path = "../bald-macho" }
 bald-macho-ids = { path = "../bald-macho-ids" }
+rayon.workspace = true
 
 [lints]
 workspace = true

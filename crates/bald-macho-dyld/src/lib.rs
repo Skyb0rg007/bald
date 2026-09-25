@@ -8,7 +8,8 @@ use bald_macho::{
     BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB, BIND_OPCODE_SET_DYLIB_SPECIAL_IMM,
     BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM,
     BIND_OPCODE_SET_TYPE_IMM, BIND_TYPE_POINTER, EXPORT_SYMBOL_FLAGS_KIND_REGULAR,
-    EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
+    EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION,
+    REBASE_OPCODE_DO_REBASE_IMM_TIMES, REBASE_OPCODE_DONE,
     REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER,
 };
 use bald_macho_ids::{DylibOrdinal, OutputSegmentId};
@@ -117,10 +118,12 @@ pub fn encode_bind(binds: &[Bind]) -> Vec<u8> {
 }
 
 /// A symbol to export: name and its address relative to the image base.
-pub struct Export {
-    pub name: Vec<u8>,
+pub struct Export<'a> {
+    pub name: &'a [u8],
     pub addr: u64,
     pub weak: bool,
+    /// A thread-local variable's descriptor, which dyld binds differently.
+    pub thread_local: bool,
 }
 
 // --- Export trie -----------------------------------------------------------
@@ -131,108 +134,179 @@ pub struct Export {
 // the trie blob, so we serialize to a fixed point: node sizes depend on child
 // offset ULEB widths, which depend on node sizes.
 
-struct TrieNode {
+struct TrieNode<'a> {
     /// Terminal payload if a full export name ends at this node.
     terminal: Option<(u64, u64)>, // (flags, addr)
-    edges: Vec<(Vec<u8>, usize)>, // (substring, child index)
+    edges: Vec<(&'a [u8], usize)>, // (substring, child index)
     /// Byte offset of this node in the serialized blob (filled during layout).
     offset: usize,
 }
 
-pub fn encode_exports(mut exports: Vec<Export>) -> Vec<u8> {
+pub fn encode_exports(exports: Vec<Export<'_>>) -> Vec<u8> {
+    use rayon::prelude::*;
     if exports.is_empty() {
         return Vec::new();
     }
-    exports.sort_by(|a, b| a.name.cmp(&b.name));
+    // By name through an inline key of its first 32 bytes, which settles
+    // most comparisons without touching the name; then by position, so of
+    // repeated names the last still wins below. Names hold no NUL, so the
+    // key's zero padding orders a prefix first, as the bytes do.
+    let prefix_key = |name: &[u8]| {
+        let mut key = [0u8; 32];
+        let length = name.len().min(32);
+        key[..length].copy_from_slice(&name[..length]);
+        (
+            u128::from_be_bytes(key[..16].try_into().expect("16 bytes")),
+            u128::from_be_bytes(key[16..].try_into().expect("16 bytes")),
+        )
+    };
+    let mut order: Vec<((u128, u128), usize)> = (exports.par_iter().enumerate())
+        .map(|(index, export)| (prefix_key(export.name), index))
+        .collect();
+    order.par_sort_unstable_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| {
+                exports[a.1]
+                    .name
+                    .get(32..)
+                    .cmp(&exports[b.1].name.get(32..))
+            })
+            .then(a.1.cmp(&b.1))
+    });
+    let sorted: Vec<&Export<'_>> = order.iter().map(|&(_, index)| &exports[index]).collect();
+    let mut nodes = build_trie(&sorted);
 
-    // Build the trie.
-    let mut nodes: Vec<TrieNode> = vec![TrieNode {
-        terminal: None,
-        edges: Vec::new(),
-        offset: 0,
-    }];
-    for e in &exports {
-        insert(&mut nodes, 0, &e.name, e);
-    }
-
-    // A pass with unchanged offsets is already a fixed point: node sizes
-    // depend only on immutable labels/payloads and those same child offsets.
-    // A second size walk cannot add information once no offset changes.
+    // Each pass sizes every node from the previous pass's child offsets,
+    // then lays them out in order. Offsets only grow, and a pass that moves
+    // none is a fixed point: every size agrees with the offsets it read.
+    let mut sizes = vec![0usize; nodes.len()];
     let encoded_size = loop {
+        sizes
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(index, size)| *size = node_size(&nodes, index));
         let mut offset = 0usize;
         let mut changed = false;
-        // Assign offsets in node order.
-        for i in 0..nodes.len() {
-            if nodes[i].offset != offset {
-                nodes[i].offset = offset;
+        for (node, &size) in nodes.iter_mut().zip(&sizes) {
+            if node.offset != offset {
+                node.offset = offset;
                 changed = true;
             }
-            offset += node_size(&nodes, i);
+            offset += size;
         }
         if !changed {
             break offset;
         }
     };
-
-    // Serialize into the capacity computed by the final layout pass.
-    let mut out = Vec::with_capacity(encoded_size.next_multiple_of(8));
-    for i in 0..nodes.len() {
-        serialize_node(&nodes, i, &mut out);
+    // Nodes are laid out in index order, so runs of them serialize
+    // independently and concatenate.
+    const RUN: usize = 4096;
+    let mut out = vec![0u8; encoded_size.next_multiple_of(8)];
+    let mut pieces = Vec::with_capacity(nodes.len().div_ceil(RUN));
+    let mut rest = &mut out[..encoded_size];
+    for first in (0..nodes.len()).step_by(RUN) {
+        let last = (first + RUN).min(nodes.len());
+        let (piece, tail) = rest.split_at_mut(sizes[first..last].iter().sum());
+        pieces.push((first..last, piece));
+        rest = tail;
     }
-    while out.len() % 8 != 0 {
-        out.push(0);
-    }
+    pieces.into_par_iter().for_each(|(range, piece)| {
+        let mut at = 0;
+        for index in range {
+            serialize_node(&nodes, index, piece, &mut at);
+        }
+    });
     out
 }
 
-fn insert(nodes: &mut Vec<TrieNode>, node: usize, label: &[u8], e: &Export) {
-    if label.is_empty() {
-        let flags = if e.weak {
-            EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION
-        } else {
-            EXPORT_SYMBOL_FLAGS_KIND_REGULAR
-        };
-        nodes[node].terminal = Some((flags, e.addr));
-        return;
-    }
-    // Sorted export names usually extend the most recently added branch.
-    // Edges have distinct first bytes, so reversing this search preserves
-    // the selected edge and serialized order while avoiding earlier siblings.
-    for ei in (0..nodes[node].edges.len()).rev() {
-        let (edge, child) = &nodes[node].edges[ei];
-        let child = *child;
-        let common = edge.iter().zip(label).take_while(|(a, b)| a == b).count();
-        if common == 0 {
-            continue;
-        }
-        if common == edge.len() {
-            // Full edge matched; descend.
-            insert(nodes, child, &label[common..], e);
-            return;
-        }
-        // Split the edge at `common`.
-        let prefix = edge[..common].to_vec();
-        let mid = TrieNode {
-            terminal: None,
-            edges: vec![(edge[common..].to_vec(), child)],
-            offset: 0,
-        };
-        let mid_idx = nodes.len();
-        nodes.push(mid);
-        nodes[node].edges[ei] = (prefix, mid_idx);
-        insert(nodes, mid_idx, &label[common..], e);
-        return;
-    }
-    // No shared prefix: new leaf edge.
-    let leaf = TrieNode {
+/// The trie over sorted exports, from each name's common prefix with the
+/// one before it. The stack holds the path to the previous name's node; a
+/// new name climbs it to its shared depth, splitting an edge if that depth
+/// falls inside one, then hangs its remainder there. No label is copied.
+fn build_trie<'a>(exports: &[&Export<'a>]) -> Vec<TrieNode<'a>> {
+    use rayon::prelude::*;
+    let shared: Vec<usize> = (0..exports.len())
+        .into_par_iter()
+        .map(|index| {
+            index.checked_sub(1).map_or(0, |previous| {
+                common_prefix(exports[previous].name, exports[index].name)
+            })
+        })
+        .collect();
+    let empty = || TrieNode {
         terminal: None,
         edges: Vec::new(),
         offset: 0,
     };
-    let leaf_idx = nodes.len();
-    nodes.push(leaf);
-    nodes[node].edges.push((label.to_vec(), leaf_idx));
-    insert(nodes, leaf_idx, &[], e);
+    let mut nodes = Vec::with_capacity(exports.len() * 2);
+    nodes.push(empty());
+    // (node, depth) from the root down to the previous name's node.
+    let mut path: Vec<(usize, usize)> = vec![(0, 0)];
+    for (export, &common) in exports.iter().zip(&shared) {
+        let name = export.name;
+        let mut below = None;
+        while path.last().is_some_and(|&(_, depth)| depth > common) {
+            below = path.pop();
+        }
+        let &(parent, parent_depth) = path.last().expect("the root has depth zero");
+        if parent_depth < common {
+            // The shared depth falls inside the edge to `below`, which is the
+            // parent's latest edge: split it there.
+            let (child, child_depth) = below.expect("a deeper node was popped");
+            let middle = nodes.len();
+            nodes.push(TrieNode {
+                terminal: None,
+                edges: vec![(&name[common..common], child)],
+                offset: 0,
+            });
+            let edge = nodes[parent].edges.last_mut().expect("the edge to split");
+            let label = edge.0;
+            *edge = (&label[..common - parent_depth], middle);
+            nodes[middle].edges[0].0 = &label[common - parent_depth..child_depth - parent_depth];
+            path.push((middle, common));
+        }
+        let &(node, depth) = path.last().expect("the root has depth zero");
+        let node = if name.len() == depth {
+            node
+        } else {
+            let leaf = nodes.len();
+            nodes.push(empty());
+            nodes[node].edges.push((&name[depth..], leaf));
+            path.push((leaf, name.len()));
+            leaf
+        };
+        let kind = if export.thread_local {
+            EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL
+        } else {
+            EXPORT_SYMBOL_FLAGS_KIND_REGULAR
+        };
+        let flags = if export.weak {
+            kind | EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION
+        } else {
+            kind
+        };
+        nodes[node].terminal = Some((flags, export.addr));
+    }
+    nodes
+}
+
+/// The length of `a` and `b`'s common prefix, eight bytes at a time: Rust
+/// names share hundreds of bytes with their neighbours.
+fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+    let length = a.len().min(b.len());
+    let mut at = 0;
+    while at + 8 <= length {
+        let x = u64::from_le_bytes(a[at..at + 8].try_into().expect("8 bytes"));
+        let y = u64::from_le_bytes(b[at..at + 8].try_into().expect("8 bytes"));
+        if x != y {
+            return at + ((x ^ y).trailing_zeros() / 8) as usize;
+        }
+        at += 8;
+    }
+    at + (a[at..length].iter())
+        .zip(&b[at..length])
+        .take_while(|(x, y)| x == y)
+        .count()
 }
 
 // Layout needs only ULEB widths; do not allocate an encoded buffer per field.
@@ -256,18 +330,33 @@ fn node_size(nodes: &[TrieNode], i: usize) -> usize {
             .sum::<usize>()
 }
 
-fn serialize_node(nodes: &[TrieNode], i: usize, out: &mut Vec<u8>) {
-    let n = &nodes[i];
-    uleb(out, terminal_size(n.terminal) as u64);
-    if let Some((flags, addr)) = n.terminal {
-        uleb(out, flags);
-        uleb(out, addr);
+/// Write node `i` at `out[*at..]`, which the layout sized for it exactly.
+fn serialize_node(nodes: &[TrieNode], i: usize, out: &mut [u8], at: &mut usize) {
+    fn put_uleb(out: &mut [u8], at: &mut usize, mut value: u64) {
+        loop {
+            let byte = (value & 0x7f) as u8;
+            value >>= 7;
+            if value == 0 {
+                out[*at] = byte;
+                *at += 1;
+                return;
+            }
+            out[*at] = byte | 0x80;
+            *at += 1;
+        }
     }
-    out.push(n.edges.len() as u8);
+    let n = &nodes[i];
+    put_uleb(out, at, terminal_size(n.terminal) as u64);
+    if let Some((flags, addr)) = n.terminal {
+        put_uleb(out, at, flags);
+        put_uleb(out, at, addr);
+    }
+    out[*at] = n.edges.len() as u8;
+    *at += 1;
     for (edge, child) in &n.edges {
-        out.extend_from_slice(edge);
-        out.push(0);
-        uleb(out, nodes[*child].offset as u64);
+        out[*at..*at + edge.len()].copy_from_slice(edge);
+        *at += edge.len() + 1;
+        put_uleb(out, at, nodes[*child].offset as u64);
     }
 }
 
@@ -298,23 +387,134 @@ mod tests {
     fn export_trie_nonempty_and_padded() {
         let blob = encode_exports(vec![
             Export {
-                name: b"_foo".to_vec(),
+                name: b"_foo",
                 addr: 0x1000,
                 weak: false,
+                thread_local: false,
             },
             Export {
-                name: b"_foobar".to_vec(),
+                name: b"_foobar",
                 addr: 0x2000,
                 weak: false,
+                thread_local: false,
             },
             Export {
-                name: b"_baz".to_vec(),
+                name: b"_baz",
                 addr: 0x3000,
                 weak: false,
+                thread_local: false,
             },
         ]);
         assert!(!blob.is_empty());
         assert_eq!(blob.len() % 8, 0);
+    }
+
+    fn decode_trie(blob: &[u8]) -> Vec<(Vec<u8>, u64, u64)> {
+        fn read(blob: &[u8], pos: &mut usize) -> u64 {
+            let (mut value, mut shift) = (0u64, 0);
+            loop {
+                let byte = blob[*pos];
+                *pos += 1;
+                value |= u64::from(byte & 0x7f) << shift;
+                shift += 7;
+                if byte & 0x80 == 0 {
+                    return value;
+                }
+            }
+        }
+        fn walk(
+            blob: &[u8],
+            node: usize,
+            prefix: &mut Vec<u8>,
+            out: &mut Vec<(Vec<u8>, u64, u64)>,
+        ) {
+            let mut pos = node;
+            let size = read(blob, &mut pos) as usize;
+            let after = pos + size;
+            if size > 0 {
+                let flags = read(blob, &mut pos);
+                let addr = read(blob, &mut pos);
+                out.push((prefix.clone(), flags, addr));
+            }
+            pos = after;
+            let children = blob[pos];
+            pos += 1;
+            for _ in 0..children {
+                let len = blob[pos..].iter().position(|&b| b == 0).unwrap();
+                let keep = prefix.len();
+                prefix.extend_from_slice(&blob[pos..pos + len]);
+                pos += len + 1;
+                let child = read(blob, &mut pos) as usize;
+                walk(blob, child, prefix, out);
+                prefix.truncate(keep);
+            }
+        }
+        let mut out = Vec::new();
+        walk(blob, 0, &mut Vec::new(), &mut out);
+        out
+    }
+
+    /// Every name decodes to its own flags and address, including names that
+    /// are prefixes of others and a repeated name, whose last entry wins.
+    #[test]
+    fn common_prefix_matches_a_bytewise_scan() {
+        let names: &[&[u8]] = &[
+            b"",
+            b"a",
+            b"abcdefgh",
+            b"abcdefghi",
+            b"abcdefgX",
+            b"abcdefghijklmnopq",
+            b"abcdefghijklmnoZ",
+        ];
+        for a in names {
+            for b in names {
+                let slow = a.iter().zip(*b).take_while(|(x, y)| x == y).count();
+                assert_eq!(common_prefix(a, b), slow, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn export_trie_round_trips() {
+        let names: &[&[u8]] = &[
+            b"_a",
+            b"_ab",
+            b"_abc",
+            b"_abd",
+            b"_b",
+            b"_ba",
+            b"__mh_execute_header",
+            b"_",
+            b"_ab",
+        ];
+        let exports = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| Export {
+                name,
+                addr: 0x100 * index as u64 + 0x4000,
+                weak: index % 3 == 0,
+                thread_local: false,
+            })
+            .collect();
+        let mut decoded = decode_trie(&encode_exports(exports));
+        decoded.sort();
+        let mut expected: Vec<(Vec<u8>, u64, u64)> = names
+            .iter()
+            .enumerate()
+            .filter(|&(index, name)| !names[index + 1..].contains(name))
+            .map(|(index, name)| {
+                let flags = if index % 3 == 0 {
+                    EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION
+                } else {
+                    EXPORT_SYMBOL_FLAGS_KIND_REGULAR
+                };
+                (name.to_vec(), flags, 0x100 * index as u64 + 0x4000)
+            })
+            .collect();
+        expected.sort();
+        assert_eq!(decoded, expected);
     }
 }
 
