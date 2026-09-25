@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }

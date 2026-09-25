@@ -28,7 +28,7 @@ pub fn merge(
         if should_skip(section, folds, live, atom) {
             continue;
         }
-        let key = (section.segname.clone(), section.sectname.clone());
+        let key = (section.segname.as_str(), section.sectname.as_str());
         let index = *output_index.entry(key).or_insert_with(|| {
             output.push(OutSec {
                 segname: section.segname.clone(),

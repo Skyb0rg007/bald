@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_binary_read::{read_u32_le, read_u64_le};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_macho::{
@@ -109,122 +110,136 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
         }
     }
 
-    let mut entries: Vec<UnwindEntry> = Vec::new();
-    let mut end_off = 0u32;
-    for (oi, obj) in objects.iter().enumerate() {
-        for sec in &obj.sections {
-            if sec.sectname != "__compact_unwind" {
-                continue;
-            }
-            let cu = obj.section_bytes(sec);
-            let reloc_at: FxHashMap<i64, RelocationInfo> = sec
-                .relocs
-                .iter()
-                .map(|r| (i64::from(r.r_address), *r))
-                .collect();
-            let resolver = CuResolver {
-                out_secs,
-                placements,
-                objects,
-                object_index: ObjectId::from_usize_unchecked(oi),
-                bytes: cu,
-                relocations: &reloc_at,
-                base,
-            };
-            if !sec.size.is_multiple_of(32) {
-                bail!(
-                    "Mach-O __compact_unwind section has a trailing {}-byte partial record",
-                    sec.size % 32
-                );
-            }
-            let n = usize::try_from(sec.size / 32)
-                .context("Mach-O compact-unwind record count exceeds usize")?;
-            for e in 0..n {
-                let bebase = e
-                    .checked_mul(32)
-                    .context("Mach-O compact-unwind record offset overflows usize")?;
-                let Some(func_off) = resolver.resolve(bebase) else {
+    // Each object's records resolve independently; concatenating them in
+    // object order keeps the stable sort and first-wins dedup below exact.
+    let per_object = objects
+        .par_iter()
+        .enumerate()
+        .map(|(oi, obj)| -> Result<(Vec<UnwindEntry>, u32)> {
+            let mut entries: Vec<UnwindEntry> = Vec::new();
+            let mut end_off = 0u32;
+            for sec in &obj.sections {
+                if sec.sectname != "__compact_unwind" {
                     continue;
-                };
-                let Some(length) = read_u32_le(cu, bebase + 8) else {
-                    anyhow::bail!("truncated __compact_unwind record");
-                };
-                let Some(mut encoding) = read_u32_le(cu, bebase + 12) else {
-                    anyhow::bail!("truncated __compact_unwind record");
-                };
-                // Clear any linker-owned bits the compiler left; we set them.
-                encoding &=
-                    !(UNWIND_IS_NOT_FUNCTION_START | UNWIND_HAS_LSDA | UNWIND_PERSONALITY_MASK);
-                // Personality (field +16): set the 1-based index in the encoding.
-                let personality_field = bebase
-                    .checked_add(16)
-                    .and_then(|offset| i64::try_from(offset).ok())
-                    .context("Mach-O compact-unwind personality field exceeds i64")?;
-                if let Some(r) = reloc_at.get(&personality_field).filter(|r| r.is_extern()) {
-                    let symbol_id = SymbolId::from_raw(r.symbolnum());
-                    let name = object_names.get(InputSymbolId::new(
-                        ObjectId::from_usize_unchecked(oi),
-                        symbol_id,
-                    ));
-                    if let Some(&pi) = pers_idx.get(&name) {
-                        let pi = pi
-                            .get()
-                            .checked_add(1)
-                            .context("Mach-O compact-unwind personality index overflows u32")?;
-                        if pi > UNWIND_PERSONALITY_MASK >> UNWIND_PERSONALITY_SHIFT {
-                            bail!("Mach-O compact unwind supports at most three personalities");
-                        }
-                        encoding |= pi << UNWIND_PERSONALITY_SHIFT;
-                    }
                 }
-                // LSDA (field +24): image offset of the exception table.
-                let lsda_off = resolver
-                    .resolve(
-                        bebase
-                            .checked_add(24)
-                            .context("Mach-O compact-unwind LSDA field overflows usize")?,
-                    )
-                    .map(u32::try_from)
-                    .transpose()
-                    .context("Mach-O compact-unwind LSDA offset exceeds u32")?;
-                if lsda_off.is_some() {
-                    encoding |= UNWIND_HAS_LSDA;
+                let cu = obj.section_bytes(sec);
+                let reloc_at: FxHashMap<i64, RelocationInfo> = sec
+                    .relocs
+                    .iter()
+                    .map(|r| (i64::from(r.r_address), *r))
+                    .collect();
+                let resolver = CuResolver {
+                    out_secs,
+                    placements,
+                    objects,
+                    object_index: ObjectId::from_usize_unchecked(oi),
+                    bytes: cu,
+                    relocations: &reloc_at,
+                    base,
+                };
+                if !sec.size.is_multiple_of(32) {
+                    bail!(
+                        "Mach-O __compact_unwind section has a trailing {}-byte partial record",
+                        sec.size % 32
+                    );
                 }
-                // A DWARF-mode entry defers to an FDE, and its low 24 bits hold
-                // that FDE's offset in __eh_frame. The compiler writes zero
-                // there — it cannot know the output layout — so the field is
-                // the linker's to fill. Left at zero it points at the start of
-                // the section, which is a CIE, and the unwinder gives up before
-                // it can ask any personality about a handler.
-                if encoding & UNWIND_MODE_MASK == UNWIND_MODE_DWARF {
-                    let function_address = func_off
-                        .checked_add(base)
-                        .context("Mach-O compact-unwind function address overflows u64")?;
-                    let Some(&o) = fde_at.get(&function_address) else {
-                        anyhow::bail!(
-                            "no __eh_frame FDE for DWARF compact-unwind function at {:#x}",
-                            function_address
-                        );
+                let n = usize::try_from(sec.size / 32)
+                    .context("Mach-O compact-unwind record count exceeds usize")?;
+                for e in 0..n {
+                    let bebase = e
+                        .checked_mul(32)
+                        .context("Mach-O compact-unwind record offset overflows usize")?;
+                    let Some(func_off) = resolver.resolve(bebase) else {
+                        continue;
                     };
-                    if o & !UNWIND_DWARF_OFFSET_MASK != 0 {
-                        anyhow::bail!("__eh_frame FDE offset {o:#x} does not fit compact unwind");
+                    let Some(length) = read_u32_le(cu, bebase + 8) else {
+                        anyhow::bail!("truncated __compact_unwind record");
+                    };
+                    let Some(mut encoding) = read_u32_le(cu, bebase + 12) else {
+                        anyhow::bail!("truncated __compact_unwind record");
+                    };
+                    // Clear any linker-owned bits the compiler left; we set them.
+                    encoding &=
+                        !(UNWIND_IS_NOT_FUNCTION_START | UNWIND_HAS_LSDA | UNWIND_PERSONALITY_MASK);
+                    // Personality (field +16): set the 1-based index in the encoding.
+                    let personality_field = bebase
+                        .checked_add(16)
+                        .and_then(|offset| i64::try_from(offset).ok())
+                        .context("Mach-O compact-unwind personality field exceeds i64")?;
+                    if let Some(r) = reloc_at.get(&personality_field).filter(|r| r.is_extern()) {
+                        let symbol_id = SymbolId::from_raw(r.symbolnum());
+                        let name = object_names.get(InputSymbolId::new(
+                            ObjectId::from_usize_unchecked(oi),
+                            symbol_id,
+                        ));
+                        if let Some(&pi) = pers_idx.get(&name) {
+                            let pi = pi
+                                .get()
+                                .checked_add(1)
+                                .context("Mach-O compact-unwind personality index overflows u32")?;
+                            if pi > UNWIND_PERSONALITY_MASK >> UNWIND_PERSONALITY_SHIFT {
+                                bail!("Mach-O compact unwind supports at most three personalities");
+                            }
+                            encoding |= pi << UNWIND_PERSONALITY_SHIFT;
+                        }
                     }
-                    encoding = (encoding & !UNWIND_DWARF_OFFSET_MASK) | o;
+                    // LSDA (field +24): image offset of the exception table.
+                    let lsda_off = resolver
+                        .resolve(
+                            bebase
+                                .checked_add(24)
+                                .context("Mach-O compact-unwind LSDA field overflows usize")?,
+                        )
+                        .map(u32::try_from)
+                        .transpose()
+                        .context("Mach-O compact-unwind LSDA offset exceeds u32")?;
+                    if lsda_off.is_some() {
+                        encoding |= UNWIND_HAS_LSDA;
+                    }
+                    // A DWARF-mode entry defers to an FDE, and its low 24 bits hold
+                    // that FDE's offset in __eh_frame. The compiler writes zero
+                    // there — it cannot know the output layout — so the field is
+                    // the linker's to fill. Left at zero it points at the start of
+                    // the section, which is a CIE, and the unwinder gives up before
+                    // it can ask any personality about a handler.
+                    if encoding & UNWIND_MODE_MASK == UNWIND_MODE_DWARF {
+                        let function_address = func_off
+                            .checked_add(base)
+                            .context("Mach-O compact-unwind function address overflows u64")?;
+                        let Some(&o) = fde_at.get(&function_address) else {
+                            anyhow::bail!(
+                                "no __eh_frame FDE for DWARF compact-unwind function at {:#x}",
+                                function_address
+                            );
+                        };
+                        if o & !UNWIND_DWARF_OFFSET_MASK != 0 {
+                            anyhow::bail!(
+                                "__eh_frame FDE offset {o:#x} does not fit compact unwind"
+                            );
+                        }
+                        encoding = (encoding & !UNWIND_DWARF_OFFSET_MASK) | o;
+                    }
+                    let func_off = u32::try_from(func_off)
+                        .context("Mach-O compact-unwind function offset exceeds u32")?;
+                    let function_end = func_off
+                        .checked_add(length)
+                        .context("Mach-O compact-unwind function end exceeds u32")?;
+                    end_off = end_off.max(function_end);
+                    entries.push(UnwindEntry {
+                        func_off,
+                        encoding,
+                        lsda_off,
+                    });
                 }
-                let func_off = u32::try_from(func_off)
-                    .context("Mach-O compact-unwind function offset exceeds u32")?;
-                let function_end = func_off
-                    .checked_add(length)
-                    .context("Mach-O compact-unwind function end exceeds u32")?;
-                end_off = end_off.max(function_end);
-                entries.push(UnwindEntry {
-                    func_off,
-                    encoding,
-                    lsda_off,
-                });
             }
-        }
-    }
+            Ok((entries, end_off))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let end_off = per_object.iter().map(|(_, end)| *end).max().unwrap_or(0);
+    let mut entries: Vec<UnwindEntry> = per_object
+        .into_iter()
+        .flat_map(|(entries, _)| entries)
+        .collect();
     entries.sort_by_key(|e| e.func_off);
     // Folding gives several functions one address, and each kept its own
     // __compact_unwind record — so the same func_off can arrive more than

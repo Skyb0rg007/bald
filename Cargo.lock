@@ -3448,6 +3448,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-reloc-target",
  "bald-macho-unwind",
+ "rayon",
  "rustc-hash",
 ]
 
