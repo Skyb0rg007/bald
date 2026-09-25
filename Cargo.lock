@@ -3098,8 +3098,10 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-sign",
  "bald-macho-write",
+ "bald-parallel-write",
  "bald-sha256",
  "bytemuck",
+ "rayon",
  "rustc-hash",
 ]
 

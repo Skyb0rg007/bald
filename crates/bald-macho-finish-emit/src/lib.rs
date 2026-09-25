@@ -320,8 +320,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
     };
     let layout = LinkeditLayout::new(linkedit_fileoff, &payload, output)?;
     let file_end = usize::try_from(layout.file_end).context("Mach-O output size exceeds usize")?;
-    image.resize(file_end, 0);
-    layout.write(&mut image, &payload)?;
+    layout.append(&mut image, &payload, file_end)?;
 
     let rebase_size = u32::try_from(rebase.len()).context("Mach-O rebase info exceeds 4 GiB")?;
     let bind_size = u32::try_from(bind.len()).context("Mach-O bind info exceeds 4 GiB")?;
@@ -626,6 +625,65 @@ impl LinkeditLayout {
         })
     }
 
+    /// Append the payload to `image`, which ends where the link-edit data
+    /// starts, zeroing only the padding between pieces and the signature
+    /// space: zeroing the whole region first, only to overwrite it, was
+    /// most of this step on a 180 MB image.
+    fn append(
+        &self,
+        image: &mut Vec<u8>,
+        payload: &LinkeditPayload<'_>,
+        file_end: usize,
+    ) -> Result<()> {
+        let LinkeditPayload {
+            rebase,
+            bind,
+            chained,
+            export,
+            function_starts,
+            symtab,
+            indirect,
+            strtab,
+        } = payload;
+        let mut pieces = [
+            (self.rebase, *rebase),
+            (self.bind, *bind),
+            (self.chained, *chained),
+            (self.export, *export),
+            (self.function_starts, *function_starts),
+            (self.symtab, *symtab),
+            (self.indirect, *indirect),
+            (self.strtab, *strtab),
+        ];
+        pieces.sort_by_key(|&(offset, _)| offset);
+        image.reserve(file_end.saturating_sub(image.len()));
+        if append_parallel(image, &pieces, file_end)? {
+            return Ok(());
+        }
+        for (offset, bytes) in pieces {
+            let start = usize::try_from(offset).context("Mach-O linkedit offset exceeds usize")?;
+            let end = start
+                .checked_add(bytes.len())
+                .context("Mach-O linkedit range overflows usize")?;
+            if start < image.len() {
+                if end > image.len() {
+                    image.resize(end, 0);
+                }
+                image[start..end].copy_from_slice(bytes);
+            } else {
+                image.resize(start, 0);
+                image.extend_from_slice(bytes);
+            }
+        }
+        anyhow::ensure!(
+            image.len() <= file_end,
+            "Mach-O linkedit payload exceeds the image"
+        );
+        image.resize(file_end, 0);
+        Ok(())
+    }
+
+    #[cfg(test)]
     fn write(&self, output: &mut [u8], payload: &LinkeditPayload<'_>) -> Result<()> {
         let LinkeditPayload {
             rebase,
@@ -658,6 +716,65 @@ impl LinkeditLayout {
         }
         Ok(())
     }
+}
+
+/// `LinkeditLayout::append` on several threads, when the pieces follow the
+/// image and one another: the link-edit data is new memory, and first
+/// touching 120 MB of it from one thread took 8 ms of a debug link. Returns
+/// false, having written nothing, when the layout is not that simple.
+fn append_parallel(image: &mut Vec<u8>, pieces: &[(u32, &[u8])], file_end: usize) -> Result<bool> {
+    use rayon::prelude::*;
+    use std::mem::MaybeUninit;
+    const CHUNK: usize = 1 << 20;
+    let base = image.len();
+    // (destination offset from `base`, source bytes or zeros, length)
+    let mut jobs: Vec<(usize, Option<&[u8]>, usize)> = Vec::new();
+    let mut at = base;
+    for &(offset, bytes) in pieces {
+        let start = usize::try_from(offset).context("Mach-O linkedit offset exceeds usize")?;
+        if bytes.is_empty() {
+            continue;
+        }
+        if start < at {
+            return Ok(false);
+        }
+        if start > at {
+            jobs.push((at - base, None, start - at));
+        }
+        for (index, chunk) in bytes.chunks(CHUNK).enumerate() {
+            jobs.push((start - base + index * CHUNK, Some(chunk), chunk.len()));
+        }
+        at = start + bytes.len();
+    }
+    if at > file_end {
+        return Ok(false);
+    }
+    if file_end > at {
+        jobs.push((at - base, None, file_end - at));
+    }
+    let length = file_end - base;
+    let spare = image
+        .spare_capacity_mut()
+        .get_mut(..length)
+        .context("Mach-O image reservation is too small")?;
+    let shared = bald_parallel_write::SharedMut::new(spare);
+    jobs.par_iter().for_each(|&(start, source, len)| {
+        // SAFETY: the jobs tile `0..length` of the reserved spare capacity
+        // exactly: pieces are sorted, do not overlap (checked above), and
+        // gaps and the tail are zero-filled, so each byte is written once.
+        let destination = unsafe { shared.range(start..start + len) };
+        match source {
+            Some(bytes) => {
+                for (slot, &byte) in destination.iter_mut().zip(bytes) {
+                    *slot = MaybeUninit::new(byte);
+                }
+            }
+            None => destination.fill(MaybeUninit::new(0)),
+        }
+    });
+    // SAFETY: every byte up to `file_end` was initialized above.
+    unsafe { image.set_len(file_end) };
+    Ok(true)
 }
 
 /// Write the UUID derived from `page_hashes` and return its byte range, or
