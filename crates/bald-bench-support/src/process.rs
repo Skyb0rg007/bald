@@ -138,11 +138,14 @@ fn drain(pid: i32, timeout: Duration) -> Result<()> {
     loop {
         while reap(-pid, libc::WNOHANG)?.0 > 0 {}
         if unsafe { libc::kill(-pid, 0) } < 0 {
-            ensure!(
-                std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH),
-                "cannot verify descendant exit"
-            );
-            return Ok(());
+            match std::io::Error::last_os_error().raw_os_error() {
+                Some(libc::ESRCH) => return Ok(()),
+                // macOS reports a group whose last members are exiting
+                // orphans, not yet reaped by launchd, as not ours to signal.
+                // They are gone once it reaps them; wait for that.
+                Some(libc::EPERM) if cfg!(target_os = "macos") => {}
+                _ => anyhow::bail!("cannot verify descendant exit"),
+            }
         }
         ensure!(Instant::now() < deadline, "descendants did not drain");
         check_interrupted()?;
