@@ -88,15 +88,16 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         .sum::<usize>();
     let resolve_stub_imports =
         bald_performance_policy::macho::PRODUCTION.filter_stub_definitions(stub_bytes);
-    let mut wanted = Wanted::build(objects, resolve_stub_imports);
-    if wanted.any(|name| name.starts_with(b"_objc_msgSend$")) {
-        wanted.insert(b"_objc_msgSend");
-    }
-    let metadata_only = wanted.is_empty();
+    // Without any import, only a stub's metadata matters.
+    use rayon::prelude::*;
+    let metadata_only = !objects.par_iter().any(|object| {
+        (object.symbols.iter()).any(|symbol| {
+            !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common()
+        })
+    });
 
     // Parsing is parallel, but collection stays ordered because the position
     // is the dylib ordinal used by every bind.
-    use rayon::prelude::*;
     let pending = inputs
         .par_iter()
         .map(|(path, _, _, data)| -> anyhow::Result<_> {
@@ -105,9 +106,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                     if metadata_only {
                         bald_macho_dylib::parse_tbd_metadata_bytes(path, data, arch_name)
                     } else {
-                        bald_macho_dylib::parse_tbd_bytes(path, data, arch_name, &|name| {
-                            wanted.contains(name)
-                        })
+                        bald_macho_dylib::parse_tbd_bytes(path, data, arch_name, &|_| true)
                     }
                 } else {
                     bald_macho_dylib::parse_dylib_bytes(
@@ -169,94 +168,137 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         result.dylibs.push(dylib);
         result.dependency_paths.extend(paths);
     }
+    if !metadata_only {
+        let is_stub: Vec<bool> = (inputs.iter())
+            .map(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd))
+            .collect();
+        keep_imported_exports(&mut result.dylibs, &is_stub, objects, resolve_stub_imports);
+    }
     Ok(result)
 }
 
-/// The names a dylib may satisfy: every undefined external of the objects,
-/// less, for large stubs, the ones some object defines. Debug Rust objects
-/// each name thousands of the same symbols, so rather than merging one set
-/// per object, names are bucketed by their parse-time hash and each shard is
-/// built at once, without hashing a name again.
-struct Wanted<'a> {
-    shards: Vec<hashbrown::HashTable<(u64, &'a [u8])>>,
+/// Trim each stub's exports to the names some object imports, less, for
+/// large stubs, the ones some object defines. Stubs export a few thousand
+/// names and a debug Rust link imports millions, so the stubs' names are
+/// the table and each object's references probe it, with the hashes
+/// computed when the objects were parsed. Building a set of the imports
+/// instead took 25 ms of a 320 ms link.
+fn keep_imported_exports(
+    dylibs: &mut [MachoDylib],
+    is_stub: &[bool],
+    objects: &[MachoObject],
+    subtract_definitions: bool,
+) {
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    const IMPORTED: u8 = 1;
+    const DEFINED: u8 = 2;
+    // Each distinct stub export, and each stub export's distinct id.
+    let mut table: hashbrown::HashTable<(u64, usize, usize)> = hashbrown::HashTable::new();
+    let mut ids: Vec<Vec<u32>> = Vec::with_capacity(dylibs.len());
+    let mut distinct = 0u32;
+    for (index, dylib) in dylibs.iter().enumerate() {
+        if !is_stub.get(index).copied().unwrap_or(false) {
+            ids.push(Vec::new());
+            continue;
+        }
+        let mut row = Vec::with_capacity(dylib.exports.len());
+        for (export, name) in dylib.exports.iter().enumerate() {
+            let hash = bald_name_table::hash_bytes(name);
+            let found = table.find(hash, |&(_, d, e)| dylibs[d].exports[e] == *name);
+            let id = match found {
+                // A stub may list a name twice; its row is still being built.
+                Some(&(_, d, e)) if d == index => row[e],
+                Some(&(_, d, e)) => ids[d][e],
+                None => {
+                    table.insert_unique(hash, (hash, index, export), |&(hash, _, _)| hash);
+                    distinct += 1;
+                    distinct - 1
+                }
+            };
+            row.push(id);
+        }
+        ids.push(row);
+    }
+    let marks: Vec<AtomicU8> = (0..distinct).map(|_| AtomicU8::new(0)).collect();
+    let find = |name: &[u8], hash: u64| {
+        table
+            .find(hash, |&(_, d, e)| dylibs[d].exports[e] == name)
+            .map(|&(_, d, e)| ids[d][e] as usize)
+    };
+    let objc_stubs = std::sync::atomic::AtomicBool::new(false);
+    objects.par_iter().for_each(|object| {
+        for symbol in &object.symbols {
+            if symbol.is_stab() || !symbol.is_ext() {
+                continue;
+            }
+            let undefined = symbol.is_undef() && !symbol.is_common();
+            let defined = subtract_definitions && symbol.is_defined_sect();
+            if !undefined && !defined {
+                continue;
+            }
+            let (name, hash) = object.sym_name_hashed(symbol);
+            if undefined && name.starts_with(b"_objc_msgSend$") {
+                objc_stubs.store(true, Ordering::Relaxed);
+            }
+            if let Some(id) = find(name, hash) {
+                let mark = if undefined { IMPORTED } else { DEFINED };
+                marks[id].fetch_or(mark, Ordering::Relaxed);
+            }
+        }
+    });
+    // Selector stubs call the dispatcher itself, which no object names.
+    let dispatcher = (objc_stubs.load(Ordering::Relaxed))
+        .then(|| {
+            find(
+                b"_objc_msgSend",
+                bald_name_table::hash_bytes(b"_objc_msgSend"),
+            )
+        })
+        .flatten();
+    let keep: Vec<bool> = (marks.iter().enumerate())
+        .map(|(id, mark)| Some(id) == dispatcher || mark.load(Ordering::Relaxed) == IMPORTED)
+        .collect();
+    for (dylib, row) in dylibs.iter_mut().zip(&ids) {
+        if row.is_empty() {
+            continue;
+        }
+        let mut position = 0;
+        dylib.exports.retain(|_| {
+            position += 1;
+            keep[row[position - 1] as usize]
+        });
+    }
 }
 
-impl<'a> Wanted<'a> {
-    const SHARDS: usize = 64;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    /// Middle bits: hashbrown takes buckets from the low bits and tags from
-    /// the top seven.
-    fn shard(hash: u64) -> usize {
-        (hash >> 32) as usize % Self::SHARDS
-    }
-
-    fn build(objects: &'a [MachoObject<'a>], subtract_definitions: bool) -> Self {
-        use rayon::prelude::*;
-        type Names<'n> = Vec<(u64, &'n [u8])>;
-        // Per object and shard: undefined names, then defined ones.
-        let buckets: Vec<Vec<(Names<'a>, Names<'a>)>> = objects
-            .par_iter()
-            .map(|object| {
-                let mut buckets = vec![(Vec::new(), Vec::new()); Self::SHARDS];
-                for symbol in &object.symbols {
-                    if symbol.is_stab() || !symbol.is_ext() {
-                        continue;
-                    }
-                    let (name, hash) = object.sym_name_hashed(symbol);
-                    if symbol.is_undef() && !symbol.is_common() {
-                        buckets[Self::shard(hash)].0.push((hash, name));
-                    } else if subtract_definitions && symbol.is_defined_sect() {
-                        buckets[Self::shard(hash)].1.push((hash, name));
-                    }
-                }
-                buckets
-            })
-            .collect();
-        let shards = (0..Self::SHARDS)
-            .into_par_iter()
-            .map(|shard| {
-                let mut table = hashbrown::HashTable::new();
-                for &(hash, name) in buckets.iter().flat_map(|object| &object[shard].0) {
-                    if let hashbrown::hash_table::Entry::Vacant(slot) =
-                        table.entry(hash, |&(_, known)| known == name, |&(hash, _)| hash)
-                    {
-                        slot.insert((hash, name));
-                    }
-                }
-                for &(hash, name) in buckets.iter().flat_map(|object| &object[shard].1) {
-                    if let Ok(entry) = table.find_entry(hash, |&(_, known)| known == name) {
-                        entry.remove();
-                    }
-                }
-                table
-            })
-            .collect();
-        Self { shards }
-    }
-
-    fn contains(&self, name: &[u8]) -> bool {
-        let hash = bald_name_table::hash_bytes(name);
-        self.shards[Self::shard(hash)]
-            .find(hash, |&(_, known)| known == name)
-            .is_some()
-    }
-
-    fn insert(&mut self, name: &'a [u8]) {
-        let hash = bald_name_table::hash_bytes(name);
-        let shard = &mut self.shards[Self::shard(hash)];
-        if shard.find(hash, |&(_, known)| known == name).is_none() {
-            shard.insert_unique(hash, (hash, name), |&(hash, _)| hash);
+    fn stub(exports: &[&[u8]]) -> MachoDylib {
+        MachoDylib {
+            install_name: "/usr/lib/libstub.dylib".into(),
+            exports: exports.iter().map(|name| name.to_vec()).collect(),
+            weak_exports: Vec::new(),
+            reexported: Vec::new(),
+            compatibility_version: 0x1_0000,
+            current_version: 0x1_0000,
         }
     }
 
-    fn is_empty(&self) -> bool {
-        self.shards.iter().all(|shard| shard.is_empty())
-    }
-
-    fn any(&self, mut predicate: impl FnMut(&[u8]) -> bool) -> bool {
-        self.shards
-            .iter()
-            .flatten()
-            .any(|&(_, name)| predicate(name))
+    /// A stub may list a name twice, and two stubs may share one; with no
+    /// object importing anything, every stub export is dropped, while a
+    /// binary dylib's are left alone.
+    #[test]
+    fn repeated_names_and_binary_dylibs() {
+        let mut dylibs = vec![
+            stub(&[b"_a", b"_b", b"_a"]),
+            stub(&[b"_b", b"_c"]),
+            stub(&[b"_d"]),
+        ];
+        keep_imported_exports(&mut dylibs, &[true, true, false], &[], false);
+        assert!(dylibs[0].exports.is_empty());
+        assert!(dylibs[1].exports.is_empty());
+        assert_eq!(dylibs[2].exports, [b"_d".to_vec()]);
     }
 }
