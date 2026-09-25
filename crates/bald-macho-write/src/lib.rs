@@ -479,6 +479,7 @@ fn translate_input_address(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_macho::N_FUN;
 
     #[test]
     fn symbol_name_interning_handles_hash_collisions() {
