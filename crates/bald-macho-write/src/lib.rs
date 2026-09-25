@@ -175,6 +175,9 @@ struct SymtabBuilder<'data> {
     nlists: Vec<Nlist64>,
     strtab: Vec<u8>,
     interned: InternedNames,
+    /// String-table offset of each name already interned, by `NameId`; zero
+    /// until then (a nonempty name never lands at offset zero).
+    named: Vec<u32>,
     defined_at: FxHashMap<&'data [u8], (u8, u64)>,
 }
 
@@ -184,6 +187,7 @@ impl<'data> SymtabBuilder<'data> {
             nlists: Vec::new(),
             strtab: vec![0],
             interned: InternedNames::default(),
+            named: Vec::new(),
             defined_at: FxHashMap::default(),
         }
     }
@@ -201,16 +205,28 @@ impl<'data> SymtabBuilder<'data> {
     }
 
     fn intern_named(&mut self, names: &NameTable, name: NameId) -> Result<u32> {
+        // A name's first interning dedups its bytes against the whole table;
+        // its later symbols reuse that offset without hashing or comparing.
+        if let Some(&offset) = self.named.get(name.index())
+            && offset != 0
+        {
+            return Ok(offset);
+        }
         let bytes = names.get(name);
         if bytes.is_empty() {
             return Ok(0);
         }
-        intern_hashed(
+        let offset = intern_hashed(
             &mut self.strtab,
             &mut self.interned,
             bytes,
             names.hash(name),
-        )
+        )?;
+        if self.named.len() <= name.index() {
+            self.named.resize(names.len().max(name.index() + 1), 0);
+        }
+        self.named[name.index()] = offset;
+        Ok(offset)
     }
 
     fn push_named(
