@@ -99,15 +99,31 @@ pub fn prepare<'link>(
     let base = mode.base();
     // Most symbols repeat a name; half the count bounds a large link's names.
     let mut names = NameTable::with_capacity(total_symbols / 2);
-    let mut object_names = ObjectNames::with_capacity(objects.len(), total_symbols);
-    for object in &objects {
-        object_names.start_object();
-        for symbol in &object.symbols {
-            let (name, hash) = object.sym_name_hashed(symbol);
-            object_names.push(names.intern_hashed_unchecked(name, hash));
-        }
-    }
-    object_names.finish();
+    // Interning reads only names, and atom splitting rewrites only sections
+    // and each symbol's section index, so the two run concurrently.
+    let symbol_names: Vec<Vec<(&[u8], u64)>> = {
+        use rayon::prelude::*;
+        objects.par_iter().map(MachoObject::symbol_names).collect()
+    };
+    let (object_names, ()) = rayon::join(
+        || {
+            let mut object_names = ObjectNames::with_capacity(symbol_names.len(), total_symbols);
+            for object in &symbol_names {
+                object_names.start_object();
+                for &(name, hash) in object {
+                    object_names.push(names.intern_hashed_unchecked(name, hash));
+                }
+            }
+            object_names.finish();
+            object_names
+        },
+        || {
+            if splits_atoms {
+                bald_macho_atoms::split_atoms(&mut objects);
+            }
+        },
+    );
+    drop(symbol_names);
     for (real, alias) in opts.aliases {
         names.intern_unchecked(real.as_bytes());
         names.intern_unchecked(alias.as_bytes());

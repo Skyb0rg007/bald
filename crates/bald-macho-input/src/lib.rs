@@ -202,6 +202,23 @@ pub struct MachoObject<'link> {
     pub strtab_len: usize,
 }
 
+impl<'link> MachoObject<'link> {
+    /// Every symbol's name and `sym_name_hashed` hash, in symbol order,
+    /// borrowed from the input rather than the object so they outlive a
+    /// later mutable borrow of it.
+    pub fn symbol_names(&self) -> Vec<(&'link [u8], u64)> {
+        let data: &'link [u8] = self.data;
+        (self.symbols.iter().enumerate())
+            .map(|(index, symbol)| {
+                let name = self.sym_name_in(data, symbol);
+                let hash = (self.sym_name_hashes.get(index).copied())
+                    .unwrap_or_else(|| bald_name_table::hash_bytes(name));
+                (name, hash)
+            })
+            .collect()
+    }
+}
+
 impl MachoObject<'_> {
     /// As with cached name lengths, existing symbols must retain their parsed
     /// names. Copied or appended symbol records fall back to hashing the bytes.
@@ -218,11 +235,16 @@ impl MachoObject<'_> {
     }
 
     pub fn sym_name(&self, sym: &Nlist64) -> &[u8] {
+        self.sym_name_in(self.data, sym)
+    }
+
+    /// `sym_name`, borrowed from `data`, which must be this object's input.
+    fn sym_name_in<'data>(&self, data: &'data [u8], sym: &Nlist64) -> &'data [u8] {
         let base = self.strtab_off + sym.n_strx as usize;
         if sym.n_strx == 0 || base >= self.strtab_off + self.strtab_len {
             return b"";
         }
-        let rest = &self.data[base..self.strtab_off + self.strtab_len];
+        let rest = &data[base..self.strtab_off + self.strtab_len];
         let symbol_size = std::mem::size_of::<Nlist64>();
         let symbol_offset =
             (sym as *const Nlist64 as usize).wrapping_sub(self.symbols.as_ptr() as usize);

@@ -11,31 +11,37 @@ pub fn collect(
     definitions: &Definitions,
     names: &NameTable,
 ) -> Vec<AtomId> {
-    let mut roots = Vec::new();
-    for (object_index, object) in objects.iter().enumerate() {
-        roots.extend(
-            object
+    use rayon::prelude::*;
+    // Each object's roots depend on it alone; keep object order.
+    let per_object: Vec<Vec<AtomId>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(object_index, object)| {
+            let mut roots: Vec<AtomId> = object
                 .sections
                 .iter()
                 .enumerate()
                 .filter(|(_, section)| is_root(section))
-                .map(|(section, _)| AtomId::from_indices_unchecked(object_index, section)),
-        );
-        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_defined_sect() {
-                continue;
+                .map(|(section, _)| AtomId::from_indices_unchecked(object_index, section))
+                .collect();
+            for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+                if symbol.is_stab() || !symbol.is_defined_sect() {
+                    continue;
+                }
+                let pinned = symbol.n_desc & N_NO_DEAD_STRIP != 0;
+                let exported = keep_all_globals && symbol.is_ext() && !symbol.is_private_ext();
+                let section = object.sym_sect[symbol_index];
+                if (pinned || exported) && section.index() < object.sections.len() {
+                    roots.push(AtomId::from_indices_unchecked(
+                        object_index,
+                        section.index(),
+                    ));
+                }
             }
-            let pinned = symbol.n_desc & N_NO_DEAD_STRIP != 0;
-            let exported = keep_all_globals && symbol.is_ext() && !symbol.is_private_ext();
-            let section = object.sym_sect[symbol_index];
-            if (pinned || exported) && section.index() < object.sections.len() {
-                roots.push(AtomId::from_indices_unchecked(
-                    object_index,
-                    section.index(),
-                ));
-            }
-        }
-    }
+            roots
+        })
+        .collect();
+    let mut roots: Vec<AtomId> = per_object.into_iter().flatten().collect();
     for candidate in candidates {
         if let Some(name) = names.find(candidate)
             && let Some(atoms) = definitions.get(name.index())

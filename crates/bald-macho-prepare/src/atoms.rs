@@ -23,10 +23,8 @@ pub fn plan(
     names: &NameTable,
     object_names: &ObjectNames,
 ) -> Plan {
+    // The caller has already split atoms when this is set.
     let want_atoms = opts.icf == IcfMode::All || opts.dead_strip;
-    if want_atoms {
-        bald_macho_atoms::split_atoms(objects);
-    }
     let mut folds = if opts.icf == IcfMode::All {
         bald_macho_icf::compute(objects, opts.icf, object_names)
     } else {
