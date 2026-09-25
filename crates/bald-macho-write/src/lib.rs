@@ -296,6 +296,12 @@ impl<'data> SymtabBuilder<'data> {
         let count = events.iter().map(Vec::len).sum();
         self.nlists.reserve(count);
         self.interned.primary.reserve(count);
+        // Every distinct name, NUL-terminated, bounds the symbol names the
+        // table can hold; the slack covers debug-map paths. Reserve once.
+        let bound = names.name_bytes() + names.len() + (1 << 20);
+        if self.strtab.capacity() < bound {
+            self.strtab.reserve(bound - self.strtab.len());
+        }
         for event in events.into_iter().flatten() {
             match event {
                 records::Event::Symbol {

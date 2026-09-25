@@ -145,11 +145,12 @@ impl ObjectNames {
 }
 
 impl NameTable {
-    /// A table with room for `names` distinct names before it grows.
-    pub fn with_capacity(names: usize) -> Self {
+    /// A table with room for `names` distinct names of `bytes` total bytes
+    /// before it grows.
+    pub fn with_capacity(names: usize, bytes: usize) -> Self {
         Self {
             storage: NameStorage {
-                bytes: Vec::new(),
+                bytes: Vec::with_capacity(bytes),
                 ends: Vec::with_capacity(names),
                 hashes: Vec::with_capacity(names),
             },
@@ -216,6 +217,12 @@ impl NameTable {
     #[inline]
     pub fn len(&self) -> usize {
         self.storage.ends.len()
+    }
+
+    /// Total bytes of every distinct name.
+    #[inline]
+    pub fn name_bytes(&self) -> usize {
+        self.storage.bytes.len()
     }
 
     #[inline]

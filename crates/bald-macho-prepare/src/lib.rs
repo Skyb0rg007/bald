@@ -97,8 +97,7 @@ pub fn prepare<'link>(
     let mode = OutputMode::resolve(opts.kind, !dylibs.is_empty());
     let dylib = mode.is_dylib_like();
     let base = mode.base();
-    // Most symbols repeat a name; half the count bounds a large link's names.
-    let mut names = NameTable::with_capacity(total_symbols / 2);
+
     // Interning reads only names, and atom splitting rewrites only sections
     // and each symbol's section index, so the two run concurrently; so do
     // literal folding and the unwind edges, which read only the atoms.
@@ -106,6 +105,15 @@ pub fn prepare<'link>(
         use rayon::prelude::*;
         objects.par_iter().map(MachoObject::symbol_names).collect()
     };
+    // Most symbols repeat a name: half the count, and every name's bytes,
+    // bound a large link's distinct names without regrowing.
+    let name_bytes: usize = {
+        use rayon::prelude::*;
+        (symbol_names.par_iter())
+            .map(|names| names.iter().map(|(name, _)| name.len()).sum::<usize>())
+            .sum()
+    };
+    let mut names = NameTable::with_capacity(total_symbols / 2, name_bytes);
     let atom_options = atoms::AtomOptions {
         icf: opts.icf,
         dead_strip: opts.dead_strip,
