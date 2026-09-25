@@ -8,6 +8,7 @@ bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-macho = { path = "../bald-macho" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
+rayon.workspace = true
 rustc-hash.workspace = true
 
 [lints]

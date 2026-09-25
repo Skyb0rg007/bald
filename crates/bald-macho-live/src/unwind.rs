@@ -7,13 +7,21 @@ use std::borrow::Cow;
 use crate::graph::subtractor_type;
 
 pub fn add_lsda_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) {
-    add_compact_unwind_edges(objects, edges);
-    add_eh_frame_edges(objects, edges);
+    use rayon::prelude::*;
+    // Each object's edges stay within its own row.
+    let rows: Vec<&mut [Vec<AtomId>]> = edges.iter_mut().collect();
+    rows.into_par_iter()
+        .zip(objects)
+        .enumerate()
+        .for_each(|(object_index, (row, object))| {
+            let object_id = ObjectId::from_usize_unchecked(object_index);
+            add_compact_unwind_edges(object, object_id, row);
+            add_eh_frame_edges(object, object_id, row);
+        });
 }
 
-fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) {
-    for (object_index, object) in objects.iter().enumerate() {
-        let object_id = ObjectId::from_usize_unchecked(object_index);
+fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut [Vec<AtomId>]) {
+    {
         for section in object
             .sections
             .iter()
@@ -39,23 +47,20 @@ fn add_compact_unwind_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec
                 let function = relocation_at(relocs, offset).and_then(|reloc| atom(object, reloc));
                 let lsda = relocation_at(relocs, offset + 24).and_then(|reloc| atom(object, reloc));
                 if let (Some(function), Some(lsda)) = (function, lsda) {
-                    edges[object_id.index()][function.index()].push(AtomId::new(object_id, lsda));
+                    row[function.index()].push(AtomId::new(object_id, lsda));
                 }
             }
         }
     }
 }
 
-fn add_eh_frame_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) {
-    for (object_index, object) in objects.iter().enumerate() {
-        let object_id = ObjectId::from_usize_unchecked(object_index);
-        for section in object
-            .sections
-            .iter()
-            .filter(|section| section.sectname == "__eh_frame")
-        {
-            index_eh_frame(object, object_id, section, edges);
-        }
+fn add_eh_frame_edges(object: &MachoObject, object_id: ObjectId, row: &mut [Vec<AtomId>]) {
+    for section in object
+        .sections
+        .iter()
+        .filter(|section| section.sectname == "__eh_frame")
+    {
+        index_eh_frame(object, object_id, section, row);
     }
 }
 
@@ -63,7 +68,7 @@ fn index_eh_frame(
     object: &MachoObject,
     object_id: ObjectId,
     section: &MachoSection,
-    edges: &mut RaggedTable<Vec<AtomId>>,
+    row: &mut [Vec<AtomId>],
 ) {
     let bytes = object.section_bytes(section);
     let subtractor = subtractor_type(object);
@@ -86,8 +91,7 @@ fn index_eh_frame(
                         .get(other.index())
                         .is_some_and(|section| section.sectname == "__gcc_except_tab")
                     {
-                        edges[object_id.index()][function.index()]
-                            .push(AtomId::new(object_id, other));
+                        row[function.index()].push(AtomId::new(object_id, other));
                     }
                 }
             }

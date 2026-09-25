@@ -23,24 +23,47 @@ pub fn extract_archive_members<'link>(
         // not allocate an owned byte vector for every symbol table entry.
         // symbol -> index of the first member defining it. A common symbol
         // counts: it satisfies a reference just as a section definition does.
-        let mut defines: rustc_hash::FxHashMap<ArchiveName<'_>, usize> = Default::default();
-        for (i, m) in members.iter().enumerate() {
-            m.for_each_definition(|name| {
+        // Every member's names are gathered (and a lazy member's hashed) in
+        // parallel, then inserted in member order so the first definer still
+        // wins. The serial fixpoint below takes each pulled member's summary.
+        let mut member_symbols: Vec<Option<bald_archive_providers::Symbols<ArchiveName<'_>>>> =
+            members
+                .par_iter()
+                .map(|member| Some(member.symbols()))
+                .collect();
+        let mut defines: rustc_hash::FxHashMap<ArchiveName<'_>, usize> =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(
+                member_symbols
+                    .iter()
+                    .flatten()
+                    .map(|symbols| symbols.defined.len())
+                    .sum(),
+                Default::default(),
+            );
+        for (i, symbols) in member_symbols.iter().enumerate() {
+            for &name in symbols.iter().flat_map(|symbols| &symbols.defined) {
                 defines.entry(name).or_insert(i);
-            });
+            }
         }
 
         let mut eager = bald_archive_providers::Symbols::default();
         eager
             .undefined
             .extend(link_roots.iter().copied().map(ArchiveName::new));
-        for o in objects.iter() {
-            let symbols = bald_macho_load_types::macho_archive_symbols(o);
+        let object_symbols: Vec<_> = objects
+            .par_iter()
+            .map(bald_macho_load_types::macho_archive_symbols)
+            .collect();
+        for symbols in object_symbols {
             eager.defined.extend(symbols.defined);
             eager.undefined.extend(symbols.undefined);
         }
 
-        let defined = eager.defined.into_iter().collect();
+        let mut defined = rustc_hash::FxHashSet::with_capacity_and_hasher(
+            eager.defined.len(),
+            Default::default(),
+        );
+        defined.extend(eager.defined);
         archive_extract::extract(defined, eager.undefined, &defines, |i, reason| {
             if why_load {
                 println!(
@@ -49,7 +72,9 @@ pub fn extract_archive_members<'link>(
                     members[i].name()
                 );
             }
-            Ok(members[i].symbols())
+            member_symbols[i].take().ok_or_else(|| {
+                anyhow::anyhow!("archive member {} extracted twice", members[i].name())
+            })
         })?
     };
     // Materialize selected members in parallel, retaining archive order.

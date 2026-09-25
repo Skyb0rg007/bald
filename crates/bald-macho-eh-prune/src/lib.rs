@@ -3,6 +3,7 @@ use bald_macho::{
 };
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 /// Drop the `__eh_frame` entries describing functions that were stripped.
@@ -27,10 +28,11 @@ use rustc_hash::FxHashMap;
 /// CIEs are always kept. There are two of them in a 60 KB section, so
 /// deciding which are still referenced is not worth the risk of getting it
 /// wrong.
-pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> bool + Copy) {
-    for (oi, obj) in objects.iter_mut().enumerate() {
+pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> bool + Copy + Sync) {
+    // Each object's frames are pruned independently.
+    objects.par_iter_mut().enumerate().for_each(|(oi, obj)| {
         let Some(si) = obj.sections.iter().position(|s| s.sectname == "__eh_frame") else {
-            continue;
+            return;
         };
         // Whether the atom holding a symbol survived.
         let sym_live = |obj: &MachoObject, symbol_id: SymbolId| -> bool {
@@ -86,7 +88,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         }
         if malformed || entries.is_empty() {
             obj.sections[si].relocs = relocs;
-            continue; // leave anything unexpected exactly as it was
+            return; // leave anything unexpected exactly as it was
         }
         // `tail` starts the terminator/alignment bytes after the last record.
 
@@ -152,7 +154,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         }
         if keep.iter().all(|&k| k) {
             obj.sections[si].relocs = relocs;
-            continue; // nothing to do, and no rewrite to pay for
+            return; // nothing to do, and no rewrite to pay for
         }
 
         // Rebuild, recording where each entry moved.
@@ -277,5 +279,5 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         sec.size = out.len() as u64;
         sec.rewritten = Some(out);
         sec.relocs = kept_relocs;
-    }
+    });
 }
