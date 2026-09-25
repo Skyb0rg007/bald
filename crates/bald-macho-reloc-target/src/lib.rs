@@ -170,3 +170,34 @@ pub fn reloc_target(
             .ok_or_else(|| anyhow::anyhow!("{}: reloc to unplaced section", obj.name))
     }
 }
+
+/// `reloc_target`, except that a symbol this object defines resolves to
+/// this object's own copy even when resolution chose another copy of a
+/// weak definition. An `__eh_frame` FDE describes the code beside it: with
+/// several copies of a weak function placed, each copy's FDE must name that
+/// copy, or its compact-unwind entry finds no FDE at its address.
+pub fn own_reloc_target(
+    context: &RelocTargetContext<'_>,
+    oi: ObjectId,
+    r: RelocationInfo,
+) -> Result<u64> {
+    let obj = &context.objects[oi.index()];
+    if r.is_extern() {
+        let symbol_id = SymbolId::from_raw(r.symbolnum());
+        let sym = &obj.symbols[symbol_id.index()];
+        if sym.is_defined_sect() {
+            let def = Def::Section {
+                obj: oi,
+                sect: obj.sym_sect[symbol_id.index()],
+                value: sym.n_value,
+            };
+            return Ok(final_addr(
+                context.out_secs,
+                context.placements,
+                context.objects,
+                def,
+            ));
+        }
+    }
+    reloc_target(context, oi, r)
+}

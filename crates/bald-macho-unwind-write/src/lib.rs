@@ -208,7 +208,8 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                             .context("Mach-O compact-unwind function address overflows u64")?;
                         let Some(&o) = fde_at.get(&function_address) else {
                             anyhow::bail!(
-                                "no __eh_frame FDE for DWARF compact-unwind function at {:#x}",
+                                "{}: no __eh_frame FDE for DWARF compact-unwind function at {:#x}",
+                                obj.name,
                                 function_address
                             );
                         };

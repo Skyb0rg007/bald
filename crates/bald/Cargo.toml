@@ -281,6 +281,10 @@ name = "macho_relocatable"
 path = "tests/macho/relocatable.rs"
 
 [[test]]
+name = "macho_swift_inputs"
+path = "tests/macho/swift_inputs.rs"
+
+[[test]]
 name = "macho_runtime"
 path = "tests/macho/runtime.rs"
 

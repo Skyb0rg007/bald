@@ -145,6 +145,23 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // extraction leaves it out — the program then fails at runtime
         // with an unrecognised selector.
         "-ObjC" => state.macho.objc_load = true,
+        "-filelist" => {
+            let spec = next("-filelist")?;
+            let paths = bald_args_macho::read_filelist(spec)
+                .map_err(|error| anyhow::anyhow!("-filelist {spec}: {error}"))?;
+            for path in paths {
+                state.input.inputs.push(Input {
+                    kind: InputKind::File(path.into()),
+                    direct: false,
+                    as_needed: state.input.as_needed,
+                    weak: false,
+                    whole_archive: state.input.whole_archive,
+                    link_static: state.input.link_static,
+                    binary: state.input.binary_format,
+                    lazy: state.input.lazy_objects,
+                });
+            }
+        }
         "-force_load" => {
             let p = next("-force_load")?;
             state.input.inputs.push(Input {

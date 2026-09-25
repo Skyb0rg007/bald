@@ -82,3 +82,42 @@ impl Default for MachoArgs {
         }
     }
 }
+
+/// The inputs an ld64 `-filelist path[,dirname]` names: one path per line,
+/// each under `dirname` if one is given. SwiftPM and Xcode pass every
+/// object this way.
+pub fn read_filelist(spec: &str) -> std::io::Result<Vec<String>> {
+    let (path, directory) = match spec.split_once(',') {
+        Some((path, directory)) => (path, Some(directory.trim_end_matches('/'))),
+        None => (spec, None),
+    };
+    Ok(std::fs::read_to_string(path)?
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| match directory {
+            Some(directory) if !line.starts_with('/') => format!("{directory}/{line}"),
+            _ => line.to_string(),
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_filelist;
+
+    #[test]
+    fn filelist_paths_are_read_in_order_under_an_optional_directory() {
+        let directory = std::env::temp_dir().join(format!("bald-filelist-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let list = directory.join("inputs.LinkFileList");
+        std::fs::write(&list, "b.o\n/abs/a.o\n\nc.o\n").unwrap();
+        let plain = read_filelist(list.to_str().unwrap()).unwrap();
+        assert_eq!(
+            plain,
+            ["b.o", "/abs/a.o", "c.o"].map(std::path::PathBuf::from)
+        );
+        let joined = read_filelist(&format!("{},/objs", list.display())).unwrap();
+        assert_eq!(joined, ["/objs/b.o", "/abs/a.o", "/objs/c.o"]);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+}

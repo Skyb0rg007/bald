@@ -1,7 +1,8 @@
 //! Mach-O atom splitting and ICF mode types.
 
 use bald_macho::{
-    ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS,
+    ARM64_RELOC_ADDEND, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, RelocationInfo,
+    S_ATTR_PURE_INSTRUCTIONS,
 };
 use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_input::{MachoObject, MachoSection};
@@ -206,7 +207,10 @@ fn split_object(obj: &mut MachoObject) {
         let _ = at;
     }
     for (syi, sym) in obj.symbols.iter().enumerate() {
-        if sym.is_stab() || !sym.is_defined_sect() {
+        // An alternate entry lies inside the atom before it. Cutting there
+        // lets dead stripping keep a Swift metadata record's address point
+        // but drop the words before it, which the runtime reads.
+        if sym.is_stab() || !sym.is_defined_sect() || sym.n_desc & N_ALT_ENTRY != 0 {
             continue;
         }
         let si = obj.sym_sect[syi].index();

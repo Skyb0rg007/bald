@@ -19,7 +19,9 @@ use bald_macho_core::{
 use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
-use bald_macho_reloc_target::{RelocTargetContext, reloc_target, section_in_addr};
+use bald_macho_reloc_target::{
+    RelocTargetContext, own_reloc_target, reloc_target, section_in_addr,
+};
 
 /// Link-wide tables shared by every per-section relocation job.
 #[derive(Clone, Copy)]
@@ -99,7 +101,11 @@ pub fn apply_relocs_arm64(
                 .get(idx + 1)
                 .context("ARM64_RELOC_SUBTRACTOR without its paired relocation")?;
             let from = reloc_target(&target_context, oi, r)?;
-            let to = reloc_target(&target_context, oi, r2)?;
+            let to = if sec.sectname == "__eh_frame" {
+                own_reloc_target(&target_context, oi, r2)?
+            } else {
+                reloc_target(&target_context, oi, r2)?
+            };
             let field = (out_base as i64 + r.r_address as i64) as usize;
             // The pair's addend lives IN the field, and dropping it is not a
             // rounding error — it is usually the whole distance. An FDE's
@@ -422,7 +428,11 @@ pub fn apply_relocs_x86_64(
                 .get(idx + 1)
                 .context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
             let from = reloc_target(&target_context, oi, r)?;
-            let to = reloc_target(&target_context, oi, r2)?;
+            let to = if sec.sectname == "__eh_frame" {
+                own_reloc_target(&target_context, oi, r2)?
+            } else {
+                reloc_target(&target_context, oi, r2)?
+            };
             let w = r.field_width();
             let mut output = relocation_field(out, field, w, &obj.name)?;
             let addend = output.read_signed();

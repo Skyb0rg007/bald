@@ -1,7 +1,7 @@
 //! Mach-O input routing and load coordination.
 use anyhow::Result;
 use bald_args_common::InputKind;
-use bald_input_load::{InputContext, mmap_input, mmap_input_meta};
+use bald_input_load::{InputContext, mmap_input_meta};
 use bald_input_storage::par_collect_ok;
 use bald_macho as macho;
 use bald_macho_driver_archive::{extract_archive_members, load_archive};
@@ -46,7 +46,7 @@ pub fn load<'link>(
     let mut state = partition_loaded_inputs(loaded);
     let explicit_dylibs = state.dylibs.len();
 
-    add_autolinked_dylibs(input_context, &mut state, &request)?;
+    add_autolinked_libraries(input_context, &mut state, &request, target_cputype)?;
     phase("parse");
     let entry_root = (!(request.shared || request.options.bundle || request.relocatable))
         .then(|| format!("_{}", request.entry));
@@ -179,6 +179,13 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
         ..LoadedState::default()
     };
     for input in loaded {
+        add_loaded_input(&mut state, input);
+    }
+    state
+}
+
+fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'link>) {
+    {
         match input {
             LoadedInput::Object(object) => state.objects.push(object),
             LoadedInput::Dylib(path, kind, weak, data) => {
@@ -215,63 +222,70 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
             }
         }
     }
-    state
 }
 
-fn add_autolinked_dylibs<'link>(
+/// Libraries named by inputs' `LC_LINKER_OPTION`s, as ld64 loads them:
+/// dylibs, and static archives such as Swift's compatibility libraries,
+/// whose members then join archive selection. An archive's members can
+/// name further libraries.
+fn add_autolinked_libraries<'link>(
     input_context: &InputContext<'link>,
     state: &mut LoadedState<'link>,
     request: &LoadRequest<'_, '_>,
+    target_cputype: i32,
 ) -> Result<()> {
     let mut seen: rustc_hash::FxHashSet<String> = state
         .dylibs
         .iter()
         .map(|(path, _, _, _)| path.display().to_string())
         .collect();
-    let wanted: Vec<Vec<String>> = state
-        .objects
-        .iter()
-        .map(|object| object.linker_options.as_slice())
-        .chain(
-            state
-                .archive_members
-                .iter()
-                .map(ArchiveMember::linker_options),
-        )
-        .flat_map(|options| options.iter().cloned())
-        .collect();
-
-    for option in wanted {
-        let resolved = match option.split_first() {
-            Some((flag, rest)) if flag == "-framework" => rest.first().and_then(|name| {
-                find_framework(
+    let options = |objects: &[macho_input::MachoObject<'link>],
+                   members: &[ArchiveMember<'link>]| {
+        objects
+            .iter()
+            .map(|object| object.linker_options.as_slice())
+            .chain(members.iter().map(ArchiveMember::linker_options))
+            .flat_map(|options| options.iter().cloned())
+            .collect::<Vec<Vec<String>>>()
+    };
+    let mut wanted = options(&state.objects, &state.archive_members);
+    while !wanted.is_empty() {
+        let (objects, members) = (state.objects.len(), state.archive_members.len());
+        for option in std::mem::take(&mut wanted) {
+            let resolved = match option.split_first() {
+                Some((flag, rest)) if flag == "-framework" => rest.first().and_then(|name| {
+                    find_framework(
+                        input_context,
+                        name,
+                        &request.options.framework_dirs,
+                        &request.options.syslibroot,
+                    )
+                }),
+                Some((flag, _)) if flag.starts_with("-l") => find_lib(
                     input_context,
-                    name,
-                    &request.options.framework_dirs,
+                    &flag[2..],
+                    request.lib_dirs,
                     &request.options.syslibroot,
-                )
-            }),
-            Some((flag, _)) if flag.starts_with("-l") => find_lib(
+                ),
+                _ => None,
+            };
+            let Some(path) = resolved else {
+                continue;
+            };
+            if !seen.insert(path.display().to_string()) {
+                continue;
+            }
+            let loaded = load_resolved_input(
                 input_context,
-                &flag[2..],
-                request.lib_dirs,
-                &request.options.syslibroot,
-            ),
-            _ => None,
-        };
-        let Some(path) = resolved else {
-            continue;
-        };
-        if !seen.insert(path.display().to_string()) {
-            continue;
+                &path,
+                false,
+                false,
+                target_cputype,
+                request.options.objc_load,
+            )?;
+            add_loaded_input(state, loaded);
         }
-        let data = mmap_input(input_context, &path)?;
-        let kind = if bald_macho_dylib::is_tbd(data) {
-            DylibKind::Tbd
-        } else {
-            DylibKind::Binary
-        };
-        state.dylibs.push((path, kind, false, data));
+        wanted = options(&state.objects[objects..], &state.archive_members[members..]);
     }
     Ok(())
 }

@@ -142,6 +142,9 @@ pub const N_WEAK_DEF: u16 = 0x0080;
 pub const REFERENCED_DYNAMICALLY: u16 = 0x0010;
 /// n_desc bit: this symbol's atom must survive dead stripping.
 pub const N_NO_DEAD_STRIP: u16 = 0x0020;
+/// n_desc bit: the symbol enters the atom before it rather than starting
+/// one, as Swift's type-metadata address points do inside their records.
+pub const N_ALT_ENTRY: u16 = 0x0200;
 
 // --- arm64 relocation types (relocation_info.r_type) -----------------------
 
