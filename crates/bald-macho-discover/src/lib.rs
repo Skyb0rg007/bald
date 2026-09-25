@@ -1,5 +1,6 @@
 //! Discovery of Mach-O imports and synthetic indirection slots.
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho::{ARM64_RELOC_BRANCH26, BIND_SPECIAL_DYLIB_FLAT_LOOKUP};
@@ -38,6 +39,21 @@ pub struct Discovery {
     pub cu_lsda_count: usize,
     pub tlvp_names: Vec<NameId>,
     pub tlvp_local: Vec<Option<Def>>,
+}
+
+/// One import reference, in relocation order.
+#[derive(Clone, Copy)]
+enum ImportEvent {
+    ObjcStub,
+    Call,
+    Got,
+    Bound,
+}
+
+/// One thread-local or local-GOT slot reference, in relocation order.
+enum SlotEvent {
+    Tlvp(NameId, Option<Def>),
+    LocalGot(NameId, Option<Def>),
 }
 
 pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
@@ -94,75 +110,96 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     };
     if has_dyld {
         // Import eligibility depends on the name, not on how often it is
-        // referenced. Cache both ordinary and Objective-C stub eligibility;
-        // each relocation still selects its own kind of indirection below.
-        let mut import_kinds = vec![None; names.len()];
-        for (object_index, obj) in objects.iter().enumerate() {
-            let object_id = ObjectId::from_usize_unchecked(object_index);
-            for (section_index, sec) in obj.sections.iter().enumerate() {
-                if !ordinary_section_live(object_index, section_index, sec) {
-                    continue;
+        // referenced; each relocation still selects its own kind of
+        // indirection. Objects list their import references in parallel, in
+        // relocation order, and the merge walks them in object order, so
+        // every table keeps its first-reference order.
+        let eligibility = |name: NameId| -> (bool, bool) {
+            if commons.contains_key(&name) || globals.contains_key(&name) {
+                return (false, false);
+            }
+            (
+                import_ord_of(name).is_some(),
+                arch == Arch::Arm64
+                    && objc_msg_send.is_some()
+                    && names[name].starts_with(b"_objc_msgSend$"),
+            )
+        };
+        let references: Vec<Vec<(NameId, ImportEvent)>> = objects
+            .par_iter()
+            .enumerate()
+            .map(|(object_index, obj)| {
+                let object_id = ObjectId::from_usize_unchecked(object_index);
+                let mut known: FxHashMap<NameId, (bool, bool)> = FxHashMap::default();
+                let mut events = Vec::new();
+                for (section_index, sec) in obj.sections.iter().enumerate() {
+                    if !ordinary_section_live(object_index, section_index, sec) {
+                        continue;
+                    }
+                    for r in &sec.relocs {
+                        if !r.is_extern() {
+                            continue;
+                        }
+                        let symbol_id = SymbolId::from_raw(r.symbolnum());
+                        let sym = &obj.symbols[symbol_id.index()];
+                        if sym.is_defined_sect() {
+                            continue;
+                        }
+                        let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
+                        // Undefined HERE is not undefined in the link: another
+                        // object — usually an archive member pulled in for exactly
+                        // this reference — may define it. That check is implicit
+                        // for an executable, where a name no dylib exports gets no
+                        // ordinal and is dropped below. A dylib has no such filter:
+                        // `import_ord_of` hands out flat lookup for any name at
+                        // all, so every cross-object reference became an import
+                        // ALONGSIDE its own definition. The symbol was emitted
+                        // twice, N_SECT and N_UNDF, and dyld was asked to bind a
+                        // name the image itself defines — which is why rustc could
+                        // not load a bald-linked proc-macro dylib.
+                        let (importable, objc_stub) =
+                            *known.entry(name).or_insert_with(|| eligibility(name));
+                        if objc_stub && r.r_type() == ARM64_RELOC_BRANCH26 {
+                            events.push((name, ImportEvent::ObjcStub));
+                        } else if importable {
+                            let event = match import_ref_kind(arch, r.r_type()) {
+                                Some(ImportRef::Call) => ImportEvent::Call,
+                                Some(ImportRef::Got) => ImportEvent::Got,
+                                // UNSIGNED etc: bound directly in place.
+                                None => ImportEvent::Bound,
+                            };
+                            events.push((name, event));
+                        }
+                    }
                 }
-                for r in &sec.relocs {
-                    if !r.is_extern() {
+                events
+            })
+            .collect();
+        for (name, event) in references.into_iter().flatten() {
+            match event {
+                ImportEvent::ObjcStub => {
+                    let Some(msg_send) = objc_msg_send else {
                         continue;
+                    };
+                    if seen_objc_stubs.insert(name) {
+                        objc_stub_names.push(name);
                     }
-                    let symbol_id = SymbolId::from_raw(r.symbolnum());
-                    let sym = &obj.symbols[symbol_id.index()];
-                    if sym.is_defined_sect() {
-                        continue;
-                    }
-                    let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
-                    // Undefined HERE is not undefined in the link: another
-                    // object — usually an archive member pulled in for exactly
-                    // this reference — may define it. That check is implicit
-                    // for an executable, where a name no dylib exports gets no
-                    // ordinal and is dropped below. A dylib has no such filter:
-                    // `import_ord_of` hands out flat lookup for any name at
-                    // all, so every cross-object reference became an import
-                    // ALONGSIDE its own definition. The symbol was emitted
-                    // twice, N_SECT and N_UNDF, and dyld was asked to bind a
-                    // name the image itself defines — which is why rustc could
-                    // not load a bald-linked proc-macro dylib.
-                    let (importable, objc_stub) =
-                        *import_kinds[name.index()].get_or_insert_with(|| {
-                            if commons.contains_key(&name) || globals.contains_key(&name) {
-                                return (false, false);
-                            }
-                            (
-                                import_ord_of(name).is_some(),
-                                arch == Arch::Arm64
-                                    && objc_msg_send.is_some()
-                                    && names[name].starts_with(b"_objc_msgSend$"),
-                            )
-                        });
-                    if objc_stub
-                        && r.r_type() == ARM64_RELOC_BRANCH26
-                        && let Some(msg_send) = objc_msg_send
-                    {
-                        if seen_objc_stubs.insert(name) {
-                            objc_stub_names.push(name);
-                        }
-                        import_all.insert(msg_send);
-                        add_got(msg_send, &mut got_names, &mut seen_got);
-                        continue;
-                    }
-                    if !importable {
-                        continue;
-                    }
+                    import_all.insert(msg_send);
+                    add_got(msg_send, &mut got_names, &mut seen_got);
+                }
+                ImportEvent::Call => {
                     import_all.insert(name);
-                    match import_ref_kind(arch, r.r_type()) {
-                        Some(ImportRef::Call) => {
-                            if seen_stubs.insert(name) {
-                                stub_names.push(name);
-                            }
-                            add_got(name, &mut got_names, &mut seen_got);
-                        }
-                        Some(ImportRef::Got) => {
-                            add_got(name, &mut got_names, &mut seen_got);
-                        }
-                        None => {} // UNSIGNED etc: bound directly in place
+                    if seen_stubs.insert(name) {
+                        stub_names.push(name);
                     }
+                    add_got(name, &mut got_names, &mut seen_got);
+                }
+                ImportEvent::Got => {
+                    import_all.insert(name);
+                    add_got(name, &mut got_names, &mut seen_got);
+                }
+                ImportEvent::Bound => {
+                    import_all.insert(name);
                 }
             }
         }
@@ -212,111 +249,122 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let mut tlvp_idx: FxHashMap<NameId, TlvpSlotId> = FxHashMap::default();
     // GOT and TLVP kinds are disjoint. Share the traversal while keeping
     // each table's first-reference order and definition updates independent.
-    for (oi, obj) in objects.iter().enumerate() {
-        let object_id = ObjectId::from_usize_unchecked(oi);
-        for (section_index, sec) in obj.sections.iter().enumerate() {
-            if !ordinary_section_live(oi, section_index, sec) {
-                continue;
-            }
-            for r in &sec.relocs {
-                if !r.is_extern() {
+    let slot_events: Vec<Vec<SlotEvent>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(oi, obj)| {
+            let object_id = ObjectId::from_usize_unchecked(oi);
+            let mut events = Vec::new();
+            for (section_index, sec) in obj.sections.iter().enumerate() {
+                if !ordinary_section_live(oi, section_index, sec) {
                     continue;
                 }
-                if has_dyld && is_tlvp_reloc(arch, r.r_type()) {
+                for r in &sec.relocs {
+                    if !r.is_extern() {
+                        continue;
+                    }
+                    if has_dyld && is_tlvp_reloc(arch, r.r_type()) {
+                        let symbol_id = SymbolId::from_raw(r.symbolnum());
+                        let sym = &obj.symbols[symbol_id.index()];
+                        let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
+                        let def = sym.is_defined_sect().then(|| Def::Section {
+                            obj: object_id,
+                            sect: obj.sym_sect[symbol_id.index()],
+                            value: sym.n_value,
+                        });
+                        events.push(SlotEvent::Tlvp(name, def));
+                        continue;
+                    }
+                    // Every GOT-KIND relocation, and only those. Both spellings
+                    // need a slot against a local definition:
+                    //
+                    //   POINTER_TO_GOT / RELOC_GOT  — store the slot's address.
+                    //     A C++ LSDA type table indirects through it.
+                    //   GOT_LOAD_*                  — load FROM the slot.
+                    //     C++ reaches vtables this way so they stay interposable;
+                    //     `big.o` below does it for __ZTV7Derived and the
+                    //     destructor, both defined in that same object.
+                    //
+                    // Resolving either straight to the symbol is wrong in the same
+                    // way: the consumer indirects through what it is handed, so it
+                    // reads the symbol's first word instead of its address.
+                    //
+                    // NOT ImportRef::Call: a BRANCH26 to a local definition is an
+                    // ordinary direct call wanting no slot at all, and giving it
+                    // one changed the output of every link that needs none.
+                    if !matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Got)) {
+                        continue;
+                    }
                     let symbol_id = SymbolId::from_raw(r.symbolnum());
                     let sym = &obj.symbols[symbol_id.index()];
                     let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
+                    // Anything that is (or will be) an import keeps the import GOT.
+                    if import_all.contains(&name) {
+                        continue;
+                    }
+                    // Defined here — in one of this object's sections, resolved to
+                    // another object's definition, or a COMMON that this link will
+                    // allocate in __common.
+                    //
+                    // A common belongs on this side of the line. It used to be
+                    // skipped here alongside the imports, but it is not an import:
+                    // bald allocates it itself, in __common, in this image. With no
+                    // local GOT slot made for it, a GOT_LOAD relocation against it
+                    // resolved to the variable's own address, so the program did
+                    // `ldr x8, [the variable]` — loading the (zero) CONTENTS of an
+                    // uninitialised global and using it as a pointer. openssl's
+                    // `_global_engine_lock` is exactly that, and it stored through
+                    // the null on the first call.
+                    //
+                    // `def` stays None for a common because its address is not
+                    // assigned yet; the slot is filled later from `globals`, which
+                    // has the allocated address by then.
+                    if !sym.is_defined_sect()
+                        && !commons.contains_key(&name)
+                        && !globals.contains_key(&name)
+                    {
+                        continue;
+                    }
                     let def = sym.is_defined_sect().then(|| Def::Section {
                         obj: object_id,
                         sect: obj.sym_sect[symbol_id.index()],
                         value: sym.n_value,
                     });
-                    match tlvp_idx.get(&name) {
-                        // Seen only as undefined so far; take the definition.
-                        Some(&slot) if tlvp_local[slot.index()].is_none() => {
-                            tlvp_local[slot.index()] = def;
-                        }
-                        Some(_) => {}
-                        None => {
-                            tlvp_idx
-                                .insert(name, TlvpSlotId::from_usize_unchecked(tlvp_names.len()));
-                            tlvp_names.push(name);
-                            tlvp_local.push(def);
-                        }
-                    }
-                    continue;
-                }
-                // Every GOT-KIND relocation, and only those. Both spellings
-                // need a slot against a local definition:
-                //
-                //   POINTER_TO_GOT / RELOC_GOT  — store the slot's address.
-                //     A C++ LSDA type table indirects through it.
-                //   GOT_LOAD_*                  — load FROM the slot.
-                //     C++ reaches vtables this way so they stay interposable;
-                //     `big.o` below does it for __ZTV7Derived and the
-                //     destructor, both defined in that same object.
-                //
-                // Resolving either straight to the symbol is wrong in the same
-                // way: the consumer indirects through what it is handed, so it
-                // reads the symbol's first word instead of its address.
-                //
-                // NOT ImportRef::Call: a BRANCH26 to a local definition is an
-                // ordinary direct call wanting no slot at all, and giving it
-                // one changed the output of every link that needs none.
-                if !matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Got)) {
-                    continue;
-                }
-                let symbol_id = SymbolId::from_raw(r.symbolnum());
-                let sym = &obj.symbols[symbol_id.index()];
-                let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
-                // Anything that is (or will be) an import keeps the import GOT.
-                if import_all.contains(&name) {
-                    continue;
-                }
-                // Defined here — in one of this object's sections, resolved to
-                // another object's definition, or a COMMON that this link will
-                // allocate in __common.
-                //
-                // A common belongs on this side of the line. It used to be
-                // skipped here alongside the imports, but it is not an import:
-                // bald allocates it itself, in __common, in this image. With no
-                // local GOT slot made for it, a GOT_LOAD relocation against it
-                // resolved to the variable's own address, so the program did
-                // `ldr x8, [the variable]` — loading the (zero) CONTENTS of an
-                // uninitialised global and using it as a pointer. openssl's
-                // `_global_engine_lock` is exactly that, and it stored through
-                // the null on the first call.
-                //
-                // `def` stays None for a common because its address is not
-                // assigned yet; the slot is filled later from `globals`, which
-                // has the allocated address by then.
-                if !sym.is_defined_sect()
-                    && !commons.contains_key(&name)
-                    && !globals.contains_key(&name)
-                {
-                    continue;
-                }
-                let def = sym.is_defined_sect().then(|| Def::Section {
-                    obj: object_id,
-                    sect: obj.sym_sect[symbol_id.index()],
-                    value: sym.n_value,
-                });
-                match local_got_idx.get(&name) {
-                    // Seen only as undefined so far; take the definition.
-                    Some(&slot) if local_got_def[slot.index()].is_none() => {
-                        local_got_def[slot.index()] = def;
-                    }
-                    Some(_) => {}
-                    None => {
-                        local_got_idx.insert(
-                            name,
-                            LocalGotSlotId::from_usize_unchecked(local_got_names.len()),
-                        );
-                        local_got_names.push(name);
-                        local_got_def.push(def);
-                    }
+                    events.push(SlotEvent::LocalGot(name, def));
                 }
             }
+            events
+        })
+        .collect();
+    for event in slot_events.into_iter().flatten() {
+        match event {
+            SlotEvent::Tlvp(name, def) => match tlvp_idx.get(&name) {
+                // Seen only as undefined so far; take the definition.
+                Some(&slot) if tlvp_local[slot.index()].is_none() => {
+                    tlvp_local[slot.index()] = def;
+                }
+                Some(_) => {}
+                None => {
+                    tlvp_idx.insert(name, TlvpSlotId::from_usize_unchecked(tlvp_names.len()));
+                    tlvp_names.push(name);
+                    tlvp_local.push(def);
+                }
+            },
+            SlotEvent::LocalGot(name, def) => match local_got_idx.get(&name) {
+                // Seen only as undefined so far; take the definition.
+                Some(&slot) if local_got_def[slot.index()].is_none() => {
+                    local_got_def[slot.index()] = def;
+                }
+                Some(_) => {}
+                None => {
+                    local_got_idx.insert(
+                        name,
+                        LocalGotSlotId::from_usize_unchecked(local_got_names.len()),
+                    );
+                    local_got_names.push(name);
+                    local_got_def.push(def);
+                }
+            },
         }
     }
 

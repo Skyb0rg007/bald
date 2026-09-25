@@ -187,24 +187,34 @@ pub(super) fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
 }
 
 fn copy_sections(output: &mut [u8], objects: &[MachoObject], out_secs: &[OutSec]) {
-    for output_section in out_secs {
-        if output_section.zerofill {
-            continue;
-        }
-        for &(atom, offset) in &output_section.parts {
-            let object_index = atom.object().index();
-            let section_index = atom.section().index();
-            let section = &objects[object_index].sections[section_index];
+    use rayon::prelude::*;
+    let len = output.len();
+    let shared = bald_parallel_write::SharedMut::new(output);
+    out_secs
+        .par_iter()
+        .filter(|output_section| !output_section.zerofill)
+        .flat_map_iter(|output_section| {
+            (output_section.parts.iter()).map(move |part| (output_section, part))
+        })
+        .for_each(|(output_section, &(atom, offset))| {
+            let object = &objects[atom.object().index()];
+            let section = &object.sections[atom.section().index()];
             // Relocated sections are copied by their relocation job, keeping
             // the freshly written bytes local to the worker that patches them.
             if !section.relocs.is_empty() {
-                continue;
+                return;
             }
-            let bytes = objects[object_index].section_bytes(section);
+            let bytes = object.section_bytes(section);
             let destination = output_section.offset as usize + offset as usize;
-            output[destination..destination + bytes.len()].copy_from_slice(bytes);
-        }
-    }
+            assert!(
+                destination + bytes.len() <= len,
+                "Mach-O section copy exceeds image"
+            );
+            // SAFETY: in range (checked above). Each part has its own aligned
+            // range in its output section, folded atoms have no part, and
+            // output sections do not overlap in the file.
+            unsafe { shared.copy_from_nonoverlapping(destination, bytes.as_ptr(), bytes.len()) };
+        });
 }
 
 fn write_init(

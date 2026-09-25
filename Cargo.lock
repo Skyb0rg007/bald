@@ -2839,6 +2839,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-live",
  "bald-macho-names",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -3190,6 +3191,8 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-prepare",
  "bald-macho-reloc-target",
+ "bald-parallel-write",
+ "rayon",
  "rustc-hash",
 ]
 
