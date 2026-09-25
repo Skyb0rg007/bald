@@ -258,32 +258,34 @@ link natively with the SDK, run in default fork mode, and every linker's output
 ran with identical ripgrep search output. Medians of 11 rounds, as ratios over
 Bald, with 95% bootstrap intervals.
 
-ELF, Mold 2.41 over Bald, default fork mode for both (no-fork ranges from 1.12
-to 2.04):
+ELF, Mold 2.41 over Bald, default fork mode for both. In that mode a macOS Bald
+child keeps a mapped output open for its own exit to close, because closing it
+writes back its dirty pages after the parent has been released:
 
 | Program | x86-64 debug | x86-64 release | aarch64 debug | aarch64 release |
 |---|---:|---:|---:|---:|
-| ripgrep | 1.85 [1.81, 1.88] | 2.06 [2.02, 2.09] | 1.97 [1.94, 1.99] | 2.08 [2.05, 2.09] |
-| rust-analyzer | 1.51 [1.46, 1.55] | 1.55 [1.55, 1.57] | 1.33 [1.30, 1.36] | 1.60 [1.57, 1.62] |
-| Bald | 1.23 [1.20, 1.30] | 1.74 [1.69, 1.95] | 1.12 [1.07, 1.20] | 1.73 [1.69, 1.76] |
+| ripgrep | 2.33 [2.31, 2.40] | 2.64 [2.60, 2.69] | 2.39 [2.27, 2.46] | 2.59 [2.58, 2.62] |
+| rust-analyzer | 2.11 [2.04, 2.19] | 1.85 [1.82, 1.89] | 1.86 [1.83, 1.88] | 1.88 [1.86, 1.90] |
+| Bald | 1.74 [1.69, 1.75] | 2.75 [2.66, 2.80] | 1.48 [1.44, 1.52] | 2.58 [2.38, 2.67] |
 
 Mach-O on arm64, Bald's median, with Apple `ld` and `ld64.lld` 23.1 over Bald:
 
 | Program | Bald | Apple `ld` | `ld64.lld` |
 |---|---:|---:|---:|
-| Bald, debug | 392 ms | 1.04 [1.03, 1.04] | 1.87 [1.86, 1.88] |
-| rust-analyzer, debug | 387 ms | 1.03 [1.02, 1.03] | 2.02 [2.02, 2.03] |
-| rust-analyzer, release | 109 ms | 1.11 [1.08, 1.13] | 1.76 [1.74, 1.78] |
-| ripgrep, debug | 36 ms | 1.51 [1.49, 1.53] | 2.31 [2.29, 2.32] |
-| ripgrep, release | 18 ms | 1.83 [1.81, 1.85] | 2.34 [2.32, 2.35] |
+| Bald, debug | 326 ms | 1.25 [1.23, 1.26] | 2.26 [2.25, 2.27] |
+| rust-analyzer, debug | 316 ms | 1.25 [1.24, 1.26] | 2.49 [2.47, 2.49] |
+| rust-analyzer, release | 94 ms | 1.30 [1.28, 1.32] | 2.06 [2.02, 2.08] |
+| ripgrep, debug | 30 ms | 1.80 [1.75, 1.83] | 2.76 [2.75, 2.78] |
+| ripgrep, release | 16 ms | 2.03 [1.97, 2.04] | 2.67 [2.66, 2.70] |
 
 The 2,000-object synthetic Mach-O corpus above had hidden a large loss here.
-Before this round, Apple `ld` was 3.7 times faster on the Bald debug link:
+Before this work, Apple `ld` was 3.7 times faster on the Bald debug link:
 finding each FDE's CIE, and each ARM64 optimization hint's section, scanned
 linearly in objects that dead stripping splits into thousands of sections.
-The remaining gains parallelized per-object phases with byte-identical output.
-The UUID is now derived from the code signature's page hashes, so the image
-is hashed once.
+The rest came from parallel per-object phases, from interning names while
+atoms split, and from writing the image while its pages are hashed for the
+signature. The UUID is derived from those page hashes; every other output
+byte is unchanged.
 
 Mac source comparisons use a 0.5% cumulative slowdown budget per workload,
 with simultaneous 95% bounds and A/A equivalence controls. The exploratory
