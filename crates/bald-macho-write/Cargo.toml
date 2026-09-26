@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-parallel-write = { path = "../bald-parallel-write" }
+bald-macho-strtab = { path = "../bald-macho-strtab" }
 bald-name-table = { path = "../bald-name-table" }
 anyhow.workspace = true
 rayon.workspace = true

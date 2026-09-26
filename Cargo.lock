@@ -3466,6 +3466,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-strtab"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-name-table",
+ "bald-parallel-write",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-unwind"
 version = "0.1.0"
 dependencies = [
@@ -3504,8 +3515,8 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-names",
+ "bald-macho-strtab",
  "bald-name-table",
- "bald-parallel-write",
  "rayon",
  "rustc-hash",
 ]

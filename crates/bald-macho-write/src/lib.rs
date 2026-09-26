@@ -15,179 +15,9 @@ use bald_macho_names::{NameId, NameTable, ObjectNames};
 
 mod records;
 
-/// One offset per distinct name in the string table.
-#[derive(Default)]
-struct InternedNames {
-    primary: FxHashMap<u64, u64>,
-    collisions: Vec<NameCollision>,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct NameCollision {
-    hash: u64,
-    offset: u32,
-    len: u32,
-}
-
-const _: [(); 16] = [(); std::mem::size_of::<NameCollision>()];
-
-fn intern(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8]) -> Result<u32> {
-    if name.is_empty() {
-        return Ok(0);
-    }
-    intern_hashed(strtab, names, name, bald_name_table::hash_bytes(name))
-}
-
-fn intern_hashed(
-    strtab: &mut Vec<u8>,
-    names: &mut InternedNames,
-    name: &[u8],
-    hash: u64,
-) -> Result<u32> {
-    if let Some(&packed) = names.primary.get(&hash) {
-        let offset = u32::try_from(packed & u64::from(u32::MAX))
-            .expect("masked string-table offset fits u32");
-        let len = u32::try_from(packed >> 32).expect("packed name length fits u32");
-        let start = usize::try_from(offset).context("Mach-O string-table offset exceeds usize")?;
-        let len = usize::try_from(len).context("Mach-O symbol-name length exceeds usize")?;
-        if strtab[start..start + len] == *name {
-            return Ok(offset);
-        }
-        for collision in &names.collisions {
-            let start = usize::try_from(collision.offset)
-                .context("Mach-O string-table offset exceeds usize")?;
-            let len = usize::try_from(collision.len)
-                .context("Mach-O symbol-name length exceeds usize")?;
-            if collision.hash == hash && strtab[start..start + len] == *name {
-                return Ok(collision.offset);
-            }
-        }
-    }
-    let offset = u32::try_from(strtab.len()).context("Mach-O string table exceeds 4 GiB")?;
-    let name_len = u32::try_from(name.len()).context("Mach-O symbol name exceeds 4 GiB")?;
-    let new_size = strtab
-        .len()
-        .checked_add(name.len())
-        .and_then(|size| size.checked_add(1))
-        .context("Mach-O string-table size overflows usize")?;
-    u32::try_from(new_size).context("Mach-O string table exceeds 4 GiB")?;
-    strtab.extend_from_slice(name);
-    strtab.push(0);
-    let packed = (u64::from(name_len) << 32) | u64::from(offset);
-    match names.primary.entry(hash) {
-        std::collections::hash_map::Entry::Vacant(slot) => {
-            slot.insert(packed);
-        }
-        std::collections::hash_map::Entry::Occupied(_) => {
-            names.collisions.push(NameCollision {
-                hash,
-                offset,
-                len: name_len,
-            });
-        }
-    }
-    Ok(offset)
-}
-
-/// Strings `emit` has placed but not yet copied: their offsets run on from
-/// the committed table, in order, so a lookup is a binary search.
-struct Pending<'s> {
-    committed: usize,
-    end: usize,
-    strings: Vec<(u32, &'s [u8])>,
-}
-
-impl<'s> Pending<'s> {
-    fn bytes<'t>(&'t self, strtab: &'t [u8], offset: usize, len: usize) -> &'t [u8] {
-        if offset < self.committed {
-            return &strtab[offset..offset + len];
-        }
-        let index = self
-            .strings
-            .binary_search_by_key(&(offset as u32), |&(start, _)| start)
-            .expect("a pending offset names a pending string");
-        self.strings[index].1
-    }
-}
-
-/// `intern_hashed`, placing a new string after the pending ones instead of
-/// copying it now: the same offsets, in the same order.
-fn intern_deferred<'s>(
-    strtab: &[u8],
-    names: &mut InternedNames,
-    pending: &mut Pending<'s>,
-    name: &'s [u8],
-    hash: u64,
-    record: bool,
-) -> Result<u32> {
-    if let Some(&packed) = names.primary.get(&hash) {
-        let offset = (packed & u64::from(u32::MAX)) as usize;
-        let len = (packed >> 32) as usize;
-        if pending.bytes(strtab, offset, len) == name {
-            return Ok(offset as u32);
-        }
-        for collision in &names.collisions {
-            if collision.hash == hash
-                && pending.bytes(strtab, collision.offset as usize, collision.len as usize) == name
-            {
-                return Ok(collision.offset);
-            }
-        }
-    }
-    let offset = u32::try_from(pending.end).context("Mach-O string table exceeds 4 GiB")?;
-    let name_len = u32::try_from(name.len()).context("Mach-O symbol name exceeds 4 GiB")?;
-    let end = (pending.end)
-        .checked_add(name.len() + 1)
-        .context("Mach-O string-table size overflows usize")?;
-    u32::try_from(end).context("Mach-O string table exceeds 4 GiB")?;
-    pending.end = end;
-    pending.strings.push((offset, name));
-    if !record {
-        return Ok(offset);
-    }
-    let packed = (u64::from(name_len) << 32) | u64::from(offset);
-    match names.primary.entry(hash) {
-        std::collections::hash_map::Entry::Vacant(slot) => {
-            slot.insert(packed);
-        }
-        std::collections::hash_map::Entry::Occupied(_) => {
-            names.collisions.push(NameCollision {
-                hash,
-                offset,
-                len: name_len,
-            });
-        }
-    }
-    Ok(offset)
-}
-
-/// Copy the pending strings, each NUL-terminated, onto the end of `strtab`
-/// on several threads: they are contiguous, and on a debug link they are
-/// most of a 76 MB table.
-fn commit_pending(strtab: &mut Vec<u8>, pending: Pending<'_>) {
-    use rayon::prelude::*;
-    use std::mem::MaybeUninit;
-    let added = pending.end - pending.committed;
-    strtab.reserve(added);
-    let base = strtab.len();
-    let spare = &mut strtab.spare_capacity_mut()[..added];
-    let shared = bald_parallel_write::SharedMut::new(spare);
-    pending.strings.par_chunks(4096).for_each(|chunk| {
-        for &(offset, bytes) in chunk {
-            let start = offset as usize - base;
-            // SAFETY: pending strings tile `base..pending.end` exactly, each
-            // with its NUL, and every one belongs to a single chunk.
-            let destination = unsafe { shared.range(start..start + bytes.len() + 1) };
-            for (slot, &byte) in destination.iter_mut().zip(bytes) {
-                *slot = MaybeUninit::new(byte);
-            }
-            destination[bytes.len()] = MaybeUninit::new(0);
-        }
-    });
-    // SAFETY: every byte of `base..pending.end` was written above.
-    unsafe { strtab.set_len(pending.end) };
-}
+use bald_macho_strtab::{
+    InternedNames, Pending, commit_pending, intern, intern_deferred, intern_hashed,
+};
 
 pub struct SymtabInputs<'a> {
     pub out_secs: &'a [OutSec],
@@ -409,7 +239,7 @@ impl<'data> SymtabBuilder<'data> {
     fn emit(&mut self, names: &NameTable, events: Vec<Vec<records::Event<'data>>>) -> Result<()> {
         let count = events.iter().map(Vec::len).sum();
         self.nlists.reserve(count);
-        self.interned.primary.reserve(count);
+        self.interned.reserve(count);
         // Every distinct name, NUL-terminated, bounds the symbol names the
         // table can hold; the slack covers debug-map paths. Reserve once.
         let bound = names.name_bytes() + names.len() + (1 << 20);
@@ -419,11 +249,7 @@ impl<'data> SymtabBuilder<'data> {
         if self.named.len() < names.len() {
             self.named.resize(names.len(), 0);
         }
-        let mut pending = Pending {
-            committed: self.strtab.len(),
-            end: self.strtab.len(),
-            strings: Vec::new(),
-        };
+        let mut pending = Pending::new(self.strtab.len());
         for event in events.iter().flatten() {
             match event {
                 records::Event::Symbol {
@@ -657,30 +483,6 @@ fn translate_input_address(
 mod tests {
     use super::*;
     use bald_macho::N_FUN;
-
-    #[test]
-    fn symbol_name_interning_handles_hash_collisions() {
-        let mut strtab = vec![0];
-        let mut names = InternedNames::default();
-
-        assert_eq!(
-            intern_hashed(&mut strtab, &mut names, b"first", 7).unwrap(),
-            1
-        );
-        assert_eq!(
-            intern_hashed(&mut strtab, &mut names, b"second", 7).unwrap(),
-            7
-        );
-        assert_eq!(
-            intern_hashed(&mut strtab, &mut names, b"first", 7).unwrap(),
-            1
-        );
-        assert_eq!(
-            intern_hashed(&mut strtab, &mut names, b"second", 7).unwrap(),
-            7
-        );
-        assert_eq!(strtab, b"\0first\0second\0");
-    }
 
     #[test]
     fn cached_and_raw_names_share_string_offsets_in_either_order() {
