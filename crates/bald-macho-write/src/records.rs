@@ -15,7 +15,6 @@ use bald_macho_core::Def;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
-use rustc_hash::FxHashMap;
 
 use crate::{
     SymtabInputs, is_exported, is_temporary_name, output_section_number, translate_input_address,
@@ -154,35 +153,25 @@ fn debug_object<'data>(
         n_value: 0,
     });
 
-    let mut symbols_by_section: FxHashMap<InputSectionId, Vec<(u64, SymbolId)>> =
-        FxHashMap::default();
-    for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-        if symbol.is_stab()
-            || !symbol.is_defined_sect()
-            || is_temporary_name(object.sym_name(symbol))
-        {
-            continue;
-        }
-        let symbol_id = SymbolId::from_usize_unchecked(symbol_index);
-        symbols_by_section
-            .entry(object.sym_sect[symbol_id.index()])
-            .or_default()
-            .push((symbol.n_value, symbol_id));
-    }
-    let mut sections: Vec<InputSectionId> = symbols_by_section.keys().copied().collect();
-    sections.sort_unstable();
-    for section_index in sections {
-        let symbols = symbols_by_section
-            .remove(&section_index)
-            .unwrap_or_default();
-        debug_section(
-            input,
-            object_id,
-            object,
-            section_index,
-            symbols,
-            &mut events,
-        )?;
+    // Each section's symbols by address, sections in order. Split atoms
+    // hold a symbol or two each, so one sort beats a list per section.
+    let mut symbols: Vec<(InputSectionId, u64, SymbolId)> = (object.symbols.iter().enumerate())
+        .filter(|(_, symbol)| {
+            !symbol.is_stab()
+                && symbol.is_defined_sect()
+                && !is_temporary_name(object.sym_name(symbol))
+        })
+        .map(|(index, symbol)| {
+            (
+                object.sym_sect[index],
+                symbol.n_value,
+                SymbolId::from_usize_unchecked(index),
+            )
+        })
+        .collect();
+    symbols.sort_unstable();
+    for section in symbols.chunk_by(|a, b| a.0 == b.0) {
+        debug_section(input, object_id, object, section, &mut events)?;
     }
     events.push(symbol(Name::Bytes(b""), N_SO, 1, 0));
     Ok(events)
@@ -192,19 +181,18 @@ fn debug_section<'data>(
     input: &SymtabInputs<'data>,
     object_id: ObjectId,
     object: &'data MachoObject<'data>,
-    section_id: InputSectionId,
-    mut symbols: Vec<(u64, SymbolId)>,
+    symbols: &[(InputSectionId, u64, SymbolId)],
     events: &mut Vec<Event<'data>>,
 ) -> Result<()> {
+    let section_id = symbols[0].0;
     let Some(input_section) = object.sections.get(section_id.index()) else {
         return Ok(());
     };
     let Some(placement) = input.placements.get(AtomId::new(object_id, section_id)) else {
         return Ok(());
     };
-    symbols.sort_unstable();
     let is_code = input_section.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
-    for (position, &(value, symbol_id)) in symbols.iter().enumerate() {
+    for (position, &(_, value, symbol_id)) in symbols.iter().enumerate() {
         let name = input
             .object_names
             .get(InputSymbolId::new(object_id, symbol_id));
@@ -215,7 +203,7 @@ fn debug_section<'data>(
         if is_code {
             let end = symbols
                 .get(position + 1)
-                .map(|&(next, _)| next)
+                .map(|&(_, next, _)| next)
                 .unwrap_or(input_section.addr + input_section.size);
             events.push(symbol(Name::Named(name), N_FUN, output_section, address));
             events.push(symbol(
