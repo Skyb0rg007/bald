@@ -48,6 +48,7 @@ pub struct PrepareOptions<'a> {
     pub loader_exports: &'a [Vec<u8>],
     /// `-why_live`: symbols to report the reference chains of.
     pub why_live: &'a [String],
+    pub header: &'a bald_macho_core::HeaderOptions,
     pub aliases: &'a [(String, String)],
     pub init: Option<&'a str>,
 }
@@ -102,7 +103,7 @@ pub fn prepare<'link>(
     )?;
     let mode = OutputMode::resolve(opts.kind, !dylibs.is_empty());
     let dylib = mode.is_dylib_like();
-    let base = mode.base();
+    let base = opts.header.base(mode);
 
     // Interning reads only names, and atom splitting rewrites only sections
     // and each symbol's section index, so the two run concurrently; so do

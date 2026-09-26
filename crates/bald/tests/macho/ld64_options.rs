@@ -548,3 +548,37 @@ fn no_unwind_info() {
     let (_t, exe) = link(false, &[]).unwrap();
     assert!(private_headers(&exe).contains("__unwind_info"));
 }
+
+/// `-pagezero_size` sizes __PAGEZERO, placing __TEXT after it, rounded up
+/// to a page with a warning as Apple `ld` rounds it; zero leaves it out.
+#[test]
+fn pagezero_size_moves_the_text_segment() {
+    let Some((_t, exe)) = link(false, &["-pagezero_size", "0x10000000"]) else {
+        return;
+    };
+    let headers = private_headers(&exe);
+    let text = headers.split("segname __TEXT\n").nth(1).expect(&headers);
+    assert!(text.contains("vmaddr 0x0000000010000000"), "{headers}");
+
+    let (_t, exe) = link(false, &["-pagezero_size", "0"]).unwrap();
+    assert!(!private_headers(&exe).contains("__PAGEZERO"));
+
+    let t = Md::new();
+    let object = t.cc("main.c", MAIN);
+    let sdk = sdk_path().unwrap();
+    let flags = [
+        "-arch",
+        "arm64",
+        "-syslibroot",
+        &sdk,
+        "-lSystem",
+        "-pagezero_size",
+        "0x1000",
+    ];
+    let (exe, output) = t.link(&[&object], &flags);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("rounded up to: 0x4000"));
+    let headers = private_headers(&exe);
+    let text = headers.split("segname __TEXT\n").nth(1).expect(&headers);
+    assert!(text.contains("vmaddr 0x0000000000004000"), "{headers}");
+}

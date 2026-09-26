@@ -25,6 +25,8 @@ pub struct ExportInputs<'a, 'image> {
     /// Names linked dylibs export as weak definitions.
     pub dylib_weak_exports: &'a FxHashSet<&'a [u8]>,
     pub mode: OutputMode,
+    /// The image's base address; see `HeaderOptions::base`.
+    pub base: u64,
 }
 
 pub struct Exports<'a> {
@@ -84,10 +86,9 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
         common_symbols,
         names,
         aliases,
-        mode,
+        base,
         ..
     } = input;
-    let base = mode.base();
     use rayon::prelude::*;
     // Per object in parallel, concatenated in object order.
     let mut exports: Vec<Export<'a>> = objects

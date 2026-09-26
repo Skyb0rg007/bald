@@ -94,7 +94,7 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         page,
         mode,
     } = request;
-    let base = mode.base();
+    let base = opts.header.base(mode);
     let dylib = mode.is_dylib_like();
     let bundle = mode.is_bundle();
     let dynamic_exe = mode.is_dynamic_executable();
@@ -297,8 +297,13 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         }
     } else if dynamic_exe {
         // __PAGEZERO, dyld metadata, LC_LOAD_DYLINKER, LC_MAIN, LC_LOAD_DYLIB×n.
+        let page_zero_size = if opts.header.pagezero_size == Some(0) {
+            0
+        } else {
+            segment_command_size(0)?
+        };
         for size in [
-            segment_command_size(0)?,
+            page_zero_size,
             dyld_meta_size,
             dylinker_size,
             MAIN_CMD_SIZE,
@@ -309,7 +314,12 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
                 checked_command_sum(sizeofcmds, size, "Mach-O load-command region exceeds u32")?;
         }
     } else {
-        for size in [segment_command_size(0)?, unixthread_size] {
+        let page_zero_size = if opts.header.pagezero_size == Some(0) {
+            0
+        } else {
+            segment_command_size(0)?
+        };
+        for size in [page_zero_size, unixthread_size] {
             sizeofcmds =
                 checked_command_sum(sizeofcmds, size, "Mach-O load-command region exceeds u32")?;
         }
@@ -560,6 +570,7 @@ mod tests {
         no_uuid: false,
         no_function_starts: false,
         no_code_signature: false,
+        pagezero_size: None,
     };
 
     fn request<'a>(out_secs: &'a mut [OutSec], headerpad: Option<u64>) -> LayoutRequest<'a> {

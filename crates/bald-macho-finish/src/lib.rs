@@ -109,7 +109,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         fixups,
         mut image,
     } = input;
-    let base = config.mode.base();
+    let base = context.policies.emit.commands.header.base(config.mode);
 
     let dylib_weak_exports: FxHashSet<&[u8]> = (context.dynamic.dylibs.iter())
         .flat_map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice))
@@ -134,6 +134,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         unexported: context.policies.emit.symbols.unexported,
         dylib_weak_exports: &dylib_weak_exports,
         mode: config.mode,
+        base,
     });
     let (export, dyld) = std::thread::scope(|scope| {
         let export = scope.spawn(|| bald_macho_dyld::encode_exports(exports));

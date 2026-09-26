@@ -320,6 +320,18 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "-adhoc_codesign" => state.macho.no_adhoc_codesign = false,
         "-no_adhoc_codesign" => state.macho.no_adhoc_codesign = true,
+        // Hexadecimal, like -headerpad and -stack_size.
+        "-pagezero_size" => {
+            let value = next(arg)?;
+            let digits = value
+                .strip_prefix("0x")
+                .or_else(|| value.strip_prefix("0X"));
+            state.macho.pagezero_size = Some(
+                u64::from_str_radix(digits.unwrap_or(value), 16).map_err(|_| {
+                    anyhow::anyhow!("-pagezero_size {value}: not a hexadecimal size")
+                })?,
+            );
+        }
         "-no_compact_unwind" => state.macho.no_compact_unwind = true,
         "-why_live" => state.macho.why_live.push(next(arg)?.to_string()),
         "-application_extension" => state.macho.app_extension_safe = true,

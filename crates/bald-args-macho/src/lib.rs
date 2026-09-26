@@ -81,6 +81,8 @@ pub struct MachoArgs {
     pub why_live: Vec<String>,
     /// `-no_compact_unwind`: no __unwind_info.
     pub no_compact_unwind: bool,
+    /// `-pagezero_size`: an executable's __PAGEZERO size.
+    pub pagezero_size: Option<u64>,
 }
 
 impl Default for MachoArgs {
@@ -138,6 +140,7 @@ impl Default for MachoArgs {
             no_adhoc_codesign: false,
             why_live: Vec::new(),
             no_compact_unwind: false,
+            pagezero_size: None,
         }
     }
 }

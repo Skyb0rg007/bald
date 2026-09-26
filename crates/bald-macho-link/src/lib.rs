@@ -85,6 +85,7 @@ pub fn link(
             dynamic_lookup: opts.dynamic_lookup,
             loader_exports: opts.loader_exports,
             why_live: opts.why_live,
+            header: &opts.header,
             aliases: opts.aliases,
             init: opts.init,
         },
@@ -94,7 +95,7 @@ pub fn link(
         phase,
     )?;
     let dylib = mode.is_dylib_like();
-    let base = mode.base();
+    let base = opts.header.base(mode);
     let mut globals = globals;
     let Discovery {
         stub_names,

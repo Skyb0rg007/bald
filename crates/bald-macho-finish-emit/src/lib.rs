@@ -370,7 +370,7 @@ fn emit_parts(
             },
     } = input;
     let dylib = mode.is_dylib_like();
-    let base = mode.base();
+    let base = options.commands.header.base(mode);
     let DyldBlobs {
         rebase,
         bind,

@@ -180,6 +180,9 @@ pub struct HeaderOptions {
     pub no_function_starts: bool,
     /// `-no_adhoc_codesign`: no LC_CODE_SIGNATURE, and no signature.
     pub no_code_signature: bool,
+    /// `-pagezero_size`, page-aligned: an executable's __PAGEZERO, and so
+    /// its __TEXT address. Zero leaves the segment out.
+    pub pagezero_size: Option<u64>,
 }
 
 impl HeaderOptions {
@@ -189,6 +192,16 @@ impl HeaderOptions {
             - i32::from(self.no_uuid)
             - i32::from(self.no_function_starts)
             - i32::from(self.no_code_signature)
+            - i32::from(!dylib && self.pagezero_size == Some(0))
+    }
+
+    /// The image's base address: an executable's starts after __PAGEZERO.
+    pub fn base(&self, mode: OutputMode) -> u64 {
+        if mode.is_dylib_like() {
+            0
+        } else {
+            self.pagezero_size.unwrap_or(PAGEZERO_SIZE)
+        }
     }
 }
 

@@ -193,6 +193,23 @@ fn link_inner(
 
     paths.extend(parsed_dylibs.dependency_paths);
     let dylibs = parsed_dylibs.dylibs;
+    // -pagezero_size rounds up to a page, as Apple ld rounds it, warning.
+    let page = if bald_macho_core::Arch::from_cputype(target_cputype)
+        == Some(bald_macho_core::Arch::X86_64)
+    {
+        0x1000
+    } else {
+        0x4000
+    };
+    let pagezero_size = macho_args.pagezero_size.map(|size| {
+        let aligned = size.next_multiple_of(page);
+        if aligned != size {
+            diagnostics.warn(format_args!(
+                "-pagezero_size not aligned, rounded up to: {aligned:#x}"
+            ));
+        }
+        aligned
+    });
     // -bundle_loader: the bundle may bind to what its loader exports.
     let loader_exports = match &macho_args.bundle_loader {
         Some(path) => {
@@ -311,6 +328,7 @@ fn link_inner(
             no_uuid: macho_args.no_uuid,
             no_function_starts: macho_args.no_function_starts,
             no_code_signature: macho_args.no_adhoc_codesign,
+            pagezero_size,
         },
         oso_prefix: oso_prefix.as_deref(),
         dynamic_lookup: &macho_args.dynamic_lookup,

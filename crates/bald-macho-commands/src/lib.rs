@@ -14,9 +14,9 @@ use bald_macho::{
 };
 use bald_macho_core::{
     ARM_THREAD_STATE64, ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE,
-    DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode, PAGEZERO_SIZE,
-    SYMTAB_CMD_SIZE, SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT, command_string_size,
-    put, put_load_dylib_kind, put_rpath,
+    DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode, SYMTAB_CMD_SIZE,
+    SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT, command_string_size, put,
+    put_load_dylib_kind, put_rpath,
 };
 use bald_macho_ids::OutputSectionId;
 
@@ -317,13 +317,14 @@ fn write_segment_commands(
     out_secs: &[OutSec],
     text_out: &[OutputSectionId],
 ) -> Result<()> {
-    if !header.mode.is_dylib_like() {
+    let page_zero_size = header.options.base(header.mode);
+    if !header.mode.is_dylib_like() && page_zero_size > 0 {
         let page_zero = SegmentCommand64 {
             cmd: LC_SEGMENT_64,
             cmdsize: 72,
             segname: to_name16("__PAGEZERO"),
             vmaddr: 0,
-            vmsize: PAGEZERO_SIZE,
+            vmsize: page_zero_size,
             fileoff: 0,
             filesize: 0,
             maxprot: 0,
@@ -737,6 +738,7 @@ mod tests {
         no_uuid: false,
         no_function_starts: false,
         no_code_signature: false,
+        pagezero_size: None,
     };
 
     fn static_commands(sizeofcmds: u32) -> CommandInputs<'static> {
