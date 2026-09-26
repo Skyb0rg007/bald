@@ -435,13 +435,13 @@ fn write_signed(
     let macho_layout::LinkedImage {
         mut image,
         mut linkedit,
+        linkedit_start: base,
         early,
         signature,
         ..
     } = linked;
     let head = early.as_ref().map_or(image.len(), |early| early.start);
     let [uuid, blob] = signature.deferred(&image);
-    let base = image.len();
     // Everything but the UUID's pages and the signature is final; write it
     // while the page hashes are taken.
     let (written, hashes) = rayon::join(
@@ -454,10 +454,16 @@ fn write_signed(
             file.write_all_at(&linkedit[..blob.start - base], base as u64)?;
             file.write_all_at(&linkedit[blob.end - base..], blob.end as u64)
         },
-        || bald_macho_finish_emit::signed_page_hashes(&image, &linkedit, &signature, early),
+        || bald_macho_finish_emit::signed_page_hashes(&image, &linkedit, base, &signature, early),
     );
     written.with_context(|| format!("cannot write {}", path.display()))?;
-    bald_macho_finish_emit::complete_signature(&mut image, &mut linkedit, &signature, hashes)?;
+    bald_macho_finish_emit::complete_signature(
+        &mut image,
+        &mut linkedit,
+        base,
+        &signature,
+        hashes,
+    )?;
     file.write_all_at(&image[uuid.clone()], uuid.start as u64)
         .and_then(|()| {
             file.write_all_at(
@@ -479,11 +485,24 @@ fn write_signed(
     let macho_layout::LinkedImage {
         mut image,
         mut linkedit,
+        linkedit_start,
         signature,
         ..
     } = linked;
-    let hashes = bald_macho_finish_emit::signed_page_hashes(&image, &linkedit, &signature, None);
-    bald_macho_finish_emit::complete_signature(&mut image, &mut linkedit, &signature, hashes)?;
+    let hashes = bald_macho_finish_emit::signed_page_hashes(
+        &image,
+        &linkedit,
+        linkedit_start,
+        &signature,
+        None,
+    );
+    bald_macho_finish_emit::complete_signature(
+        &mut image,
+        &mut linkedit,
+        linkedit_start,
+        &signature,
+        hashes,
+    )?;
     image.extend_from_slice(&linkedit);
     write_file(path, &image, transaction, OutputMode::Executable)
 }

@@ -12,6 +12,7 @@ use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_ids::{OutputSectionId, OutputSymbolId, TlvpSlotId};
 use bald_macho_input::MachoObject;
 use bald_macho_link_util::find_uuid_field;
+use bald_macho_linkedit::{LinkeditLayout, LinkeditPayload};
 use bald_macho_map::{MapInputs, render_map};
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
@@ -111,16 +112,19 @@ pub struct EmitInput<'a> {
 pub struct EmitOutput {
     /// The file up to its link-edit data.
     pub image: Vec<u8>,
-    /// The rest of the file, from `image.len()`.
+    /// The rest of the file, from `linkedit_start`: `image.len()`, or the
+    /// code signature when `early` wrote the link-edit data before it.
     pub linkedit: Vec<u8>,
+    pub linkedit_start: usize,
     pub map: Option<String>,
     pub signature: PendingSignature,
     /// What `emit` already wrote to the output, if it was given one.
     pub early: Option<EarlyWrite>,
 }
 
-/// `image[start..]` is already in the output file, at the same offset, and
-/// these are its code-signature page hashes.
+/// `image[start..]`, and the link-edit data up to `linkedit_start`, are
+/// already in the output file, at the same offsets, and these are their
+/// code-signature page hashes.
 pub struct EarlyWrite {
     pub start: usize,
     pub hashes: Vec<[u8; 32]>,
@@ -164,6 +168,7 @@ impl PendingSignature {
 pub fn complete_signature(
     image: &mut [u8],
     linkedit: &mut [u8],
+    linkedit_start: usize,
     signature: &PendingSignature,
     mut hashes: Vec<[u8; 32]>,
 ) -> Result<()> {
@@ -173,7 +178,7 @@ pub fn complete_signature(
     }
     let blob = bald_macho_sign::build_with_hashes(
         &signature.identifier,
-        image.len() + linkedit.len(),
+        linkedit_start + linkedit.len(),
         code_signature as u64,
         0,
         signature.exec_limit,
@@ -188,7 +193,7 @@ pub fn complete_signature(
         );
     }
     let at = code_signature
-        .checked_sub(image.len())
+        .checked_sub(linkedit_start)
         .context("Mach-O code signature precedes the link-edit data")?;
     linkedit
         .get_mut(at..at + blob.len())
@@ -202,10 +207,11 @@ pub fn complete_signature(
 pub fn signed_page_hashes(
     image: &[u8],
     linkedit: &[u8],
+    linkedit_start: usize,
     signature: &PendingSignature,
     early: Option<EarlyWrite>,
 ) -> Vec<[u8; 32]> {
-    let signed_linkedit = &linkedit[..signature.code_signature - image.len()];
+    let signed_linkedit = &linkedit[..signature.code_signature - linkedit_start];
     let (head, early_hashes) = match early {
         Some(early) => (&image[..early.start], early.hashes),
         None => (image, Vec::new()),
@@ -254,21 +260,36 @@ pub fn emit(
                 }
             })
         });
-        let emitted = emit_parts(input, head, split + tail.len(), phase);
+        let emitted = emit_parts(input, head, split + tail.len(), early_output, phase);
         let early = early.map(|writer| writer.join().expect("early output writer panicked"));
         (emitted, early)
     });
-    let (linkedit, map, signature) = emitted?;
-    let early = early
+    let Parts {
+        linkedit,
+        linkedit_start,
+        linkedit_hashes,
+        map,
+        signature,
+    } = emitted?;
+    let mut early = early
         .transpose()
         .context("cannot write the output image")?
         .map(|hashes| EarlyWrite {
             start: split,
             hashes,
         });
+    if let Some(linkedit_hashes) = linkedit_hashes {
+        (early.get_or_insert(EarlyWrite {
+            start: split,
+            hashes: Vec::new(),
+        }))
+        .hashes
+        .extend(linkedit_hashes);
+    }
     Ok(EmitOutput {
         image,
         linkedit,
+        linkedit_start,
         map,
         signature,
         early,
@@ -282,8 +303,9 @@ fn emit_parts(
     input: EmitInput<'_>,
     head: &mut [u8],
     image_len: usize,
+    early_file: Option<&std::fs::File>,
     phase: &mut dyn FnMut(&str),
-) -> Result<(Vec<u8>, Option<String>, PendingSignature)> {
+) -> Result<Parts> {
     let EmitInput {
         context:
             EmitContext {
@@ -349,182 +371,271 @@ fn emit_parts(
         import_ordinals,
     } = dyld;
 
-    let symtab = build_symtab(&SymtabInputs {
-        out_secs: &sections,
-        sec_order: &section_order,
-        placements,
-        objects,
-        names,
-        object_names,
-        common_syms: common,
-        import_syms: &import_symbols,
-        import_ordinal: &import_ordinals,
-        globals,
-        hidden_weak,
-        dylib,
-        base,
-        discard_locals: options.symbols.discard_locals,
-        debug_map: options.symbols.debug_map,
-        ast_paths: options.symbols.ast_paths,
-        exported: options.symbols.exported,
-        unexported: options.symbols.unexported,
-        aliases: options.symbols.aliases,
+    // Given the output, the link-edit data before the symbol table is
+    // written, and its pages hashed, while the table is built: it is final,
+    // and on a debug Rust link the export trie alone is 30 MB.
+    let page_size = 1usize << bald_macho::CS_PAGE_SIZE_LOG2;
+    let early_file = early_file.filter(|_| {
+        u64::try_from(image_len) == Ok(linkedit_fileoff) && image_len.is_multiple_of(page_size)
     });
-    let BuiltSymtab {
-        nlists,
-        strtab,
-        import_index,
-        nlocal,
-        ndef,
-    } = symtab?;
-
-    let map = options.map.then(|| {
-        render_map(&MapInputs {
-            output,
-            arch,
-            objects,
-            dylibs,
-            out_secs: &sections,
-            sec_order: &section_order,
-            placements,
-            names,
-            common_syms: common,
-        })
-    });
-    phase("macho-symtab");
-
-    let indirect = build_indirect_symbols(IndirectInputs {
-        import_index: &import_index,
-        stub_names,
-        got_names,
-        local_got_names,
-        tlvp_names,
-        tlvp_imports,
-        stubs_section,
-        got_section,
-        tlvp_section,
-    })?;
-    assign_indirect_starts(
-        &mut sections,
-        stubs_section,
-        got_section,
-        tlvp_section,
-        stub_names.len(),
-        got_names.len() + local_got_names.len(),
-    )?;
-
-    let symbol_bytes: &[u8] = bytemuck::cast_slice(&nlists);
-    let indirect_bytes: &[u8] = bytemuck::cast_slice(&indirect);
-    let payload = LinkeditPayload {
+    let before_symtab = LinkeditPayload {
         rebase: &rebase,
         bind: &bind,
         chained: &chained_fixups,
         export: &export,
         function_starts: &function_starts,
-        symtab: symbol_bytes,
-        indirect: indirect_bytes,
-        strtab: &strtab,
+        symtab: &[],
+        indirect: &[],
+        strtab: &[],
     };
-    let layout = LinkeditLayout::new(linkedit_fileoff, &payload, output)?;
-    let file_end = usize::try_from(layout.file_end).context("Mach-O output size exceeds usize")?;
-    let mut linkedit = Vec::new();
-    layout.append(&mut linkedit, image_len, &payload, file_end)?;
-
-    let rebase_size = u32::try_from(rebase.len()).context("Mach-O rebase info exceeds 4 GiB")?;
-    let bind_size = u32::try_from(bind.len()).context("Mach-O bind info exceeds 4 GiB")?;
-    let export_size = u32::try_from(export.len()).context("Mach-O exports exceed 4 GiB")?;
-    let chained_size =
-        u32::try_from(chained_fixups.len()).context("Mach-O chained fixups exceed 4 GiB")?;
-    let function_starts_size =
-        u32::try_from(function_starts.len()).context("Mach-O function starts exceed 4 GiB")?;
-    let symbol_count = u32::try_from(nlists.len()).context("Mach-O symbol count exceeds u32")?;
-    let undefined_count =
-        u32::try_from(import_symbols.len()).context("Mach-O undefined-symbol count exceeds u32")?;
-    let indirect_count =
-        u32::try_from(indirect.len()).context("Mach-O indirect-symbol count exceeds u32")?;
-    let string_table_size =
-        u32::try_from(strtab.len()).context("Mach-O string table exceeds 4 GiB")?;
-
-    let linkedit_vmaddr = data_vmaddr + data_vmsize;
-    let commands = CommandInputs {
-        header: CommandHeader {
-            flat_namespace: options.commands.flat_namespace,
-            compatibility_version: options.commands.compatibility_version,
-            current_version: options.commands.current_version,
-            platform_version: options.commands.platform_version,
-            mode,
-            install_name: &install_name,
-            weak_dylibs,
-            weak_defines,
-            dylib_names: dylibs
-                .iter()
-                .map(|dylib| dylib.install_name.clone())
-                .collect(),
-            dylib_versions: dylibs
-                .iter()
-                .map(|dylib| (dylib.compatibility_version, dylib.current_version))
-                .collect(),
-            rpaths: options.commands.rpaths.to_vec(),
-            chained,
-            cputype: arch.cputype(),
-            cpusubtype: arch.cpusubtype(),
-            arch,
-        },
-        segments: CommandSegments {
-            sizeofcmds,
-            text_vmsize,
-            text_filesize,
-            data_segs: data_segments,
-            linkedit_fileoff,
-            linkedit_vmaddr,
-            linkedit_vmsize: align_up(layout.linkedit_size, page),
-            linkedit_size: layout.linkedit_size,
-            entry_addr,
+    let before_layout = LinkeditLayout::new(linkedit_fileoff, &before_symtab, output)?;
+    let before_pieces = before_layout.pieces(&before_symtab);
+    let symtab_at = before_layout.symtab as usize;
+    let symtab_page = symtab_at / page_size * page_size;
+    std::thread::scope(|scope| -> Result<Parts> {
+        let first = early_file.map(|file| {
+            scope.spawn(move || -> Result<Vec<[u8; 32]>> {
+                bald_macho_linkedit::write_and_hash(
+                    file,
+                    &before_pieces,
+                    image_len..symtab_at,
+                    image_len..symtab_page,
+                )
+                .context("cannot write the output's link-edit data")
+            })
+        });
+        let symtab = build_symtab(&SymtabInputs {
+            out_secs: &sections,
+            sec_order: &section_order,
+            placements,
+            objects,
+            names,
+            object_names,
+            common_syms: common,
+            import_syms: &import_symbols,
+            import_ordinal: &import_ordinals,
+            globals,
+            hidden_weak,
+            dylib,
             base,
-            page,
-        },
-        linkedit: CommandLinkedit {
-            rebase_off: layout.rebase,
-            rebase_size,
-            bind_off: layout.bind,
-            bind_size,
-            export_off: layout.export,
-            export_size,
-            chained_off: layout.chained,
-            chained_size,
-            func_starts_off: layout.function_starts,
-            func_starts_size: function_starts_size,
-            symoff: layout.symtab,
-            nsyms: symbol_count,
+            discard_locals: options.symbols.discard_locals,
+            debug_map: options.symbols.debug_map,
+            ast_paths: options.symbols.ast_paths,
+            exported: options.symbols.exported,
+            unexported: options.symbols.unexported,
+            aliases: options.symbols.aliases,
+        });
+        let BuiltSymtab {
+            nlists,
+            strtab,
+            import_index,
             nlocal,
             ndef,
-            nundef: undefined_count,
-            indirect_off: layout.indirect,
-            nindirect: indirect_count,
-            stroff: layout.strtab,
-            strsize: string_table_size,
-            code_sig_off: layout.code_signature,
-            code_sig_size: layout.code_signature_size,
-        },
-    };
-    write_header_and_commands(head, &commands, &sections, &text_sections, &data_sections)?;
-    let code_signature = usize::try_from(layout.code_signature)
-        .context("Mach-O code-signature offset exceeds usize")?;
-    let signature = PendingSignature {
-        identifier: layout.signature_identifier.clone(),
-        code_signature,
-        size: usize::try_from(layout.code_signature_size)
-            .context("Mach-O code-signature size exceeds usize")?,
-        exec_limit: text_filesize,
-        main_binary: !dylib,
-    };
-    anyhow::ensure!(
-        code_signature >= image_len
-            && code_signature + signature.size <= image_len + linkedit.len(),
-        "Mach-O code signature exceeds the image"
-    );
-    phase("macho-commands");
-    Ok((linkedit, map, signature))
+        } = symtab?;
+
+        let map = options.map.then(|| {
+            render_map(&MapInputs {
+                output,
+                arch,
+                objects,
+                dylibs,
+                out_secs: &sections,
+                sec_order: &section_order,
+                placements,
+                names,
+                common_syms: common,
+            })
+        });
+        phase("macho-symtab");
+
+        let indirect = build_indirect_symbols(IndirectInputs {
+            import_index: &import_index,
+            stub_names,
+            got_names,
+            local_got_names,
+            tlvp_names,
+            tlvp_imports,
+            stubs_section,
+            got_section,
+            tlvp_section,
+        })?;
+        assign_indirect_starts(
+            &mut sections,
+            stubs_section,
+            got_section,
+            tlvp_section,
+            stub_names.len(),
+            got_names.len() + local_got_names.len(),
+        )?;
+
+        let symbol_bytes: &[u8] = bytemuck::cast_slice(&nlists);
+        let indirect_bytes: &[u8] = bytemuck::cast_slice(&indirect);
+        let payload = LinkeditPayload {
+            rebase: &rebase,
+            bind: &bind,
+            chained: &chained_fixups,
+            export: &export,
+            function_starts: &function_starts,
+            symtab: symbol_bytes,
+            indirect: indirect_bytes,
+            strtab: &strtab,
+        };
+        let layout = LinkeditLayout::new(linkedit_fileoff, &payload, output)?;
+        let file_end =
+            usize::try_from(layout.file_end).context("Mach-O output size exceeds usize")?;
+        let code_signature = usize::try_from(layout.code_signature)
+            .context("Mach-O code-signature offset exceeds usize")?;
+        let mut linkedit = Vec::new();
+        let mut linkedit_start = image_len;
+        if early_file.is_none() {
+            layout.append(&mut linkedit, image_len, &payload, file_end)?;
+        }
+        // The rest follows while the load commands are built, the tables moved
+        // to the writer, with a copy of what precedes them on their first page.
+        let boundary =
+            early_file.map(|_| bald_macho_linkedit::gather(&before_pieces, symtab_page..symtab_at));
+
+        let rebase_size =
+            u32::try_from(rebase.len()).context("Mach-O rebase info exceeds 4 GiB")?;
+        let bind_size = u32::try_from(bind.len()).context("Mach-O bind info exceeds 4 GiB")?;
+        let export_size = u32::try_from(export.len()).context("Mach-O exports exceed 4 GiB")?;
+        let chained_size =
+            u32::try_from(chained_fixups.len()).context("Mach-O chained fixups exceed 4 GiB")?;
+        let function_starts_size =
+            u32::try_from(function_starts.len()).context("Mach-O function starts exceed 4 GiB")?;
+        let symbol_count =
+            u32::try_from(nlists.len()).context("Mach-O symbol count exceeds u32")?;
+        let undefined_count = u32::try_from(import_symbols.len())
+            .context("Mach-O undefined-symbol count exceeds u32")?;
+        let indirect_count =
+            u32::try_from(indirect.len()).context("Mach-O indirect-symbol count exceeds u32")?;
+        let string_table_size =
+            u32::try_from(strtab.len()).context("Mach-O string table exceeds 4 GiB")?;
+        let (indirect_at, strtab_at) = (layout.indirect as usize, layout.strtab as usize);
+        let rest = early_file.zip(boundary).map(|(file, boundary)| {
+            linkedit_start = code_signature;
+            linkedit = vec![0; file_end - code_signature];
+            scope.spawn(move || -> Result<Vec<[u8; 32]>> {
+                let pieces = [
+                    (symtab_page, &boundary[..]),
+                    (symtab_at, bytemuck::cast_slice::<_, u8>(&nlists)),
+                    (indirect_at, bytemuck::cast_slice::<_, u8>(&indirect)),
+                    (strtab_at, &strtab[..]),
+                ];
+                bald_macho_linkedit::write_and_hash(
+                    file,
+                    &pieces,
+                    symtab_at..code_signature,
+                    symtab_page..code_signature,
+                )
+                .context("cannot write the output's link-edit data")
+            })
+        });
+
+        let linkedit_vmaddr = data_vmaddr + data_vmsize;
+        let commands = CommandInputs {
+            header: CommandHeader {
+                flat_namespace: options.commands.flat_namespace,
+                compatibility_version: options.commands.compatibility_version,
+                current_version: options.commands.current_version,
+                platform_version: options.commands.platform_version,
+                mode,
+                install_name: &install_name,
+                weak_dylibs,
+                weak_defines,
+                dylib_names: dylibs
+                    .iter()
+                    .map(|dylib| dylib.install_name.clone())
+                    .collect(),
+                dylib_versions: dylibs
+                    .iter()
+                    .map(|dylib| (dylib.compatibility_version, dylib.current_version))
+                    .collect(),
+                rpaths: options.commands.rpaths.to_vec(),
+                chained,
+                cputype: arch.cputype(),
+                cpusubtype: arch.cpusubtype(),
+                arch,
+            },
+            segments: CommandSegments {
+                sizeofcmds,
+                text_vmsize,
+                text_filesize,
+                data_segs: data_segments,
+                linkedit_fileoff,
+                linkedit_vmaddr,
+                linkedit_vmsize: align_up(layout.linkedit_size, page),
+                linkedit_size: layout.linkedit_size,
+                entry_addr,
+                base,
+                page,
+            },
+            linkedit: CommandLinkedit {
+                rebase_off: layout.rebase,
+                rebase_size,
+                bind_off: layout.bind,
+                bind_size,
+                export_off: layout.export,
+                export_size,
+                chained_off: layout.chained,
+                chained_size,
+                func_starts_off: layout.function_starts,
+                func_starts_size: function_starts_size,
+                symoff: layout.symtab,
+                nsyms: symbol_count,
+                nlocal,
+                ndef,
+                nundef: undefined_count,
+                indirect_off: layout.indirect,
+                nindirect: indirect_count,
+                stroff: layout.strtab,
+                strsize: string_table_size,
+                code_sig_off: layout.code_signature,
+                code_sig_size: layout.code_signature_size,
+            },
+        };
+        write_header_and_commands(head, &commands, &sections, &text_sections, &data_sections)?;
+        let signature = PendingSignature {
+            identifier: layout.signature_identifier.clone(),
+            code_signature,
+            size: usize::try_from(layout.code_signature_size)
+                .context("Mach-O code-signature size exceeds usize")?,
+            exec_limit: text_filesize,
+            main_binary: !dylib,
+        };
+        anyhow::ensure!(
+            code_signature >= image_len
+                && code_signature + signature.size <= linkedit_start + linkedit.len(),
+            "Mach-O code signature exceeds the image"
+        );
+        let linkedit_hashes = match (first, rest) {
+            (Some(first), Some(rest)) => {
+                let mut hashes = first.join().expect("link-edit writer panicked")?;
+                hashes.extend(rest.join().expect("link-edit writer panicked")?);
+                Some(hashes)
+            }
+            _ => None,
+        };
+        phase("macho-commands");
+        Ok(Parts {
+            linkedit,
+            linkedit_start,
+            linkedit_hashes,
+            map,
+            signature,
+        })
+    })
+}
+
+/// What `emit_parts` returns: the file from `linkedit_start`, which is where
+/// the link-edit data starts unless `linkedit_hashes`, the page hashes of
+/// the link-edit data it already wrote, leaves only the signature.
+struct Parts {
+    linkedit: Vec<u8>,
+    linkedit_start: usize,
+    linkedit_hashes: Option<Vec<[u8; 32]>>,
+    map: Option<String>,
+    signature: PendingSignature,
 }
 
 struct IndirectInputs<'a> {
@@ -630,278 +741,6 @@ fn assign_indirect_starts(
     Ok(())
 }
 
-struct LinkeditLayout {
-    rebase: u32,
-    bind: u32,
-    chained: u32,
-    export: u32,
-    function_starts: u32,
-    symtab: u32,
-    indirect: u32,
-    strtab: u32,
-    code_signature: u32,
-    code_signature_size: u32,
-    linkedit_size: u64,
-    file_end: u64,
-    signature_identifier: String,
-}
-
-struct LinkeditPayload<'a> {
-    rebase: &'a [u8],
-    bind: &'a [u8],
-    chained: &'a [u8],
-    export: &'a [u8],
-    function_starts: &'a [u8],
-    symtab: &'a [u8],
-    indirect: &'a [u8],
-    strtab: &'a [u8],
-}
-
-impl LinkeditLayout {
-    fn new(fileoff: u64, payload: &LinkeditPayload<'_>, output: &Path) -> Result<Self> {
-        let LinkeditPayload {
-            rebase,
-            bind,
-            chained,
-            export,
-            function_starts,
-            symtab,
-            indirect,
-            strtab,
-        } = payload;
-        let add_payload = |offset: u32, bytes: &[u8], name: &str| -> Result<u32> {
-            offset
-                .checked_add(
-                    u32::try_from(bytes.len())
-                        .with_context(|| format!("Mach-O {name} payload exceeds 4 GiB"))?,
-                )
-                .with_context(|| format!("Mach-O {name} offset exceeds u32"))
-        };
-        let rebase_offset =
-            u32::try_from(fileoff).context("Mach-O __LINKEDIT offset exceeds u32")?;
-        let bind_offset = add_payload(rebase_offset, rebase, "rebase")?;
-        let chained_offset = add_payload(bind_offset, bind, "bind")?;
-        let export_offset = add_payload(chained_offset, chained, "chained-fixup")?;
-        let function_starts_offset = add_payload(export_offset, export, "export")?;
-        let symtab_offset =
-            add_payload(function_starts_offset, function_starts, "function-starts")?;
-        let indirect_offset = add_payload(symtab_offset, symtab, "symbol-table")?;
-        let strtab_offset = add_payload(indirect_offset, indirect, "indirect-symbol")?;
-        let signature_identifier = output
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("a.out")
-            .to_string();
-        let string_end = add_payload(strtab_offset, strtab, "string-table")?;
-        let code_signature = string_end
-            .checked_add(15)
-            .map(|offset| offset & !15)
-            .context("Mach-O code-signature offset exceeds u32")?;
-        let slots = bald_macho_sign::n_code_slots(u64::from(code_signature))?;
-        let code_signature_size = u32::try_from(bald_macho_sign::signature_size(
-            &signature_identifier,
-            slots,
-        )?)
-        .context("Mach-O code signature exceeds 4 GiB")?;
-        let file_end = u64::from(code_signature)
-            .checked_add(u64::from(code_signature_size))
-            .context("Mach-O file size overflows u64")?;
-        Ok(Self {
-            rebase: rebase_offset,
-            bind: bind_offset,
-            chained: chained_offset,
-            export: export_offset,
-            function_starts: function_starts_offset,
-            symtab: symtab_offset,
-            indirect: indirect_offset,
-            strtab: strtab_offset,
-            code_signature,
-            code_signature_size,
-            linkedit_size: file_end
-                .checked_sub(fileoff)
-                .context("Mach-O __LINKEDIT end precedes its start")?,
-            file_end,
-            signature_identifier,
-        })
-    }
-
-    /// Append the payload to `image`, which ends where the link-edit data
-    /// starts, zeroing only the padding between pieces and the signature
-    /// space: zeroing the whole region first, only to overwrite it, was
-    /// most of this step on a 180 MB image.
-    fn append(
-        &self,
-        image: &mut Vec<u8>,
-        base: usize,
-        payload: &LinkeditPayload<'_>,
-        file_end: usize,
-    ) -> Result<()> {
-        // `image` holds the file from `base`, which is where the link-edit
-        // data starts; offsets below are the file's.
-        let file_end = file_end
-            .checked_sub(base)
-            .context("Mach-O link-edit data precedes the image")?;
-        let LinkeditPayload {
-            rebase,
-            bind,
-            chained,
-            export,
-            function_starts,
-            symtab,
-            indirect,
-            strtab,
-        } = payload;
-        let mut pieces = [
-            (self.rebase, *rebase),
-            (self.bind, *bind),
-            (self.chained, *chained),
-            (self.export, *export),
-            (self.function_starts, *function_starts),
-            (self.symtab, *symtab),
-            (self.indirect, *indirect),
-            (self.strtab, *strtab),
-        ];
-        pieces.sort_by_key(|&(offset, _)| offset);
-        image.reserve(file_end.saturating_sub(image.len()));
-        if append_parallel(image, base, &pieces, file_end)? {
-            return Ok(());
-        }
-        for (offset, bytes) in pieces {
-            let start = usize::try_from(offset)
-                .context("Mach-O linkedit offset exceeds usize")?
-                .checked_sub(base)
-                .context("Mach-O link-edit piece precedes the link-edit data")?;
-            let end = start
-                .checked_add(bytes.len())
-                .context("Mach-O linkedit range overflows usize")?;
-            if start < image.len() {
-                if end > image.len() {
-                    image.resize(end, 0);
-                }
-                image[start..end].copy_from_slice(bytes);
-            } else {
-                image.resize(start, 0);
-                image.extend_from_slice(bytes);
-            }
-        }
-        anyhow::ensure!(
-            image.len() <= file_end,
-            "Mach-O linkedit payload exceeds the image"
-        );
-        image.resize(file_end, 0);
-        Ok(())
-    }
-
-    #[cfg(test)]
-    fn write(&self, output: &mut [u8], payload: &LinkeditPayload<'_>) -> Result<()> {
-        let LinkeditPayload {
-            rebase,
-            bind,
-            chained,
-            export,
-            function_starts,
-            symtab,
-            indirect,
-            strtab,
-        } = payload;
-        for (offset, bytes) in [
-            (self.rebase, rebase),
-            (self.bind, bind),
-            (self.chained, chained),
-            (self.export, export),
-            (self.function_starts, function_starts),
-            (self.symtab, symtab),
-            (self.indirect, indirect),
-            (self.strtab, strtab),
-        ] {
-            let start = usize::try_from(offset).context("Mach-O linkedit offset exceeds usize")?;
-            let end = start
-                .checked_add(bytes.len())
-                .context("Mach-O linkedit range overflows usize")?;
-            output
-                .get_mut(start..end)
-                .context("Mach-O linkedit payload exceeds the image")?
-                .copy_from_slice(bytes);
-        }
-        Ok(())
-    }
-}
-
-/// `LinkeditLayout::append` on several threads, when the pieces follow the
-/// image and one another: the link-edit data is new memory, and first
-/// touching 120 MB of it from one thread took 8 ms of a debug link. Returns
-/// false, having written nothing, when the layout is not that simple.
-fn append_parallel(
-    image: &mut Vec<u8>,
-    file_base: usize,
-    pieces: &[(u32, &[u8])],
-    file_end: usize,
-) -> Result<bool> {
-    use rayon::prelude::*;
-    use std::mem::MaybeUninit;
-    const CHUNK: usize = 1 << 20;
-    let base = image.len();
-    // (destination offset from `base`, source bytes or zeros, length)
-    let mut jobs: Vec<(usize, Option<&[u8]>, usize)> = Vec::new();
-    let mut at = base;
-    for &(offset, bytes) in pieces {
-        if bytes.is_empty() {
-            continue;
-        }
-        let Some(start) = usize::try_from(offset)
-            .context("Mach-O linkedit offset exceeds usize")?
-            .checked_sub(file_base)
-        else {
-            return Ok(false);
-        };
-        if start < at {
-            return Ok(false);
-        }
-        if start > at {
-            jobs.push((at - base, None, start - at));
-        }
-        for (index, chunk) in bytes.chunks(CHUNK).enumerate() {
-            jobs.push((start - base + index * CHUNK, Some(chunk), chunk.len()));
-        }
-        at = start + bytes.len();
-    }
-    if at > file_end {
-        return Ok(false);
-    }
-    if file_end > at {
-        jobs.push((at - base, None, file_end - at));
-    }
-    let length = file_end - base;
-    let spare = image
-        .spare_capacity_mut()
-        .get_mut(..length)
-        .context("Mach-O image reservation is too small")?;
-    let shared = bald_parallel_write::SharedMut::new(spare);
-    // Four writers: more faulting in these new pages contend in the kernel.
-    let group = jobs.len().div_ceil(4).max(1);
-    jobs.par_chunks(group)
-        .flat_map_iter(|jobs| jobs.iter())
-        .for_each(|&(start, source, len)| {
-            // SAFETY: the jobs tile `0..length` of the reserved spare capacity
-            // exactly: pieces are sorted, do not overlap (checked above), and
-            // gaps and the tail are zero-filled, so each byte is written once.
-            match source {
-                // SAFETY: as above; `bytes` is `len` long and outside `image`.
-                Some(bytes) => unsafe {
-                    shared.copy_from_nonoverlapping(
-                        start,
-                        bytes.as_ptr().cast::<MaybeUninit<u8>>(),
-                        len,
-                    )
-                },
-                None => unsafe { shared.range(start..start + len) }.fill(MaybeUninit::new(0)),
-            }
-        });
-    // SAFETY: every byte up to `file_end` was initialized above.
-    unsafe { image.set_len(file_end) };
-    Ok(true)
-}
-
 /// Write the UUID derived from `page_hashes` and return its byte range, or
 /// `None` when the image has no LC_UUID.
 fn write_uuid(
@@ -929,43 +768,6 @@ fn write_uuid(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn payload<'a>(bytes: &'a [u8]) -> LinkeditPayload<'a> {
-        LinkeditPayload {
-            rebase: bytes,
-            bind: &[],
-            chained: &[],
-            export: &[],
-            function_starts: &[],
-            symtab: &[],
-            indirect: &[],
-            strtab: &[],
-        }
-    }
-
-    #[test]
-    fn linkedit_layout_rejects_unencodable_offsets() {
-        let error = LinkeditLayout::new(u64::from(u32::MAX) + 1, &payload(&[]), Path::new("a.out"))
-            .err()
-            .expect("oversized __LINKEDIT offset should fail");
-        assert!(error.to_string().contains("offset exceeds u32"), "{error}");
-
-        let error = LinkeditLayout::new(u64::from(u32::MAX), &payload(&[0]), Path::new("a.out"))
-            .err()
-            .expect("overflowing __LINKEDIT payload should fail");
-        assert!(
-            error.to_string().contains("rebase offset exceeds u32"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn linkedit_writer_checks_the_output_range() {
-        let data = [1, 2, 3, 4];
-        let layout = LinkeditLayout::new(0, &payload(&data), Path::new("a.out")).unwrap();
-        let error = layout.write(&mut [0; 2], &payload(&data)).unwrap_err();
-        assert!(error.to_string().contains("exceeds the image"), "{error}");
-    }
 
     #[test]
     #[cfg(target_pointer_width = "64")]

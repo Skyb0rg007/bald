@@ -3094,11 +3094,11 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-link-util",
+ "bald-macho-linkedit",
  "bald-macho-map",
  "bald-macho-names",
  "bald-macho-sign",
  "bald-macho-write",
- "bald-parallel-write",
  "bald-sha256",
  "bytemuck",
  "rayon",
@@ -3264,6 +3264,18 @@ dependencies = [
  "bald-sha256",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-linkedit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-sign",
+ "bald-parallel-write",
+ "bald-sha256",
+ "rayon",
 ]
 
 [[package]]

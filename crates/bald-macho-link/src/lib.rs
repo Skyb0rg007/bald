@@ -34,6 +34,8 @@ pub struct LinkedImage {
     /// The file up to its link-edit data, then the rest.
     pub image: Vec<u8>,
     pub linkedit: Vec<u8>,
+    /// Where `linkedit` starts in the file; see `EmitOutput::linkedit`.
+    pub linkedit_start: usize,
     /// What was already written to `MachoOpts::early_output`.
     pub early: Option<bald_macho_finish_emit::EarlyWrite>,
     pub map: Option<String>,
@@ -346,6 +348,7 @@ pub fn link(
     Ok(LinkedImage {
         image: emitted.image,
         linkedit: emitted.linkedit,
+        linkedit_start: emitted.linkedit_start,
         early: emitted.early,
         map: emitted.map,
         unused_dylibs,
