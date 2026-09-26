@@ -26,6 +26,7 @@ pub struct FinishInput<'a> {
 
 pub struct FinishContext<'a> {
     pub output: &'a Path,
+    pub early_output: Option<&'a std::fs::File>,
     pub phase: &'a mut dyn FnMut(&str),
     pub link: FinishLink<'a>,
     pub dynamic: FinishDynamic<'a>,
@@ -258,6 +259,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                 weak_dylibs: config.weak_dylib,
             },
         },
+        context.early_output,
         context.phase,
     )
 }

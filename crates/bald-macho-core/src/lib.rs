@@ -184,6 +184,9 @@ pub struct MachoOpts<'a> {
     /// there is no address-significance table to prove it by (see
     /// bald-macho-icf).
     pub icf: bald_macho_atoms::IcfMode,
+    /// The opened output, for writing the image's segments while its
+    /// symbol table is still being built.
+    pub early_output: Option<&'a std::fs::File>,
     /// `-rpath`: directories dyld searches for `@rpath/...` dependencies.
     pub rpaths: &'a [String],
     pub ast_paths: &'a [String],

@@ -31,7 +31,11 @@ use image::{BuiltImage, ImageLink, ImageOptions, ImageRequest, ImageSynthetics};
 
 pub struct LinkedImage {
     /// Complete except for the UUID and code signature: see `signature`.
+    /// The file up to its link-edit data, then the rest.
     pub image: Vec<u8>,
+    pub linkedit: Vec<u8>,
+    /// What was already written to `MachoOpts::early_output`.
+    pub early: Option<bald_macho_finish_emit::EarlyWrite>,
     pub map: Option<String>,
     pub unused_dylibs: Vec<String>,
     pub signature: bald_macho_finish_emit::PendingSignature,
@@ -249,6 +253,7 @@ pub fn link(
     let emitted = finish(FinishInput {
         context: FinishContext {
             output,
+            early_output: opts.early_output,
             phase,
             link: FinishLink {
                 objects: &objects,
@@ -340,6 +345,8 @@ pub fn link(
     })?;
     Ok(LinkedImage {
         image: emitted.image,
+        linkedit: emitted.linkedit,
+        early: emitted.early,
         map: emitted.map,
         unused_dylibs,
         signature: emitted.signature,

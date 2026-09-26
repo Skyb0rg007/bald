@@ -109,9 +109,21 @@ pub struct EmitInput<'a> {
 /// digest the signature's page hashes, so a caller can hash (and write the
 /// other pages) before completing them; see `complete_signature`.
 pub struct EmitOutput {
+    /// The file up to its link-edit data.
     pub image: Vec<u8>,
+    /// The rest of the file, from `image.len()`.
+    pub linkedit: Vec<u8>,
     pub map: Option<String>,
     pub signature: PendingSignature,
+    /// What `emit` already wrote to the output, if it was given one.
+    pub early: Option<EarlyWrite>,
+}
+
+/// `image[start..]` is already in the output file, at the same offset, and
+/// these are its code-signature page hashes.
+pub struct EarlyWrite {
+    pub start: usize,
+    pub hashes: Vec<[u8; 32]>,
 }
 
 /// What signing an emitted image needs besides its page hashes.
@@ -145,20 +157,23 @@ impl PendingSignature {
     }
 }
 
-/// Write the UUID derived from `hashes`, the `page_hashes` of the image's
-/// signed prefix with the UUID still zero, then sign the image.
+/// Write the UUID derived from `hashes`, the `page_hashes` of the file's
+/// signed prefix with the UUID still zero, then sign it. `image` and
+/// `linkedit` are the file's two parts (see `EmitOutput`); the UUID is in
+/// the first and the signature at the end of the second.
 pub fn complete_signature(
     image: &mut [u8],
+    linkedit: &mut [u8],
     signature: &PendingSignature,
     mut hashes: Vec<[u8; 32]>,
 ) -> Result<()> {
     let code_signature = signature.code_signature;
     if let Some(field) = write_uuid(image, &hashes)? {
-        bald_macho_sign::rehash_pages(&image[..code_signature], &mut hashes, field);
+        bald_macho_sign::rehash_pages(image, &mut hashes, field);
     }
     let blob = bald_macho_sign::build_with_hashes(
         &signature.identifier,
-        &image[..code_signature],
+        image.len() + linkedit.len(),
         code_signature as u64,
         0,
         signature.exec_limit,
@@ -172,11 +187,103 @@ pub fn complete_signature(
             blob.len()
         );
     }
-    image[code_signature..code_signature + blob.len()].copy_from_slice(&blob);
+    let at = code_signature
+        .checked_sub(image.len())
+        .context("Mach-O code signature precedes the link-edit data")?;
+    linkedit
+        .get_mut(at..at + blob.len())
+        .context("Mach-O code signature exceeds the image")?
+        .copy_from_slice(&blob);
     Ok(())
 }
 
-pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOutput> {
+/// The page hashes `complete_signature` takes, of the file's signed prefix,
+/// reusing `early`'s where the output was written early.
+pub fn signed_page_hashes(
+    image: &[u8],
+    linkedit: &[u8],
+    signature: &PendingSignature,
+    early: Option<EarlyWrite>,
+) -> Vec<[u8; 32]> {
+    let signed_linkedit = &linkedit[..signature.code_signature - image.len()];
+    let (head, early_hashes) = match early {
+        Some(early) => (&image[..early.start], early.hashes),
+        None => (image, Vec::new()),
+    };
+    let (mut hashes, tail) = rayon::join(
+        || bald_macho_sign::page_hashes(head),
+        || bald_macho_sign::page_hashes(signed_linkedit),
+    );
+    hashes.extend(early_hashes);
+    hashes.extend(tail);
+    hashes
+}
+
+/// `emit`. Given the output file, it writes the image past the page holding
+/// its load commands, and hashes those pages, while the symbol table and
+/// commands are built: the segments are final by now, and on a debug link
+/// they are half the file.
+pub fn emit(
+    mut input: EmitInput<'_>,
+    early_output: Option<&std::fs::File>,
+    phase: &mut dyn FnMut(&str),
+) -> Result<EmitOutput> {
+    let mut image = std::mem::take(&mut input.image.output);
+    let page = 1usize << bald_macho::CS_PAGE_SIZE_LOG2;
+    let split = (32 + input.config.sizeofcmds as usize)
+        .next_multiple_of(page)
+        .min(image.len());
+    let (head, tail) = image.split_at_mut(split);
+    let (emitted, early) = std::thread::scope(|scope| {
+        let early = early_output.filter(|_| !tail.is_empty()).map(|file| {
+            let tail: &[u8] = tail;
+            scope.spawn(move || -> std::io::Result<Vec<[u8; 32]>> {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::FileExt as _;
+                    let (written, hashes) = rayon::join(
+                        || file.write_all_at(tail, split as u64),
+                        || bald_macho_sign::page_hashes(tail),
+                    );
+                    written.map(|()| hashes)
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = (file, tail);
+                    Err(std::io::Error::other("early output needs unix"))
+                }
+            })
+        });
+        let emitted = emit_parts(input, head, split + tail.len(), phase);
+        let early = early.map(|writer| writer.join().expect("early output writer panicked"));
+        (emitted, early)
+    });
+    let (linkedit, map, signature) = emitted?;
+    let early = early
+        .transpose()
+        .context("cannot write the output image")?
+        .map(|hashes| EarlyWrite {
+            start: split,
+            hashes,
+        });
+    Ok(EmitOutput {
+        image,
+        linkedit,
+        map,
+        signature,
+        early,
+    })
+}
+
+/// Everything `emit` does besides the early write, on the image's first
+/// `head.len()` bytes; the image is `image_len` long. Returns the link-edit
+/// data, the map and the pending signature.
+fn emit_parts(
+    input: EmitInput<'_>,
+    head: &mut [u8],
+    image_len: usize,
+    phase: &mut dyn FnMut(&str),
+) -> Result<(Vec<u8>, Option<String>, PendingSignature)> {
     let EmitInput {
         context:
             EmitContext {
@@ -207,7 +314,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
             },
         image:
             EmitImage {
-                output: mut image,
+                output: _,
                 mut sections,
                 text_sections,
                 data_sections,
@@ -320,7 +427,8 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
     };
     let layout = LinkeditLayout::new(linkedit_fileoff, &payload, output)?;
     let file_end = usize::try_from(layout.file_end).context("Mach-O output size exceeds usize")?;
-    layout.append(&mut image, &payload, file_end)?;
+    let mut linkedit = Vec::new();
+    layout.append(&mut linkedit, image_len, &payload, file_end)?;
 
     let rebase_size = u32::try_from(rebase.len()).context("Mach-O rebase info exceeds 4 GiB")?;
     let bind_size = u32::try_from(bind.len()).context("Mach-O bind info exceeds 4 GiB")?;
@@ -399,13 +507,7 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
             code_sig_size: layout.code_signature_size,
         },
     };
-    write_header_and_commands(
-        &mut image,
-        &commands,
-        &sections,
-        &text_sections,
-        &data_sections,
-    )?;
+    write_header_and_commands(head, &commands, &sections, &text_sections, &data_sections)?;
     let code_signature = usize::try_from(layout.code_signature)
         .context("Mach-O code-signature offset exceeds usize")?;
     let signature = PendingSignature {
@@ -416,15 +518,13 @@ pub fn emit(input: EmitInput<'_>, phase: &mut dyn FnMut(&str)) -> Result<EmitOut
         exec_limit: text_filesize,
         main_binary: !dylib,
     };
-    image
-        .get(..code_signature + signature.size)
-        .context("Mach-O code signature exceeds the image")?;
+    anyhow::ensure!(
+        code_signature >= image_len
+            && code_signature + signature.size <= image_len + linkedit.len(),
+        "Mach-O code signature exceeds the image"
+    );
     phase("macho-commands");
-    Ok(EmitOutput {
-        image,
-        map,
-        signature,
-    })
+    Ok((linkedit, map, signature))
 }
 
 struct IndirectInputs<'a> {
@@ -632,9 +732,15 @@ impl LinkeditLayout {
     fn append(
         &self,
         image: &mut Vec<u8>,
+        base: usize,
         payload: &LinkeditPayload<'_>,
         file_end: usize,
     ) -> Result<()> {
+        // `image` holds the file from `base`, which is where the link-edit
+        // data starts; offsets below are the file's.
+        let file_end = file_end
+            .checked_sub(base)
+            .context("Mach-O link-edit data precedes the image")?;
         let LinkeditPayload {
             rebase,
             bind,
@@ -657,11 +763,14 @@ impl LinkeditLayout {
         ];
         pieces.sort_by_key(|&(offset, _)| offset);
         image.reserve(file_end.saturating_sub(image.len()));
-        if append_parallel(image, &pieces, file_end)? {
+        if append_parallel(image, base, &pieces, file_end)? {
             return Ok(());
         }
         for (offset, bytes) in pieces {
-            let start = usize::try_from(offset).context("Mach-O linkedit offset exceeds usize")?;
+            let start = usize::try_from(offset)
+                .context("Mach-O linkedit offset exceeds usize")?
+                .checked_sub(base)
+                .context("Mach-O link-edit piece precedes the link-edit data")?;
             let end = start
                 .checked_add(bytes.len())
                 .context("Mach-O linkedit range overflows usize")?;
@@ -722,7 +831,12 @@ impl LinkeditLayout {
 /// image and one another: the link-edit data is new memory, and first
 /// touching 120 MB of it from one thread took 8 ms of a debug link. Returns
 /// false, having written nothing, when the layout is not that simple.
-fn append_parallel(image: &mut Vec<u8>, pieces: &[(u32, &[u8])], file_end: usize) -> Result<bool> {
+fn append_parallel(
+    image: &mut Vec<u8>,
+    file_base: usize,
+    pieces: &[(u32, &[u8])],
+    file_end: usize,
+) -> Result<bool> {
     use rayon::prelude::*;
     use std::mem::MaybeUninit;
     const CHUNK: usize = 1 << 20;
@@ -731,10 +845,15 @@ fn append_parallel(image: &mut Vec<u8>, pieces: &[(u32, &[u8])], file_end: usize
     let mut jobs: Vec<(usize, Option<&[u8]>, usize)> = Vec::new();
     let mut at = base;
     for &(offset, bytes) in pieces {
-        let start = usize::try_from(offset).context("Mach-O linkedit offset exceeds usize")?;
         if bytes.is_empty() {
             continue;
         }
+        let Some(start) = usize::try_from(offset)
+            .context("Mach-O linkedit offset exceeds usize")?
+            .checked_sub(file_base)
+        else {
+            return Ok(false);
+        };
         if start < at {
             return Ok(false);
         }

@@ -217,7 +217,21 @@ fn link_inner(
         })
         .collect::<Result<Vec<_>>>()?;
 
+    // Opened before linking so that emission can write the segments while
+    // the symbol table is still being built. A failed link rolls the
+    // transaction back, which removes it.
+    #[cfg(unix)]
+    let output_file = {
+        let (file, _) = bald_output_io::open_output(output, output_transaction)?;
+        file.set_len(0)
+            .with_context(|| format!("cannot truncate output file {}", output.display()))?;
+        file
+    };
     let options = MachoOpts {
+        #[cfg(unix)]
+        early_output: Some(&output_file),
+        #[cfg(not(unix))]
+        early_output: None,
         warn_unused_dylibs: macho_args.warn_unused_dylibs,
         kind: if macho_args.bundle {
             OutputKind::Bundle
@@ -280,11 +294,14 @@ fn link_inner(
             ));
         }
     }
-    if let (Some(path), Some(map)) = (map_file, linked.map) {
+    if let (Some(path), Some(map)) = (map_file, linked.map.as_ref()) {
         write_artifact(path, map.as_bytes(), output_transaction)
             .with_context(|| format!("cannot write map file {}", path.display()))?;
     }
-    write_signed(output, linked.image, &linked.signature, output_transaction)?;
+    #[cfg(unix)]
+    write_signed(output, &output_file, linked)?;
+    #[cfg(not(unix))]
+    write_signed(output, linked, output_transaction)?;
     timer.phase("macho-write");
     Ok(())
 }
@@ -366,40 +383,68 @@ fn write_dependency_info(
 /// Sign `image` and write it. Only the pages holding the UUID, and the
 /// signature itself, depend on the page hashes, so every other page is
 /// written while the hashes are computed, and those follow.
+/// Complete the signature and write whatever of the image `emit` did not
+/// already write early: the header pages, which hold the UUID, and the
+/// link-edit data, which ends in the signature.
+#[cfg(unix)]
 fn write_signed(
     path: &std::path::Path,
-    mut image: Vec<u8>,
-    signature: &bald_macho_finish_emit::PendingSignature,
+    file: &std::fs::File,
+    linked: macho_layout::LinkedImage,
+) -> Result<()> {
+    use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
+    let macho_layout::LinkedImage {
+        mut image,
+        mut linkedit,
+        early,
+        signature,
+        ..
+    } = linked;
+    let head = early.as_ref().map_or(image.len(), |early| early.start);
+    let [uuid, blob] = signature.deferred(&image);
+    let base = image.len();
+    // Everything but the UUID's pages and the signature is final; write it
+    // while the page hashes are taken.
+    let (written, hashes) = rayon::join(
+        || -> std::io::Result<()> {
+            let end = uuid.start.min(head);
+            file.write_all_at(&image[..end], 0)?;
+            if uuid.end < head {
+                file.write_all_at(&image[uuid.end..head], uuid.end as u64)?;
+            }
+            file.write_all_at(&linkedit[..blob.start - base], base as u64)?;
+            file.write_all_at(&linkedit[blob.end - base..], blob.end as u64)
+        },
+        || bald_macho_finish_emit::signed_page_hashes(&image, &linkedit, &signature, early),
+    );
+    written.with_context(|| format!("cannot write {}", path.display()))?;
+    bald_macho_finish_emit::complete_signature(&mut image, &mut linkedit, &signature, hashes)?;
+    file.write_all_at(&image[uuid.clone()], uuid.start as u64)
+        .and_then(|()| {
+            file.write_all_at(
+                &linkedit[blob.start - base..blob.end - base],
+                blob.start as u64,
+            )
+        })
+        .with_context(|| format!("cannot write {}", path.display()))?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o755))
+        .with_context(|| format!("cannot set permissions on {}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn write_signed(
+    path: &std::path::Path,
+    linked: macho_layout::LinkedImage,
     transaction: &OutputTransaction,
 ) -> Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
-        let (file, _) = bald_output_io::open_output(path, transaction)?;
-        file.set_len(0)
-            .with_context(|| format!("cannot truncate output file {}", path.display()))?;
-        let [uuid, blob] = signature.deferred(&image);
-        let (written, hashes) = rayon::join(
-            || -> std::io::Result<()> {
-                file.write_all_at(&image[..uuid.start], 0)?;
-                file.write_all_at(&image[uuid.end..blob.start], uuid.end as u64)?;
-                file.write_all_at(&image[blob.end..], blob.end as u64)
-            },
-            || bald_macho_sign::page_hashes(signature.signed(&image)),
-        );
-        written.with_context(|| format!("cannot write {}", path.display()))?;
-        bald_macho_finish_emit::complete_signature(&mut image, signature, hashes)?;
-        for range in [uuid, blob] {
-            file.write_all_at(&image[range.clone()], range.start as u64)
-                .with_context(|| format!("cannot write {}", path.display()))?;
-        }
-        file.set_permissions(std::fs::Permissions::from_mode(0o755))
-            .with_context(|| format!("cannot set permissions on {}", path.display()))
-    }
-    #[cfg(not(unix))]
-    {
-        let hashes = bald_macho_sign::page_hashes(signature.signed(&image));
-        bald_macho_finish_emit::complete_signature(&mut image, signature, hashes)?;
-        write_file(path, &image, transaction, OutputMode::Executable)
-    }
+    let macho_layout::LinkedImage {
+        mut image,
+        mut linkedit,
+        signature,
+        ..
+    } = linked;
+    let hashes = bald_macho_finish_emit::signed_page_hashes(&image, &linkedit, &signature, None);
+    bald_macho_finish_emit::complete_signature(&mut image, &mut linkedit, &signature, hashes)?;
+    image.extend_from_slice(&linkedit);
+    write_file(path, &image, transaction, OutputMode::Executable)
 }

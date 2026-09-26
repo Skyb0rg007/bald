@@ -81,7 +81,7 @@ pub fn build(
         .min(file.len());
     build_with_hashes(
         ident,
-        file,
+        file.len(),
         code_limit,
         exec_base,
         exec_limit,
@@ -93,7 +93,7 @@ pub fn build(
 /// `build`, with `hashes` the `page_hashes` of `file` up to `code_limit`.
 pub fn build_with_hashes(
     ident: &str,
-    file: &[u8],
+    file_len: usize,
     code_limit: u64,
     exec_base: u64,
     exec_limit: u64,
@@ -104,11 +104,8 @@ pub fn build_with_hashes(
         u32::try_from(code_limit).context("Mach-O CodeDirectory code limit exceeds 4 GiB")?;
     let code_limit =
         usize::try_from(code_limit).context("Mach-O CodeDirectory code limit exceeds usize")?;
-    if code_limit > file.len() {
-        bail!(
-            "Mach-O CodeDirectory code limit {code_limit} exceeds the {}-byte image",
-            file.len()
-        );
+    if code_limit > file_len {
+        bail!("Mach-O CodeDirectory code limit {code_limit} exceeds the {file_len}-byte image");
     }
     let n_slots = n_code_slots(code_limit_u32.into())?;
     let total = signature_size(ident, n_slots)?;
