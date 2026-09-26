@@ -268,7 +268,9 @@ writes back its dirty pages after the parent has been released:
 | rust-analyzer | 2.11 [2.04, 2.19] | 1.85 [1.82, 1.89] | 1.86 [1.83, 1.88] | 1.88 [1.86, 1.90] |
 | Bald | 1.74 [1.69, 1.75] | 2.75 [2.66, 2.80] | 1.48 [1.44, 1.52] | 2.58 [2.38, 2.67] |
 
-Mach-O on arm64, Bald's median, with Apple `ld` and `ld64.lld` 23.1 over Bald.
+Mach-O on arm64, Bald's median, with Apple `ld` and `ld64.lld` 23.1 over Bald. This
+run shared the machine with a load average near 10, which lengthens every
+linker's times; the ratios come from order-balanced rounds.
 The C++ rows are final links from an LLVM 21 build (clang, lld and libLLVM
 enabled); the Swift row is swift-format's SwiftPM release link. Every output
 was run: clang compiled a program, lld and opt reported their versions,
@@ -282,20 +284,20 @@ clang compiles to the same objects as Apple `ld`'s build of it:
 
 | Program | Bald | Apple `ld` | `ld64.lld` |
 |---|---:|---:|---:|
-| clang 21, RelWithDebInfo | 182 ms | 1.25 [1.22, 1.25] | 2.51 [2.45, 2.55] |
-| lld 21 | 108 ms | 1.23 [1.20, 1.23] | 2.58 [2.53, 2.59] |
-| opt 21 | 98 ms | 1.25 [1.23, 1.25] | 2.58 [2.56, 2.59] |
-| libLLVM.dylib 21 | 132 ms | 1.03 [1.02, 1.04] | 2.40 [2.39, 2.43] |
-| swift-format, release (SwiftPM) | 80 ms | 1.46 [1.43, 1.49] | 2.18 [2.14, 2.25] |
-| ruff, debug | 316 ms | 1.30 [1.23, 1.35] | 2.50 [2.38, 2.57] |
-| ruff, release (ThinLTO) | 99 ms | 1.44 [1.37, 1.56] | 2.46 [2.37, 2.50] |
-| typst, debug | 136 ms | 1.40 [1.35, 1.46] | 2.31 [2.27, 2.36] |
-| typst, release (ThinLTO) | 42 ms | 1.61 [1.58, 1.65] | 2.23 [2.20, 2.25] |
-| Bald, debug | 321 ms | 1.26 [1.24, 1.27] | 2.26 [2.24, 2.30] |
-| rust-analyzer, debug | 310 ms | 1.26 [1.25, 1.27] | 2.47 [2.46, 2.50] |
-| rust-analyzer, release | 82 ms | 1.46 [1.42, 1.50] | 2.33 [2.30, 2.36] |
-| ripgrep, debug | 30 ms | 1.83 [1.79, 1.88] | 2.76 [2.75, 2.79] |
-| ripgrep, release | 15 ms | 2.13 [2.09, 2.15] | 2.72 [2.70, 2.73] |
+| clang 21, RelWithDebInfo | 224 ms | 1.35 [1.17, 1.43] | 2.84 [2.58, 2.94] |
+| lld 21 | 136 ms | 1.26 [1.19, 1.29] | 2.93 [2.78, 3.00] |
+| opt 21 | 123 ms | 1.30 [1.25, 1.33] | 2.93 [2.85, 3.03] |
+| libLLVM.dylib 21 | 178 ms | 1.02 [1.00, 1.12] | 2.56 [2.51, 2.62] |
+| swift-format, release (SwiftPM) | 106 ms | 1.51 [1.49, 1.55] | 2.39 [2.35, 2.43] |
+| ruff, debug | 288 ms | 1.48 [1.40, 1.52] | 2.79 [2.71, 2.90] |
+| ruff, release (ThinLTO) | 96 ms | 1.52 [1.47, 1.55] | 2.69 [2.66, 2.72] |
+| typst, debug | 174 ms | 1.49 [1.45, 1.56] | 2.67 [2.61, 2.73] |
+| typst, release (ThinLTO) | 55 ms | 1.60 [1.57, 1.63] | 2.38 [2.36, 2.41] |
+| Bald, debug | 410 ms | 1.41 [1.34, 1.53] | 2.62 [2.54, 2.70] |
+| rust-analyzer, debug | 406 ms | 1.45 [1.30, 1.51] | 2.80 [2.73, 2.91] |
+| rust-analyzer, release | 105 ms | 1.60 [1.57, 1.64] | 2.74 [2.67, 2.80] |
+| ripgrep, debug | 38 ms | 1.90 [1.83, 1.96] | 3.11 [3.04, 3.15] |
+| ripgrep, release | 20 ms | 2.15 [2.10, 2.19] | 2.91 [2.86, 2.97] |
 
 The 2,000-object synthetic Mach-O corpus above had hidden a large loss here.
 Before this work, Apple `ld` was 3.7 times faster on the Bald debug link:
