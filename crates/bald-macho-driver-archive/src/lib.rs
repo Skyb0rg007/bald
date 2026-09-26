@@ -145,9 +145,15 @@ pub fn load_archive<'link>(
         .into_iter()
         .map(|member| (member.name.to_string(), member.data))
         .collect();
+    // A Rust rlib is a crate on the dependency graph, and a link needs
+    // nearly all of its codegen units (96% of 25,000 members in Bald's debug
+    // link), so scanning its members' symbols before parsing the selected
+    // ones parses them twice. Parse it outright.
+    let rlib = path.extension().is_some_and(|extension| extension == "rlib");
     if bitcode.is_empty()
         && !whole_archive
         && !objc_load
+        && !rlib
         && bald_performance_policy::macho::PRODUCTION.lazy_archive_symbols(macho.len())
     {
         return Ok(LoadedInput::Archive(par_collect_ok(
