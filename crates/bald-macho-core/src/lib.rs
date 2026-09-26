@@ -157,6 +157,23 @@ impl OutputMode {
 /// LC_SOURCE_VERSION: cmd, cmdsize and a packed version.
 pub const SOURCE_VERSION_CMD_SIZE: u32 = 16;
 
+/// Whether Apple `ld` would use chained fixups for this target by
+/// default: from macOS 12 on arm64 and 13 on x86_64, iOS, tvOS and Mac
+/// Catalyst 15, watchOS 8, and on every newer platform. An older dyld
+/// cannot load them.
+pub fn chained_fixups_by_default(arch: Arch, (platform, minos, _): (u32, u32, u32)) -> bool {
+    let major = minos >> 16;
+    match platform {
+        // macOS
+        1 => major >= if arch == Arch::X86_64 { 13 } else { 12 },
+        // iOS, tvOS, Mac Catalyst and their simulators
+        2 | 3 | 6 | 7 | 8 => major >= 15,
+        // watchOS and its simulator
+        4 | 9 => major >= 8,
+        _ => true,
+    }
+}
+
 pub fn entry_candidates(entry: &str) -> Vec<String> {
     if entry.is_empty() {
         ["__start", "_main", "_start", "main"]
@@ -178,6 +195,9 @@ pub struct DylibUse {
     /// `-needed_library`, `-needed-l`, `-needed_framework`: kept even when
     /// `-dead_strip_dylibs` finds nothing used from it.
     pub needed: bool,
+    /// Named only by an object's LC_LINKER_OPTION: loaded only if used, as
+    /// Apple `ld` loads auto-linked libraries.
+    pub autolinked: bool,
 }
 
 /// Header flags and optional load commands chosen on the command line.

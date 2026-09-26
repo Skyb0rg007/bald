@@ -284,8 +284,8 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     .collect(),
             );
         }
-        "-no_fixup_chains" => state.macho.no_fixup_chains = true,
-        "-fixup_chains" => state.macho.no_fixup_chains = false,
+        "-no_fixup_chains" => state.macho.fixup_chains = Some(false),
+        "-fixup_chains" => state.macho.fixup_chains = Some(true),
         "-ignore_optimization_hints" => state.macho.ignore_optimization_hints = true,
         "-rpath" | "--rpath" => state.common.rpath.push(next(arg)?.to_string()),
         // One name at a time, the same lists as the `_list` files.

@@ -306,7 +306,11 @@ fn link_inner(
         demangle: macho_args.demangle,
         platform_version: macho_args.platform_version,
         install_name: soname,
-        chained_fixups: !macho_args.no_fixup_chains,
+        chained_fixups: macho_args.fixup_chains.unwrap_or_else(|| {
+            bald_macho_core::Arch::from_cputype(target_cputype).is_none_or(|arch| {
+                bald_macho_core::chained_fixups_by_default(arch, macho_args.platform_version)
+            })
+        }),
         optimize_hints: !macho_args.ignore_optimization_hints,
         exported_symbols: macho_args.exported_symbols.as_deref(),
         unexported_symbols: macho_args.unexported_symbols.as_deref(),
@@ -386,11 +390,13 @@ fn link_inner(
         named(&macho_args.needed_inputs),
         named(&macho_args.reexport_inputs),
     );
-    let dylib_uses: Vec<bald_macho_core::DylibUse> = (dylib_paths.iter())
-        .map(|(path, _, weak, _)| bald_macho_core::DylibUse {
+    // Those after the explicit ones are auto-linked.
+    let dylib_uses: Vec<bald_macho_core::DylibUse> = (dylib_paths.iter().enumerate())
+        .map(|(index, (path, _, weak, _))| bald_macho_core::DylibUse {
             weak: *weak,
             reexport: reexported.contains(&path.as_path()),
             needed: needed.contains(&path.as_path()),
+            autolinked: index >= explicit_dylibs,
         })
         .collect();
     // The default pool keeps to the performance cores, which suits small

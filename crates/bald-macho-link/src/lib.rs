@@ -131,9 +131,19 @@ pub fn link(
         .map(|&index| dylibs[index].install_name.clone())
         .collect();
     let (mut dylibs, mut dylib_uses, mut import_ordinal) = (dylibs, dylib_uses, import_ordinal);
-    if opts.dead_strip_dylibs {
-        bald_macho_dylib_plan::strip(&unused, &mut dylibs, &mut dylib_uses, &mut import_ordinal);
-    }
+    bald_macho_dylib_plan::weaken_optional(
+        &mut dylib_uses,
+        &import_all,
+        &import_ordinal,
+        &weak_imports,
+    );
+    bald_macho_dylib_plan::strip(
+        &unused,
+        opts.dead_strip_dylibs,
+        &mut dylibs,
+        &mut dylib_uses,
+        &mut import_ordinal,
+    );
     let synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
         sectcreate: opts.sectcreate,
         has_init: opts.init.is_some(),

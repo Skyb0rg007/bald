@@ -41,6 +41,11 @@ pub struct MachoDylib {
     /// 1.0.0 here defeats that check silently.
     pub compatibility_version: u32,
     pub current_version: u32,
+    /// How many of `exports` are the library's own, before those of the
+    /// libraries it re-exports. A library loaded directly binds its own
+    /// symbols rather than an umbrella that re-exports them, as in Apple
+    /// `ld`, where `_objc_msgSend` binds to libobjc, not to Foundation.
+    pub own_exports: usize,
 }
 
 /// A dotted-decimal version (`3`, `1.2`, `1.2.3`) as Mach-O packs it: 16 bits
@@ -192,6 +197,7 @@ fn parse_dylib_bytes_impl(
 
     Ok(MachoDylib {
         install_name,
+        own_exports: exports.len(),
         exports,
         weak_exports,
         reexported,
@@ -597,6 +603,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     Ok(MachoDylib {
         reexported,
         install_name,
+        own_exports: exports.len(),
         exports,
         weak_exports,
         compatibility_version: tbd_compat.unwrap_or(0x1_0000),

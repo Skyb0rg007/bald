@@ -358,7 +358,11 @@ fn chained_fixups_stay_in_writable_segments_and_point_somewhere_real() {
          .globl _rw_ptr\n\
          _rw_ptr: .quad _main\n",
     );
-    let (exe, out) = t.link(&[&o], &["-lSystem", "-L", &format!("{sdk}/usr/lib")]);
+    // Chained fixups explicitly: the default deployment target predates them.
+    let (exe, out) = t.link(
+        &[&o],
+        &["-lSystem", "-L", &format!("{sdk}/usr/lib"), "-fixup_chains"],
+    );
     assert!(
         out.status.success(),
         "bald: {}",

@@ -33,12 +33,25 @@ pub fn plan(
         keep
     });
 
+    // Every dylib's own exports first, then what each re-exports: a
+    // library loaded directly binds its own symbols.
     let mut import_ordinal = FxHashMap::default();
-    for (index, dylib) in dylibs.iter_mut().enumerate() {
-        for name in std::mem::take(&mut dylib.exports) {
-            import_ordinal
-                .entry(names.intern_unchecked(&name))
-                .or_insert(DylibOrdinal::from_load_command_index_unchecked(index));
+    let exports: Vec<Vec<Vec<u8>>> = (dylibs.iter_mut())
+        .map(|dylib| std::mem::take(&mut dylib.exports))
+        .collect();
+    for reexported in [false, true] {
+        for (index, (dylib, exports)) in dylibs.iter().zip(&exports).enumerate() {
+            let own = dylib.own_exports.min(exports.len());
+            let range = if reexported {
+                own..exports.len()
+            } else {
+                0..own
+            };
+            for name in &exports[range] {
+                import_ordinal
+                    .entry(names.intern_unchecked(name))
+                    .or_insert(DylibOrdinal::from_load_command_index_unchecked(index));
+            }
         }
     }
     let loader = DylibOrdinal::from_raw(i64::from(bald_macho::BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE));
@@ -74,21 +87,24 @@ pub fn unused<'a>(
         .collect()
 }
 
-/// `-dead_strip_dylibs`: drop the `unused` dylibs that are neither needed
-/// nor re-exported, renumbering the ordinals of the rest. Apple `ld` keeps
-/// libSystem regardless: its initializers set up the process.
+/// Drop the `unused` dylibs that are neither needed nor re-exported, of
+/// all of them (`-dead_strip_dylibs`) or else just the auto-linked ones,
+/// renumbering the ordinals of the rest. Apple `ld` keeps libSystem
+/// regardless: its initializers set up the process.
 pub fn strip(
     unused: &[usize],
+    all: bool,
     dylibs: &mut Vec<MachoDylib>,
     uses: &mut Vec<DylibUse>,
     import_ordinal: &mut FxHashMap<NameId, DylibOrdinal>,
 ) {
     let dropped: Vec<bool> = (0..dylibs.len())
         .map(|index| {
+            let dylib_use = uses.get(index).copied().unwrap_or_default();
             unused.contains(&index)
-                && !uses
-                    .get(index)
-                    .is_some_and(|dylib_use| dylib_use.needed || dylib_use.reexport)
+                && (all || dylib_use.autolinked)
+                && !dylib_use.needed
+                && !dylib_use.reexport
                 && dylibs[index].install_name != "/usr/lib/libSystem.B.dylib"
         })
         .collect();
@@ -119,4 +135,29 @@ pub fn strip(
     dylibs.retain(|_| kept.next() == Some(true));
     let mut kept = dropped.iter().map(|&drop| !drop);
     uses.retain(|_| kept.next() == Some(true));
+}
+
+/// Load weakly each dylib everything imported from which is a weak import,
+/// as Apple `ld` does: an image that can do without all of a library's
+/// symbols can launch without the library.
+pub fn weaken_optional<'a>(
+    uses: &mut [DylibUse],
+    imports: impl IntoIterator<Item = &'a NameId>,
+    import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
+    weak_imports: &FxHashSet<NameId>,
+) {
+    // Per dylib: whether it has an import, and whether one is strong.
+    let mut imported = vec![(false, false); uses.len()];
+    for name in imports {
+        let Some(ordinal) = import_ordinal.get(name).filter(|ordinal| ordinal.raw() > 0) else {
+            continue;
+        };
+        if let Some(entry) = imported.get_mut(ordinal.raw() as usize - 1) {
+            entry.0 = true;
+            entry.1 |= !weak_imports.contains(name);
+        }
+    }
+    for (dylib_use, (any, strong)) in uses.iter_mut().zip(imported) {
+        dylib_use.weak |= any && !strong;
+    }
 }

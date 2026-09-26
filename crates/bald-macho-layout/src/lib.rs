@@ -280,7 +280,8 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         && objects
             .iter()
             .any(|o| o.cpusubtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E);
-    let chained = mode.has_dyld() && opts.chained_fixups;
+    // arm64e's authenticated pointers exist only as chained fixups.
+    let chained = mode.has_dyld() && (opts.chained_fixups || arm64e);
     let dyld_meta_size = if chained {
         2 * LINKEDIT_DATA_CMD_SIZE
     } else {

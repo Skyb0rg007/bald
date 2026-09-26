@@ -263,6 +263,10 @@ fn keep_imported_exports(
         if row.is_empty() {
             continue;
         }
+        let own = dylib.own_exports;
+        dylib.own_exports = (row[..own.min(row.len())].iter())
+            .filter(|&&id| keep[id as usize])
+            .count();
         let mut position = 0;
         dylib.exports.retain(|_| {
             position += 1;
@@ -283,6 +287,7 @@ mod tests {
             reexported: Vec::new(),
             compatibility_version: 0x1_0000,
             current_version: 0x1_0000,
+            own_exports: exports.len(),
         }
     }
 

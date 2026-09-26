@@ -47,6 +47,9 @@ pub fn load<'link>(
     let explicit_dylibs = state.dylibs.len();
 
     add_autolinked_libraries(input_context, &mut state, &request, target_cputype)?;
+    // Apple ld orders auto-linked dylibs by path, after the explicit ones;
+    // imports bind to the first that exports them.
+    state.dylibs[explicit_dylibs..].sort_by(|a, b| a.0.cmp(&b.0));
     phase("parse");
     let entries = if request.shared || request.options.bundle || request.relocatable {
         Vec::new()

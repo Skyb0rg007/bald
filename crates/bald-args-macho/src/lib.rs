@@ -34,7 +34,9 @@ pub struct MachoArgs {
     pub syslibroot: Option<PathBuf>,
     /// `(platform id, minimum OS, SDK)` in `LC_BUILD_VERSION` encoding.
     pub platform_version: (u32, u32, u32),
-    pub no_fixup_chains: bool,
+    /// `-fixup_chains` / `-no_fixup_chains`, when given; otherwise the
+    /// deployment target decides.
+    pub fixup_chains: Option<bool>,
     /// The `-O<n>` level; ld64 deduplicates from 1.
     pub optimize: u8,
     /// `-deduplicate` / `-no_deduplicate`, when given.
@@ -120,7 +122,7 @@ impl Default for MachoArgs {
             headerpad_max: false,
             syslibroot: None,
             platform_version: (1, 11 << 16, 11 << 16),
-            no_fixup_chains: false,
+            fixup_chains: None,
             optimize: 0,
             deduplicate: None,
             ignore_optimization_hints: false,

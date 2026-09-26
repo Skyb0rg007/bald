@@ -819,3 +819,127 @@ fn executable_without_dylibs_needs_static() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// Chained fixups from macOS 12 on arm64 and 13 on x86_64, as Apple `ld`
+/// chooses them; an older dyld cannot load them. `-fixup_chains` and
+/// `-no_fixup_chains` override.
+#[test]
+fn fixup_format_follows_the_deployment_target() {
+    if !have_tools() {
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let arm = t.cc("main.c", MAIN);
+    let x86 = t.cc_for("x86_64-apple-macos11", "main86.c", MAIN);
+    for (object, arch, version, extra, chained) in [
+        (&arm, "arm64", "11.0", None, false),
+        (&arm, "arm64", "12.0", None, true),
+        (&x86, "x86_64", "12.0", None, false),
+        (&x86, "x86_64", "13.0", None, true),
+        (&arm, "arm64", "11.0", Some("-fixup_chains"), true),
+        (&arm, "arm64", "14.0", Some("-no_fixup_chains"), false),
+    ] {
+        let mut flags = vec![
+            "-arch",
+            arch,
+            "-platform_version",
+            "macos",
+            version,
+            "14.0",
+            "-syslibroot",
+            &sdk,
+            "-lSystem",
+        ];
+        flags.extend(extra);
+        let (exe, output) = t.link(&[object], &flags);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let headers = private_headers(&exe);
+        assert_eq!(
+            headers.contains("LC_DYLD_CHAINED_FIXUPS"),
+            chained,
+            "{arch} {version} {extra:?}"
+        );
+        assert_eq!(headers.contains("LC_DYLD_INFO_ONLY"), !chained);
+    }
+}
+
+/// A dylib everything used from which is a weak import loads weakly, and
+/// an auto-linked dylib nothing is used from is not loaded, as in Apple
+/// `ld`.
+#[test]
+fn optional_and_unused_dylibs() {
+    if !have_tools() {
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    for name in ["opt", "unused"] {
+        let object = t.cc(
+            &format!("{name}.c"),
+            &format!("int {name}_fn(void) {{ return 1; }}"),
+        );
+        let file = format!("lib{name}.dylib");
+        let install = format!("/x/lib{name}.dylib");
+        let (_, output) = t.link_to(
+            &file,
+            &[&object],
+            &[
+                "-arch",
+                "arm64",
+                "-syslibroot",
+                &sdk,
+                "-lSystem",
+                "-dylib",
+                "-install_name",
+                &install,
+            ],
+        );
+        assert!(output.status.success());
+    }
+    let main = t.cc(
+        "main.c",
+        "extern int opt_fn(void) __attribute__((weak_import));
+int main(void) { return opt_fn ? opt_fn() : 0; }",
+    );
+    // An object naming libunused for auto-linking, and nothing from it.
+    let autolink = t.cc_for(
+        "arm64-apple-macos11",
+        "autolink.S",
+        "    .linker_option \"-lunused\"\n    .text\n    .globl _unrelated\n_unrelated:\n    ret\n",
+    );
+    let dir = t.path("");
+    let (exe, output) = t.link(
+        &[&main, &autolink],
+        &[
+            "-arch",
+            "arm64",
+            "-syslibroot",
+            &sdk,
+            "-lSystem",
+            "-L",
+            dir.to_str().unwrap(),
+            "-lopt",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let headers = private_headers(&exe);
+    let weak = headers
+        .split("cmd LC_LOAD_WEAK_DYLIB")
+        .nth(1)
+        .expect(&headers);
+    assert!(weak.contains("/x/libopt.dylib"), "{headers}");
+    assert!(!headers.contains("/x/libunused.dylib"), "{headers}");
+}
