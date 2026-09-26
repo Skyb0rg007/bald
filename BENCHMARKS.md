@@ -284,20 +284,20 @@ clang compiles to the same objects as Apple `ld`'s build of it:
 
 | Program | Bald | Apple `ld` | `ld64.lld` |
 |---|---:|---:|---:|
-| clang 21, RelWithDebInfo | 149 ms | 1.51 [1.50, 1.53] | 3.02 [3.01, 3.04] |
-| lld 21 | 90 ms | 1.48 [1.45, 1.50] | 3.02 [3.00, 3.05] |
-| opt 21 | 82 ms | 1.48 [1.46, 1.49] | 3.05 [3.02, 3.06] |
-| libLLVM.dylib 21 | 108 ms | 1.25 [1.23, 1.26] | 2.90 [2.86, 2.95] |
-| swift-format, release (SwiftPM) | 76 ms | 1.56 [1.53, 1.59] | 2.35 [2.33, 2.39] |
-| ruff, debug | 182 ms | 1.62 [1.61, 1.64] | 3.02 [2.98, 3.05] |
-| ruff, release (ThinLTO) | 65 ms | 1.70 [1.68, 1.71] | 2.65 [2.63, 2.69] |
-| typst, debug | 117 ms | 1.61 [1.58, 1.62] | 2.75 [2.72, 2.78] |
-| typst, release (ThinLTO) | 36 ms | 1.80 [1.73, 1.81] | 2.54 [2.49, 2.56] |
-| Bald, debug | 254 ms | 1.57 [1.56, 1.59] | 2.87 [2.81, 2.89] |
-| rust-analyzer, debug | 255 ms | 1.53 [1.52, 1.55] | 3.04 [3.01, 3.05] |
-| rust-analyzer, release | 69 ms | 1.72 [1.67, 1.73] | 2.75 [2.74, 2.77] |
-| ripgrep, debug | 27 ms | 1.97 [1.92, 1.99] | 3.04 [3.00, 3.09] |
-| ripgrep, release | 15 ms | 2.24 [2.20, 2.25] | 2.84 [2.82, 2.87] |
+| clang 21, RelWithDebInfo | 148 ms | 1.53 [1.52, 1.59] | 3.10 [3.05, 3.17] |
+| lld 21 | 88 ms | 1.51 [1.47, 1.51] | 3.12 [3.11, 3.17] |
+| opt 21 | 78 ms | 1.53 [1.49, 1.55] | 3.14 [3.10, 3.16] |
+| libLLVM.dylib 21 | 105 ms | 1.27 [1.26, 1.29] | 2.96 [2.95, 3.01] |
+| swift-format, release (SwiftPM) | 76 ms | 1.56 [1.54, 1.59] | 2.34 [2.32, 2.37] |
+| ruff, debug | 177 ms | 1.67 [1.66, 1.68] | 3.08 [3.06, 3.12] |
+| ruff, release (ThinLTO) | 65 ms | 1.70 [1.69, 1.71] | 2.69 [2.65, 2.72] |
+| typst, debug | 112 ms | 1.68 [1.67, 1.69] | 2.85 [2.83, 2.88] |
+| typst, release (ThinLTO) | 37 ms | 1.77 [1.75, 1.78] | 2.50 [2.48, 2.53] |
+| Bald, debug | 246 ms | 1.65 [1.63, 1.66] | 2.96 [2.94, 3.00] |
+| rust-analyzer, debug | 246 ms | 1.60 [1.57, 1.63] | 3.18 [3.13, 3.22] |
+| rust-analyzer, release | 70 ms | 1.71 [1.68, 1.72] | 2.72 [2.66, 2.79] |
+| ripgrep, debug | 28 ms | 1.96 [1.94, 1.99] | 3.00 [2.97, 3.06] |
+| ripgrep, release | 15 ms | 2.23 [2.16, 2.24] | 2.81 [2.77, 2.85] |
 
 The 2,000-object synthetic Mach-O corpus above had hidden a large loss here.
 Before this work, Apple `ld` was 3.7 times faster on the Bald debug link:
