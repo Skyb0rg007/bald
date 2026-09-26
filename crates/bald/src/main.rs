@@ -868,6 +868,10 @@ fn link<'arg: 'link, 'link>(
                 why_load: args.macho.why_load,
                 llvm_options: &args.common.llvm_options,
                 options: &args.macho,
+                widen_pool: pool::allows_automatic_route(
+                    execution.runtime.workers,
+                    args.common.threads,
+                ),
             };
             let run = || {
                 bald_macho_driver::link(input_context, cache_commit, diagnostics, request, timer)

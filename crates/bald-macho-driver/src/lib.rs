@@ -36,6 +36,8 @@ pub struct LinkRequest<'view, 'arg> {
     pub why_load: bool,
     pub llvm_options: &'view [String],
     pub options: &'view MachoArgs,
+    /// No thread count was configured, so a large link may use every core.
+    pub widen_pool: bool,
 }
 
 #[cfg(unix)]
@@ -53,6 +55,10 @@ fn ensure_executable(path: &std::path::Path) -> Result<()> {
     }
     Ok(())
 }
+
+/// Loaded input sections from which a link runs on every core; see
+/// `link_inner`.
+const WIDE_POOL_MIN_SECTIONS: usize = 20_000;
 
 pub fn link(
     input_context: &InputContext<'_>,
@@ -92,6 +98,7 @@ fn link_inner(
         why_load,
         llvm_options,
         options: macho_args,
+        widen_pool,
     } = request;
 
     // The null-link proof covers the image, not the requested LTO side file.
@@ -279,14 +286,46 @@ fn link_inner(
     write_dependency_info(macho_args, &paths, output, output_transaction)?;
     timer.phase("dylibs");
     let weak_dylibs: Vec<bool> = dylib_paths.iter().map(|(_, _, weak, _)| *weak).collect();
-    let linked = macho_layout::link(
-        output,
-        &options,
-        objects,
-        dylibs,
-        &weak_dylibs,
-        &mut |phase| timer.phase(phase),
-    )?;
+    // The default pool keeps to the performance cores, which suits small
+    // links (hello world and ripgrep lose 9% on all ten cores of an M4) and
+    // links of a few large objects, whose per-object work leaves a slower
+    // efficiency core as the straggler (rust-analyzer's release link, 6,000
+    // input sections, loses 6%). Links with many sections gain from every
+    // core: libLLVM, clang and opt 5 to 10%. Loading has sized the link;
+    // link the rest on every core.
+    let wide_pool = (widen_pool && cfg!(target_os = "macos"))
+        .then(|| {
+            objects
+                .iter()
+                .map(|object| object.sections.len())
+                .sum::<usize>()
+        })
+        .filter(|&sections| sections >= WIDE_POOL_MIN_SECTIONS)
+        .and_then(|_| {
+            let cores = std::thread::available_parallelism().map_or(1, usize::from);
+            (cores > rayon::current_num_threads())
+                .then(|| {
+                    rayon::ThreadPoolBuilder::new()
+                        .num_threads(cores)
+                        .build()
+                        .ok()
+                })
+                .flatten()
+        });
+    let run = || {
+        macho_layout::link(
+            output,
+            &options,
+            objects,
+            dylibs,
+            &weak_dylibs,
+            &mut |phase| timer.phase(phase),
+        )
+    };
+    let linked = match &wide_pool {
+        Some(pool) => pool.install(run),
+        None => run(),
+    }?;
     for name in &linked.unused_dylibs {
         if explicit_install_names.contains(name) {
             diagnostics.warn(format_args!(
