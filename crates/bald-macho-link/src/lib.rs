@@ -83,6 +83,7 @@ pub fn link(
             dead_strip: opts.dead_strip,
             undefined_dynamic: opts.undefined_dynamic,
             dynamic_lookup: opts.dynamic_lookup,
+            loader_exports: opts.loader_exports,
             aliases: opts.aliases,
             init: opts.init,
         },
@@ -120,19 +121,14 @@ pub fn link(
         import_ordinal: &import_ordinal,
         flat_ok,
     });
-    let unused = bald_macho_prepare::dylibs::unused(dylibs.len(), &import_all, &import_ordinal);
+    let unused = bald_macho_dylib_plan::unused(dylibs.len(), &import_all, &import_ordinal);
     let unused_dylibs = (unused.iter())
         .filter(|_| opts.warn_unused_dylibs)
         .map(|&index| dylibs[index].install_name.clone())
         .collect();
     let (mut dylibs, mut dylib_uses, mut import_ordinal) = (dylibs, dylib_uses, import_ordinal);
     if opts.dead_strip_dylibs {
-        bald_macho_prepare::dylibs::strip(
-            &unused,
-            &mut dylibs,
-            &mut dylib_uses,
-            &mut import_ordinal,
-        );
+        bald_macho_dylib_plan::strip(&unused, &mut dylibs, &mut dylib_uses, &mut import_ordinal);
     }
     let synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
         sectcreate: opts.sectcreate,

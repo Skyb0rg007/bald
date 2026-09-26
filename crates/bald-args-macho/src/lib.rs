@@ -72,6 +72,9 @@ pub struct MachoArgs {
     /// Indices into the inputs of the `-needed_*` and `-reexport_*` ones.
     pub needed_inputs: Vec<usize>,
     pub reexport_inputs: Vec<usize>,
+    /// `-bundle_loader`: the executable that loads the bundle, whose
+    /// exports its imports may bind to.
+    pub bundle_loader: Option<PathBuf>,
 }
 
 impl Default for MachoArgs {
@@ -125,6 +128,7 @@ impl Default for MachoArgs {
             dead_strip_dylibs: false,
             needed_inputs: Vec::new(),
             reexport_inputs: Vec::new(),
+            bundle_loader: None,
         }
     }
 }

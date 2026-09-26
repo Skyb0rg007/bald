@@ -234,6 +234,8 @@ pub const REBASE_OPCODE_DO_REBASE_IMM_TIMES: u8 = 0x50;
 
 pub const BIND_TYPE_POINTER: u8 = 1;
 pub const BIND_SPECIAL_DYLIB_FLAT_LOOKUP: i8 = -2;
+/// Bind to the executable that loads this image (`-bundle_loader`).
+pub const BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE: i8 = -1;
 pub const BIND_OPCODE_DONE: u8 = 0x00;
 pub const BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB: u8 = 0x20;
 pub const BIND_OPCODE_SET_DYLIB_SPECIAL_IMM: u8 = 0x30;

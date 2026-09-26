@@ -1,5 +1,4 @@
 mod atoms;
-pub mod dylibs;
 mod sections;
 mod symbols;
 
@@ -45,6 +44,8 @@ pub struct PrepareOptions<'a> {
     pub undefined_dynamic: bool,
     /// `-U`: names left for dyld to find by flat lookup.
     pub dynamic_lookup: &'a [String],
+    /// `-bundle_loader`: the loading executable's exports.
+    pub loader_exports: &'a [Vec<u8>],
     pub aliases: &'a [(String, String)],
     pub init: Option<&'a str>,
 }
@@ -149,7 +150,12 @@ pub fn prepare<'link>(
     } else {
         b"__mh_execute_header"
     });
-    let dylib_plan = dylibs::plan(dylibs, dylib_uses, opts.dynamic_lookup, &mut names);
+    let dylib_plan = bald_macho_dylib_plan::plan(
+        dylibs,
+        dylib_uses,
+        (opts.loader_exports, opts.dynamic_lookup),
+        &mut names,
+    );
 
     let atoms::Plan { folds, live } = atoms::plan(
         atom_options,

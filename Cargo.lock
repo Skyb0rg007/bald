@@ -2885,6 +2885,7 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-driver-dylibs",
  "bald-macho-driver-load",
+ "bald-macho-dylib",
  "bald-macho-finish-emit",
  "bald-macho-link",
  "bald-macho-load-types",
@@ -3016,6 +3017,18 @@ dependencies = [
  "bald-macho-read",
  "bytemuck",
  "memchr",
+]
+
+[[package]]
+name = "bald-macho-dylib-plan"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-dylib",
+ "bald-macho-ids",
+ "bald-macho-names",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3230,6 +3243,7 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-discover",
  "bald-macho-dylib",
+ "bald-macho-dylib-plan",
  "bald-macho-finish",
  "bald-macho-finish-emit",
  "bald-macho-ids",
@@ -3379,6 +3393,7 @@ dependencies = [
  "bald-macho-coalesce",
  "bald-macho-core",
  "bald-macho-dylib",
+ "bald-macho-dylib-plan",
  "bald-macho-eh-prune",
  "bald-macho-icf",
  "bald-macho-ids",

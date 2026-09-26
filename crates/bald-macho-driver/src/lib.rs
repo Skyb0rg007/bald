@@ -193,6 +193,17 @@ fn link_inner(
 
     paths.extend(parsed_dylibs.dependency_paths);
     let dylibs = parsed_dylibs.dylibs;
+    // -bundle_loader: the bundle may bind to what its loader exports.
+    let loader_exports = match &macho_args.bundle_loader {
+        Some(path) => {
+            let data = bald_input_load::mmap_input(input_context, path)
+                .with_context(|| format!("cannot read -bundle_loader {}", path.display()))?;
+            bald_macho_dylib::parse_loader_bytes(&path.display().to_string(), data, target_cputype)
+                .map_err(bald_error::Error::into_anyhow)?
+                .exports
+        }
+        None => Vec::new(),
+    };
     let explicit_install_names: rustc_hash::FxHashSet<_> = if macho_args.warn_unused_dylibs {
         dylibs
             .iter()
@@ -303,6 +314,7 @@ fn link_inner(
         oso_prefix: oso_prefix.as_deref(),
         dynamic_lookup: &macho_args.dynamic_lookup,
         dead_strip_dylibs: macho_args.dead_strip_dylibs,
+        loader_exports: &loader_exports,
         discard_locals: discard_locals || strip_all,
         icf: match icf {
             IcfArg::None if macho_args.deduplicate.unwrap_or(macho_args.optimize > 0) => {

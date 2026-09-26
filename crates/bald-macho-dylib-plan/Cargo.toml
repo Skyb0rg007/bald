@@ -1,0 +1,15 @@
+[package]
+name = "bald-macho-dylib-plan"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho = { path = "../bald-macho" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-dylib = { path = "../bald-macho-dylib" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-names = { path = "../bald-macho-names" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -425,3 +425,54 @@ fn single_dynamic_lookup_name() {
     let fixups = fixups_text(&exe);
     assert!(fixups.contains("_missing"), "{fixups}");
 }
+
+/// A bundle linked with `-bundle_loader` binds to its loading executable's
+/// exports, which dyld resolves when the executable loads it.
+#[test]
+fn bundle_binds_to_its_loader() {
+    if !can_execute_macho() {
+        eprintln!("skipping: not a macOS arm64 host");
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let host = t.cc(
+        "host.c",
+        r#"#include <dlfcn.h>
+int host_value(void) { return 40; }
+int main(int argc, char **argv) {
+    void *handle = dlopen(argv[1], RTLD_NOW);
+    if (!handle) return 99;
+    int (*plugin)(void) = (int (*)(void))dlsym(handle, "plugin_value");
+    return plugin();
+}"#,
+    );
+    let plugin = t.cc(
+        "plugin.c",
+        "int host_value(void); int plugin_value(void) { return host_value() + 2; }",
+    );
+    let base = ["-arch", "arm64", "-syslibroot", &sdk, "-lSystem"];
+    let mut host_flags = base.to_vec();
+    host_flags.push("-export_dynamic");
+    let (exe, output) = t.link(&[&host], &host_flags);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut bundle_flags = base.to_vec();
+    bundle_flags.extend(["-bundle", "-bundle_loader", exe.to_str().unwrap()]);
+    let (bundle, output) = t.link_to("plugin.bundle", &[&plugin], &bundle_flags);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let status = std::process::Command::new(&exe)
+        .arg(&bundle)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(42));
+}

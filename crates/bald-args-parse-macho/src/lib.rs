@@ -344,6 +344,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-no_uuid" => state.macho.no_uuid = true,
         "-U" => state.macho.dynamic_lookup.push(next(arg)?.to_string()),
         "-dead_strip_dylibs" => state.macho.dead_strip_dylibs = true,
+        "-bundle_loader" => state.macho.bundle_loader = Some(PathBuf::from(next(arg)?)),
         "-no_function_starts" => state.macho.no_function_starts = true,
         _ => return Ok(false),
     }

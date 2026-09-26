@@ -270,6 +270,8 @@ pub struct MachoOpts<'a> {
     pub dynamic_lookup: &'a [String],
     /// `-dead_strip_dylibs`: drop dylibs nothing is imported from.
     pub dead_strip_dylibs: bool,
+    /// `-bundle_loader`: the loading executable's exports.
+    pub loader_exports: &'a [Vec<u8>],
     /// `-oso_prefix`: removed from the front of each debug-map object path.
     pub oso_prefix: Option<&'a str>,
 }

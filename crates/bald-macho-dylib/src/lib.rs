@@ -57,17 +57,35 @@ fn parse_dotted(v: &str) -> Option<u32> {
 }
 
 pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> bald_error::Result<MachoDylib> {
-    parse_dylib_bytes_impl(name, whole, cputype).with_kind(ErrorKind::MalformedInput)
+    parse_dylib_bytes_impl(name, whole, cputype, false).with_kind(ErrorKind::MalformedInput)
 }
 
-fn parse_dylib_bytes_impl(name: &str, whole: &[u8], cputype: i32) -> Result<MachoDylib> {
+/// `parse_dylib_bytes` for a `-bundle_loader`: an executable whose exports
+/// a bundle may bind to.
+pub fn parse_loader_bytes(
+    name: &str,
+    whole: &[u8],
+    cputype: i32,
+) -> bald_error::Result<MachoDylib> {
+    parse_dylib_bytes_impl(name, whole, cputype, true).with_kind(ErrorKind::MalformedInput)
+}
+
+fn parse_dylib_bytes_impl(
+    name: &str,
+    whole: &[u8],
+    cputype: i32,
+    executable: bool,
+) -> Result<MachoDylib> {
     let data = if is_fat(whole) {
         fat_slice(name, whole, cputype)?
     } else {
         whole
     };
-    if filetype(data) != MH_DYLIB {
-        bail!("{name}: not a Mach-O dylib");
+    if filetype(data) != MH_DYLIB && !(executable && filetype(data) == bald_macho::MH_EXECUTE) {
+        bail!(
+            "{name}: not a Mach-O {}",
+            if executable { "executable" } else { "dylib" }
+        );
     }
     // pod_read_unaligned, not from_bytes: a slice of a universal file
     // starts wherever that file's index says, so `data` is no longer
