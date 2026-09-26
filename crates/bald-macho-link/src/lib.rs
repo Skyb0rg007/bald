@@ -84,6 +84,7 @@ pub fn link(
             undefined_dynamic: opts.undefined_dynamic,
             dynamic_lookup: opts.dynamic_lookup,
             loader_exports: opts.loader_exports,
+            why_live: opts.why_live,
             aliases: opts.aliases,
             init: opts.init,
         },
@@ -145,6 +146,7 @@ pub fn link(
         cu_entry_count,
         cu_lsda_count,
         personality_count: pers_names.len(),
+        no_unwind_info: opts.no_compact_unwind,
     })?;
     let ImageLayout {
         text_out,

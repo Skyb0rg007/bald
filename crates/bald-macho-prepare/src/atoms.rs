@@ -15,6 +15,8 @@ pub struct AtomOptions<'a> {
     pub entry: &'a str,
     pub init: Option<&'a str>,
     pub aliases: &'a [(String, String)],
+    /// `-why_live`: symbols to report the reference chains of.
+    pub why_live: &'a [String],
 }
 
 /// What atom splitting yields before names are known: the literal folds,
@@ -93,6 +95,7 @@ pub fn plan(
                     dylib,
                     (names, object_names),
                     edges,
+                    !opts.why_live.is_empty(),
                 ))
             }
             None if !opts.dead_strip => {
@@ -101,6 +104,14 @@ pub fn plan(
             None => None,
         },
     );
+    if let Some(live) = &live
+        && !opts.why_live.is_empty()
+    {
+        eprint!(
+            "{}",
+            bald_macho_why_live::report(objects, live, opts.why_live)
+        );
+    }
     if let Some(live) = &live {
         bald_macho_eh_prune::prune_eh_frame(objects, |atom| live.get(atom).unwrap_or(true));
         rehome_folds(&mut folds, live);

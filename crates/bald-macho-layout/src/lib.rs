@@ -249,7 +249,11 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         } else {
             LINKEDIT_DATA_CMD_SIZE // LC_FUNCTION_STARTS
         },
-        LINKEDIT_DATA_CMD_SIZE, // LC_CODE_SIGNATURE (arm64 is always signed)
+        if opts.header.no_code_signature {
+            0
+        } else {
+            LINKEDIT_DATA_CMD_SIZE // LC_CODE_SIGNATURE
+        },
         match &opts.header.umbrella {
             Some(umbrella) if dylib => command_string_size(umbrella, 12, "umbrella name")?,
             _ => 0,
@@ -555,6 +559,7 @@ mod tests {
         umbrella: None,
         no_uuid: false,
         no_function_starts: false,
+        no_code_signature: false,
     };
 
     fn request<'a>(out_secs: &'a mut [OutSec], headerpad: Option<u64>) -> LayoutRequest<'a> {

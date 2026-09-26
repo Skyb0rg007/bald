@@ -27,6 +27,8 @@ pub struct SyntheticRequest<'a> {
     pub cu_entry_count: usize,
     pub cu_lsda_count: usize,
     pub personality_count: usize,
+    /// `-no_compact_unwind`: no __unwind_info; unwinding uses __eh_frame.
+    pub no_unwind_info: bool,
 }
 
 pub struct SyntheticSections {
@@ -92,6 +94,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         cu_entry_count,
         cu_lsda_count,
         personality_count,
+        no_unwind_info,
     } = request;
     // Each conditional below adds at most one output section, except
     // -sectcreate which adds exactly one per request. Establish the aggregate
@@ -156,7 +159,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, personality_count)?;
     let unwind = add_section_if(
         out_secs,
-        unwind_size > 0,
+        unwind_size > 0 && !no_unwind_info,
         OutSec {
             segname: "__TEXT".into(),
             sectname: "__unwind_info".into(),

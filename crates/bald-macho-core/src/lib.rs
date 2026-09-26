@@ -178,6 +178,8 @@ pub struct HeaderOptions {
     pub no_uuid: bool,
     /// `-no_function_starts`: no LC_FUNCTION_STARTS.
     pub no_function_starts: bool,
+    /// `-no_adhoc_codesign`: no LC_CODE_SIGNATURE, and no signature.
+    pub no_code_signature: bool,
 }
 
 impl HeaderOptions {
@@ -186,6 +188,7 @@ impl HeaderOptions {
         i32::from(dylib && self.umbrella.is_some())
             - i32::from(self.no_uuid)
             - i32::from(self.no_function_starts)
+            - i32::from(self.no_code_signature)
     }
 }
 
@@ -272,6 +275,10 @@ pub struct MachoOpts<'a> {
     pub dead_strip_dylibs: bool,
     /// `-bundle_loader`: the loading executable's exports.
     pub loader_exports: &'a [Vec<u8>],
+    /// `-why_live`: symbols to report the reference chains of.
+    pub why_live: &'a [String],
+    /// `-no_compact_unwind`: no __unwind_info.
+    pub no_compact_unwind: bool,
     /// `-oso_prefix`: removed from the front of each debug-map object path.
     pub oso_prefix: Option<&'a str>,
 }

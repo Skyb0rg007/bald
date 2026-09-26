@@ -476,3 +476,75 @@ int main(int argc, char **argv) {
         .unwrap();
     assert_eq!(status.code(), Some(42));
 }
+
+/// `-no_adhoc_codesign` leaves the image unsigned, ending with its string
+/// table as Apple `ld` ends it, and still gives it a UUID.
+#[test]
+fn unsigned_output() {
+    let Some((_t, exe)) = link(false, &["-no_adhoc_codesign"]) else {
+        return;
+    };
+    let headers = private_headers(&exe);
+    assert!(!headers.contains("LC_CODE_SIGNATURE"), "{headers}");
+    assert!(headers.contains("LC_UUID"), "{headers}");
+    let field = |name: &str| -> u64 {
+        let line = headers
+            .lines()
+            .find(|line| line.trim_start().starts_with(name))
+            .unwrap();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    };
+    let size = std::fs::metadata(&exe).unwrap().len();
+    assert_eq!(size, field("stroff") + field("strsize"));
+}
+
+/// `-why_live` prints, for a symbol dead stripping kept, the references
+/// from a root that kept it; for a dead one, nothing.
+#[test]
+fn why_live_reports_the_reference_chain() {
+    if !have_tools() {
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let object = t.cc(
+        "main.c",
+        "int leaf(void) { return 1; }
+int middle(void) { return leaf() + 1; }
+int dead(void) { return leaf(); }
+int main(void) { return middle(); }",
+    );
+    let flags = [
+        "-arch",
+        "arm64",
+        "-syslibroot",
+        &sdk,
+        "-lSystem",
+        "-dead_strip",
+        "-why_live",
+        "_leaf",
+        "-why_live",
+        "_dead",
+    ];
+    let (_, output) = t.link(&[&object], &flags);
+    assert!(output.status.success());
+    let report = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<&str> = report.lines().collect();
+    assert_eq!(lines.len(), 3, "{report}");
+    assert!(lines[0].starts_with("_leaf from ") && lines[0].ends_with("main.o"));
+    assert!(lines[1].starts_with("  _middle from "));
+    assert!(lines[2].starts_with("    _main from "));
+}
+
+/// `-no_compact_unwind` leaves out __unwind_info.
+#[test]
+fn no_unwind_info() {
+    let Some((_t, exe)) = link(false, &["-no_compact_unwind"]) else {
+        return;
+    };
+    assert!(!private_headers(&exe).contains("__unwind_info"));
+    let (_t, exe) = link(false, &[]).unwrap();
+    assert!(private_headers(&exe).contains("__unwind_info"));
+}

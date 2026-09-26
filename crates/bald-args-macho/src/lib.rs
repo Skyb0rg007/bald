@@ -75,6 +75,12 @@ pub struct MachoArgs {
     /// `-bundle_loader`: the executable that loads the bundle, whose
     /// exports its imports may bind to.
     pub bundle_loader: Option<PathBuf>,
+    /// `-no_adhoc_codesign`: leave the output unsigned.
+    pub no_adhoc_codesign: bool,
+    /// `-why_live`: symbols to report the reference chains of.
+    pub why_live: Vec<String>,
+    /// `-no_compact_unwind`: no __unwind_info.
+    pub no_compact_unwind: bool,
 }
 
 impl Default for MachoArgs {
@@ -129,6 +135,9 @@ impl Default for MachoArgs {
             needed_inputs: Vec::new(),
             reexport_inputs: Vec::new(),
             bundle_loader: None,
+            no_adhoc_codesign: false,
+            why_live: Vec::new(),
+            no_compact_unwind: false,
         }
     }
 }

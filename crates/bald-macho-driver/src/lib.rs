@@ -310,11 +310,14 @@ fn link_inner(
             umbrella: macho_args.umbrella.clone(),
             no_uuid: macho_args.no_uuid,
             no_function_starts: macho_args.no_function_starts,
+            no_code_signature: macho_args.no_adhoc_codesign,
         },
         oso_prefix: oso_prefix.as_deref(),
         dynamic_lookup: &macho_args.dynamic_lookup,
         dead_strip_dylibs: macho_args.dead_strip_dylibs,
         loader_exports: &loader_exports,
+        why_live: &macho_args.why_live,
+        no_compact_unwind: macho_args.no_compact_unwind,
         discard_locals: discard_locals || strip_all,
         icf: match icf {
             IcfArg::None if macho_args.deduplicate.unwrap_or(macho_args.optimize > 0) => {

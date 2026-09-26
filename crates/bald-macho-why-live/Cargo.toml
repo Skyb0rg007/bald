@@ -1,0 +1,12 @@
+[package]
+name = "bald-macho-why-live"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-live = { path = "../bald-macho-live" }
+
+[lints]
+workspace = true

@@ -46,6 +46,8 @@ pub struct PrepareOptions<'a> {
     pub dynamic_lookup: &'a [String],
     /// `-bundle_loader`: the loading executable's exports.
     pub loader_exports: &'a [Vec<u8>],
+    /// `-why_live`: symbols to report the reference chains of.
+    pub why_live: &'a [String],
     pub aliases: &'a [(String, String)],
     pub init: Option<&'a str>,
 }
@@ -124,6 +126,7 @@ pub fn prepare<'link>(
         entry: opts.entry,
         init: opts.init,
         aliases: opts.aliases,
+        why_live: opts.why_live,
     };
     let (object_names, split) = rayon::join(
         || {

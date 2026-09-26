@@ -32,7 +32,14 @@ pub struct LinkeditPayload<'a> {
 }
 
 impl LinkeditLayout {
-    pub fn new(fileoff: u64, payload: &LinkeditPayload<'_>, output: &Path) -> Result<Self> {
+    /// Unless `signed`, the file ends with the string table, as Apple
+    /// `ld -no_adhoc_codesign` ends it, and the signature is empty.
+    pub fn new(
+        fileoff: u64,
+        payload: &LinkeditPayload<'_>,
+        output: &Path,
+        signed: bool,
+    ) -> Result<Self> {
         let LinkeditPayload {
             rebase,
             bind,
@@ -67,16 +74,20 @@ impl LinkeditLayout {
             .unwrap_or("a.out")
             .to_string();
         let string_end = add_payload(strtab_offset, strtab, "string-table")?;
-        let code_signature = string_end
-            .checked_add(15)
-            .map(|offset| offset & !15)
-            .context("Mach-O code-signature offset exceeds u32")?;
-        let slots = bald_macho_sign::n_code_slots(u64::from(code_signature))?;
-        let code_signature_size = u32::try_from(bald_macho_sign::signature_size(
-            &signature_identifier,
-            slots,
-        )?)
-        .context("Mach-O code signature exceeds 4 GiB")?;
+        let (code_signature, code_signature_size) = if signed {
+            let code_signature = string_end
+                .checked_add(15)
+                .map(|offset| offset & !15)
+                .context("Mach-O code-signature offset exceeds u32")?;
+            let slots = bald_macho_sign::n_code_slots(u64::from(code_signature))?;
+            let size = bald_macho_sign::signature_size(&signature_identifier, slots)?;
+            (
+                code_signature,
+                u32::try_from(size).context("Mach-O code signature exceeds 4 GiB")?,
+            )
+        } else {
+            (string_end, 0)
+        };
         let file_end = u64::from(code_signature)
             .checked_add(u64::from(code_signature_size))
             .context("Mach-O file size overflows u64")?;
@@ -406,14 +417,24 @@ mod tests {
 
     #[test]
     fn linkedit_layout_rejects_unencodable_offsets() {
-        let error = LinkeditLayout::new(u64::from(u32::MAX) + 1, &payload(&[]), Path::new("a.out"))
-            .err()
-            .expect("oversized __LINKEDIT offset should fail");
+        let error = LinkeditLayout::new(
+            u64::from(u32::MAX) + 1,
+            &payload(&[]),
+            Path::new("a.out"),
+            true,
+        )
+        .err()
+        .expect("oversized __LINKEDIT offset should fail");
         assert!(error.to_string().contains("offset exceeds u32"), "{error}");
 
-        let error = LinkeditLayout::new(u64::from(u32::MAX), &payload(&[0]), Path::new("a.out"))
-            .err()
-            .expect("overflowing __LINKEDIT payload should fail");
+        let error = LinkeditLayout::new(
+            u64::from(u32::MAX),
+            &payload(&[0]),
+            Path::new("a.out"),
+            true,
+        )
+        .err()
+        .expect("overflowing __LINKEDIT payload should fail");
         assert!(
             error.to_string().contains("rebase offset exceeds u32"),
             "{error}"
@@ -423,7 +444,7 @@ mod tests {
     #[test]
     fn linkedit_writer_checks_the_output_range() {
         let data = [1, 2, 3, 4];
-        let layout = LinkeditLayout::new(0, &payload(&data), Path::new("a.out")).unwrap();
+        let layout = LinkeditLayout::new(0, &payload(&data), Path::new("a.out"), true).unwrap();
         let error = layout.write(&mut [0; 2], &payload(&data)).unwrap_err();
         assert!(error.to_string().contains("exceeds the image"), "{error}");
     }

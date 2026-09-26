@@ -8,13 +8,15 @@ use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_ragged_table::RaggedTable;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub struct LiveSections {
     sections: RaggedTable<bool>,
     /// By name index: whether a live atom or a root names it. `None` when
     /// every global is kept.
     names: Option<Vec<bool>>,
+    /// For `-why_live`: each live atom's first referrer; roots have none.
+    parents: Option<RaggedTable<Option<AtomId>>>,
 }
 
 impl LiveSections {
@@ -25,7 +27,16 @@ impl LiveSections {
                 rows[object][section]
             }),
             names: None,
+            parents: None,
         }
+    }
+
+    /// The atom that first reached `atom`, when parents were recorded.
+    pub fn parent(&self, atom: AtomId) -> Option<AtomId> {
+        let parents = self.parents.as_ref()?;
+        *parents
+            .get(atom.object().index())?
+            .get(atom.section().index())?
     }
 
     /// Whether anything live refers to this name. A common (tentative)
@@ -76,6 +87,7 @@ pub fn compute_with_names(
         keep_all_globals,
         (names, object_names),
         unwind_edges(objects),
+        false,
     )
 }
 
@@ -95,6 +107,7 @@ pub fn compute_with_edges(
     keep_all_globals: bool,
     (names, object_names): (&NameTable, &ObjectNames),
     UnwindEdges(edges): UnwindEdges,
+    record_parents: bool,
 ) -> LiveSections {
     let definitions = graph::definitions(objects, object_names, names.len());
     let roots = roots::collect(
@@ -119,6 +132,7 @@ pub fn compute_with_edges(
         },
         &edges,
         roots,
+        record_parents,
     );
     live.names = (!keep_all_globals).then(|| {
         taken
@@ -158,6 +172,7 @@ fn reachable(
     definitions: &graph::Taken<'_>,
     edges: &RaggedTable<Vec<AtomId>>,
     roots: Vec<AtomId>,
+    record_parents: bool,
 ) -> LiveSections {
     use rayon::prelude::*;
     let mut starts = Vec::with_capacity(edges.row_count() + 1);
@@ -167,6 +182,9 @@ fn reachable(
         atoms += row.len();
     }
     let marks: Vec<AtomicBool> = (0..atoms).map(|_| AtomicBool::new(false)).collect();
+    let parents: Vec<AtomicU64> = (0..if record_parents { atoms } else { 0 })
+        .map(|_| AtomicU64::new(u64::MAX))
+        .collect();
     // Most references are to atoms already claimed; reading first leaves
     // their cache lines shared instead of pulling them to every core.
     let claim = |atom: &AtomId| {
@@ -177,6 +195,11 @@ fn reachable(
         let mut dependencies = edges[atom.object().index()][atom.section().index()].clone();
         graph::add_dependencies(objects, *atom, definitions, object_names, &mut dependencies);
         dependencies.retain(|dependency| claim(dependency));
+        for dependency in dependencies.iter().filter(|_| record_parents) {
+            let at = starts[dependency.object().index()] + dependency.section().index();
+            let packed = (atom.object().index() as u64) << 32 | atom.section().index() as u64;
+            parents[at].store(packed, Ordering::Relaxed);
+        }
         dependencies
     };
     let mut frontier: Vec<AtomId> = roots.into_iter().filter(|root| claim(root)).collect();
@@ -192,6 +215,14 @@ fn reachable(
             marks[starts[object] + section].load(Ordering::Relaxed)
         }),
         names: None,
+        parents: record_parents.then(|| {
+            RaggedTable::from_fn(edges.iter().map(|row| row.len()), |object, section| {
+                let packed = parents[starts[object] + section].load(Ordering::Relaxed);
+                (packed != u64::MAX).then(|| {
+                    AtomId::from_indices_unchecked((packed >> 32) as usize, packed as u32 as usize)
+                })
+            })
+        }),
     }
 }
 
@@ -291,7 +322,7 @@ mod tests {
                 definitions: &definitions,
                 taken: &taken,
             };
-            let live = reachable(&objects, &object_names, &taker, &edges, roots);
+            let live = reachable(&objects, &object_names, &taker, &edges, roots, false);
             // "shared" is defined in sections 3 and 2 here and once in the
             // other object; only the definition resolution chooses, the
             // first (section 3), is reached through the name.

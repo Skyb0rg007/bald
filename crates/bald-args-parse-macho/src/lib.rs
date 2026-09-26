@@ -318,7 +318,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 _ => bail!("-thread_count: expected a positive count, got {value}"),
             }
         }
-        "-adhoc_codesign" => {}
+        "-adhoc_codesign" => state.macho.no_adhoc_codesign = false,
+        "-no_adhoc_codesign" => state.macho.no_adhoc_codesign = true,
+        "-no_compact_unwind" => state.macho.no_compact_unwind = true,
+        "-why_live" => state.macho.why_live.push(next(arg)?.to_string()),
         "-application_extension" => state.macho.app_extension_safe = true,
         "-no_application_extension" => state.macho.app_extension_safe = false,
         "-mark_dead_strippable_dylib" => state.macho.dead_strippable_dylib = true,

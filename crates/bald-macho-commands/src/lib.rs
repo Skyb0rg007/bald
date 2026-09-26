@@ -182,7 +182,9 @@ pub fn write_header_and_commands(
         write_unix_thread(out, &mut offset, header.arch, segments.entry_addr);
     }
 
-    write_code_signature(out, &mut offset, linkedit);
+    if !header.options.no_code_signature {
+        write_code_signature(out, &mut offset, linkedit);
+    }
     if offset != commands_end {
         anyhow::bail!(
             "Mach-O command plan reserved {} bytes, but the writer emitted {}",
@@ -734,6 +736,7 @@ mod tests {
         umbrella: None,
         no_uuid: false,
         no_function_starts: false,
+        no_code_signature: false,
     };
 
     fn static_commands(sizeofcmds: u32) -> CommandInputs<'static> {

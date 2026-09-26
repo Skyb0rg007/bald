@@ -3401,6 +3401,7 @@ dependencies = [
  "bald-macho-literal-fold",
  "bald-macho-live",
  "bald-macho-names",
+ "bald-macho-why-live",
  "rayon",
  "rustc-hash",
 ]
@@ -3541,6 +3542,15 @@ dependencies = [
  "bald-macho-unwind",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-why-live"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-live",
 ]
 
 [[package]]

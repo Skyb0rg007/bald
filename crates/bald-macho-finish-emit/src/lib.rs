@@ -177,7 +177,13 @@ pub fn complete_signature(
 ) -> Result<()> {
     let code_signature = signature.code_signature;
     if let Some(field) = write_uuid(image, &hashes)? {
+        if signature.size == 0 {
+            return Ok(());
+        }
         bald_macho_sign::rehash_pages(image, &mut hashes, field);
+    }
+    if signature.size == 0 {
+        return Ok(());
     }
     let blob = bald_macho_sign::build_with_hashes(
         &signature.identifier,
@@ -396,7 +402,8 @@ fn emit_parts(
         indirect: &[],
         strtab: &[],
     };
-    let before_layout = LinkeditLayout::new(linkedit_fileoff, &before_symtab, output)?;
+    let signed = !options.commands.header.no_code_signature;
+    let before_layout = LinkeditLayout::new(linkedit_fileoff, &before_symtab, output, signed)?;
     let before_pieces = before_layout.pieces(&before_symtab);
     let symtab_at = before_layout.symtab as usize;
     let symtab_page = symtab_at / page_size * page_size;
@@ -489,7 +496,7 @@ fn emit_parts(
             indirect: indirect_bytes,
             strtab: &strtab,
         };
-        let layout = LinkeditLayout::new(linkedit_fileoff, &payload, output)?;
+        let layout = LinkeditLayout::new(linkedit_fileoff, &payload, output, signed)?;
         let file_end =
             usize::try_from(layout.file_end).context("Mach-O output size exceeds usize")?;
         let code_signature = usize::try_from(layout.code_signature)
