@@ -46,10 +46,13 @@ pub struct EmitSymbolOptions<'a> {
     pub exported: Option<&'a [String]>,
     pub unexported: Option<&'a [String]>,
     pub aliases: &'a [(String, String)],
+    /// `-oso_prefix`: removed from the front of each debug-map object path.
+    pub oso_prefix: Option<&'a str>,
 }
 
 #[derive(Clone, Copy)]
 pub struct EmitCommandOptions<'a> {
+    pub header: &'a bald_macho_core::HeaderOptions,
     pub flat_namespace: bool,
     pub compatibility_version: Option<u32>,
     pub current_version: Option<u32>,
@@ -370,6 +373,11 @@ fn emit_parts(
         import_symbols,
         import_ordinals,
     } = dyld;
+    let function_starts = if options.commands.header.no_function_starts {
+        Vec::new()
+    } else {
+        function_starts
+    };
 
     // Given the output, the link-edit data before the symbol table is
     // written, and its pages hashed, while the table is built: it is final,
@@ -424,6 +432,7 @@ fn emit_parts(
             exported: options.symbols.exported,
             unexported: options.symbols.unexported,
             aliases: options.symbols.aliases,
+            oso_prefix: options.symbols.oso_prefix,
         });
         let BuiltSymtab {
             nlists,
@@ -539,6 +548,7 @@ fn emit_parts(
                 compatibility_version: options.commands.compatibility_version,
                 current_version: options.commands.current_version,
                 platform_version: options.commands.platform_version,
+                options: options.commands.header,
                 mode,
                 install_name: &install_name,
                 weak_dylibs,

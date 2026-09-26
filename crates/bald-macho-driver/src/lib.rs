@@ -222,7 +222,26 @@ fn link_inner(
             })?;
             Ok((segment.clone(), section.clone(), data))
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        // -add_empty_section: a section with nothing in it, which the
+        // same path creates as it does any other.
+        .chain(
+            (macho_args.empty_sections.iter())
+                .map(|(segment, section)| (segment.clone(), section.clone(), Vec::new())),
+        )
+        .collect();
+
+    // ld64 reads `-oso_prefix .` as the working directory and its slash.
+    let oso_prefix = match macho_args.oso_prefix.as_deref() {
+        Some(".") => Some(format!(
+            "{}/",
+            std::env::current_dir()
+                .context("cannot resolve -oso_prefix .")?
+                .display()
+        )),
+        other => other.map(str::to_string),
+    };
 
     // Opened before linking so that emission can write the segments while
     // the symbol table is still being built. A failed link rolls the
@@ -273,6 +292,15 @@ fn link_inner(
         strip_debug: strip_debug || strip_all,
         init,
         emit_map: map_file.is_some(),
+        header: bald_macho_core::HeaderOptions {
+            app_extension_safe: macho_args.app_extension_safe,
+            dead_strippable_dylib: macho_args.dead_strippable_dylib,
+            stack_size: macho_args.stack_size.unwrap_or(0),
+            umbrella: macho_args.umbrella.clone(),
+            no_uuid: macho_args.no_uuid,
+            no_function_starts: macho_args.no_function_starts,
+        },
+        oso_prefix: oso_prefix.as_deref(),
         discard_locals: discard_locals || strip_all,
         icf: match icf {
             IcfArg::None if macho_args.deduplicate.unwrap_or(macho_args.optimize > 0) => {

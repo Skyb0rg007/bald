@@ -12,6 +12,7 @@ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-macho = { path = "../bald-args-macho" }
+bald-args-parse-macho = { path = "../bald-args-parse-macho" }
 bald-args-values = { path = "../bald-args-values" }
 
 [lints]

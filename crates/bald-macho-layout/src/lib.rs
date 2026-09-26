@@ -38,6 +38,7 @@ pub struct LayoutOptions<'a> {
     pub headerpad: Option<u64>,
     pub headerpad_max: bool,
     pub segprot: &'a [(String, i32, i32)],
+    pub header: &'a bald_macho_core::HeaderOptions,
 }
 
 pub struct LayoutRequest<'a> {
@@ -238,9 +239,21 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         SYMTAB_CMD_SIZE,
         DYSYMTAB_CMD_SIZE,
         BUILD_VERSION_CMD_SIZE,
-        UUID_CMD_SIZE,
-        LINKEDIT_DATA_CMD_SIZE, // LC_FUNCTION_STARTS
+        if opts.header.no_uuid {
+            0
+        } else {
+            UUID_CMD_SIZE
+        },
+        if opts.header.no_function_starts {
+            0
+        } else {
+            LINKEDIT_DATA_CMD_SIZE // LC_FUNCTION_STARTS
+        },
         LINKEDIT_DATA_CMD_SIZE, // LC_CODE_SIGNATURE (arm64 is always signed)
+        match &opts.header.umbrella {
+            Some(umbrella) if dylib => command_string_size(umbrella, 12, "umbrella name")?,
+            _ => 0,
+        },
     ];
     let mut sizeofcmds = fixed_command_sizes
         .into_iter()
@@ -535,6 +548,15 @@ mod tests {
         }
     }
 
+    static HEADER: bald_macho_core::HeaderOptions = bald_macho_core::HeaderOptions {
+        app_extension_safe: false,
+        dead_strippable_dylib: false,
+        stack_size: 0,
+        umbrella: None,
+        no_uuid: false,
+        no_function_starts: false,
+    };
+
     fn request<'a>(out_secs: &'a mut [OutSec], headerpad: Option<u64>) -> LayoutRequest<'a> {
         LayoutRequest {
             output: Path::new("a.out"),
@@ -546,6 +568,7 @@ mod tests {
                 headerpad,
                 headerpad_max: false,
                 segprot: &[],
+                header: &HEADER,
             },
             objects: &[],
             dylibs: &[],

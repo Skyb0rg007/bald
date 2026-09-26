@@ -94,6 +94,7 @@ fn resolve_input_paths(
                 name,
                 request.lib_dirs,
                 &request.options.syslibroot,
+                request.options.search_dylibs_first,
             )
             .ok_or_else(|| anyhow::anyhow!("library -l{name} not found"))?,
             InputKind::Framework(name) => find_framework(
@@ -266,6 +267,7 @@ fn add_autolinked_libraries<'link>(
                     &flag[2..],
                     request.lib_dirs,
                     &request.options.syslibroot,
+                    request.options.search_dylibs_first,
                 ),
                 _ => None,
             };

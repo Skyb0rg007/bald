@@ -211,6 +211,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-macho",
+ "bald-args-parse-macho",
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
@@ -251,6 +252,17 @@ dependencies = [
  "bald-chroot",
  "bald-layout-control",
  "bald-temporal-profile",
+]
+
+[[package]]
+name = "bald-args-parse-macho"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-macho",
+ "bald-args-script",
+ "bald-args-state",
+ "bald-args-values",
 ]
 
 [[package]]

@@ -45,6 +45,25 @@ pub struct MachoArgs {
     pub why_load: bool,
     /// `-demangle`: render C++ symbol names readably in diagnostics.
     pub demangle: bool,
+    /// `-search_dylibs_first`: look for a `-l` library's dylib in every
+    /// directory before any archive, instead of both per directory.
+    pub search_dylibs_first: bool,
+    /// `-oso_prefix`: removed from the front of each debug-map object path.
+    pub oso_prefix: Option<String>,
+    /// `-add_empty_section`: (segment, section) to create empty.
+    pub empty_sections: Vec<(String, String)>,
+    /// `-application_extension`.
+    pub app_extension_safe: bool,
+    /// `-mark_dead_strippable_dylib`.
+    pub dead_strippable_dylib: bool,
+    /// `-stack_size`: the main thread's stack size, in bytes.
+    pub stack_size: Option<u64>,
+    /// `-umbrella`: the framework this dylib is a subframework of.
+    pub umbrella: Option<String>,
+    /// `-no_uuid`: leave out LC_UUID.
+    pub no_uuid: bool,
+    /// `-no_function_starts`: leave out LC_FUNCTION_STARTS.
+    pub no_function_starts: bool,
 }
 
 impl Default for MachoArgs {
@@ -85,6 +104,15 @@ impl Default for MachoArgs {
             exported_symbols: None,
             why_load: false,
             demangle: false,
+            search_dylibs_first: false,
+            oso_prefix: None,
+            empty_sections: Vec::new(),
+            app_extension_safe: false,
+            dead_strippable_dylib: false,
+            stack_size: None,
+            umbrella: None,
+            no_uuid: false,
+            no_function_starts: false,
         }
     }
 }

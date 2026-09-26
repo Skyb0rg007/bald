@@ -1,6 +1,5 @@
 mod driver;
 mod elf;
-mod macho;
 mod reporting;
 
 use std::path::{Path, PathBuf};
@@ -9,15 +8,14 @@ use anyhow::{Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_args_elf::{Bsymbolic, BuildId, Magic, SectionOrder, UndefAction};
 use bald_args_macho::MachoArgs;
-use bald_args_script::{load_dynamic_list, load_version_script, note_aux_file, read_symbol_list};
+use bald_args_script::{load_dynamic_list, load_version_script, read_symbol_list};
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
     ParseAction,
 };
 use bald_args_values::{
-    check_input_format, fnv1a, parse_address, parse_compress_rule, parse_dylib_version,
-    parse_macho_platform, parse_orphan_handling, parse_prot, parse_section_start, parse_u64,
-    parse_unresolved,
+    check_input_format, parse_address, parse_compress_rule, parse_orphan_handling,
+    parse_section_start, parse_u64, parse_unresolved,
 };
 
 pub struct State<'state, 'arg> {
@@ -36,6 +34,19 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     argv: &mut I,
     state: State<'_, 'arg>,
 ) -> Result<ParseAction> {
+    // ld64's options come first: the generic prefix rules below would
+    // otherwise claim several of them.
+    if bald_args_parse_macho::handle(
+        arg,
+        argv,
+        bald_args_parse_macho::State {
+            common: &mut *state.common,
+            elf_link: &mut *state.elf_link,
+            macho: &mut *state.macho,
+        },
+    )? {
+        return Ok(ParseAction::Handled);
+    }
     let action = driver::handle(
         arg,
         argv,
@@ -48,17 +59,6 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     )?;
     if !matches!(action, ParseAction::Unrecognized) {
         return Ok(action);
-    }
-    if macho::handle(
-        arg,
-        argv,
-        macho::State {
-            common: &mut *state.common,
-            elf_link: &mut *state.elf_link,
-            macho: &mut *state.macho,
-        },
-    )? {
-        return Ok(ParseAction::Handled);
     }
     if elf::handle(
         arg,

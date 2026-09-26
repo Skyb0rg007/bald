@@ -285,6 +285,10 @@ name = "macho_swift_inputs"
 path = "tests/macho/swift_inputs.rs"
 
 [[test]]
+name = "macho_ld64_options"
+path = "tests/macho/ld64_options.rs"
+
+[[test]]
 name = "macho_runtime"
 path = "tests/macho/runtime.rs"
 

@@ -39,6 +39,13 @@ pub const MH_DYLDLINK: u32 = 0x4;
 pub const MH_TWOLEVEL: u32 = 0x80;
 pub const MH_WEAK_DEFINES: u32 = 0x0000_8000;
 pub const MH_PIE: u32 = 0x0020_0000;
+/// A dylib with no LC_REEXPORT_DYLIB, so dyld need not look for one.
+pub const MH_NO_REEXPORTED_DYLIBS: u32 = 0x0010_0000;
+/// `-mark_dead_strippable_dylib`: a client that uses nothing from this
+/// dylib may drop its load command.
+pub const MH_DEAD_STRIPPABLE_DYLIB: u32 = 0x0040_0000;
+/// `-application_extension`: the image uses only extension-safe API.
+pub const MH_APP_EXTENSION_SAFE: u32 = 0x0200_0000;
 /// The image contains thread-local variable descriptors. dyld only walks
 /// `__DATA,__thread_vars` and installs the real accessor when this is set;
 /// without it every descriptor keeps the `__tlv_bootstrap` placeholder, which
@@ -72,6 +79,8 @@ pub const LC_LOAD_WEAK_DYLIB: u32 = 0x18 | LC_REQ_DYLD;
 /// starts with `@rpath`. Required by anything that ships its libraries beside
 /// itself, which on macOS is most of it.
 pub const LC_RPATH: u32 = 0x1c | LC_REQ_DYLD;
+/// `-umbrella`: the framework this dylib is a subframework of.
+pub const LC_SUB_FRAMEWORK: u32 = 0x12;
 pub const LC_UNIXTHREAD: u32 = 0x5;
 pub const LC_MAIN: u32 = 0x28 | LC_REQ_DYLD;
 pub const LC_DYLD_INFO: u32 = 0x22;

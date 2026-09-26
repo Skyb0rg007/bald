@@ -173,6 +173,7 @@ pub fn link(
             headerpad: opts.headerpad,
             headerpad_max: opts.headerpad_max,
             segprot: opts.segprot,
+            header: &opts.header,
         },
         objects: &objects,
         dylibs: &dylibs,
@@ -288,8 +289,10 @@ pub fn link(
                         exported: opts.exported_symbols,
                         unexported: opts.unexported_symbols,
                         aliases: opts.aliases,
+                        oso_prefix: opts.oso_prefix,
                     },
                     commands: EmitCommandOptions {
+                        header: &opts.header,
                         flat_namespace: opts.flat_namespace,
                         compatibility_version: opts.compatibility_version,
                         current_version: opts.current_version,

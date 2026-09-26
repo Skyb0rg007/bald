@@ -142,9 +142,14 @@ fn debug_object<'data>(
 ) -> Result<Vec<Event<'data>>> {
     let source = bald_macho_debug::dwarf_source_path(object).unwrap_or_else(|| object.name.clone());
     let mut events = vec![symbol(Name::Owned(source), N_SO, 0, 0)];
-    let object_path = oso_paths
+    let mut object_path = oso_paths
         .resolve(&object.name)
         .with_context(|| format!("cannot resolve debug object path {}", object.name))?;
+    if let Some(prefix) = input.oso_prefix
+        && let Some(rest) = object_path.strip_prefix(prefix)
+    {
+        object_path = rest.to_string();
+    }
     events.push(Event::Symbol {
         name: Name::Owned(object_path),
         n_type: N_OSO,
@@ -235,7 +240,11 @@ pub(crate) fn local_symbols<'data>(
             continue;
         }
         let section_id = object.sym_sect[symbol_index];
-        if hidden && symbol.is_weak_def() && !is_chosen(input, object_id, symbol_index, section_id)
+        // An external made local, by its visibility or an export list, is
+        // listed once, as the copy resolution chose.
+        if symbol.is_ext()
+            && symbol.is_weak_def()
+            && !is_chosen(input, object_id, symbol_index, section_id)
         {
             continue;
         }
@@ -246,12 +255,17 @@ pub(crate) fn local_symbols<'data>(
         let address = input.out_secs[placement.out_sec.index()].addr
             + placement.offset
             + (symbol.n_value - input_section.addr);
-        // A private extern ends up local, as "was a private external".
+        // An external ends up local as "was a private external", whether
+        // its visibility or an export list hid it.
         events.push(symbol_named(
             input,
             object_id,
             symbol_index,
-            if hidden { N_SECT | N_PEXT } else { N_SECT },
+            if symbol.is_ext() {
+                N_SECT | N_PEXT
+            } else {
+                N_SECT
+            },
             output_section_number(input, placement.out_sec)?,
             address,
         ));

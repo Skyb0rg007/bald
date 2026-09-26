@@ -22,11 +22,15 @@ pub fn default_lto_library() -> Option<std::path::PathBuf> {
 }
 
 /// Resolve `-l<name>` to a file, or None.
+/// Resolve `-l<name>`: in each directory, a dylib (or its stub), then an
+/// archive. With `dylibs_first` (`-search_dylibs_first`), every directory
+/// is searched for a dylib before any is searched for an archive.
 pub fn find_lib(
     input_context: &InputContext<'_>,
     name: &str,
     lib_dirs: &[std::path::PathBuf],
     syslibroot: &Option<std::path::PathBuf>,
+    dylibs_first: bool,
 ) -> Option<std::path::PathBuf> {
     let root = syslibroot
         .clone()
@@ -35,16 +39,21 @@ pub fn find_lib(
         .iter()
         .map(|d| root.join(d))
         .collect();
-    for dir in search_dirs(syslibroot, lib_dirs)
-        .iter()
-        .chain(defaults.iter())
-    {
-        for ext in ["dylib", "tbd", "a"] {
-            let p = dir.join(format!("lib{name}.{ext}"));
-            if p.exists() {
-                return Some(p);
+    let dirs = search_dirs(syslibroot, lib_dirs);
+    let passes: &[&[&str]] = if dylibs_first {
+        &[&["dylib", "tbd"], &["a"]]
+    } else {
+        &[&["dylib", "tbd", "a"]]
+    };
+    for extensions in passes {
+        for dir in dirs.iter().chain(defaults.iter()) {
+            for ext in *extensions {
+                let p = dir.join(format!("lib{name}.{ext}"));
+                if p.exists() {
+                    return Some(p);
+                }
+                cache::note_miss(input_context.cache_recorder(), &p);
             }
-            cache::note_miss(input_context.cache_recorder(), &p);
         }
     }
     None

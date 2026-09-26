@@ -5,9 +5,10 @@ use bald_macho::{
     BuildVersionCommand, DyldInfoCommand, DylibCommand, DylinkerCommand, DysymtabCommand,
     EntryPointCommand, LC_BUILD_VERSION, LC_CODE_SIGNATURE, LC_DYLD_CHAINED_FIXUPS,
     LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO_ONLY, LC_DYSYMTAB, LC_FUNCTION_STARTS, LC_ID_DYLIB,
-    LC_LOAD_DYLINKER, LC_MAIN, LC_SEGMENT_64, LC_SYMTAB, LC_UNIXTHREAD, LC_UUID,
-    LinkeditDataCommand, MH_BUNDLE, MH_DYLDLINK, MH_DYLIB, MH_EXECUTE, MH_HAS_TLV_DESCRIPTORS,
-    MH_MAGIC_64, MH_NOUNDEFS, MH_PIE, MH_TWOLEVEL, MH_WEAK_DEFINES, MachHeader64, S_THREAD_LOCAL_VARIABLES,
+    LC_LOAD_DYLINKER, LC_MAIN, LC_SEGMENT_64, LC_SUB_FRAMEWORK, LC_SYMTAB, LC_UNIXTHREAD, LC_UUID,
+    LinkeditDataCommand, MH_APP_EXTENSION_SAFE, MH_BUNDLE, MH_DEAD_STRIPPABLE_DYLIB, MH_DYLDLINK,
+    MH_DYLIB, MH_EXECUTE, MH_HAS_TLV_DESCRIPTORS, MH_MAGIC_64, MH_NO_REEXPORTED_DYLIBS,
+    MH_NOUNDEFS, MH_PIE, MH_TWOLEVEL, MH_WEAK_DEFINES, MachHeader64, S_THREAD_LOCAL_VARIABLES,
     SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, UUID_CMD_SIZE, VM_PROT_EXECUTE,
     VM_PROT_READ, to_name16,
 };
@@ -67,6 +68,7 @@ pub struct CommandHeader<'a> {
     pub cputype: i32,
     pub cpusubtype: i32,
     pub arch: Arch,
+    pub options: &'a bald_macho_core::HeaderOptions,
 }
 
 pub struct CommandSegments {
@@ -150,12 +152,28 @@ pub fn write_header_and_commands(
     write_dyld_commands(out, &mut offset, header, linkedit);
     write_symbol_commands(out, &mut offset, linkedit);
     write_dylib_identity(out, &mut offset, header)?;
+    if matches!(header.mode, OutputMode::Dylib)
+        && let Some(umbrella) = &header.options.umbrella
+    {
+        let cmdsize = validate_command_string(umbrella, 12, "umbrella name")?;
+        put(out, &mut offset, &LC_SUB_FRAMEWORK.to_le_bytes());
+        put(out, &mut offset, &cmdsize.to_le_bytes());
+        put(out, &mut offset, &12u32.to_le_bytes());
+        put_padded_string(
+            out,
+            &mut offset,
+            umbrella.as_bytes(),
+            usize::try_from(cmdsize).expect("command size fits usize") - 12,
+        );
+    }
 
     if header.mode.is_dylib_like() {
         write_dependencies(out, &mut offset, header);
     }
 
-    write_function_starts(out, &mut offset, linkedit);
+    if !header.options.no_function_starts {
+        write_function_starts(out, &mut offset, linkedit);
+    }
     write_uuid_and_build_version(out, &mut offset, header);
 
     if header.mode.is_dynamic_executable() {
@@ -190,8 +208,23 @@ fn build_mach_header(
     let has_tlv = out_secs
         .iter()
         .any(|section| section.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES);
+    let dylib = matches!(header.mode, OutputMode::Dylib);
     let tlv_flag = if has_tlv { MH_HAS_TLV_DESCRIPTORS } else { 0 }
-        | if header.weak_defines { MH_WEAK_DEFINES } else { 0 };
+        | if header.weak_defines {
+            MH_WEAK_DEFINES
+        } else {
+            0
+        }
+        | if dylib && header.options.app_extension_safe {
+            MH_APP_EXTENSION_SAFE
+        } else {
+            0
+        }
+        | if dylib && header.options.dead_strippable_dylib {
+            MH_DEAD_STRIPPABLE_DYLIB
+        } else {
+            0
+        };
 
     // The historical command counts assumed one data segment. The signed
     // adjustment also handles images with no data segment at all.
@@ -212,15 +245,22 @@ fn build_mach_header(
     } else {
         MH_TWOLEVEL
     };
+    let noundefs = if header.flat_namespace && linkedit.nundef > 0 {
+        0
+    } else {
+        MH_NOUNDEFS
+    };
 
     let (filetype, flags, ncmds) = match header.mode {
         OutputMode::Dylib | OutputMode::Bundle => {
             let bundle = header.mode.is_bundle();
-            let flags = if linkedit.nundef == 0 {
-                MH_NOUNDEFS | MH_DYLDLINK | two_level
-            } else {
-                MH_DYLDLINK | two_level
-            } | tlv_flag;
+            // Only a flat-namespace image has undefined symbols in ld64's
+            // sense: two-level imports each name the dylib to find them in.
+            let flags = MH_DYLDLINK
+                | two_level
+                | noundefs
+                | tlv_flag
+                | if dylib { MH_NO_REEXPORTED_DYLIBS } else { 0 };
             (
                 if bundle { MH_BUNDLE } else { MH_DYLIB },
                 flags,
@@ -236,7 +276,7 @@ fn build_mach_header(
         }
         OutputMode::DynamicExecutable => (
             MH_EXECUTE,
-            MH_DYLDLINK | two_level | MH_PIE | tlv_flag,
+            MH_DYLDLINK | two_level | noundefs | MH_PIE | tlv_flag,
             adjust(
                 13u32
                     .checked_add(u32::from(header.chained))
@@ -247,6 +287,9 @@ fn build_mach_header(
         ),
         OutputMode::StaticExecutable => (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, adjust(11)?),
     };
+    let ncmds = ncmds
+        .checked_add_signed(header.options.command_count_change(dylib))
+        .context("Mach-O load-command count exceeds u32")?;
 
     Ok(MachHeader64 {
         magic: MH_MAGIC_64,
@@ -510,9 +553,11 @@ fn write_function_starts(out: &mut [u8], offset: &mut usize, linkedit: &CommandL
 }
 
 fn write_uuid_and_build_version(out: &mut [u8], offset: &mut usize, header: &CommandHeader<'_>) {
-    put(out, offset, &LC_UUID.to_le_bytes());
-    put(out, offset, &UUID_CMD_SIZE.to_le_bytes());
-    put(out, offset, &[0; 16]);
+    if !header.options.no_uuid {
+        put(out, offset, &LC_UUID.to_le_bytes());
+        put(out, offset, &UUID_CMD_SIZE.to_le_bytes());
+        put(out, offset, &[0; 16]);
+    }
 
     let (platform, minos, sdk) = header.platform_version;
     let command = BuildVersionCommand {
@@ -552,7 +597,7 @@ fn write_dynamic_executable_commands(
         cmd: LC_MAIN,
         cmdsize: MAIN_CMD_SIZE,
         entryoff: segments.entry_addr - segments.base,
-        stacksize: 0,
+        stacksize: header.options.stack_size,
     };
     put(out, offset, bytemuck::bytes_of(&main));
     write_dependencies(out, offset, header);
@@ -678,6 +723,15 @@ pub fn write_segment_with_sects(
 mod tests {
     use super::*;
 
+    static NO_OPTIONS: bald_macho_core::HeaderOptions = bald_macho_core::HeaderOptions {
+        app_extension_safe: false,
+        dead_strippable_dylib: false,
+        stack_size: 0,
+        umbrella: None,
+        no_uuid: false,
+        no_function_starts: false,
+    };
+
     fn static_commands(sizeofcmds: u32) -> CommandInputs<'static> {
         CommandInputs {
             header: CommandHeader {
@@ -696,6 +750,7 @@ mod tests {
                 cputype: Arch::X86_64.cputype(),
                 cpusubtype: Arch::X86_64.cpusubtype(),
                 arch: Arch::X86_64,
+                options: &NO_OPTIONS,
             },
             segments: CommandSegments {
                 sizeofcmds,

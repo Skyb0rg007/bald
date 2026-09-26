@@ -46,6 +46,8 @@ pub struct SymtabInputs<'a> {
     // -alias: (existing symbol, new name). Each becomes a second external
     // entry at the same address, so both names resolve to one definition.
     pub aliases: &'a [(String, String)],
+    /// `-oso_prefix`: removed from the front of each debug-map object path.
+    pub oso_prefix: Option<&'a str>,
 }
 
 pub struct BuiltSymtab {

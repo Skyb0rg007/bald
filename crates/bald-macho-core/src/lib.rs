@@ -150,6 +150,32 @@ impl OutputMode {
     }
 }
 
+/// Header flags and optional load commands chosen on the command line.
+#[derive(Clone, Default)]
+pub struct HeaderOptions {
+    /// `-application_extension`: MH_APP_EXTENSION_SAFE.
+    pub app_extension_safe: bool,
+    /// `-mark_dead_strippable_dylib`: MH_DEAD_STRIPPABLE_DYLIB.
+    pub dead_strippable_dylib: bool,
+    /// `-stack_size`: LC_MAIN's stack size; 0 keeps the system default.
+    pub stack_size: u64,
+    /// `-umbrella`: LC_SUB_FRAMEWORK, naming the umbrella framework.
+    pub umbrella: Option<String>,
+    /// `-no_uuid`: no LC_UUID.
+    pub no_uuid: bool,
+    /// `-no_function_starts`: no LC_FUNCTION_STARTS.
+    pub no_function_starts: bool,
+}
+
+impl HeaderOptions {
+    /// Load commands these add to the fixed set, less those they remove.
+    pub fn command_count_change(&self, dylib: bool) -> i32 {
+        i32::from(dylib && self.umbrella.is_some())
+            - i32::from(self.no_uuid)
+            - i32::from(self.no_function_starts)
+    }
+}
+
 pub struct MachoOpts<'a> {
     pub kind: OutputKind,
     pub warn_unused_dylibs: bool,
@@ -226,6 +252,9 @@ pub struct MachoOpts<'a> {
     pub init: Option<&'a str>,
     /// Whether the finished image should also render an ld64-format link map.
     pub emit_map: bool,
+    pub header: HeaderOptions,
+    /// `-oso_prefix`: removed from the front of each debug-map object path.
+    pub oso_prefix: Option<&'a str>,
 }
 
 /// One output segment: a named, page-aligned span holding some of the output
