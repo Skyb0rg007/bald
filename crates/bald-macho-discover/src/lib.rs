@@ -130,7 +130,10 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
             .enumerate()
             .map(|(object_index, obj)| {
                 let object_id = ObjectId::from_usize_unchecked(object_index);
-                let mut known: FxHashMap<NameId, (bool, bool)> = FxHashMap::default();
+                // Per name: eligibility, and the events already emitted. Only
+                // an object's first event of each kind for a name can change
+                // the merge below, whose order is that of first events.
+                let mut known: FxHashMap<NameId, (bool, bool, u8)> = FxHashMap::default();
                 let mut events = Vec::new();
                 for (section_index, sec) in obj.sections.iter().enumerate() {
                     if !ordinary_section_live(object_index, section_index, sec) {
@@ -157,18 +160,29 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         // twice, N_SECT and N_UNDF, and dyld was asked to bind a
                         // name the image itself defines — which is why rustc could
                         // not load a bald-linked proc-macro dylib.
-                        let (importable, objc_stub) =
-                            *known.entry(name).or_insert_with(|| eligibility(name));
-                        if objc_stub && r.r_type() == ARM64_RELOC_BRANCH26 {
-                            events.push((name, ImportEvent::ObjcStub));
+                        let entry = known.entry(name).or_insert_with(|| {
+                            let (importable, objc_stub) = eligibility(name);
+                            (importable, objc_stub, 0)
+                        });
+                        let (importable, objc_stub, emitted) = *entry;
+                        let event = if objc_stub && r.r_type() == ARM64_RELOC_BRANCH26 {
+                            Some(ImportEvent::ObjcStub)
                         } else if importable {
-                            let event = match import_ref_kind(arch, r.r_type()) {
+                            Some(match import_ref_kind(arch, r.r_type()) {
                                 Some(ImportRef::Call) => ImportEvent::Call,
                                 Some(ImportRef::Got) => ImportEvent::Got,
                                 // UNSIGNED etc: bound directly in place.
                                 None => ImportEvent::Bound,
-                            };
-                            events.push((name, event));
+                            })
+                        } else {
+                            None
+                        };
+                        if let Some(event) = event {
+                            let bit = 1u8 << (event as u8);
+                            if emitted & bit == 0 {
+                                entry.2 |= bit;
+                                events.push((name, event));
+                            }
                         }
                     }
                 }
@@ -375,143 +389,120 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let mut pers_idx: FxHashMap<NameId, PersonalityId> = FxHashMap::default();
     let mut cu_entry_count = 0usize;
     let mut cu_lsda_count = 0usize;
-    for (oi, obj) in objects.iter().enumerate() {
-        let object_id = ObjectId::from_usize_unchecked(oi);
-        for sec in &obj.sections {
-            if sec.sectname != "__compact_unwind" {
-                continue;
-            }
-            // Only the records whose FUNCTION survives. The section is sized
-            // from this count before layout and filled afterwards, and
-            // `write_unwind_info` already drops an entry whose function has
-            // no placement — so counting every record reserved space for
-            // functions that were dead-stripped and left it as padding.
-            // On a Rust link that was 18 KB reserved against ld64's 6 KB,
-            // most of the difference being nothing at all.
-            //
-            // A record's function is the relocation at offset 0 of its
-            // 32-byte entry. Anything that cannot be resolved counts as live:
-            // the reservation must never be short.
-            let record_count = sec.size / 32;
-            // Only filtered, multi-record sections need repeated lookups.
-            // Index their function relocations once. Reverse traversal keeps
-            // the first relocation at a duplicate offset, matching `find`.
-            let function_relocs = (live.is_some() && record_count > 1).then(|| {
-                let mut indexed = vec![None; record_count as usize];
-                for r in sec.relocs.iter().rev() {
-                    let at = r.r_address as u64;
-                    if at.is_multiple_of(32) && at / 32 < record_count {
-                        indexed[(at / 32) as usize] = Some(r);
-                    }
-                }
-                indexed
-            });
-            let record_live = |at: u64| -> bool {
-                let relocation = match &function_relocs {
-                    Some(indexed) => indexed[(at / 32) as usize],
-                    None => sec.relocs.iter().find(|r| r.r_address as u64 == at),
-                };
-                let Some(r) = relocation else {
-                    return true;
-                };
-                let target_section = if r.is_extern() {
-                    let symbol_id = SymbolId::from_raw(r.symbolnum());
-                    let Some(sym) = obj.symbols.get(symbol_id.index()) else {
-                        return true;
-                    };
-                    if !sym.is_defined_sect() {
-                        return true;
-                    }
-                    let Some(&section) = obj.sym_sect.get(symbol_id.index()) else {
-                        return true;
-                    };
-                    section
-                } else {
-                    match InputSectionId::from_macho_ordinal(r.symbolnum()) {
-                        Some(section) => section,
-                        None => return true,
-                    }
-                };
-                live.is_none_or(|sections| {
-                    sections
-                        .get(AtomId::new(object_id, target_section))
-                        .unwrap_or(true)
-                })
-            };
-            // Repeated relocation searches grow quadratically with the
-            // number of records in this section. When dead stripping is off,
-            // the complete range is live and needs neither searches nor a
-            // hash set. Keep the existing path for single-record sections.
-            let all_records_live = live.is_none() && record_count > 1;
-            let live_records = (!all_records_live).then(|| {
-                let mut records = rustc_hash::FxHashSet::default();
-                for k in 0..record_count {
-                    if record_live(k * 32) {
-                        records.insert(k * 32);
-                    }
-                }
-                records
-            });
-            cu_entry_count += live_records
-                .as_ref()
-                .map_or(record_count as usize, |records| records.len());
-            for r in &sec.relocs {
-                let within = (r.r_address as u64) % 32;
-                let record = (r.r_address as u64) - within;
-                if record / 32 >= record_count
-                    || live_records
-                        .as_ref()
-                        .is_some_and(|records| !records.contains(&record))
-                {
+    // Each object's live compact-unwind records, counted, and the
+    // personalities they name, first uses in order, found in parallel; the
+    // personalities are then merged in object order.
+    let unwind_scans: Vec<(usize, usize, Vec<(NameId, SymbolId)>)> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(oi, obj)| {
+            let object_id = ObjectId::from_usize_unchecked(oi);
+            let mut entries = 0usize;
+            let mut lsdas = 0usize;
+            let mut personalities: Vec<(NameId, SymbolId)> = Vec::new();
+            for sec in &obj.sections {
+                if sec.sectname != "__compact_unwind" {
                     continue;
                 }
-                if within == 24 {
-                    cu_lsda_count += 1; // lsda field
-                } else if within == 16 && r.is_extern() {
-                    // personality field: a personality function referenced
-                    // through the GOT (imported, or flat for a dylib).
-                    let symbol_id = SymbolId::from_raw(r.symbolnum());
-                    let sym = &obj.symbols[symbol_id.index()];
-                    let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
-                    if !has_dyld || pers_idx.contains_key(&name) {
+                let record_count = (sec.size / 32) as usize;
+                // Each record's function relocation, the first in the list.
+                let mut function = vec![None; record_count];
+                for r in sec.relocs.iter().rev() {
+                    let at = r.r_address as u64;
+                    if at.is_multiple_of(32) && ((at / 32) as usize) < record_count {
+                        function[(at / 32) as usize] = Some(r);
+                    }
+                }
+                let record_live = |record: usize| -> bool {
+                    let Some(live) = live else {
+                        return true;
+                    };
+                    let Some(r) = function[record] else {
+                        return true;
+                    };
+                    let target_section = if r.is_extern() {
+                        let symbol_id = SymbolId::from_raw(r.symbolnum());
+                        let Some(sym) = obj.symbols.get(symbol_id.index()) else {
+                            return true;
+                        };
+                        if !sym.is_defined_sect() {
+                            return true;
+                        }
+                        let Some(&section) = obj.sym_sect.get(symbol_id.index()) else {
+                            return true;
+                        };
+                        section
+                    } else {
+                        match InputSectionId::from_macho_ordinal(r.symbolnum()) {
+                            Some(section) => section,
+                            None => return true,
+                        }
+                    };
+                    live.get(AtomId::new(object_id, target_section))
+                        .unwrap_or(true)
+                };
+                let live_records: Vec<bool> = (0..record_count).map(record_live).collect();
+                entries += live_records.iter().filter(|&&live| live).count();
+                for r in &sec.relocs {
+                    let within = (r.r_address as u64) % 32;
+                    let record = ((r.r_address as u64) / 32) as usize;
+                    if record >= record_count || !live_records[record] {
                         continue;
                     }
-                    if !sym.is_defined_sect()
-                        && !globals.contains_key(&name)
-                        && import_ord_of(name).is_some()
-                    {
-                        import_all.insert(name);
-                        pers_idx
-                            .insert(name, PersonalityId::from_usize_unchecked(pers_names.len()));
-                        pers_names.push(name);
-                        add_got(name, &mut got_names, &mut seen_got);
-                    } else if sym.is_defined_sect() || globals.contains_key(&name) {
-                        // Defined in this image rather than imported, which is
-                        // where every Rust link lands: _rust_eh_personality
-                        // comes out of libstd, not a dylib. Requiring an import
-                        // ordinal here left the personality array empty, and an
-                        // __unwind_info with no personalities gives the unwinder
-                        // nothing to ask about a handler — catch_unwind then
-                        // fails phase 1 outright ("failed to initiate panic,
-                        // error 3"). The array holds image offsets of pointer
-                        // slots, so a local definition still needs one.
-                        pers_idx
-                            .insert(name, PersonalityId::from_usize_unchecked(pers_names.len()));
-                        pers_names.push(name);
-                        if let std::collections::hash_map::Entry::Vacant(slot) =
-                            local_got_idx.entry(name)
-                        {
-                            slot.insert(LocalGotSlotId::from_usize_unchecked(
-                                local_got_names.len(),
-                            ));
-                            local_got_names.push(name);
-                            local_got_def.push(sym.is_defined_sect().then(|| Def::Section {
-                                obj: object_id,
-                                sect: obj.sym_sect[symbol_id.index()],
-                                value: sym.n_value,
-                            }));
+                    if within == 24 {
+                        lsdas += 1; // lsda field
+                    } else if within == 16 && r.is_extern() {
+                        let symbol_id = SymbolId::from_raw(r.symbolnum());
+                        let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
+                        if !personalities.iter().any(|&(known, _)| known == name) {
+                            personalities.push((name, symbol_id));
                         }
                     }
+                }
+            }
+            (entries, lsdas, personalities)
+        })
+        .collect();
+    for (oi, (entries, lsdas, personalities)) in unwind_scans.into_iter().enumerate() {
+        cu_entry_count += entries;
+        cu_lsda_count += lsdas;
+        let obj = &objects[oi];
+        let object_id = ObjectId::from_usize_unchecked(oi);
+        for (name, symbol_id) in personalities {
+            // personality field: a personality function referenced
+            // through the GOT (imported, or flat for a dylib).
+            let sym = &obj.symbols[symbol_id.index()];
+            if !has_dyld || pers_idx.contains_key(&name) {
+                continue;
+            }
+            if !sym.is_defined_sect()
+                && !globals.contains_key(&name)
+                && import_ord_of(name).is_some()
+            {
+                import_all.insert(name);
+                pers_idx.insert(name, PersonalityId::from_usize_unchecked(pers_names.len()));
+                pers_names.push(name);
+                add_got(name, &mut got_names, &mut seen_got);
+            } else if sym.is_defined_sect() || globals.contains_key(&name) {
+                // Defined in this image rather than imported, which is
+                // where every Rust link lands: _rust_eh_personality
+                // comes out of libstd, not a dylib. Requiring an import
+                // ordinal here left the personality array empty, and an
+                // __unwind_info with no personalities gives the unwinder
+                // nothing to ask about a handler — catch_unwind then
+                // fails phase 1 outright ("failed to initiate panic,
+                // error 3"). The array holds image offsets of pointer
+                // slots, so a local definition still needs one.
+                pers_idx.insert(name, PersonalityId::from_usize_unchecked(pers_names.len()));
+                pers_names.push(name);
+                if let std::collections::hash_map::Entry::Vacant(slot) = local_got_idx.entry(name) {
+                    slot.insert(LocalGotSlotId::from_usize_unchecked(local_got_names.len()));
+                    local_got_names.push(name);
+                    local_got_def.push(sym.is_defined_sect().then(|| Def::Section {
+                        obj: object_id,
+                        sect: obj.sym_sect[symbol_id.index()],
+                        value: sym.n_value,
+                    }));
                 }
             }
         }
