@@ -24,7 +24,7 @@ fn local_pointer_relocation_is_not_treated_as_a_symbol() {
          .globl _main\n\
          _main: mov w0, #0\n ret\n",
     );
-    let (_, output) = t.link(&[&object], &[]);
+    let (_, output) = t.link(&[&object], &["-static"]);
     assert!(
         output.status.success(),
         "bald: {}",
@@ -194,7 +194,7 @@ fn subtractor_pairs_apply_the_stored_addend() {
          .globl _main\n\
          _main: mov w0, #0\n ret\n",
     );
-    let (exe, out) = t.link(&[&o], &[]);
+    let (exe, out) = t.link(&[&o], &["-static"]);
     assert!(
         out.status.success(),
         "bald: {}",
@@ -531,7 +531,7 @@ fn weak_definition_yields_to_strong_in_either_order() {
         ),
     ] {
         let refs: Vec<&Path> = objs.to_vec();
-        let (exe, out) = t.link_to(&format!("{label}.out"), &refs, &[]);
+        let (exe, out) = t.link_to(&format!("{label}.out"), &refs, &["-static"]);
         assert!(
             out.status.success(),
             "{label}: bald refused a weak/strong pair: {}",

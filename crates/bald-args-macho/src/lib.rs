@@ -85,6 +85,8 @@ pub struct MachoArgs {
     pub no_compact_unwind: bool,
     /// `-pagezero_size`: an executable's __PAGEZERO size.
     pub pagezero_size: Option<u64>,
+    /// `-source_version`, packed as LC_SOURCE_VERSION holds it.
+    pub source_version: u64,
 }
 
 impl Default for MachoArgs {
@@ -144,6 +146,7 @@ impl Default for MachoArgs {
             why_live: Vec::new(),
             no_compact_unwind: false,
             pagezero_size: None,
+            source_version: 0,
         }
     }
 }

@@ -1398,7 +1398,9 @@ fn compatibility_flags_are_classified_by_effect() {
         // What bald's ppc32 target does anyway.
         "--secure-plt",
     ] {
-        t.link_ok(&[flag]);
+        // -static: on a Mach-O host the object is Mach-O, and an executable
+        // that links no dylib must say it is static.
+        t.link_ok(&[flag, "-static"]);
     }
     for flag in [
         "--warn-backrefs",
@@ -1407,7 +1409,7 @@ fn compatibility_flags_are_classified_by_effect() {
         "--long-plt",
         "--bss-plt",
     ] {
-        let (_, out) = t.link(&[flag]);
+        let (_, out) = t.link(&[flag, "-static"]);
         assert!(
             !out.status.success(),
             "{flag} was silently accepted even though Bald does not implement it"

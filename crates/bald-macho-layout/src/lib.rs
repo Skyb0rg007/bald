@@ -239,6 +239,8 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         SYMTAB_CMD_SIZE,
         DYSYMTAB_CMD_SIZE,
         BUILD_VERSION_CMD_SIZE,
+        bald_macho_core::SOURCE_VERSION_CMD_SIZE,
+        LINKEDIT_DATA_CMD_SIZE, // LC_DATA_IN_CODE
         if opts.header.no_uuid {
             0
         } else {
@@ -571,6 +573,7 @@ mod tests {
         no_function_starts: false,
         no_code_signature: false,
         pagezero_size: None,
+        source_version: 0,
     };
 
     fn request<'a>(out_secs: &'a mut [OutSec], headerpad: Option<u64>) -> LayoutRequest<'a> {

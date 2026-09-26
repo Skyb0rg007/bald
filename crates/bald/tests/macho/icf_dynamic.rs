@@ -206,8 +206,8 @@ fn icf_safe_folds_nothing_on_macho() {
     // linker did.
     std::fs::create_dir_all(t.path("p")).unwrap();
     std::fs::create_dir_all(t.path("s")).unwrap();
-    let (plain, o1) = t.link_to("p/x.out", &objs, &[]);
-    let (safe, o2) = t.link_to("s/x.out", &objs, &["--icf=safe"]);
+    let (plain, o1) = t.link_to("p/x.out", &objs, &["-static"]);
+    let (safe, o2) = t.link_to("s/x.out", &objs, &["--icf=safe", "-static"]);
     assert!(o1.status.success() && o2.status.success(), "bald failed");
     assert_eq!(
         std::fs::read(&plain).unwrap(),
@@ -798,7 +798,7 @@ fn segments_keep_file_and_vm_offsets_in_lockstep() {
          void *ptr_bss[512];\n\
          int _start(void){ return init_data[0] + big_bss[7] + (ptr_bss[3] != 0); }\n",
     );
-    let (exe, out) = t.link(&[&o], &[]);
+    let (exe, out) = t.link(&[&o], &["-static"]);
     assert!(
         out.status.success(),
         "bald: {}",

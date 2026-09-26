@@ -3,20 +3,20 @@
 use anyhow::{Context, Result};
 use bald_macho::{
     BuildVersionCommand, DyldInfoCommand, DylibCommand, DylinkerCommand, DysymtabCommand,
-    EntryPointCommand, LC_BUILD_VERSION, LC_CODE_SIGNATURE, LC_DYLD_CHAINED_FIXUPS,
-    LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO_ONLY, LC_DYSYMTAB, LC_FUNCTION_STARTS, LC_ID_DYLIB,
-    LC_LOAD_DYLINKER, LC_MAIN, LC_SEGMENT_64, LC_SUB_FRAMEWORK, LC_SYMTAB, LC_UNIXTHREAD, LC_UUID,
-    LinkeditDataCommand, MH_APP_EXTENSION_SAFE, MH_BUNDLE, MH_DEAD_STRIPPABLE_DYLIB, MH_DYLDLINK,
-    MH_DYLIB, MH_EXECUTE, MH_HAS_TLV_DESCRIPTORS, MH_MAGIC_64, MH_NO_REEXPORTED_DYLIBS,
-    MH_NOUNDEFS, MH_PIE, MH_TWOLEVEL, MH_WEAK_DEFINES, MachHeader64, S_THREAD_LOCAL_VARIABLES,
-    SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, UUID_CMD_SIZE, VM_PROT_EXECUTE,
-    VM_PROT_READ, to_name16,
+    EntryPointCommand, LC_BUILD_VERSION, LC_CODE_SIGNATURE, LC_DATA_IN_CODE,
+    LC_DYLD_CHAINED_FIXUPS, LC_DYLD_EXPORTS_TRIE, LC_DYLD_INFO_ONLY, LC_DYSYMTAB,
+    LC_FUNCTION_STARTS, LC_ID_DYLIB, LC_LOAD_DYLINKER, LC_MAIN, LC_SEGMENT_64, LC_SOURCE_VERSION,
+    LC_SUB_FRAMEWORK, LC_SYMTAB, LC_UNIXTHREAD, LC_UUID, LinkeditDataCommand,
+    MH_APP_EXTENSION_SAFE, MH_BUNDLE, MH_DEAD_STRIPPABLE_DYLIB, MH_DYLDLINK, MH_DYLIB, MH_EXECUTE,
+    MH_HAS_TLV_DESCRIPTORS, MH_MAGIC_64, MH_NO_REEXPORTED_DYLIBS, MH_NOUNDEFS, MH_PIE, MH_TWOLEVEL,
+    MH_WEAK_DEFINES, MachHeader64, S_THREAD_LOCAL_VARIABLES, SECTION_TYPE, Section64,
+    SegmentCommand64, SymtabCommand, UUID_CMD_SIZE, VM_PROT_EXECUTE, VM_PROT_READ, to_name16,
 };
 use bald_macho_core::{
     ARM_THREAD_STATE64, ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE,
-    DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode, SYMTAB_CMD_SIZE,
-    SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT, command_string_size, put,
-    put_load_dylib_kind, put_rpath,
+    DYSYMTAB_CMD_SIZE, LINKEDIT_DATA_CMD_SIZE, MAIN_CMD_SIZE, OutSec, OutputMode,
+    SOURCE_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, SegOut, X86_THREAD_STATE64, X86_THREAD_STATE64_COUNT,
+    command_string_size, put, put_load_dylib_kind, put_rpath,
 };
 use bald_macho_ids::OutputSectionId;
 
@@ -98,6 +98,8 @@ pub struct CommandLinkedit {
     pub chained_size: u32,
     pub func_starts_off: u32,
     pub func_starts_size: u32,
+    pub data_in_code_off: u32,
+    pub data_in_code_size: u32,
     pub symoff: u32,
     pub nsyms: u32,
     /// Locals come first in the symbol table; LC_DYSYMTAB's ranges
@@ -174,6 +176,16 @@ pub fn write_header_and_commands(
     if !header.options.no_function_starts {
         write_function_starts(out, &mut offset, linkedit);
     }
+    put(
+        out,
+        &mut offset,
+        bytemuck::bytes_of(&LinkeditDataCommand {
+            cmd: LC_DATA_IN_CODE,
+            cmdsize: LINKEDIT_DATA_CMD_SIZE,
+            dataoff: linkedit.data_in_code_off,
+            datasize: linkedit.data_in_code_size,
+        }),
+    );
     write_uuid_and_build_version(out, &mut offset, header);
 
     if header.mode.is_dynamic_executable() {
@@ -271,7 +283,7 @@ fn build_mach_header(
                 if bundle { MH_BUNDLE } else { MH_DYLIB },
                 flags,
                 adjust(
-                    11u32
+                    13u32
                         .checked_sub(u32::from(bundle))
                         .and_then(|count| count.checked_add(u32::from(header.chained)))
                         .and_then(|count| count.checked_add(dependency_count))
@@ -284,14 +296,14 @@ fn build_mach_header(
             MH_EXECUTE,
             MH_DYLDLINK | two_level | noundefs | MH_PIE | tlv_flag,
             adjust(
-                13u32
+                15u32
                     .checked_add(u32::from(header.chained))
                     .and_then(|count| count.checked_add(dependency_count))
                     .and_then(|count| count.checked_add(rpath_count))
                     .context("Mach-O load-command count exceeds u32")?,
             )?,
         ),
-        OutputMode::StaticExecutable => (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, adjust(11)?),
+        OutputMode::StaticExecutable => (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, adjust(13)?),
     };
     let ncmds = ncmds
         .checked_add_signed(header.options.command_count_change(dylib))
@@ -576,6 +588,9 @@ fn write_uuid_and_build_version(out: &mut [u8], offset: &mut usize, header: &Com
         ntools: 0,
     };
     put(out, offset, bytemuck::bytes_of(&command));
+    put(out, offset, &LC_SOURCE_VERSION.to_le_bytes());
+    put(out, offset, &SOURCE_VERSION_CMD_SIZE.to_le_bytes());
+    put(out, offset, &header.options.source_version.to_le_bytes());
 }
 
 fn write_dynamic_executable_commands(
@@ -739,6 +754,7 @@ mod tests {
         no_function_starts: false,
         no_code_signature: false,
         pagezero_size: None,
+        source_version: 0,
     };
 
     fn static_commands(sizeofcmds: u32) -> CommandInputs<'static> {
@@ -785,6 +801,8 @@ mod tests {
                 chained_size: 0,
                 func_starts_off: 0,
                 func_starts_size: 0,
+                data_in_code_off: 0,
+                data_in_code_size: 0,
                 symoff: 0,
                 nsyms: 0,
                 nlocal: 0,
@@ -802,11 +820,11 @@ mod tests {
 
     #[test]
     fn writes_and_counts_static_x86_commands() {
-        const COMMAND_BYTES: u32 = 584;
+        const COMMAND_BYTES: u32 = 616;
         let mut output = vec![0u8; 32 + usize::try_from(COMMAND_BYTES).unwrap()];
         write_header_and_commands(&mut output, &static_commands(COMMAND_BYTES), &[], &[], &[])
             .unwrap();
-        assert_eq!(u32::from_le_bytes(output[16..20].try_into().unwrap()), 10);
+        assert_eq!(u32::from_le_bytes(output[16..20].try_into().unwrap()), 12);
         assert_eq!(
             u32::from_le_bytes(output[20..24].try_into().unwrap()),
             COMMAND_BYTES
@@ -815,9 +833,9 @@ mod tests {
 
     #[test]
     fn rejects_short_or_mismatched_command_regions() {
-        const COMMAND_BYTES: u32 = 584;
+        const COMMAND_BYTES: u32 = 616;
         let error = write_header_and_commands(
-            &mut vec![0u8; 615],
+            &mut vec![0u8; 647],
             &static_commands(COMMAND_BYTES),
             &[],
             &[],

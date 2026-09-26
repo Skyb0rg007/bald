@@ -173,14 +173,7 @@ fn oso_prefix_trims_object_paths() {
     let prefix = format!("{}/", t.dir.path().display());
     let (exe, output) = t.link(
         &[&object],
-        &[
-            "-arch",
-            "arm64",
-            "-undefined",
-            "dynamic_lookup",
-            "-oso_prefix",
-            &prefix,
-        ],
+        &["-arch", "arm64", "-static", "-oso_prefix", &prefix],
     );
     assert!(
         output.status.success(),
@@ -232,8 +225,7 @@ fn search_dylibs_first_prefers_any_dylib() {
         let mut flags = vec![
             "-arch",
             "arm64",
-            "-undefined",
-            "dynamic_lookup",
+            "-static",
             "-L",
             archive_dir.to_str().unwrap(),
             "-L",
@@ -720,4 +712,110 @@ fn hidden_archive_symbols() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(!exports_text(&exe).contains("_lib_fn"));
+}
+
+/// LC_SOURCE_VERSION carries `-source_version`, 0 without it, as Apple
+/// `ld` writes it; LC_DATA_IN_CODE is always present.
+#[test]
+fn source_version_and_data_in_code_commands() {
+    let Some((_t, exe)) = link(false, &["-source_version", "1.2.3.4.5"]) else {
+        return;
+    };
+    let headers = private_headers(&exe);
+    assert!(headers.contains("cmd LC_SOURCE_VERSION"), "{headers}");
+    assert!(headers.contains("version 1.2.3.4.5"), "{headers}");
+    assert!(headers.contains("cmd LC_DATA_IN_CODE"), "{headers}");
+    let (_t, exe) = link(false, &[]).unwrap();
+    assert!(private_headers(&exe).contains("version 0.0"));
+}
+
+/// An input's data-in-code ranges reach the output at their new offsets,
+/// less those in atoms dead stripping dropped, as ld64 carries them.
+#[test]
+fn data_in_code_entries_follow_their_code() {
+    if !have_tools() {
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let object = t.cc_for(
+        "x86_64-apple-macos11",
+        "dic.S",
+        "    .text
+    .globl _main
+_main:
+    xorl %eax, %eax
+    ret
+    .data_region jt32
+    .long 1
+    .long 2
+    .end_data_region
+    .globl _dead
+_dead:
+    ret
+    .data_region jt8
+    .byte 7
+    .end_data_region
+    .subsections_via_symbols
+",
+    );
+    let base = ["-arch", "x86_64", "-syslibroot", &sdk, "-lSystem"];
+    for (extra, entries) in [(&[][..], 2), (&["-dead_strip"][..], 1)] {
+        let (exe, output) = t.link(&[&object], &[&base[..], extra].concat());
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let headers = private_headers(&exe);
+        let command = headers.split("cmd LC_DATA_IN_CODE").nth(1).expect(&headers);
+        assert!(
+            command.contains(&format!("datasize {}", entries * 8)),
+            "{extra:?}: {command}"
+        );
+        // The first range starts 3 bytes into _main (after xor and ret).
+        let dataoff: u64 = (command.lines())
+            .find_map(|line| line.trim().strip_prefix("dataoff "))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let data = std::fs::read(&exe).unwrap();
+        let first = u64::from(le32(&data, dataoff as usize));
+        let main = sym_addr(&exe, "_main");
+        let text = headers.split("sectname __text").nth(1).unwrap();
+        // Addresses print in hex, file offsets in decimal.
+        let field = |name: &str| {
+            let value = (text.lines())
+                .find_map(|line| line.trim().strip_prefix(name))
+                .unwrap()
+                .trim();
+            match value.strip_prefix("0x") {
+                Some(hex) => u64::from_str_radix(hex, 16).unwrap(),
+                None => value.parse().unwrap(),
+            }
+        };
+        assert_eq!(first, main - field("addr ") + field("offset ") + 3);
+    }
+}
+
+/// An executable that links no dylib is static only when asked, as Apple
+/// `ld` requires.
+#[test]
+fn executable_without_dylibs_needs_static() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc("main.c", "int main(void) { return 0; }");
+    let (_, output) = t.link(&[&object], &["-arch", "arm64"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("-static"));
+    let (_, output) = t.link(&[&object], &["-arch", "arm64", "-static"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

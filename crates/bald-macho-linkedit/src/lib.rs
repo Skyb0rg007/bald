@@ -10,6 +10,7 @@ pub struct LinkeditLayout {
     pub chained: u32,
     pub export: u32,
     pub function_starts: u32,
+    pub data_in_code: u32,
     pub symtab: u32,
     pub indirect: u32,
     pub strtab: u32,
@@ -26,6 +27,7 @@ pub struct LinkeditPayload<'a> {
     pub chained: &'a [u8],
     pub export: &'a [u8],
     pub function_starts: &'a [u8],
+    pub data_in_code: &'a [u8],
     pub symtab: &'a [u8],
     pub indirect: &'a [u8],
     pub strtab: &'a [u8],
@@ -46,6 +48,7 @@ impl LinkeditLayout {
             chained,
             export,
             function_starts,
+            data_in_code,
             symtab,
             indirect,
             strtab,
@@ -64,8 +67,9 @@ impl LinkeditLayout {
         let chained_offset = add_payload(bind_offset, bind, "bind")?;
         let export_offset = add_payload(chained_offset, chained, "chained-fixup")?;
         let function_starts_offset = add_payload(export_offset, export, "export")?;
-        let symtab_offset =
+        let data_in_code_offset =
             add_payload(function_starts_offset, function_starts, "function-starts")?;
+        let symtab_offset = add_payload(data_in_code_offset, data_in_code, "data-in-code")?;
         let indirect_offset = add_payload(symtab_offset, symtab, "symbol-table")?;
         let strtab_offset = add_payload(indirect_offset, indirect, "indirect-symbol")?;
         let signature_identifier = output
@@ -97,6 +101,7 @@ impl LinkeditLayout {
             chained: chained_offset,
             export: export_offset,
             function_starts: function_starts_offset,
+            data_in_code: data_in_code_offset,
             symtab: symtab_offset,
             indirect: indirect_offset,
             strtab: strtab_offset,
@@ -115,13 +120,14 @@ impl LinkeditLayout {
     /// space: zeroing the whole region first, only to overwrite it, was
     /// most of this step on a 180 MB image.
     /// Each piece of `payload` at its file offset, in file order.
-    pub fn pieces<'a>(&self, payload: &LinkeditPayload<'a>) -> [(usize, &'a [u8]); 8] {
+    pub fn pieces<'a>(&self, payload: &LinkeditPayload<'a>) -> [(usize, &'a [u8]); 9] {
         [
             (self.rebase as usize, payload.rebase),
             (self.bind as usize, payload.bind),
             (self.chained as usize, payload.chained),
             (self.export as usize, payload.export),
             (self.function_starts as usize, payload.function_starts),
+            (self.data_in_code as usize, payload.data_in_code),
             (self.symtab as usize, payload.symtab),
             (self.indirect as usize, payload.indirect),
             (self.strtab as usize, payload.strtab),
@@ -146,6 +152,7 @@ impl LinkeditLayout {
             chained,
             export,
             function_starts,
+            data_in_code,
             symtab,
             indirect,
             strtab,
@@ -156,6 +163,7 @@ impl LinkeditLayout {
             (self.chained, *chained),
             (self.export, *export),
             (self.function_starts, *function_starts),
+            (self.data_in_code, *data_in_code),
             (self.symtab, *symtab),
             (self.indirect, *indirect),
             (self.strtab, *strtab),
@@ -199,6 +207,7 @@ impl LinkeditLayout {
             chained,
             export,
             function_starts,
+            data_in_code,
             symtab,
             indirect,
             strtab,
@@ -209,6 +218,7 @@ impl LinkeditLayout {
             (self.chained, chained),
             (self.export, export),
             (self.function_starts, function_starts),
+            (self.data_in_code, data_in_code),
             (self.symtab, symtab),
             (self.indirect, indirect),
             (self.strtab, strtab),
@@ -396,6 +406,7 @@ mod tests {
             chained: &[],
             export: &[],
             function_starts: &[],
+            data_in_code: &[],
             symtab: &[],
             indirect: &[],
             strtab: &[],

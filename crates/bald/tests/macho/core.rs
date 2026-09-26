@@ -14,7 +14,7 @@ fn arm64_static_headers_and_symbols() {
         "p.c",
         "int g=5; static int sq(int x){return x*x;} int _start(void){return sq(6)+g;}",
     );
-    let (exe, out) = t.link(&[&o], &[]);
+    let (exe, out) = t.link(&[&o], &["-static"]);
     assert!(
         out.status.success(),
         "bald: {}",
@@ -67,7 +67,7 @@ fn arm64_branch_and_page_relocations_resolve() {
         "p.c",
         "int g=5; static int sq(int x){return x*x;} int _start(void){return sq(6)+g;}",
     );
-    let (exe, out) = t.link(&[&o], &[]);
+    let (exe, out) = t.link(&[&o], &["-static"]);
     assert!(
         out.status.success(),
         "{}",
@@ -99,7 +99,7 @@ fn arm64_adrp_targets_data_page() {
     }
     let t = Md::new();
     let o = t.cc("p.c", "int g=5; int _start(void){return g;}");
-    let (exe, out) = t.link(&[&o], &[]);
+    let (exe, out) = t.link(&[&o], &["-static"]);
     assert!(
         out.status.success(),
         "{}",
@@ -796,7 +796,7 @@ fn adhoc_code_signature_is_well_formed() {
     }
     let t = Md::new();
     let o = t.cc("p.c", "int g=5; int _start(void){return g;}");
-    let (exe, out) = t.link(&[&o], &[]);
+    let (exe, out) = t.link(&[&o], &["-static"]);
     assert!(
         out.status.success(),
         "{}",
@@ -855,7 +855,7 @@ fn arm64_unsigned_pointer_and_cross_object() {
         "extern long target; long *p=&target; extern int bf(int); int _start(void){return bf(3)+(int)*p;}",
     );
     let b = t.cc("b.c", "long target=99; int bf(int x){return x+1;}");
-    let (exe, out) = t.link(&[&a, &b], &[]);
+    let (exe, out) = t.link(&[&a, &b], &["-static"]);
     assert!(
         out.status.success(),
         "{}",

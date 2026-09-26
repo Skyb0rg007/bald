@@ -721,7 +721,7 @@ fn map_flag_is_not_parsed_as_an_emulation() {
     let o = t.cc("mapf.c", "int _start(void){ return 0; }\n");
     let mp = t.path("out.map");
     let mp_s = mp.display().to_string();
-    let (_exe, out) = t.link(&[&o], &["-map", &mp_s]);
+    let (_exe, out) = t.link(&[&o], &["-map", &mp_s, "-static"]);
     assert!(
         out.status.success(),
         "-map broke the link: {}",

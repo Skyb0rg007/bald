@@ -188,6 +188,9 @@ pub struct MachoObject<'link> {
     /// ARM64 linker optimization hints. Arguments are instruction addresses
     /// in the object's section-address space.
     pub optimization_hints: Vec<MachoLoh>,
+    /// Where this object's `LC_DATA_IN_CODE` entries are in `data`, and
+    /// how many; see `data_in_code`.
+    data_in_code: (u32, u32),
     /// Which section each symbol is defined in, 0-based, parallel to
     /// `symbols`. Meaningful only where `is_defined_sect()`.
     ///
@@ -200,6 +203,21 @@ pub struct MachoObject<'link> {
     /// Symbol string table (the LC_SYMTAB stroff blob).
     pub strtab_off: usize,
     pub strtab_len: usize,
+}
+
+impl MachoObject<'_> {
+    /// `LC_DATA_IN_CODE` entries: (address in the object's section-address
+    /// space, length, kind).
+    pub fn data_in_code(&self) -> impl Iterator<Item = (u32, u16, u16)> + '_ {
+        let (start, count) = (self.data_in_code.0 as usize, self.data_in_code.1 as usize);
+        (self.data[start..start + count * 8].chunks_exact(8)).map(|entry| {
+            (
+                u32::from_le_bytes(entry[..4].try_into().expect("four bytes")),
+                u16::from_le_bytes(entry[4..6].try_into().expect("two bytes")),
+                u16::from_le_bytes(entry[6..].try_into().expect("two bytes")),
+            )
+        })
+    }
 }
 
 impl<'link> MachoObject<'link> {
@@ -305,6 +323,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     let mut sections: Vec<MachoSection> = Vec::new();
     let mut linker_options: Vec<Vec<String>> = Vec::new();
     let mut optimization_hints: Vec<MachoLoh> = Vec::new();
+    let mut data_in_code = (0u32, 0u32);
     let mut symbols: Vec<Nlist64> = Vec::new();
     let mut strtab_off = 0usize;
     let mut strtab_len = 0usize;
@@ -463,6 +482,12 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                     }
                 }
             }
+            bald_macho::LC_DATA_IN_CODE => {
+                let start = read_at::<u32>(data, off + 8, "LC_DATA_IN_CODE offset")? as usize;
+                let size = read_at::<u32>(data, off + 12, "LC_DATA_IN_CODE size")? as usize;
+                array_bounds(data, start, size / 8, 8, "data-in-code entries")?;
+                data_in_code = (start as u32, (size / 8) as u32);
+            }
             LC_SYMTAB => {
                 let st: SymtabCommand = read_at(data, off, "LC_SYMTAB")?;
                 let nsyms = st.nsyms as usize;
@@ -588,6 +613,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         flags: hdr.flags,
         linker_options,
         optimization_hints,
+        data_in_code,
         sym_sect: symbols
             .iter()
             .map(|symbol| {

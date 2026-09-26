@@ -1076,7 +1076,7 @@ fn macho_links_are_deterministic() {
         let out = Command::new(env!("CARGO_BIN_EXE_bald"))
             .arg("-o")
             .arg(dir.join("out"))
-            .args(["-e", "p"])
+            .args(["-e", "p", "-static"])
             .args([&a, &b])
             .output()
             .unwrap();

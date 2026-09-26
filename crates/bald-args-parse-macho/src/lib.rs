@@ -332,6 +332,30 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 })?,
             );
         }
+        // A.B.C.D.E, packed 24.10.10.10.10 bits as LC_SOURCE_VERSION holds it.
+        "-source_version" => {
+            let value = next(arg)?;
+            let parts: Vec<&str> = value.split('.').collect();
+            let widths = [24, 10, 10, 10, 10];
+            if parts.is_empty() || parts.len() > widths.len() {
+                bail!("-source_version {value}: expected A.B.C.D.E");
+            }
+            let mut packed = 0u64;
+            for (index, width) in widths.iter().enumerate() {
+                let part = match parts.get(index) {
+                    Some(part) => part.parse::<u64>().ok().filter(|&n| n < 1 << width),
+                    None => Some(0),
+                };
+                let part = part.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "-source_version {value}: component {} out of range",
+                        index + 1
+                    )
+                })?;
+                packed = packed << width | part;
+            }
+            state.macho.source_version = packed;
+        }
         "-no_compact_unwind" => state.macho.no_compact_unwind = true,
         "-why_live" => state.macho.why_live.push(next(arg)?.to_string()),
         "-application_extension" => state.macho.app_extension_safe = true,

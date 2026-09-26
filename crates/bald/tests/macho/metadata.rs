@@ -489,7 +489,7 @@ fn hidden_definitions_stay_out_of_the_exports() {
          int visible_fn(int);\n\
          int main(void){ return visible_fn(1) + hidden_weak() + mixed_weak(); }",
     );
-    let (exe, out) = t.link(&[&a, &b], &[]);
+    let (exe, out) = t.link(&[&a, &b], &["-static"]);
     assert!(
         out.status.success(),
         "bald: {}",

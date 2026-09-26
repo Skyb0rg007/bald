@@ -87,6 +87,7 @@ pub fn link(
             why_live: opts.why_live,
             header: &opts.header,
             undefined: opts.undefined,
+            static_executable: opts.static_executable,
             aliases: opts.aliases,
             init: opts.init,
         },

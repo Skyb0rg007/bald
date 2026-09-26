@@ -81,6 +81,10 @@ pub const LC_LOAD_WEAK_DYLIB: u32 = 0x18 | LC_REQ_DYLD;
 pub const LC_RPATH: u32 = 0x1c | LC_REQ_DYLD;
 /// `-umbrella`: the framework this dylib is a subframework of.
 pub const LC_SUB_FRAMEWORK: u32 = 0x12;
+/// Ranges of data within code, for disassemblers.
+pub const LC_DATA_IN_CODE: u32 = 0x29;
+/// The version of the source the image was built from (`-source_version`).
+pub const LC_SOURCE_VERSION: u32 = 0x2a;
 pub const LC_UNIXTHREAD: u32 = 0x5;
 pub const LC_MAIN: u32 = 0x28 | LC_REQ_DYLD;
 pub const LC_DYLD_INFO: u32 = 0x22;

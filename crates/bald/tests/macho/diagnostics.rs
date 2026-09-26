@@ -19,7 +19,7 @@ fn demangle_renders_cpp_symbols_in_diagnostics() {
         "int missing(int);\nint main(){ return missing(42); }\n",
     );
 
-    let (_, raw) = t.link_to("missing-raw.out", &[&missing], &[]);
+    let (_, raw) = t.link_to("missing-raw.out", &[&missing], &["-static"]);
     assert!(!raw.status.success(), "an undefined C++ symbol linked");
     let raw = String::from_utf8_lossy(&raw.stderr);
     assert!(
@@ -27,7 +27,11 @@ fn demangle_renders_cpp_symbols_in_diagnostics() {
         "raw diagnostic did not retain the Mach-O symbol spelling:\n{raw}"
     );
 
-    let (_, readable) = t.link_to("missing-readable.out", &[&missing], &["-demangle"]);
+    let (_, readable) = t.link_to(
+        "missing-readable.out",
+        &[&missing],
+        &["-demangle", "-static"],
+    );
     assert!(!readable.status.success(), "an undefined C++ symbol linked");
     let readable = String::from_utf8_lossy(&readable.stderr);
     assert!(
@@ -38,7 +42,7 @@ fn demangle_renders_cpp_symbols_in_diagnostics() {
     let a = t.cc("duplicate-a.cpp", "int duplicate(int x){ return x + 1; }\n");
     let b = t.cc("duplicate-b.cpp", "int duplicate(int x){ return x + 2; }\n");
     for (label, extra) in [
-        ("final", &["-demangle"][..]),
+        ("final", &["-demangle", "-static"][..]),
         ("partial", &["-r", "-demangle"][..]),
     ] {
         let (_, output) = t.link_to(&format!("duplicate-{label}.out"), &[&a, &b], extra);

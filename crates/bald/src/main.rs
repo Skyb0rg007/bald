@@ -874,6 +874,7 @@ fn link<'arg: 'link, 'link>(
                 llvm_options: &args.common.llvm_options,
                 options: &args.macho,
                 undefined: &args.elf.dynamic.undefined,
+                static_executable: args.elf.linking.static_mode,
                 widen_pool: pool::allows_automatic_route(
                     execution.runtime.workers,
                     args.common.threads,

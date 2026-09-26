@@ -154,6 +154,9 @@ impl OutputMode {
 /// exactly, as ld64 reads it, or else as a C name. Without it, a C
 /// `_start`, `_main`, or their assembly spellings, as Bald has always
 /// looked. An explicit entry never falls back to these.
+/// LC_SOURCE_VERSION: cmd, cmdsize and a packed version.
+pub const SOURCE_VERSION_CMD_SIZE: u32 = 16;
+
 pub fn entry_candidates(entry: &str) -> Vec<String> {
     if entry.is_empty() {
         ["__start", "_main", "_start", "main"]
@@ -197,6 +200,8 @@ pub struct HeaderOptions {
     /// `-pagezero_size`, page-aligned: an executable's __PAGEZERO, and so
     /// its __TEXT address. Zero leaves the segment out.
     pub pagezero_size: Option<u64>,
+    /// `-source_version`, packed A.B.C.D.E as 24.10.10.10.10 bits.
+    pub source_version: u64,
 }
 
 impl HeaderOptions {
@@ -306,6 +311,8 @@ pub struct MachoOpts<'a> {
     pub why_live: &'a [String],
     /// `-u`: names that must be defined; dead stripping keeps them.
     pub undefined: &'a [String],
+    /// `-static`: an executable may load no dylib.
+    pub static_executable: bool,
     /// `-no_compact_unwind`: no __unwind_info.
     pub no_compact_unwind: bool,
     /// `-oso_prefix`: removed from the front of each debug-map object path.

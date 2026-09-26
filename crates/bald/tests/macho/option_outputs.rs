@@ -114,7 +114,9 @@ fn ast_paths_match_reference_debug_map() {
                 .arg("-add_ast_path")
                 .arg(&first)
                 .arg("-add_ast_path")
-                .arg(&second),
+                .arg(&second)
+                // No dylib: Bald, like Apple ld, then wants -static.
+                .args((linker != "ld64.lld").then_some("-static")),
         );
         let table = success(Command::new("dsymutil").arg("-s").arg(&out));
         let rows: Vec<_> = table
@@ -225,7 +227,7 @@ fn retained_lto_object_supports_debugging_and_is_recreated() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
     command.env("BALD_CACHE", t.path("cache"));
     command
-        .args(["-arch", "arm64", "-o"])
+        .args(["-arch", "arm64", "-static", "-o"])
         .arg(t.path("out"))
         .arg(&object)
         .arg("-lto_library")

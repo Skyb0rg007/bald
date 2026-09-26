@@ -38,6 +38,8 @@ pub struct LinkRequest<'view, 'arg> {
     pub options: &'view MachoArgs,
     /// `-u`: names that must be defined, pulled from archives if need be.
     pub undefined: &'view [String],
+    /// `-static`: an executable that loads no dylib, not even libSystem.
+    pub static_executable: bool,
     /// No thread count was configured, so a large link may use every core.
     pub widen_pool: bool,
 }
@@ -101,6 +103,7 @@ fn link_inner(
         llvm_options,
         options: macho_args,
         undefined,
+        static_executable,
         widen_pool,
     } = request;
 
@@ -333,6 +336,7 @@ fn link_inner(
             no_function_starts: macho_args.no_function_starts,
             no_code_signature: macho_args.no_adhoc_codesign,
             pagezero_size,
+            source_version: macho_args.source_version,
         },
         oso_prefix: oso_prefix.as_deref(),
         dynamic_lookup: &macho_args.dynamic_lookup,
@@ -340,6 +344,7 @@ fn link_inner(
         loader_exports: &loader_exports,
         why_live: &macho_args.why_live,
         undefined,
+        static_executable,
         no_compact_unwind: macho_args.no_compact_unwind,
         discard_locals: discard_locals || strip_all,
         icf: match icf {

@@ -392,12 +392,14 @@ fn emit_parts(
     let early_file = early_file.filter(|_| {
         u64::try_from(image_len) == Ok(linkedit_fileoff) && image_len.is_multiple_of(page_size)
     });
+    let data_in_code = data_in_code(objects, placements, &sections);
     let before_symtab = LinkeditPayload {
         rebase: &rebase,
         bind: &bind,
         chained: &chained_fixups,
         export: &export,
         function_starts: &function_starts,
+        data_in_code: &data_in_code,
         symtab: &[],
         indirect: &[],
         strtab: &[],
@@ -492,6 +494,7 @@ fn emit_parts(
             chained: &chained_fixups,
             export: &export,
             function_starts: &function_starts,
+            data_in_code: &data_in_code,
             symtab: symbol_bytes,
             indirect: indirect_bytes,
             strtab: &strtab,
@@ -598,6 +601,9 @@ fn emit_parts(
                 chained_size,
                 func_starts_off: layout.function_starts,
                 func_starts_size: function_starts_size,
+                data_in_code_off: layout.data_in_code,
+                data_in_code_size: u32::try_from(data_in_code.len())
+                    .context("Mach-O data-in-code entries exceed 4 GiB")?,
                 symoff: layout.symtab,
                 nsyms: symbol_count,
                 nlocal,
@@ -756,6 +762,47 @@ fn assign_indirect_starts(
             .reserved1 = cursor;
     }
     Ok(())
+}
+
+/// The inputs' data-in-code entries, at their output file offsets and in
+/// their order there; those in atoms dead stripping dropped go with them.
+fn data_in_code(
+    objects: &[MachoObject],
+    placements: &MachoPlacements,
+    sections: &[OutSec],
+) -> Vec<u8> {
+    let mut entries: Vec<(u32, u16, u16)> = Vec::new();
+    for (object_index, object) in objects.iter().enumerate() {
+        for (address, length, kind) in object.data_in_code() {
+            let address = u64::from(address);
+            let atom = (object.sections.iter().enumerate()).find(|(_, section)| {
+                (section.addr..section.addr + section.size).contains(&address)
+            });
+            let Some((index, section)) = atom else {
+                continue;
+            };
+            let atom = bald_macho_ids::AtomId::from_indices_unchecked(object_index, index);
+            let Some(placement) = placements.get(atom) else {
+                continue;
+            };
+            let offset = u64::from(sections[placement.out_sec.index()].offset)
+                + placement.offset
+                + (address - section.addr);
+            if let Ok(offset) = u32::try_from(offset) {
+                entries.push((offset, length, kind));
+            }
+        }
+    }
+    entries.sort_unstable();
+    (entries.iter())
+        .flat_map(|&(offset, length, kind)| {
+            let mut entry = [0u8; 8];
+            entry[..4].copy_from_slice(&offset.to_le_bytes());
+            entry[4..6].copy_from_slice(&length.to_le_bytes());
+            entry[6..].copy_from_slice(&kind.to_le_bytes());
+            entry
+        })
+        .collect()
 }
 
 /// Write the UUID derived from `page_hashes` and return its byte range, or

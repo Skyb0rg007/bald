@@ -51,6 +51,8 @@ pub struct PrepareOptions<'a> {
     pub header: &'a bald_macho_core::HeaderOptions,
     /// `-u`: names that must be defined, by an object or a dylib.
     pub undefined: &'a [String],
+    /// `-static`: an executable may load no dylib.
+    pub static_executable: bool,
     pub aliases: &'a [(String, String)],
     pub init: Option<&'a str>,
 }
@@ -104,6 +106,13 @@ pub fn prepare<'link>(
             .map(|object| (object.name.as_str(), object.cputype)),
     )?;
     let mode = OutputMode::resolve(opts.kind, !dylibs.is_empty());
+    // As Apple ld: without libSystem an executable is static, which macOS
+    // runs only when that is what was asked for.
+    if matches!(mode, OutputMode::StaticExecutable) && !opts.static_executable {
+        anyhow::bail!(
+            "an executable must link with libSystem (-lSystem); pass -static for a static executable"
+        );
+    }
     let dylib = mode.is_dylib_like();
     let base = opts.header.base(mode);
 
