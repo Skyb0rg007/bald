@@ -167,9 +167,11 @@ fn reachable(
         atoms += row.len();
     }
     let marks: Vec<AtomicBool> = (0..atoms).map(|_| AtomicBool::new(false)).collect();
+    // Most references are to atoms already claimed; reading first leaves
+    // their cache lines shared instead of pulling them to every core.
     let claim = |atom: &AtomId| {
-        let row = starts[atom.object().index()];
-        !marks[row + atom.section().index()].swap(true, Ordering::Relaxed)
+        let mark = &marks[starts[atom.object().index()] + atom.section().index()];
+        !mark.load(Ordering::Relaxed) && !mark.swap(true, Ordering::Relaxed)
     };
     let expand = |atom: &AtomId| {
         let mut dependencies = edges[atom.object().index()][atom.section().index()].clone();

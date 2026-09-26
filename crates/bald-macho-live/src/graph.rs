@@ -47,10 +47,10 @@ pub struct Taken<'a> {
 
 impl Taken<'_> {
     pub fn take_into(&self, name: usize, dependencies: &mut Vec<AtomId>) {
-        let first = self
-            .taken
-            .get(name)
-            .is_some_and(|taken| !taken.swap(true, std::sync::atomic::Ordering::Relaxed));
+        use std::sync::atomic::Ordering::Relaxed;
+        // As with atoms, a name already taken is only read.
+        let first = (self.taken.get(name))
+            .is_some_and(|taken| !taken.load(Relaxed) && !taken.swap(true, Relaxed));
         if first && let Some(atoms) = self.definitions.get(name) {
             dependencies.extend_from_slice(atoms);
         }
