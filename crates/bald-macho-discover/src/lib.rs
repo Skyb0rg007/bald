@@ -392,7 +392,9 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     // Each object's live compact-unwind records, counted, and the
     // personalities they name, first uses in order, found in parallel; the
     // personalities are then merged in object order.
-    let unwind_scans: Vec<(usize, usize, Vec<(NameId, SymbolId)>)> = objects
+    // (live records, LSDAs, personalities)
+    type UnwindScan = (usize, usize, Vec<(NameId, SymbolId)>);
+    let unwind_scans: Vec<UnwindScan> = objects
         .par_iter()
         .enumerate()
         .map(|(oi, obj)| {
