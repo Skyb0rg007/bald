@@ -187,6 +187,10 @@ pub struct MachoOpts<'a> {
     /// The opened output, for writing the image's segments while its
     /// symbol table is still being built.
     pub early_output: Option<&'a std::fs::File>,
+    /// Leave the link's own structures for process exit to reclaim: in a
+    /// one-shot process, their destructors are the last 5 ms of a debug
+    /// Rust link before the caller hears it is done.
+    pub retain_link: bool,
     /// `-rpath`: directories dyld searches for `@rpath/...` dependencies.
     pub rpaths: &'a [String],
     pub ast_paths: &'a [String],

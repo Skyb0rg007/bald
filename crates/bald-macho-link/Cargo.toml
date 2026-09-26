@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-process-lifetime = { path = "../bald-process-lifetime" }
 rayon.workspace = true
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }

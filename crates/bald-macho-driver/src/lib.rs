@@ -239,6 +239,7 @@ fn link_inner(
         early_output: Some(&output_file),
         #[cfg(not(unix))]
         early_output: None,
+        retain_link: input_context.storage().is_one_shot(),
         warn_unused_dylibs: macho_args.warn_unused_dylibs,
         kind: if macho_args.bundle {
             OutputKind::Bundle

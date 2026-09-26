@@ -5,6 +5,7 @@ mod addresses;
 mod image;
 
 use anyhow::Result;
+use bald_process_lifetime::ProcessLifetime;
 use rustc_hash::FxHashMap;
 use std::path::Path;
 
@@ -345,6 +346,21 @@ pub fn link(
             linkedit_fileoff,
         },
     })?;
+    if opts.retain_link {
+        let _retained = ProcessLifetime::new((
+            objects,
+            dylibs,
+            names,
+            object_names,
+            placements,
+            globals,
+            folds,
+            live,
+            commons,
+            hidden_weak,
+            (stub_names, got_names),
+        ));
+    }
     Ok(LinkedImage {
         image: emitted.image,
         linkedit: emitted.linkedit,
