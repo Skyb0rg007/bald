@@ -49,6 +49,8 @@ pub struct PrepareOptions<'a> {
     /// `-why_live`: symbols to report the reference chains of.
     pub why_live: &'a [String],
     pub header: &'a bald_macho_core::HeaderOptions,
+    /// `-u`: names that must be defined, by an object or a dylib.
+    pub undefined: &'a [String],
     pub aliases: &'a [(String, String)],
     pub init: Option<&'a str>,
 }
@@ -60,7 +62,7 @@ pub fn prepare<'link>(
     dylib_uses: &[bald_macho_core::DylibUse],
     phase: &mut dyn FnMut(&str),
 ) -> Result<Prepared<'link>> {
-    let splits_atoms = opts.icf.folds_code() || opts.dead_strip;
+    let splits_atoms = opts.icf.folds_code() || opts.dead_strip || opts.order_file.is_some();
     let total_sections = objects.iter().try_fold(0usize, |total, object| {
         u32::try_from(object.sections.len()).context("Mach-O object section count exceeds u32")?;
         let section_bound = if splits_atoms {
@@ -128,6 +130,8 @@ pub fn prepare<'link>(
         init: opts.init,
         aliases: opts.aliases,
         why_live: opts.why_live,
+        undefined: opts.undefined,
+        ordered: opts.order_file.is_some(),
     };
     let (object_names, split) = rayon::join(
         || {
@@ -193,6 +197,15 @@ pub fn prepare<'link>(
         demangle: opts.demangle,
         live: live.as_ref(),
     })?;
+    // ld64 fails a `-u` name nothing defines, as an initial undefine.
+    for name in opts.undefined {
+        let id = names.find(name.as_bytes());
+        if !id.is_some_and(|id| {
+            globals.contains_key(&id) || dylib_plan.import_ordinal.contains_key(&id)
+        }) {
+            anyhow::bail!("undefined symbol {name}, referenced from -u");
+        }
+    }
     phase("macho-resolve");
 
     Ok(Prepared {

@@ -48,14 +48,13 @@ pub fn load<'link>(
 
     add_autolinked_libraries(input_context, &mut state, &request, target_cputype)?;
     phase("parse");
-    let entry_root = (!(request.shared || request.options.bundle || request.relocatable))
-        .then(|| format!("_{}", request.entry));
-    let roots = archive_link_roots(
-        entry_root.as_deref(),
-        request.entry,
-        request.init,
-        &request.options.aliases,
-    );
+    let entries = if request.shared || request.options.bundle || request.relocatable {
+        Vec::new()
+    } else {
+        bald_macho_core::entry_candidates(request.entry)
+    };
+    let mut roots = archive_link_roots(&entries, request.init, &request.options.aliases);
+    roots.extend(request.undefined.iter().map(|name| name.as_bytes()));
     run_lto(input_context, &mut state, &request, &roots, phase)?;
     extract_archive_members(
         &mut state.objects,
@@ -293,20 +292,11 @@ fn add_autolinked_libraries<'link>(
 }
 
 fn archive_link_roots<'a>(
-    prefixed_entry: Option<&'a str>,
-    entry: &'a str,
+    entries: &'a [String],
     init: Option<&'a str>,
     aliases: &'a [(String, String)],
 ) -> Vec<&'a [u8]> {
-    let mut roots = Vec::new();
-    if let Some(prefixed_entry) = prefixed_entry {
-        roots.extend([
-            prefixed_entry.as_bytes(),
-            b"_main".as_slice(),
-            entry.as_bytes(),
-            b"main".as_slice(),
-        ]);
-    }
+    let mut roots: Vec<&[u8]> = entries.iter().map(|entry| entry.as_bytes()).collect();
     roots.extend(init.map(str::as_bytes));
     roots.extend(aliases.iter().map(|(real, _)| real.as_bytes()));
     roots

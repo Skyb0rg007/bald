@@ -853,7 +853,12 @@ fn link<'arg: 'link, 'link>(
                 lib_dirs: &args.common.lib_dirs,
                 output: &args.common.output,
                 output_transaction,
-                entry: &args.common.entry,
+                // ld64 names the entry exactly; empty means `_main`.
+                entry: if args.common.entry_explicit {
+                    &args.common.entry
+                } else {
+                    ""
+                },
                 strip_all: args.common.strip_all,
                 strip_debug: args.common.strip_debug,
                 discard_locals: args.common.discard_locals,
@@ -868,6 +873,7 @@ fn link<'arg: 'link, 'link>(
                 why_load: args.macho.why_load,
                 llvm_options: &args.common.llvm_options,
                 options: &args.macho,
+                undefined: &args.elf.dynamic.undefined,
                 widen_pool: pool::allows_automatic_route(
                     execution.runtime.workers,
                     args.common.threads,

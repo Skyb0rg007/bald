@@ -86,6 +86,7 @@ pub fn link(
             loader_exports: opts.loader_exports,
             why_live: opts.why_live,
             header: &opts.header,
+            undefined: opts.undefined,
             aliases: opts.aliases,
             init: opts.init,
         },

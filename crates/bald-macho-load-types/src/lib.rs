@@ -164,6 +164,8 @@ pub struct LoadRequest<'view, 'arg> {
     pub why_load: bool,
     pub llvm_options: &'view [String],
     pub options: &'view MachoArgs,
+    /// `-u`: names to resolve, from archives if need be.
+    pub undefined: &'view [String],
 }
 
 #[derive(Clone, Copy)]

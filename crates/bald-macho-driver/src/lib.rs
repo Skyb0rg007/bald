@@ -36,6 +36,8 @@ pub struct LinkRequest<'view, 'arg> {
     pub why_load: bool,
     pub llvm_options: &'view [String],
     pub options: &'view MachoArgs,
+    /// `-u`: names that must be defined, pulled from archives if need be.
+    pub undefined: &'view [String],
     /// No thread count was configured, so a large link may use every core.
     pub widen_pool: bool,
 }
@@ -98,6 +100,7 @@ fn link_inner(
         why_load,
         llvm_options,
         options: macho_args,
+        undefined,
         widen_pool,
     } = request;
 
@@ -138,6 +141,7 @@ fn link_inner(
             why_load,
             llvm_options,
             options: macho_args,
+            undefined,
         },
         &mut |phase| timer.phase(phase),
     )?;
@@ -335,6 +339,7 @@ fn link_inner(
         dead_strip_dylibs: macho_args.dead_strip_dylibs,
         loader_exports: &loader_exports,
         why_live: &macho_args.why_live,
+        undefined,
         no_compact_unwind: macho_args.no_compact_unwind,
         discard_locals: discard_locals || strip_all,
         icf: match icf {
@@ -349,6 +354,23 @@ fn link_inner(
 
     write_dependency_info(macho_args, &paths, output, output_transaction)?;
     timer.phase("dylibs");
+    // -hidden-l: what the archive's members define is private to the image.
+    for index in &macho_args.hidden_inputs {
+        let Some(archive) = paths.get(*index) else {
+            continue;
+        };
+        let prefix = format!("{}(", archive.display());
+        for object in objects
+            .iter_mut()
+            .filter(|object| object.name.starts_with(&prefix))
+        {
+            for symbol in &mut object.symbols {
+                if symbol.is_ext() && symbol.is_defined_sect() {
+                    symbol.n_type |= bald_macho::N_PEXT;
+                }
+            }
+        }
+    }
     // -needed_* and -reexport_* name inputs; a dylib is either by its path.
     let named = |indices: &[usize]| -> Vec<&std::path::Path> {
         (indices.iter())

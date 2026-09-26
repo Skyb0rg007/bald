@@ -445,7 +445,7 @@ fn build_common_args<'arg>(
         map_file,
         trace,
         image_base,
-        entry_explicit: _,
+        entry_explicit,
         relocatable,
     } = state;
     CommonArgs {
@@ -453,6 +453,7 @@ fn build_common_args<'arg>(
         lib_dirs: library_dirs,
         output,
         entry,
+        entry_explicit,
         strip_all: strip_all || no_section_headers,
         strip_debug,
         discard_locals,

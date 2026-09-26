@@ -582,3 +582,142 @@ fn pagezero_size_moves_the_text_segment() {
     let text = headers.split("segname __TEXT\n").nth(1).expect(&headers);
     assert!(text.contains("vmaddr 0x0000000000004000"), "{headers}");
 }
+
+/// Objects `lib.c` and `main.c` (calling `lib_fn`), and `lib.c` archived.
+fn archive_and_main(t: &Md) -> (std::path::PathBuf, std::path::PathBuf) {
+    let lib = t.cc(
+        "lib.c",
+        "int lib_fn(void) { return 3; } int entry2(void) { return 5; }",
+    );
+    let archive = t.path("libq.a");
+    let status = std::process::Command::new("ar")
+        .arg("rcs")
+        .arg(&archive)
+        .arg(&lib)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let main = t.cc(
+        "main.c",
+        "int lib_fn(void); int main(void) { return lib_fn(); }",
+    );
+    (archive, main)
+}
+
+/// `-e` names the entry exactly, as ld64 reads it, and never falls back
+/// to `_main`; `-u` pulls its name from an archive, keeps it through dead
+/// stripping, and fails when nothing defines it.
+#[test]
+fn entry_and_forced_undefined_names() {
+    if !can_execute_macho() {
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let (archive, main) = archive_and_main(&t);
+    let base = ["-arch", "arm64", "-syslibroot", &sdk, "-lSystem"];
+    let run = |extra: &[&str], inputs: &[&std::path::Path]| {
+        let mut flags = base.to_vec();
+        flags.extend(extra);
+        let (exe, output) = t.link(inputs, &flags);
+        output
+            .status
+            .success()
+            .then(|| std::process::Command::new(&exe).status().unwrap().code())
+            .flatten()
+    };
+    assert_eq!(
+        run(
+            &["-e", "_entry2", "-force_load", archive.to_str().unwrap()],
+            &[&main]
+        ),
+        Some(5)
+    );
+    assert_eq!(run(&["-e", "_nothere"], &[&main, &archive]), None);
+
+    let other = t.cc("other.c", "int main(void) { return 0; }");
+    let (exe, output) = t.link(
+        &[&other, &archive],
+        &[&base[..], &["-u", "_lib_fn", "-dead_strip"]].concat(),
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(nm(&exe).contains("_lib_fn"));
+    let (_, output) = t.link(&[&other], &[&base[..], &["-u", "_nothere"]].concat());
+    assert!(!output.status.success());
+}
+
+/// `-order_file` places functions in its order even without dead stripping.
+#[test]
+fn order_file_without_dead_strip() {
+    if !have_tools() {
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let object = t.cc(
+        "main.c",
+        "int leaf(void) { return 1; } int middle(void) { return leaf() + 1; }
+int main(void) { return middle(); }",
+    );
+    let order = t.path("order.txt");
+    std::fs::write(&order, "_main\n_leaf\n_middle\n").unwrap();
+    let flags = [
+        "-arch",
+        "arm64",
+        "-syslibroot",
+        &sdk,
+        "-lSystem",
+        "-order_file",
+        order.to_str().unwrap(),
+    ];
+    let (exe, output) = t.link(&[&object], &flags);
+    assert!(output.status.success());
+    let addresses: Vec<u64> = ["_main", "_leaf", "_middle"]
+        .iter()
+        .map(|name| sym_addr(&exe, name))
+        .collect();
+    assert!(
+        addresses.windows(2).all(|pair| pair[0] < pair[1]),
+        "{addresses:x?}"
+    );
+}
+
+/// `-hidden-l` links an archive whose globals the image keeps private.
+#[test]
+fn hidden_archive_symbols() {
+    if !have_tools() {
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let (_, main) = archive_and_main(&t);
+    let dir = t.path("");
+    let flags = [
+        "-arch",
+        "arm64",
+        "-syslibroot",
+        &sdk,
+        "-lSystem",
+        "-export_dynamic",
+        "-L",
+        dir.to_str().unwrap(),
+        "-hidden-lq",
+    ];
+    let (exe, output) = t.link(&[&main], &flags);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!exports_text(&exe).contains("_lib_fn"));
+}

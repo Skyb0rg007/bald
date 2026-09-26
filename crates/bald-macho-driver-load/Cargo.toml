@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-core = { path = "../bald-macho-core" }
 bald-ar = { path = "../bald-ar" }
 bald-args-common = { path = "../bald-args-common" }
 bald-error = { path = "../bald-error" }

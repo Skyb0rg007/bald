@@ -144,12 +144,7 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
     let entry = if dylib {
         0
     } else {
-        let candidates = [
-            format!("_{entry}"),
-            "_main".to_string(),
-            entry.to_string(),
-            "main".to_string(),
-        ];
+        let candidates = bald_macho_core::entry_candidates(entry);
         let definition = candidates
             .iter()
             .find_map(|candidate| {
@@ -160,8 +155,8 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
             .copied()
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "entry symbol `{}` (or _main) not found",
-                    diagnostic_symbol(entry.as_bytes(), demangle)
+                    "entry symbol `{}` not found",
+                    diagnostic_symbol(candidates[0].as_bytes(), demangle)
                 )
             })?;
         final_addr(out_secs, placements, objects, definition)

@@ -150,6 +150,20 @@ impl OutputMode {
     }
 }
 
+/// The symbols an executable's entry may be, best first. `-e` names one
+/// exactly, as ld64 reads it, or else as a C name. Without it, a C
+/// `_start`, `_main`, or their assembly spellings, as Bald has always
+/// looked. An explicit entry never falls back to these.
+pub fn entry_candidates(entry: &str) -> Vec<String> {
+    if entry.is_empty() {
+        ["__start", "_main", "_start", "main"]
+            .map(String::from)
+            .to_vec()
+    } else {
+        vec![entry.to_string(), format!("_{entry}")]
+    }
+}
+
 /// How the output loads one dylib, as the command line named it.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct DylibUse {
@@ -290,6 +304,8 @@ pub struct MachoOpts<'a> {
     pub loader_exports: &'a [Vec<u8>],
     /// `-why_live`: symbols to report the reference chains of.
     pub why_live: &'a [String],
+    /// `-u`: names that must be defined; dead stripping keeps them.
+    pub undefined: &'a [String],
     /// `-no_compact_unwind`: no __unwind_info.
     pub no_compact_unwind: bool,
     /// `-oso_prefix`: removed from the front of each debug-map object path.

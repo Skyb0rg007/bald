@@ -17,6 +17,10 @@ pub struct AtomOptions<'a> {
     pub aliases: &'a [(String, String)],
     /// `-why_live`: symbols to report the reference chains of.
     pub why_live: &'a [String],
+    /// `-u`: names dead stripping keeps.
+    pub undefined: &'a [String],
+    /// `-order_file` given: symbols are placed one by one.
+    pub ordered: bool,
 }
 
 /// What atom splitting yields before names are known: the literal folds,
@@ -30,14 +34,14 @@ pub struct Split {
 pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
     // Without dead stripping, only weak functions need atoms: to coalesce
     // their copies, and for deduplication to fold them.
-    if !opts.dead_strip && opts.icf != IcfMode::All {
+    if !opts.dead_strip && !opts.ordered && opts.icf != IcfMode::All {
         bald_macho_atoms::split_weak_functions(objects, opts.icf == IcfMode::Deduplicate);
         return Split {
             literal_folds: Folds::default(),
             unwind_edges: None,
         };
     }
-    let want_atoms = opts.icf.folds_code() || opts.dead_strip;
+    let want_atoms = opts.icf.folds_code() || opts.dead_strip || opts.ordered;
     if !want_atoms {
         return Split {
             literal_folds: Folds::default(),
@@ -78,17 +82,13 @@ pub fn plan(
         },
         || match split.unwind_edges {
             Some(edges) => {
-                let prefixed_entry = format!("_{}", opts.entry);
-                let mut roots: Vec<&[u8]> = vec![
-                    prefixed_entry.as_bytes(),
-                    b"_main",
-                    opts.entry.as_bytes(),
-                    b"main",
-                ];
+                let entries = bald_macho_core::entry_candidates(opts.entry);
+                let mut roots: Vec<&[u8]> = entries.iter().map(|entry| entry.as_bytes()).collect();
                 if let Some(init) = opts.init {
                     roots.push(init.as_bytes());
                 }
                 roots.extend(opts.aliases.iter().map(|(real, _)| real.as_bytes()));
+                roots.extend(opts.undefined.iter().map(|name| name.as_bytes()));
                 Some(bald_macho_live::compute_with_edges(
                     objects_view,
                     &roots,

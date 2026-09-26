@@ -37,6 +37,8 @@ pub struct CommonArgs<'arg> {
     pub lib_dirs: Vec<PathBuf>,
     pub output: PathBuf,
     pub entry: String,
+    /// Whether `-e` named the entry, rather than the format's default.
+    pub entry_explicit: bool,
     pub strip_all: bool,
     pub strip_debug: bool,
     /// `-x`/`--discard-all`: keep `.symtab`, but omit ordinary local symbols.

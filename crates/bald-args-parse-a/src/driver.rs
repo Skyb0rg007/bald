@@ -141,10 +141,18 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // Libraries the output keeps whatever -dead_strip_dylibs finds, or
         // re-exports: each an input like -l, -framework or a path, whose
         // index says which.
-        s if s.starts_with("-needed") || s.starts_with("-reexport") => {
-            let (list, rest) = match s.strip_prefix("-needed") {
-                Some(rest) => (&mut state.macho.needed_inputs, rest),
-                None => (&mut state.macho.reexport_inputs, &s["-reexport".len()..]),
+        // -hidden-l is -l for an archive whose globals become private
+        // externs.
+        s if s.starts_with("-needed")
+            || s.starts_with("-reexport")
+            || s.starts_with("-hidden-l") =>
+        {
+            let (list, rest) = if let Some(rest) = s.strip_prefix("-needed") {
+                (&mut state.macho.needed_inputs, rest)
+            } else if let Some(rest) = s.strip_prefix("-reexport") {
+                (&mut state.macho.reexport_inputs, rest)
+            } else {
+                (&mut state.macho.hidden_inputs, &s["-hidden".len()..])
             };
             let kind = match rest {
                 "_library" => InputKind::File(next(s)?.into()),
