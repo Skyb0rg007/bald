@@ -177,16 +177,22 @@ pub fn commit_pending(strtab: &mut Vec<u8>, pending: Pending<'_>) {
     let base = strtab.len();
     let spare = &mut strtab.spare_capacity_mut()[..added];
     let shared = bald_parallel_write::SharedMut::new(spare);
-    pending.strings.par_chunks(4096).for_each(|chunk| {
+    // Four writers: the table's pages are new, and more threads faulting
+    // them in at once contend in the kernel.
+    let group = pending.strings.len().div_ceil(4).max(1);
+    pending.strings.par_chunks(group).for_each(|chunk| {
         for &(offset, bytes) in chunk {
             let start = offset as usize - base;
             // SAFETY: pending strings tile `base..pending.end` exactly, each
             // with its NUL, and every one belongs to a single chunk.
-            let destination = unsafe { shared.range(start..start + bytes.len() + 1) };
-            for (slot, &byte) in destination.iter_mut().zip(bytes) {
-                *slot = MaybeUninit::new(byte);
+            unsafe {
+                shared.copy_from_nonoverlapping(
+                    start,
+                    bytes.as_ptr().cast::<MaybeUninit<u8>>(),
+                    bytes.len(),
+                );
+                shared.write(start + bytes.len(), MaybeUninit::new(0));
             }
-            destination[bytes.len()] = MaybeUninit::new(0);
         }
     });
     // SAFETY: every byte of `base..pending.end` was written above.

@@ -877,20 +877,26 @@ fn append_parallel(
         .get_mut(..length)
         .context("Mach-O image reservation is too small")?;
     let shared = bald_parallel_write::SharedMut::new(spare);
-    jobs.par_iter().for_each(|&(start, source, len)| {
-        // SAFETY: the jobs tile `0..length` of the reserved spare capacity
-        // exactly: pieces are sorted, do not overlap (checked above), and
-        // gaps and the tail are zero-filled, so each byte is written once.
-        let destination = unsafe { shared.range(start..start + len) };
-        match source {
-            Some(bytes) => {
-                for (slot, &byte) in destination.iter_mut().zip(bytes) {
-                    *slot = MaybeUninit::new(byte);
-                }
+    // Four writers: more faulting in these new pages contend in the kernel.
+    let group = jobs.len().div_ceil(4).max(1);
+    jobs.par_chunks(group)
+        .flat_map_iter(|jobs| jobs.iter())
+        .for_each(|&(start, source, len)| {
+            // SAFETY: the jobs tile `0..length` of the reserved spare capacity
+            // exactly: pieces are sorted, do not overlap (checked above), and
+            // gaps and the tail are zero-filled, so each byte is written once.
+            match source {
+                // SAFETY: as above; `bytes` is `len` long and outside `image`.
+                Some(bytes) => unsafe {
+                    shared.copy_from_nonoverlapping(
+                        start,
+                        bytes.as_ptr().cast::<MaybeUninit<u8>>(),
+                        len,
+                    )
+                },
+                None => unsafe { shared.range(start..start + len) }.fill(MaybeUninit::new(0)),
             }
-            None => destination.fill(MaybeUninit::new(0)),
-        }
-    });
+        });
     // SAFETY: every byte up to `file_end` was initialized above.
     unsafe { image.set_len(file_end) };
     Ok(true)
