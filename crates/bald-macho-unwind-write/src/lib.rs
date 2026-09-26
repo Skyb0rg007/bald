@@ -69,7 +69,9 @@ pub struct UnwindInfoInputs<'a> {
     pub imports: &'a Imports,
     pub object_names: &'a ObjectNames,
     pub personality_indices: &'a FxHashMap<NameId, PersonalityId>,
-    pub fde_offsets: &'a FxHashMap<u64, u32>,
+    /// Each FDE's function address and offset, sorted by address, with
+    /// one entry per address.
+    pub fde_offsets: &'a [(u64, u32)],
     pub base: u64,
 }
 
@@ -206,7 +208,11 @@ pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Resul
                         let function_address = func_off
                             .checked_add(base)
                             .context("Mach-O compact-unwind function address overflows u64")?;
-                        let Some(&o) = fde_at.get(&function_address) else {
+                        let found = fde_at
+                            .binary_search_by_key(&function_address, |&(address, _)| address)
+                            .ok()
+                            .map(|index| fde_at[index].1);
+                        let Some(o) = found else {
                             anyhow::bail!(
                                 "{}: no __eh_frame FDE for DWARF compact-unwind function at {:#x}",
                                 obj.name,

@@ -202,6 +202,52 @@ pub struct UnwindInput<'a> {
     pub base: u64,
 }
 
+/// Each FDE's function address and offset in the output `__eh_frame`, by
+/// address, the last FDE winning for an address. Every input's part starts
+/// a run of whole records, so the parts are read in parallel; walking the
+/// section's record chain on one thread was most of writing unwind info.
+fn fde_offsets(bytes: &[u8], section: &OutSec) -> Vec<(u64, u32)> {
+    use rayon::prelude::*;
+    let mut starts: Vec<usize> = (section.parts.iter())
+        .map(|&(_, offset)| offset as usize)
+        .filter(|&offset| offset < bytes.len())
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    if starts.first() != Some(&0) {
+        starts.insert(0, 0);
+    }
+    let runs: Vec<Vec<(u64, u32, usize)>> = (0..starts.len())
+        .into_par_iter()
+        .map(|run| {
+            let start = starts[run];
+            let end = starts.get(run + 1).copied().unwrap_or(bytes.len());
+            bald_macho_unwind::fde_offsets(&bytes[start..end], section.addr + start as u64)
+                .into_iter()
+                .enumerate()
+                .map(|(index, (address, offset))| (address, offset + start as u32, index))
+                .collect()
+        })
+        .collect();
+    let mut all: Vec<(u64, u32, usize, usize)> = (runs.into_iter().enumerate())
+        .flat_map(|(run, entries)| {
+            entries
+                .into_iter()
+                .map(move |(address, offset, index)| (address, offset, run, index))
+        })
+        .collect();
+    // By address, then section order, keeping each address's last FDE.
+    all.par_sort_unstable_by_key(|&(address, _, run, index)| (address, run, index));
+    let mut out: Vec<(u64, u32)> = Vec::with_capacity(all.len());
+    for (address, offset, _, _) in all {
+        match out.last_mut() {
+            Some(last) if last.0 == address => last.1 = offset,
+            _ => out.push((address, offset)),
+        }
+    }
+    out
+}
+
 pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
     let UnwindInput {
         output,
@@ -219,7 +265,7 @@ pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
     };
     // pc_begin is meaningful only after relocation, so read FDEs from the
     // output __eh_frame section rather than the original objects.
-    let fde_offsets: FxHashMap<u64, u32> = sections
+    let fde_offsets: Vec<(u64, u32)> = sections
         .iter()
         .find(|section| section.sectname == "__eh_frame" && !section.zerofill)
         .map(|section| -> Result<_> {
@@ -233,9 +279,7 @@ pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
             let bytes = output
                 .get(offset..end)
                 .context("Mach-O __eh_frame range exceeds the image")?;
-            Ok(bald_macho_unwind::fde_offsets(bytes, section.addr)
-                .into_iter()
-                .collect())
+            Ok(fde_offsets(bytes, section))
         })
         .transpose()?
         .unwrap_or_default();
