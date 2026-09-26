@@ -107,7 +107,8 @@ fn resolve_input_paths(
             )
             .ok_or_else(|| anyhow::anyhow!("framework {name} not found"))?,
         };
-        paths.push((path, input.whole_archive, input.weak));
+        let whole = input.whole_archive || request.options.all_load;
+        paths.push((path, whole, input.weak));
     }
     Ok(paths)
 }

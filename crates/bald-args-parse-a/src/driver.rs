@@ -116,7 +116,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // positional toggle; ld64's -all_load is global and -force_load
         // names ONE archive, so the flag has to attach to that input
         // rather than to a region of the command line.
-        "-all_load" => state.input.whole_archive = true,
+        // Not positional: ld64 loads every archive in full, wherever the
+        // flag appears; after the archives it was ignored.
+        "-all_load" => state.macho.all_load = true,
         // A library whose absence at runtime is tolerated.
         "-weak_library" => state.input.inputs.push(Input {
             kind: InputKind::File(next("-weak_library")?.into()),

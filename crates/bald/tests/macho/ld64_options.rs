@@ -943,3 +943,47 @@ int main(void) { return opt_fn ? opt_fn() : 0; }",
     assert!(weak.contains("/x/libopt.dylib"), "{headers}");
     assert!(!headers.contains("/x/libunused.dylib"), "{headers}");
 }
+
+/// `-all_load` loads every archive in full wherever it appears, as ld64
+/// reads it, so an Objective-C category nothing names still arrives, dead
+/// stripping or not.
+#[test]
+fn all_load_is_not_positional() {
+    if !can_execute_macho() {
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let category = t.cc(
+        "cat.c",
+        "__attribute__((constructor)) static void loaded(void) {}
+int category_marker = 7;",
+    );
+    let archive = t.path("libcat.a");
+    let status = std::process::Command::new("ar")
+        .arg("rcs")
+        .arg(&archive)
+        .arg(&category)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let main = t.cc("main.c", "int main(void) { return 0; }");
+    for extra in [&["-all_load"][..], &["-all_load", "-dead_strip"][..]] {
+        // The flag after the archive, where a positional reading ignored it.
+        let flags = [
+            &["-arch", "arm64", "-syslibroot", &sdk, "-lSystem"][..],
+            extra,
+        ]
+        .concat();
+        let (exe, output) = t.link(&[&main, &archive], &flags);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(nm(&exe).contains("_category_marker") || extra.contains(&"-dead_strip"));
+        assert!(nm(&exe).contains("loaded"), "{extra:?}: {}", nm(&exe));
+    }
+}
