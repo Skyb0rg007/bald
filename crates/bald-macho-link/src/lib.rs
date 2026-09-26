@@ -49,7 +49,7 @@ pub fn link(
     opts: &MachoOpts,
     objects: Vec<MachoObject>,
     dylibs: Vec<MachoDylib>,
-    weak_dylibs: &[bool],
+    dylib_uses: &[bald_macho_core::DylibUse],
     phase: &mut dyn FnMut(&str),
 ) -> Result<LinkedImage> {
     let Prepared {
@@ -57,7 +57,7 @@ pub fn link(
         page,
         stub_size,
         mode,
-        weak_dylib,
+        dylib_uses,
         names,
         object_names,
         import_ordinal,
@@ -82,12 +82,13 @@ pub fn link(
             icf: opts.icf,
             dead_strip: opts.dead_strip,
             undefined_dynamic: opts.undefined_dynamic,
+            dynamic_lookup: opts.dynamic_lookup,
             aliases: opts.aliases,
             init: opts.init,
         },
         objects,
         dylibs,
-        weak_dylibs,
+        dylib_uses,
         phase,
     )?;
     let dylib = mode.is_dylib_like();
@@ -119,20 +120,20 @@ pub fn link(
         import_ordinal: &import_ordinal,
         flat_ok,
     });
-    let unused_dylibs = if opts.warn_unused_dylibs {
-        let used: rustc_hash::FxHashSet<_> = import_all
-            .iter()
-            .filter_map(|name| import_ordinal.get(name).map(|ordinal| ordinal.raw()))
-            .collect();
-        dylibs
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| !used.contains(&(*index as i64 + 1)))
-            .map(|(_, dylib)| dylib.install_name.clone())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let unused = bald_macho_prepare::dylibs::unused(dylibs.len(), &import_all, &import_ordinal);
+    let unused_dylibs = (unused.iter())
+        .filter(|_| opts.warn_unused_dylibs)
+        .map(|&index| dylibs[index].install_name.clone())
+        .collect();
+    let (mut dylibs, mut dylib_uses, mut import_ordinal) = (dylibs, dylib_uses, import_ordinal);
+    if opts.dead_strip_dylibs {
+        bald_macho_prepare::dylibs::strip(
+            &unused,
+            &mut dylibs,
+            &mut dylib_uses,
+            &mut import_ordinal,
+        );
+    }
     let synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
         sectcreate: opts.sectcreate,
         has_init: opts.init.is_some(),
@@ -312,7 +313,7 @@ pub fn link(
             flat_ok,
             install_name,
             sizeofcmds,
-            weak_dylib,
+            dylib_uses,
         },
         fixups: FinishFixups {
             imports,

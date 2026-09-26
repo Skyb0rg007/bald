@@ -270,3 +270,158 @@ fn accepted_ld64_spellings() {
         return;
     };
 }
+
+/// Two dylibs, one of which the program uses.
+fn used_and_unused_dylibs(t: &Md, sdk: &str) -> (std::path::PathBuf, [std::path::PathBuf; 2]) {
+    let mut dylibs = Vec::new();
+    for name in ["used", "unused"] {
+        let object = t.cc(
+            &format!("{name}.c"),
+            &format!("int {name}_fn(void) {{ return 1; }}"),
+        );
+        let file = format!("lib{name}.dylib");
+        let install = format!("/x/lib{name}.dylib");
+        let (path, output) = t.link_to(
+            &file,
+            &[&object],
+            &[
+                "-arch",
+                "arm64",
+                "-syslibroot",
+                sdk,
+                "-lSystem",
+                "-dylib",
+                "-install_name",
+                &install,
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        dylibs.push(path);
+    }
+    let main = t.cc(
+        "main.c",
+        "int used_fn(void); int main(void) { return used_fn(); }",
+    );
+    (main, [dylibs[0].clone(), dylibs[1].clone()])
+}
+
+/// `-dead_strip_dylibs` drops a dylib nothing is imported from, unless it
+/// was named with `-needed_library`; libSystem stays, as Apple `ld` keeps it.
+#[test]
+fn dead_strip_dylibs_keeps_needed_ones() {
+    if !have_tools() {
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let (main, [used, unused]) = used_and_unused_dylibs(&t, &sdk);
+    let base = [
+        "-arch",
+        "arm64",
+        "-syslibroot",
+        &sdk,
+        "-lSystem",
+        "-dead_strip_dylibs",
+    ];
+    let (exe, output) = t.link(&[&main, &used, &unused], &base);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let headers = private_headers(&exe);
+    assert!(headers.contains("/x/libused.dylib"), "{headers}");
+    assert!(!headers.contains("/x/libunused.dylib"), "{headers}");
+    assert!(headers.contains("libSystem"), "{headers}");
+
+    let mut flags = base.to_vec();
+    flags.extend(["-needed_library", unused.to_str().unwrap()]);
+    let (exe, output) = t.link(&[&main, &used], &flags);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(private_headers(&exe).contains("/x/libunused.dylib"));
+}
+
+/// `-reexport_library` loads the dylib with LC_REEXPORT_DYLIB, and the
+/// output no longer claims to have none.
+#[test]
+fn reexported_dylib_command() {
+    if !have_tools() {
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let (_, [_, unused]) = used_and_unused_dylibs(&t, &sdk);
+    let object = t.cc("umbrella.c", "int umbrella_fn(void) { return 2; }");
+    let (dylib, output) = t.link_to(
+        "libumbrella.dylib",
+        &[&object],
+        &[
+            "-arch",
+            "arm64",
+            "-syslibroot",
+            &sdk,
+            "-lSystem",
+            "-dylib",
+            "-install_name",
+            "/x/libumbrella.dylib",
+            "-reexport_library",
+            unused.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let headers = private_headers(&dylib);
+    let reexport = headers
+        .split("cmd LC_REEXPORT_DYLIB")
+        .nth(1)
+        .expect(&headers);
+    assert!(reexport.contains("/x/libunused.dylib"), "{headers}");
+    assert!(!header_flags(&dylib).contains("NO_REEXPORTED_DYLIBS"));
+}
+
+/// `-U` lets one name stay undefined, bound by flat lookup at runtime.
+#[test]
+fn single_dynamic_lookup_name() {
+    if !have_tools() {
+        return;
+    }
+    let Some(sdk) = sdk_path() else {
+        return;
+    };
+    let t = Md::new();
+    let main = t.cc(
+        "main.c",
+        "int missing(void); int main(void) { return missing(); }",
+    );
+    let base = ["-arch", "arm64", "-syslibroot", &sdk, "-lSystem"];
+    let (_, output) = t.link(&[&main], &base);
+    assert!(
+        !output.status.success(),
+        "an undefined name must fail without -U"
+    );
+    let mut flags = base.to_vec();
+    flags.extend(["-U", "_missing"]);
+    let (exe, output) = t.link(&[&main], &flags);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let fixups = fixups_text(&exe);
+    assert!(fixups.contains("_missing"), "{fixups}");
+}

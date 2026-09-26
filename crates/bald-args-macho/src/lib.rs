@@ -64,6 +64,14 @@ pub struct MachoArgs {
     pub no_uuid: bool,
     /// `-no_function_starts`: leave out LC_FUNCTION_STARTS.
     pub no_function_starts: bool,
+    /// `-U`: names left for dyld to find by flat lookup if nothing defines
+    /// them.
+    pub dynamic_lookup: Vec<String>,
+    /// `-dead_strip_dylibs`: drop dylibs nothing is imported from.
+    pub dead_strip_dylibs: bool,
+    /// Indices into the inputs of the `-needed_*` and `-reexport_*` ones.
+    pub needed_inputs: Vec<usize>,
+    pub reexport_inputs: Vec<usize>,
 }
 
 impl Default for MachoArgs {
@@ -113,6 +121,10 @@ impl Default for MachoArgs {
             umbrella: None,
             no_uuid: false,
             no_function_starts: false,
+            dynamic_lookup: Vec::new(),
+            dead_strip_dylibs: false,
+            needed_inputs: Vec::new(),
+            reexport_inputs: Vec::new(),
         }
     }
 }

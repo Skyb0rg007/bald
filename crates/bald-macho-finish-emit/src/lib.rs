@@ -99,7 +99,7 @@ pub struct EmitConfig {
     pub chained: bool,
     pub install_name: String,
     pub sizeofcmds: u32,
-    pub weak_dylibs: Vec<bool>,
+    pub dylib_uses: Vec<bald_macho_core::DylibUse>,
 }
 
 pub struct EmitInput<'a> {
@@ -360,7 +360,7 @@ fn emit_parts(
                 chained,
                 install_name,
                 sizeofcmds,
-                weak_dylibs,
+                dylib_uses,
             },
     } = input;
     let dylib = mode.is_dylib_like();
@@ -551,7 +551,7 @@ fn emit_parts(
                 options: options.commands.header,
                 mode,
                 install_name: &install_name,
-                weak_dylibs,
+                dylib_uses,
                 weak_defines,
                 dylib_names: dylibs
                     .iter()

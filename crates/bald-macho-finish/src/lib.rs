@@ -69,7 +69,7 @@ pub struct FinishConfig {
     pub flat_ok: bool,
     pub install_name: String,
     pub sizeofcmds: u32,
-    pub weak_dylib: Vec<bool>,
+    pub dylib_uses: Vec<bald_macho_core::DylibUse>,
 }
 
 pub struct FinishFixups {
@@ -256,7 +256,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                 chained: config.chained,
                 install_name: config.install_name,
                 sizeofcmds: config.sizeofcmds,
-                weak_dylibs: config.weak_dylib,
+                dylib_uses: config.dylib_uses,
             },
         },
         context.early_output,

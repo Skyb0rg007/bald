@@ -138,6 +138,34 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             binary: state.input.binary_format,
             lazy: state.input.lazy_objects,
         }),
+        // Libraries the output keeps whatever -dead_strip_dylibs finds, or
+        // re-exports: each an input like -l, -framework or a path, whose
+        // index says which.
+        s if s.starts_with("-needed") || s.starts_with("-reexport") => {
+            let (list, rest) = match s.strip_prefix("-needed") {
+                Some(rest) => (&mut state.macho.needed_inputs, rest),
+                None => (&mut state.macho.reexport_inputs, &s["-reexport".len()..]),
+            };
+            let kind = match rest {
+                "_library" => InputKind::File(next(s)?.into()),
+                "_framework" => InputKind::Framework(next(s)?.to_string()),
+                lib if lib.starts_with("-l") && lib.len() > 2 => {
+                    InputKind::Lib(lib[2..].to_string())
+                }
+                _ => return Ok(ParseAction::Unrecognized),
+            };
+            list.push(state.input.inputs.len());
+            state.input.inputs.push(Input {
+                kind,
+                direct: false,
+                as_needed: state.input.as_needed,
+                weak: false,
+                whole_archive: state.input.whole_archive,
+                link_static: state.input.link_static,
+                binary: state.input.binary_format,
+                lazy: state.input.lazy_objects,
+            });
+        }
         // ld64's -ObjC: pull every archive member that defines an
         // Objective-C class or category, even if nothing references it.
         // A category adds methods to a class that already exists, so

@@ -301,6 +301,8 @@ fn link_inner(
             no_function_starts: macho_args.no_function_starts,
         },
         oso_prefix: oso_prefix.as_deref(),
+        dynamic_lookup: &macho_args.dynamic_lookup,
+        dead_strip_dylibs: macho_args.dead_strip_dylibs,
         discard_locals: discard_locals || strip_all,
         icf: match icf {
             IcfArg::None if macho_args.deduplicate.unwrap_or(macho_args.optimize > 0) => {
@@ -314,7 +316,23 @@ fn link_inner(
 
     write_dependency_info(macho_args, &paths, output, output_transaction)?;
     timer.phase("dylibs");
-    let weak_dylibs: Vec<bool> = dylib_paths.iter().map(|(_, _, weak, _)| *weak).collect();
+    // -needed_* and -reexport_* name inputs; a dylib is either by its path.
+    let named = |indices: &[usize]| -> Vec<&std::path::Path> {
+        (indices.iter())
+            .filter_map(|&index| paths.get(index).map(|path| path.as_path()))
+            .collect()
+    };
+    let (needed, reexported) = (
+        named(&macho_args.needed_inputs),
+        named(&macho_args.reexport_inputs),
+    );
+    let dylib_uses: Vec<bald_macho_core::DylibUse> = (dylib_paths.iter())
+        .map(|(path, _, weak, _)| bald_macho_core::DylibUse {
+            weak: *weak,
+            reexport: reexported.contains(&path.as_path()),
+            needed: needed.contains(&path.as_path()),
+        })
+        .collect();
     // The default pool keeps to the performance cores, which suits small
     // links (hello world and ripgrep lose 9% on all ten cores of an M4) and
     // links of a few large objects, whose per-object work leaves a slower
@@ -347,7 +365,7 @@ fn link_inner(
             &options,
             objects,
             dylibs,
-            &weak_dylibs,
+            &dylib_uses,
             &mut |phase| timer.phase(phase),
         )
     };

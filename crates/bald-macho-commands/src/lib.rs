@@ -52,8 +52,8 @@ pub struct CommandHeader<'a> {
     pub current_version: Option<u32>,
     /// LC_BUILD_VERSION: (platform id, minimum OS, SDK version).
     pub platform_version: (u32, u32, u32),
-    /// Parallel to `dylib_names`: emit LC_LOAD_WEAK_DYLIB instead.
-    pub weak_dylibs: Vec<bool>,
+    /// Parallel to `dylib_names`: how each is loaded.
+    pub dylib_uses: Vec<bald_macho_core::DylibUse>,
     /// MH_WEAK_DEFINES; see `DyldBlobs::weak_defines`.
     pub weak_defines: bool,
     pub dylib_names: Vec<String>,
@@ -260,7 +260,11 @@ fn build_mach_header(
                 | two_level
                 | noundefs
                 | tlv_flag
-                | if dylib { MH_NO_REEXPORTED_DYLIBS } else { 0 };
+                | if dylib && !header.dylib_uses.iter().any(|dylib_use| dylib_use.reexport) {
+                    MH_NO_REEXPORTED_DYLIBS
+                } else {
+                    0
+                };
             (
                 if bundle { MH_BUNDLE } else { MH_DYLIB },
                 flags,
@@ -517,7 +521,7 @@ fn write_dependencies(out: &mut [u8], offset: &mut usize, header: &CommandHeader
             out,
             offset,
             dependency,
-            header.weak_dylibs.get(index).copied().unwrap_or(false),
+            header.dylib_uses.get(index).copied().unwrap_or_default(),
             header
                 .dylib_versions
                 .get(index)
@@ -741,7 +745,7 @@ mod tests {
                 compatibility_version: None,
                 current_version: None,
                 platform_version: (1, 0, 0),
-                weak_dylibs: Vec::new(),
+                dylib_uses: Vec::new(),
                 weak_defines: false,
                 dylib_names: Vec::new(),
                 dylib_versions: Vec::new(),

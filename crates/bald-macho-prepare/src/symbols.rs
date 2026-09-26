@@ -21,7 +21,7 @@ pub struct ResolveInputs<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub base: u64,
     pub dylib: bool,
-    pub weak_dylibs: &'a [bool],
+    pub dylib_uses: &'a [bald_macho_core::DylibUse],
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub names: &'a mut NameTable,
     pub object_names: &'a ObjectNames,
@@ -36,7 +36,7 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
         objects,
         base,
         dylib,
-        weak_dylibs,
+        dylib_uses,
         import_ordinal,
         names,
         object_names,
@@ -47,7 +47,7 @@ pub fn resolve(input: ResolveInputs<'_>) -> Result<Plan> {
     // while definitions resolve.
     let (globals, weak_imports) = rayon::join(
         || defined_symbols(objects, object_names, demangle),
-        || weak_imports(objects, weak_dylibs, import_ordinal, object_names),
+        || weak_imports(objects, dylib_uses, import_ordinal, object_names),
     );
     let (mut globals, hidden_weak) = globals?;
     globals
@@ -243,7 +243,7 @@ fn resolve_aliases(
 
 fn weak_imports(
     objects: &[MachoObject],
-    weak_dylibs: &[bool],
+    dylib_uses: &[bald_macho_core::DylibUse],
     import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
     object_names: &ObjectNames,
 ) -> FxHashSet<NameId> {
@@ -280,10 +280,10 @@ fn weak_imports(
             weak.remove(&name);
         }
     }
-    let weak_ordinals: FxHashSet<DylibOrdinal> = weak_dylibs
+    let weak_ordinals: FxHashSet<DylibOrdinal> = dylib_uses
         .iter()
         .enumerate()
-        .filter(|(_, weak)| **weak)
+        .filter(|(_, dylib_use)| dylib_use.weak)
         .map(|(index, _)| DylibOrdinal::from_load_command_index_unchecked(index))
         .collect();
     for (name, ordinal) in import_ordinal {

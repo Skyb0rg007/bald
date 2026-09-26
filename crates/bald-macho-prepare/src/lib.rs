@@ -1,5 +1,5 @@
 mod atoms;
-mod dylibs;
+pub mod dylibs;
 mod sections;
 mod symbols;
 
@@ -16,7 +16,7 @@ pub struct Prepared<'link> {
     pub page: u64,
     pub stub_size: usize,
     pub mode: OutputMode,
-    pub weak_dylib: Vec<bool>,
+    pub dylib_uses: Vec<bald_macho_core::DylibUse>,
     pub names: NameTable,
     pub object_names: ObjectNames,
     pub import_ordinal: FxHashMap<NameId, DylibOrdinal>,
@@ -43,6 +43,8 @@ pub struct PrepareOptions<'a> {
     pub icf: bald_macho_atoms::IcfMode,
     pub dead_strip: bool,
     pub undefined_dynamic: bool,
+    /// `-U`: names left for dyld to find by flat lookup.
+    pub dynamic_lookup: &'a [String],
     pub aliases: &'a [(String, String)],
     pub init: Option<&'a str>,
 }
@@ -51,7 +53,7 @@ pub fn prepare<'link>(
     opts: PrepareOptions<'_>,
     mut objects: Vec<MachoObject<'link>>,
     dylibs: Vec<MachoDylib>,
-    weak_dylibs: &[bool],
+    dylib_uses: &[bald_macho_core::DylibUse],
     phase: &mut dyn FnMut(&str),
 ) -> Result<Prepared<'link>> {
     let splits_atoms = opts.icf.folds_code() || opts.dead_strip;
@@ -147,7 +149,7 @@ pub fn prepare<'link>(
     } else {
         b"__mh_execute_header"
     });
-    let dylib_plan = dylibs::plan(dylibs, weak_dylibs, &mut names);
+    let dylib_plan = dylibs::plan(dylibs, dylib_uses, opts.dynamic_lookup, &mut names);
 
     let atoms::Plan { folds, live } = atoms::plan(
         atom_options,
@@ -174,7 +176,7 @@ pub fn prepare<'link>(
         objects: &objects,
         base,
         dylib,
-        weak_dylibs: &dylib_plan.weak,
+        dylib_uses: &dylib_plan.uses,
         import_ordinal: &dylib_plan.import_ordinal,
         names: &mut names,
         object_names: &object_names,
@@ -188,7 +190,7 @@ pub fn prepare<'link>(
         page: arch.page(),
         stub_size: arch.stub_size(),
         mode,
-        weak_dylib: dylib_plan.weak,
+        dylib_uses: dylib_plan.uses,
         names,
         object_names,
         import_ordinal: dylib_plan.import_ordinal,

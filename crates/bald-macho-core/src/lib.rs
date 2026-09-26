@@ -9,8 +9,8 @@ use bald_macho::{
     ARM64_RELOC_BRANCH26, ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12,
     ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12,
     CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_X86_64_ALL, CPU_TYPE_ARM64, CPU_TYPE_X86_64, DylibCommand,
-    LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_RPATH, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT,
-    X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
+    LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, X86_64_RELOC_BRANCH,
+    X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_TLV,
 };
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId};
 
@@ -150,6 +150,19 @@ impl OutputMode {
     }
 }
 
+/// How the output loads one dylib, as the command line named it.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct DylibUse {
+    /// `-weak_library`, `-weak-l`, `-weak_framework`: LC_LOAD_WEAK_DYLIB.
+    pub weak: bool,
+    /// `-reexport_library`, `-reexport-l`, `-reexport_framework`:
+    /// LC_REEXPORT_DYLIB, so clients see its exports as the output's.
+    pub reexport: bool,
+    /// `-needed_library`, `-needed-l`, `-needed_framework`: kept even when
+    /// `-dead_strip_dylibs` finds nothing used from it.
+    pub needed: bool,
+}
+
 /// Header flags and optional load commands chosen on the command line.
 #[derive(Clone, Default)]
 pub struct HeaderOptions {
@@ -253,6 +266,10 @@ pub struct MachoOpts<'a> {
     /// Whether the finished image should also render an ld64-format link map.
     pub emit_map: bool,
     pub header: HeaderOptions,
+    /// `-U`: names left for dyld to find by flat lookup.
+    pub dynamic_lookup: &'a [String],
+    /// `-dead_strip_dylibs`: drop dylibs nothing is imported from.
+    pub dead_strip_dylibs: bool,
     /// `-oso_prefix`: removed from the front of each debug-map object path.
     pub oso_prefix: Option<&'a str>,
 }
@@ -536,7 +553,7 @@ pub fn put_load_dylib_kind(
     out: &mut [u8],
     off: &mut usize,
     name: &str,
-    weak: bool,
+    dylib_use: DylibUse,
     // The DEPENDENCY's own versions. dyld refuses at load time to satisfy
     // this reference with a library whose compatibility version is lower
     // than what was recorded here, so writing 1.0.0 for everything — which
@@ -546,7 +563,9 @@ pub fn put_load_dylib_kind(
     let n = name.as_bytes();
     let cmdsize = align_u32(24 + n.len() as u32 + 1, 8);
     let dc = DylibCommand {
-        cmd: if weak {
+        cmd: if dylib_use.reexport {
+            LC_REEXPORT_DYLIB
+        } else if dylib_use.weak {
             LC_LOAD_WEAK_DYLIB
         } else {
             LC_LOAD_DYLIB
