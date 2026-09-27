@@ -32,6 +32,19 @@
 # still match. Changed functions always use fresh counters. This prevents an
 # unrelated edit from randomly re-laying out established hot loops while still
 # making stale records structurally ineligible.
+#
+# The instruction gate runs small links on one thread, so it cannot see how a
+# profile lays out a large link's parallel phases. On 2026-09-27 a profile
+# that passed it made Chrome links 2-5% slower than no PGO, while a fresh
+# profile trained on the large-C++ links recovered them and failed the gate by
+# 0.6 points on its smallest row. With BALD_LARGE_CPP_ROOT set, training also
+# links the large-C++ set, every other candidate is trained without retained
+# counters (retention alone would carry old layouts forward indefinitely), and
+# scripts/pgo_wall_score.py times the incumbent and every candidate on large
+# links. A candidate is then eligible below the gate's 1.5% ceiling, or below
+# 2.5% when it is at least 3% faster there; the fastest eligible candidate
+# displaces a current incumbent only when at least 2% faster. Without the
+# corpus, selection is by instruction count alone, as before.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -49,6 +62,17 @@ case $CANDIDATES in
     ''|*[!0-9]*|0) echo "pgo-select: candidates must be a positive integer" >&2; exit 2 ;;
 esac
 CORPUS='scripts/pgo-corpus.sh "$PWD/target-pgo/release/bald"'
+WALL=0
+if [ -n "${BALD_LARGE_CPP_ROOT:-}" ]; then
+    WALL=1
+    for workload in clang-release blender-release godot-debug blender-debug \
+        chrome-release-x86_64 chrome-debug-x86_64 tensorflow-release; do
+        if [ ! -f "$BALD_LARGE_CPP_ROOT/$workload/rsp" ]; then
+            echo "pgo-select: BALD_LARGE_CPP_ROOT lacks $workload/rsp" >&2
+            exit 2
+        fi
+    done
+fi
 WORK=$(mktemp -d)
 INCUMBENT="$WORK/incumbent.profdata"
 INCUMBENT_KEY="$WORK/incumbent.source-key"
@@ -111,6 +135,7 @@ score() {
 printf 'incumbent  '
 INCUMBENT_SCORE=$(score)
 echo "worst row ${INCUMBENT_SCORE}%"
+cp target/release/bald "$WORK/incumbent.bald"
 
 # Best candidate outright: they are all equally fresh draws, so there is no
 # reason to prefer the earlier one. The margin belongs on the decision to
@@ -124,7 +149,10 @@ i=1
 while [ "$i" -le "$CANDIDATES" ]; do
     install_profile "$INCUMBENT" "$INCUMBENT_KEY" "$INCUMBENT_TOOLCHAIN"
     ./scripts/pgo-train.sh "$CORPUS" >/dev/null 2>&1
-    if [ "$INCUMBENT_FRESH" != 1 ] && [ "$INCUMBENT_TOOLCHAIN_FRESH" = 1 ]; then
+    RETAIN=1
+    [ "$WALL" = 1 ] && [ $((i % 2)) = 0 ] && RETAIN=0
+    if [ "$RETAIN" = 1 ] && [ "$INCUMBENT_FRESH" != 1 ] \
+        && [ "$INCUMBENT_TOOLCHAIN_FRESH" = 1 ]; then
         # A source edit changes Rust crate disambiguators even for functions
         # whose control flow is byte-for-byte unchanged. Throwing away their
         # counters made retraining randomly perturb established hot loops.
@@ -141,6 +169,8 @@ while [ "$i" -le "$CANDIDATES" ]; do
     printf 'candidate %s  ' "$i"
     THIS=$(score)
     echo "worst row ${THIS}%"
+    cp target/release/bald "$WORK/candidate-$i.bald"
+    echo "$THIS" >"$WORK/candidate-$i.gate"
     if [ -z "$BEST" ] \
         || [ "$(awk -v a="$THIS" -v b="$BEST" 'BEGIN { print (a < b) ? "yes" : "no" }')" = yes ]; then
         BEST=$THIS
@@ -164,6 +194,46 @@ if [ "$INCUMBENT_FRESH" = 1 ] \
     BEST_PROFILE=$INCUMBENT
     BEST_KEY=$INCUMBENT_KEY
     BEST_TOOLCHAIN=$INCUMBENT_TOOLCHAIN
+fi
+
+if [ "$WALL" = 1 ]; then
+    BINARIES="$WORK/incumbent.bald"
+    i=1
+    while [ "$i" -le "$CANDIDATES" ]; do
+        BINARIES="$BINARIES $WORK/candidate-$i.bald"
+        i=$((i + 1))
+    done
+    # shellcheck disable=SC2086
+    python3 scripts/pgo_wall_score.py "$BALD_LARGE_CPP_ROOT" "$PWD/target/pgo-wall" \
+        $BINARIES >"$WORK/wall" 2>"$WORK/wall.log" \
+        || { cat "$WORK/wall.log" >&2; exit 1; }
+    WALL_CHOICE=""
+    WALL_BEST=""
+    i=1
+    while read -r ratio; do
+        gate=$(cat "$WORK/candidate-$i.gate")
+        echo "candidate $i  large links ${ratio}x incumbent"
+        if [ "$(awk -v g="$gate" -v r="$ratio" \
+            'BEGIN { print (g <= 1.5 || (g <= 2.5 && r <= 0.97)) ? "yes" : "no" }')" = yes ] \
+            && { [ -z "$WALL_BEST" ] \
+                || [ "$(awk -v a="$ratio" -v b="$WALL_BEST" 'BEGIN { print (a < b) ? "yes" : "no" }')" = yes ]; }; then
+            WALL_CHOICE=$i
+            WALL_BEST=$ratio
+        fi
+        i=$((i + 1))
+    done <"$WORK/wall"
+    if [ -n "$WALL_CHOICE" ] && { [ "$INCUMBENT_FRESH" != 1 ] \
+        || [ "$(awk -v r="$WALL_BEST" 'BEGIN { print (r <= 0.98) ? "yes" : "no" }')" = yes ]; }; then
+        BEST=$(cat "$WORK/candidate-$WALL_CHOICE.gate")
+        BEST_PROFILE="$WORK/candidate-$WALL_CHOICE.profdata"
+        BEST_KEY="$WORK/candidate-$WALL_CHOICE.source-key"
+        BEST_TOOLCHAIN="$WORK/candidate-$WALL_CHOICE.toolchain-key"
+    elif [ "$INCUMBENT_FRESH" = 1 ]; then
+        BEST=$INCUMBENT_SCORE
+        BEST_PROFILE=$INCUMBENT
+        BEST_KEY=$INCUMBENT_KEY
+        BEST_TOOLCHAIN=$INCUMBENT_TOOLCHAIN
+    fi
 fi
 
 install_profile "$BEST_PROFILE" "$BEST_KEY" "$BEST_TOOLCHAIN"

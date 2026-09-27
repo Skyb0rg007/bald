@@ -89,3 +89,24 @@ clear win at 1.0332 [1.0117, 1.0440]. The original instruction gate, 144
 captured correctness replays and 126 ELF integration tests pass. See the
 [Godot reuse record](../scripts/results/godot-reuse-2026-09-21/README.md) for
 source/profile/executable identities, matched-fork syscall audit, and evidence.
+
+## Selection on large-link wall time (2026-09-27)
+
+The instruction gate runs small links on one thread. By 09-27 the profile it
+selected made Chrome links 2-5% slower than a plain release build (the full
+[Mold qualification](../scripts/results/mold-qualification-2026-09-27/README.md)
+lost its first case to this). Run selection with the large-C++ corpus:
+
+```sh
+BALD_LARGE_CPP_ROOT=<mold-readme bench root> scripts/pgo-select.sh <control> 4
+```
+
+Training then also links Clang release, Blender release and debug and Godot
+debug. Every other candidate is trained without retained counters, and
+`scripts/pgo_wall_score.py` times the incumbent and all candidates on
+Chrome release x86-64 (reused output), Chrome debug x86-64, TensorFlow release
+and Blender release, fresh ext4 outputs, default fork mode. A candidate is
+eligible with a worst gate row up to +1.5%, or up to +2.5% when at least 3%
+faster on those links. The fastest eligible candidate displaces a current
+incumbent only when at least 2% faster. Chrome and TensorFlow are therefore
+tuning workloads for the profile, not held-out ones.
