@@ -373,11 +373,15 @@ ELF cgroup accounting.
 
 ## Required large-C++ corpus
 
-The [2026-09-24 full qualification](scripts/results/mold-qualification-2026-09-24/README.md)
-wins all 84 cases against Mold 2.42.1: every workload in fresh and reused
-output modes, with and without fork. The geometric mean Mold/Bald ratio is
-1.44; the closest case is Chromium debug ARM64 fresh no-fork at 1.059
-[1.030, 1.082].
+The [2026-09-27 evening qualification](scripts/results/mold-qualification-2026-09-27-evening/README.md)
+wins all 84 cases against Mold 2.42.1 with the shipped PGO build of
+`31d85dd7`: every workload in fresh and reused output modes, with and without
+fork. The geometric mean Mold/Bald ratio is 1.470; the lowest interval bound
+is 1.055 (libmergedlo.so release fresh no-fork, 1.137). That morning's run
+of the earlier build had one inconclusive case, Chromium release ARM64
+reused no-fork, now 1.095 [1.064, 1.129]. The
+[2026-09-24 qualification](scripts/results/mold-qualification-2026-09-24/README.md)
+of a plain build also won all 84.
 
 The [inconclusive-optimization combinations](scripts/results/inconclusive-combinations-2026-09-21/README.md)
 test archive-scan sharing, a 48-worker/placement policy and stored-string
