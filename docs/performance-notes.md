@@ -79,3 +79,12 @@ huge-page-sized blocks, so `bald-memory-advice` caps huge-page advice and most
 of those allocations fault 4 KiB pages; resolve then spends much of its time
 in the kernel's LRU lock (`folio_lruvec_lock_irqsave`). Timings of large links
 on this host therefore vary with free high-order memory.
+
+Deferring allocated COMDAT members' CREL tables to first use (the lazy path
+non-allocated tables use) was tried: a third of Chrome debug's allocated
+relocations belong to discarded copies (21.6M records; a quarter on Chrome
+release, 36% on Clang debug). Expand and extract allocated 840 MB less and
+extract fell from about 320 to 285 ms, but relocation scanning and the writer
+then decoded the winners and layout rose from about 230 to 340 ms. Keep
+eager decoding; a separate decode pass after COMDAT dedup is the remaining
+option.
