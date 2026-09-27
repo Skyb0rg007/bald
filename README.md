@@ -25,20 +25,16 @@ bald -o <output> [-e <entry>] [-L <dir>] [-l <name>] [--stats] <objects/archives
 
 `--stats` prints per-phase wall times to stderr.
 
-Environment controls are centralized and documented in
-[ENVIRONMENT.md](ENVIRONMENT.md). Supported controls, developer diagnostics,
-benchmark-only overrides, and private subprocess handshakes are kept
-separate there.
+Environment variables are documented in [ENVIRONMENT.md](ENVIRONMENT.md).
 
 ## Development
 
-Install uv, then provision the repository's pinned, uv-managed Python once:
+Install uv, then provision the pinned Python once (developer tooling never
+uses the system interpreter):
 
 ```
 uv python install
 ```
-
-Python developer tooling never uses the system interpreter.
 
 ```
 scripts/test-all.sh   # project gate: tests, skip census, harnesses, fuzz build
@@ -50,10 +46,10 @@ See [scripts/README.md](scripts/README.md) for the developer-tooling catalog
 and [fuzz/corpus/README.md](fuzz/corpus/README.md) for the coverage-guided
 parser corpora and their content-addressed filenames.
 
-The project is a cargo workspace of small crates so release builds parallelize
-codegen across crates and an edit only recompiles its crate and dependents.
-`crates/bald` is the CLI
-driver and owns the integration tests; the ELF pipeline flows
-elf → args/input → resolve → gc → layout-{types,bin,dyn} + reloc +
-eh-frame → layout → output-{apply,dyn} → output, and the Mach-O backend
-mirrors it under `crates/bald-macho-*`.
+The project is a cargo workspace of small crates, so release builds
+parallelize codegen and an edit recompiles only its crate and dependents.
+`crates/bald` is the CLI driver and owns the integration tests. The ELF
+pipeline flows through the crate families elf → args/input → resolve → gc →
+layout-{types,bin,dyn} + reloc + eh-frame → layout → output-{apply,dyn} →
+output; the Mach-O and PE backends mirror it under `crates/bald-macho-*` and
+`crates/bald-pe-*`. See [DESIGN.md](DESIGN.md).
