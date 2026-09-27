@@ -118,22 +118,23 @@ Rerun the scorecard for a current source comparison.
 
 ### ELF canonical scorecard
 
-The latest fully audited fixed-matrix publication was collected on 2026-09-02
-after adding Mold at upstream commit `32626eba` and building all four linkers
-with source/corpus-matched PGO. Mold retained its upstream-default mimalloc;
-LTO remained off, matching its ordinary release default. With every linker
-fixed at four threads, Bald won all 14 rows against all three competitors:
+The [2026-09-28 scorecard](scripts/results/scorecard-2026-09-28/README.md)
+of the shipped `35d33bcd` build against PGO builds of Wild `dc695e66`, Reld
+`92436c0a` and Mold 2.42.1 `99d79c42` (all source/corpus-matched; Mold keeps
+its upstream-default mimalloc and no LTO). With every linker fixed at four
+threads, Bald wins all 14 rows against all three competitors:
 
 | Population | Workloads | `Wild/Bald` geomean | `Reld/Bald` geomean | `Mold/Bald` geomean |
 |---|---:|---:|---:|---:|
-| PGO-trained | 6 | **1.437x** [1.417, 1.458] | **1.423x** [1.397, 1.443] | **1.562x** [1.529, 1.590] |
-| Held out | 8 | **1.569x** [1.551, 1.591] | **1.534x** [1.511, 1.555] | **1.807x** [1.790, 1.834] |
+| PGO-trained | 6 | **1.431x** [1.396, 1.448] | **1.429x** [1.397, 1.446] | **1.420x** [1.404, 1.455] |
+| Held out | 8 | **1.533x** [1.510, 1.547] | **1.498x** [1.471, 1.513] | **1.457x** [1.439, 1.476] |
 
-The custom-section row measured `Wild/Bald = 2.745x`,
-`Reld/Bald = 2.617x`, and `Mold/Bald = 2.932x`; all four outputs retained at
-least 12,288 sections and executed successfully. The weakest four-thread
-headline row was the PGO-trained GC self-link against Reld at `1.147x`
-[1.110, 1.195].
+The fastest rival differs by row: Mold on seven, Reld on five and Wild on
+two. The closest row is the PGO-trained GC self-link against Reld at
+`1.149x` [1.129, 1.164]. The custom-section row measured `Wild/Bald =
+2.446x`, `Reld/Bald = 2.340x` and `Mold/Bald = 1.772x`. The 09-02
+publication (Mold at `32626eba`) measured Mold at 1.562x and 1.807x; Mold
+2.42.1 closed most of that gap, while Wild and Reld are unchanged.
 
 The host exposed 96 logical CPUs. Wild and Reld's native policy uses all
 available parallelism when no jobserver constrains it, while Mold caps its
