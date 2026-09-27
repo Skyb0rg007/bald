@@ -526,3 +526,35 @@ fn got_loads_of_image_addresses_relax_to_adrp_add() {
         );
     }
 }
+
+#[test]
+fn aarch64_build_attributes_are_not_merged_as_arm_or_riscv_attributes() {
+    // Clang 20+ gives AArch64 objects a `.ARM.attributes` section in the
+    // aeabi_feature_and_bits format (these are Chromium's bytes). Routing it
+    // to the 32-bit ARM/RISC-V merger failed every such link.
+    if !tools() {
+        eprintln!("skipping: clang unavailable");
+        return;
+    }
+    let t = A::new();
+    let obj = t.cc(
+        "attrs.s",
+        r#"
+.section .ARM.attributes,"",@0x70000003
+.byte 0x41, 0x23, 0, 0, 0
+.asciz "aeabi_feature_and_bits"
+.byte 1, 0, 0, 1, 1, 1, 2, 1
+.text
+.globl _start
+_start: ret
+"#,
+    );
+    let (exe, out) = t.link_bald("attrs.elf", "_start", &[&obj]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let sections = Command::new(readelf()).arg("-SW").arg(&exe).output().unwrap();
+    assert!(String::from_utf8_lossy(&sections.stdout).contains(".ARM.attributes"));
+}
