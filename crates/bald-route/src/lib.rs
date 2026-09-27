@@ -177,22 +177,8 @@ pub struct WorkloadRecord {
     performance_cores: Option<u64>,
     requested_threads: Option<u64>,
     thread_source: &'static str,
-    command_inputs: u64,
-    direct_files: u64,
-    libraries: u64,
-    frameworks: u64,
-    whole_archive_inputs: u64,
-    gc_sections: bool,
-    icf: &'static str,
-    static_mode: bool,
-    pie: bool,
-    shared: bool,
-    relocatable: bool,
-    incremental: bool,
-    strip_all: bool,
-    strip_debug: bool,
-    compress_debug: &'static str,
-    build_id: bool,
+    command: CommandShape,
+    semantics: SemanticShape,
     expanded: UnitCounts,
     post_lto: UnitCounts,
     archive_members_selected: u64,
@@ -238,22 +224,8 @@ impl WorkloadRecord {
             performance_cores: performance_cores.map(|n| n as u64),
             requested_threads,
             thread_source,
-            command_inputs: command.inputs,
-            direct_files: command.direct_files,
-            libraries: command.libraries,
-            frameworks: command.frameworks,
-            whole_archive_inputs: command.whole_archive_inputs,
-            gc_sections: semantics.gc_sections,
-            icf: semantics.icf.as_str(),
-            static_mode: semantics.static_mode,
-            pie: semantics.pie,
-            shared: semantics.shared,
-            relocatable: semantics.relocatable,
-            incremental: semantics.incremental,
-            strip_all: semantics.strip_all,
-            strip_debug: semantics.strip_debug,
-            compress_debug: semantics.compress_debug.as_str(),
-            build_id: semantics.build_id,
+            command,
+            semantics,
             expanded: UnitCounts::default(),
             post_lto: UnitCounts::default(),
             archive_members_selected: 0,
@@ -272,57 +244,39 @@ impl WorkloadRecord {
 
     pub fn observe_extraction(&mut self, loaded: &[LoadedFile], live: &[bool]) {
         for (file, selected) in loaded.iter().zip(live) {
-            if !selected {
-                continue;
-            }
-            if let LoadedFile::Lazy { data, .. } = file {
-                self.archive_members_selected += 1;
-                self.archive_member_bytes_selected = self
-                    .archive_member_bytes_selected
-                    .saturating_add(data.len() as u64);
+            if *selected && let LoadedFile::Lazy { data, .. } = file {
+                self.observe_selected_member(data);
             }
         }
     }
 
     pub fn observe_raw_extraction(&mut self, raw: &[RawInput], live: &[bool]) {
         for (unit, selected) in raw.iter().zip(live) {
-            if !selected {
-                continue;
-            }
-            if let RawInput::Member(member) = unit {
-                self.archive_members_selected += 1;
-                self.archive_member_bytes_selected = self
-                    .archive_member_bytes_selected
-                    .saturating_add(member.data.len() as u64);
+            if *selected && let RawInput::Member(member) = unit {
+                self.observe_selected_member(member.data);
             }
         }
     }
 
+    fn observe_selected_member(&mut self, data: &[u8]) {
+        self.archive_members_selected += 1;
+        add(&mut self.archive_member_bytes_selected, data.len());
+    }
+
     pub fn observe_live(&mut self, files: &[FileRef], dsos: &[bald_dynamic::SharedObject]) {
-        self.live.objects = files.len() as u64;
-        self.live.dsos = dsos.len() as u64;
+        let live = &mut self.live;
+        live.objects = files.len() as u64;
+        live.dsos = dsos.len() as u64;
         for file in files {
-            self.live.object_bytes = self
-                .live
-                .object_bytes
-                .saturating_add(file.data.len() as u64);
-            self.live.sections = self
-                .live
-                .sections
-                .saturating_add(file.sections.len() as u64);
-            self.live.symbols = self.live.symbols.saturating_add(file.symbols.len() as u64);
-            self.live.global_symbols = self
-                .live
-                .global_symbols
-                .saturating_add(file.symbols.len().saturating_sub(file.first_global) as u64);
-            self.live.alloc_relocations = self
-                .live
-                .alloc_relocations
-                .saturating_add(file.alloc_rela_count as u64);
-            self.live.comdat_groups = self
-                .live
-                .comdat_groups
-                .saturating_add(file.comdat_groups.len() as u64);
+            add(&mut live.object_bytes, file.data.len());
+            add(&mut live.sections, file.sections.len());
+            add(&mut live.symbols, file.symbols.len());
+            add(
+                &mut live.global_symbols,
+                file.symbols.len().saturating_sub(file.first_global),
+            );
+            add(&mut live.alloc_relocations, file.alloc_rela_count);
+            add(&mut live.comdat_groups, file.comdat_groups.len());
             for section in file.sections {
                 let size = section.sh_size;
                 let relocations = match section.sh_type {
@@ -330,30 +284,26 @@ impl WorkloadRecord {
                     SHT_CREL => file.relocation_count(section.sh_info as usize) as u64,
                     _ => 0,
                 };
-                self.live.relocations = self.live.relocations.saturating_add(relocations);
+                live.relocations = live.relocations.saturating_add(relocations);
                 if section.sh_flags & SHF_ALLOC != 0 {
-                    self.live.alloc_sections += 1;
+                    live.alloc_sections += 1;
                     if section.sh_type != SHT_NOBITS {
-                        self.live.alloc_section_bytes =
-                            self.live.alloc_section_bytes.saturating_add(size);
+                        live.alloc_section_bytes = live.alloc_section_bytes.saturating_add(size);
                     }
                 }
                 if section.sh_flags & SHF_EXECINSTR != 0 {
-                    self.live.executable_section_bytes =
-                        self.live.executable_section_bytes.saturating_add(size);
+                    live.executable_section_bytes =
+                        live.executable_section_bytes.saturating_add(size);
                 }
                 if section.sh_flags & SHF_MERGE != 0 {
-                    self.live.merge_section_bytes =
-                        self.live.merge_section_bytes.saturating_add(size);
+                    live.merge_section_bytes = live.merge_section_bytes.saturating_add(size);
                 }
                 let name = file.section_name(section);
                 if name.starts_with(b".debug_") || name.starts_with(b".zdebug_") {
-                    self.live.debug_section_bytes =
-                        self.live.debug_section_bytes.saturating_add(size);
+                    live.debug_section_bytes = live.debug_section_bytes.saturating_add(size);
                 }
                 if matches!(name, b".eh_frame" | b".eh_frame_hdr") {
-                    self.live.unwind_section_bytes =
-                        self.live.unwind_section_bytes.saturating_add(size);
+                    live.unwind_section_bytes = live.unwind_section_bytes.saturating_add(size);
                 }
             }
         }
@@ -455,30 +405,32 @@ impl WorkloadRecord {
         .unwrap();
         push_optional_json_string(&mut out, self.refinement_phase);
         out.push('}');
+        let semantics = &self.semantics;
         write!(
             out,
             ",\"semantics\":{{\"gc_sections\":{},\"icf\":\"{}\",\"static\":{},\"pie\":{},\"shared\":{},\"relocatable\":{},\"incremental\":{},\"strip_all\":{},\"strip_debug\":{},\"compress_debug\":\"{}\",\"build_id\":{}}}",
-            self.gc_sections,
-            self.icf,
-            self.static_mode,
-            self.pie,
-            self.shared,
-            self.relocatable,
-            self.incremental,
-            self.strip_all,
-            self.strip_debug,
-            self.compress_debug,
-            self.build_id,
+            semantics.gc_sections,
+            semantics.icf.as_str(),
+            semantics.static_mode,
+            semantics.pie,
+            semantics.shared,
+            semantics.relocatable,
+            semantics.incremental,
+            semantics.strip_all,
+            semantics.strip_debug,
+            semantics.compress_debug.as_str(),
+            semantics.build_id,
         )
         .unwrap();
+        let command = &self.command;
         write!(
             out,
             ",\"command\":{{\"inputs\":{},\"direct_files\":{},\"libraries\":{},\"frameworks\":{},\"whole_archive_inputs\":{},\"estimated_input_bytes\":{}}}",
-            self.command_inputs,
-            self.direct_files,
-            self.libraries,
-            self.frameworks,
-            self.whole_archive_inputs,
+            command.inputs,
+            command.direct_files,
+            command.libraries,
+            command.frameworks,
+            command.whole_archive_inputs,
             optional_number(self.estimated_input_bytes),
         )
         .unwrap();
@@ -569,6 +521,10 @@ fn count_raw(raw: &[RawInput]) -> UnitCounts {
         .saturating_add(counts.archive_member_bytes)
         .saturating_add(counts.lto_bytes);
     counts
+}
+
+fn add(total: &mut u64, n: usize) {
+    *total = total.saturating_add(n as u64);
 }
 
 fn create_new(path: &Path) -> io::Result<File> {

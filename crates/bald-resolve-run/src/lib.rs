@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
+use bald_args_elf::{UndefAction, Unresolved};
 use bald_elf::SHF_ALLOC;
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
@@ -30,7 +31,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub defsym_aliases: &'a [(String, String)],
     pub undefined: &'a [String],
     pub no_undefined: bool,
-    pub unresolved: bald_args_elf::Unresolved,
+    pub unresolved: Unresolved,
     pub symbols: bald_args_elf::SymbolPolicy,
     /// `--just-symbols` names and addresses borrowed from another program.
     pub just_symbols: &'a [(Vec<u8>, u64)],
@@ -56,7 +57,7 @@ struct UndefinedBindingInputs<'a, 'link> {
     shared: bool,
     relocatable: bool,
     no_undefined: bool,
-    unresolved: bald_args_elf::Unresolved,
+    unresolved: Unresolved,
     symbols: bald_args_elf::SymbolPolicy,
     phys_start_stop: bool,
 }
@@ -65,8 +66,8 @@ struct UndefinedBindingInputs<'a, 'link> {
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
     pub discarded: &'a [Option<Vec<bool>>],
     pub files: &'a [FileRef<'link>],
-    pub unresolved: bald_args_elf::Unresolved,
-    pub undef_action: bald_args_elf::UndefAction,
+    pub unresolved: Unresolved,
+    pub undef_action: UndefAction,
     pub ignore_unresolved: &'a [String],
     /// `--require-defined` names; a forced reference outside this list is a
     /// plain `-u`, which may stay undefined.
@@ -84,8 +85,6 @@ struct MergedResolution<'link> {
 }
 
 /// Concatenate the shard-local tables and rebase every encoded global index.
-/// Keeping this mechanical merge separate leaves `resolve_finish` responsible
-/// only for the semantic classification stages that follow it.
 fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
     let ResolveMid {
         name_hash_keys,
@@ -97,15 +96,15 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
     // overrides every COMMON, which is harmless.
     let has_common = shard_out.iter().any(|out| out.saw_common);
     let mut shard_base = [0u32; NSHARDS];
-    let mut acc = 0usize;
+    let mut acc = 0u32;
     for (shard, out) in shard_out.iter().enumerate() {
-        shard_base[shard] = u32::try_from(acc).context("global-symbol count exceeds u32")?;
-        acc = acc
-            .checked_add(out.globals.len())
-            .context("global-symbol count overflows usize")?;
-        u32::try_from(acc).context("global-symbol count exceeds u32")?;
+        shard_base[shard] = acc;
+        acc = u32::try_from(out.globals.len())
+            .ok()
+            .and_then(|len| acc.checked_add(len))
+            .context("global-symbol count exceeds u32")?;
     }
-    let mut globals = UninitVec::<Global<'link>>::new(acc);
+    let mut globals = UninitVec::<Global<'link>>::new(acc as usize);
     let globals_out = globals.writer();
     let merged_shards = shard_out
         .into_par_iter()
@@ -113,7 +112,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
         .map(|(shard, out)| {
             let base = shard_base[shard];
             let ShardOut {
-                map,
+                mut map,
                 globals: mut shard_globals,
                 errors,
                 saw_common: _,
@@ -129,31 +128,12 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
                 );
                 shard_globals.set_len(0);
             }
-            let mut map = map;
             for entry in map.iter_mut() {
                 entry.rebase(base);
             }
             let positional_history: Vec<PositionalHistory> = positional_history
                 .into_iter()
-                .map(|history| match history {
-                    UnrebasedPositionalHistory::Demand { global, file } => {
-                        PositionalHistory::Demand {
-                            global: global.rebase(base),
-                            file,
-                        }
-                    }
-                    UnrebasedPositionalHistory::WeakDefinition { global, file } => {
-                        PositionalHistory::WeakDefinition {
-                            global: global.rebase(base),
-                            file,
-                        }
-                    }
-                    UnrebasedPositionalHistory::CommonDefinition { global } => {
-                        PositionalHistory::CommonDefinition {
-                            global: global.rebase(base),
-                        }
-                    }
-                })
+                .map(|history| history.rebase(base))
                 .collect();
             (map, errors, positional_history)
         })
@@ -419,8 +399,8 @@ fn classify_undefined<'link>(
             && !(weak_ref && inputs.symbols.dynamic_undefined_weak == Some(false))
             && !matches!(
                 inputs.unresolved,
-                bald_args_elf::Unresolved::ReportAll
-                    | bald_args_elf::Unresolved::IgnoreInSharedLibs
+                Unresolved::ReportAll
+                    | Unresolved::IgnoreInSharedLibs
             )
         {
             global.def = Definition::Dynamic {
@@ -594,8 +574,8 @@ fn diagnose_undefined<'link>(
             StrongReference::File(file) => inputs.files[file.index()].name,
         };
         let ignored = match inputs.unresolved {
-            bald_args_elf::Unresolved::IgnoreAll => true,
-            bald_args_elf::Unresolved::IgnoreInObjectFiles => {
+            Unresolved::IgnoreAll => true,
+            Unresolved::IgnoreInObjectFiles => {
                 matches!(reference, StrongReference::File(_))
             }
             _ => false,
@@ -612,9 +592,9 @@ fn diagnose_undefined<'link>(
             referenced_by
         );
         match inputs.undef_action {
-            bald_args_elf::UndefAction::Fail => errors.push(text),
-            bald_args_elf::UndefAction::Warn => warnings.push(text),
-            bald_args_elf::UndefAction::ReportOnly => reports.push(text),
+            UndefAction::Fail => errors.push(text),
+            UndefAction::Warn => warnings.push(text),
+            UndefAction::ReportOnly => reports.push(text),
         }
     }
     warnings.sort();

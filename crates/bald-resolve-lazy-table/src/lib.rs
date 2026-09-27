@@ -1,18 +1,20 @@
 //! Archive definition index with stable command order inside hash shards.
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
-use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_extract_types::{DefinitionRoutes, ExtractionInput, ExtractionView};
 use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};
 use rayon::prelude::*;
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+
 const NO_DEF: u8 = 0;
 const BLOOM_WORDS: usize = 1 << 13;
 
 #[inline]
-pub fn raise_definition_state(target: &std::sync::atomic::AtomicU8, state: u8) {
-    let current = target.load(std::sync::atomic::Ordering::Relaxed);
+pub fn raise_definition_state(target: &AtomicU8, state: u8) {
+    let current = target.load(Ordering::Relaxed);
     if state > current {
-        target.store(state, std::sync::atomic::Ordering::Relaxed);
+        target.store(state, Ordering::Relaxed);
     }
 }
 
@@ -45,7 +47,7 @@ struct LazyEntry {
     name_len: u32,
     any_member: MemberIndex,
     real_member: Option<MemberIndex>,
-    state: std::sync::atomic::AtomicU8,
+    state: AtomicU8,
 }
 
 /// A resolved table entry. The table is never restructured while drained, so
@@ -55,14 +57,14 @@ pub struct EntryRef<'table>(&'table LazyEntry);
 
 impl<'table> EntryRef<'table> {
     #[inline]
-    pub fn state(self) -> &'table std::sync::atomic::AtomicU8 {
+    pub fn state(self) -> &'table AtomicU8 {
         &self.0.state
     }
 
     #[inline]
     pub fn state_and_members(self) -> (u8, MemberIndex, Option<MemberIndex>) {
         (
-            self.0.state.load(std::sync::atomic::Ordering::Relaxed),
+            self.0.state.load(Ordering::Relaxed),
             self.0.any_member,
             self.0.real_member,
         )
@@ -97,7 +99,7 @@ impl<'table> EntryRef<'table> {
 
 #[derive(Clone, Copy)]
 pub struct LazyMatch<'table> {
-    pub state: &'table std::sync::atomic::AtomicU8,
+    pub state: &'table AtomicU8,
     pub member: MemberIndex,
 }
 
@@ -132,10 +134,8 @@ impl LazyTable {
         if !self.may_contain(hash) {
             return None;
         }
-        self.probe(hash, confirm, name_len).map(|entry| LazyMatch {
-            state: &entry.state,
-            member: entry.any_member,
-        })
+        self.probe(hash, confirm, name_len)
+            .map(|entry| EntryRef(entry).as_match())
     }
 
     #[inline]
@@ -160,13 +160,8 @@ impl LazyTable {
         name_len: usize,
     ) -> Option<(u8, MemberIndex, Option<MemberIndex>)> {
         // Drain work is hit-heavy; a Bloom check only adds a load here.
-        self.probe(hash, confirm, name_len).map(|entry| {
-            (
-                entry.state.load(std::sync::atomic::Ordering::Relaxed),
-                entry.any_member,
-                entry.real_member,
-            )
-        })
+        self.probe(hash, confirm, name_len)
+            .map(|entry| EntryRef(entry).state_and_members())
     }
 }
 
@@ -191,16 +186,12 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
     definition_count: usize,
     shard_count: usize,
 ) -> LazyTable {
-    let bloom: Vec<std::sync::atomic::AtomicU64> = (0..BLOOM_WORDS)
-        .map(|_| std::sync::atomic::AtomicU64::new(0))
-        .collect();
+    let bloom: Vec<AtomicU64> = (0..BLOOM_WORDS).map(|_| AtomicU64::new(0)).collect();
     let routes: Vec<_> = if PARTITION {
         files
             .par_iter()
             .zip(lazy_metadata)
-            .map(|(file, (meta, _))| {
-                bald_resolve_extract_types::DefinitionRoutes::for_input(file, meta, shard_count)
-            })
+            .map(|(file, (meta, _))| DefinitionRoutes::for_input(file, meta, shard_count))
             .collect()
     } else {
         Vec::new()
@@ -231,7 +222,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
                         }
                     };
                     let (word, mask) = LazyTable::bloom_slot(meta.h);
-                    bloom[word].fetch_or(mask, std::sync::atomic::Ordering::Relaxed);
+                    bloom[word].fetch_or(mask, Ordering::Relaxed);
                     match table.entry(
                         meta.c,
                         |entry: &LazyEntry| {
@@ -258,7 +249,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
                                 any_member: MemberIndex::from_usize_unchecked(file_index),
                                 real_member: real
                                     .then(|| MemberIndex::from_usize_unchecked(file_index)),
-                                state: std::sync::atomic::AtomicU8::new(NO_DEF),
+                                state: AtomicU8::new(NO_DEF),
                             });
                         }
                     }

@@ -60,6 +60,7 @@ impl Span {
 /// so a large ordinary command line still costs one allocation and one UTF-8
 /// validation pass. Only response tokens that contain quoting or escapes are
 /// copied, and all such tokens share one decoded buffer.
+#[derive(Default)]
 pub struct Arguments {
     buffers: Vec<String>,
     decoded: Vec<u8>,
@@ -75,12 +76,7 @@ impl Arguments {
     }
 
     fn load_inner() -> Result<Self> {
-        let mut arguments = Self {
-            buffers: Vec::new(),
-            decoded: Vec::new(),
-            expanded: Vec::new(),
-            windows_quoting: false,
-        };
+        let mut arguments = Self::default();
         #[cfg(target_os = "linux")]
         let unexpanded = match std::fs::read("/proc/self/cmdline") {
             Ok(data) if !data.is_empty() => arguments.push_proc_cmdline(data)?,
@@ -127,9 +123,7 @@ impl Arguments {
     pub fn fuzz_tokenize(text: &str) {
         let mut arguments = Self {
             buffers: vec![text.to_owned()],
-            decoded: Vec::new(),
-            expanded: Vec::new(),
-            windows_quoting: false,
+            ..Self::default()
         };
         let _ = arguments.tokenize_response(0);
     }
@@ -149,19 +143,29 @@ impl Arguments {
     }
 
     fn push_environment_args(&mut self) -> Result<Vec<Span>> {
+        let arguments = std::env::args_os()
+            .skip(1)
+            .map(|argument| {
+                argument
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("non-UTF-8 argument"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(self.push_joined(&arguments))
+    }
+
+    /// Store `arguments` concatenated in one new buffer.
+    fn push_joined(&mut self, arguments: &[impl AsRef<str>]) -> Vec<Span> {
         let buffer = self.buffers.len();
         let mut text = String::new();
-        let mut spans = Vec::new();
-        for argument in std::env::args_os().skip(1) {
-            let argument = argument
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("non-UTF-8 argument"))?;
+        let mut spans = Vec::with_capacity(arguments.len());
+        for argument in arguments {
             let start = text.len();
-            text.push_str(&argument);
+            text.push_str(argument.as_ref());
             spans.push(Span::buffer(buffer, start, text.len()));
         }
         self.buffers.push(text);
-        Ok(spans)
+        spans
     }
 
     fn text(&self, span: Span) -> &str {
@@ -180,9 +184,8 @@ impl Arguments {
     fn expand_all(&mut self, spans: Vec<Span>, response_depth: usize) -> Result<()> {
         let mut previous = None;
         for span in spans {
-            let literal = previous
-                .map(|previous| LITERAL_VALUE_OPTS.contains(&self.text(previous)))
-                .unwrap_or(false);
+            let literal =
+                previous.is_some_and(|previous| LITERAL_VALUE_OPTS.contains(&self.text(previous)));
             previous = Some(span);
             if literal || !self.text(span).starts_with('@') {
                 self.expanded.push(span);
@@ -353,21 +356,8 @@ impl Arguments {
 
     #[cfg(test)]
     fn from_strings(arguments: &[&str]) -> Result<Self> {
-        let mut result = Self {
-            buffers: Vec::new(),
-            decoded: Vec::new(),
-            expanded: Vec::new(),
-            windows_quoting: false,
-        };
-        let buffer = result.buffers.len();
-        let mut text = String::new();
-        let mut spans = Vec::new();
-        for argument in arguments {
-            let start = text.len();
-            text.push_str(argument);
-            spans.push(Span::buffer(buffer, start, text.len()));
-        }
-        result.buffers.push(text);
+        let mut result = Self::default();
+        let spans = result.push_joined(arguments);
         result.expand_all(spans, 0)?;
         Ok(result)
     }
@@ -453,7 +443,7 @@ mod tests {
 
     #[test]
     fn windows_quoting_preserves_paths_and_apostrophes() {
-        let mut args = Arguments { buffers: vec![r#"/OUT:"C:\build path\app.dll" C:\obj\one.obj 'literal' "" a\\\"b "a""b" "trailing\\" C:\end\ next"#.into()], decoded: Vec::new(), expanded: Vec::new(), windows_quoting: true };
+        let mut args = Arguments { buffers: vec![r#"/OUT:"C:\build path\app.dll" C:\obj\one.obj 'literal' "" a\\\"b "a""b" "trailing\\" C:\end\ next"#.into()], windows_quoting: true, ..Arguments::default() };
         args.expanded = args.tokenize_windows_response(0).unwrap();
         assert_eq!(
             args.iter().collect::<Vec<_>>(),
@@ -554,12 +544,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn proc_splitting_preserves_empty_arguments() {
-        let mut arguments = Arguments {
-            buffers: Vec::new(),
-            decoded: Vec::new(),
-            expanded: Vec::new(),
-            windows_quoting: false,
-        };
+        let mut arguments = Arguments::default();
         let spans = arguments
             .push_proc_cmdline(b"bald\0first\0\0last\0".to_vec())
             .unwrap();

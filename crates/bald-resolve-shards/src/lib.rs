@@ -9,8 +9,8 @@ use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId};
 use bald_parallel_write::{SharedMut, assume_init_prefix};
 use bald_resolve_types::{
-    Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, RANK_COMMON, RANK_STRONG,
-    RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, WrappedOccurrence,
+    Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, PositionalHistory, RANK_COMMON,
+    RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, WrappedOccurrence,
     build_wrap_rename, merge_visibility, name_confirm, name_hash, shard_of_hash,
 };
 
@@ -64,16 +64,13 @@ pub fn resolve_phase1<'link>(
             storage.with_arena(|arena| {
                 let fg = obj.first_global.min(obj.symbols.len());
                 let n = obj.symbols.len() - fg;
+                let metas = obj.gsym_meta_all();
                 if wrap_rename.is_empty() {
-                    let metas = obj.gsym_meta_all();
                     let mut counts = [0u32; NSHARDS];
                     for m in metas {
                         counts[shard_of_hash(m.h)] += 1;
                     }
-                    let mut offsets = [0u32; NSHARDS + 1];
-                    for s in 0..NSHARDS {
-                        offsets[s + 1] = offsets[s] + counts[s];
-                    }
+                    let offsets = shard_offsets(&counts);
                     let mut cursor = offsets;
                     let sorted = arena.slice_sparse_prefault::<Occ>(n);
                     for (i, m) in metas.iter().enumerate() {
@@ -90,7 +87,6 @@ pub fn resolve_phase1<'link>(
                 // parse-time metadata. Record just those exceptional rows while
                 // counting; the ordinary rows still scatter directly from
                 // `metas`, so this path also needs no all-symbol scratch table.
-                let metas = obj.gsym_meta_all();
                 let mut wrapped = Vec::new();
                 let mut counts = [0u32; NSHARDS];
                 for (i, m) in metas.iter().enumerate() {
@@ -124,10 +120,7 @@ pub fn resolve_phase1<'link>(
                     }
                     counts[shard_of_hash(hash)] += 1;
                 }
-                let mut offsets = [0u32; NSHARDS + 1];
-                for s in 0..NSHARDS {
-                    offsets[s + 1] = offsets[s] + counts[s];
-                }
+                let offsets = shard_offsets(&counts);
                 let mut cursor = offsets;
                 let sorted = arena.slice_sparse_prefault::<Occ>(n);
                 let mut next_wrapped = wrapped.iter().enumerate().peekable();
@@ -156,6 +149,16 @@ pub fn resolve_phase1<'link>(
     Ok(Phase1 { per_file, wrapped })
 }
 
+/// Prefix sums of per-shard counts: shard `s` owns `offsets[s]..offsets[s + 1]`.
+#[inline]
+fn shard_offsets(counts: &[u32; NSHARDS]) -> [u32; NSHARDS + 1] {
+    let mut offsets = [0u32; NSHARDS + 1];
+    for s in 0..NSHARDS {
+        offsets[s + 1] = offsets[s] + counts[s];
+    }
+    offsets
+}
+
 /// Per-shard phase-2 output, held between `resolve_mid` and
 /// `resolve_finish` so gc can peek at section definitions mid-resolution.
 pub struct ShardOut<'link> {
@@ -166,13 +169,57 @@ pub struct ShardOut<'link> {
     pub positional_history: Vec<UnrebasedPositionalHistory>,
 }
 
-/// Shard-local history recorded before global-table concatenation. Keeping
-/// this private prevents an unrebased index from escaping as a `GlobalId`.
+/// Shard-local `PositionalHistory`, recorded before global-table
+/// concatenation so an unrebased index cannot escape as a `GlobalId`.
 #[derive(Clone, Copy)]
 pub enum UnrebasedPositionalHistory {
     Demand { global: ShardGlobalId, file: FileId },
     WeakDefinition { global: ShardGlobalId, file: FileId },
     CommonDefinition { global: ShardGlobalId },
+}
+
+impl UnrebasedPositionalHistory {
+    pub fn rebase(self, base: u32) -> PositionalHistory {
+        match self {
+            Self::Demand { global, file } => PositionalHistory::Demand {
+                global: global.rebase(base),
+                file,
+            },
+            Self::WeakDefinition { global, file } => PositionalHistory::WeakDefinition {
+                global: global.rebase(base),
+                file,
+            },
+            Self::CommonDefinition { global } => PositionalHistory::CommonDefinition {
+                global: global.rebase(base),
+            },
+        }
+    }
+}
+
+/// Record the history a new winner displaces from `g`.
+fn record_displaced(
+    history: &mut Vec<UnrebasedPositionalHistory>,
+    g: &Global<'_>,
+    global: ShardGlobalId,
+) {
+    match g.rank {
+        RANK_UNDEF => {
+            if let Some(StrongReference::File(file)) = g.strong_ref {
+                history.push(UnrebasedPositionalHistory::Demand { global, file });
+            }
+        }
+        RANK_WEAK => {
+            let Definition::Section(definition) = g.def else {
+                unreachable!("weak winner is a section definition")
+            };
+            history.push(UnrebasedPositionalHistory::WeakDefinition {
+                global,
+                file: definition.file,
+            });
+        }
+        RANK_COMMON => history.push(UnrebasedPositionalHistory::CommonDefinition { global }),
+        _ => {}
+    }
 }
 
 pub const SHARD_SHIFT: u32 = 28;
@@ -309,10 +356,7 @@ pub fn resolve_mid<'link>(
     demangle: bool,
 ) -> ResolveMid<'link> {
     let name_hash_keys = storage.name_hash().keys();
-    let errors: Vec<String> = Vec::new();
-
-    let per_file = phase1.per_file;
-    let wrapped = phase1.wrapped;
+    let Phase1 { per_file, wrapped } = phase1;
 
     // Phase 2 (parallel per shard): resolve every name whose route lands in the
     // shard. Every occurrence of a name shares one shard, and each shard walks
@@ -324,9 +368,7 @@ pub fn resolve_mid<'link>(
     // shards below (a (file, sym) pair's name belongs to exactly one shard,
     // so the writes are disjoint). Each entry is written shard-encoded —
     // (shard << 28) | shard-local index — and rebased in place after the
-    // prefix sum, replacing what was a 500k-entry scatter list per link:
-    // building it, then replaying it as random writes, cost more than the
-    // sequential in-place rebase pass.
+    // prefix sum, which is cheaper than building and replaying a scatter list.
     let mut file_globals: Vec<&'link mut [ShardedGlobalId]> = files
         .par_iter()
         .map(|o| {
@@ -506,25 +548,7 @@ pub fn resolve_mid<'link>(
                                 }
                             }
                             _ => {
-                                if g.rank == RANK_UNDEF
-                                    && let Some(StrongReference::File(file)) = g.strong_ref
-                                {
-                                    positional_history.push(UnrebasedPositionalHistory::Demand {
-                                        global: gidx,
-                                        file,
-                                    });
-                                }
-                                if g.rank == RANK_WEAK {
-                                    let Definition::Section(definition) = g.def else {
-                                        unreachable!("weak winner is a section definition")
-                                    };
-                                    positional_history.push(
-                                        UnrebasedPositionalHistory::WeakDefinition {
-                                            global: gidx,
-                                            file: definition.file,
-                                        },
-                                    );
-                                }
+                                record_displaced(&mut positional_history, g, gidx);
                                 g.def = Definition::Common {
                                     size: sym.st_size,
                                     align: sym.st_value.max(1),
@@ -557,29 +581,7 @@ pub fn resolve_mid<'link>(
                         continue;
                     }
                     if rank > g.rank {
-                        if g.rank == RANK_UNDEF
-                            && let Some(StrongReference::File(file)) = g.strong_ref
-                        {
-                            positional_history
-                                .push(UnrebasedPositionalHistory::Demand { global: gidx, file });
-                        }
-                        match g.rank {
-                            RANK_WEAK => {
-                                let Definition::Section(definition) = g.def else {
-                                    unreachable!("weak winner is a section definition")
-                                };
-                                positional_history.push(
-                                    UnrebasedPositionalHistory::WeakDefinition {
-                                        global: gidx,
-                                        file: definition.file,
-                                    },
-                                );
-                            }
-                            RANK_COMMON => positional_history.push(
-                                UnrebasedPositionalHistory::CommonDefinition { global: gidx },
-                            ),
-                            _ => {}
-                        }
+                        record_displaced(&mut positional_history, g, gidx);
                         g.def = Definition::Section(InputSymbolId::from_usize_unchecked(
                             file_idx, sym_idx,
                         ));
@@ -600,6 +602,6 @@ pub fn resolve_mid<'link>(
         name_hash_keys,
         shard_out,
         file_globals,
-        errors,
+        errors: Vec::new(),
     }
 }
