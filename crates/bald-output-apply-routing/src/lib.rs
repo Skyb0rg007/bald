@@ -3,6 +3,7 @@
 //! was relaxed. Both run only on uncommon paths, so they live apart from the
 //! loop they would otherwise crowd.
 
+use bald_elf::Arch;
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_resolve_types::Resolution;
@@ -21,12 +22,12 @@ pub fn weak_call_plt(
 ) -> Option<i64> {
     let dynamic = layout.dynamic.as_ref()?;
     let call = match layout.arch {
-        bald_elf::Arch::X86_64 => rtype == bald_elf::R_X86_64_PLT32,
-        bald_elf::Arch::X86 => rtype == bald_elf::R_386_PLT32,
-        bald_elf::Arch::Sh4 | bald_elf::Arch::Sh4Be => bald_output_apply_sh4::is_call(rtype),
-        bald_elf::Arch::M68k => bald_output_apply_m68k::is_call(rtype),
-        bald_elf::Arch::S390x => rtype == bald_elf_s390x::R_390_PLT32DBL,
-        bald_elf::Arch::Aarch64 | bald_elf::Arch::Aarch64Be => {
+        Arch::X86_64 => rtype == bald_elf::R_X86_64_PLT32,
+        Arch::X86 => rtype == bald_elf::R_386_PLT32,
+        Arch::Sh4 | Arch::Sh4Be => bald_output_apply_sh4::is_call(rtype),
+        Arch::M68k => bald_output_apply_m68k::is_call(rtype),
+        Arch::S390x => rtype == bald_elf_s390x::R_390_PLT32DBL,
+        Arch::Aarch64 | Arch::Aarch64Be => {
             rtype == bald_elf::R_AARCH64_CALL26 || rtype == bald_elf::R_AARCH64_JUMP26
         }
         _ => false,

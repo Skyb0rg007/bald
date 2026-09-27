@@ -129,8 +129,15 @@ pub fn apply(
             .map(|slot| slot as i64)
             .ok_or_else(|| err("has no GOT slot"))
     };
-    let check = |v: i64, ok: bool| {
-        if ok {
+    let unsigned = |v: i64, bits: u32| {
+        if fits_unsigned(v, bits) {
+            Ok(v)
+        } else {
+            Err(err("is out of range"))
+        }
+    };
+    let signed = |v: i64, bits: u32| {
+        if fits_signed(v, bits) {
             Ok(v)
         } else {
             Err(err("is out of range"))
@@ -141,27 +148,17 @@ pub fn apply(
         if v & 1 != 0 {
             return Err(err("targets a misaligned address"));
         }
-        check(v >> 1, fits_signed(v, bits + 1))
+        Ok(signed(v, bits + 1)? >> 1)
     };
     match rtype {
         R_390_64 => put(dst, off, 8, (s + a) as u64),
-        R_390_8 => put(dst, off, 1, check(s + a, fits_unsigned(s + a, 8))? as u64),
-        R_390_12 => put12(dst, off, check(s + a, fits_unsigned(s + a, 12))?),
-        R_390_16 => put(dst, off, 2, check(s + a, fits_unsigned(s + a, 16))? as u64),
-        R_390_20 => put20(dst, off, check(s + a, fits_unsigned(s + a, 20))?),
-        R_390_32 | R_390_PLT32 => put(dst, off, 4, check(s + a, fits_unsigned(s + a, 32))? as u64),
-        R_390_PC16 => put(
-            dst,
-            off,
-            2,
-            check(s + a - p, fits_signed(s + a - p, 16))? as u64,
-        ),
-        R_390_PC32 => put(
-            dst,
-            off,
-            4,
-            check(s + a - p, fits_signed(s + a - p, 32))? as u64,
-        ),
+        R_390_8 => put(dst, off, 1, unsigned(s + a, 8)? as u64),
+        R_390_12 => put12(dst, off, unsigned(s + a, 12)?),
+        R_390_16 => put(dst, off, 2, unsigned(s + a, 16)? as u64),
+        R_390_20 => put20(dst, off, unsigned(s + a, 20)?),
+        R_390_32 | R_390_PLT32 => put(dst, off, 4, unsigned(s + a, 32)? as u64),
+        R_390_PC16 => put(dst, off, 2, signed(s + a - p, 16)? as u64),
+        R_390_PC32 => put(dst, off, 4, signed(s + a - p, 32)? as u64),
         R_390_PC64 | R_390_PLT64 => put(dst, off, 8, (s + a - p) as u64),
         R_390_PC12DBL | R_390_PLT12DBL => put12(dst, off, dbl(s + a - p, 12)?),
         R_390_PC16DBL | R_390_PLT16DBL => put(dst, off, 2, dbl(s + a - p, 16)? as u64),
@@ -185,33 +182,23 @@ pub fn apply(
         }
         R_390_GOT12 | R_390_GOTPLT12 => {
             let g = slot()? - got + a;
-            put12(dst, off, check(g, fits_unsigned(g, 12))?);
+            put12(dst, off, unsigned(g, 12)?);
         }
         R_390_GOT16 | R_390_GOTPLT16 => {
             let g = slot()? - got + a;
-            put(dst, off, 2, check(g, fits_unsigned(g, 16))? as u64);
+            put(dst, off, 2, unsigned(g, 16)? as u64);
         }
         R_390_GOT20 | R_390_GOTPLT20 => {
             let g = slot()? - got + a;
-            put20(dst, off, check(g, fits_unsigned(g, 20))?);
+            put20(dst, off, unsigned(g, 20)?);
         }
         R_390_GOT32 | R_390_GOTPLT32 => {
             let g = slot()? - got + a;
-            put(dst, off, 4, check(g, fits_unsigned(g, 32))? as u64);
+            put(dst, off, 4, unsigned(g, 32)? as u64);
         }
         R_390_GOT64 | R_390_GOTPLT64 => put(dst, off, 8, (slot()? - got + a) as u64),
-        R_390_GOTOFF16 | R_390_PLTOFF16 => put(
-            dst,
-            off,
-            2,
-            check(s + a - got, fits_signed(s + a - got, 16))? as u64,
-        ),
-        R_390_GOTOFF32 | R_390_PLTOFF32 => put(
-            dst,
-            off,
-            4,
-            check(s + a - got, fits_signed(s + a - got, 32))? as u64,
-        ),
+        R_390_GOTOFF16 | R_390_PLTOFF16 => put(dst, off, 2, signed(s + a - got, 16)? as u64),
+        R_390_GOTOFF32 | R_390_PLTOFF32 => put(dst, off, 4, signed(s + a - got, 32)? as u64),
         R_390_GOTOFF64 | R_390_PLTOFF64 => put(dst, off, 8, (s + a - got) as u64),
         R_390_GOTPC => put(dst, off, 8, (got + a - p) as u64),
         R_390_GOTPCDBL => put(dst, off, 4, dbl(got + a - p, 32)? as u64),
@@ -234,7 +221,7 @@ pub fn apply(
         R_390_TLS_LE64 => put(dst, off, 8, (s + a - tp) as u64),
         R_390_TLS_GOTIE12 => {
             let g = slot()? - got + a;
-            put12(dst, off, check(g, fits_unsigned(g, 12))?);
+            put12(dst, off, unsigned(g, 12)?);
         }
         R_390_TLS_GOTIE20 => put20(dst, off, slot()? - got + a),
         R_390_TLS_GOTIE32 => put(dst, off, 4, (slot()? - got + a) as u64),

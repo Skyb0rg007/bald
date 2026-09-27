@@ -1,6 +1,6 @@
 use anyhow::Result;
 use bald_input_types::{InputSymbolId, SymbolId};
-use bald_layout_types::GotEntry;
+use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_util::{check_i32, write32, write32_at_off, write64_at_off};
 use bald_reloc::got_target;
 use bald_reloc_scan::{LdForm, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form};
@@ -44,13 +44,53 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
     }
 }
 
+/// The address of the relocated symbol's GOT entry of one kind.
+#[inline(always)]
+fn got_entry(input: ApplyInput<'_, '_>, kind: fn(GotTarget) -> GotEntry) -> Result<i64> {
+    let target = got_target(
+        input.obj,
+        input.resolution,
+        InputSymbolId::new(
+            input.job.section.file(),
+            SymbolId::from_u32(input.rela.sym()),
+        ),
+    )?;
+    Ok((input.layout.got_addr + input.layout.got.offset_of(kind(target))) as i64)
+}
+
+/// Store `value` as the relocation's signed 32-bit field.
+#[inline(always)]
+fn put_i32(dst: &mut [u8], input: ApplyInput<'_, '_>, value: i64, what: &str) -> Result<()> {
+    check_i32(value).map_err(|_| reloc_err(input.obj, input.rtype, input.sym_idx, what))?;
+    write32_at_off(dst, input.off, value as u32);
+    Ok(())
+}
+
+/// Whether a shared library defines the symbol, so an executable's rewrite
+/// goes to initial-exec rather than local-exec.
+#[inline(always)]
+fn imported(input: ApplyInput<'_, '_>) -> bool {
+    let ApplyInput {
+        job,
+        obj,
+        resolution,
+        sym_idx,
+        ..
+    } = input;
+    sym_idx >= obj.first_global
+        && matches!(
+            resolution.globals[resolution.file_globals[job.section.file().index()]
+                [sym_idx - obj.first_global]
+                .index()]
+            .def,
+            bald_resolve_types::Definition::Dynamic { .. }
+        )
+}
+
 #[inline(always)]
 fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<()> {
     let ApplyInput {
-        obj,
         off,
-        rtype,
-        sym_idx,
         symbol,
         addend,
         thread_pointer,
@@ -58,19 +98,19 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
         ..
     } = input;
     match kind {
-        Kind::TpOffset32 => {
-            let value = symbol + addend - thread_pointer;
-            check_i32(value)
-                .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
-            write32_at_off(dst, off, value as u32);
-        }
+        Kind::TpOffset32 => put_i32(
+            dst,
+            input,
+            symbol + addend - thread_pointer,
+            "TP offset out of range",
+        )?,
         Kind::TpOffset64 => write64_at_off(dst, off, (symbol + addend - thread_pointer) as u64),
-        Kind::DtpOffset32 => {
-            let value = symbol + addend - dynamic_thread_pointer;
-            check_i32(value)
-                .map_err(|_| reloc_err(obj, rtype, sym_idx, "DTP offset out of range"))?;
-            write32_at_off(dst, off, value as u32);
-        }
+        Kind::DtpOffset32 => put_i32(
+            dst,
+            input,
+            symbol + addend - dynamic_thread_pointer,
+            "DTP offset out of range",
+        )?,
         Kind::DtpOffset64 => {
             write64_at_off(dst, off, (symbol + addend - dynamic_thread_pointer) as u64)
         }
@@ -90,7 +130,6 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
         rela,
         off,
         rtype,
-        sym_idx,
         symbol,
         addend,
         place,
@@ -108,25 +147,21 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
     {
         let apx = rtype == bald_elf::R_X86_64_CODE_4_GOTTPOFF;
         bald_reloc_scan::rewrite_gottpoff(dst, off, src, rela.r_offset as usize, rewrite, apx);
-        let value = symbol - thread_pointer;
-        check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
-        write32_at_off(dst, off, value as u32);
-        return Ok(());
+        return put_i32(
+            dst,
+            input,
+            symbol - thread_pointer,
+            "TP offset out of range",
+        );
     }
-    let target = got_target(obj, resolution, target_id)?;
-    let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target));
-    let value = got_entry as i64 + addend - place;
-    check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
-    write32_at_off(dst, off, value as u32);
-    Ok(())
+    let slot = got_entry(input, GotEntry::TpOff)?;
+    put_i32(dst, input, slot + addend - place, "GOT out of range")
 }
 
 #[inline(always)]
 fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     let ApplyInput {
-        job,
         obj,
-        resolution,
         layout,
         src,
         rela,
@@ -142,15 +177,8 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
 
     // A shared library keeps the general-dynamic sequence and its tls_index.
     if layout.shared {
-        let target = got_target(
-            obj,
-            resolution,
-            InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
-        )?;
-        let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsIndex(target));
-        let value = entry as i64 + addend - place;
-        check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
-        write32_at_off(dst, off, value as u32);
+        let slot = got_entry(input, GotEntry::TlsIndex)?;
+        put_i32(dst, input, slot + addend - place, "GOT out of range")?;
         return Ok(false);
     }
     if !tlsgd_relaxable(src, rela.r_offset) {
@@ -162,25 +190,11 @@ fn apply_general_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bo
         ));
     }
 
-    let imported = sym_idx >= obj.first_global
-        && matches!(
-            resolution.globals[resolution.file_globals[job.section.file().index()]
-                [sym_idx - obj.first_global]
-                .index()]
-            .def,
-            bald_resolve_types::Definition::Dynamic { .. }
-        );
-    if imported {
+    if imported(input) {
         // GD → IE: mov %fs:0,%rax; add x@gottpoff(%rip),%rax.
         const IE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x03, 0x05];
         dst[off - 4..off + 8].copy_from_slice(&IE);
-        let target = got_target(
-            obj,
-            resolution,
-            InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
-        )?;
-        let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target));
-        let value = got_entry as i64 - (place + 12);
+        let value = got_entry(input, GotEntry::TpOff)? - (place + 12);
         check_i32(value)
             .map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range"))?;
         write32(dst, off + 8, value as u32);
@@ -214,9 +228,12 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
 
     if layout.shared {
         let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex);
-        let value = entry as i64 + addend - place;
-        check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
-        write32_at_off(dst, off, value as u32);
+        put_i32(
+            dst,
+            input,
+            entry as i64 + addend - place,
+            "GOT out of range",
+        )?;
         return Ok(false);
     }
 
@@ -247,9 +264,7 @@ fn apply_local_dynamic(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool
 #[inline(always)]
 fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let ApplyInput {
-        job,
         obj,
-        resolution,
         layout,
         src,
         rela,
@@ -264,16 +279,8 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     } = input;
 
     if layout.shared {
-        let target = got_target(
-            obj,
-            resolution,
-            InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
-        )?;
-        let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsDesc(target));
-        let value = entry as i64 + addend - place;
-        check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
-        write32_at_off(dst, off, value as u32);
-        return Ok(());
+        let slot = got_entry(input, GotEntry::TlsDesc)?;
+        return put_i32(dst, input, slot + addend - place, "GOT out of range");
     }
     let apx = rtype == bald_elf::R_X86_64_CODE_4_GOTPC32_TLSDESC;
     if !tlsdesc_relaxable(src, rela.r_offset, apx) {
@@ -285,27 +292,16 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
         ));
     }
 
-    let imported = sym_idx >= obj.first_global
-        && matches!(
-            resolution.globals[resolution.file_globals[job.section.file().index()]
-                [sym_idx - obj.first_global]
-                .index()]
-            .def,
-            bald_resolve_types::Definition::Dynamic { .. }
-        );
-    if imported {
+    if imported(input) {
         // DESC → IE: preserve the destination register and load its GOT slot.
         dst[off - 2] = 0x8b;
-        let target = got_target(
-            obj,
-            resolution,
-            InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
+        let slot = got_entry(input, GotEntry::TpOff)?;
+        put_i32(
+            dst,
+            input,
+            slot + addend - place,
+            "GOT TP offset out of range",
         )?;
-        let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target));
-        let value = got_entry as i64 + addend - place;
-        check_i32(value)
-            .map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range"))?;
-        write32_at_off(dst, off, value as u32);
     } else {
         // DESC → LE: rebuild the prefix because the register moves to ModRM.rm.
         if apx {
@@ -317,9 +313,12 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
             dst[off - 1] = 0xc0 | (register & 7);
         }
         dst[off - 2] = 0xc7;
-        let value = symbol - thread_pointer;
-        check_i32(value).map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
-        write32_at_off(dst, off, value as u32);
+        put_i32(
+            dst,
+            input,
+            symbol - thread_pointer,
+            "TP offset out of range",
+        )?;
     }
     Ok(())
 }

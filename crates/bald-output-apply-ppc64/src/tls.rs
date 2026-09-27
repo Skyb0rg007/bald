@@ -23,7 +23,7 @@ use bald_elf_ppc64::*;
 use bald_layout_types::GotEntry;
 use bald_reloc_scan_ppc64::TlsForm;
 
-use crate::{Section, insn, put34, read16, read32, write16, write32};
+use crate::{Section, insn, put34, read32, write_ds, write16, write32};
 
 const ADDIS_R3_R13: u32 = 0x3c6d_0000;
 const ADDI_R3_R3: u32 = 0x3863_0000;
@@ -36,13 +36,6 @@ const PLD_R3_PCREL: (u32, u32) = (0x0410_0000, 0xe460_0000);
 fn write_prefixed<A: Abi>(dst: &mut [u8], off: usize, (prefix, suffix): (u32, u32)) {
     write32::<A>(dst, off, prefix);
     write32::<A>(dst, off + 4, suffix);
-}
-
-/// Store the low 16 bits of `v` in the instruction at `off`, as a D-form
-/// displacement (`ds` keeps the two bits a DS-form reserves).
-fn write_half<A: Abi>(dst: &mut [u8], off: usize, v: u16, ds: bool) {
-    let keep = if ds { read16::<A>(dst, off) & 3 } else { 0 };
-    write16::<A>(dst, off, keep | if ds { v & 0xfffc } else { v });
 }
 
 pub(crate) fn general_dynamic<A: Abi>(
@@ -74,7 +67,7 @@ pub(crate) fn general_dynamic<A: Abi>(
                 _ => {
                     let ra = read32::<A>(dst, insn(off)) & 0x001f_0000;
                     write32::<A>(dst, insn(off), LD_R3 | ra);
-                    write_half::<A>(dst, off, lo((slot - s.toc) as u64), true);
+                    write_ds::<A>(dst, off, (slot - s.toc) as u64);
                 }
             }
         }
@@ -102,7 +95,7 @@ pub(crate) fn gd_call<A: Abi>(
     form: TlsForm,
     pcrel: bool,
 ) -> Result<()> {
-    let insn = (rela.r_offset & !3) as usize;
+    let insn = insn(rela.r_offset as usize);
     match (form, pcrel) {
         (TlsForm::InitialExec, true) => write32::<A>(dst, insn, ADD_R3_R3_R13),
         (TlsForm::InitialExec, false) => {
@@ -149,7 +142,7 @@ pub(crate) fn local_dynamic<A: Abi>(
 
 /// The marked `bl __tls_get_addr(x@tlsld)` of a rewritten sequence.
 pub(crate) fn ld_call<A: Abi>(dst: &mut [u8], rela: &Rela, pcrel: bool) {
-    let insn = (rela.r_offset & !3) as usize;
+    let insn = insn(rela.r_offset as usize);
     write32::<A>(dst, insn, NOP);
     if !pcrel {
         write32::<A>(dst, insn + 4, ADDI_R3_R3 | 0x1000);
@@ -178,7 +171,7 @@ pub(crate) fn initial_exec<A: Abi>(
         match rtype {
             R_PPC64_GOT_TPREL16_HA => write16::<A>(dst, off, ha(v)),
             R_PPC64_GOT_TPREL16_HI => write16::<A>(dst, off, hi(v)),
-            _ => write_half::<A>(dst, off, lo(v), true),
+            _ => write_ds::<A>(dst, off, v),
         }
         return Ok(());
     }
@@ -198,7 +191,7 @@ pub(crate) fn initial_exec<A: Abi>(
         }
         _ => {
             // R_PPC64_TLS: the access that added r13 to the loaded offset.
-            let insn_at = (rela.r_offset & !3) as usize;
+            let insn_at = insn(off);
             let pcrel = rela.r_offset & 3 == 1;
             let insn = read32::<A>(dst, insn_at);
             // After a `paddi` the register already holds the address, so an

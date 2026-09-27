@@ -55,6 +55,10 @@ pub(crate) fn write32<A: Abi>(b: &mut [u8], o: usize, v: u32) {
 fn write64<A: Abi>(b: &mut [u8], o: usize, v: i64) {
     A::put64(&mut b[o..o + 8], v as u64);
 }
+/// Replace the bits of the instruction at `o` that `mask` selects.
+fn patch<A: Abi>(b: &mut [u8], o: usize, mask: u32, v: u32) {
+    write32::<A>(b, o, (read32::<A>(b, o) & !mask) | (v & mask));
+}
 /// The instruction a 16-bit field at `off` belongs to.
 #[inline(always)]
 pub(crate) const fn insn(off: usize) -> usize {
@@ -62,7 +66,7 @@ pub(crate) const fn insn(off: usize) -> usize {
 }
 /// Store a DS-form displacement, keeping the two low bits that select the
 /// instruction.
-fn write_ds<A: Abi>(b: &mut [u8], o: usize, v: u64) {
+pub(crate) fn write_ds<A: Abi>(b: &mut [u8], o: usize, v: u64) {
     write16::<A>(b, o, (read16::<A>(b, o) & 3) | (v as u16 & 0xfffc));
 }
 
@@ -289,24 +293,21 @@ fn apply_in<'link, A: Abi>(
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "branch is out of range"));
                 }
-                let insn = read32::<A>(dst, off);
-                write32::<A>(dst, off, (insn & !0xfffc) | (v as u32 & 0xfffc));
+                patch::<A>(dst, off, 0xfffc, v as u32);
             }
             R_PPC64_ADDR14 | R_PPC64_ADDR14_BRTAKEN | R_PPC64_ADDR14_BRNTAKEN => {
                 let v = s.value_of(rela, sym)?;
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "is out of range"));
                 }
-                let insn = read32::<A>(dst, off);
-                write32::<A>(dst, off, (insn & !0xfffc) | (v as u32 & 0xfffc));
+                patch::<A>(dst, off, 0xfffc, v as u32);
             }
             R_PPC64_ADDR24 => {
                 let v = s.value_of(rela, sym)?;
                 if !(-(1 << 25)..(1 << 25)).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "is out of range"));
                 }
-                let insn = read32::<A>(dst, off);
-                write32::<A>(dst, off, (insn & !0x03ff_fffc) | (v as u32 & 0x03ff_fffc));
+                patch::<A>(dst, off, 0x03ff_fffc, v as u32);
             }
             R_PPC64_ENTRY
             | R_PPC64_PLTSEQ
@@ -556,8 +557,7 @@ fn apply_call<A: Abi>(
     if !(-(1 << 25)..(1 << 25)).contains(&v) || v & 3 != 0 {
         return Err(s.err(rtype, sym, &format!("branch is out of range: {v:#x}")));
     }
-    let insn = read32::<A>(dst, off);
-    write32::<A>(dst, off, (insn & !0x03ff_fffc) | (v as u32 & 0x03ff_fffc));
+    patch::<A>(dst, off, 0x03ff_fffc, v as u32);
     // A tail call (`b`) has no slot and needs none: the stub saved the r2
     // its caller's caller will reload.
     if plan.restore_r2 && off + 8 <= dst.len() && read32::<A>(dst, off + 4) == NOP {

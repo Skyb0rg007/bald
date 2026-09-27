@@ -67,10 +67,9 @@ pub struct MergeState<'link> {
 
 /// Branch-free storage for the cache installed with `last_map`.
 ///
-/// The relocation loop already branches when its section changes. Installing
-/// the prepared map in that arm makes a second `Option` test on every merge
-/// relocation redundant. This slot centralizes the initialized-storage
-/// contract and keeps a debug-build witness without changing release layout.
+/// The relocation loop already branches when its section changes; installing
+/// the prepared map in that arm spares every merge relocation an `Option`
+/// test. Debug builds keep an initialization witness.
 struct PreparedCacheSlot<'link> {
     cache: std::mem::MaybeUninit<PreparedCache<'link>>,
     #[cfg(debug_assertions)]
@@ -112,9 +111,7 @@ impl<'link> PreparedCacheSlot<'link> {
 const _: [(); std::mem::size_of::<PreparedCache<'static>>()] =
     [(); std::mem::size_of::<PreparedCacheSlot<'static>>()];
 
-/// State that exists as one unit after a prepared fragment map is installed.
-/// The bucket and zeroed key table can no longer drift into independent phase
-/// states; values remain uninitialized until their matching key is published.
+/// The state installed with a prepared fragment map.
 struct PreparedCache<'link> {
     bucket: PreparedOffsetMap<'link>,
     // Merge-heavy debug links repeatedly name the same short working set of
@@ -137,9 +134,8 @@ impl<'link> PreparedCache<'link> {
     }
 }
 
-/// Hot cache tags retain the one-word representation and comparison emitted
-/// by the old raw sentinels, while preventing an empty tag from being used as
-/// a real section or symbol index outside this implementation.
+/// One-word cache tags whose empty sentinel can never be taken for a real
+/// section or symbol index.
 #[repr(transparent)]
 struct CachedSection(u32);
 

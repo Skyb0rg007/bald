@@ -5,10 +5,9 @@ use bald_elf::{
     R_X86_64_PC64, R_X86_64_TLSDESC_CALL, R_X86_64_TPOFF64,
 };
 
-/// Write width per relocation type, as a 256-entry table: the per-reloc
-/// bounds check in the apply loop was paying a second `match` dispatch per
-/// relocation; one byte load replaces it. Types >= 256 (the aarch64 range)
-/// keep the old match's default of 4 exactly.
+/// Write width per relocation type, as a table so the apply loop's bounds
+/// check costs one byte load rather than a second `match`. Types >= 256 (the
+/// aarch64 range) are 4.
 static RELOC_WIDTH: [u8; 256] = {
     let mut w = [4u8; 256];
     // Must match the write width the apply pass uses for each type: the
@@ -45,11 +44,9 @@ pub fn write32(dst: &mut [u8], off: usize, v: u32) {
 
 /// Unchecked store for `apply_relocations`' match arms that write exactly at
 /// `off`: the loop's guard proved `off + reloc_width(rtype) <= dst.len()`
-/// before dispatch (and a unit test pins every 8-byte writer's width to 8),
-/// so the checked helper's slice re-check was pure overhead — ~2.7M
-/// instructions on a 166k-relocation debug link. Relaxation rewrites that
-/// store at `off + N` keep the CHECKED helpers: their own preceding range
-/// checks cover less than the written span.
+/// before dispatch (a unit test pins every 8-byte writer's width to 8).
+/// Relaxation rewrites that store at `off + N` must use the checked helpers:
+/// their own range checks cover less than the written span.
 #[inline(always)]
 pub fn write32_at_off(dst: &mut [u8], off: usize, v: u32) {
     debug_assert!(off + 4 <= dst.len());

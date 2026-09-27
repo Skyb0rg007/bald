@@ -36,7 +36,7 @@ use bald_elf::{
     R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12,
 };
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_types::GotEntry;
+use bald_layout_types::{GotEntry, GotTarget};
 use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
@@ -151,12 +151,9 @@ fn read_uleb128(b: &[u8], o: usize) -> Result<(u64, usize)> {
     Ok((value, end - o))
 }
 
-/// Re-encode `v` as ULEB128 into exactly `len` bytes (the width the assembler
-/// reserved). Low-order groups fill the first bytes; the field is padded with
-/// 0x80 continuation bytes so the span stays fixed, and the final byte drops
-/// its continuation bit. Matches binutils' in-place ULEB128 relocation.
-fn write_uleb128_fixed(b: &mut [u8], o: usize, v: u64, len: usize) {
-    let mut v = v;
+/// Re-encode `v` as ULEB128 across exactly the `len` bytes the assembler
+/// reserved, padding with continuation bytes, as binutils does.
+fn write_uleb128_fixed(b: &mut [u8], o: usize, mut v: u64, len: usize) {
     for i in 0..len {
         let mut byte = (v & 0x7f) as u8;
         v >>= 7;
@@ -289,7 +286,7 @@ pub fn apply_section<'link, const BE: bool>(
     };
 
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
-    let slot_of = |sym: u32, kind: fn(bald_layout_types::GotTarget) -> GotEntry| -> Result<i64> {
+    let slot_of = |sym: u32, kind: fn(GotTarget) -> GotEntry| -> Result<i64> {
         let t = got_target(
             obj,
             resolution,
@@ -297,7 +294,6 @@ pub fn apply_section<'link, const BE: bool>(
         )?;
         Ok((layout.got_addr + layout.got.offset_of(kind(t))) as i64)
     };
-    let got_slot = |sym: u32| slot_of(sym, GotEntry::Addr);
 
     // TLS descriptor sequences, indexed by the auipc like the other pairs.
     // The map stays unallocated for the sections that have none.
@@ -343,7 +339,7 @@ pub fn apply_section<'link, const BE: bool>(
             // is where the base changes from the (gone) PC to gp.
             R_RISCV_PCREL_HI20 if deleted => sym_val(rela.sym())? + rela.r_addend - gp,
             R_RISCV_PCREL_HI20 => sym_val(rela.sym())? + rela.r_addend - p,
-            R_RISCV_GOT_HI20 => got_slot(rela.sym())? - p,
+            R_RISCV_GOT_HI20 => slot_of(rela.sym(), GotEntry::Addr)? - p,
             R_RISCV_TLS_GOT_HI20 => slot_of(rela.sym(), GotEntry::TpOff)? - p,
             R_RISCV_TLS_GD_HI20 => slot_of(rela.sym(), GotEntry::TlsIndex)? - p,
             _ => continue,
@@ -403,9 +399,9 @@ pub fn apply_section<'link, const BE: bool>(
                 "{}: riscv relocation {} against `{}` {}",
                 obj.name,
                 rtype,
-                String::from_utf8_lossy(obj.sym_name(
-                    &obj.symbols[bald_input_types::SymbolId::from_u32(rela.sym()).index()],
-                )),
+                String::from_utf8_lossy(
+                    obj.sym_name(&obj.symbols[SymbolId::from_u32(rela.sym()).index()])
+                ),
                 what
             )
         };
@@ -418,7 +414,6 @@ pub fn apply_section<'link, const BE: bool>(
         };
 
         match rtype {
-            R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD => {}
             R_RISCV_32 => put32::<BE>(
                 &mut dst[off..],
                 (sym_val(rela.sym())? + rela.r_addend) as u32,
@@ -440,16 +435,35 @@ pub fn apply_section<'link, const BE: bool>(
                 let insn = set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend);
                 write32(dst, off, insn);
             }
-            R_RISCV_LO12_I | R_RISCV_LO12_S => {
-                let (mut v, mut insn) = (sym_val(rela.sym())? + rela.r_addend, read32(dst, off));
+            // Low parts. A rebased one lost the high part that set up its
+            // base register and now reads gp (or, for TPREL, tp) directly.
+            // The planner decided that; its pair may be nowhere near it.
+            R_RISCV_LO12_I
+            | R_RISCV_LO12_S
+            | R_RISCV_PCREL_LO12_I
+            | R_RISCV_PCREL_LO12_S
+            | R_RISCV_TPREL_LO12_I
+            | R_RISCV_TPREL_LO12_S => {
+                let (v, base) = match rtype {
+                    R_RISCV_LO12_I | R_RISCV_LO12_S => {
+                        let v = sym_val(rela.sym())? + rela.r_addend;
+                        (if rebased.is_some() { v - gp } else { v }, "gp")
+                    }
+                    // A rebased pair's value was measured from gp already.
+                    R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S => (lo_value()?, "gp"),
+                    _ => (sym_val(rela.sym())? + rela.r_addend - tp, "tp"),
+                };
+                let mut insn = read32(dst, off);
                 if let Some(reg) = rebased {
-                    v -= gp;
                     if !(-2048..2048).contains(&v) {
-                        return Err(err("is out of gp range after relaxation"));
+                        return Err(err(&format!("is out of {base} range after relaxation")));
                     }
                     insn = set_rs1(insn, reg);
                 }
-                let insn = if rtype == R_RISCV_LO12_I {
+                let insn = if matches!(
+                    rtype,
+                    R_RISCV_LO12_I | R_RISCV_PCREL_LO12_I | R_RISCV_TPREL_LO12_I
+                ) {
                     set_lo12_i(insn, v)
                 } else {
                     set_lo12_s(insn, v)
@@ -463,43 +477,16 @@ pub fn apply_section<'link, const BE: bool>(
                 let insn = set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend - p);
                 write32(dst, off, insn);
             }
-            // GOT-relative high part: auipc to the symbol's GOT slot page. The
-            // paired PCREL_LO12 load reads the slot (it recovers this value
-            // from the `hi` index like any other PC-relative low part).
-            R_RISCV_GOT_HI20 => {
-                let insn = set_hi20(read32(dst, off), got_slot(rela.sym())? - p);
-                write32(dst, off, insn);
-            }
-            // TLS initial-exec / general-dynamic high parts: auipc to the
-            // TP-offset / tls_index GOT slot. Their paired PCREL_LO12 loads
-            // recover the value from the `hi` index as usual.
-            R_RISCV_TLS_GOT_HI20 => {
-                let insn = set_hi20(read32(dst, off), slot_of(rela.sym(), GotEntry::TpOff)? - p);
-                write32(dst, off, insn);
-            }
-            R_RISCV_TLS_GD_HI20 => {
-                let insn = set_hi20(
-                    read32(dst, off),
-                    slot_of(rela.sym(), GotEntry::TlsIndex)? - p,
-                );
-                write32(dst, off, insn);
-            }
-            R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S => {
-                let v = lo_value()?;
-                let mut insn = read32(dst, off);
-                // The paired `auipc` is gone and `v` came back measured from
-                // gp, so this instruction's base register becomes gp.
-                if let Some(reg) = rebased {
-                    if !(-2048..2048).contains(&v) {
-                        return Err(err("is out of gp range after relaxation"));
-                    }
-                    insn = set_rs1(insn, reg);
-                }
-                let insn = if rtype == R_RISCV_PCREL_LO12_I {
-                    set_lo12_i(insn, v)
-                } else {
-                    set_lo12_s(insn, v)
+            // auipc to a GOT slot: the address's, or for TLS initial-exec and
+            // general-dynamic the TP offset's or tls_index's. The paired
+            // PCREL_LO12 recovers this value from `hi` like any other.
+            R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 | R_RISCV_TLS_GD_HI20 => {
+                let kind = match rtype {
+                    R_RISCV_GOT_HI20 => GotEntry::Addr,
+                    R_RISCV_TLS_GOT_HI20 => GotEntry::TpOff,
+                    _ => GotEntry::TlsIndex,
                 };
+                let insn = set_hi20(read32(dst, off), slot_of(rela.sym(), kind)? - p);
                 write32(dst, off, insn);
             }
             // Calls: an auipc + jalr pair carrying one relocation. In a static
@@ -684,26 +671,6 @@ pub fn apply_section<'link, const BE: bool>(
                     }
                 };
                 write32(dst, off, out);
-            }
-            R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
-                let v = sym_val(rela.sym())? + rela.r_addend - tp;
-                let mut insn = read32(dst, off);
-                // Relaxation removed the `lui`/`add tp` that set this
-                // instruction's base register up, so it reads from tp
-                // directly. The planner decided that — the pair it belonged
-                // to may be nowhere near this instruction.
-                if let Some(reg) = rebased {
-                    if !(-2048..2048).contains(&v) {
-                        return Err(err("is out of tp range after relaxation"));
-                    }
-                    insn = set_rs1(insn, reg);
-                }
-                let insn = if rtype == R_RISCV_TPREL_LO12_I {
-                    set_lo12_i(insn, v)
-                } else {
-                    set_lo12_s(insn, v)
-                };
-                write32(dst, off, insn);
             }
             other => {
                 return Err(bald_error::unsupported(

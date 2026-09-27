@@ -255,6 +255,8 @@ pub fn apply_section<'link>(
                 Err(err("is out of range"))
             }
         };
+        let field = |v: i64, n: u32| check(v, fits_field(v, n));
+        let signed = |v: i64, n: u32| check(v, fits_signed(v, n));
         let insn = if width(rtype) >= 4 {
             read32(dst, off)
         } else {
@@ -267,18 +269,14 @@ pub fn apply_section<'link>(
             R_SPARC_PLT64 => dst[off..off + 8].copy_from_slice(&via_plt().to_be_bytes()),
             R_SPARC_PLT32 => {
                 let v = via_plt() as i64;
-                write32(dst, off, check(v, fits_field(v, 32))? as u32);
+                write32(dst, off, field(v, 32)? as u32);
             }
-            R_SPARC_32 | R_SPARC_UA32 => write32(
-                dst,
-                off,
-                check(sa as i64, fits_field(sa as i64, 32))? as u32,
-            ),
+            R_SPARC_32 | R_SPARC_UA32 => write32(dst, off, field(sa as i64, 32)? as u32),
             R_SPARC_16 | R_SPARC_UA16 => {
-                let v = check(sa as i64, fits_field(sa as i64, 16))?;
+                let v = field(sa as i64, 16)?;
                 dst[off..off + 2].copy_from_slice(&(v as u16).to_be_bytes());
             }
-            R_SPARC_8 => dst[off] = check(sa as i64, fits_field(sa as i64, 8))? as u8,
+            R_SPARC_8 => dst[off] = field(sa as i64, 8)? as u8,
             R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11 | R_SPARC_13
             | R_SPARC_22 => {
                 let n = match rtype {
@@ -290,36 +288,32 @@ pub fn apply_section<'link>(
                     R_SPARC_13 => 13,
                     _ => 22,
                 };
-                let v = check(sa as i64, fits_field(sa as i64, n))?;
+                let v = field(sa as i64, n)?;
                 or32(dst, off, bits(v as u64, n - 1, 0));
             }
-            R_SPARC_DISP8 => dst[off] = check(pc as i64, fits_signed(pc as i64, 8))? as u8,
+            R_SPARC_DISP8 => dst[off] = signed(pc as i64, 8)? as u8,
             R_SPARC_DISP16 => {
-                let v = check(pc as i64, fits_signed(pc as i64, 16))?;
+                let v = signed(pc as i64, 16)?;
                 dst[off..off + 2].copy_from_slice(&(v as u16).to_be_bytes());
             }
             R_SPARC_PCPLT32 => {
                 let v = via_plt().wrapping_sub(p) as i64;
-                write32(dst, off, check(v, fits_signed(v, 32))? as u32);
+                write32(dst, off, signed(v, 32)? as u32);
             }
-            R_SPARC_DISP32 => write32(
-                dst,
-                off,
-                check(pc as i64, fits_signed(pc as i64, 32))? as u32,
-            ),
+            R_SPARC_DISP32 => write32(dst, off, signed(pc as i64, 32)? as u32),
             R_SPARC_DISP64 => dst[off..off + 8].copy_from_slice(&pc.to_be_bytes()),
             // A 16-bit word displacement split around the register fields
             // (bits 21:20 and 13:0), as GNU ld places it.
             R_SPARC_WDISP16 => {
-                let v = check(pc as i64, fits_signed(pc as i64, 18))? as u64;
+                let v = signed(pc as i64, 18)? as u64;
                 or32(dst, off, (bits(v, 17, 16) << 20) | bits(v, 15, 2));
             }
             R_SPARC_WDISP19 => {
-                let v = check(pc as i64, fits_signed(pc as i64, 21))? as u64;
+                let v = signed(pc as i64, 21)? as u64;
                 or32(dst, off, bits(v, 20, 2));
             }
             R_SPARC_WDISP22 => {
-                let v = check(pc as i64, fits_signed(pc as i64, 24))? as u64;
+                let v = signed(pc as i64, 24)? as u64;
                 or32(dst, off, bits(v, 23, 2));
             }
             // A call: 30 bits of words, so all of a 32-bit address space
