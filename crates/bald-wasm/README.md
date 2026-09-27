@@ -1,13 +1,17 @@
 # WebAssembly linker
 
-`bald-wasm` links LLVM wasm32 and wasm64 relocatable objects into core WebAssembly modules.
-It implements linking itself; it does not invoke LLD. The same backend is
-available through `bald --wasm`, `bald -m wasm32`, and `bald -m wasm64`, on any host
-that builds bald.
-The backend is experimental. The parity record describes the implemented LLVM
-object/linker features and the acceptance tests used to validate them.
-The [validation boundary](VALIDATION.md) separates required linking checks
-from full program verification performed by external runtimes.
+`bald-wasm` links LLVM wasm32 and wasm64 relocatable objects into core
+WebAssembly modules. It implements linking itself and does not invoke LLD. The
+same backend runs through `bald --wasm`, `bald -m wasm32` and `bald -m wasm64`
+on any host that builds bald. The backend is experimental.
+
+- [PARITY.md](PARITY.md): implemented features, remaining gaps and evidence.
+- [VALIDATION.md](VALIDATION.md): checks performed while linking versus
+  external validation.
+- [LTO.md](LTO.md): LLVM helpers, backend selection and toolchain packages.
+- [TESTING.md](TESTING.md): differential, runtime, malformed-input and package tests.
+- [Benchmark guide](../../scripts/WASM-BENCHMARKS.md): the standard scorecard.
+- [WebAssembly linking conventions](https://github.com/WebAssembly/tool-conventions/blob/main/Linking.md).
 
 ## Use
 
@@ -17,7 +21,7 @@ clang --target=wasm32-unknown-unknown -O2 -c example.c -o example.o
 target/release/bald-wasm --no-entry --export=answer example.o -o example.wasm
 ```
 
-Clang can invoke the standalone linker directly:
+Clang can invoke the linker directly:
 
 ```sh
 clang --target=wasm32-unknown-unknown -nostdlib \
@@ -25,406 +29,358 @@ clang --target=wasm32-unknown-unknown -nostdlib \
   -Wl,--no-entry -Wl,--export=answer example.c -o example.wasm
 ```
 
-For memory64, compile with `--target=wasm64-unknown-unknown` and pass
-`-m wasm64` to the linker, or let the standalone backend infer the width from
-its objects. Explicit emulation checks input width; mixed wasm32/wasm64 native
-or LTO inputs are rejected. Address layout, globals, memory limits, TLS and
-relocations use 64-bit values. Both older table32 and newer table64 compiler
-ABIs are supported. Function and section indices remain 32-bit. Runtime support
-is required; the test scripts detect older Node's memory64 experiment flag and
-use the Emscripten SDK's bundled Node for its newer table64 output.
+`bald-wasm --help` lists the supported options.
 
-The default entry is `_start`; it is exported, not installed as a Wasm start
-section. `--no-entry` builds a module without that entry requirement. The host
-calls exported functions (or a WASI runtime calls `_start`). Linear memory is
-exported as `memory`. Data starts at address 1024 and the default stack is 64 KiB.
-`-z stack-size=BYTES`, `--initial-memory=BYTES`, and `--max-memory=BYTES` configure
-memory bounds. Stack size must be a multiple of 16, and memory sizes a multiple
-of 64 KiB. Unresolved function imports require `--allow-undefined`, except those
-explicitly named compiler imports, non-`env` imports such as WASI calls, and
-functions provided by JS stub libraries.
-`--import-undefined` imports functions but still rejects unresolved strong data.
-`--allow-undefined` additionally permits unresolved data to become zero.
-`--unresolved-symbols=ignore-all` uses zero addresses and trapping function stubs;
-`--allow-undefined-file=FILE` limits permission to the listed names. With
-`--unresolved-symbols=import-dynamic`, PIC data references become mutable
-`GOT.mem` imports. Absolute data relocations cannot use that mode.
-Other global imports follow the function import policy.
+### memory64
 
-Archive expansion uses bald's existing local worker-pool sizing and archive
-fan-out policy. `--threads=N` / `--no-threads` override `RAYON_NUM_THREADS`.
-Workers also support large object emission. Wasm resolution and layout remain
-serial. These flags control linker workers, not WebAssembly application threads.
-For an explicit worker budget, the one-shot CLI includes its calling thread in
-the archive/emission/name pool rather than handing every region to another
-thread. That pool lives until process exit. Reusable `run` calls keep scoped
-pools and normal per-call cleanup; automatic worker sizing/placement is unchanged.
-Large C++ function/global name maps reuse the existing archive pool for
-demangling, with deterministic index-order serialization. Small maps and literal
-debug names keep their serial path; no extra pool is created for names.
-## Linking checks
+Compile with `--target=wasm64-unknown-unknown`. The standalone linker infers
+the width from its objects; `-m wasm64` makes it explicit and checks the
+inputs. Mixed wasm32/wasm64 native or LTO inputs are rejected. Addresses,
+globals, memory limits, TLS and relocations are 64-bit; function and section
+indices stay 32-bit. Both the older table32 and newer table64 compiler ABIs
+work. Running the output needs a memory64-capable runtime; the test scripts
+pass older Node's experiment flag and use the Emscripten SDK's bundled Node for
+table64 output.
 
-Archive scans and shared-library loading use [bald-wasm-sections](../bald-wasm-sections/README.md)
-for allocation-free core-module framing. Recursive types and DSO interface
-readers still use wasmparser.
-Packed scalar/reference/global types use the allocation-free
-[bald-wasm-value-types](../bald-wasm-value-types/README.md) codec. Recursive groups
-and their type checks still use wasmparser.
-Global and element initializer decoding use
-[`bald-wasm-const-expr`](../bald-wasm-const-expr/README.md), which records
-references once and reuses Bald’s binary and packed-type codecs. Globals retain
-their original bytes and operand offsets for relocation patching. It checks
-encodings and references needed for linking, without operand-stack validation.
-Function-body relocation scanning uses
-[`bald-wasm-instructions`](../bald-wasm-instructions/README.md), which reports
-operand byte spans directly to the existing relocation checks.
+## Entry, memory and undefined symbols
 
-Linking checks input bounds, linking metadata, symbols, cross-object types,
-features, relocation widths/values and the indices it remaps. It does not
-type-check copied functions or shared-library bodies. Tests use external runtime
-validation to check generated output. See [VALIDATION.md](VALIDATION.md).
+The default entry is `_start`. It is exported, not installed as a start
+section; `--no-entry` drops the requirement. Linear memory is exported as
+`memory`. Data starts at address 1024 and the default stack is 64 KiB.
+`-z stack-size=BYTES` (a multiple of 16), `--initial-memory=BYTES` and
+`--max-memory=BYTES` (multiples of 64 KiB) set memory bounds.
+
+Unresolved function imports are errors unless `--allow-undefined` is given.
+Explicitly named compiler imports, non-`env` imports such as WASI calls, and
+functions provided by JS stub libraries are always allowed. Other global
+imports follow the function policy.
+
+| Option | Unresolved functions | Unresolved data |
+| --- | --- | --- |
+| `--import-undefined` | Imported | Error |
+| `--allow-undefined` | Imported | Address 0 |
+| `--allow-undefined-file=FILE` | Like `--allow-undefined`, for listed names only | |
+| `--unresolved-symbols=ignore-all` | Trapping stub | Address 0 |
+| `--unresolved-symbols=import-dynamic` | Imported | PIC references become mutable `GOT.mem` imports; absolute relocations are rejected |
+
+### Diagnostics and signature mismatches
+
+`--warn-unresolved-symbols` reports unresolved function and data symbols but
+still links them as trapping calls and zero addresses.
+`--error-unresolved-symbols` restores errors; the later of the two wins.
+`--unresolved-symbols=ignore-all` and `import-dynamic` keep their own
+behavior. `--allow-undefined` overrides the unresolved policy regardless of
+argument order. Allowed imports, undefined weak symbols and references removed
+by garbage collection do not warn. Warnings are coalesced per symbol and name a
+referring object.
+
+`--fatal-warnings` fails the link on any emitted warning, before output is
+published; `--no-fatal-warnings` reverts it. `--no-warnings` / `-w` suppresses
+display and counting through bald's shared diagnostics policy.
+
+When a direct-call declaration disagrees with the selected definition, the link
+warns and routes calls through that declaration to a trap stub of the declared
+type. Correctly typed callers still reach the definition. `--fatal-warnings`
+rejects this recovery; suppressing warnings does not change the trap.
+Address-only declarations resolve to the definition without a warning, so
+function-pointer casts work. For unresolved functions, direct callers choose
+the import signature and address-only declarations share it; with no direct
+caller, the first declaration's signature is used. Indirect calls keep their
+runtime type checks.
+
+Unresolved globals and tags without an import policy, incompatible direct-call
+import signatures, and mismatched competing definitions are errors. Partial
+links apply the same trap recovery; the local trap functions keep their calls
+and symbolic relocations, and after a later link their addresses are ordinary
+non-null function pointers, as with LLD.
+
+## Linker threads
+
+Archive expansion and large-object emission use bald's worker pool and archive
+fan-out policy. Resolution and layout are serial. `--threads=N` and
+`--no-threads` override `RAYON_NUM_THREADS`. These control linker workers, not
+WebAssembly application threads. With an explicit budget the one-shot CLI
+counts its calling thread as a worker; that pool lives until process exit.
+Large C++ name maps demangle on the same pool and serialize in index order.
 
 ## Relocatable output
 
 `-r` / `--relocatable` combines objects into another LLVM object. It preserves
 undefined symbols, symbolic relocations, COMDAT groups, constructors, TLS and
-custom/debug metadata for the next link. Archives and LTO use the same selection
-and compilation stages as final links. bald and wasm-ld partial outputs can be
-mixed in successive link stages.
+custom/debug metadata. Archives and LTO select and compile inputs as in final
+links. bald and wasm-ld partial outputs can be mixed across link stages.
 
 ```sh
 target/release/bald-wasm -r first.o second.o -o combined.o
 target/release/bald-wasm --no-entry --export=answer combined.o third.o -o app.wasm
 ```
 
-Partial output keeps the linking symbol table even with `--strip-all`. Garbage
-collection, relocation compression, and final memory/table layout options are
-rejected in this mode; apply them at the final link. Undefined references remain
-undefined rather than becoming runtime imports simply because they passed
-through a partial link. Input linking metadata is checked before atomic publication.
+The linking symbol table is kept even with `--strip-all`. Garbage collection,
+relocation compression and final memory/table layout options are rejected;
+apply them at the final link. Undefined references stay undefined rather than
+becoming imports. Compatible data merges, but COMDAT inputs remain
+independently discardable.
 
-## Shared libraries and dynamic executables
+## Shared libraries and PIE
 
-`--shared` emits position-independent wasm32/wasm64 side modules. Compile native
-inputs with `-fPIC`. The loader supplies memory, a function table, stack pointer,
-and memory/table bases. `dylink.0` is the first section and describes allocation
-sizes, alignment and weak imports. The loader resolves GOT entries and calls
-`__wasm_apply_data_relocs` before `__wasm_call_ctors` or application exports.
-Data exports contain offsets; the loader adds the allocated memory base.
+`--shared` emits position-independent side modules for either width. Compile
+inputs with `-fPIC`.
 
 ```sh
 clang --target=wasm32-unknown-unknown -fPIC -fvisibility=default -c library.c -o library.o
 target/release/bald-wasm --shared library.o -o library.wasm
 ```
 
-Default-visible data/function addresses can be resolved through the loader's GOT;
-local and hidden addresses use module bases. A start function initializes local
-GOT values at instantiation. The data fixup function recomputes stored pointers,
-so applying it again does not add the base twice. Full/ThinLTO and partial-link inputs reuse the existing pipeline with
-PIC code generation. Legacy memory64/table32 and newer table64 ABIs are supported.
+The loader supplies memory, a function table, the stack pointer and the
+memory/table bases. `dylink.0` is the first section and records allocation
+sizes, alignment and weak imports. The loader resolves GOT entries and calls
+`__wasm_apply_data_relocs` before `__wasm_call_ctors` or any export. Data
+exports are offsets from the memory base. Default-visible addresses resolve
+through the loader's GOT; local and hidden addresses use the module bases. A
+start function initializes local GOT entries at instantiation. The data fixup
+recomputes stored pointers, so calling it twice does not add the base twice.
+Full/ThinLTO and partial-link inputs are supported, with legacy memory64/table32
+and table64 ABIs.
 
-`-Bsymbolic` (also `--Bsymbolic`) binds a shared module's own definitions locally,
-including data and function pointers that would otherwise use the loader's GOT.
-Undefined symbols still import normally. The flag does not hide exports; live
-public weak definitions remain exported even with `--no-export-dynamic`, while
-hidden weak definitions stay hidden and garbage collection can remove unused
-ones. Symbolic binding reuses the local GOT and fixup path used by PIE.
+`-Bsymbolic` (`--Bsymbolic`) binds the module's own definitions locally,
+including data and function pointers that would otherwise use the GOT.
+Undefined symbols still import. It does not hide exports: live public weak
+definitions stay exported even with `--no-export-dynamic`, and hidden weak
+definitions stay hidden and collectable.
 
-Shared and PIE links can consume other `dylink.0` libraries. Their public interfaces
-participate in symbol resolution and type checks; their code/data remain in the
-separate runtime-loaded module. `-lfoo` searches each `-L` directory for
-`libfoo.so` before `libfoo.a`; `-l:libfoo.a` selects an exact archive name.
-`-Bstatic` limits subsequent `-lfoo` searches to archives; `-Bdynamic` restores
-shared-library preference. Each library uses the mode in effect at its argument
-position. Exact filenames and explicit input paths bypass that selection.
-Explicit native definitions override shared providers, and shared providers
-satisfy references before lazy archive extraction. Listed dependencies are
-recorded by basename in input order. Repeating the same library is deduplicated;
-different files with the same dependency basename are rejected.
+`--pie` (`-pie`) emits a dynamic main executable with the same GOT, dependency
+and LTO handling. The entry stays `_start` unless `--no-entry` or
+`--entry=NAME` changes it. Definitions bind locally; default-visible
+definitions need explicit exports or `--export-dynamic`. Memory can be defined
+or imported with `--import-memory`. The loader supplies the bases, stack pointer
+and heap/stack bounds, so stack layout options allocate nothing. Local GOT
+entries are set by a start function; data fixups and constructors remain
+explicit loader calls.
 
 ```sh
 target/release/bald-wasm --shared consumer.o -L libraries -lprovider -o consumer.so
-```
-
-`--pie` (or `-pie`) emits a dynamic main executable using the same relocation,
-GOT, dependency and LTO machinery. It retains the default `_start` entry point
-unless `--no-entry` or `--entry=NAME` changes it. Definitions bind locally, and
-ordinary default-visible definitions require explicit exports or
-`--export-dynamic`. Memory can be defined or supplied with `--import-memory`;
-the loader supplies bases, the stack pointer and heap/stack bounds. Stack layout
-flags do not allocate a stack in PIC output. Local GOT entries are initialized
-by a start function before loader callbacks; data pointer fixups and constructors
-remain explicit loader calls.
-
-```sh
 target/release/bald-wasm --pie main.o -L libraries -lprovider -o main.wasm
 ```
 
-`--rpath=PATH` (also `-rpath PATH`) records loader search paths in `dylink.0`
-for shared and PIE output. Repeated options preserve order, duplicates, empty
-entries and colon-separated values. Paths such as `$ORIGIN/../plugins` stay
-literal for the loader to interpret; quote `$ORIGIN` in shell commands. Runtime
-paths do not add link-time `-L` directories. Static and partial outputs have no
-runtime-path metadata; pass the option to the final PIC link.
+### Library dependencies
 
-Emscripten acceptance tests locate a dependency in a separate virtual filesystem
-directory using `$ORIGIN`, and verify failure without the path. The pinned SDK
-uses this filesystem search after runtime initialization; startup preloading has
-its own search behavior and is not covered by that runtime-path test.
+Shared and PIE links can consume other `dylink.0` modules. Their interfaces
+take part in resolution and type checks; their code and data stay in the
+separately loaded module. Library inputs require `--shared` or `--pie`.
 
-Shared-memory PIC modules support module-local and imported TLS, loader-visible
-TLS export metadata, local TLS GOT updates and pointer fixups in thread templates.
-The loader allocates each thread's TLS and calls `__wasm_init_tls` (normally through
-Emscripten's `_emscripten_tls_init`). Shared output accepts `--max-memory` with
-`--shared-memory`; other final memory and stack layout options remain restricted.
-`--as-needed` is not supported by Bald or the tested wasm-ld versions.
-## Unresolved-symbol diagnostics
+- `-lfoo` searches each `-L` directory for `libfoo.so`, then `libfoo.a`.
+  `-l:libfoo.a` selects an exact name.
+- `-Bstatic` restricts later `-l` searches to archives; `-Bdynamic` restores
+  shared preference. Exact names and explicit paths bypass both.
+- Explicit native definitions override shared providers; shared providers
+  satisfy references before lazy archive extraction.
+- Dependencies are recorded by basename in input order. Repeats of one library
+  are deduplicated; different files with the same basename are rejected.
+- `--as-needed` is not supported (nor by the tested wasm-ld versions).
 
-`--warn-unresolved-symbols` reports unresolved function/data symbols while
-producing the existing fallback behavior: function calls trap and data addresses
-resolve to zero. `--error-unresolved-symbols` restores errors; the last of those
-two flags wins. `--unresolved-symbols=ignore-all` and `import-dynamic` select their
-own behavior. The legacy `--allow-undefined` flag overrides the unresolved policy
-regardless of argument order.
+`--rpath=PATH` (`-rpath PATH`) records loader search paths in `dylink.0` for
+shared and PIE output. Order, duplicates, empty entries and colon-separated
+values are kept. `$ORIGIN` stays literal for the loader; quote it in the shell.
+Runtime paths do not add `-L` directories, and static and partial outputs
+carry none. Emscripten tests cover `$ORIGIN` lookup after runtime
+initialization; the SDK's startup preloading searches differently and is not
+covered.
 
-Allowed imports, undefined weak symbols and references removed by garbage
-collection do not produce these warnings. Diagnostics are coalesced by symbol
-name and identify a referring object. `--fatal-warnings` makes emitted warnings
-fail the link before output publication; `--no-fatal-warnings` restores successful
-warning links. `--no-warnings` / `-w` suppresses both display and counting using
-bald's shared diagnostics policy.
+### Threads and TLS in PIC modules
 
-When a directly called function declaration disagrees with the selected definition, the final
-link warns and gives calls through that declaration a stub with the declared
-type that traps. Correctly typed callers and the selected definition remain
-usable. The stub reuses the normal function, GC, relocation and compression
-pipeline. `--fatal-warnings` rejects this recovery before output publication;
-warning suppression changes diagnostics, not the resulting trap behavior.
-Address-only declarations resolve to the selected definition without a signature
-warning, allowing function-pointer casts in both final and partial links.
-For unresolved functions, direct callers select the import signature; address-only
-declarations share it. If no declaration calls directly, the first declaration's
-signature is used. Indirect calls retain their own runtime type checks.
+Shared-memory PIC modules support module-local and imported TLS, TLS export
+metadata for the loader, local TLS GOT updates and pointer fixups in thread
+templates. The loader allocates each thread's TLS and calls `__wasm_init_tls`
+(normally via Emscripten's `_emscripten_tls_init`). Shared output accepts
+`--max-memory` with `--shared-memory`; other memory and stack layout options
+are rejected. Dynamic TLS requires `--shared-memory`.
 
-Unresolved globals/tags without an import policy remain errors. Incompatible
-direct-call import signatures and mismatched competing definitions still fail.
-Partial links use the same typed-trap recovery as final links. The resulting
-local trap functions preserve calls and symbolic relocations for later links;
-their addresses become ordinary non-null function pointers after a subsequent
-link, matching LLD's partial-object behavior.
-
-## Static WebAssembly feature set
+## Static link features
 
 - Strong, weak, local, common and absolute symbols; common size/alignment
   merging; function/global/tag type checks; lazy native and bitcode archives.
-- Function/data/global/tag COMDAT selection, garbage collection, retained
-  sections, ordered constructors, command export wrappers and destructors.
-- Functions, globals and exception tags; function pointer tables; static linking
-  of PIC inputs, including GOT globals; static TLS and atomic instructions. LLVM relocation forms 0–26 are implemented, including their 64-bit variants.
-- Shared wasm32/wasm64 memory with passive data segments, atomic once-only startup,
-  retained TLS templates, `__wasm_init_tls`, and TLS size/alignment/base globals.
-  Compile with atomics and bulk-memory support; `--shared-memory`
-  enables this output mode. Worker runtimes allocate aligned TLS storage and call
-  `__wasm_init_tls` separately for each instance.
-- Memory imports/exports, imported or exported/growable table32/table64 function
-  tables, configurable
-  table bases, stack-first layout,
-  explicit stack/data/heap bounds, linker-defined layout and named-section
-  boundary symbols.
-- Explicit/conditional/dynamic exports, forced archive references, Emscripten
-  JS stub dependencies and `EM_JS`, Rust `.rlib` metadata handling, Clang and
-  Rust driver argument conventions.
-- Full LTO and ThinLTO through `bald-llvm-lto`, including mixed native/bitcode
-  archives, LLVM backend options and ThinLTO cache directories. Supply the
-  compiler's matching `--lto-library=PATH`; SDKs do not always ship libLTO.
-- Relocated DWARF and other custom sections, generated function names, merged
-  producer/target-feature metadata, `--strip-debug` and `--strip-all`.
-- Atomic publication; link errors preserve existing output.
+- COMDAT selection for functions, data, globals and tags; garbage collection;
+  retained sections; ordered constructors; command export wrappers and
+  destructors.
+- Functions, globals, exception tags and function pointer tables. PIC inputs
+  link statically, including GOT globals. Static TLS and atomics. LLVM
+  relocation types 0–26, including the 64-bit variants.
+- Shared memory (`--shared-memory`, compiled with atomics and bulk memory):
+  passive data segments, once-only startup, retained TLS templates,
+  `__wasm_init_tls` and TLS size/alignment/base globals. The runtime allocates
+  aligned TLS per worker and calls `__wasm_init_tls` for each instance.
+- Imported or exported memory; imported, exported or growable table32/table64
+  function tables; table base; stack-first layout; explicit stack, data and heap
+  bounds; linker-defined layout and section boundary symbols.
+- Explicit, conditional and dynamic exports; forced archive references;
+  Emscripten JS stub dependencies and `EM_JS`; Rust `.rlib` metadata; Clang
+  and Rust driver argument conventions.
+- Full LTO and ThinLTO, including mixed native/bitcode archives, LLVM backend
+  options and ThinLTO caches. See [LTO](#lto).
+- Relocated DWARF and custom sections, generated names, merged producer and
+  target-feature metadata.
+- Atomic output publication: a failed link leaves the existing output intact.
 
-## Output and diagnostic controls
+## Output controls
 
-`--wrap=NAME` redirects function references to `__wrap_NAME` and exposes the original
-through `__real_NAME`, including native, archive, LTO and partial links.
-Competing function signatures follow LLVM's ordered variant resolution; incompatible
-calls use typed traps. `--noinhibit-exec` warns for duplicate strong definitions
-and selects the last; `--allow-multiple-definition` keeps the first.
+- **Symbols.** `--wrap=NAME` redirects references to `__wrap_NAME` and exposes
+  the original as `__real_NAME` in native, archive, LTO and partial links.
+  Competing function signatures follow LLVM's ordered variant resolution.
+  `--allow-multiple-definition` keeps the first equally strong same-type
+  definition; `--no-allow-multiple-definition` restores the error.
+  `--noinhibit-exec` warns on duplicate strong definitions and keeps the last.
+  `--start-lib`/`--end-lib` make native or bitcode files lazy.
+- **Features.** `--features=LIST`, `--extra-features=LIST` and
+  `--[no-]check-features` apply in final and partial links.
+- **Data.** Compatible data segments merge; `--no-merge-data-segments` keeps
+  section names. `-O1` (default) shares identical strings and suffixes in
+  mergeable data and DWARF string sections; `-O0` disables it. Defined static
+  memory omits BSS; shared-memory startup clears it once with `memory.fill`, and
+  each TLS block is cleared before its template is copied. Imported memory
+  clears BSS with `memory.fill` when bulk memory is available, including PIC
+  output; otherwise imported nonshared memory carries the zero bytes.
+  `--page-size=1` emits one-byte custom pages and byte-granular bounds; the
+  engine must support custom page sizes.
+- **Tables.** Imported and defined funcref/externref tables take part in final
+  and partial resolution. Their indices are relocated separately from LLVM's
+  function-pointer table, and input limits are kept.
+- **Names and stripping.** Module, function, global, table and data names are
+  emitted unless `--strip-all` is given; `--soname=NAME` sets the module name.
+  `--strip-debug` removes DWARF and keeps names. C++ names are demangled;
+  `--no-demangle` stops new demangling but keeps explicit input names. Ordinary
+  custom sections survive stripping. `--keep-section=NAME` (including
+  `producers` and `target_features`) keeps synthesized metadata under
+  `--strip-all`.
+- **Relocations.** `--emit-relocs` keeps final symbols and relocations,
+  including for compressed code, merged data and debug sections.
+  `--compress-relocations` requires stripped DWARF.
+- **Build ID.** `--build-id[=fast|sha1|uuid|0xHEX|none]` uses LLVM's encodings
+  and hashing. `fast` is deterministic; `uuid` is random.
+- **Reports.** `--Map=FILE`, `--print-map`, `--trace`, `--trace-symbol=NAME`,
+  `--why-extract=FILE` and `--print-gc-sections` report layout and input
+  selection. `--error-limit`, `--color-diagnostics` and `--no-shlib-sigcheck`
+  adjust diagnostics.
+- **Replay.** `--reproduce=FILE` writes the consumed inputs and a replay
+  response file to a tar archive, even when the link fails.
+  `--rsp-quoting=posix|windows` selects response-file quoting.
 
-`--emit-relocs` retains final symbols and relocations, including compressed code,
-merged data and debug sections. `-O0` disables string pooling; the default `-O1`
-shares identical strings and suffixes in mergeable data and DWARF string sections.
-Imported-memory BSS uses `memory.fill` when bulk memory is available, including
-PIC output. Partial links merge compatible data while keeping COMDAT inputs
-independently discardable.
+## LTO
 
-`--Map=FILE` / `--print-map`, `--trace`, `--trace-symbol=NAME`,
-`--why-extract=FILE` and `--print-gc-sections` report final layout and input
-selection. Diagnostic controls include `--error-limit`, `--color-diagnostics`,
-warning policies and `--no-shlib-sigcheck`. `--reproduce=FILE` records consumed
-inputs and a replay response file in a tar archive, including on link failure.
-Response quoting reuses the shared `--rsp-quoting=posix|windows` parser.
+Full and ThinLTO need a helper matching the compiler's LLVM version; pass
+`--lto-library=PATH` when the SDK does not ship libLTO. [LTO.md](LTO.md) covers
+packaging, backend selection, SDK builds and the helper-only controls.
+`--lto-O0`..`--lto-O3` set the optimization level. `--thinlto-jobs=N` sets
+backend concurrency independently of `--threads`. `--lto-obj-path=PATH` saves
+generated objects (extra objects get numbered suffixes). `--disable-verify`
+turns off LLVM's IR verifier.
 
-## LTO and toolchain packages
+Bitcode runtime helpers are selected before LTO using LLVM's runtime-symbol
+list, so code generation rarely forces a recompile when it introduces a runtime
+call. Speculation is bounded: helper inputs are preselected only if they total
+at most 64 KiB or half the selected IR's size; otherwise normal lazy
+extraction decides. Within that budget, intrinsic hints pick relevant helpers,
+and newly selected IR is inspected once for more hints. Native helpers stay
+lazy, and an earlier native archive provider is never skipped for bitcode. A
+native arrival invalidates LTO only if it can change a bitcode definition's
+visibility or resolution. Later LTO rounds still run when needed. Older helper
+interfaces are not supported.
 
-Full and ThinLTO require a helper matching the compiler's LLVM version.
-See [LTO.md](LTO.md) for packaging, backend selection, SDK builds and advanced
-LTO controls; see [TESTING.md](TESTING.md) for package acceptance tests.
+Packages record the helper's SHA-256, and links verify it when present. This
+checks package consistency, not provenance.
 
 ## Object contract
 
-Imported and defined custom tables, all eight LLVM element forms, active/passive
-data object forms, and reference values are supported. Linking rebuilds
-segments from symbolic LLVM object metadata. GC and typed-reference native objects
-extend the pinned LLVM 22 reference's supported input contract as described below. Identical-code
-folding is not a wasm-ld option. Relocation compression requires stripped DWARF;
-unsupported input semantics fail explicitly. See [PARITY.md](PARITY.md) for evidence
-and the boundaries of application/toolchain coverage.
+Supported: imported and defined custom tables, all eight LLVM element forms,
+active and passive data forms, and reference values. Segments are rebuilt from
+symbolic LLVM object metadata. Unsupported input semantics fail explicitly.
+Identical-code folding is not offered, since wasm-ld has no such option.
 
 ### GC and typed-reference objects
 
-The native-object linker accepts function, struct and array types, explicit
-subtypes and recursive groups, including nullable and non-null references.
-Whole recursive groups are interned with their internal references relative to
-the group and their external references resolved to earlier groups. Function,
-global, tag and table compatibility uses structural type identity across objects;
-equal object-local type indices do not imply equal types.
+Native GC objects go beyond the pinned LLVM 22 reference's input contract. The
+linker accepts function, struct and array types, explicit subtypes, recursive
+groups, and nullable and non-null references. Recursive groups are interned
+whole: internal references are group-relative and external ones resolve to
+earlier groups. Function, global, tag and table compatibility uses structural
+type identity; equal object-local indices do not imply equal types.
 
-Final and partial links remap type references in signatures, globals and tables.
-Code uses padded `R_WASM_TYPE_INDEX_LEB` relocations for **every** concrete type
-index, including typed locals, block/select types, `ref.null`, casts, `call_ref`,
-and struct/array instructions. A missing relocation fails explicitly. Signed
-heaptype/blocktype operands remain positive after relocation compression, including
-when merging moves an index above 63. `ref.func` uses a function-index relocation;
-declarative element segments keep its targets valid without allocating a table.
-Global constant expressions support `ref.null`, `ref.func`, struct/array
-construction and scalar GC conversions, with type and symbol references remapped.
+Final and partial links remap type references in signatures, globals and
+tables. Code must carry a padded `R_WASM_TYPE_INDEX_LEB` relocation for
+**every** concrete type index (typed locals, block/select types, `ref.null`,
+casts, `call_ref`, struct/array instructions); a missing one is an error.
+Signed heap-type and block-type operands stay positive after relocation
+compression, including indices above 63. `ref.func` uses a function-index
+relocation, and declarative element segments keep its targets valid without a
+table. Global initializers support `ref.null`, `ref.func`, struct/array
+construction and scalar GC conversions.
 
-This support includes archives, wrapping, constructor dispatch, retained
-relocations, shared-library interface checks and wasm32/memory64 output. It does
-not add a GC-capable LLVM bitcode compiler or accept ordinary final modules as
-relocatable inputs. Shared and PIE objects still follow the existing loader ABI.
+This covers archives, wrapping, constructor dispatch, retained relocations,
+shared-library interface checks and both address widths. There is no
+GC-capable bitcode compiler path, final modules are not accepted as inputs,
+and shared/PIE objects follow the existing loader ABI.
 
-`array.new_data`, `array.init_data`, `memory.init` and `data.drop` can reference
-literal passive data segments in GC objects. Their segment-index operands must
-use ordinary unsigned LEBs of any valid width, without overlapping relocations. These
-segments retain their individual identity and dropped state through final,
-partial and compressed links, independently of active-data merging. They are
-conservatively retained and cannot carry address symbols, relocations, TLS,
-string-pooling flags or COMDAT membership. Runtime references to active data
-segments are rejected. Use `-r`, not `--emit-relocs`, to retain object metadata
-for objects containing GC passive data.
+**Passive data.** `array.new_data`, `array.init_data`, `memory.init` and
+`data.drop` may reference literal passive data segments. Segment indices must
+be plain unsigned LEBs (any valid width) without overlapping relocations. These
+segments keep their identity and dropped state through final, partial and
+compressed links, separately from active-data merging. They are always
+retained and cannot carry address symbols, relocations, TLS, string-pooling
+flags or COMDAT membership. Runtime references to active segments are rejected.
 
-`array.new_elem`, `array.init_elem`, `table.init` and `elem.drop` can reference
-passive element segments with constant-expression initializers. Segment
-indices also accept any valid unsigned LEB width; `table.init` additionally needs
-a padded `R_WASM_TABLE_NUMBER_LEB` relocation. Passive elements and their function
-and global targets are conservatively retained, with structural type remapping, symbol
-resolution, wrapping and signature-mismatch handling. Both expression and legacy
-function-index segment forms are supported. Use `-r`, not `--emit-relocs`, to
-retain their object metadata. Active/declarative elements remain LLVM-style
-pointer/declaration metadata and cannot be referenced by runtime segment indices.
-Initializers support function/typed-null references, immutable global references,
-struct/array construction, scalar and SIMD constants, extended integer constant
-arithmetic, i31 construction, and extern/any conversions. Their type and symbol
-operands are remapped without requiring relocation records inside expressions;
-invalid indices or non-constant instructions are rejected. Linking checks the
-indices and encodings needed for remapping. External validators check expression
-typing, constant-expression mutability and function bodies.
+**Passive elements.** `array.new_elem`, `array.init_elem`, `table.init` and
+`elem.drop` may reference passive element segments, in expression or legacy
+function-index form. Segment indices accept any valid unsigned LEB width;
+`table.init` also needs a padded `R_WASM_TABLE_NUMBER_LEB` relocation. Passive
+elements and their function and global targets are always retained, with type
+remapping, resolution, wrapping and signature-mismatch handling. Active and
+declarative elements stay LLVM-style metadata and cannot be referenced by
+index. Initializers may use function and typed-null references, immutable
+global references, struct/array construction, scalar and SIMD constants,
+extended integer arithmetic, i31 construction and extern/any conversions.
+Their type and symbol operands are remapped without relocation records;
+invalid indices and non-constant instructions are rejected. Expression typing,
+mutability and function bodies are left to external validators.
 
-When remapped segment indices need more bytes, the linker grows the operands
-and updates subsequent relocation positions and function-offset references,
-including through repeated partial links and relocation compression. Existing
-padding is preserved when possible. Growth with retained DWARF is rejected with
-a diagnostic requiring `--strip-debug`, because line-program advances cannot be
-repaired from relocation records alone.
+Use `-r`, not `--emit-relocs`, to keep object metadata for objects with GC
+passive data or elements.
 
-Inputs using shared-everything types, custom descriptors/exact references or
-continuation types are rejected. These proposals are not part of this linker's
-supported object contract.
+When remapped segment indices need more bytes, the linker widens the operands
+and shifts later relocations and function offsets, through repeated partial
+links and relocation compression, reusing existing padding where possible.
+With retained DWARF this is rejected and requires `--strip-debug`, because
+line-program advances cannot be repaired from relocations.
 
-## Shared implementation
+Shared-everything types, custom descriptors and exact references, and
+continuation types are rejected.
 
-Final and partial output share fixed-width relocation encoding and producer/feature
-metadata emission. The backend reuses `bald-binary-read` for bounds checks and LEB decoding,
-`bald-binary-write` for unsigned/signed LEB encoding, and `bald-arithmetic` for
-checked alignment. Index encodings retain their five-byte limit; 64-bit address
-encodings use the existing ten-byte codecs. The signed writer is also used by Mach-O dyld metadata.
+## Implementation
 
-`bald-name-table` interns function-type byte signatures, retaining full-byte
-collision checks and allocating storage only on an interning miss. Input loading
-and lifetime ownership use `bald-input-load` and `bald-input-storage`. Function
-bodies, data payloads, and input type signatures borrow from that storage instead
-of being copied during parsing; relocation writes still use an output-owned
-buffer. The complete
-`bald-input-archive` parser handles member names and thin-member loading, under
-`bald-pool` and the existing archive scheduling policy. `bald-response` continues
-to own command-line and response-file expansion.
+Linking checks input bounds, linking metadata, symbols, cross-object types,
+features, relocation widths and values, and every index it remaps. It does not
+type-check copied function bodies or shared-library code; see
+[VALIDATION.md](VALIDATION.md). There is no production dependency on
+wasmparser or wasm-encoder. Parsing uses these crates:
 
-Wasm symbol precedence, reachability, index remapping and output sections remain
-format-specific. Input caching is disabled; using the shared input context does
-not enable incremental linking. The existing native output writer can expose a
-partially written output during publication, so Wasm retains its atomic temporary
-file publication instead of changing that contract for the sake of reuse.
+- [bald-wasm-sections](../bald-wasm-sections/README.md): allocation-free
+  module framing for archive scans and shared-library loading.
+- [bald-wasm-value-types](../bald-wasm-value-types/README.md): packed scalar,
+  reference and global types. Recursive groups and their type checks live in
+  `bald-wasm-rec-types` and `bald-wasm-type-check`.
+- [bald-wasm-const-expr](../bald-wasm-const-expr/README.md): global and
+  element initializers.
+- [bald-wasm-instructions](../bald-wasm-instructions/README.md): function-body
+  scanning for relocation checks.
 
-## Additional output and toolchain controls
+Shared bald crates provide bounds-checked reads and LEB decoding
+(`bald-binary-read`), LEB encoding (`bald-binary-write`), checked alignment
+(`bald-arithmetic`), function-signature interning (`bald-name-table`), input
+loading and ownership (`bald-input-load`, `bald-input-storage`), archives
+(`bald-input-archive`, `bald-pool`) and response files (`bald-response`).
+Function bodies, data payloads and signatures borrow from input storage;
+relocation writes use an output-owned buffer. Index encodings keep their
+five-byte limit; 64-bit addresses use ten-byte encodings. Symbol precedence,
+reachability, index remapping and output sections are Wasm-specific.
 
-Arbitrary imported and defined funcref/externref tables participate in final and
-partial symbol resolution. Their table indices are relocated independently of
-LLVM's implicit function-pointer table; input table limits are preserved.
-
-Compatible data segments merge by default. `--no-merge-data-segments` retains
-individual section names. Defined static memory omits BSS payloads; shared-memory
-startup clears those ranges once with `memory.fill`, and each TLS allocation is
-cleared before copying its retained initialization template. Imported nonshared
-memory still includes zero initialization bytes. `--page-size=1` emits custom
-one-byte memory pages and permits byte-granular memory bounds; an engine with
-custom-page support is required.
-
-`--soname=NAME` sets the module debug name. Module, function, global, table and
-data names are emitted unless `--strip-all` is used. `--strip-debug` removes DWARF
-while retaining these names. C++ symbols are demangled by default;
-`--no-demangle` disables newly generated demangling while preserving explicit
-input names. Ordinary custom sections survive stripping. `--keep-section=name`,
-`--keep-section=producers` and `--keep-section=target_features` retain selected
-synthesized metadata under `--strip-all`.
-
-`--build-id[=fast|sha1|uuid|0xHEX|none]` uses LLVM-compatible build-ID encodings
-and hashing. `fast` is deterministic; `uuid` generates a fresh random UUID.
-
-`--start-lib`/`--end-lib` select native or bitcode files lazily using the archive
-resolver. `--allow-multiple-definition` selects the first equally strong
-same-type definition; its inverse restores duplicate errors. Target-feature
-policies support `--features=LIST`, `--extra-features=LIST`, and
-`--[no-]check-features` in final and partial links.
-
-`--lto-O0` through `--lto-O3` control LLVM optimization. `--thinlto-jobs=N` sets
-backend concurrency independently of linker workers. `--lto-obj-path=PATH`
-saves generated native objects for inspection and reuse; additional objects
-use numbered suffixes. `--disable-verify` disables LLVM's internal IR verifier.
-
-The LLVM metadata reader uses LLVM's runtime-symbol
-list to select bitcode library helpers before LTO. Native helpers remain lazy,
-and an earlier native archive provider is never skipped in favor of bitcode.
-Speculation is bounded: helper inputs up to 64 KiB are cheap enough to select;
-larger sets must fit within half the already selected IR's byte size. Otherwise
-the normal lazy path remains authoritative. This avoids nearly doubling a small
-program's compiler work for helpers it may never use.
-Within that original budget, intrinsic hints select relevant helpers and inspect
-newly selected IR once for further hints. The candidate providers and byte budget
-remain fixed; hint filtering cannot admit a larger speculative closure. Unrelated
-helpers stay lazy, including those outside an intrinsic hint chain.
-This avoids recompiling the program when code generation introduces a runtime
-call. Native arrivals only invalidate LTO when they can affect a bitcode
-definition's visibility or resolution; satisfying an IR declaration is not
-enough. Necessary later LTO rounds remain supported. Helper capabilities are
-required together; Bald does not support older helper interfaces.
-
-Packages record the helper library's SHA-256 and check its version through the
-C interface. Links verify the digest when present. This checks package
-consistency, not the authenticity of its origin.
-
-## Development and compatibility
-
-- [TESTING.md](TESTING.md): differential, runtime, malformed-input and package tests.
-- [VALIDATION.md](VALIDATION.md): checks performed during linking.
-- [PARITY.md](PARITY.md): compatibility limits and supporting evidence.
-- [WebAssembly linking conventions](https://github.com/WebAssembly/tool-conventions/blob/main/Linking.md).
+Input caching is disabled; the backend has no incremental linking. Wasm keeps
+its own atomic temporary-file publication because the native output writer can
+expose a partially written file.
