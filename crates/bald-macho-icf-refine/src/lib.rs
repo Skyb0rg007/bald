@@ -3,18 +3,13 @@ use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 
 use bald_macho_icf_types::{Candidates, RefinementTarget, hash};
+
 /// Are two atoms equivalent, given the current classification?
 ///
-/// The bytes are compared in full. On Mach-O the addend lives in the field,
-/// so identical code really does have identical bytes — and comparing them
-/// whole is what keeps two instructions that differ only in a register (the
-/// same relocation type, the same zeroed immediate) from being folded
-/// together, which masking the field would have allowed.
-///
-/// Content and relocation metadata are compared in full. Undefined-symbol
-/// names use interned IDs assigned with byte equality, so name-hash collisions
-/// cannot make different names compare equal. Candidate targets compare exact
-/// partition IDs, while non-candidate local targets retain their full identity.
+/// Content and relocation metadata are compared in full: on Mach-O the addend
+/// lives in the field, and masking it would fold instructions that differ
+/// only in a register. Names compare by interned ID, candidate targets by
+/// class, and other local targets by their full identity.
 fn equivalent(
     objects: &[MachoObject],
     classes: &[u32],
@@ -59,6 +54,7 @@ fn equivalent(
     }
     true
 }
+
 pub fn fold(objects: &[MachoObject], candidates: Candidates) -> Folds {
     let Candidates { atoms, prepared } = candidates;
     let mut folds = Folds::default();

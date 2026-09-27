@@ -11,15 +11,13 @@ use rustc_hash::FxHashMap;
 /// not conditional on `--icf`: a string literal is defined to be shareable,
 /// which is what the S_CSTRING_LITERALS section type MEANS, and ld64 has
 /// always merged them.
-///
-/// Worth 7.8 KB on a dead-stripped Rust link, where the same messages arrive
-/// from many objects.
 pub fn fold_literals(objects: &[MachoObject<'_>]) -> Folds {
     let mut seen: FxHashMap<&[u8], AtomId> = FxHashMap::default();
     let mut folds = Folds::default();
     for (oi, obj) in objects.iter().enumerate() {
         let data = obj.data;
         for (si, sec) in obj.sections.iter().enumerate() {
+            // 0x2: S_CSTRING_LITERALS.
             if sec.sect_type() != 0x2 || sec.size == 0 || sec.is_zerofill() {
                 continue;
             }

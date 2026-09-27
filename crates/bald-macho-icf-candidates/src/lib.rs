@@ -2,41 +2,42 @@ use bald_macho::{MH_SUBSECTIONS_VIA_SYMBOLS, N_WEAK_REF, RelocationInfo};
 use bald_macho_atoms::splittable;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
-use bald_macho_names::{NameId, ObjectNames};
+use bald_macho_names::ObjectNames;
 use rayon::prelude::*;
 
 use bald_macho_icf_types::{Candidates, RefinementTarget, hash, hash_bytes};
-#[derive(Clone, Copy)]
-enum Target {
-    /// An undefined external: the name is the identity, since two objects
-    /// referring to the same name will resolve to the same definition.
-    Name(NameId),
-    /// Something defined in this object: (section, offset into it). Whether
-    /// two of these match depends on whether the sections turn out to be
-    /// equivalent, which is what the fixpoint decides.
-    Local(InputSectionId, u64),
-}
 
+/// What `r` points at. An undefined external is identified by name, since
+/// two objects naming it resolve to the same definition; anything else is a
+/// (section, offset) of this object, a candidate's if `ids` numbers it.
 fn target_of(
     obj: &MachoObject,
     oi: ObjectId,
     object_names: &ObjectNames,
+    ids: &[u32],
     r: &RelocationInfo,
-) -> Option<Target> {
+) -> Option<RefinementTarget> {
+    let local = |section: InputSectionId, offset| match ids
+        .get(section.index())
+        .filter(|&&id| id != u32::MAX)
+    {
+        Some(&id) => RefinementTarget::Candidate(id as usize, offset),
+        None => RefinementTarget::Local(section, offset),
+    };
     if !r.is_extern() {
         // A section-based relocation names a 1-based section of this object;
         // the addend sits in the field, which the byte comparison covers.
         let section_id = InputSectionId::from_macho_ordinal(r.symbolnum())?;
-        return Some(Target::Local(section_id, 0));
+        return Some(local(section_id, 0));
     }
     let symbol_id = SymbolId::from_raw(r.symbolnum());
     let sym = obj.symbols.get(symbol_id.index())?;
     if sym.is_defined_sect() {
         let section = *obj.sym_sect.get(symbol_id.index())?;
         let sec = obj.sections.get(section.index())?;
-        Some(Target::Local(section, sym.n_value.saturating_sub(sec.addr)))
+        Some(local(section, sym.n_value.saturating_sub(sec.addr)))
     } else {
-        Some(Target::Name(
+        Some(RefinementTarget::Name(
             object_names.get(InputSymbolId::new(oi, symbol_id)),
         ))
     }
@@ -89,6 +90,7 @@ fn shape(obj: &MachoObject, sec: &MachoSection, targets: &[RefinementTarget]) ->
     }
     h
 }
+
 /// `only_unobservable` limits folding to what ld64's deduplication folds:
 /// atoms no exported symbol names.
 pub fn build(
@@ -151,19 +153,9 @@ pub fn build(
                 .relocs
                 .iter()
                 .map(|relocation| {
-                    match target_of(object, atom.object(), object_names, relocation) {
-                        Some(Target::Name(name)) => RefinementTarget::Name(name),
-                        Some(Target::Local(section, offset)) => {
-                            match ids[atom.object().index()]
-                                .get(section.index())
-                                .filter(|&&id| id != u32::MAX)
-                            {
-                                Some(&id) => RefinementTarget::Candidate(id as usize, offset),
-                                None => RefinementTarget::Local(section, offset),
-                            }
-                        }
-                        None => RefinementTarget::Missing,
-                    }
+                    let ids = &ids[atom.object().index()];
+                    target_of(object, atom.object(), object_names, ids, relocation)
+                        .unwrap_or(RefinementTarget::Missing)
                 })
                 .collect();
             let seed = targets
@@ -188,6 +180,5 @@ pub fn build(
             (seed, targets)
         })
         .collect();
-    drop(ids);
     Some(Candidates { atoms, prepared })
 }

@@ -205,22 +205,16 @@ mod fat_tests {
         let e = fat_slice("lib.a", &f, CPU_TYPE_ARM64)
             .unwrap_err()
             .to_string();
-        // The message has to say what went wrong AND what the file holds —
-        // "not a 64-bit Mach-O object" (the old behaviour) sent you looking
-        // for a corrupt file instead of a missing architecture.
+        // The message must say what is missing AND what the file holds.
         assert!(
             e.contains("lib.a") && e.contains("arm64") && e.contains("x86_64"),
             "{e}"
         );
     }
 
-    /// A slice starts wherever the index says — including at an ODD offset.
-    ///
-    /// Every caller before universal support was handed the head of a
-    /// page-aligned mapping, so the header reads used `bytemuck::from_bytes`,
-    /// which panics on a slice not aligned to the header's 4 bytes. A
-    /// universal file is the first way to reach them misaligned, and the
-    /// offset comes straight out of the input file.
+    /// A slice starts wherever the index says — including at an ODD offset,
+    /// so nothing downstream may assume the header is 4-byte aligned.
+
     #[test]
     fn a_slice_at_an_odd_offset_is_read_not_panicked_on() {
         let mut hdr = Vec::new();

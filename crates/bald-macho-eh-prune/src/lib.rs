@@ -8,12 +8,8 @@ use rustc_hash::FxHashMap;
 
 /// Drop the `__eh_frame` entries describing functions that were stripped.
 ///
-/// The section is one indivisible unit as far as everything else is
-/// concerned: it holds no symbols to cut at, so it cannot be split into atoms
-/// the way code and data are, and it is rooted whole. That meant every FDE an
-/// input contributed survived into the image even when its function did not —
-/// 97 KB on a dead-stripped Rust link against ld64's 32 KB, the single
-/// largest remaining difference.
+/// The section holds no symbols to cut at, so it is one atom rooted whole;
+/// without pruning, every FDE survives even when its function does not.
 ///
 /// The format is a flat sequence of length-prefixed entries. An entry whose
 /// second word is zero is a CIE (shared frame description); anything else is
@@ -29,12 +25,10 @@ use rustc_hash::FxHashMap;
 /// deciding which are still referenced is not worth the risk of getting it
 /// wrong.
 pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> bool + Copy + Sync) {
-    // Each object's frames are pruned independently.
     objects.par_iter_mut().enumerate().for_each(|(oi, obj)| {
         let Some(si) = obj.sections.iter().position(|s| s.sectname == "__eh_frame") else {
             return;
         };
-        // Whether the atom holding a symbol survived.
         let sym_live = |obj: &MachoObject, symbol_id: SymbolId| -> bool {
             // Only a symbol DEFINED here can be located in this object's
             // atoms; `sym_sect` means nothing for anything else, and reading
@@ -52,10 +46,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             };
             is_live(AtomId::from_indices_unchecked(oi, ts.index()))
         };
-        let bytes: Vec<u8> = {
-            let sec = &obj.sections[si];
-            obj.section_bytes(sec).to_vec()
-        };
+        let bytes = obj.section_bytes(&obj.sections[si]).to_vec();
         let relocs = std::mem::take(&mut obj.sections[si].relocs);
         let subtractor = if obj.cputype == CPU_TYPE_X86_64 {
             X86_64_RELOC_SUBTRACTOR
@@ -64,7 +55,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         };
 
         // Entry boundaries, and for each whether it is a CIE.
-        let mut entries: Vec<(usize, usize, bool)> = Vec::new(); // (start, end, is_cie)
+        let mut entries: Vec<(usize, usize, bool)> = Vec::new();
         let mut tail = 0usize;
         let mut malformed = false;
         for entry in bald_eh_frame_read::records(&bytes) {
@@ -108,8 +99,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
                 && r.r_type() != subtractor
                 && let Ok(k) = entries.binary_search_by_key(&start, |&(start, _, _)| start)
             {
-                // Match the exact field even for a short unexpected record,
-                // preserving the previous lookup's conservative behavior.
+                // Match the exact field even for a short unexpected record.
                 function_relocs[k].get_or_insert(r);
             }
         }
@@ -121,27 +111,15 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
                 keep.push(true);
                 continue;
             }
-            // The function reference is encoded as a DIFFERENCE — a
-            // SUBTRACTOR naming the section anchor, paired with an UNSIGNED
-            // naming the function. Taking the first relocation in the entry
-            // reads the anchor, which is always live, so nothing was ever
-            // pruned. It is the UNSIGNED half that says whose frame this is.
-            // An FDE names its function in `pc_begin`, the field at +8.
-            // Only a relocation AT THAT OFFSET says whose frame this is.
+            // An FDE names its function in `pc_begin`, the field at +8, as a
+            // SUBTRACTOR against the section anchor paired with an UNSIGNED
+            // naming the function. Only the non-SUBTRACTOR relocation at
+            // exactly that offset says whose frame this is; any other (e.g.
+            // the LSDA pointer) would judge it by the wrong symbol.
             //
-            // Anything looser is a guess. Taking the first relocation in the
-            // entry picks up the augmentation's LSDA pointer, because Mach-O
-            // stores relocations in descending address order. Taking the
-            // lowest-addressed one is right only while every FDE has a
-            // relocation there at all — an FDE whose pc_begin is encoded
-            // pc-relative has none, and then the LSDA is the lowest and the
-            // frame is judged by the wrong symbol's liveness.
-            //
-            // With no relocation at +8 the FDE is KEPT. Guessing wrong in
-            // that direction costs bytes; guessing wrong the other way
-            // leaves a live function whose DWARF-mode compact-unwind entry
-            // points at an FDE that is no longer there, and the unwinder
-            // reads a CIE as a frame.
+            // With no such relocation the FDE is KEPT: a wrong keep costs
+            // bytes, a wrong drop leaves a DWARF-mode compact-unwind entry
+            // pointing at an FDE that is gone.
             let mut alive = true;
             if let Some(r) = function_relocs[k] {
                 if r.is_extern() {
@@ -167,27 +145,20 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             moved.insert(start, out.len());
             out.extend_from_slice(&bytes[start..end]);
         }
-        // Sections are concatenated with alignment padding between them, and
-        // a run of zeros reads as a zero LENGTH — which terminates the
-        // section. Dropping whole entries leaves a size that is no longer a
-        // multiple of the alignment, so the padding the layout then inserts
-        // truncated the table: a walk that used to reach 1455 FDEs stopped
-        // after 45, and every function past that point lost its unwind info.
-        //
-        // The fix is the one an assembler uses: keep the padding INSIDE the
-        // last entry by growing its length. Trailing zero bytes there are
-        // DW_CFA_nop, which the unwinder skips.
+        // Layout padding after a section whose size is no longer aligned
+        // would read as a zero-length terminator and truncate the table. As
+        // an assembler does, keep the padding INSIDE the last entry by growing
+        // its length; trailing zeros there are DW_CFA_nop.
         let align = 1usize << obj.sections[si].align_pow2.max(2);
         let pad = (align - out.len() % align) % align;
         if pad != 0
-            && let Some(&last) = entries
+            && let Some(&(last_start, _, _)) = entries
                 .iter()
-                .enumerate()
+                .zip(&keep)
                 .rev()
-                .find(|(k, _)| keep[*k])
-                .map(|(_, e)| e)
-                .as_ref()
-            && let Some(&new_start) = moved.get(&last.0)
+                .find(|(_, k)| **k)
+                .map(|(e, _)| e)
+            && let Some(&new_start) = moved.get(&last_start)
         {
             let len = u32::from_le_bytes(out[new_start..new_start + 4].try_into().unwrap());
             let grown = len + pad as u32;
@@ -196,21 +167,16 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         }
         out.extend_from_slice(&bytes[tail..]);
 
-        // Every field here is a DIFFERENCE against its own address, and the
-        // assembler stored the half it could know: `pc_begin` is `func - .`,
-        // emitted as a SUBTRACTOR against the section-start label with the
-        // field holding -(offset of the field within the section). Moving the
-        // entry changes that offset, so the stored addend has to move with
-        // it — otherwise the relocation resolves `func` to wherever the entry
-        // USED to be, and the unwinder cannot find a frame for a function
-        // whose FDE is present and correct in every other respect.
+        // A SUBTRACTOR field (`func - .` against the section-start label)
+        // stores -(its offset within the section), so moving the entry must
+        // move that addend with it.
         let mut adjustments: Vec<_> = relocs
             .iter()
             .zip(&reloc_entries)
             .filter(|(r, k)| r.r_type() == subtractor && keep.get(**k).copied().unwrap_or(false))
             .collect();
-        // Preserve the former entry-then-relocation write order, even for
-        // unusual overlapping fields. Stable sorting retains ties.
+        // Write in entry order (stable, so ties keep relocation order) in
+        // case fields overlap.
         adjustments.sort_by_key(|(_, k)| **k);
         for (r, &k) in adjustments {
             let (start, _, _) = entries[k];
@@ -258,20 +224,16 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
 
         // Relocations follow their entry to its new place.
         let mut kept_relocs: Vec<RelocationInfo> = Vec::with_capacity(relocs.len());
-        for (r, k) in relocs.into_iter().zip(reloc_entries) {
-            let a = r.r_address as usize;
-            if k == entries.len() {
-                continue;
-            }
-            if !keep[k] {
+        for (mut r, k) in relocs.into_iter().zip(reloc_entries) {
+            if !keep.get(k).copied().unwrap_or(false) {
                 continue;
             }
             let (start, _, _) = entries[k];
             let Some(&new_start) = moved.get(&start) else {
                 continue;
             };
-            let mut r = r;
-            r.r_address = (new_start + (a - start)) as i32;
+            r.r_address = (new_start + (r.r_address as usize - start)) as i32;
+
             kept_relocs.push(r);
         }
 

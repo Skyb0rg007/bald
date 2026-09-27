@@ -23,9 +23,11 @@ use bald_macho::{
     X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, name16,
 };
 use bald_macho_ids::InputSectionId;
+use bald_macho_read::{array_bounds, is_macho, read_at, validate_string_table};
 
 #[cfg(test)]
 use bald_macho::MH_MAGIC_64;
+
 pub mod archive;
 
 fn relocation_write_width(is_arm64: bool, relocation: RelocationInfo) -> Result<u64> {
@@ -154,13 +156,9 @@ impl MachoSection {
 
 pub struct MachoObject<'link> {
     pub name: String,
-    /// The object's bytes, borrowed from this link's input storage.
-    ///
-    /// Owning a `Vec` here meant a full copy of every input — `fs::read` per
-    /// object, which was most of what made parsing 79% of a Mach-O link. The
-    /// bytes now come from `mmap_input` (which reads small files straight
-    /// into a thread-local arena and maps larger ones) or, for an archive
-    /// member, are a subslice of the archive's own mapping.
+    /// The object's bytes, borrowed from this link's input storage (a
+    /// mapping, an arena, or a subslice of an archive's mapping) so parsing
+    /// copies nothing.
     pub data: &'link [u8],
     pub cputype: i32,
     /// Distinguishes arm64e from plain arm64, which changes the pointer
@@ -180,10 +178,8 @@ pub struct MachoObject<'link> {
     /// Arguments from this object's `LC_LINKER_OPTION` commands, one Vec per
     /// command (`["-lswiftCore"]`, or `["-framework", "IOKit"]`).
     ///
-    /// Swift depends on these entirely: `swiftc` names only `-lswiftCore` on
-    /// the link line and expects the linker to pull the rest from the
-    /// objects. Ignoring them left every Swift program with undefined
-    /// `__swift_FORCE_LOAD_$_*` symbols.
+    /// Swift depends on these: `swiftc` names only `-lswiftCore` on the link
+    /// line and expects the linker to pull the rest from the objects.
     pub linker_options: Vec<Vec<String>>,
     /// ARM64 linker optimization hints. Arguments are instruction addresses
     /// in the object's section-address space.
@@ -194,30 +190,12 @@ pub struct MachoObject<'link> {
     /// Which section each symbol is defined in, 0-based, parallel to
     /// `symbols`. Meaningful only where `is_defined_sect()`.
     ///
-    /// Not read off `n_sect`, which is a BYTE. Splitting `__text` into atoms
-    /// for `--icf` routinely gives an object more than 255 sections, and the
-    /// on-disk field cannot count that high — it would wrap and point symbols
-    /// at unrelated atoms. This is the linker's own numbering, and the only
-    /// one anything downstream should use.
+    /// Use this, not `n_sect`: that is a BYTE, and splitting `__text` into
+    /// atoms routinely gives an object more than 255 sections.
     pub sym_sect: Vec<InputSectionId>,
     /// Symbol string table (the LC_SYMTAB stroff blob).
     pub strtab_off: usize,
     pub strtab_len: usize,
-}
-
-impl MachoObject<'_> {
-    /// `LC_DATA_IN_CODE` entries: (address in the object's section-address
-    /// space, length, kind).
-    pub fn data_in_code(&self) -> impl Iterator<Item = (u32, u16, u16)> + '_ {
-        let (start, count) = (self.data_in_code.0 as usize, self.data_in_code.1 as usize);
-        (self.data[start..start + count * 8].chunks_exact(8)).map(|entry| {
-            (
-                u32::from_le_bytes(entry[..4].try_into().expect("four bytes")),
-                u16::from_le_bytes(entry[4..6].try_into().expect("two bytes")),
-                u16::from_le_bytes(entry[6..].try_into().expect("two bytes")),
-            )
-        })
-    }
 }
 
 impl<'link> MachoObject<'link> {
@@ -238,16 +216,31 @@ impl<'link> MachoObject<'link> {
 }
 
 impl MachoObject<'_> {
-    /// As with cached name lengths, existing symbols must retain their parsed
-    /// names. Copied or appended symbol records fall back to hashing the bytes.
-    pub fn sym_name_hashed(&self, sym: &Nlist64) -> (&[u8], u64) {
-        let bytes = self.sym_name(sym);
+    /// `LC_DATA_IN_CODE` entries: (address in the object's section-address
+    /// space, length, kind).
+    pub fn data_in_code(&self) -> impl Iterator<Item = (u32, u16, u16)> + '_ {
+        let (start, count) = (self.data_in_code.0 as usize, self.data_in_code.1 as usize);
+        (self.data[start..start + count * 8].chunks_exact(8)).map(|entry| {
+            (
+                u32::from_le_bytes(entry[..4].try_into().expect("four bytes")),
+                u16::from_le_bytes(entry[4..6].try_into().expect("two bytes")),
+                u16::from_le_bytes(entry[6..].try_into().expect("two bytes")),
+            )
+        })
+    }
+
+    /// `sym`'s index in the parsed symbol table, if it is one of its records.
+    /// Copied or appended records have no cached name length or hash.
+    fn parsed_index(&self, sym: &Nlist64) -> Option<usize> {
         let width = std::mem::size_of::<Nlist64>();
         let offset = (sym as *const Nlist64 as usize).wrapping_sub(self.symbols.as_ptr() as usize);
-        let hash = offset
-            .is_multiple_of(width)
-            .then(|| self.sym_name_hashes.get(offset / width).copied())
-            .flatten()
+        offset.is_multiple_of(width).then_some(offset / width)
+    }
+
+    pub fn sym_name_hashed(&self, sym: &Nlist64) -> (&[u8], u64) {
+        let bytes = self.sym_name(sym);
+        let hash = (self.parsed_index(sym))
+            .and_then(|index| self.sym_name_hashes.get(index).copied())
             .unwrap_or_else(|| bald_name_table::hash_bytes(bytes));
         (bytes, hash)
     }
@@ -263,18 +256,10 @@ impl MachoObject<'_> {
             return b"";
         }
         let rest = &data[base..self.strtab_off + self.strtab_len];
-        let symbol_size = std::mem::size_of::<Nlist64>();
-        let symbol_offset =
-            (sym as *const Nlist64 as usize).wrapping_sub(self.symbols.as_ptr() as usize);
-        let end = if symbol_offset.is_multiple_of(symbol_size) {
-            self.sym_name_lens
-                .get(symbol_offset / symbol_size)
-                .copied()
-                .map(|len| len as usize)
-                .unwrap_or_else(|| memchr::memchr(0, rest).unwrap_or(rest.len()))
-        } else {
-            memchr::memchr(0, rest).unwrap_or(rest.len())
-        };
+        let end = (self.parsed_index(sym))
+            .and_then(|index| self.sym_name_lens.get(index))
+            .map(|&len| len as usize)
+            .unwrap_or_else(|| memchr::memchr(0, rest).unwrap_or(rest.len()));
         &rest[..end]
     }
 
@@ -295,10 +280,8 @@ impl MachoObject<'_> {
     }
 }
 
-// NOTE: there is no `parse(path)` here on purpose. Mapping policy — mmap
-// versus a staged read, and who keeps the bytes alive — belongs to the
-// driver, which already owns it for every other input kind; this crate only
-// turns bytes into a MachoObject.
+// No `parse(path)`: mapping policy and ownership of the bytes belong to the
+// driver; this crate only turns bytes into a MachoObject.
 
 pub fn parse_bytes(name: String, data: &[u8]) -> bald_error::Result<MachoObject<'_>> {
     parse_bytes_impl(name, data).with_kind(ErrorKind::MalformedInput)
@@ -308,10 +291,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     if !is_macho(data) || data.len() < 32 {
         bail!("{name}: not a 64-bit Mach-O object");
     }
-    // pod_read_unaligned, not from_bytes: a slice of a universal file
-    // starts wherever that file's index says, so `data` is no longer
-    // guaranteed to be the head of a page-aligned mapping — and
-    // from_bytes PANICS on a slice not aligned to the header's 4 bytes.
+    // Unaligned: a universal file's slice may start at any offset.
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
     if hdr.filetype != MH_OBJECT {
         bail!(
@@ -435,8 +415,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                             Leb128Error::Truncated => {
                                 anyhow::anyhow!("truncated ULEB in linker optimization hints")
                             }
-                            // The old decoder checked the command boundary before
-                            // inspecting an eleventh byte. Preserve its diagnostic.
+                            // Running into the command's end is truncation.
                             Leb128Error::TooLong if *pos == end => {
                                 anyhow::anyhow!("truncated ULEB in linker optimization hints")
                             }
@@ -577,9 +556,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
             } else if is_arm64 && r.r_type() == ARM64_RELOC_ADDEND {
                 // A PSEUDO-relocation: its r_symbolnum field is a 24-bit
                 // addend for the following relocation, not a symbol or section
-                // index, so the range check below does not apply to it. rustc
-                // emits these routinely — a real .rlib was the first input to
-                // hit it, with an addend of 1560 read as a section number.
+                // index, so the range check below does not apply to it.
             } else if r.symbolnum() == 0 || r.symbolnum() > nsects {
                 bail!(
                     "{name}: relocation section index {} out of range",
@@ -628,9 +605,6 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         strtab_len,
     })
 }
-
-use bald_macho_read::is_macho;
-use bald_macho_read::{array_bounds, read_at, validate_string_table};
 
 #[cfg(test)]
 mod optimization_hint_tests {
