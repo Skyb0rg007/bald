@@ -112,3 +112,20 @@ eligible with a worst gate row up to +1.5%, or up to +2.5% when at least 3%
 faster on those links. The fastest eligible candidate displaces a current
 incumbent only when at least 2% faster. Chrome and TensorFlow are therefore
 tuning workloads for the profile, not held-out ones.
+
+## Training time (2026-09-27)
+
+A selection with four candidates takes about 20-25 minutes, three quarters
+of it in the training corpus. The large-C++ links dominate: instrumented,
+Chrome arm64 release takes about 50 s against 0.8 s (Blender debug 30 s,
+Godot debug 13 s), because every worker increments the same counters and
+their cache lines bounce between cores. The eight canonical workloads take
+under a second each.
+
+LLVM's sampled instrumentation (`-sampled-instrumentation`) cut Chrome arm64
+to 6.5 s (0.3% sampling) or 8.1 s (10%) and a selection to about 13 minutes,
+but produced worse profiles: fully sampled candidates scored +3.1-3.6% on
+the instruction gate against +1.0-1.8% for full counters, and were no
+faster on the large links. Keep full counters. A sampled link also needs its
+profile written before the fast `_exit` path, which otherwise leaves an
+empty raw profile once workers finish early.
