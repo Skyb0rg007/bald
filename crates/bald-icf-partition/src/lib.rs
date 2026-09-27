@@ -34,27 +34,32 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
     );
     let view = SharedMut::new(&mut classes);
     // Every node must be written, so no short-circuiting `any`.
-    let changed = active
+    let first_changed: Vec<usize> = active
         .par_iter()
         .enumerate()
-        .map(|(i, &node)| {
+        .filter_map(|(i, &node)| {
             let class = active[next[i] as usize] as u32;
             // SAFETY: active nodes are distinct, so each is read and written
             // by this iteration only.
             unsafe {
                 let changed = view.as_mut_ptr().add(node).read() != class;
                 view.write(node, class);
-                changed
+                changed.then_some(node)
             }
         })
-        .reduce(|| false, |a, b| a | b);
-    if !changed {
+        .collect();
+    if first_changed.is_empty() {
         return classes;
     }
     drop(next);
-    let (mut active, live) = shared_nodes(&classes);
+    let (active, mut live) = shared_nodes(&classes);
     if active.is_empty() {
         return classes;
+    }
+    // A node the first pass changed may now be alone in its class, but its
+    // dependents still see that change, so edges into it are kept.
+    for &node in &first_changed {
+        live[node] = true;
     }
     // A compact reverse adjacency index avoids one allocation per candidate.
     // Initial singletons can never change or split, so omit both their incoming
@@ -107,6 +112,20 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
     let mut scheduled = vec![false; n];
     let mut changed = Vec::new();
     let mut next_active = Vec::new();
+    // Only the classes whose members' targets the first pass changed can
+    // split; the rest already agree with it.
+    let graph = Graph {
+        dependents: &dependents,
+        offsets: &offsets,
+    };
+    let mut active = Vec::new();
+    graph.schedule(
+        &first_changed,
+        &classes,
+        (&heads, &next_member),
+        &mut scheduled,
+        &mut active,
+    );
     while !active.is_empty() {
         let (next, _) = partition(
             active.len(),
@@ -134,9 +153,38 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
             next_member[node] = heads[class];
             heads[class] = node as u32;
         }
-        next_active.clear();
-        for &target in &changed {
-            for &dependent in &dependents[offsets[target]..offsets[target + 1]] {
+        graph.schedule(
+            &changed,
+            &classes,
+            (&heads, &next_member),
+            &mut scheduled,
+            &mut next_active,
+        );
+        std::mem::swap(&mut active, &mut next_active);
+    }
+    classes
+}
+
+/// Each node's dependents, by reverse edge.
+struct Graph<'a> {
+    dependents: &'a [u32],
+    offsets: &'a [usize],
+}
+
+impl Graph<'_> {
+    /// Replace `out` with every member of each shared class a dependent of
+    /// `changed` belongs to, in node order.
+    fn schedule(
+        &self,
+        changed: &[usize],
+        classes: &[u32],
+        (heads, next_member): (&[u32], &[u32]),
+        scheduled: &mut [bool],
+        out: &mut Vec<usize>,
+    ) {
+        out.clear();
+        for &target in changed {
+            for &dependent in &self.dependents[self.offsets[target]..self.offsets[target + 1]] {
                 let class = classes[dependent as usize] as usize;
                 if scheduled[class] {
                     continue;
@@ -148,20 +196,18 @@ pub fn refine_classes<D: Iterator<Item = usize>>(
                 scheduled[class] = true;
                 let mut node = head;
                 while node != u32::MAX {
-                    next_active.push(node as usize);
+                    out.push(node as usize);
                     node = next_member[node as usize];
                 }
             }
         }
         // Partition IDs must still choose the earliest original input node,
         // independently of reverse-edge order and which class changed first.
-        next_active.sort_unstable();
-        for &node in &next_active {
+        out.sort_unstable();
+        for &node in out.iter() {
             scheduled[classes[node] as usize] = false;
         }
-        std::mem::swap(&mut active, &mut next_active);
     }
-    classes
 }
 
 /// Nodes whose class has another member, in order, and that membership per
