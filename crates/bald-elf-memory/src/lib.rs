@@ -79,9 +79,9 @@ pub fn start_layout_prepopulate(
     gc_sections: bool,
     link_workers: usize,
     strip_debug: bool,
-) -> Result<(Option<LayoutPrepopulate>, bool)> {
+) -> Result<Option<LayoutPrepopulate>> {
     if !cfg!(target_os = "linux") || relocatable {
-        return Ok((None, false));
+        return Ok(None);
     }
     // A large existing output supplies a concrete page estimate even when
     // a few archives hide the link's scale from command-line shape heuristics.
@@ -98,7 +98,7 @@ pub fn start_layout_prepopulate(
         let len = usize::try_from(metadata.len().min(8 << 30)).unwrap_or(usize::MAX & !4095);
         let workers = if len < 512 << 20 { 4 } else { 16 };
         if let Some(prepared) = LayoutPrepopulate::start(output, len, workers, false)? {
-            return Ok((Some(prepared), false));
+            return Ok(Some(prepared));
         }
     }
     let mib = if let Some(mib) = compact_layout_prepopulate_mib(inputs, gc_sections) {
@@ -131,23 +131,15 @@ pub fn start_layout_prepopulate(
                 .then(|| moderate_gc_prepopulate_mib(inputs))
                 .flatten()
             else {
-                return Ok((None, false));
+                return Ok(None);
             };
             mib
         }
     };
-    // At this point the predicted mapping is large enough that output-order
-    // copying no longer resembles archive-order input access. Disable input
-    // readahead, and spend otherwise-idle layout cores prefaulting more of the
-    // output. Smaller links retain the established paging and width choices.
-    let streaming_write = MEMORY_POLICY.streaming_prepopulate(mib);
+    // Large predicted mappings spend otherwise-idle layout cores prefaulting
+    // more of the output. Smaller links retain the established width.
     let prepopulate_workers = MEMORY_POLICY.prepopulate_workers(mib, link_workers);
-    let prepared = LayoutPrepopulate::start(output, mib << 20, prepopulate_workers, !strip_debug)?;
-    let random_mmap_input = streaming_write
-        && prepared
-            .as_ref()
-            .is_some_and(LayoutPrepopulate::streaming_supported);
-    Ok((prepared, random_mmap_input))
+    LayoutPrepopulate::start(output, mib << 20, prepopulate_workers, !strip_debug)
 }
 
 /// A small command can still hide a substantial output behind either Rust's

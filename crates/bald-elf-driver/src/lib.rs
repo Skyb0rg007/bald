@@ -326,7 +326,7 @@ fn link_full<'arg: 'link, 'link>(
         .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
         .flatten();
     let workers = rayon::current_num_threads();
-    let (layout_prepopulate, random_mmap_input) = start_layout_prepopulate(
+    let layout_prepopulate = start_layout_prepopulate(
         &args.common.inputs,
         &args.common.output,
         args.elf.output_kind.is_relocatable(),
@@ -334,7 +334,6 @@ fn link_full<'arg: 'link, 'link>(
         workers,
         args.common.strip_debug || args.common.strip_all,
     )?;
-    input_context.set_random_mmap_input(random_mmap_input);
     let expanded = if input_estimate.prefer_known_len {
         input::expand_inputs_known_lengths_with_stats(
             input_context,
@@ -547,7 +546,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         }
         timer.phase("fast-relink");
     }
-    let (layout_prepopulate, random_mmap_input) = start_layout_prepopulate(
+    let layout_prepopulate = start_layout_prepopulate(
         &args.common.inputs,
         &args.common.output,
         args.elf.output_kind.is_relocatable(),
@@ -555,7 +554,6 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         plan.post_workers,
         args.common.strip_debug || args.common.strip_all,
     )?;
-    input_context.set_random_mmap_input(random_mmap_input);
     let (_compact_arena, expanded) = bootstrap_pool.install(|| {
         let compact_arena = compact_wide_arena
             .then(|| {

@@ -33,7 +33,6 @@ pub struct InputContext<'a> {
     verbose: bool,
     remap: Option<Remap>,
     sysroot: Option<PathBuf>,
-    random_mmap_input: std::sync::atomic::AtomicBool,
     cleanup_pool: std::sync::Mutex<Option<&'a rayon::ThreadPool>>,
     // Both tables are touched once per mapped input by every loading worker;
     // shard them so a debug link's thousands of large inputs do not queue on
@@ -65,7 +64,6 @@ impl<'a> InputContext<'a> {
             verbose,
             remap,
             sysroot: None,
-            random_mmap_input: std::sync::atomic::AtomicBool::new(false),
             cleanup_pool: std::sync::Mutex::new(None),
             #[cfg(target_os = "linux")]
             mapped_inputs: std::array::from_fn(|_| std::sync::Mutex::new(Vec::new())),
@@ -253,13 +251,6 @@ impl<'a> InputContext<'a> {
 
     pub fn verbose(&self) -> bool {
         self.verbose
-    }
-
-    /// Suppress speculative readahead when a giant link will consume selected
-    /// archive members in output order rather than mapping order.
-    pub fn set_random_mmap_input(&self, enabled: bool) {
-        self.random_mmap_input
-            .store(enabled, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -575,22 +566,12 @@ fn map_large<'link>(
         None => unsafe { Mmap::map(file) },
     }
     .with_context(|| format!("cannot mmap {}", path.display()))?;
-    #[cfg(target_os = "linux")]
-    if context
-        .random_mmap_input
-        .load(std::sync::atomic::Ordering::Relaxed)
-    {
-        unsafe {
-            libc::madvise(
-                mmap.as_ptr() as *mut libc::c_void,
-                mmap.len(),
-                libc::MADV_RANDOM,
-            );
-        }
-    }
-    // Explicit WILLNEED/POPULATE advice was measured slower: each per-file
-    // call takes mmap_lock while the other workers are mapping and faulting.
-    // Demand paging plus the kernel's normal readahead wins here.
+    // No per-file advice. WILLNEED/POPULATE was measured slower, and
+    // MADV_RANDOM on large links cost more still: each call takes mmap_lock
+    // for write (half of Chrome debug's lock waits while loading), and with
+    // uncached inputs it turns every fault into a synchronous 4 KiB read
+    // (Clang debug 13.9 s against 2.5 s). Demand paging plus the kernel's
+    // normal readahead wins.
     let mmap = context.storage().retain(mmap);
     #[cfg(target_os = "linux")]
     if mmap.len() >= 64 << 10 {
