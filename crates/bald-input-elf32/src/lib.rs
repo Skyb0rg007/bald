@@ -47,12 +47,6 @@ use bald_elf_ppc32::EM_PPC;
 use bald_elf_sh4::{EM_SH, addend_in_place};
 use bald_input_storage::LinkStorage;
 
-/// Whether these bytes are a 32-bit ELF file.
-#[inline]
-pub fn is_elf32(data: &[u8]) -> bool {
-    data.len() > 5 && data[..4] == ELF_MAGIC && data[4] == ELFCLASS32
-}
-
 /// Whether these bytes are an ELF file the parser cannot read as it stands:
 /// a 32-bit one, or a big-endian one. One byte compare each on the path
 /// every little-endian 64-bit input takes.

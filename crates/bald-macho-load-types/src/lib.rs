@@ -116,26 +116,6 @@ impl<'link> ArchiveMember<'link> {
         }
     }
 
-    pub fn for_each_definition<'a>(&'a self, mut visit: impl FnMut(ArchiveName<'a>)) {
-        match self {
-            Self::Lazy { symbols, .. } => symbols
-                .defined
-                .iter()
-                .for_each(|name| visit(ArchiveName::new(name))),
-            Self::Parsed(object) => {
-                for symbol in &object.symbols {
-                    if !symbol.is_stab()
-                        && symbol.is_ext()
-                        && (symbol.is_defined_sect() || symbol.is_common())
-                    {
-                        let (bytes, hash) = object.sym_name_hashed(symbol);
-                        visit(ArchiveName { bytes, hash });
-                    }
-                }
-            }
-        }
-    }
-
     pub fn linker_options(&self) -> &[Vec<String>] {
         match self {
             Self::Lazy { .. } => &[],

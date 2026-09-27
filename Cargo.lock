@@ -3292,7 +3292,6 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-loh",
  "bald-macho-names",
- "bald-sha256",
  "rayon",
  "rustc-hash",
 ]
@@ -5608,8 +5607,6 @@ dependencies = [
 name = "bald-resolve-lazy-table"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "bald-error",
  "bald-input-name",
  "bald-input-types",
  "bald-performance-policy",

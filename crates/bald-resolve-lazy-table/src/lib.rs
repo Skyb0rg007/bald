@@ -1,5 +1,4 @@
 //! Archive definition index with stable command order inside hash shards.
-use anyhow::Result;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
@@ -116,6 +115,13 @@ impl LazyTable {
     }
 
     #[inline]
+    fn probe(&self, hash: u64, confirm: u64, name_len: usize) -> Option<&LazyEntry> {
+        self.shards[(hash as usize) & self.shard_mask].find(confirm, |entry| {
+            same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
+        })
+    }
+
+    #[inline]
     pub fn may_contain(&self, hash: u64) -> bool {
         let (word, mask) = Self::bloom_slot(hash);
         self.bloom[word] & mask != 0
@@ -126,14 +132,10 @@ impl LazyTable {
         if !self.may_contain(hash) {
             return None;
         }
-        self.shards[(hash as usize) & self.shard_mask]
-            .find(confirm, |entry| {
-                same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
-            })
-            .map(|entry| LazyMatch {
-                state: &entry.state,
-                member: entry.any_member,
-            })
+        self.probe(hash, confirm, name_len).map(|entry| LazyMatch {
+            state: &entry.state,
+            member: entry.any_member,
+        })
     }
 
     #[inline]
@@ -141,19 +143,12 @@ impl LazyTable {
         if !self.may_contain(hash) {
             return None;
         }
-        self.shards[(hash as usize) & self.shard_mask]
-            .find(confirm, |entry| {
-                same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
-            })
-            .map(EntryRef)
+        self.probe(hash, confirm, name_len).map(EntryRef)
     }
 
     #[inline]
     pub fn find_name(&self, keys: &NameHashKeys, name: &[u8]) -> Option<LazyMatch<'_>> {
         let hash = name_hash(name);
-        if !self.may_contain(hash) {
-            return None;
-        }
         self.find(hash, name_confirm(keys, name), name.len())
     }
 
@@ -165,39 +160,14 @@ impl LazyTable {
         name_len: usize,
     ) -> Option<(u8, MemberIndex, Option<MemberIndex>)> {
         // Drain work is hit-heavy; a Bloom check only adds a load here.
-        self.shards[(hash as usize) & self.shard_mask]
-            .find(confirm, |entry| {
-                same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
-            })
-            .map(|entry| {
-                (
-                    entry.state.load(std::sync::atomic::Ordering::Relaxed),
-                    entry.any_member,
-                    entry.real_member,
-                )
-            })
+        self.probe(hash, confirm, name_len).map(|entry| {
+            (
+                entry.state.load(std::sync::atomic::Ordering::Relaxed),
+                entry.any_member,
+                entry.real_member,
+            )
+        })
     }
-
-    #[inline]
-    pub fn raise_existing(
-        &self,
-        hash: u64,
-        confirm: u64,
-        name_len: usize,
-        state: u8,
-    ) -> Result<()> {
-        let Some(target) = self.find(hash, confirm, name_len) else {
-            return Err(missing_lazy_definition());
-        };
-        raise_definition_state(target.state, state);
-        Ok(())
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn missing_lazy_definition() -> anyhow::Error {
-    bald_error::internal("lazy definition is missing from its extraction table")
 }
 
 /// Preserve the direct scan for small archives; partition only a parallel namespace.
