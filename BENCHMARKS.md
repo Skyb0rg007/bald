@@ -191,6 +191,14 @@ The two remaining Mold ties, iotop and Redis full-LTO, spend 98.5–98.9% of
 diagnostic wall time in the compiler LTO phase. These results establish no
 confirmed losses under this protocol, not universal wins.
 
+The [2026-09-27 captured qualification](scripts/results/captured-qualification-2026-09-27/README.md)
+of the shipped `31d85dd7` build repeats that protocol: all 144 links valid,
+all 135 non-LTO outputs byte-identical to the day's earlier build, and
+**143 wins, zero losses, one inconclusive case (iotop full-LTO)** against
+Mold and **143 wins, zero losses** against Wild (Wild fails Valkey
+full-LTO). Non-LTO geometric means are 2.078x over Mold and 2.818x over
+Wild.
+
 The [historical loss attribution](scripts/results/loss-attribution-2026-09-19/README.md)
 replays preserved binaries on the recent loss cases. Changing output from
 ext4 to tmpfs alone reverses the mise and rainfrog rankings; the September-18
