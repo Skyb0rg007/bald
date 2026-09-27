@@ -1,9 +1,9 @@
 # Retained performance experiments
 
-These historical measurements explain a few implementation choices. They are
-not current scorecards. Full original comments and workload context are
-recoverable with `git show 4527d30b:<source-path>`; current measurement rules
-are in [BENCHMARKS.md](../BENCHMARKS.md).
+Rejected or bounded experiments, kept so they are not retried blindly. The
+numbers are historical, not current scorecards; current measurement rules are
+in [BENCHMARKS.md](../BENCHMARKS.md). Original comments and workload context
+are recoverable with `git show 4527d30b:<source-path>`.
 
 ## Relocation and output copying
 
@@ -40,10 +40,10 @@ retuning this constant requires more than one workload.
 
 ## Worker counts and allocation
 
-On an i9-14900K, 16 workers instead of 32 reduced wall time across six tested
-workloads (ratios 0.72–0.86). Idle workers compete with serial work for CPU
-resources, so automatic policy accounts for workload size and SMT topology.
-Those old measurements do not specify today's complete routing policy.
+On an i9-14900K, 16 workers instead of 32 reduced wall time on six workloads
+(ratios 0.72–0.86). Idle workers compete with serial work for CPU, so the
+automatic policy accounts for workload size and SMT topology. The current
+policy is in [routing/README.md](../routing/README.md).
 
 A count-only estimate undersized a Rust link with 74 input arguments but
 58 MiB of extracted archive contents. Byte-aware estimation improved the
@@ -54,10 +54,10 @@ A pure bump allocator reduced allocation instructions but lost memory reuse
 and touched more cold pages. The magazine allocator combines bump allocation
 with size-class free lists; compare end-to-end links when changing it.
 
-## Chrome-scale links (2026-09-27)
+## Chrome-scale links
 
-Measured on the Mold README corpus, 96-thread EPYC, ext4, default fork mode,
-paired rounds; ratios are candidate/current.
+Mold README corpus, 96-thread EPYC, ext4, default fork mode, paired rounds;
+ratios are candidate/current.
 
 | Candidate | Observation | Decision |
 |---|---|---|
@@ -100,7 +100,7 @@ Other Chrome debug input-phase experiments, measured the same way:
 | Read cutoff 64 or 256 KiB instead of 16 KiB at 4 GiB of input, after removing `MADV_RANDOM` | Chrome debug x86-64 1.005 and 1.136, arm64 reused 1.079 and 1.224 | Keep 16 KiB |
 | A process-wide mutex around each input `mmap` | expand 418-438 ms against 250-288 ms | Keep the kernel's own `mmap_lock` serialization |
 
-## AArch64 range-extension thunks on Chrome (2026-09-28)
+## AArch64 range-extension thunks on Chrome
 
 Chrome arm64 release spends about 84 ms on thunks beyond one ordinary
 address assignment: a planning assignment without symbol tables (20 ms),
@@ -114,7 +114,7 @@ layout.
 
 A sorted boundary list built once per output section, replacing
 `boundary_below`'s per-query scan of every placement, left layout unchanged
-(363-372 ms against 350-386 ms). Closing the remaining gap to Mold needs a
+(363-372 ms against 350-386 ms) and was not kept. Closing the remaining gap to Mold needs a
 single-pass placement that sizes sections and inserts thunks together, so
 that the planning assignment and island rebuild become one pass.
 
@@ -123,3 +123,19 @@ CPU-bound in resolve and layout; Bald's lead there comes from writing
 (21 against Wild's 43 ms). `--gc-sections` removes only 6% of that link's
 allocated sections, so building GC edges lazily from the roots would save
 little.
+
+## Large-C++ candidates against Mold
+
+Each was screened on the large-C++ matrix with matched fork modes and
+rejected; runtime source and PGO stayed unchanged.
+
+| Candidate | Observation | Record |
+|---|---|---|
+| Relocation prefetch; XXH3 merge hashing | All twelve plain-build comparisons inconclusive | [follow-up](../scripts/results/mold-followup-2026-09-21/README.md) |
+| Prefetch plus XXH3 together | 64 pairs per case: Godot reused output improves, Blender debug reused output regresses | [bundle](../scripts/results/mold-bundle-2026-09-21/README.md) |
+| Select that bundle for a 2–8 GiB input census | Both dispatch implementations regress Godot reuse | [dispatch](../scripts/results/mold-dispatch-2026-09-21/README.md) |
+| Archive-scan sharing, 48-worker placement and stored-string prefetch, all eight combinations | No bundle passes the no-regression rule. Wider workers regress Blender debug fresh/no-fork; archive sharing's ~0.9% aggregate gain hides a Blender release reuse/fork regression | [combinations](../scripts/results/inconclusive-combinations-2026-09-21/README.md) |
+
+Selective distinct-count sizing of merge tables was kept: it saves 492 MiB
+(3.30%) peak RSS on Blender debug with no clear latency change
+([record](../scripts/results/merge-allocation-2026-09-21/README.md)).
