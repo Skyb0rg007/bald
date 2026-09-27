@@ -30,21 +30,25 @@
 //! its tables byte-swapped (`bald_input_be64`), a 32-bit one widened from its
 //! own byte order; see `bald-elf-byteorder` for why.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
 use bald_elf::{
-    DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_WIDENED_ELF32, ELF_MAGIC, ELFCLASS32,
-    ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EM_386, EM_ARM, EM_LOONGARCH, EM_RISCV, ET_DYN, ET_EXEC,
-    ET_REL, EV_CURRENT, SHF_COMPRESSED, SHN_LORESERVE, SHN_XINDEX, SHT_CREL, SHT_DYNAMIC,
-    SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_GROUP, SHT_HASH,
-    SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELF_MAGIC,
+    ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EM_386, EM_ARM, EM_LOONGARCH, EM_RISCV,
+    ET_DYN, ET_EXEC, ET_REL, EV_CURRENT, SHF_COMPRESSED, SHN_LORESERVE, SHN_XINDEX, SHT_CREL,
+    SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
+    SHT_GROUP, SHT_HASH, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_NOBITS, SHT_REL, SHT_RELA, SHT_SYMTAB,
+    SHT_SYMTAB_SHNDX,
 };
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
-use bald_elf_byteorder::get32;
+use bald_elf_byteorder::{
+    ELF32, get32, record_size, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
+};
 use bald_elf_i386::i386_rel_addend_width;
 use bald_elf_m68k::EM_68K;
 use bald_elf_ppc32::EM_PPC;
 use bald_elf_sh4::{EM_SH, addend_in_place};
+use bald_input_be64::{Partial, Section, keeps};
 use bald_input_storage::LinkStorage;
 
 /// Whether these bytes are an ELF file the parser cannot read as it stands:
@@ -63,7 +67,7 @@ pub fn transcode<'link>(
     data: &'link [u8],
 ) -> Result<&'link [u8]> {
     if data[4] == ELFCLASS32 {
-        widen(storage, name, data)
+        widen(storage, name, data, false)
     } else {
         bald_input_be64::transcode(storage, name, data)
     }
@@ -77,7 +81,7 @@ pub fn transcode_summary<'link>(
     data: &'link [u8],
 ) -> Result<&'link [u8]> {
     if data[4] == ELFCLASS32 {
-        widen_as(storage, name, data, true)
+        widen(storage, name, data, true)
     } else {
         bald_input_be64::summary(storage, name, data)
     }
@@ -98,20 +102,9 @@ fn u32_at<const BE: bool>(d: &[u8], o: usize) -> Result<u32> {
     Ok(if BE { v.swap_bytes() } else { v })
 }
 
-/// Widen a 32-bit ELF relocatable object into the 64-bit object bald reads.
-///
-/// Only ET_REL is handled: a 32-bit shared library or executable on the link
-/// line would be an input bald cannot use anyway.
-pub fn widen<'link>(
-    storage: &'link LinkStorage,
-    name: &str,
-    data: &'link [u8],
-) -> Result<&'link [u8]> {
-    widen_as(storage, name, data, false)
-}
-
-/// `widen`, whole or (`summary`) for an archive member's symbol scan.
-fn widen_as<'link>(
+/// Widen a 32-bit ELF file into the 64-bit one bald reads, whole or
+/// (`summary`) for an archive member's symbol scan.
+fn widen<'link>(
     storage: &'link LinkStorage,
     name: &str,
     data: &'link [u8],
@@ -214,7 +207,7 @@ fn widen_in<'link, const BE: bool>(
     // count directly to `collect` can attempt a correspondingly huge
     // preallocation before the second header reports truncation.
     bald_binary_read::array_end(data, e_shoff, shnum, SHDR32)
-        .ok_or_else(|| anyhow::anyhow!("{name}: section header table is outside the file"))?;
+        .ok_or_else(|| anyhow!("{name}: section header table is outside the file"))?;
     let headers: Vec<[u32; 10]> = (0..shnum).map(shdr).collect::<Result<_>>()?;
     let content = |h: &[u32; 10]| -> Result<&'link [u8]> {
         if h[1] == SHT_NOBITS || h[5] == 0 {
@@ -222,21 +215,19 @@ fn widen_in<'link, const BE: bool>(
         }
         let (off, size) = (h[4] as usize, h[5] as usize);
         bald_binary_read::slice(data, off, size)
-            .ok_or_else(|| anyhow::anyhow!("{name}: section content is outside the file"))
+            .ok_or_else(|| anyhow!("{name}: section content is outside the file"))
     };
 
     // Lay the 64-bit image out: header, then each section's content in the
     // order it already has, then the section header table. Every section's
     // widened size follows from its type and raw size, so the layout is
-    // planned first and the image written once, straight into the arena: a
-    // growing `Vec` copied in afterwards costs a second pass over the file
-    // and an `munmap` per input that other workers' page faults queue behind.
+    // planned first and the image written once, straight into the arena.
     // A shared library's image, and an archive member's for its symbol
-    // scan, hold only what their reader looks at (`bald_input_be64::keeps`); the
-    // sections left out are empty.
+    // scan, hold only what their reader looks at (`keeps`); the sections
+    // left out are empty.
     let partial = match e_type {
-        ET_DYN => Some(bald_input_be64::Partial::Library),
-        ET_REL if summary => Some(bald_input_be64::Partial::Summary),
+        ET_DYN => Some(Partial::Library),
+        ET_REL if summary => Some(Partial::Summary),
         _ => None,
     };
     let keep = match partial {
@@ -246,9 +237,9 @@ fn widen_in<'link, const BE: bool>(
                 .map(content)
                 .transpose()?
                 .unwrap_or(&[]);
-            let sections: Vec<bald_input_be64::Section> = headers
+            let sections: Vec<Section> = headers
                 .iter()
-                .map(|h| bald_input_be64::Section {
+                .map(|h| Section {
                     sh_type: h[1],
                     sh_link: h[6],
                     lto: names
@@ -256,7 +247,7 @@ fn widen_in<'link, const BE: bool>(
                         .is_some_and(|name| name.starts_with(b".gnu.lto_")),
                 })
                 .collect();
-            bald_input_be64::keeps(&sections, shstrndx, partial)
+            keeps(&sections, shstrndx, partial)
         }
         None => vec![true; shnum],
     };
@@ -268,11 +259,10 @@ fn widen_in<'link, const BE: bool>(
     for (i, h) in headers.iter().enumerate() {
         let sh_type = h[1];
         new_type[i] = sh_type;
-        // This is an internal parse image, not the final ELF file. Its table
-        // records need native alignment, while sh_addralign remains the
-        // section's semantic alignment for final layout. Padding this byte
-        // buffer to an untrusted sh_addralign let a tiny ELF32 object demand
-        // gigabytes of transient storage before validation reached layout.
+        // This is an internal parse image, not the final ELF file: its table
+        // records need only native alignment, and sh_addralign stays the
+        // section's semantic alignment for final layout. Padding to an
+        // untrusted sh_addralign would let a tiny object demand gigabytes.
         len = len.next_multiple_of(8);
         new_off[i] = len as u64;
         let raw = if keep[i] { content(h)?.len() } else { 0 };
@@ -371,22 +361,18 @@ fn widen_in<'link, const BE: bool>(
                         // ARM's addend is often an instruction immediate.
                         bald_elf_arm::rel_addend::<BE>(rtype, target, r_offset as usize)
                     } else {
+                        // A relocation pointing outside its section reads as
+                        // zero; the parser rejects it in its own terms.
+                        let at = r_offset as usize;
                         match i386_rel_addend_width(rtype) {
-                            None => 0,
-                            Some(w) => {
-                                let at = r_offset as usize;
-                                match w {
-                                    1 => target.get(at).map_or(0, |&b| b as i8 as i64),
-                                    2 => bald_binary_read::read_i16_le(target, at)
-                                        .map_or(0, |value| value as i64),
-                                    4 => bald_binary_read::read_i32_le(target, at)
-                                        .map_or(0, |value| value as i64),
-                                    // A relocation pointing outside its
-                                    // section is malformed; the parser will
-                                    // reject it in its own terms.
-                                    _ => 0,
-                                }
+                            Some(1) => target.get(at).map_or(0, |&b| b as i8 as i64),
+                            Some(2) => {
+                                bald_binary_read::read_i16_le(target, at).map_or(0, i64::from)
                             }
+                            Some(4) => {
+                                bald_binary_read::read_i32_le(target, at).map_or(0, i64::from)
+                            }
+                            _ => 0,
                         }
                     };
                     let rela = Rela {
@@ -449,7 +435,7 @@ fn widen_in<'link, const BE: bool>(
     ident[EI_OSABI] = data[EI_OSABI];
     ident[EI_WIDENED_ELF32] = ELFCLASS32;
     if BE {
-        ident[bald_elf::EI_TRANSCODED_MSB] = ELFDATA2MSB;
+        ident[EI_TRANSCODED_MSB] = ELFDATA2MSB;
     }
     let ehdr = Ehdr {
         e_ident: ident,
@@ -490,16 +476,15 @@ fn widen_in<'link, const BE: bool>(
 /// which widening copies as they are: in a big-endian file their words
 /// still need turning around.
 fn swap_verbatim_table(bytes: &mut [u8], sh_type: u32, flags: u32) {
-    use bald_elf_byteorder::{ELF32, swap_gnu_hash, swap_records, swap_verdef, swap_verneed};
     match sh_type {
-        SHT_GROUP | SHT_SYMTAB_SHNDX | SHT_HASH => bald_elf_byteorder::swap_words(bytes, 4),
-        SHT_GNU_VERSYM => bald_elf_byteorder::swap_words(bytes, 2),
+        SHT_GROUP | SHT_SYMTAB_SHNDX | SHT_HASH => swap_words(bytes, 4),
+        SHT_GNU_VERSYM => swap_words(bytes, 2),
         SHT_GNU_VERDEF => swap_verdef(bytes, true),
         SHT_GNU_VERNEED => swap_verneed(bytes, true),
         SHT_GNU_HASH => swap_gnu_hash(bytes, &ELF32, true),
-        SHT_LLVM_CALL_GRAPH_PROFILE => bald_elf_byteorder::swap_words(bytes, 8),
+        SHT_LLVM_CALL_GRAPH_PROFILE => swap_words(bytes, 8),
         _ if u64::from(flags) & SHF_COMPRESSED != 0 => {
-            let chdr = bald_elf_byteorder::record_size(ELF32.chdr).min(bytes.len());
+            let chdr = record_size(ELF32.chdr).min(bytes.len());
             swap_records(&mut bytes[..chdr], ELF32.chdr);
         }
         _ => {}
@@ -521,7 +506,9 @@ mod tests {
         // e_shnum == 0 selects section zero's sh_size as the real count.
         data[52 + 20..52 + 24].copy_from_slice(&u32::MAX.to_le_bytes());
         let storage = LinkStorage::new();
-        let error = widen(&storage, "huge.o", &data).unwrap_err().to_string();
+        let error = widen(&storage, "huge.o", &data, false)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("section header table"), "{error}");
     }
 
@@ -590,13 +577,13 @@ mod tests {
             let data = big_endian_object(class32);
             let storage = LinkStorage::new();
             let image = if class32 {
-                widen(&storage, "be.o", &data).unwrap()
+                widen(&storage, "be.o", &data, false).unwrap()
             } else {
                 bald_input_be64::transcode(&storage, "be.o", &data).unwrap()
             };
             let ehdr: Ehdr = bytemuck::pod_read_unaligned(&image[..64]);
             assert_eq!(ehdr.e_ident[5], ELFDATA2LSB);
-            assert_eq!(ehdr.e_ident[bald_elf::EI_TRANSCODED_MSB], ELFDATA2MSB);
+            assert_eq!(ehdr.e_ident[EI_TRANSCODED_MSB], ELFDATA2MSB);
             assert_eq!({ ehdr.e_type }, ET_REL);
             let shoff = ehdr.e_shoff as usize;
             let section = |i: usize| -> Shdr {
@@ -629,12 +616,11 @@ mod tests {
         data[32..36].copy_from_slice(&(52u32).to_le_bytes());
         data[46..48].copy_from_slice(&(40u16).to_le_bytes());
         data[48..50].copy_from_slice(&(1u16).to_le_bytes());
-        // Even an empty section used to pad the internal image out to this
-        // attacker-controlled alignment. Larger values could exhaust memory.
+        // An attacker-controlled alignment must not pad the internal image.
         data[52 + 32..52 + 36].copy_from_slice(&(1u32 << 20).to_le_bytes());
 
         let storage = LinkStorage::new();
-        let widened = widen(&storage, "aligned.o", &data).unwrap();
+        let widened = widen(&storage, "aligned.o", &data, false).unwrap();
         assert!(widened.len() < 1024, "widened to {} bytes", widened.len());
         let shoff = u64::from_le_bytes(widened[40..48].try_into().unwrap()) as usize;
         let align = u64::from_le_bytes(widened[shoff + 48..shoff + 56].try_into().unwrap());

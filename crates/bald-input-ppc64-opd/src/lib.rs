@@ -71,6 +71,16 @@ fn append(out: &mut [u8], len: &mut usize, bytes: &[u8]) -> Result<usize> {
     Ok(at)
 }
 
+/// Move a section's bytes, plus `suffix`, to the end of the image.
+fn extend_section(out: &mut [u8], len: &mut usize, header: &mut Shdr, suffix: &[u8]) -> Result<()> {
+    let (offset, size) = (header.sh_offset as usize, header.sh_size as usize);
+    let mut bytes = out[offset..offset + size].to_vec();
+    bytes.extend_from_slice(suffix);
+    header.sh_offset = append(out, len, &bytes)? as u64;
+    header.sh_size = bytes.len() as u64;
+    Ok(())
+}
+
 /// How many bytes `prepare` may append to this object, from its (already
 /// little-endian) section headers and the raw file, whose strings read the
 /// same in either byte order. The transcoded image is allocated this much
@@ -135,12 +145,11 @@ struct Object {
 /// see the crate documentation. Anything else is left alone. The image is
 /// `out[..len]`, followed by at least `growth_bound` bytes of room; returns
 /// the rewritten image's length.
-pub fn prepare(out: &mut [u8], len: usize, name: &str) -> Result<usize> {
+pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
     let ehdr: Ehdr = read(out, 0).context("truncated ELF header")?;
     if ehdr.e_type != ET_REL || ehdr.e_flags & EF_PPC64_ABI == 2 {
         return Ok(len);
     }
-    let mut len = len;
     let shoff = ehdr.e_shoff as usize;
     let first: Shdr = read(out, shoff).with_context(|| format!("{name}: no section headers"))?;
     let shnum = match ehdr.e_shnum {
@@ -223,13 +232,7 @@ pub fn prepare(out: &mut [u8], len: usize, name: &str) -> Result<usize> {
     }
     if added {
         let strtab = object.headers[symtab].sh_link as usize;
-        let strings = &object.headers[strtab];
-        let (offset, size) = (strings.sh_offset as usize, strings.sh_size as usize);
-        let mut bytes = out[offset..offset + size].to_vec();
-        bytes.extend_from_slice(b".TOC.\0");
-        let at = append(out, &mut len, &bytes)?;
-        object.headers[strtab].sh_offset = at as u64;
-        object.headers[strtab].sh_size = bytes.len() as u64;
+        extend_section(out, &mut len, &mut object.headers[strtab], b".TOC.\0")?;
         let bytes: &[u8] = bytemuck::cast_slice(&object.syms);
         let at = append(out, &mut len, bytes)?;
         object.headers[symtab].sh_offset = at as u64;
@@ -240,13 +243,7 @@ pub fn prepare(out: &mut [u8], len: usize, name: &str) -> Result<usize> {
             .iter()
             .position(|h| h.sh_type == SHT_SYMTAB_SHNDX && h.sh_link as usize == symtab)
         {
-            let words = &object.headers[shndx];
-            let (offset, size) = (words.sh_offset as usize, words.sh_size as usize);
-            let mut bytes = out[offset..offset + size].to_vec();
-            bytes.extend_from_slice(&[0; 4]);
-            let at = append(out, &mut len, &bytes)?;
-            object.headers[shndx].sh_offset = at as u64;
-            object.headers[shndx].sh_size = bytes.len() as u64;
+            extend_section(out, &mut len, &mut object.headers[shndx], &[0; 4])?;
         }
     } else {
         store(out, object.headers[symtab].sh_offset as usize, &object.syms);
