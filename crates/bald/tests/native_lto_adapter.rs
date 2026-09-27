@@ -106,8 +106,13 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
                 ]);
             }
             c.arg(&library).args(inputs);
-            if macho && let Some(sdk) = &sdk {
-                c.args(["-syslibroot", sdk, "-lSystem"]);
+            if macho {
+                match &sdk {
+                    Some(sdk) => c.args(["-syslibroot", sdk, "-lSystem"]),
+                    // Without an SDK there is no libSystem to link, and an
+                    // executable that links no dylib must say it is static.
+                    None => c.arg("-static"),
+                };
             }
             if modern {
                 c.arg(if macho {

@@ -486,10 +486,22 @@ fn hidden_definitions_stay_out_of_the_exports() {
         "b.c",
         "__attribute__((weak)) int mixed_weak(void){ return 1; }\n\
          __attribute__((weak, visibility(\"hidden\"))) int hidden_weak(void){ return 2; }\n\
-         int visible_fn(int);\n\
-         int main(void){ return visible_fn(1) + hidden_weak() + mixed_weak(); }",
+         int visible_fn(int); int libfunc(int);\n\
+         int main(void){ return visible_fn(1) + hidden_weak() + mixed_weak() + libfunc(0); }",
     );
-    let (exe, out) = t.link(&[&a, &b], &["-static"]);
+    // A dynamic executable: a static one has no exports trie to check.
+    let lib = t.cc("lib.c", "int libfunc(int x){ return x; }");
+    let (dylib, out) = t.link_to(
+        "libfoo.dylib",
+        &[&lib],
+        &["-dylib", "-install_name", "/usr/lib/libfoo.dylib"],
+    );
+    assert!(
+        out.status.success(),
+        "bald -dylib: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (exe, out) = t.link(&[&a, &b, &dylib], &[]);
     assert!(
         out.status.success(),
         "bald: {}",
