@@ -292,35 +292,38 @@ fn eval_inner(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> {
 }
 
 impl Expr {
-    /// Does this expression contain a `DATA_SEGMENT_RELRO_END`?
-    pub fn marks_relro_end(&self) -> bool {
-        match self {
-            Expr::DataSegmentRelroEnd(..) => true,
+    /// The direct subexpressions, in source order.
+    fn children(&self) -> impl Iterator<Item = &Expr> {
+        let (a, b, c): (Option<&Expr>, Option<&Expr>, Option<&Expr>) = match self {
             Expr::Neg(a)
             | Expr::Not(a)
             | Expr::LogicalNot(a)
             | Expr::Absolute(a)
             | Expr::SegmentStart(a)
             | Expr::Assert(a, _)
-            | Expr::DataSegmentEnd(a) => a.marks_relro_end(),
+            | Expr::DataSegmentEnd(a) => (Some(a), None, None),
             Expr::Bin(_, a, b)
             | Expr::Max(a, b)
             | Expr::Min(a, b)
-            | Expr::DataSegmentAlign(a, b) => a.marks_relro_end() || b.marks_relro_end(),
-            Expr::Cond(c, a, b) => {
-                c.marks_relro_end() || a.marks_relro_end() || b.marks_relro_end()
-            }
-            Expr::Align(v, a) => {
-                v.as_ref().is_some_and(|v| v.marks_relro_end()) || a.marks_relro_end()
-            }
-            _ => false,
-        }
+            | Expr::DataSegmentAlign(a, b)
+            | Expr::DataSegmentRelroEnd(a, b) => (Some(a), Some(b), None),
+            Expr::Cond(c, a, b) => (Some(c), Some(a), Some(b)),
+            Expr::Align(v, a) => (v.as_deref(), Some(a), None),
+            _ => (None, None, None),
+        };
+        a.into_iter().chain(b).chain(c)
     }
 
-    /// Does this expression contain an `ABSOLUTE(...)`? A symbol assigned
-    /// one is absolute, whatever its value happens to fall inside — that is
-    /// what the function is for, and it is how the kernel's
-    /// `init_per_cpu__x = ABSOLUTE(x) + __per_cpu_load` stays absolute.
+    /// Does this expression or any subexpression satisfy `pred`?
+    fn any(&self, pred: &impl Fn(&Expr) -> bool) -> bool {
+        pred(self) || self.children().any(|e| e.any(pred))
+    }
+
+    /// Does this expression contain a `DATA_SEGMENT_RELRO_END`?
+    pub fn marks_relro_end(&self) -> bool {
+        self.any(&|e| matches!(e, Expr::DataSegmentRelroEnd(..)))
+    }
+
     /// Whether this expression's value is tied to a place in the image: the
     /// location counter, another symbol, or a section's address or size.
     ///
@@ -340,46 +343,18 @@ impl Expr {
             | Expr::SizeOfHeaders => true,
             // ABSOLUTE() is exactly the instruction to stop being relative.
             Expr::Absolute(_) => false,
-            Expr::Neg(a)
-            | Expr::Not(a)
-            | Expr::LogicalNot(a)
-            | Expr::SegmentStart(a)
-            | Expr::Assert(a, _)
-            | Expr::DataSegmentEnd(a) => a.is_place_relative(),
-            Expr::Bin(_, a, b)
-            | Expr::Max(a, b)
-            | Expr::Min(a, b)
-            | Expr::DataSegmentAlign(a, b)
-            | Expr::DataSegmentRelroEnd(a, b) => a.is_place_relative() || b.is_place_relative(),
-            Expr::Cond(c, a, b) => {
-                c.is_place_relative() || a.is_place_relative() || b.is_place_relative()
-            }
-            Expr::Align(v, a) => {
-                // `ALIGN(n)` with no value aligns the location counter.
-                v.as_ref().is_none_or(|v| v.is_place_relative()) || a.is_place_relative()
-            }
-            _ => false,
+            // `ALIGN(n)` with no value aligns the location counter.
+            Expr::Align(None, _) => true,
+            _ => self.children().any(Expr::is_place_relative),
         }
     }
 
+    /// Does this expression contain an `ABSOLUTE(...)`? A symbol assigned
+    /// one is absolute, whatever its value happens to fall inside — that is
+    /// what the function is for, and it is how the kernel's
+    /// `init_per_cpu__x = ABSOLUTE(x) + __per_cpu_load` stays absolute.
     pub fn has_absolute(&self) -> bool {
-        match self {
-            Expr::Absolute(_) => true,
-            Expr::Neg(a)
-            | Expr::Not(a)
-            | Expr::LogicalNot(a)
-            | Expr::SegmentStart(a)
-            | Expr::Assert(a, _)
-            | Expr::DataSegmentEnd(a) => a.has_absolute(),
-            Expr::Bin(_, a, b)
-            | Expr::Max(a, b)
-            | Expr::Min(a, b)
-            | Expr::DataSegmentAlign(a, b)
-            | Expr::DataSegmentRelroEnd(a, b) => a.has_absolute() || b.has_absolute(),
-            Expr::Cond(c, a, b) => c.has_absolute() || a.has_absolute() || b.has_absolute(),
-            Expr::Align(v, a) => v.as_ref().is_some_and(|v| v.has_absolute()) || a.has_absolute(),
-            _ => false,
-        }
+        self.any(&|e| matches!(e, Expr::Absolute(_)))
     }
 
     /// Symbol names this expression reads.
@@ -401,64 +376,24 @@ impl Expr {
         match self {
             Expr::Addr(n) | Expr::LoadAddr(n) if ADDRESSES => out.push(n),
             Expr::Sym(n) | Expr::Defined(n) if !ADDRESSES => out.push(n),
-            Expr::Neg(a)
-            | Expr::Not(a)
-            | Expr::LogicalNot(a)
-            | Expr::Absolute(a)
-            | Expr::SegmentStart(a)
-            | Expr::Assert(a, _)
-            | Expr::DataSegmentEnd(a) => a.collect_refs::<ADDRESSES>(out),
-            Expr::Bin(_, a, b)
-            | Expr::Max(a, b)
-            | Expr::Min(a, b)
-            | Expr::DataSegmentAlign(a, b)
-            | Expr::DataSegmentRelroEnd(a, b) => {
-                a.collect_refs::<ADDRESSES>(out);
-                b.collect_refs::<ADDRESSES>(out);
-            }
-            Expr::Cond(c, a, b) => {
-                c.collect_refs::<ADDRESSES>(out);
-                a.collect_refs::<ADDRESSES>(out);
-                b.collect_refs::<ADDRESSES>(out);
-            }
-            Expr::Align(v, a) => {
-                if let Some(v) = v {
-                    v.collect_refs::<ADDRESSES>(out);
+            _ => {
+                for child in self.children() {
+                    child.collect_refs::<ADDRESSES>(out);
                 }
-                a.collect_refs::<ADDRESSES>(out);
             }
-            _ => {}
         }
     }
 }
 
-/// Identity of one assignment in linker-script document order.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct AssignId(u32);
-
-impl AssignId {
-    #[inline]
-    pub const fn from_u32(value: u32) -> Self {
-        Self(value)
-    }
+bald_id::define_u32_id! {
+    /// Identity of one assignment in linker-script document order.
+    pub struct AssignId;
 }
 
-const _: [(); 4] = [(); std::mem::size_of::<AssignId>()];
-
-/// Identity of one data command in linker-script document order.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DataCommandId(u32);
-
-impl DataCommandId {
-    #[inline]
-    pub const fn from_u32(value: u32) -> Self {
-        Self(value)
-    }
+bald_id::define_u32_id! {
+    /// Identity of one data command in linker-script document order.
+    pub struct DataCommandId;
 }
-
-const _: [(); 4] = [(); std::mem::size_of::<DataCommandId>()];
 
 /// `symbol = expr;`, `. = expr;`, `PROVIDE(symbol = expr)`.
 #[derive(Debug, Clone)]

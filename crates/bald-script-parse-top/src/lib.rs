@@ -15,7 +15,6 @@ pub trait TopParser {
         acc: &mut Acc,
     ) -> Result<()>;
     fn braced_text(&mut self) -> Result<String>;
-    fn skip_parens(&mut self) -> Result<()>;
     fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<()>;
     fn sections_body_until_eof(&mut self, out: &mut Vec<Command>) -> Result<()>;
     fn sections_body(&mut self, out: &mut Vec<Command>) -> Result<()>;
@@ -178,30 +177,6 @@ impl<'a> TopParser for Parser<'a> {
         Ok(String::from_utf8_lossy(&self.src[start..self.pos - 1]).into_owned())
     }
 
-    fn skip_parens(&mut self) -> Result<()> {
-        self.expect("(")?;
-        let mut depth = 1;
-        while depth > 0 {
-            self.skip_ws();
-            match self.src.get(self.pos) {
-                None => return Err("unterminated `(` in script".into()),
-                Some(b'(') => {
-                    depth += 1;
-                    self.pos += 1;
-                }
-                Some(b')') => {
-                    depth -= 1;
-                    self.pos += 1;
-                }
-                Some(b'"') => {
-                    self.string()?;
-                }
-                Some(_) => self.pos += 1,
-            }
-        }
-        Ok(())
-    }
-
     fn file_group(&mut self, out: &mut Vec<ScriptInput>, as_needed: bool) -> Result<()> {
         self.expect("(")?;
         loop {
@@ -351,11 +326,7 @@ impl<'a> TopParser for Parser<'a> {
             }
             let w = self.ident()?;
             match w.as_str() {
-                "AT" => {
-                    self.expect("(")?;
-                    at = Some(self.expr()?);
-                    self.expect(")")?;
-                }
+                "AT" => at = Some(self.paren_expr()?),
                 "NOCROSSREFS" => nocrossrefs = true,
                 other => return Err(format!("OVERLAY: unexpected `{other}`").into()),
             }
@@ -458,18 +429,7 @@ impl<'a> TopParser for Parser<'a> {
     fn output_section_body(&mut self, name: String) -> Result<OutputSection> {
         let mut sec = OutputSection {
             name,
-            addr: None,
-            align: None,
-            subalign: None,
-            noload: false,
-            region: None,
-            lma_region: None,
-            at: None,
-            fill: None,
-            phdrs: Vec::new(),
-            only_if_write: None,
-            overlay: None,
-            body: Vec::new(),
+            ..OutputSection::default()
         };
         self.expect("{")?;
         self.section_contents(&mut sec)?;
@@ -495,18 +455,7 @@ impl<'a> TopParser for Parser<'a> {
     fn output_section(&mut self, name: String) -> Result<OutputSection> {
         let mut sec = OutputSection {
             name,
-            addr: None,
-            align: None,
-            subalign: None,
-            noload: false,
-            region: None,
-            lma_region: None,
-            at: None,
-            fill: None,
-            phdrs: Vec::new(),
-            only_if_write: None,
-            overlay: None,
-            body: Vec::new(),
+            ..OutputSection::default()
         };
         // Between the name and the `:` come an optional address expression
         // and an optional `(TYPE)`.
@@ -545,23 +494,11 @@ impl<'a> TopParser for Parser<'a> {
             }
             let w = self.ident()?;
             match w.as_str() {
-                "ALIGN" => {
-                    self.expect("(")?;
-                    sec.align = Some(self.expr()?);
-                    self.expect(")")?;
-                }
-                "SUBALIGN" => {
-                    self.expect("(")?;
-                    sec.subalign = Some(self.expr()?);
-                    self.expect(")")?;
-                }
+                "ALIGN" => sec.align = Some(self.paren_expr()?),
+                "SUBALIGN" => sec.subalign = Some(self.paren_expr()?),
                 // `AT(expr)` is the load address; `AT>region` allocates one
                 // from a memory region (parsed in the trailer below).
-                "AT" => {
-                    self.expect("(")?;
-                    sec.at = Some(self.expr()?);
-                    self.expect(")")?;
-                }
+                "AT" => sec.at = Some(self.paren_expr()?),
                 "ONLY_IF_RO" => sec.only_if_write = Some(false),
                 "ONLY_IF_RW" => sec.only_if_write = Some(true),
                 _ => {
@@ -792,16 +729,8 @@ fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<()
         match option.as_str() {
             "FILEHDR" => decl.filehdr = true,
             "PHDRS" => decl.phdrs = true,
-            "AT" => {
-                parser.expect("(")?;
-                decl.at = Some(parser.expr()?);
-                parser.expect(")")?;
-            }
-            "FLAGS" => {
-                parser.expect("(")?;
-                decl.flags = Some(parser.expr()?);
-                parser.expect(")")?;
-            }
+            "AT" => decl.at = Some(parser.paren_expr()?),
+            "FLAGS" => decl.flags = Some(parser.paren_expr()?),
             other => {
                 return Err(
                     format!("PHDRS: unexpected `{other}` in segment `{}`", decl.name).into(),

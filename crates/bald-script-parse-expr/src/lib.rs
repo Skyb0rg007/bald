@@ -13,6 +13,7 @@ pub trait ExprParser {
     fn fill_value(&mut self) -> Result<Fill>;
     fn assert_call(&mut self) -> Result<(Expr, String)>;
     fn expr(&mut self) -> Result<Expr>;
+    fn paren_expr(&mut self) -> Result<Expr>;
     fn binary(&mut self, min_prec: u8) -> Result<Expr>;
     fn peek_binop(&self) -> Option<(BinOp, u8, usize)>;
     fn unary(&mut self) -> Result<Expr>;
@@ -63,9 +64,7 @@ impl<'a> ExprParser for Parser<'a> {
                 }));
             }
             "BYTE" | "SHORT" | "LONG" | "QUAD" | "SQUAD" => {
-                self.expect("(")?;
-                let expr = self.expr()?;
-                self.expect(")")?;
+                let expr = self.paren_expr()?;
                 self.eat(";");
                 let id = self.st.next_data_id;
                 self.st.next_data_id += 1;
@@ -261,25 +260,24 @@ impl<'a> ExprParser for Parser<'a> {
     /// which is how an output section description is told from a symbol.
     fn assign_rest(&mut self, name: String, provide: bool, hidden: bool) -> Result<Option<Assign>> {
         self.skip_ws();
-        let compound = |op| Some(op);
-        let op: Option<BinOp> = if self.src[self.pos..].starts_with(b"==") {
+        let op = if self.src[self.pos..].starts_with(b"==") {
             return Ok(None);
         } else if self.eat("+=") {
-            compound(BinOp::Add)
+            Some(BinOp::Add)
         } else if self.eat("-=") {
-            compound(BinOp::Sub)
+            Some(BinOp::Sub)
         } else if self.eat("*=") {
-            compound(BinOp::Mul)
+            Some(BinOp::Mul)
         } else if self.eat("/=") {
-            compound(BinOp::Div)
+            Some(BinOp::Div)
         } else if self.eat("<<=") {
-            compound(BinOp::Shl)
+            Some(BinOp::Shl)
         } else if self.eat(">>=") {
-            compound(BinOp::Shr)
+            Some(BinOp::Shr)
         } else if self.eat("&=") {
-            compound(BinOp::And)
+            Some(BinOp::And)
         } else if self.eat("|=") {
-            compound(BinOp::Or)
+            Some(BinOp::Or)
         } else if self.eat("=") {
             None
         } else {
@@ -365,6 +363,14 @@ impl<'a> ExprParser for Parser<'a> {
             return Ok(Expr::Cond(Box::new(c), Box::new(a), Box::new(b)));
         }
         Ok(c)
+    }
+
+    /// `( expr )`
+    fn paren_expr(&mut self) -> Result<Expr> {
+        self.expect("(")?;
+        let e = self.expr()?;
+        self.expect(")")?;
+        Ok(e)
     }
 
     /// Precedence-climbing over the C operator set ld's expressions use.
@@ -496,12 +502,7 @@ impl<'a> ExprParser for Parser<'a> {
                     _ => Expr::Defined(arg),
                 })
             }
-            "ABSOLUTE" => {
-                self.expect("(")?;
-                let e = self.expr()?;
-                self.expect(")")?;
-                Ok(Expr::Absolute(Box::new(e)))
-            }
+            "ABSOLUTE" => Ok(Expr::Absolute(Box::new(self.paren_expr()?))),
             "MAX" | "MIN" => {
                 self.expect("(")?;
                 let a = self.expr()?;
@@ -548,12 +549,7 @@ impl<'a> ExprParser for Parser<'a> {
                     Expr::DataSegmentRelroEnd(Box::new(a), Box::new(b))
                 })
             }
-            "DATA_SEGMENT_END" => {
-                self.expect("(")?;
-                let e = self.expr()?;
-                self.expect(")")?;
-                Ok(Expr::DataSegmentEnd(Box::new(e)))
-            }
+            "DATA_SEGMENT_END" => Ok(Expr::DataSegmentEnd(Box::new(self.paren_expr()?))),
             _ => Err(format!("unknown function `{name}()` in a script expression").into()),
         }
     }
@@ -584,20 +580,15 @@ impl<'a> ExprParser for Parser<'a> {
             u64::from_str_radix(text, radix)
                 .map_err(|_| format!("number `{text}` does not fit in 64 bits"))?
         };
-        match self.src.get(self.pos) {
-            Some(b'K') | Some(b'k') => {
-                value <<= 10;
-                self.pos += 1;
-            }
-            Some(b'M') | Some(b'm') => {
-                value <<= 20;
-                self.pos += 1;
-            }
-            Some(b'G') | Some(b'g') => {
-                value <<= 30;
-                self.pos += 1;
-            }
-            _ => {}
+        let shift = match self.src.get(self.pos) {
+            Some(b'K' | b'k') => 10,
+            Some(b'M' | b'm') => 20,
+            Some(b'G' | b'g') => 30,
+            _ => 0,
+        };
+        if shift != 0 {
+            value <<= shift;
+            self.pos += 1;
         }
         if self
             .src

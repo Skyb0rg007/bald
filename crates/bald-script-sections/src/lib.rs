@@ -98,21 +98,28 @@ fn bucket_key(name: &[u8]) -> Option<u16> {
     }
 }
 
+/// The literal bytes a pattern's matches must start with.
+fn literal_prefix(p: &Pattern) -> &[u8] {
+    // A suffix or a bare `*` says nothing about the start of a name.
+    if matches!(p, Pattern::Any | Pattern::Suffix(_)) {
+        return &[];
+    }
+    let text = p.text().as_bytes();
+    let literal = text
+        .iter()
+        .position(|b| matches!(b, b'*' | b'?' | b'['))
+        .unwrap_or(text.len());
+    &text[..literal]
+}
+
 impl SpecIndex {
     fn build(commands: &[Command]) -> SpecIndex {
         let mut idx = SpecIndex::default();
         let mut add = |at: SpecAt, spec: &InputSpec| {
             for p in &spec.sections {
-                let text = p.text().as_bytes();
-                let literal = match p {
-                    Pattern::Any | Pattern::Suffix(_) => 0,
-                    _ => text
-                        .iter()
-                        .position(|b| matches!(b, b'*' | b'?' | b'['))
-                        .unwrap_or(text.len()),
-                };
-                match bucket_key(&text[..literal]) {
-                    Some(k) if literal >= 3 => idx.buckets.entry(k).or_default().push(at),
+                let prefix = literal_prefix(p);
+                match bucket_key(prefix) {
+                    Some(k) if prefix.len() >= 3 => idx.buckets.entry(k).or_default().push(at),
                     // A pattern that keys on nothing could match any name.
                     _ => idx.always.push(at),
                 }
@@ -205,20 +212,11 @@ fn name_bit(name: &[u8]) -> u64 {
 /// The bit a pattern can match, or all of them when it starts with a
 /// wildcard and could match anything.
 fn pattern_bits(p: &Pattern) -> u64 {
-    // A suffix or a bare `*` says nothing about the start of a name, which
-    // is what the filter keys on.
-    if matches!(p, Pattern::Any | Pattern::Suffix(_)) {
+    let prefix = literal_prefix(p);
+    if prefix.len() < 3 {
         return u64::MAX;
     }
-    let text = p.text().as_bytes();
-    let literal = text
-        .iter()
-        .position(|b| matches!(b, b'*' | b'?' | b'['))
-        .unwrap_or(text.len());
-    if literal < 3 {
-        return u64::MAX;
-    }
-    name_bit(&text[..literal])
+    name_bit(prefix)
 }
 
 /// Match a file pattern the way GNU ld does: against the name as the linker
@@ -281,7 +279,7 @@ pub struct Fill {
 }
 
 /// `.name ADDR : ALIGN(n) { ... }`
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct OutputSection {
     pub name: String,
     /// Explicit start address (`.text 0x1000 : { ... }`).
@@ -319,7 +317,7 @@ impl OutputSection {
     /// asks for. That spelling only rounds `.` up, so it is an alignment
     /// rather than a placement, and a layout that does not own addresses can
     /// still honor it.
-    pub fn addr_align(&self) -> Option<&Expr> {
+    fn addr_align(&self) -> Option<&Expr> {
         match self.addr.as_ref()? {
             Expr::Align(None, a) => Some(a),
             Expr::Align(Some(v), a) if **v == Expr::Dot => Some(a),
@@ -608,7 +606,6 @@ impl Sections {
         self.discard_orphans.then_some(Place::Discard)
     }
 
-    /// `--orphan-handling=discard`: drop what no description claims.
     pub fn common_page_size(&self) -> u64 {
         self.common_page_size
     }
@@ -617,6 +614,7 @@ impl Sections {
         self.common_page_size = size;
     }
 
+    /// `--orphan-handling=discard`: drop what no description claims.
     pub fn set_discard_orphans(&mut self) {
         self.discard_orphans = true;
     }
@@ -642,7 +640,7 @@ impl Sections {
         None
     }
 
-    /// Does the script describe an output section of this name?
+    /// The names of the script's output section descriptions.
     pub fn names(&self) -> impl Iterator<Item = &[u8]> {
         self.commands.iter().filter_map(|c| match c {
             Command::Output(os) => Some(os.name.as_bytes()),
@@ -650,59 +648,42 @@ impl Sections {
         })
     }
 
-    /// Every symbol the script assigns, and whether the assignment is a
-    /// `PROVIDE` (conditional) one. Resolution needs the names before any
-    /// value exists, so references from objects bind to them.
-    /// The names this script assigns with an `ABSOLUTE(...)` in them, which
-    /// stay absolute symbols however the image is laid out.
+    /// Every symbol assignment (not `.`), top level and inside output
+    /// sections, in document order.
+    fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> {
+        self.commands
+            .iter()
+            .flat_map(|cmd| {
+                let (top, body): (Option<&Assign>, &[SecCommand]) = match cmd {
+                    Command::Assign(a) => (Some(a), &[]),
+                    Command::Output(os) => (None, &os.body),
+                    _ => (None, &[]),
+                };
+                top.into_iter().chain(body.iter().filter_map(|c| match c {
+                    SecCommand::Assign(a) => Some(a),
+                    _ => None,
+                }))
+            })
+            .filter(|a| !a.is_dot())
+    }
+
     /// Symbols whose value is not tied to a place: an `ABSOLUTE()` the
     /// script asked for, and an assignment whose expression names no
     /// section, symbol or location counter. Both come out `SHN_ABS`.
     pub fn absolute_symbols(&self) -> Vec<&str> {
-        let mut out = Vec::new();
-        for cmd in &self.commands {
-            let body: &[SecCommand] = match cmd {
-                Command::Assign(a) => {
-                    if !a.is_dot() && (a.expr.has_absolute() || !a.expr.is_place_relative()) {
-                        out.push(a.name.as_str());
-                    }
-                    &[]
-                }
-                Command::Output(os) => &os.body,
-                _ => &[],
-            };
-            for c in body {
-                if let SecCommand::Assign(a) = c
-                    && !a.is_dot()
-                    && (a.expr.has_absolute() || !a.expr.is_place_relative())
-                {
-                    out.push(a.name.as_str());
-                }
-            }
-        }
-        out
+        self.symbol_assignments()
+            .filter(|a| a.expr.has_absolute() || !a.expr.is_place_relative())
+            .map(|a| a.name.as_str())
+            .collect()
     }
 
+    /// Every symbol the script assigns, with its `PROVIDE` and `HIDDEN`
+    /// flags. Resolution needs the names before any value exists, so
+    /// references from objects bind to them.
     pub fn symbols(&self) -> Vec<(&str, bool, bool)> {
-        let mut out = Vec::new();
-        for cmd in &self.commands {
-            match cmd {
-                Command::Assign(a) if !a.is_dot() => {
-                    out.push((a.name.as_str(), a.provide, a.hidden))
-                }
-                Command::Output(os) => {
-                    for c in &os.body {
-                        if let SecCommand::Assign(a) = c
-                            && !a.is_dot()
-                        {
-                            out.push((a.name.as_str(), a.provide, a.hidden));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        out
+        self.symbol_assignments()
+            .map(|a| (a.name.as_str(), a.provide, a.hidden))
+            .collect()
     }
 
     /// Does the script mark where the RELRO region ends? Without the mark

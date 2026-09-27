@@ -50,27 +50,23 @@ impl Acc {
                 return Err(format!("REGION_ALIAS: no memory region `{target}`").into());
             }
         }
-        if self.saw_sections {
-            self.script.sections = Some(Sections::from_parsed(
-                self.commands,
-                st.spec_flags,
-                self.insert,
-                self.regions,
-                self.aliases,
-                self.phdrs,
-            ));
-        } else if !self.commands.is_empty() {
-            // Assignments and nothing else: a script that only defines
+        if self.saw_sections || !self.commands.is_empty() {
+            // Assignments without SECTIONS: a script that only defines
             // symbols. Nothing is placed, so it behaves like an INSERT with
             // no anchor — the layout is the linker's, and the values come
             // from the walk over it.
-            self.script.sections = Some(Sections::from_parsed(
-                self.commands,
-                st.spec_flags,
+            let insert = if self.saw_sections {
+                self.insert
+            } else {
                 Some(Insert {
                     after: true,
                     section: String::new(),
-                }),
+                })
+            };
+            self.script.sections = Some(Sections::from_parsed(
+                self.commands,
+                st.spec_flags,
+                insert,
                 self.regions,
                 self.aliases,
                 self.phdrs,
@@ -131,7 +127,7 @@ pub fn phdr_type(name: &str) -> Option<u32> {
 
 /// Characters a *pattern* word may contain: everything a filename or section
 /// glob needs, stopping only at the punctuation the grammar reserves.
-pub fn pattern_char(b: u8) -> bool {
+fn pattern_char(b: u8) -> bool {
     !b.is_ascii_whitespace()
         && !matches!(
             b,
@@ -141,7 +137,7 @@ pub fn pattern_char(b: u8) -> bool {
 
 /// Characters an *expression* identifier may contain. `-` and `*` are
 /// operators here, which is the whole reason the scanner has two modes.
-pub fn ident_char(b: u8) -> bool {
+fn ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'\\')
 }
 
@@ -235,12 +231,16 @@ impl<'a> Parser<'a> {
         if self.eat(s) {
             Ok(())
         } else {
-            Err(bald_error::Diagnostic::at(
-                bald_error::ErrorKind::MalformedInput,
-                self.pos,
-                format!("expected `{s}` {}", self.here()),
-            ))
+            Err(self.expected(&format!("`{s}`")))
         }
+    }
+
+    fn expected(&self, what: &str) -> bald_error::Diagnostic {
+        bald_error::Diagnostic::at(
+            bald_error::ErrorKind::MalformedInput,
+            self.pos,
+            format!("expected {what} {}", self.here()),
+        )
     }
 
     /// A short "at line N, near ..." for error messages.
@@ -262,40 +262,25 @@ impl<'a> Parser<'a> {
 
     /// A pattern-mode word: a filename glob, a section glob, or a keyword.
     pub fn word(&mut self) -> Result<String> {
-        self.skip_ws();
-        if self.peek() == Some(b'"') {
-            return self.string();
-        }
-        let start = self.pos;
-        while self.pos < self.src.len() && pattern_char(self.src[self.pos]) {
-            self.pos += 1;
-        }
-        if self.pos == start {
-            return Err(bald_error::Diagnostic::at(
-                bald_error::ErrorKind::MalformedInput,
-                self.pos,
-                format!("expected a name {}", self.here()),
-            ));
-        }
-        Ok(String::from_utf8_lossy(&self.src[start..self.pos]).into_owned())
+        self.token(pattern_char, "a name")
     }
 
     /// An expression-mode identifier (or the location counter, `.`).
     pub fn ident(&mut self) -> Result<String> {
-        self.skip_ws();
+        self.token(ident_char, "a symbol name")
+    }
+
+    /// A quoted string, or a run of bytes `accept` allows.
+    fn token(&mut self, accept: fn(u8) -> bool, what: &str) -> Result<String> {
         if self.peek() == Some(b'"') {
             return self.string();
         }
         let start = self.pos;
-        while self.pos < self.src.len() && ident_char(self.src[self.pos]) {
+        while self.pos < self.src.len() && accept(self.src[self.pos]) {
             self.pos += 1;
         }
         if self.pos == start {
-            return Err(bald_error::Diagnostic::at(
-                bald_error::ErrorKind::MalformedInput,
-                self.pos,
-                format!("expected a symbol name {}", self.here()),
-            ));
+            return Err(self.expected(what));
         }
         Ok(String::from_utf8_lossy(&self.src[start..self.pos]).into_owned())
     }

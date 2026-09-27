@@ -8,9 +8,9 @@
 //!
 //! The grammar here is the one real scripts use — `SECTIONS` with output
 //! section descriptions, input section patterns, `.` arithmetic, symbol
-//! assignments and the expression functions those need. Constructs whose
-//! semantics we cannot honor (memory regions, `PHDRS`, `AT>` load addresses,
-//! data commands) are rejected with a message that names them, rather than
+//! assignments and the expression functions those need, plus `MEMORY`,
+//! `PHDRS`, `OVERLAY` and data commands. Constructs whose semantics we
+//! cannot honor are rejected with a message that names them, rather than
 //! parsed and quietly ignored: a script that is silently half-applied
 //! produces an image that looks right and boots wrong.
 //!
@@ -63,7 +63,7 @@ mod tests {
         }
     }
 
-    fn ev(src: &str) -> u64 {
+    fn parse_expr(src: &str) -> Expr {
         let mut st = State::default();
         let mut p = Parser {
             src: src.as_bytes(),
@@ -72,8 +72,11 @@ mod tests {
             load: None,
             include_eof: false,
         };
-        let e = p.expr().unwrap_or_else(|e| panic!("{src}: {e}"));
-        eval(&e, &TestEnv { dot: 0x1234 }).unwrap_or_else(|e| panic!("{src}: {e}"))
+        p.expr().unwrap_or_else(|e| panic!("{src}: {e}"))
+    }
+
+    fn ev(src: &str) -> u64 {
+        eval(&parse_expr(src), &TestEnv { dot: 0x1234 }).unwrap_or_else(|e| panic!("{src}: {e}"))
     }
 
     #[test]
@@ -111,16 +114,8 @@ mod tests {
     }
 
     #[test]
-    fn undefined_symbols_and_zero_division_are_errors() {
-        let mut st = State::default();
-        let mut p = Parser {
-            src: b"nope + 1",
-            pos: 0,
-            st: &mut st,
-            load: None,
-            include_eof: false,
-        };
-        let e = p.expr().unwrap();
+    fn undefined_symbols_are_errors() {
+        let e = parse_expr("nope + 1");
         assert!(
             eval(&e, &TestEnv { dot: 0 })
                 .unwrap_err()
@@ -461,7 +456,7 @@ mod tests {
         assert_eq!(sec.regions()[1].name, "ram");
         // Unassigned executable/read-only sections select the first `rx`
         // region; writable initialized and NOBITS sections skip it and select
-        // `rwx`. These filters used to be parsed and discarded.
+        // `rwx`.
         assert_eq!(sec.implicit_region(false, true, true, true), Some("flash"));
         assert_eq!(sec.implicit_region(false, true, false, true), Some("flash"));
         assert_eq!(sec.implicit_region(true, true, false, true), Some("ram"));
@@ -602,11 +597,7 @@ mod tests {
         assert_eq!(msg, "too big");
         assert_eq!(eval(e, &TestEnv { dot: 0x100 }).unwrap(), 1);
     }
-}
 
-#[cfg(test)]
-mod probe2 {
-    use bald_script_sections::Place;
     #[test]
     fn firmware_script_routes_rodata() {
         let s = super::parse(

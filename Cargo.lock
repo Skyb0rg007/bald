@@ -5722,6 +5722,7 @@ version = "0.1.0"
 dependencies = [
  "bald-arithmetic",
  "bald-error",
+ "bald-id",
 ]
 
 [[package]]
