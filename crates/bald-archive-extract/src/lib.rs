@@ -7,8 +7,6 @@
 
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
-#[cfg(test)]
-use std::collections::HashSet;
 use std::hash::Hash;
 
 use bald_archive_providers::*;
@@ -91,32 +89,8 @@ impl<T: SymbolIds> SymbolIds for std::sync::Arc<T> {
 }
 
 /// The same ordered extraction for callers that have interned dense symbol IDs.
-/// Keep defined/wanted bits together instead of hashing every repeated name ID.
+/// Keeps defined/wanted bits in a dense table instead of hashing names.
 /// Newly parsed members may introduce IDs beyond the initial interner size.
-pub fn extract_ids<M, D, I, F, S>(
-    symbol_count: usize,
-    defined: D,
-    roots: I,
-    definer: &FxHashMap<usize, M>,
-    load: F,
-) -> Result<FxHashSet<M>>
-where
-    M: Copy + Eq + Hash,
-    D: IntoIterator<Item = usize>,
-    I: IntoIterator<Item = usize>,
-    F: FnMut(M, &usize) -> Result<S>,
-    S: SymbolIds,
-{
-    extract_ids_lookup(
-        symbol_count,
-        defined,
-        roots,
-        |id| definer.get(&id).copied(),
-        load,
-    )
-}
-
-/// Dense-table variant that does not hash an already-interned symbol ID.
 pub fn extract_ids_lookup<M, D, I, F, S>(
     symbol_count: usize,
     defined: D,
@@ -291,6 +265,23 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+
+    fn extract_ids<M: Copy + Eq + Hash, S: SymbolIds>(
+        symbol_count: usize,
+        defined: impl IntoIterator<Item = usize>,
+        roots: impl IntoIterator<Item = usize>,
+        definer: &FxHashMap<usize, M>,
+        load: impl FnMut(M, &usize) -> Result<S>,
+    ) -> Result<FxHashSet<M>> {
+        extract_ids_lookup(
+            symbol_count,
+            defined,
+            roots,
+            |id| definer.get(&id).copied(),
+            load,
+        )
+    }
 
     #[test]
     fn dense_presence_can_restart_and_grow_without_stale_reference_bits() {
