@@ -66,7 +66,7 @@ WALL=0
 if [ -n "${BALD_LARGE_CPP_ROOT:-}" ]; then
     WALL=1
     for workload in clang-release blender-release godot-debug blender-debug \
-        chrome-release-x86_64 chrome-debug-x86_64 tensorflow-release; do
+        chrome-release-x86_64 chrome-debug-x86_64 tensorflow-release chrome-release-arm64; do
         if [ ! -f "$BALD_LARGE_CPP_ROOT/$workload/rsp" ]; then
             echo "pgo-select: BALD_LARGE_CPP_ROOT lacks $workload/rsp" >&2
             exit 2

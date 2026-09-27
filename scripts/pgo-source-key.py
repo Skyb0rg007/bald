@@ -21,6 +21,9 @@ ROOT_FILES = (
     "scripts/pgo-profile-paths.sh",
     "scripts/pgo-storage.py",
     "scripts/pgo-train.sh",
+    # The training corpus decides which code paths get counters at all; a
+    # profile trained on a different corpus is not the committed one.
+    "scripts/pgo-corpus.sh",
 )
 
 

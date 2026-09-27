@@ -22,13 +22,15 @@ import sys
 import time
 from pathlib import Path
 
-# (workload, output mode). Chrome is not in the training corpus; the other
-# two are the release links of the large-C++ set.
+# (workload, output mode, extra arguments). Chrome x86-64 and TensorFlow are
+# not in the training corpus; Blender and Chrome arm64 release are. The arm64
+# row is the Mold qualification's closest case, reused output without fork.
 WORKLOADS = [
-    ("chrome-release-x86_64", "reuse"),
-    ("chrome-debug-x86_64", "fresh"),
-    ("tensorflow-release", "fresh"),
-    ("blender-release", "fresh"),
+    ("chrome-release-x86_64", "reuse", []),
+    ("chrome-debug-x86_64", "fresh", []),
+    ("tensorflow-release", "fresh", []),
+    ("blender-release", "fresh", []),
+    ("chrome-release-arm64", "reuse", ["--no-fork"]),
 ]
 ROUNDS = 8
 AMBIENT = ("BALD_", "WILD_", "RELD_", "RAYON_", "OMP_", "GOMP_", "MALLOC_",
@@ -44,7 +46,7 @@ def main() -> None:
     env = {k: v for k, v in os.environ.items() if not k.startswith(AMBIENT)}
     env["BALD_CACHE"] = "off"
     scores = [[] for _ in binaries]
-    for workload, mode in WORKLOADS:
+    for workload, mode, extra in WORKLOADS:
         cwd = root / workload
         if not (cwd / "rsp").is_file():
             sys.exit(f"pgo-wall: missing {cwd / 'rsp'}")
@@ -55,7 +57,7 @@ def main() -> None:
                 out.unlink(missing_ok=True)
             start = time.perf_counter()
             result = subprocess.run(
-                [binary, "@rsp", "-o", str(out)], cwd=cwd, env=env,
+                [binary, "@rsp", "-o", str(out), *extra], cwd=cwd, env=env,
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             )
             elapsed = time.perf_counter() - start

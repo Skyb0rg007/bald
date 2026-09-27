@@ -101,11 +101,13 @@ lost its first case to this). Run selection with the large-C++ corpus:
 BALD_LARGE_CPP_ROOT=<mold-readme bench root> scripts/pgo-select.sh <control> 4
 ```
 
-Training then also links Clang release, Blender release and debug and Godot
-debug. Every other candidate is trained without retained counters, and
+Training then also links Clang release, Blender release and debug, Godot
+debug and Chrome arm64 release (the only AArch64 link, added on 09-27 when the
+profile ran it 2% slower than a plain build). Every other candidate is trained without retained counters, and
 `scripts/pgo_wall_score.py` times the incumbent and all candidates on
 Chrome release x86-64 (reused output), Chrome debug x86-64, TensorFlow release
-and Blender release, fresh ext4 outputs, default fork mode. A candidate is
+and Blender release (fresh ext4 outputs, default fork mode) and Chrome arm64
+release (reused output, `--no-fork`). A candidate is
 eligible with a worst gate row up to +1.5%, or up to +2.5% when at least 3%
 faster on those links. The fastest eligible candidate displaces a current
 incumbent only when at least 2% faster. Chrome and TensorFlow are therefore

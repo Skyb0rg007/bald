@@ -122,7 +122,10 @@ run_bald --incremental -o inc f.o main.o        # patch-shrink
 # before run_bald clears routing environment variables. Fresh and reused full
 # links cover both output paths without weighting null/patch cache hits.
 if [ -n "$LARGE_CPP_ROOT" ]; then
-    for workload in clang-release blender-release godot-debug blender-debug; do
+    # Chrome arm64 release gives the AArch64 paths (veneer planning,
+    # relocation scan and apply) counters: without it they were all cold,
+    # and the profile ran that link 2% slower than a plain build.
+    for workload in clang-release blender-release godot-debug blender-debug chrome-release-arm64; do
         test -f "$LARGE_CPP_ROOT/$workload/rsp"
         cd "$LARGE_CPP_ROOT/$workload"
         echo "pgo-corpus: large-cpp/$workload"
