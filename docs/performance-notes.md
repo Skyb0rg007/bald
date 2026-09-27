@@ -99,3 +99,27 @@ Other Chrome debug input-phase experiments, measured the same way:
 | Skip `lazy.retain` when no table is deferred yet | extract 312-332 ms against 314-318 ms | Keep; the hot line is store misses on the per-section slot |
 | Read cutoff 64 or 256 KiB instead of 16 KiB at 4 GiB of input, after removing `MADV_RANDOM` | Chrome debug x86-64 1.005 and 1.136, arm64 reused 1.079 and 1.224 | Keep 16 KiB |
 | A process-wide mutex around each input `mmap` | expand 418-438 ms against 250-288 ms | Keep the kernel's own `mmap_lock` serialization |
+
+## AArch64 range-extension thunks on Chrome (2026-09-28)
+
+Chrome arm64 release spends about 84 ms on thunks beyond one ordinary
+address assignment: a planning assignment without symbol tables (20 ms),
+`veneer::plan` (35 ms: collecting 9.1M branch calls 8 ms, binning 7 ms, four
+groups 12 ms), the island rebuild (30 ms), routing (12 ms) and finalization
+(9 ms). Mold 2.42.1 spends about 56 ms on the same link (section sizing with
+thunks 29 ms, redundant-thunk removal 22 ms, address gathering 5 ms). Only
+about 2.1M of the 9.1M calls are far enough to need planning; the rest are
+still collected because routing re-checks every call against the final
+layout.
+
+A sorted boundary list built once per output section, replacing
+`boundary_below`'s per-query scan of every placement, left layout unchanged
+(363-372 ms against 350-386 ms). Closing the remaining gap to Mold needs a
+single-pass placement that sizes sections and inserts thunks together, so
+that the planning assignment and island rebuild become one pass.
+
+The 4-thread `w8-gc` scorecard row (closest rival Reld at 1.149x) is
+CPU-bound in resolve and layout; Bald's lead there comes from writing
+(21 against Wild's 43 ms). `--gc-sections` removes only 6% of that link's
+allocated sections, so building GC edges lazily from the roots would save
+little.
