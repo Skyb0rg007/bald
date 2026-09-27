@@ -238,7 +238,7 @@ impl Iterator for ActiveIter<'_> {
 impl ExactSizeIterator for ActiveIter<'_> {}
 
 /// In-memory `Place` payload used to request an output-name recomputation.
-pub const PLACE_OVERFLOW: u8 = u8::MAX;
+const PLACE_OVERFLOW: u8 = u8::MAX;
 
 fn retain_script_name<'script, 'link>(
     storage: &'link LinkStorage,
@@ -421,39 +421,14 @@ fn prepass_file<'link>(
         }
         active_n += 1;
     }
-    let names: &'link [(&'link [u8], ContribRank)] = {
-        let m = storage.with_arena(|arena| {
-            arena.slice(onames.len(), (b"" as &'link [u8], ContribRank::ORPHAN))
-        });
-        m.copy_from_slice(&onames);
-        &*m
-    };
-    let link_order_secs: &'link [SectionId] = {
-        let m = storage.with_arena(|arena| arena.slice_zeroed(link_order_secs.len()));
-        m.copy_from_slice(&link_order_secs);
-        m
-    };
-    let priority_secs: &'link [SectionId] = {
-        let m = storage.with_arena(|arena| arena.slice_zeroed(priority_secs.len()));
-        m.copy_from_slice(&priority_secs);
-        &*m
-    };
-    let warning_secs: &'link [(SectionId, LinkWarning<'link>)] = {
-        let m = storage.with_arena(|arena| {
-            arena.slice(
-                warning_secs.len(),
-                (
-                    SectionId::from_u32(0),
-                    LinkWarning {
-                        symbol: b"",
-                        text: b"",
-                    },
-                ),
-            )
-        });
-        m.copy_from_slice(&warning_secs);
-        &*m
-    };
+    let (names, link_order_secs, priority_secs, warning_secs) = storage.with_arena(|arena| {
+        (
+            &*arena.copy_slice(&onames),
+            &*arena.copy_slice(&link_order_secs),
+            &*arena.copy_slice(&priority_secs),
+            &*arena.copy_slice(&warning_secs),
+        )
+    });
     // SAFETY: exactly `active_n` consecutive slots were initialised above;
     // the arena owns the allocation for the duration of the link.
     let active = match active_buf {
@@ -566,60 +541,15 @@ pub fn pack_file<'link>(
                 } else {
                     names[ni as usize]
                 };
-                let shdr = &obj.sections[shndx];
-                let (sec_size, align) = obj.section_geometry(shndx);
-                let sec_size = sec_size
-                    - deletions.total(InputSectionId::new(
-                        file,
-                        SectionId::from_usize_unchecked(shndx),
-                    ));
-                if !align.is_power_of_two() {
-                    bail!(
-                        "{}: section alignment {} is not a power of two",
-                        obj.name,
-                        align
-                    );
-                }
-                let ci = match chunk_lookup.find(&fb.chunks, name, rank) {
-                    Some(ci) => ci,
-                    None => {
-                        let ci = fb.chunks.push(Chunk {
-                            name,
-                            rank,
-                            first_flags: shdr.sh_flags,
-                            wx: 0,
-                            sh_type: shdr.sh_type,
-                            size: 0,
-                            align: 1,
-                        });
-                        chunk_lookup.inserted(&fb.chunks, ci);
-                        ci
-                    }
-                };
-                let c = &mut fb.chunks.as_mut_slice()[ci];
-                c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
-                if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
-                    c.sh_type = shdr.sh_type;
-                }
-                c.align = c.align.max(align);
-                c.size = align_up(c.size, align);
-                if c.size > u32::MAX as u64 {
-                    return Err(bald_error::unsupported(format!(
-                        "{}: sections named {} exceed 4GiB in one object",
-                        obj.name,
-                        String::from_utf8_lossy(c.name)
-                    )));
-                }
-                classes[shndx] = SecClass::Normal {
-                    chunk: ChunkId::from_usize_unchecked(ci),
-                    rel: c.size as u32,
-                };
-                c.size +=
-                    if incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, name) {
-                        incremental_slot(sec_size)
-                    } else {
-                        sec_size
-                    };
+                classes[shndx] = pack_section(
+                    &mut fb.chunks,
+                    &mut chunk_lookup,
+                    obj,
+                    InputSectionId::new(file, SectionId::from_usize_unchecked(shndx)),
+                    (name, rank),
+                    deletions,
+                    incremental,
+                )?;
             }
         }
     }
@@ -673,11 +603,9 @@ pub fn classify_file<'link>(
 ) -> Result<&'link mut FileBin<'link>> {
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice(obj.sections.len(), SecClass::Dropped);
-        // The FileBin is built IN the arena from the start: its inline chunk
-        // array makes it ~500 bytes, and building it on the stack then moving it
-        // into `arena_box` at the end was a per-file memcpy on the profile.
-        // `classes` stays a local mutable slice during the loop (the field would
-        // alias it) and is attached at the end.
+        // Built in the arena from the start: the inline chunk array makes a
+        // FileBin ~500 bytes, too big to move around per file. `classes`
+        // stays a local slice during the loop and is attached at the end.
         let fb = arena.boxed(FileBin {
             classes: &[],
             active_secs: None,
@@ -695,11 +623,6 @@ pub fn classify_file<'link>(
         (classes, fb, merge_buf, special_buf)
     });
     let mut script_names = Vec::new();
-    // Arena-backed at full section capacity (a few dozen bytes of slack per
-    // file) instead of heap Vecs: these are 0–2 entries for almost every
-    // file, and the empty-Vec first-push malloc plus the eventual free was a
-    // measurable per-file cost. The slices live as long as the link, like
-    // every other arena table.
     let mut merge_n = 0usize;
     let mut special_n = 0usize;
     let mut priority_secs: Vec<SectionId> = Vec::new();
@@ -734,14 +657,12 @@ pub fn classify_file<'link>(
                         text: obj.section_bytes(shndx)?,
                     },
                 ));
-                classes[shndx] = SecClass::Dropped;
                 continue;
             }
             SectionDisposition::Dropped => {
                 if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
                     fb.stack_exec = true;
                 }
-                classes[shndx] = SecClass::Dropped;
                 continue;
             }
         }
@@ -751,7 +672,6 @@ pub fn classify_file<'link>(
             None => None,
         };
         if placed == Some(bald_script_sections::Place::Discard) {
-            classes[shndx] = SecClass::Dropped;
             continue;
         }
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
@@ -801,86 +721,89 @@ pub fn classify_file<'link>(
         if shdr.sh_flags & SHF_LINK_ORDER != 0 {
             link_order_secs.push(SectionId::from_usize_unchecked(shndx));
         }
-        let (sec_size, align) = obj.section_geometry(shndx);
-        let sec_size = sec_size
-            - deletions.total(InputSectionId::new(
-                file,
-                SectionId::from_usize_unchecked(shndx),
-            ));
-        if !align.is_power_of_two() {
-            bail!(
-                "{}: section alignment {} is not a power of two",
-                obj.name,
-                align
-            );
-        }
-        let ci = match chunk_lookup.find(&fb.chunks, name, rank) {
-            Some(ci) => ci,
-            None => {
-                let ci = fb.chunks.push(Chunk {
-                    name,
-                    rank,
-                    first_flags: shdr.sh_flags,
-                    wx: 0,
-                    sh_type: shdr.sh_type,
-                    size: 0,
-                    align: 1,
-                });
-                chunk_lookup.inserted(&fb.chunks, ci);
-                ci
-            }
-        };
-        let c = &mut fb.chunks.as_mut_slice()[ci];
-        c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
-        if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
-            c.sh_type = shdr.sh_type;
-        }
-        c.align = c.align.max(align);
-        c.size = align_up(c.size, align);
-        if c.size > u32::MAX as u64 {
-            return Err(bald_error::unsupported(format!(
-                "{}: sections named {} exceed 4GiB in one object",
-                obj.name,
-                String::from_utf8_lossy(c.name)
-            )));
-        }
-        classes[shndx] = SecClass::Normal {
-            chunk: ChunkId::from_usize_unchecked(ci),
-            rel: c.size as u32,
-        };
-        c.size += if incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, c.name) {
-            incremental_slot(sec_size)
-        } else {
-            sec_size
-        };
+        classes[shndx] = pack_section(
+            &mut fb.chunks,
+            &mut chunk_lookup,
+            obj,
+            InputSectionId::new(file, SectionId::from_usize_unchecked(shndx)),
+            (name, rank),
+            deletions,
+            incremental,
+        )?;
     }
-    // Arena-boxed: FileBin carries an inline chunk array, and letting the
-    // fallible parallel collect shuffle ~half-KB values through its merge
-    // buffers measured as megabytes of memcpy.
     fb.classes = classes;
     fb.merge_secs = &merge_buf[..merge_n];
     fb.special_secs = &special_buf[..special_n];
-    let priority_buf = storage.with_arena(|arena| arena.slice_zeroed(priority_secs.len()));
-    priority_buf.copy_from_slice(&priority_secs);
-    fb.priority_secs = priority_buf;
-    let warning_buf = storage.with_arena(|arena| {
-        arena.slice(
-            warning_secs.len(),
-            (
-                SectionId::from_u32(0),
-                LinkWarning {
-                    symbol: b"",
-                    text: b"",
-                },
-            ),
-        )
+    storage.with_arena(|arena| {
+        fb.priority_secs = arena.copy_slice(&priority_secs);
+        fb.warning_secs = arena.copy_slice(&warning_secs);
+        fb.link_order_secs = arena.copy_slice(&link_order_secs);
     });
-    warning_buf.copy_from_slice(&warning_secs);
-    fb.warning_secs = warning_buf;
-    let link_order_buf = storage.with_arena(|arena| arena.slice_zeroed(link_order_secs.len()));
-    link_order_buf.copy_from_slice(&link_order_secs);
-    fb.link_order_secs = link_order_buf;
     Ok(fb)
+}
+
+/// Lay one placed section out in its file's chunk for `(name, rank)`.
+#[inline]
+fn pack_section<'link>(
+    chunks: &mut Chunks<'link>,
+    lookup: &mut ChunkLookup<'link>,
+    obj: &ObjectFile<'link>,
+    section: InputSectionId,
+    (name, rank): NameKey<'link>,
+    deletions: &Deletions,
+    incremental: bool,
+) -> Result<SecClass> {
+    let shndx = section.section().index();
+    let shdr = &obj.sections[shndx];
+    let (sec_size, align) = obj.section_geometry(shndx);
+    let sec_size = sec_size - deletions.total(section);
+    if !align.is_power_of_two() {
+        bail!(
+            "{}: section alignment {} is not a power of two",
+            obj.name,
+            align
+        );
+    }
+    let ci = match lookup.find(chunks, name, rank) {
+        Some(ci) => ci,
+        None => {
+            let ci = chunks.push(Chunk {
+                name,
+                rank,
+                first_flags: shdr.sh_flags,
+                wx: 0,
+                sh_type: shdr.sh_type,
+                size: 0,
+                align: 1,
+            });
+            lookup.inserted(chunks, ci);
+            ci
+        }
+    };
+    let c = &mut chunks.as_mut_slice()[ci];
+    c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
+    if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
+        c.sh_type = shdr.sh_type;
+    }
+    c.align = c.align.max(align);
+    c.size = align_up(c.size, align);
+    if c.size > u32::MAX as u64 {
+        return Err(bald_error::unsupported(format!(
+            "{}: sections named {} exceed 4GiB in one object",
+            obj.name,
+            String::from_utf8_lossy(c.name)
+        )));
+    }
+    let class = SecClass::Normal {
+        chunk: ChunkId::from_usize_unchecked(ci),
+        rel: c.size as u32,
+    };
+    c.size += if incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, name) {
+        incremental_slot(sec_size)
+    } else {
+        sec_size
+    };
+    Ok(class)
 }
 
 #[cfg(test)]

@@ -7,14 +7,13 @@ use rayon::prelude::*;
 
 use bald_elf_abi::Sym;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile, SectionId};
+use bald_input_types::{
+    FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile, SectionId, SymbolId,
+};
 use bald_layout_merge_types::{FragMap, OutputSection};
-use bald_layout_placement::DROPPED;
-use bald_layout_placement::Deletions;
-use bald_layout_placement::EH_FRAME_SEC;
-use bald_layout_placement::MERGE_SEC;
-use bald_layout_placement::Placement;
+use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_parallel_write::UninitVec;
+use bald_resolve_types::{Global, Resolution};
 
 pub type NamedSymbol<'link> = (Sym, &'link [u8]);
 pub type CachedSymbolOrigin = Option<InputSymbolId>;
@@ -40,7 +39,7 @@ fn discarded_section(obj: &ObjectFile<'_>, shndx: usize) -> anyhow::Error {
 pub fn relocation_globals(
     files: &[FileRef],
     placements: &[&mut [Placement]],
-    resolution: &bald_resolve_types::Resolution,
+    resolution: &Resolution,
 ) -> Result<Vec<bool>> {
     let per_file: Vec<Vec<GlobalId>> =
         par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
@@ -50,7 +49,7 @@ pub fn relocation_globals(
                     continue;
                 }
                 for rela in obj.relas_for(shndx)? {
-                    let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+                    let si = SymbolId::from_u32(rela.sym()).index();
                     if si >= obj.first_global {
                         named.push(resolution.file_globals[fi][si - obj.first_global]);
                     }
@@ -71,13 +70,13 @@ pub fn relocation_globals(
 /// off Rayon's per-item result plumbing.
 #[inline]
 pub fn collect_global_records<'link, T, F>(
-    globals: &mut [bald_resolve_types::Global<'link>],
+    globals: &mut [Global<'link>],
     symbols_per_task: usize,
     resolve: F,
 ) -> Result<Vec<Option<T>>>
 where
     T: Send,
-    F: Fn(usize, &mut bald_resolve_types::Global<'link>) -> Result<Option<T>> + Sync,
+    F: Fn(usize, &mut Global<'link>) -> Result<Option<T>> + Sync,
 {
     let err = std::sync::Mutex::new(None);
     let records = globals

@@ -82,7 +82,6 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         tls,
         incremental_recording,
     } = request;
-    // --- Compute values for globals.
     let image_end = vaddr;
     let file_backed_end = outsecs
         .iter()
@@ -128,9 +127,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             .is_some_and(|g| matches!(g.def, Definition::LinkerDefined)))
     .then_some(gp_anchor);
     // Convert COPY offsets to absolute .bss addresses.
-    if let Some(d) = dyn_info.as_mut()
-        && !d.metadata.copies.is_empty()
-    {
+    if let Some(d) = dyn_info.as_mut() {
         for copy in &mut d.metadata.copies {
             copy.address += bss_start;
         }
@@ -151,10 +148,8 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                 SymbolValue::resolved(base_addr + shift + offset);
         }
     }
-    // Output section index (in the section header table) per outsec. Static
-    // symbol records are emitted below while the value-assignment passes
-    // already have each symbol and placement hot; the writer no longer needs
-    // to rescan both tables before it can size the output mapping.
+    // Section header index per output section, for the static symbol
+    // records the value-assignment passes emit.
     let emit_symtab = !strip_all;
     // The per-local input indices: the incremental patcher needs them to
     // repair a symbol in place, and --emit-relocs needs them to rewrite a

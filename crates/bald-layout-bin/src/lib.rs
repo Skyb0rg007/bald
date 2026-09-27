@@ -96,10 +96,6 @@ pub fn bin_sections<'link>(
 /// The serial tail of binning, callable concurrently with the relocation
 /// scan (see BinCore).
 pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Result<Bin<'link>> {
-    finish_bin(inputs, core)
-}
-
-fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Result<Bin<'link>> {
     let BinInputs {
         storage,
         output_transaction,
@@ -237,9 +233,9 @@ fn finish_bin<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> Resu
     let many_merge_frags;
     let merge_writes;
     {
-        // Phase 1+2b: the scan and the content-keyed dedup, normally already
-        // done off the critical path (during resolve on non-gc links, during
-        // the gc mark on gc links); the serial classify path runs them here.
+        // The scan and content-keyed dedup normally ran off the critical path
+        // (during resolve, or the gc mark); the serial classify path runs
+        // them here.
         let pd: PreDedup<'link> = match prescanned {
             Some(pd) => pd,
             None => {

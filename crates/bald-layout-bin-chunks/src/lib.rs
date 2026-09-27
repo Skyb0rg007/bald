@@ -16,11 +16,9 @@ pub enum SecClass {
     /// `.riscv.attributes`: consumed into one synthetic merged section.
     RiscvAttrs,
     /// Placed in the file-local chunk `chunk` at `rel` bytes past its base.
-    /// `rel` is u32 — one FILE's sections of one output name summing past
-    /// 4GiB is rejected at pack time with a clear error — which keeps the
-    /// per-section entry at 8 bytes instead of 16 (~300k sections on a
-    /// mold-scale link; every fresh table page is a fault on the
-    /// THP-less machines this linker targets).
+    /// `rel` is u32 (one file's sections of one output name summing past
+    /// 4GiB is rejected at pack time), which keeps this entry at 8 bytes
+    /// instead of 16 across hundreds of thousands of sections.
     Normal {
         chunk: ChunkId,
         rel: u32,
@@ -46,13 +44,10 @@ pub struct Chunk<'link> {
     pub align: u64,
 }
 
-/// Fixed-capacity chunk list: files contribute to a handful of output names,
-/// so an inline array covers virtually every object without a heap Vec per
-/// file; the occasional exotic file spills to a Vec.
-/// The inline slots are `MaybeUninit`: only `..n` is ever read, and stamping
-/// an EMPTY template into all 8 slots (~450 bytes) at construction — plus
-/// copying it again when the parent `FileBin` moves into the arena — showed
-/// up as a per-file memcpy on the profile.
+/// Files contribute to a handful of output names, so an inline array covers
+/// virtually every object without a heap Vec per file; the rare exotic file
+/// spills to a Vec. The inline slots are `MaybeUninit` so constructing and
+/// moving a `FileBin` does not initialize or copy all of them.
 #[expect(
     clippy::large_enum_variant,
     reason = "inline storage avoids a measured heap allocation and copy for nearly every input file"

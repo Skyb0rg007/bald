@@ -8,17 +8,15 @@ use bald_elf::{
 };
 use bald_elf_abi::Sym;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, SymbolId, SymbolValue};
+use bald_input_types::{
+    FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolId, SymbolValue,
+};
 use bald_layout_assign_state::{PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::GlobalPrep;
 use bald_layout_assign_symbols::section_sym_value;
-use bald_layout_placement::DROPPED;
-use bald_layout_placement::Deletions;
-use bald_layout_placement::EH_FRAME_SEC;
-use bald_layout_placement::MERGE_SEC;
-use bald_layout_types::CopyRelocation;
-use bald_layout_types::GotTarget;
-use bald_resolve_types::{Definition, Resolution};
+use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC};
+use bald_layout_types::{CopyRelocation, GotTarget};
+use bald_resolve_types::{Definition, Global, Resolution};
 
 /// Where a label inside an input .eh_frame landed in the rebuilt .eh_frame:
 /// the first of that section's records at or after `offset`, else the
@@ -28,7 +26,7 @@ use bald_resolve_types::{Definition, Resolution};
 /// 0x120000000, beyond a pcalau12i's ±2 GiB.
 fn eh_frame_label(
     layout: &PreparedLayout<'_>,
-    section: bald_input_types::InputSectionId,
+    section: InputSectionId,
     offset: u64,
 ) -> Option<u64> {
     let eh_sec = layout.synthetic.eh_sec?;
@@ -200,7 +198,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     pub fn resolve_general(
         &self,
         global_index: usize,
-        global: &mut bald_resolve_types::Global<'link>,
+        global: &mut Global<'link>,
     ) -> Result<Option<GlobalOut<'link>>> {
         let outsecs = &self.layout.sections.outsecs;
         let placements = &self.layout.sections.placements;
@@ -229,7 +227,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     && placement.out_sec == EH_FRAME_SEC
                     && let Some(address) = eh_frame_label(
                         self.layout,
-                        bald_input_types::InputSectionId::new(reference.file, section),
+                        InputSectionId::new(reference.file, section),
                         symbol.st_value,
                     )
                 {
@@ -297,7 +295,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             },
                             st_size: placed.map_or(symbol.st_size, |(section, _)| {
                                 self.deletions.remap_size(
-                                    bald_input_types::InputSectionId::new(reference.file, section),
+                                    InputSectionId::new(reference.file, section),
                                     symbol.st_value,
                                     symbol.st_size,
                                 )
@@ -468,7 +466,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     pub fn resolve_fast<const RELAXED: bool>(
         &self,
         global_index: usize,
-        global: &mut bald_resolve_types::Global<'link>,
+        global: &mut Global<'link>,
     ) -> Result<Option<FastGlobalOut<'link>>> {
         if let Definition::Section(reference) = global.def {
             let object = &self.files[reference.file.index()];
@@ -483,7 +481,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             {
                 let offset = if RELAXED {
                     self.deletions.remap(
-                        bald_input_types::InputSectionId::from_usize_unchecked(
+                        InputSectionId::from_usize_unchecked(
                             reference.file.index(),
                             shndx as usize,
                         ),
@@ -508,7 +506,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             value
                         },
                         st_size: self.deletions.remap_size(
-                            bald_input_types::InputSectionId::from_usize_unchecked(
+                            InputSectionId::from_usize_unchecked(
                                 reference.file.index(),
                                 shndx as usize,
                             ),
@@ -636,8 +634,6 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
 
     // Arena-backed: these tables live for the rest of the link, so a
     // malloc/free pair per file is pure overhead.
-    // SAFETY: both output records are smaller than each Sym in the
-    // already-valid symbol table supplying this count.
     let local_capacity = object.first_global.min(object.symbols.len());
     // RISC-V and LoongArch assemblers retain many temporary labels (`.L`,
     // `L0^A`) for paired relocations. They need values but never output
@@ -700,10 +696,7 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
             && placement.out_sec == EH_FRAME_SEC
             && let Some(address) = eh_frame_label(
                 context.layout,
-                bald_input_types::InputSectionId::new(
-                    FileId::from_usize_unchecked(file_index),
-                    section,
-                ),
+                InputSectionId::new(FileId::from_usize_unchecked(file_index), section),
                 symbol.st_value,
             )
         {
@@ -724,7 +717,7 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
                             section,
                             context
                                 .deletions
-                                .section(bald_input_types::InputSectionId::new(
+                                .section(InputSectionId::new(
                                     FileId::from_usize_unchecked(file_index),
                                     section,
                                 ))
@@ -827,10 +820,7 @@ pub fn build_object_symbols<'link, const CURSOR: bool>(
                 },
                 st_size: placed.map_or(symbol.st_size, |(section, _)| {
                     context.deletions.remap_size(
-                        bald_input_types::InputSectionId::new(
-                            FileId::from_usize_unchecked(file_index),
-                            section,
-                        ),
+                        InputSectionId::new(FileId::from_usize_unchecked(file_index), section),
                         symbol.st_value,
                         symbol.st_size,
                     )

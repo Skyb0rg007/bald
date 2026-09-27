@@ -7,17 +7,12 @@ use bald_input_types::{GlobalId, InputSectionId, SectionRelocationId};
 use bald_layout_merge_types::{
     FragMap, LinkOrderTarget, MergeWritePlan, OutputSection, OutputSectionId,
 };
-use bald_layout_placement::Placement;
-use bald_layout_placement::Segment;
+use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
-use bald_layout_types::DynInfo;
-use bald_layout_types::GotTable;
-use bald_layout_types::IfuncSections;
-use bald_layout_types::IpltTable;
-use bald_layout_types::LinkWarning;
-use bald_layout_types::MetadataLayout;
-use bald_layout_types::OutputRelocationPlan;
-use bald_layout_types::TlsInfo;
+use bald_layout_types::{
+    DynInfo, GotTable, IfuncSections, IpltTable, LinkWarning, MetadataLayout, OutputRelocationPlan,
+    TlsInfo,
+};
 
 pub struct Prepared<'link> {
     pub layout: PreparedLayout<'link>,

@@ -1,6 +1,7 @@
 //! Target metadata merging used by binary section layout.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use bald_binary_write::write_uleb128 as push_uleb;
 
@@ -144,7 +145,7 @@ fn attr_integer(value: &RiscvAttributeValue, tag: u64) -> Result<u64> {
     }
 }
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 struct IsaVersion {
     major: u64,
     minor: u64,
@@ -221,11 +222,11 @@ fn parse_arch_string(data: &[u8]) -> Result<ParsedArch> {
             }
             let (name, version) = parse_isa_version(&bytes[pos..end])?;
             match extensions.entry(name) {
-                std::collections::btree_map::Entry::Vacant(e) => {
+                Entry::Vacant(e) => {
                     e.insert(version);
                 }
-                std::collections::btree_map::Entry::Occupied(e) if *e.get() == version => {}
-                std::collections::btree_map::Entry::Occupied(e) => {
+                Entry::Occupied(e) if *e.get() == version => {}
+                Entry::Occupied(e) => {
                     bail!(
                         "RISC-V extension {} is listed with several versions",
                         e.key()
@@ -265,15 +266,15 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
         bail!("cannot merge {xlen} and {right_xlen} RISC-V architecture attributes");
     }
     let (base, base_version) = match (base, right_base) {
-        (BaseIsa::Integer(left), BaseIsa::Integer(right)) => ("i", newer_version(left, right)),
-        (BaseIsa::Embedded(left), BaseIsa::Embedded(right)) => ("e", newer_version(left, right)),
+        (BaseIsa::Integer(left), BaseIsa::Integer(right)) => ("i", left.max(right)),
+        (BaseIsa::Embedded(left), BaseIsa::Embedded(right)) => ("e", left.max(right)),
         _ => bail!("cannot merge RISC-V I and E base ISAs"),
     };
     for (name, version) in right_extensions {
         extensions
             .entry(name)
             .and_modify(|current| {
-                if (version.major, version.minor) > (current.major, current.minor) {
+                if version > *current {
                     *current = version.clone();
                 }
             })
@@ -304,14 +305,6 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
         output.push_str(&format!("_{name}{}p{}", version.major, version.minor));
     }
     Ok(output.into_bytes())
-}
-
-fn newer_version(left: IsaVersion, right: IsaVersion) -> IsaVersion {
-    if (right.major, right.minor) > (left.major, left.minor) {
-        right
-    } else {
-        left
-    }
 }
 
 struct ArchMerge {
@@ -432,14 +425,14 @@ fn encode_riscv_attributes(
             }
         }
     }
-    let subsection_len = 1usize
-        .checked_add(4)
-        .and_then(|n| n.checked_add(payload.len()))
+    // Scope tag, length word, payload.
+    let subsection_len = (1 + 4usize)
+        .checked_add(payload.len())
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| anyhow::anyhow!("merged RISC-V attributes are too large"))?;
-    let vendor_len = 4usize
-        .checked_add(6)
-        .and_then(|n| n.checked_add(subsection_len as usize))
+    // Length word, "riscv\0", subsection.
+    let vendor_len = (4 + 6usize)
+        .checked_add(subsection_len as usize)
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| anyhow::anyhow!("merged RISC-V attributes are too large"))?;
     let mut out = Vec::with_capacity(1 + vendor_len as usize);

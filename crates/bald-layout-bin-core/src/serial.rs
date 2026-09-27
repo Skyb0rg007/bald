@@ -19,11 +19,7 @@ use bald_layout_bin_names::{
 };
 use bald_layout_bin_script::{Contrib, ContribRank, apply_script_order};
 use bald_layout_bin_types::BinCore;
-use bald_layout_placement::DROPPED;
-use bald_layout_placement::Deletions;
-use bald_layout_placement::EH_FRAME_SEC;
-use bald_layout_placement::MERGE_SEC;
-use bald_layout_placement::Placement;
+use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::LinkWarning;
 
@@ -47,7 +43,6 @@ pub(super) fn bin<'link>(
     let mut priority_inputs = Vec::new();
     let mut link_order_inputs = Vec::new();
     let mut link_warnings = Vec::new();
-    // --- The original serial walk: -r, --unique, and small links.
     let mut contribs: Vec<Contrib<'link>> = Vec::new();
     let stack_exec = execstack.unwrap_or_else(|| {
         files.iter().any(|obj| {
@@ -99,11 +94,8 @@ pub(super) fn bin<'link>(
         }
         for (shndx, shdr) in obj.sections.iter().enumerate() {
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
+            // Every placement starts out DROPPED; only kept sections write one.
             if name_irrelevant_type(shdr.sh_type) || comdat_dropped {
-                file_placements[shndx] = Placement {
-                    out_sec: DROPPED,
-                    offset: 0,
-                };
                 continue;
             }
             // Legacy -gz=zlib-gnu sections decompress at parse; their output
@@ -132,10 +124,6 @@ pub(super) fn bin<'link>(
                         // that link is the one meant to deliver the message.
                         || in_name.starts_with(b".gnu.warning.")))
             {
-                file_placements[shndx] = Placement {
-                    out_sec: DROPPED,
-                    offset: 0,
-                };
                 continue;
             }
             // Where the script sends this section, asked once: the answer
@@ -145,10 +133,6 @@ pub(super) fn bin<'link>(
             // as well.
             let script_place = script.and_then(|sc| sc.place(obj.name, in_name, shdr.sh_flags));
             if script_place == Some(bald_script_sections::Place::Discard) {
-                file_placements[shndx] = Placement {
-                    out_sec: DROPPED,
-                    offset: 0,
-                };
                 continue;
             }
             // A section a script explicitly routed is placed where the
@@ -160,11 +144,8 @@ pub(super) fn bin<'link>(
             // Everything the script did NOT name still deduplicates, which
             // is what keeps an `INSERT` script's ordinary `.rodata` from
             // growing by every duplicated string in the link.
-            //
-            // Gate on the SHF_MERGE flag before fetching the section bytes and
-            // relocations: is_mergeable needs them, but only ~1% of sections
-            // are mergeable, and `&&` short-circuits, so the other 99% skip the
-            // section_bytes hashmap lookup and the relas_for slice build.
+            // The SHF_MERGE test comes first so the rest skip fetching
+            // section bytes and relocations.
             if !relocatable
                 && !matches!(script_place, Some(bald_script_sections::Place::Into { .. }))
                 && shdr.sh_flags & SHF_MERGE != 0
@@ -186,18 +167,10 @@ pub(super) fn bin<'link>(
             // synthetic note built below.
             if is_gnu_property_section(in_name) {
                 property_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
-                file_placements[shndx] = Placement {
-                    out_sec: DROPPED,
-                    offset: 0,
-                };
                 continue;
             }
             if is_riscv_attributes_section(in_name, obj.e_machine) {
                 riscv_attribute_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
-                file_placements[shndx] = Placement {
-                    out_sec: DROPPED,
-                    offset: 0,
-                };
                 continue;
             }
             if !relocatable && is_eh_frame_section(in_name) {
@@ -210,14 +183,11 @@ pub(super) fn bin<'link>(
             }
             // A relocatable output is an input to a later link, and every
             // input section name it collapses is granularity that link can
-            // never get back. GNU ld merges only exactly-equal names in -r,
-            // so `.text.dead_alpha` stays its own section and a later
-            // --gc-sections can still drop it; collapsing it into `.text`
-            // fused the live and dead functions into one indivisible blob and
-            // the final link kept all of them. `--relocatable-merge-sections`
-            // asks for the final link's names anyway, as mold does: a
-            // mergeable section keeps its own, or on `.rodata.*` the name of
-            // its record class, which is what the final link merges by.
+            // never get back (a later --gc-sections could no longer drop
+            // `.text.dead` alone). GNU ld merges only exactly-equal names in
+            // -r. `--relocatable-merge-sections` asks for the final link's
+            // names anyway, as mold does: a mergeable section keeps its own,
+            // or on `.rodata.*` the name of its record class.
             let mut name = if !relocatable {
                 orphan_output_name(obj.name, in_name, opts.keep_text_section_prefix)
             } else if !opts.relocatable_merge_sections {
@@ -247,16 +217,10 @@ pub(super) fn bin<'link>(
             }
             let init_name = output_name_from(obj.name, in_name);
             if init_name == b".init_array" || init_name == b".fini_array" {
-                // A relocatable output is an input to a later link, and the
-                // number in `.init_array.00101` is that link's sort key.
-                // Collapsing the suffix here spends it: the entries keep
-                // their order among themselves and lose it against every
-                // other object, so a two-stage build initializes in the
-                // wrong order, still links, and still runs. GNU ld keeps
-                // each priority section distinct in `-r` output for exactly
-                // this reason. Only the final link may collapse them — or a
-                // `-r` asked to merge by name, whose merged array must then
-                // be sorted here.
+                // The number in `.init_array.00101` is a later link's sort
+                // key, so `-r` keeps each priority section distinct, as GNU
+                // ld does. Only the final link collapses them, or a `-r`
+                // asked to merge by name, whose merged array is sorted here.
                 if (!relocatable || opts.relocatable_merge_sections) && script.is_none() {
                     priority_inputs.push(InputSectionId::from_usize_unchecked(file_idx, shndx));
                 }
@@ -269,9 +233,7 @@ pub(super) fn bin<'link>(
             // the script did not name; without one it is what ld's built-in
             // script does not name, which is the same question asked of a
             // script nobody wrote down.
-            // Lazily, because answering it means walking the default
-            // script's name table and nothing else on the link needs the
-            // answer: the flag is off in every ordinary one.
+            // Lazy: answering walks the default script's name table.
             let orphan = || {
                 if script.is_some() {
                     script_place.is_none()
@@ -292,12 +254,9 @@ pub(super) fn bin<'link>(
             // contributor has file contents.
             osec.flags |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
             if relocatable {
-                // Everything else a contributor declared travels too. Dropping
-                // SHF_MERGE|SHF_STRINGS and the entsize left `.rodata.str1.8`
-                // looking like plain data, so the final link could no longer
-                // merge the strings a staged bundle had duplicated — 90 bytes
-                // of `.rodata` where GNU ld's partial yielded 53, and no way
-                // to recover it downstream.
+                // Everything else a contributor declared travels too, so the
+                // final link can still merge, e.g., SHF_MERGE|SHF_STRINGS
+                // sections with their entsize.
                 osec.flags |= shdr.sh_flags;
                 osec.entsize = osec.entsize.max(shdr.sh_entsize);
             }
@@ -305,8 +264,7 @@ pub(super) fn bin<'link>(
                 osec.sh_type = shdr.sh_type;
             }
             let (sec_size, align) = obj.section_geometry(shndx);
-            // riscv relaxation removes bytes from this section; its output is
-            // that much shorter (zero for every non-relaxed section).
+            // Bytes relaxation deleted (zero for non-relaxed sections).
             let sec_size =
                 sec_size - deletions.total(InputSectionId::from_usize_unchecked(file_idx, shndx));
             if !align.is_power_of_two() {

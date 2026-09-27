@@ -8,21 +8,16 @@ use bald_elf::SHT_NOBITS;
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId};
 use bald_layout_bin_chunks::SecClass;
-use bald_layout_bin_classify::FileBin;
-use bald_layout_bin_classify::PreClass;
-use bald_layout_bin_classify::classify_file;
-use bald_layout_bin_classify::pack_file;
+use bald_layout_bin_classify::{FileBin, PreClass, classify_file, pack_file};
 use bald_layout_bin_merge_dedup::{PreDedup, record_and_dedup};
-use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
+use bald_layout_bin_merge_scan::{
+    scan_merge_sections_dispatch, scan_merge_sections_dispatch_pipelined,
+};
 use bald_layout_bin_names::{incremental_pad_eligible, incremental_slot};
 use bald_layout_bin_script::{Contrib, apply_script_order};
 use bald_layout_bin_types::BinCore;
 use bald_layout_merge_types::OutputSectionId;
-use bald_layout_placement::DROPPED;
-use bald_layout_placement::Deletions;
-use bald_layout_placement::EH_FRAME_SEC;
-use bald_layout_placement::MERGE_SEC;
-use bald_layout_placement::Placement;
+use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_script_types::OutSecs;
 
 use crate::{BinOptions, MergePreparation};
@@ -54,19 +49,14 @@ pub(super) fn bin<'link>(
     let mut priority_inputs = Vec::new();
     let mut link_order_inputs = Vec::new();
     let mut link_warnings = Vec::new();
-    // --- Parallel binning. Pass A classifies every file independently,
-    // packing placed sections into per-file, per-output-name chunks with
-    // relative offsets. Pass B is a cheap serial fold in command-line
-    // order — intern each chunk's name, merge flags, align the chunk base
-    // — so output-section numbering and every offset are identical to a
-    // fully serial walk. Pass C scatters the final placements per file.
-    // A pre-computed classification (overlapped with resolve in main)
-    // is only valid for the un-relaxed, un-gc'd first layout pass —
-    // callers pass None otherwise.
+    // Pass A classifies every file independently, packing placed sections
+    // into per-file, per-output-name chunks with relative offsets. Pass B is
+    // a cheap serial fold in command-line order, so output-section numbering
+    // and every offset are identical to a fully serial walk. Pass C scatters
+    // the final placements per file.
     let file_bins: Vec<&'link mut FileBin<'link>> = match pre {
-        // Pre-pass computed earlier (overlapped with resolve); only the
-        // cheap chunk packing runs here, against the CURRENT discard
-        // masks — which may now include gc-sections' additions.
+        // Classified earlier; only the packing runs here, against the
+        // current discard masks, which may include gc-sections' additions.
         Some(p) => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
             let pf = p.per_file[fi];
             pack_file(
@@ -96,11 +86,9 @@ pub(super) fn bin<'link>(
     };
     let stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
 
-    // Merge inputs are known as soon as classification is (deterministic
-    // file order), so the heavy merge-section scan can run CONCURRENTLY
-    // with the serial chunk fold below — the fold reads none of it, and
-    // draining the workers through a serial stretch was measured idle
-    // time on every -g link.
+    // Merge inputs are known as soon as classification is, so the heavy
+    // merge-section scan can run concurrently with the serial chunk fold
+    // below, which reads none of it.
     for (fi, fb) in file_bins.iter().enumerate() {
         let file = FileId::from_usize_unchecked(fi);
         for &shndx in fb.merge_secs {
@@ -130,23 +118,15 @@ pub(super) fn bin<'link>(
 
     // Serial fold: chunk bases, in file order. Chunk names are the
     // canonical `output_name` constants for almost every section, so a
-    // pointer-identity cache resolves repeat names without touching
-    // the by_name hash map — with thousands of files, hashing the same
-    // dozen names per file was several percent of the link. The cache
-    // is a fixed direct-mapped table, NOT a growing list: non-canonical
-    // names (`.debug_*`, `.comment`, ...) have a distinct pointer per
-    // file that never recurs, and appending each one made the old
-    // linear scan quadratic — 15% of a 300-file C++ -g link.
-    let mut sec_cache: [(usize, usize, OutputSectionId); SEC_CACHE_SLOTS] =
-        [(0, 0, OutputSectionId::from_u32(0)); SEC_CACHE_SLOTS];
+    // pointer-identity cache resolves repeat names without hashing them.
+    // It is a fixed direct-mapped table rather than a growing list:
+    // non-canonical names (`.debug_*`, `.comment`, ...) have a distinct
+    // pointer per file that never recurs.
     let mut has_eh_frame = false;
     let mut chunk_places: Vec<&'link [(OutputSectionId, u64)]> = Vec::with_capacity(files.len());
-    let fold = |outsecs: &mut OutSecs,
-                chunk_places: &mut Vec<&'link [(OutputSectionId, u64)]>,
-                property_inputs: &mut Vec<InputSectionId>,
-                riscv_attribute_inputs: &mut Vec<InputSectionId>,
-                has_eh_frame: &mut bool,
-                sec_cache: &mut [(usize, usize, OutputSectionId); SEC_CACHE_SLOTS]| {
+    let mut fold = || {
+        let mut sec_cache: [(usize, usize, OutputSectionId); SEC_CACHE_SLOTS] =
+            [(0, 0, OutputSectionId::from_u32(0)); SEC_CACHE_SLOTS];
         for (fi, fb) in file_bins.iter().enumerate() {
             let chunks = fb.chunks.as_slice();
             let places = storage
@@ -174,7 +154,7 @@ pub(super) fn bin<'link>(
                 osec.size += c.size;
             }
             chunk_places.push(places);
-            *has_eh_frame |= fb.has_eh_frame;
+            has_eh_frame |= fb.has_eh_frame;
             // Side-band inputs, still gathered in deterministic file
             // order (merge inputs were collected before the fold).
             for &shndx in fb.special_secs {
@@ -192,50 +172,24 @@ pub(super) fn bin<'link>(
             }
         }
     };
-    if let Some(MergePreparation::Deduplicated(ps)) = &prescanned_in {
-        // Computed concurrently with the gc mark; both sides derive the
-        // merge-input list identically from the classification pre-pass.
-        // Fragment filtering happens only after this identity check.
-        debug_assert_eq!(ps.merge_inputs, merge_inputs);
-    }
-    let prescanned: Option<PreDedup<'link>>;
-    if let Some(MergePreparation::Skip) = prescanned_in {
-        fold(
-            &mut outsecs,
-            &mut chunk_places,
-            &mut property_inputs,
-            &mut riscv_attribute_inputs,
-            &mut has_eh_frame,
-            &mut sec_cache,
-        );
-        prescanned = None;
-    } else if let Some(MergePreparation::Deduplicated(ps)) = prescanned_in {
-        fold(
-            &mut outsecs,
-            &mut chunk_places,
-            &mut property_inputs,
-            &mut riscv_attribute_inputs,
-            &mut has_eh_frame,
-            &mut sec_cache,
-        );
-        prescanned = Some(ps.dedup);
-    } else {
-        let ((), r) = rayon::join(
-            || {
-                fold(
-                    &mut outsecs,
-                    &mut chunk_places,
-                    &mut property_inputs,
-                    &mut riscv_attribute_inputs,
-                    &mut has_eh_frame,
-                    &mut sec_cache,
-                )
-            },
-            || match prescanned_in {
+    let prescanned: Option<PreDedup<'link>> = match prescanned_in {
+        Some(MergePreparation::Skip) => {
+            fold();
+            None
+        }
+        Some(MergePreparation::Deduplicated(ps)) => {
+            // Computed concurrently with the gc mark from the same
+            // classification, so the merge-input lists must agree.
+            debug_assert_eq!(ps.merge_inputs, merge_inputs);
+            fold();
+            Some(ps.dedup)
+        }
+        pipeline => {
+            let ((), r) = rayon::join(fold, || match pipeline {
                 Some(MergePreparation::Pipeline {
                     loaded_indices,
                     scans,
-                }) => bald_layout_bin_merge_scan::scan_merge_sections_dispatch_pipelined(
+                }) => scan_merge_sections_dispatch_pipelined(
                     storage,
                     cache.read(),
                     files,
@@ -244,13 +198,12 @@ pub(super) fn bin<'link>(
                     scans,
                 ),
                 _ => scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs),
-            },
-        );
-        // Dedup here too: bin_core runs inside resolve's window on
-        // non-gc links, so the whole content half of the merge phase
-        // stays off layout's critical path.
-        prescanned = Some(record_and_dedup(storage, cache, files, &merge_inputs, r?)?);
-    }
+            });
+            // Dedup here too: bin_core runs inside resolve's window on
+            // non-gc links, which keeps it off layout's critical path.
+            Some(record_and_dedup(storage, cache, files, &merge_inputs, r?)?)
+        }
+    };
 
     // Pass C: final placements per file (parallel scatter).
     let placements = files
@@ -268,8 +221,8 @@ pub(super) fn bin<'link>(
                     },
                 )
             });
-            let placement = |_shndx: usize, class: SecClass| match class {
-                SecClass::Dropped | SecClass::Property => Placement {
+            let placement = |class: SecClass| match class {
+                SecClass::Dropped | SecClass::Property | SecClass::RiscvAttrs => Placement {
                     out_sec: DROPPED,
                     offset: 0,
                 },
@@ -279,10 +232,6 @@ pub(super) fn bin<'link>(
                 },
                 SecClass::EhFrame => Placement {
                     out_sec: EH_FRAME_SEC,
-                    offset: 0,
-                },
-                SecClass::RiscvAttrs => Placement {
-                    out_sec: DROPPED,
                     offset: 0,
                 },
                 SecClass::Normal { chunk, rel } => {
@@ -295,11 +244,11 @@ pub(super) fn bin<'link>(
             };
             if let Some(active) = fb.active_secs {
                 for (shndx, _) in active.iter() {
-                    out[shndx] = placement(shndx, fb.classes[shndx]);
+                    out[shndx] = placement(fb.classes[shndx]);
                 }
             } else {
                 for (shndx, &class) in fb.classes.iter().enumerate() {
-                    out[shndx] = placement(shndx, class);
+                    out[shndx] = placement(class);
                 }
             }
             out
@@ -370,9 +319,7 @@ pub(super) fn bin<'link>(
                     out
                 })
                 .collect();
-            // One allocation, one memcpy per file: `flatten().collect()`
-            // cannot know the total and regrows a megabyte-scale buffer
-            // several times on a link this size.
+            // `flatten().collect()` cannot know the total and would regrow.
             let total: usize = per_file.iter().map(|v| v.len()).sum();
             let mut contribs: Vec<Contrib<'link>> = Vec::with_capacity(total);
             for v in &per_file {
