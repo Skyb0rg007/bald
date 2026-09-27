@@ -1,36 +1,39 @@
 # Environment configuration
 
-Bald snapshots its environment once per process in the dependency-free
-bald-env crate. Linker phases consume typed accessors; they do not parse
-environment variables themselves. Command-line options remain preferable
-where one exists.
+The dependency-free `bald-env` crate snapshots the core controls once per
+process, and linker phases use its typed accessors. Prefer a command-line
+option where one exists.
 
 ## Supported controls
 
 | Variable | Values | Effect |
 |---|---|---|
-| BALD_CACHE | unset, 0/off, or a path | Uses the default per-output cache, disables caching, or selects a shared cache. |
-| RAYON_NUM_THREADS | positive integer | Overrides automatic worker-pool sizing when --threads is absent. |
+| `BALD_CACHE` | unset, `0`/`off`, or a path | Uses the default per-output cache, disables caching, or selects a shared cache. |
+| `RAYON_NUM_THREADS` | positive integer | Overrides automatic worker-pool sizing when `--threads` is absent. |
+| `BALD_LTO_ADAPTER` | path | Selects the LLVM LTO adapter, like `--lto-adapter=PATH` (see [the adapter](crates/bald-llvm-lto-adapter/README.md)). |
+| `BALD_LARGE_PAGES` | `0` | Windows only: disables large-page allocation. |
 
 ## Routing capture
 
-BALD_ROUTE_DIR=directory enables workload-record capture. A collector may
-attach an opaque nonempty label with BALD_ROUTE_WORKLOAD_ID. Capture does not
-change the automatic routing policy.
+`BALD_ROUTE_DIR=directory` enables workload-record capture;
+`BALD_ROUTE_WORKLOAD_ID` attaches an opaque nonempty label. Capture does not
+change the routing policy. See [routing/README.md](routing/README.md).
 
-| Variable | Values |
-|---|---|
-| BALD_ROUTE_WORKLOAD_ID | Opaque nonempty label. |
+## Private handshakes
 
-## Private subprocess handshakes
+These are implementation details, listed so the inventory is complete. They
+are not user configuration.
 
-The following names are implementation details exchanged with Bald's GCC LTO
-make wrapper or its integration tests. They are inventoried here so the
-environment surface is complete, but they are intentionally not user
-configuration.
+- `BALD_INTERNAL_GCC_MAKE_ROUTE`: passed from Bald to its GCC LTO make
+  wrapper.
+- `BALD_PATH`: set by `bald -run` for its preloaded shim.
+- `BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE`: overrides the AArch64 branch range
+  in integration tests.
 
-- BALD_INTERNAL_GCC_MAKE_WRAPPER
-- BALD_INTERNAL_GCC_MAKE_REAL
-- BALD_INTERNAL_GCC_CRITICAL_CPUS
-- BALD_INTERNAL_GCC_OTHER_CPUS
-- BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE
+## Test-only variables
+
+Test suites read `BALD_MOLD`, `BALD_TEST_CLANG`, `BALD_TEST_LTO_ADAPTER`,
+`BALD_TEST_LTO_LIBRARY`, `BALD_TEST_WASM_METADATA_BACKEND`,
+`BALD_REQUIRE_LLVM_MC` and `BALD_REQUIRE_PE_LTO` to locate or require
+optional tools. `BALD_TEST_CONFIGURED_RUNTIME_CHILD` and
+`BALD_TEST_LARGE_PAGE_BACKOFF_CHILD` mark test subprocesses.
