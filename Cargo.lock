@@ -2425,6 +2425,8 @@ dependencies = [
  "bald-elf",
  "bald-input-types",
  "bald-layout-merge-types",
+ "bald-parallel-write",
+ "rayon",
  "rustc-hash",
 ]
 

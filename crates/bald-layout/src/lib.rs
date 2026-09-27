@@ -934,12 +934,7 @@ fn finish<'link>(
     // folded placement with its representative's, so address assignment,
     // symbol values, and the symtab writers need no fold awareness at all.
     // Representatives are never themselves folded, so order is free.
-    for fold in inputs.folds {
-        let removed = fold.removed();
-        let representative = fold.representative();
-        let rep = bin.placements[representative.file().index()][representative.section().index()];
-        bin.placements[removed.file().index()][removed.section().index()] = rep;
-    }
+    bald_layout_placement::apply_folds(&mut bin.placements, inputs.folds);
     assign_addresses(
         bald_layout_assign::AssignInputs {
             storage: inputs.storage,
