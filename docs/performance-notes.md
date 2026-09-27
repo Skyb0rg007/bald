@@ -85,6 +85,17 @@ non-allocated tables use) was tried: a third of Chrome debug's allocated
 relocations belong to discarded copies (21.6M records; a quarter on Chrome
 release, 36% on Clang debug). Expand and extract allocated 840 MB less and
 extract fell from about 320 to 285 ms, but relocation scanning and the writer
-then decoded the winners and layout rose from about 230 to 340 ms. Keep
-eager decoding; a separate decode pass after COMDAT dedup is the remaining
-option.
+then decoded the winners and layout rose from about 230 to 340 ms. A
+separate parallel decode pass for the winners, run beside resolution after
+COMDAT dedup, was worse still: resolve rose by about 130 ms while extract and
+layout each fell by about 15. Decoding at parse reads the table while the
+object's bytes are hot; decoding later re-reads cold tables and faults fresh
+arena pages. Keep eager decoding.
+
+Other Chrome debug input-phase experiments, measured the same way:
+
+| Candidate | Observation | Decision |
+|---|---|---|
+| Skip `lazy.retain` when no table is deferred yet | extract 312-332 ms against 314-318 ms | Keep; the hot line is store misses on the per-section slot |
+| Read cutoff 64 or 256 KiB instead of 16 KiB at 4 GiB of input, after removing `MADV_RANDOM` | Chrome debug x86-64 1.005 and 1.136, arm64 reused 1.079 and 1.224 | Keep 16 KiB |
+| A process-wide mutex around each input `mmap` | expand 418-438 ms against 250-288 ms | Keep the kernel's own `mmap_lock` serialization |
