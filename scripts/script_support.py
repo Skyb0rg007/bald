@@ -39,9 +39,9 @@ def tool_version(tool: Path) -> str:
     return completed.stdout.splitlines()[0]
 
 
-def sha256_file(path: Path) -> str:
+def sha256_file(path: str | os.PathLike[str]) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as source:
+    with open(path, "rb") as source:
         for block in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
@@ -57,17 +57,6 @@ def load_one_route_record(record_directory: Path):
     if len(paths) != 1:
         raise RuntimeError(f"expected one route record in {record_directory}")
     return load_json(paths[0])
-
-
-def load_new_route_record(directory: Path, before: set[Path], workload_id: str):
-    matches = []
-    for path in set(directory.glob("route-*.json")) - before:
-        record = load_json(path)
-        if record.get("workload_id") == workload_id:
-            matches.append(record)
-    if len(matches) != 1:
-        raise RuntimeError(f"{workload_id}: expected one record, got {len(matches)}")
-    return matches[0]
 
 
 def verify_fixed_route_host() -> None:
