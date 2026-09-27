@@ -53,3 +53,21 @@ decide or its filesystem-probe budget is exhausted.
 A pure bump allocator reduced allocation instructions but lost memory reuse
 and touched more cold pages. The magazine allocator combines bump allocation
 with size-class free lists; compare end-to-end links when changing it.
+
+## Chrome-scale links (2026-09-27)
+
+Measured on the Mold README corpus, 96-thread EPYC, ext4, default fork mode,
+paired rounds; ratios are candidate/current.
+
+| Candidate | Observation | Decision |
+|---|---|---|
+| Read cutoff 512 KiB or 1 MiB instead of 256 KiB below 4 GiB of input | 11 release links: 512 KiB geomean 0.988, 1 MiB about 1.02; 16-round recheck of the best 512 KiB rows 0.991-1.009 | Keep 256 KiB |
+| Read cutoff 64, 16 or 4 KiB on Chrome release | 1.04, 1.10, 1.20 | Keep reading medium inputs |
+| Explicit `--threads` 40/48/64 on Chrome release | 1.057-1.069 against the automatic policy over 12 rounds (an 8-round run had suggested the opposite) | Keep the automatic policy |
+
+With `--stats` and Mold's `--perf` on Chrome release with a reused output,
+the totals match (about 660 ms). Mold spends about 211 ms reading, parsing
+and resolving, against about 310 ms for Bald's expand, extract and resolve;
+Bald recovers that in GC, ICF and layout (242 against about 306 ms) and in
+writing (90 against 139 ms). ICF is about 115 ms, of which the dependency
+graph build is 15 ms and the refinement rounds 12 ms.
