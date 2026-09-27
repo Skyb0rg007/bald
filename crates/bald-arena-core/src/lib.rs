@@ -1,4 +1,7 @@
+use std::cell::Cell;
 use std::mem::size_of;
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
 
 // Rust slices may not describe more than `isize::MAX` bytes. Leave enough
 // headroom for the arena's eight-byte bump alignment as well.
@@ -60,24 +63,22 @@ pub struct Owned<T> {
 /// still deliberately retain the whole owner at its one-shot process boundary.
 #[derive(Clone)]
 pub struct StorageOwner {
-    // Keep the hot arena discriminator beside the Arc. Reaching through the
-    // Arc for every bump allocation added an otherwise unnecessary dependent
-    // load on the parser's hottest allocation path.
+    // Kept beside the Arc to avoid a dependent load on every bump allocation.
     id: usize,
-    arena_counter: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
-    inner: std::sync::Arc<StorageOwnerInner>,
+    arena_counter: Option<Arc<AtomicUsize>>,
+    inner: Arc<StorageOwnerInner>,
 }
 
 pub struct StorageOwnerInner {
-    owned: std::sync::atomic::AtomicPtr<OwnedHeader>,
+    owned: AtomicPtr<OwnedHeader>,
     name_hash: bald_input_name::NameHashContext,
     one_shot: bool,
-    mappings: std::sync::atomic::AtomicPtr<Mapping>,
+    mappings: AtomicPtr<Mapping>,
 }
 
 impl StorageOwner {
-    pub fn downgrade(&self) -> std::sync::Weak<StorageOwnerInner> {
-        std::sync::Arc::downgrade(&self.inner)
+    pub fn downgrade(&self) -> Weak<StorageOwnerInner> {
+        Arc::downgrade(&self.inner)
     }
 
     pub fn new() -> Self {
@@ -94,26 +95,23 @@ impl StorageOwner {
     }
 
     /// Attach opt-in arena accounting to this link owner.
-    pub fn with_arena_counter(
-        mut self,
-        counter: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    ) -> Self {
+    pub fn with_arena_counter(mut self, counter: Arc<AtomicUsize>) -> Self {
         self.arena_counter = Some(counter);
         self
     }
 
     fn with_policy(one_shot: bool) -> Self {
-        static NEXT_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
-        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         assert_ne!(id, 0, "link-storage identifier overflow");
         Self {
             id,
             arena_counter: None,
-            inner: std::sync::Arc::new(StorageOwnerInner {
-                owned: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+            inner: Arc::new(StorageOwnerInner {
+                owned: AtomicPtr::new(std::ptr::null_mut()),
                 name_hash: bald_input_name::NameHashContext::default(),
                 one_shot,
-                mappings: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+                mappings: AtomicPtr::new(std::ptr::null_mut()),
             }),
         }
     }
@@ -137,19 +135,14 @@ impl StorageOwner {
     pub fn retain_mapping(&self, mapping: Mapping) -> &Mapping {
         let mapping = self.retain(mapping);
         let pointer = mapping as *const Mapping as *mut Mapping;
-        let mut head = self
-            .inner
-            .mappings
-            .load(std::sync::atomic::Ordering::Relaxed);
+        let mut head = self.inner.mappings.load(Ordering::Relaxed);
         loop {
-            mapping
-                .next
-                .store(head, std::sync::atomic::Ordering::Relaxed);
+            mapping.next.store(head, Ordering::Relaxed);
             match self.inner.mappings.compare_exchange_weak(
                 head,
                 pointer,
-                std::sync::atomic::Ordering::Release,
-                std::sync::atomic::Ordering::Relaxed,
+                Ordering::Release,
+                Ordering::Relaxed,
             ) {
                 Ok(_) => return mapping,
                 Err(actual) => head = actual,
@@ -176,10 +169,7 @@ impl StorageOwner {
         assert!(self.is_one_shot());
         let mut chunks = Vec::new();
         let mut bytes = 0usize;
-        let mut next = self
-            .inner
-            .mappings
-            .load(std::sync::atomic::Ordering::Acquire);
+        let mut next = self.inner.mappings.load(Ordering::Acquire);
         while !next.is_null() {
             // SAFETY: this owner's retained mapping records are stable and live.
             let mapping = unsafe { &*next };
@@ -190,7 +180,7 @@ impl StorageOwner {
                     (mapping.size - offset).min(128 << 20),
                 ));
             }
-            next = mapping.next.load(std::sync::atomic::Ordering::Relaxed);
+            next = mapping.next.load(Ordering::Relaxed);
         }
         let heap = heap.filter(|(start, end)| end.saturating_sub(*start) >= 256 << 20);
         let total = bytes.saturating_add(heap.map_or(0, |(start, end)| end - start));
@@ -219,7 +209,7 @@ impl StorageOwner {
         }));
         // SAFETY: `node` is exclusively owned until its header is published.
         let header = unsafe { &raw mut (*node).header };
-        let mut head = self.inner.owned.load(std::sync::atomic::Ordering::Relaxed);
+        let mut head = self.inner.owned.load(Ordering::Relaxed);
         loop {
             // SAFETY: no other thread can reach `header` before the successful
             // compare-exchange publishes it.
@@ -227,8 +217,8 @@ impl StorageOwner {
             match self.inner.owned.compare_exchange_weak(
                 head,
                 header,
-                std::sync::atomic::Ordering::Release,
-                std::sync::atomic::Ordering::Relaxed,
+                Ordering::Release,
+                Ordering::Relaxed,
             ) {
                 Ok(_) => break,
                 Err(actual) => head = actual,
@@ -248,9 +238,7 @@ impl Default for StorageOwner {
 
 impl Drop for StorageOwnerInner {
     fn drop(&mut self) {
-        let mut node = self
-            .owned
-            .swap(std::ptr::null_mut(), std::sync::atomic::Ordering::Acquire);
+        let mut node = self.owned.swap(std::ptr::null_mut(), Ordering::Acquire);
         while !node.is_null() {
             // SAFETY: exclusive `&mut self` prevents concurrent publication;
             // every node belongs to this list and carries its exact drop fn.
@@ -263,39 +251,31 @@ impl Drop for StorageOwnerInner {
     }
 }
 
-/// A thread-local bump arena handing out link-owned, 8-byte-aligned ranges.
-/// Archive members are only 2-byte aligned, so each object's small structural
-/// tables (headers/symbols/relocations) must be copied to a naturally-aligned
-/// buffer before we can `Pod`-cast them. A busy link copies ~10k such tables;
-/// giving each its own heap allocation meant ~10k allocator round-trips. Bumping
-/// from a few large retained blocks instead keeps the copy volume identical while
-/// collapsing the allocation count to a handful per thread. Parsing runs under
-/// rayon, so the arena is thread-local; `StorageOwner` retains and eventually
-/// releases its blocks.
-/// Interior mutability via two `Cell` bump pointers rather than a
-/// `RefCell<&mut [u8]>`: the arena is on the per-file hot path (~10 allocs
-/// per input file), and the borrow-flag bookkeeping plus the take/split_at
-/// slice reconstruction measured ~50 instructions per call — for a pointer
-/// bump. `Cell<*mut u8>` gets the fast path down to load/compare/store.
 #[cfg(target_os = "linux")]
 mod exit;
 
+/// A thread-local bump arena handing out link-owned, 8-byte-aligned ranges.
+/// Archive members are only 2-byte aligned, so each object's structural
+/// tables must be copied to an aligned buffer before being `Pod`-cast; bumping
+/// from a few large blocks replaces thousands of heap allocations.
+/// `StorageOwner` retains and eventually releases the blocks. The bump
+/// pointers are plain `Cell`s because this is on the per-file hot path.
 pub struct AlignArena {
     /// Link owner whose block `cur..end` belongs to. A new link resets these
     /// pointers before allocating, so sequential in-process links cannot
     /// write into a previous owner's storage.
-    owner: std::cell::Cell<usize>,
+    owner: Cell<usize>,
     /// Next free byte of the current block. Always 8-aligned; dangling (not
     /// null — zero-length allocs return it as a slice pointer) at startup.
-    cur: std::cell::Cell<*mut u8>,
+    cur: Cell<*mut u8>,
     /// One past the end of the current block.
-    end: std::cell::Cell<*mut u8>,
+    end: Cell<*mut u8>,
     /// Destructor chain for values allocated from the current block. Compact
     /// arenas give every worker its own head, so linking a value is a plain
     /// worker-local pointer update rather than a contended atomic operation.
-    drops: std::cell::Cell<*const DropHead>,
+    drops: Cell<*const DropHead>,
     /// Blocks this arena has mapped for its owner; sizes the next block.
-    blocks: std::cell::Cell<u32>,
+    blocks: Cell<u32>,
 }
 
 impl AlignArena {
@@ -303,23 +283,19 @@ impl AlignArena {
         self.owner.get() == storage.id
     }
 
-    /// Block size: one transparent huge page. Input bytes stream through this
-    /// arena (small files are read into it — see `mmap_input`), so the write
-    /// traffic is megabytes per link; with 4 KiB pages every block cost ~500
-    /// anonymous page faults under memcpy. A 2 MiB-aligned, MADV_HUGEPAGE
-    /// block takes a single fault instead (when THP is available; otherwise
-    /// it degrades to ordinary pages with no correctness impact).
+    /// Block size: one transparent huge page, so small input files read into
+    /// the arena fault once per block rather than once per 4 KiB page.
     const BLOCK: usize = 2 * 1024 * 1024;
     /// Largest block growth step: 2 MiB << 4 = 32 MiB.
     const MAX_BLOCK_SHIFT: u32 = 4;
     pub const fn new() -> Self {
         let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
         AlignArena {
-            owner: std::cell::Cell::new(0),
-            cur: std::cell::Cell::new(dangling),
-            end: std::cell::Cell::new(dangling),
-            drops: std::cell::Cell::new(std::ptr::null()),
-            blocks: std::cell::Cell::new(0),
+            owner: Cell::new(0),
+            cur: Cell::new(dangling),
+            end: Cell::new(dangling),
+            drops: Cell::new(std::ptr::null()),
+            blocks: Cell::new(0),
         }
     }
 
@@ -347,7 +323,7 @@ impl AlignArena {
         let len = validate_arena_size(len);
         self.select(storage);
         if let Some(counter) = &storage.arena_counter {
-            counter.fetch_add(len, std::sync::atomic::Ordering::Relaxed);
+            counter.fetch_add(len, Ordering::Relaxed);
         }
         let need = rounded_valid_arena_size(len);
         let cur = self.cur.get();
@@ -376,10 +352,9 @@ impl AlignArena {
         len: usize,
         need: usize,
     ) -> &'link mut [u8] {
-        // Each block costs an mmap, alignment trims and advice, all under
-        // the process-wide mmap_lock that every other worker's page faults
-        // wait on. Double a busy arena's blocks up to 32 MiB: a 19k-input
-        // link mapped ~1,000 2 MiB blocks. Untouched tails cost no memory.
+        // Each block costs mmap/munmap/madvise calls under the process-wide
+        // mmap_lock, so a busy arena doubles its block size up to 32 MiB.
+        // Untouched tails cost no memory.
         let blocks = self.blocks.get();
         self.blocks.set(blocks.saturating_add(1));
         let block_size = Self::BLOCK << blocks.min(Self::MAX_BLOCK_SHIFT);
@@ -431,25 +406,17 @@ impl AlignArena {
         // StorageOwner destruction cannot run until all storage borrows end.
         unsafe {
             let head = &*head;
-            (*record).next = head.0.load(std::sync::atomic::Ordering::Relaxed);
-            head.0.store(record, std::sync::atomic::Ordering::Relaxed);
+            (*record).next = head.0.load(Ordering::Relaxed);
+            head.0.store(record, Ordering::Relaxed);
         }
     }
 
     /// Shrink the most recent `alloc` to `used` bytes, merging the tail back
-    /// into the free region. Lets a file read reserve pessimistically and
-    /// keep only what it filled — the copy a staging buffer would need
-    /// disappears. `buf` must be the latest allocation with no `alloc` in
-    /// between (checked). `dirtied` is how many bytes from the start the
-    /// caller actually WROTE (a file read's byte count): this is the ONE
-    /// place the bump pointer retreats, and `arena_slice_zeroed`'s entire
-    /// safety story is that every byte the arena hands out is still zero —
-    /// a dirty recycled tail here intermittently fed object-file bytes into
-    /// "zeroed" tables (the long-standing glibc_static_hello flake). Only
-    /// the written-then-recycled range needs scrubbing, though: a file that
-    /// fit its probe (used == dirtied, the overwhelmingly common case)
-    /// recycles bytes the read never touched, and re-zeroing megabytes of
-    /// already-zero tail measured 12% of a 2000-object link.
+    /// into the free region, so a file read can reserve pessimistically.
+    /// `buf` must be the latest allocation (checked). `dirtied` is how many
+    /// bytes from the start the caller wrote: every byte the arena hands out
+    /// must be zero, so the written part of the recycled tail is scrubbed.
+    /// Bytes past `dirtied` are already zero and are not rewritten.
     pub fn shrink_last<'link>(
         &self,
         buf: &'link mut [u8],
@@ -502,19 +469,8 @@ impl AlignArena {
         }
     }
 
-    /// mmap a zeroed block, 2 MiB-aligned and advised MADV_HUGEPAGE so the
-    /// kernel backs it with huge pages on first touch. Alignment is earned by
-    /// over-mapping one huge page and trimming both ends — THP only lands on
-    /// naturally aligned ranges. The block remains mapped until its
-    /// StorageOwner owner is destroyed.
-    /// Ask for transparent huge pages over a 2 MiB-aligned block.
-    ///
-    /// Linux-only: THP is what makes the alignment dance above worth two
-    /// `munmap`s. Darwin has no `madvise` equivalent to opt a mapping in
-    /// (its superpages are an mmap-time request that needs wired memory and
-    /// usually fails), and arm64 already pages at 16 KiB, so the TLB
-    /// pressure this hint relieves is a sixteenth of what it is on x86-64.
-    /// The alignment itself still helps locality, so the caller keeps it.
+    /// Ask for transparent huge pages over a 2 MiB-aligned block. Linux-only:
+    /// Darwin has no `madvise` opt-in, and the alignment alone still helps.
     #[inline]
     #[cfg(unix)]
     fn advise_huge(_addr: *mut libc::c_void, _size: usize) {
@@ -524,6 +480,8 @@ impl AlignArena {
         }
     }
 
+    /// mmap a zeroed block, 2 MiB-aligned (by over-mapping and trimming) so
+    /// THP can back it. The block stays mapped until its owner is destroyed.
     #[cfg(unix)]
     pub fn map_block<'link>(storage: &'link StorageOwner, bytes: usize) -> ArenaBlock<'link> {
         const HUGE: usize = 2 * 1024 * 1024;
@@ -579,19 +537,13 @@ impl AlignArena {
                 };
             }
             let raw_addr = raw as usize;
-            let Some(addr) = raw_addr.checked_next_multiple_of(HUGE) else {
-                libc::munmap(raw, mapping_size);
-                arena_capacity_overflow();
-            };
-            let Some(mapping_end) = raw_addr.checked_add(mapping_size) else {
-                libc::munmap(raw, mapping_size);
-                arena_capacity_overflow();
-            };
-            let Some(used_end) = addr.checked_add(size) else {
-                libc::munmap(raw, mapping_size);
-                arena_capacity_overflow();
-            };
-            let Some(tail) = mapping_end.checked_sub(used_end) else {
+            let trimmed = raw_addr.checked_next_multiple_of(HUGE).and_then(|addr| {
+                let tail = raw_addr
+                    .checked_add(mapping_size)?
+                    .checked_sub(addr.checked_add(size)?)?;
+                Some((addr, tail))
+            });
+            let Some((addr, tail)) = trimmed else {
                 libc::munmap(raw, mapping_size);
                 arena_capacity_overflow();
             };
@@ -641,8 +593,7 @@ impl AlignArena {
             };
         }
         // SAFETY: VirtualAlloc returned a private, writable, demand-zero
-        // allocation of exactly `size` bytes. StorageOwner retains the block.
-        // SAFETY: VirtualAlloc returned this uniquely owned mapping.
+        // allocation of exactly `size` bytes, now owned by the mapping.
         let mapping = storage.retain_mapping(unsafe { Mapping::new(raw.cast::<u8>(), size, 1) });
         ArenaBlock {
             bytes: unsafe { std::slice::from_raw_parts_mut(mapping.address(), mapping.size) },
@@ -656,18 +607,14 @@ pub struct ArenaBlock<'link> {
     pub drops: *const DropHead,
 }
 
-/// One worker's destructor chain.
-///
-/// Publication into a head remains worker-local and uses relaxed operations;
-/// the atomic pointer exists to make the cross-thread ownership contract part
-/// of the representation. `StorageOwner` can therefore carry heads between the
-/// worker that fills an arena and the thread that eventually destroys it
-/// without an ad-hoc `Send`/`Sync` assertion.
-pub struct DropHead(std::sync::atomic::AtomicPtr<ArenaDrop>);
+/// One worker's destructor chain. Publication is worker-local and relaxed;
+/// the atomic pointer only makes the head `Send`/`Sync` so `StorageOwner` can
+/// destroy it from another thread.
+pub struct DropHead(AtomicPtr<ArenaDrop>);
 
 impl DropHead {
     fn new() -> Self {
-        Self(std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()))
+        Self(AtomicPtr::new(std::ptr::null_mut()))
     }
 
     /// # Safety
@@ -675,9 +622,7 @@ impl DropHead {
     pub unsafe fn drain(&self) {
         // SAFETY: StorageOwner is being destroyed, so no arena can still
         // publish records into this head.
-        let mut record = self
-            .0
-            .swap(std::ptr::null_mut(), std::sync::atomic::Ordering::Relaxed);
+        let mut record = self.0.swap(std::ptr::null_mut(), Ordering::Relaxed);
         while !record.is_null() {
             unsafe {
                 let next = (*record).next;
@@ -721,8 +666,8 @@ pub struct Mapping {
     /// AtomicPtr preserves the mapping pointer's provenance while making its
     /// transfer to the final owner explicit. It is loaded only on cold block
     /// installation and destruction paths.
-    address: std::sync::atomic::AtomicPtr<u8>,
-    next: std::sync::atomic::AtomicPtr<Mapping>,
+    address: AtomicPtr<u8>,
+    next: AtomicPtr<Mapping>,
     size: usize,
     drop_heads: Vec<DropHead>,
 }
@@ -736,8 +681,8 @@ impl Mapping {
     /// The caller transfers a live, uniquely owned OS mapping of this size.
     pub unsafe fn new(address: *mut u8, size: usize, heads: usize) -> Self {
         Self {
-            address: std::sync::atomic::AtomicPtr::new(address),
-            next: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+            address: AtomicPtr::new(address),
+            next: AtomicPtr::new(std::ptr::null_mut()),
             size,
             drop_heads: (0..heads).map(|_| DropHead::new()).collect(),
         }
@@ -745,7 +690,7 @@ impl Mapping {
 
     #[inline]
     pub fn address(&self) -> *mut u8 {
-        self.address.load(std::sync::atomic::Ordering::Relaxed)
+        self.address.load(Ordering::Relaxed)
     }
 
     /// # Safety
