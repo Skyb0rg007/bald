@@ -3,15 +3,17 @@ use bald_elf::Arch;
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SymbolSlot};
 use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};
+use rustc_hash::FxHashMap;
 
-use bald_input_fingerprint::*;
+use bald_input_fingerprint::Fingerprint;
 
-/// Patch blob: header (u32 nsec, u32 njobs, u64 masked_shdr_hash,
-/// u64 strtab_hash, u8 incremental, u8 flags+arch, pad to 32), then flags u8[nsec]
-/// (bit0 eligible) pad8, sizes u32[nsec] pad8, sechash u64[nsec],
+/// Patch blob: the header (`PatchBlobHeader`), then flags u8[nsec] (bit0
+/// eligible, bit1 pad) pad8, sizes u32[nsec] pad8, sechash u64[nsec],
 /// winhash u64[nsec], rela_off u32[nsec] pad8 (blob-relative, 0 = no
-/// snapshot), rela_len u32[nsec] pad8, jobs (u32 shndx, u32 pad,
-/// u64 out_off, u64 size), then 8-aligned rela snapshots. Snapshots are
+/// snapshot), rela_len u32[nsec] pad8, symbol sizes u32[nsyms] pad8, symtab
+/// and dynsym slots (u32 input, u32 output), FDEs (u32 in_off, u32 len,
+/// u64 out_off), jobs (u32 shndx, u32 pad, u64 out_off, u64 size), then
+/// 8-aligned rela snapshots. Snapshots are
 /// recorded only for eligible sections under --incremental: the
 /// size-drift patcher needs the OLD relocation records (offsets, infos,
 /// addends) to transplant values, and the old object is gone by then.
@@ -109,26 +111,7 @@ impl PatchBlobHeader {
         let arch_tag = match self.arch {
             Arch::X86_64 => 1,
             Arch::Aarch64 => 2,
-            Arch::Riscv64
-            | Arch::Riscv32
-            | Arch::X86
-            | Arch::Arm
-            | Arch::Sh4
-            | Arch::LoongArch64
-            | Arch::LoongArch32
-            | Arch::Ppc64
-            | Arch::Ppc64V1
-            | Arch::S390x
-            | Arch::Sparc64
-            | Arch::M68k
-            | Arch::Aarch64Be
-            | Arch::ArmBe
-            | Arch::Riscv64Be
-            | Arch::Riscv32Be
-            | Arch::Sh4Be
-            | Arch::Ppc32 => {
-                unreachable!("only x86-64 and aarch64 fingerprints are written")
-            }
+            _ => unreachable!("only x86-64 and aarch64 fingerprints are written"),
         };
         bytes[offset] = self.has_dynsym as u8 | arch_tag << 1;
         offset += 1;
@@ -325,7 +308,7 @@ impl<'a> PatchBlobPlan<'a> {
             buf.get_mut(offset..end)?.copy_from_slice(bytes);
             Some(())
         };
-        let &PatchBlobInputs {
+        let PatchBlobInputs {
             fingerprint: fp,
             jobs,
             symtab_slots,
@@ -333,31 +316,23 @@ impl<'a> PatchBlobPlan<'a> {
             fde_slots,
             incremental,
             data,
-            has_dynsym: _,
-            symtab_off: _,
-            dynsym_off: _,
-        } = &self.input;
+            ..
+        } = self.input;
         let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
         write(buf, 0, &self.header.encode())?;
-        for (i, s) in fp.secs.iter().enumerate() {
-            *buf.get_mut(self.layout.flags.checked_add(i)?)? =
-                s.eligible as u8 | (s.pad as u8) << 1;
-        }
         for (i, section) in fp.secs.iter().enumerate() {
+            *buf.get_mut(self.layout.flags.checked_add(i)?)? =
+                section.eligible as u8 | (section.pad as u8) << 1;
             write(
                 buf,
                 self.layout.sizes.checked_add(i.checked_mul(4)?)?,
                 &(section.body.len as u32).to_le_bytes(),
             )?;
-        }
-        for (i, section) in fp.secs.iter().enumerate() {
             write(
                 buf,
                 self.layout.section_hashes.checked_add(i.checked_mul(8)?)?,
                 &section.sechash.to_le_bytes(),
             )?;
-        }
-        for (i, section) in fp.secs.iter().enumerate() {
             write(
                 buf,
                 self.layout.window_hashes.checked_add(i.checked_mul(8)?)?,
@@ -464,7 +439,7 @@ pub struct PatchBlobView<'a> {
     /// Output file offset of the dynsym (0 = none recorded).
     pub out_dynsym_off: u64,
     /// input symbol index -> output dynsym entry index (exported syms only)
-    pub dynsym_slots: rustc_hash::FxHashMap<SymbolId, DynamicSymbolId>,
+    pub dynsym_slots: FxHashMap<SymbolId, DynamicSymbolId>,
     pub eh_struct_hash: u64,
     pub eh_shndx: Option<SectionId>,
     pub fdes: Vec<FdeBlobRec>,
@@ -472,7 +447,7 @@ pub struct PatchBlobView<'a> {
     /// Blob-relative offset of sym_sizes[0], for commit repairs.
     sym_size_off: usize,
     /// input symbol index -> output symtab entry index
-    pub sym_slots: rustc_hash::FxHashMap<SymbolId, SymbolTableId>,
+    pub sym_slots: FxHashMap<SymbolId, SymbolTableId>,
     pub flags: &'a [u8],
     pub sizes: Vec<u32>,
     sechash_off: usize, // blob-relative offset of sechash[0]
@@ -482,7 +457,7 @@ pub struct PatchBlobView<'a> {
     /// when absent.
     rela_snap: Vec<(u32, u32)>,
     /// shndx -> (out_off, size)
-    pub jobs: rustc_hash::FxHashMap<SectionId, (u64, u64)>,
+    pub jobs: FxHashMap<SectionId, (u64, u64)>,
     blob: &'a [u8],
 }
 
@@ -526,10 +501,9 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     let header = PatchBlobHeader::decode(blob)?;
     let nsec = header.section_count;
     let flags = bald_binary_read::slice(blob, PATCH_BLOB_HEADER_LEN, nsec)?;
-    // Every read below must be inside the blob BEFORE it happens: this
+    // Every read below must be inside the blob before it happens: this
     // decoder runs on an on-disk file where torn writes are a fact of
-    // life, and a bad length field must read as "no cache", never panic
-    // (the coverage-guided fuzzer found exactly that panic here).
+    // life, and a bad length field must read as "no cache", never panic.
     let fits = |o: usize, n: usize| bald_binary_read::range_end(blob, o, n).map(|_| ());
     let mut off = PATCH_BLOB_HEADER_LEN.checked_add(nsec.checked_next_multiple_of(8)?)?;
     let u32_table_len = nsec.checked_mul(4)?;
@@ -573,7 +547,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         .checked_next_multiple_of(8)?;
     let nslots = header.symtab_slot_count;
     fits(off, nslots.checked_mul(8)?)?;
-    let mut sym_slots = rustc_hash::FxHashMap::default();
+    let mut sym_slots = FxHashMap::default();
     for _ in 0..nslots {
         sym_slots.insert(
             SymbolId::from_u32(rd_u32(blob, off)?),
@@ -583,7 +557,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     }
     let ndynslots = header.dynsym_slot_count;
     fits(off, ndynslots.checked_mul(8)?)?;
-    let mut dynsym_slots = rustc_hash::FxHashMap::default();
+    let mut dynsym_slots = FxHashMap::default();
     for _ in 0..ndynslots {
         dynsym_slots.insert(
             SymbolId::from_u32(rd_u32(blob, off)?),
@@ -604,7 +578,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         off += 16;
     }
     let njobs = header.job_count;
-    let mut jobs = rustc_hash::FxHashMap::default();
+    let mut jobs = FxHashMap::default();
     for _ in 0..njobs {
         fits(off, 24)?;
         jobs.insert(
@@ -660,6 +634,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_input_fingerprint::{FileSpan, SecFp, fingerprint};
 
     fn minimal_elf64(shentsize: u16) -> Vec<u8> {
         let mut data = vec![0; 64 + 2 * 64 + 1];

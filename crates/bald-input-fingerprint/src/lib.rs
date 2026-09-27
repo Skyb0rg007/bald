@@ -1,8 +1,14 @@
-use bald_elf::Arch;
+use bald_elf::{
+    Arch, ET_REL, SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_NOBITS,
+    SHT_NOTE, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+};
 
 use bald_binary_read::read_u64_le as rd_u64;
-use bald_elf64_view::SectionHeader;
+use bald_eh_frame_read::{Entry, Format};
+use bald_elf64_view::{Elf64View, SectionHeader};
 use bald_input_types::SectionId;
+
+const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 
 pub fn probe_hash(bytes: &[u8]) -> u64 {
     const PRIME: u64 = 0x0000_0100_0000_01B3;
@@ -49,9 +55,6 @@ pub fn win_range(off: usize, len: usize) -> (usize, usize) {
     )
 }
 
-const SHT_RELA_: u32 = 4;
-const SHT_NOBITS_: u32 = 8;
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FileSpan {
@@ -64,17 +67,10 @@ const _: [(); std::mem::size_of::<(usize, usize)>()] = [(); std::mem::size_of::<
 /// Per-section eligibility for content drift. Ineligible kinds either feed
 /// link decisions bytewise (symtab, strtab, relas, groups, notes, merge
 /// fragments, eh_frame) or are transformed on copy (compressed).
-pub fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8]) -> bool {
-    const SHT_SYMTAB_: u32 = 2;
-    const SHT_STRTAB_: u32 = 3;
-    const SHT_REL_: u32 = 9;
-    const SHT_GROUP_: u32 = 17;
-    const SHT_NOTE_: u32 = 7;
-    const SHF_MERGE_: u64 = 0x10;
-    const SHF_COMPRESSED_: u64 = 0x800;
-    !(matches!(sh_type, SHT_SYMTAB_ | SHT_STRTAB_ | SHT_RELA_ | SHT_REL_ | SHT_GROUP_ | SHT_NOTE_)
+fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8]) -> bool {
+    !(matches!(sh_type, SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_REL | SHT_GROUP | SHT_NOTE)
         || sh_type >= 0x6000_0000 // OS/processor metadata: profiles, address significance, attributes
-        || sh_flags & (SHF_MERGE_ | SHF_COMPRESSED_) != 0
+        || sh_flags & (SHF_MERGE | SHF_COMPRESSED) != 0
         || name == b".eh_frame")
 }
 
@@ -124,14 +120,14 @@ const _: [(); std::mem::size_of::<(u64, Vec<FdeRec>)>()] = [(); std::mem::size_o
 /// anything surprising returns None and the section is treated as opaque
 /// (drift -> full link).
 pub fn eh_records(sec: &[u8]) -> Option<EhRecords> {
-    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    let mut h = FNV_OFFSET;
     let mut fdes = Vec::new();
     for entry in bald_eh_frame_read::records(sec) {
         let record = match entry.ok()? {
-            bald_eh_frame_read::Entry::Terminator { .. } => break,
-            bald_eh_frame_read::Entry::Record(record) => record,
+            Entry::Terminator { .. } => break,
+            Entry::Record(record) => record,
         };
-        if record.format() != bald_eh_frame_read::Format::Dwarf32 {
+        if record.format() != Format::Dwarf32 {
             return None;
         }
         let pos = record.offset();
@@ -185,38 +181,29 @@ pub fn sorted_rela_offsets(rela_bytes: &[u8]) -> Option<Vec<usize>> {
     Some(offs)
 }
 
-pub fn fnv1a_bytes(mut h: u64, bytes: &[u8]) -> u64 {
+fn fnv1a_bytes(mut h: u64, bytes: &[u8]) -> u64 {
     for &b in bytes {
         h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
     }
     h
 }
 
-#[repr(C)]
 struct SectionView {
     sh_type: u32,
     flags: u64,
     body: FileSpan,
 }
 
-const _: [(); std::mem::size_of::<(u32, u64, usize, usize)>()] =
-    [(); std::mem::size_of::<SectionView>()];
-
 #[inline(always)]
-pub fn section_name_or_empty<'a>(
-    view: bald_elf64_view::Elf64View<'a>,
-    section: SectionHeader<'a>,
-) -> &'a [u8] {
+fn section_name_or_empty<'a>(view: Elf64View<'a>, section: SectionHeader<'a>) -> &'a [u8] {
     view.section_name(section).unwrap_or(b"")
 }
 
 /// Checked zero-copy section walk (no ObjectFile). Returns `None` on anything
-/// malformed or non-ET_REL, or on riscv (whose relaxation deletes bytes and
-/// breaks the fixed-slot patch model). The cached
-/// architecture is compared explicitly before any patch judgment, and the
-/// relocation transplant / eh_frame allowlists below are architecture-aware.
+/// malformed, or on an input the fixed-slot patch model cannot handle. The
+/// cached architecture is compared explicitly before any patch judgment.
 pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
-    let view = bald_elf64_view::Elf64View::parse(data).ok()?;
+    let view = Elf64View::parse(data).ok()?;
     let arch = Arch::from_machine(view.machine())?;
     // Not ET_REL, or an architecture the in-place patch path does not
     // handle: riscv and LoongArch relaxation delete bytes, and ELFCLASS32
@@ -224,7 +211,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     // file that is not on disk. ppc64 rewrites instructions around calls and
     // TLS sequences depending on what they reach, which a fixed-slot patch
     // cannot revisit.
-    if view.object_type() != 1
+    if view.object_type() != ET_REL
         || arch.is_riscv()
         || arch.is_loongarch()
         || arch.is_32bit()
@@ -234,30 +221,28 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         return None;
     }
     let shnum = view.section_count();
+    let bytes_of = |span: FileSpan| &data[span.offset..span.offset + span.len];
     let sec_range = |i: usize| -> Option<SectionView> {
         let sh = view.section(i)?;
         let sh_type = sh.section_type();
         // Fixed-record relocation transplant cannot patch variable-length CREL.
         // Fall back to a full link instead of treating relocation bytes as data.
-        if sh_type == 0x4000_0014 {
+        if sh_type == SHT_CREL {
             return None;
         }
-        let flags = sh.flags();
-        if sh_type == SHT_NOBITS_ {
-            return Some(SectionView {
-                sh_type,
-                flags,
-                body: FileSpan { offset: 0, len: 0 },
-            });
-        }
-        let range = sh.file_range(data.len())?;
-        Some(SectionView {
-            sh_type,
-            flags,
-            body: FileSpan {
+        let body = if sh_type == SHT_NOBITS {
+            FileSpan { offset: 0, len: 0 }
+        } else {
+            let range = sh.file_range(data.len())?;
+            FileSpan {
                 offset: range.start,
                 len: range.len(),
-            },
+            }
+        };
+        Some(SectionView {
+            sh_type,
+            flags: sh.flags(),
+            body,
         })
     };
     // The symtab: its strtab's hash, a masked (st_size-zeroed) entry hash,
@@ -268,16 +253,14 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let mut sym_sizes: Vec<u32> = Vec::new();
     for i in 0..shnum {
         let sh = view.section(i)?;
-        if sh.section_type() == 2 {
+        if sh.section_type() == SHT_SYMTAB {
             symtab_idx = Some(SectionId::from_usize_unchecked(i));
             let link = sh.link() as usize;
             if link < shnum {
-                let span = sec_range(link)?.body;
-                strtab_hash = probe_hash(&data[span.offset..span.offset + span.len]);
+                strtab_hash = probe_hash(bytes_of(sec_range(link)?.body));
             }
-            let span = sec_range(i)?.body;
-            let mut h = 0xCBF2_9CE4_8422_2325u64;
-            for e in data[span.offset..span.offset + span.len].chunks_exact(24) {
+            let mut h = FNV_OFFSET;
+            for e in bytes_of(sec_range(i)?.body).chunks_exact(24) {
                 h = fnv1a_bytes(h, &e[0..16]); // name, info, other, shndx, value
                 let size = rd_u64(e, 16)?;
                 sym_sizes.push(size.min(u32::MAX as u64) as u32);
@@ -292,7 +275,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     let mut rela_target: Vec<Option<SectionId>> = vec![None; shnum];
     for (i, target) in rela_target.iter_mut().enumerate() {
         let sh = view.section(i)?;
-        if sh.section_type() == SHT_RELA_ {
+        if sh.section_type() == SHT_RELA {
             let info = sh.info() as usize;
             if info < shnum {
                 rela_for[info] = Some(SectionId::from_usize_unchecked(i));
@@ -304,7 +287,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     for (i, &rela_idx) in rela_for.iter().enumerate() {
         let sh = view.section(i)?;
         let section = sec_range(i)?;
-        let bytes = &data[section.body.offset..section.body.offset + section.body.len];
+        let bytes = bytes_of(section.body);
         let sechash = if section.body.len == 0 {
             0
         } else {
@@ -314,9 +297,8 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         let winhash = if let Some(rela_idx) = rela_idx.filter(|_| section.body.len > 0) {
             let rela_span = sec_range(rela_idx.index())?.body;
             rela = Some(rela_span);
-            let mut h = 0xCBF2_9CE4_8422_2325u64;
-            for o in sorted_rela_offsets(&data[rela_span.offset..rela_span.offset + rela_span.len])?
-            {
+            let mut h = FNV_OFFSET;
+            for o in sorted_rela_offsets(bytes_of(rela_span))? {
                 let (lo, hi) = win_range(o, section.body.len);
                 h = fnv1a_bytes(h ^ (o as u64), &bytes[lo..hi]);
             }
@@ -338,8 +320,8 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
             // verbatim), so this input-side predicate identifies precisely
             // the sections the layout padded to a slot. Size drift is only
             // sound where that slack actually exists.
-            pad: section.sh_type == 1
-                && section.flags & 4 != 0
+            pad: section.sh_type == SHT_PROGBITS
+                && section.flags & SHF_EXECINSTR != 0
                 && section_name_or_empty(view, sh).starts_with(b".text"),
             body: section.body,
             rela,
@@ -351,7 +333,7 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     // hash. Sizes are compared explicitly per section instead; everything
     // else (names, types, flags, links, alignments, entsizes, the section
     // COUNT) must still match exactly.
-    let mut sh = 0xCBF2_9CE4_8422_2325u64;
+    let mut sh = FNV_OFFSET;
     for e in view.section_table_bytes().chunks_exact(64) {
         sh = fnv1a_bytes(sh, &e[0..24]);
         sh = fnv1a_bytes(sh, &e[40..64]);
@@ -364,12 +346,10 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         if section_name_or_empty(view, sh) == b".eh_frame" {
             eh_count += 1;
             let section = sec_range(i)?;
-            if section.sh_type != 1 || section.body.len == 0 {
+            if section.sh_type != SHT_PROGBITS || section.body.len == 0 {
                 continue;
             }
-            if let Some(records) =
-                eh_records(&data[section.body.offset..section.body.offset + section.body.len])
-            {
+            if let Some(records) = eh_records(bytes_of(section.body)) {
                 eh = Some(EhFp {
                     shndx: SectionId::from_usize_unchecked(i),
                     struct_hash: records.struct_hash,
