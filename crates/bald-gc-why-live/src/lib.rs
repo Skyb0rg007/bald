@@ -5,8 +5,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::SHF_ALLOC;
 use bald_gc_pre::{SHF_GNU_RETAIN, is_pinned};
-use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
+use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SymbolId};
 use bald_resolve_types::{Definition, Resolution};
+use bald_version_script::Pattern;
 
 /// `--why-live=<glob>`: the chain of references that kept a symbol in the
 /// output.
@@ -65,11 +66,8 @@ pub fn why_live(
                 continue;
             }
             for rela in obj.relas_for(si)? {
-                let Some(target) = target_of(
-                    fi,
-                    obj,
-                    bald_input_types::SymbolId::from_u32(rela.sym()).index(),
-                ) else {
+                let Some(target) = target_of(fi, obj, SymbolId::from_u32(rela.sym()).index())
+                else {
                     continue;
                 };
                 if target == source || !live(target) {
@@ -91,10 +89,7 @@ pub fn why_live(
                 .map(|s| InputSectionId::new(r.file, s)),
             _ => None,
         });
-    let patterns: Vec<bald_version_script::Pattern> = patterns
-        .iter()
-        .map(|p| bald_version_script::Pattern::parse(p))
-        .collect();
+    let patterns: Vec<Pattern> = patterns.iter().map(|p| Pattern::parse(p)).collect();
     let mut out = Vec::new();
     for global in &resolution.globals {
         if !patterns.iter().any(|p| p.matches(global.name)) {

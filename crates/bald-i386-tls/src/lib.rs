@@ -51,10 +51,13 @@ pub fn relaxable(sec: &[u8], relas: &[Rela], index: usize) -> Option<Call> {
                 .get(start + 1)
                 .is_some_and(|m| m & 0xf8 == 0x80 && m & 7 != 4)
     };
-    let (lea_ok, lea_len) = match (gd, call) {
-        (true, Call::Direct) => (off >= 3 && at(off - 3, &[0x8d, 0x04, 0x1d]), 3),
-        _ => (off >= 2 && base_lea(off - 2), 2),
+    let lea_ok = match (gd, call) {
+        (true, Call::Direct) => off >= 3 && at(off - 3, &[0x8d, 0x04, 0x1d]),
+        _ => off >= 2 && base_lea(off - 2),
     };
+    if !lea_ok {
+        return None;
+    }
     let call_ok = match call {
         Call::Direct => at(off + 4, &[0xe8]) && next.r_offset == (off + 5) as u64,
         Call::Indirect => {
@@ -62,20 +65,21 @@ pub fn relaxable(sec: &[u8], relas: &[Rela], index: usize) -> Option<Call> {
             at(off + 4, &[0xff, 0x90 | base]) && next.r_offset == (off + 6) as u64
         }
     };
-    let ok = lea_ok && call_ok && off >= lea_len;
-    ok.then_some(call)
+    call_ok.then_some(call)
 }
+
+/// `mov %gs:0, %eax`
+const LOAD_TP: [u8; 6] = [0x65, 0xa1, 0, 0, 0, 0];
 
 /// Rewrite a relaxable GD sequence whose relocation field is at `off`:
 /// `%eax` becomes the thread pointer plus `tp_offset` (negative on i386,
 /// whose thread pointer is the end of the TLS block).
 pub fn gd_to_le(dst: &mut [u8], off: usize, call: Call, tp_offset: i32) {
-    const INSN: [u8; 6] = [0x65, 0xa1, 0, 0, 0, 0]; // mov %gs:0, %eax
     let start = match call {
         Call::Direct => off - 3,
         Call::Indirect => off - 2,
     };
-    dst[start..start + 6].copy_from_slice(&INSN);
+    dst[start..start + 6].copy_from_slice(&LOAD_TP);
     dst[start + 6..start + 8].copy_from_slice(&[0x81, 0xc0]); // add $imm32, %eax
     dst[start + 8..start + 12].copy_from_slice(&tp_offset.to_le_bytes());
 }
@@ -84,7 +88,7 @@ pub fn gd_to_le(dst: &mut [u8], off: usize, call: Call, tp_offset: i32) {
 /// block, from which each `R_386_TLS_LDO_32` offset counts.
 pub fn ld_to_le(dst: &mut [u8], off: usize, call: Call, block_size: u32) {
     let start = off - 2;
-    dst[start..start + 6].copy_from_slice(&[0x65, 0xa1, 0, 0, 0, 0]); // mov %gs:0, %eax
+    dst[start..start + 6].copy_from_slice(&LOAD_TP);
     match call {
         // sub $imm32, %eax (short form): 11 bytes in all.
         Call::Direct => {

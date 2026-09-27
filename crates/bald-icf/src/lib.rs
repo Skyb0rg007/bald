@@ -28,6 +28,7 @@ use bald_icf_types::{Cand, Folds, IcfMode};
 use bald_input_types::{FileRef, InputSectionId, SectionFold};
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
+
 pub fn compute(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
@@ -53,8 +54,7 @@ pub fn compute(
     // ".gcc_except_table.<suffix>" per file, keyed by suffix; the bare
     // ".gcc_except_table" (no -ffunction-sections) is unattributable, so
     // its presence makes the file's monolithic ".text" ineligible.
-    let fde_indexes: Vec<Option<bald_icf_candidates::FdeIndex>> =
-        files.par_iter().map(|obj| fde_index(obj)).collect();
+    let fde_indexes: Vec<_> = files.par_iter().map(|obj| fde_index(obj)).collect();
     let lsda_indexes = lsda_indexes(files);
     let context = CandidateContext {
         relocations: RelocationContext {

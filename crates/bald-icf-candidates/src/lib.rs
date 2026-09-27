@@ -1,14 +1,16 @@
+use bald_eh_frame_read::{Entry, Format, records_in};
 use bald_elf::{
     Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, STT_SECTION,
 };
 use bald_elf_abi::Rela;
 use bald_icf_relocations::{field, preserved};
 use bald_icf_types::{Cand, CandidateId, FdeRef, IcfMode, Target, h, merge_fragment};
-use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
+use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId, SymbolId};
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::Hasher;
+
 const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 
 /// Address-significant section set for one file under `safe`: sections
@@ -35,11 +37,7 @@ fn addrsig_sections(obj: &ObjectFile) -> Option<Vec<bool>> {
     }
     Some(sig)
 }
-/// Per-section FDE attribution for one file: walk each .eh_frame section
-/// once, resolve every FDE's pc_begin relocation to its target section.
-/// Files whose .eh_frame does not parse cleanly return None — their
-/// sections are then ineligible (an FDE we cannot attribute could belong
-/// to any of them).
+
 /// A file's FDEs grouped by the section they describe, in record order.
 /// One sorted table replaces a small vector allocation per function.
 pub struct FdeIndex {
@@ -56,6 +54,10 @@ impl FdeIndex {
     }
 }
 
+/// Per-section FDE attribution for one file: each FDE's pc_begin relocation
+/// resolved to its target section. None when .eh_frame does not parse
+/// cleanly — an FDE we cannot attribute could belong to any section, so the
+/// whole file is then ineligible.
 pub fn fde_index(obj: &ObjectFile) -> Option<FdeIndex> {
     let mut map: Vec<(u32, FdeRef)> = Vec::new();
     for (ei, shdr) in obj.sections.iter().enumerate() {
@@ -71,12 +73,12 @@ pub fn fde_index(obj: &ObjectFile) -> Option<FdeIndex> {
             .windows(2)
             .all(|pair| pair[0].r_offset <= pair[1].r_offset);
         let mut cies: FxHashMap<u32, u32> = FxHashMap::default(); // off -> len
-        for entry in bald_eh_frame_read::records_in(bytes, obj.big_endian) {
+        for entry in records_in(bytes, obj.big_endian) {
             let record = match entry.ok()? {
-                bald_eh_frame_read::Entry::Terminator { .. } => break,
-                bald_eh_frame_read::Entry::Record(record) => record,
+                Entry::Terminator { .. } => break,
+                Entry::Record(record) => record,
             };
-            if record.format() != bald_eh_frame_read::Format::Dwarf32 {
+            if record.format() != Format::Dwarf32 {
                 return None; // 64-bit DWARF records: out of scope
             }
             let pos = record.offset();
@@ -154,7 +156,7 @@ pub fn collect_candidates(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
     mode: IcfMode,
-    keep_unique: &rustc_hash::FxHashSet<InputSectionId>,
+    keep_unique: &FxHashSet<InputSectionId>,
 ) -> CandidateLocations {
     let per_file: Vec<Vec<SectionId>> = files
         .par_iter()
@@ -177,12 +179,10 @@ pub fn collect_candidates(
                 .filter(|(si, s)| {
                     // Whole-function .text sections, and under `all` also
                     // whole-object read-only data. The name gates matter:
-                    // .init/.fini are FRAGMENTS the linker concatenates
-                    // positionally — folding crtn.o's .fini epilogue into
-                    // its .init epilogue (byte-identical!) was the first
-                    // thing --icf tried on a real glibc link, and _dl_fini
-                    // jumped into the void. SHF_MERGE data has its own
-                    // fragment-level dedup and stays out.
+                    // .init/.fini are fragments concatenated positionally,
+                    // and crtn.o's .fini epilogue is byte-identical to its
+                    // .init one. SHF_MERGE data has its own fragment-level
+                    // dedup and stays out.
                     let name = obj.section_name(s);
                     let text = (name == b".text" || name.starts_with(b".text."))
                         && s.sh_flags & SHF_EXECINSTR != 0;
@@ -293,7 +293,7 @@ fn relocation_target(
     obj: &ObjectFile,
     rela: &Rela,
 ) -> Option<Target> {
-    let symbol_index = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+    let symbol_index = SymbolId::from_u32(rela.sym()).index();
     let symbol = obj.symbols.get(symbol_index)?;
     let addend = rela.r_addend as u64;
     // Resolve to (file, section, st_value, is_section_symbol), or a stable

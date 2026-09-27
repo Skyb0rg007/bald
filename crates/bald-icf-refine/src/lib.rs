@@ -2,6 +2,7 @@ use bald_elf::{Arch, SHF_EXECINSTR};
 use bald_icf_relocations::{field, preserved};
 use bald_icf_types::{Cand, FdeRef, Target, h, merge_fragment};
 use bald_input_types::{FileRef, ObjectFile, SectionId};
+
 pub fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>], arch: Arch) -> Vec<u32> {
     // First compare actual bytes, relocation metadata and stable targets.
     // Candidate references start in one coarse class and are split below.
@@ -23,12 +24,9 @@ pub fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>], arch: Arch
             candidates[i]
                 .iter()
                 .flat_map(|c| c.targets.iter())
-                .filter_map(|t| {
-                    if let Target::Cand(id, _) = t {
-                        Some(id.index())
-                    } else {
-                        None
-                    }
+                .filter_map(|t| match t {
+                    Target::Cand(id, _) => Some(id.index()),
+                    _ => None,
                 })
         },
         |i, classes| {
@@ -61,19 +59,17 @@ fn streams_equal(
     right_section: SectionId,
     arch: Arch,
 ) -> bool {
-    let (left_bytes, right_bytes) = match (
+    let (Ok(left_bytes), Ok(right_bytes)) = (
         left.section_bytes(left_section.index()),
         right.section_bytes(right_section.index()),
-    ) {
-        (Ok(left), Ok(right)) => (left, right),
-        _ => return false,
+    ) else {
+        return false;
     };
-    let (left_relas, right_relas) = match (
+    let (Ok(left_relas), Ok(right_relas)) = (
         left.relas_for(left_section.index()),
         right.relas_for(right_section.index()),
-    ) {
-        (Ok(left), Ok(right)) => (left, right),
-        _ => return false,
+    ) else {
+        return false;
     };
     if left_bytes.len() != right_bytes.len() || left_relas.len() != right_relas.len() {
         return false;
@@ -305,7 +301,7 @@ mod tests {
         let a = 17;
         let b = 29;
         let addend = h(2, a) ^ h(2, b);
-        // These exact identities collided under the previous Stable(u64) encoding.
+        // Distinct identities whose single-hash encodings collide.
         assert_eq!(h(h(2, a), 0), h(h(2, b), addend));
         assert!(!targets_equal(
             &[],

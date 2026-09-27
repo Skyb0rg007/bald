@@ -9,9 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 /// dependencies must enumerate every node whose class can affect equality.
 /// Hashes must agree for equal signatures; collisions are resolved by equality.
 /// After the first pass, a class needs another comparison only when a
-/// relocation or associated child points
-/// to a node whose class changed. Keep reverse edges and schedule the complete
-/// affected class: visiting only individual affected nodes could split equals.
+/// dependency points to a node whose class changed. Whole affected classes are
+/// rescheduled: visiting only individual affected nodes could split equals.
 pub fn refine_classes<D: Iterator<Item = usize>>(
     mut classes: Vec<u32>,
     dependencies: impl Fn(usize) -> D + Sync,
@@ -446,18 +445,18 @@ mod tests {
             }
             reference = next;
         }
-        let visits = std::sync::atomic::AtomicUsize::new(0);
+        let visits = AtomicUsize::new(0);
         let actual = refine_classes(
             initial,
             |i| dependencies[i].iter().copied(),
             |_, _| {
-                visits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                visits.fetch_add(1, Ordering::Relaxed);
                 0
             },
             equal,
         );
         assert_eq!(actual, reference);
-        assert!(visits.load(std::sync::atomic::Ordering::Relaxed) * 10 < full_visits);
+        assert!(visits.load(Ordering::Relaxed) * 10 < full_visits);
     }
 
     #[test]
