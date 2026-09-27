@@ -124,7 +124,7 @@ struct Claims {
     /// Per claimed handle: the symbols the plugin reported.
     syms: Vec<Vec<PluginSym>>,
     /// Per claimed handle: file contents for get_view.
-    views: Vec<(*const u8, usize)>,
+    views: Vec<*const u8>,
     /// Per claimed handle: name / backing fd / size, for get_input_file.
     /// (LLVMgold demands that callback and re-opens the IR through it.)
     input_names: Vec<CString>,
@@ -212,20 +212,33 @@ fn with_active_claims<R>(f: impl FnOnce(&mut Claims) -> R) -> Option<R> {
     })
 }
 
-fn with_active_added_inputs<R>(f: impl FnOnce(&mut AddedInputs) -> R) -> Option<R> {
+/// Record a string the plugin hands over (a path or library name) in the
+/// active call's added inputs.
+fn add_input(name: *const c_char, add: impl FnOnce(&mut AddedInputs, &str)) -> c_int {
+    if name.is_null() {
+        return LDPS_ERR;
+    }
+    // SAFETY: the plugin supplies a non-null, NUL-terminated string.
+    let Ok(s) = unsafe { CStr::from_ptr(name) }.to_str() else {
+        return LDPS_ERR;
+    };
     with_active_context(|context| {
         // SAFETY: the context contains the live `LtoPlugin::added_inputs`
         // borrow installed for this call; see `with_active_claims`.
-        unsafe { f(&mut *context.added_inputs) }
+        add(unsafe { &mut *context.added_inputs }, s);
+        LDPS_OK
     })
+    .unwrap_or(LDPS_ERR)
 }
 
-fn with_active_hooks<R>(f: impl FnOnce(&mut Hooks) -> R) -> Option<R> {
+fn register_hook(register: impl FnOnce(&mut Hooks)) -> c_int {
     with_active_context(|context| {
         // SAFETY: the context contains the live `LtoPlugin::hooks` borrow
         // installed for this call; see `with_active_claims`.
-        unsafe { f(&mut *context.hooks) }
+        register(unsafe { &mut *context.hooks });
+        LDPS_OK
     })
+    .unwrap_or(LDPS_ERR)
 }
 
 fn ldpv_to_stv(v: c_int) -> u8 {
@@ -240,25 +253,13 @@ fn ldpv_to_stv(v: c_int) -> u8 {
 // --- callbacks the plugin invokes ---------------------------------------------
 
 unsafe extern "C" fn cb_register_claim_file(handler: ClaimFileHook) -> c_int {
-    with_active_hooks(|hooks| {
-        hooks.claim_file = Some(handler);
-        LDPS_OK
-    })
-    .unwrap_or(LDPS_ERR)
+    register_hook(|hooks| hooks.claim_file = Some(handler))
 }
 unsafe extern "C" fn cb_register_all_symbols_read(handler: AllSymbolsReadHook) -> c_int {
-    with_active_hooks(|hooks| {
-        hooks.all_symbols_read = Some(handler);
-        LDPS_OK
-    })
-    .unwrap_or(LDPS_ERR)
+    register_hook(|hooks| hooks.all_symbols_read = Some(handler))
 }
 unsafe extern "C" fn cb_register_cleanup(handler: CleanupHook) -> c_int {
-    with_active_hooks(|hooks| {
-        hooks.cleanup = Some(handler);
-        LDPS_OK
-    })
-    .unwrap_or(LDPS_ERR)
+    register_hook(|hooks| hooks.cleanup = Some(handler))
 }
 
 unsafe extern "C" fn cb_add_symbols(
@@ -325,48 +326,17 @@ unsafe extern "C" fn cb_get_symbols(
 }
 
 unsafe extern "C" fn cb_add_input_file(name: *const c_char) -> c_int {
-    if name.is_null() {
-        return LDPS_ERR;
-    }
-    // SAFETY: the plugin supplies a non-null, NUL-terminated path.
-    let Ok(s) = unsafe { CStr::from_ptr(name) }.to_str() else {
-        return LDPS_ERR;
-    };
-    with_active_added_inputs(|added_inputs| {
-        added_inputs.files.push(PathBuf::from(s));
-        LDPS_OK
-    })
-    .unwrap_or(LDPS_ERR)
+    add_input(name, |added, s| added.files.push(PathBuf::from(s)))
 }
 
 unsafe extern "C" fn cb_add_input_library(name: *const c_char) -> c_int {
-    if name.is_null() {
-        return LDPS_ERR;
-    }
-    // SAFETY: the plugin supplies a non-null, NUL-terminated library name.
-    let Ok(s) = unsafe { CStr::from_ptr(name) }.to_str() else {
-        return LDPS_ERR;
-    };
-    with_active_added_inputs(|added_inputs| {
-        added_inputs.libraries.push(s.to_string());
-        LDPS_OK
-    })
-    .unwrap_or(LDPS_ERR)
+    add_input(name, |added, s| added.libraries.push(s.to_string()))
 }
 
 unsafe extern "C" fn cb_set_extra_library_path(path: *const c_char) -> c_int {
-    if path.is_null() {
-        return LDPS_ERR;
-    }
-    // SAFETY: the plugin supplies a non-null, NUL-terminated path.
-    let Ok(s) = unsafe { CStr::from_ptr(path) }.to_str() else {
-        return LDPS_ERR;
-    };
-    with_active_added_inputs(|added_inputs| {
-        added_inputs.extra_library_paths.push(PathBuf::from(s));
-        LDPS_OK
+    add_input(path, |added, s| {
+        added.extra_library_paths.push(PathBuf::from(s))
     })
-    .unwrap_or(LDPS_ERR)
 }
 
 /// Hand the plugin a real fd + name + size for a claimed handle. LLVMgold
@@ -428,7 +398,7 @@ unsafe extern "C" fn cb_get_view(handle: *mut c_void, viewp: *mut *const c_void)
     let idx = handle as usize;
     with_active_claims(|claims| {
         match claims.views.get(idx) {
-            Some(&(view, _len)) => {
+            Some(&view) => {
                 // SAFETY: viewp is non-null and the input view outlives the plugin.
                 unsafe { *viewp = view.cast::<c_void>() };
                 LDPS_OK
@@ -552,9 +522,6 @@ impl<'link> LtoPlugin<'link> {
                 strings.push(c);
                 Ok(())
             };
-        let push_fn = |tv: &mut Vec<LdPluginTv>, tag, f: usize| {
-            tv.push(LdPluginTv { tag, value: f });
-        };
 
         push_val(&mut tv, LDPT_API_VERSION, 1);
         push_val(&mut tv, LDPT_GNU_LD_VERSION, 23900);
@@ -563,63 +530,35 @@ impl<'link> LtoPlugin<'link> {
         for opt in options {
             push_str(&mut tv, &mut plugin._strings, LDPT_OPTION, opt)?;
         }
-        push_fn(
-            &mut tv,
-            LDPT_REGISTER_CLAIM_FILE_HOOK,
-            cb_register_claim_file as *const () as usize,
-        );
-        push_fn(
-            &mut tv,
-            LDPT_REGISTER_ALL_SYMBOLS_READ_HOOK,
-            cb_register_all_symbols_read as *const () as usize,
-        );
-        push_fn(
-            &mut tv,
-            LDPT_REGISTER_CLEANUP_HOOK,
-            cb_register_cleanup as *const () as usize,
-        );
-        push_fn(
-            &mut tv,
-            LDPT_ADD_SYMBOLS,
-            cb_add_symbols as *const () as usize,
-        );
-        push_fn(
-            &mut tv,
-            LDPT_GET_SYMBOLS,
-            cb_get_symbols as *const () as usize,
-        );
-        push_fn(
-            &mut tv,
-            LDPT_GET_SYMBOLS_V2,
-            cb_get_symbols as *const () as usize,
-        );
-        push_fn(
-            &mut tv,
-            LDPT_ADD_INPUT_FILE,
-            cb_add_input_file as *const () as usize,
-        );
-        push_fn(
-            &mut tv,
-            LDPT_GET_INPUT_FILE,
-            cb_get_input_file as *const () as usize,
-        );
-        push_fn(
-            &mut tv,
-            LDPT_RELEASE_INPUT_FILE,
-            cb_release_input_file as *const () as usize,
-        );
-        push_fn(
-            &mut tv,
-            LDPT_ADD_INPUT_LIBRARY,
-            cb_add_input_library as *const () as usize,
-        );
-        push_fn(
-            &mut tv,
-            LDPT_SET_EXTRA_LIBRARY_PATH,
-            cb_set_extra_library_path as *const () as usize,
-        );
-        push_fn(&mut tv, LDPT_GET_VIEW, cb_get_view as *const () as usize);
-        push_fn(&mut tv, LDPT_MESSAGE, cb_message as *const () as usize);
+        for (tag, callback) in [
+            (
+                LDPT_REGISTER_CLAIM_FILE_HOOK,
+                cb_register_claim_file as *const (),
+            ),
+            (
+                LDPT_REGISTER_ALL_SYMBOLS_READ_HOOK,
+                cb_register_all_symbols_read as *const (),
+            ),
+            (LDPT_REGISTER_CLEANUP_HOOK, cb_register_cleanup as *const ()),
+            (LDPT_ADD_SYMBOLS, cb_add_symbols as *const ()),
+            (LDPT_GET_SYMBOLS, cb_get_symbols as *const ()),
+            (LDPT_GET_SYMBOLS_V2, cb_get_symbols as *const ()),
+            (LDPT_ADD_INPUT_FILE, cb_add_input_file as *const ()),
+            (LDPT_GET_INPUT_FILE, cb_get_input_file as *const ()),
+            (LDPT_RELEASE_INPUT_FILE, cb_release_input_file as *const ()),
+            (LDPT_ADD_INPUT_LIBRARY, cb_add_input_library as *const ()),
+            (
+                LDPT_SET_EXTRA_LIBRARY_PATH,
+                cb_set_extra_library_path as *const (),
+            ),
+            (LDPT_GET_VIEW, cb_get_view as *const ()),
+            (LDPT_MESSAGE, cb_message as *const ()),
+        ] {
+            tv.push(LdPluginTv {
+                tag,
+                value: callback as usize,
+            });
+        }
         tv.push(LdPluginTv {
             tag: LDPT_NULL,
             value: 0,
@@ -672,7 +611,7 @@ impl<'link> LtoPlugin<'link> {
         let cfile_name = CString::new(name)?;
         let idx = self.claims.syms.len();
         self.claims.syms.push(Vec::new());
-        self.claims.views.push((data.as_ptr(), data.len()));
+        self.claims.views.push(data.as_ptr());
         self.claims.claiming = Some(idx);
         // Record the name/fd/size for get_input_file, which the plugin may
         // call from inside claim_file — so publish it before invoking the hook.
@@ -702,22 +641,18 @@ impl<'link> LtoPlugin<'link> {
             self.claims.input_fds[idx] = -1;
             bail!("{name}: LTO plugin claim_file failed ({rc})");
         }
-        // `claimed` is the plugin API's authoritative answer.  LLVMgold does
-        // not necessarily call add_symbols for a valid bitcode module that
-        // contains no externally visible symbols, but it still claims the
-        // file and reads it again during all_symbols_read.  Requiring an
-        // add_symbols callback here misclassified such modules as unclaimed
-        // and, worse, closed the descriptor LLVMgold still owned.
+        // `claimed` is the plugin API's authoritative answer: LLVMgold claims
+        // a bitcode module with no externally visible symbols without calling
+        // add_symbols, and still rereads it during all_symbols_read.
         let is_claimed = claimed != 0;
         let retain =
             is_claimed && matches!(self.input_fd_policy, InputFdPolicy::RetainThroughFinish);
-        if !retain {
-            // Prevent a later get_input_file callback from returning a stale
-            // descriptor number after `fd` is dropped below.
-            self.claims.input_fds[idx] = -1;
-        }
         if retain {
             self._fds.push(fd);
+        } else {
+            // Prevent a later get_input_file callback from returning a stale
+            // descriptor number after `fd` is dropped.
+            self.claims.input_fds[idx] = -1;
         }
         Ok(is_claimed.then_some(idx))
     }
@@ -729,11 +664,7 @@ impl<'link> LtoPlugin<'link> {
     }
 
     /// Move a claimed file's symbol summary into the linker-side resolver.
-    ///
-    /// The plugin owns its original `ld_plugin_symbol` array and supplies it
-    /// again to `get_symbols`; our callback needs only the resolution vector.
-    /// Keeping a second deep copy here therefore duplicated every symbol name
-    /// for the whole LTO link without serving a later callback.
+    /// `get_symbols` needs only the resolution vector, so no copy is kept.
     pub fn take_symbols(&mut self, handle: usize) -> Vec<PluginSym> {
         std::mem::take(&mut self.claims.syms[handle])
     }
@@ -837,8 +768,6 @@ impl Drop for LtoPlugin<'_> {
         }
     }
 }
-
-// --- synthetic resolution objects ---------------------------------------------
 
 #[cfg(test)]
 mod tests {

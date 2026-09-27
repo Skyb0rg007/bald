@@ -39,10 +39,7 @@ fn compatible(table: &[u8], strings: &[u8], producer: &[u8], modules: usize) -> 
     let Ok(actual_producer) = range(table, 4, strings, 1) else {
         return Ok(false);
     };
-    if actual_producer != producer || word(table, 16)? != modules {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(actual_producer == producer && word(table, 16)? == modules)
 }
 
 /// Runtime hints need every name, including format-specific intrinsic entries

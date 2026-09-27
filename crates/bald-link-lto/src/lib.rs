@@ -10,8 +10,7 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
-#[cfg(test)]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bald_args_common::{Input, InputKind};
 #[cfg(all(test, target_os = "linux"))]
@@ -37,9 +36,6 @@ use bald_lto::{
 
 use bald_gcc_lto_discovery::{default_lto_wrapper, default_plugin};
 
-/// Run LTO over the expanded inputs. Returns the rewritten input list and,
-/// when the plugin ran, the live plugin handle (kept so its temp files
-/// survive until the output is written, then cleaned up by the caller).
 /// Symbol names an --exclude-libs archive defined in IR.
 ///
 /// The ordinary check matches the defining file's `archive.a(member.o)` name,
@@ -47,7 +43,7 @@ use bald_gcc_lto_discovery::{default_lto_wrapper, default_plugin};
 /// time the provenance is a temporary file in /tmp and the exclusion silently
 /// stops applying. Recording the names while the members are still
 /// identifiable is what keeps it working across LTO.
-pub type ExcludedLtoSymbols = rustc_hash::FxHashSet<Vec<u8>>;
+pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 
 #[derive(Clone, Copy)]
 pub enum OutputKind {
@@ -80,7 +76,7 @@ impl OutputKind {
 pub struct PluginOptions<'a> {
     pub path: Option<&'a str>,
     pub arguments: &'a [String],
-    pub output: &'a std::path::Path,
+    pub output: &'a Path,
     pub kind: OutputKind,
     pub save_temps: bool,
 }
@@ -99,7 +95,7 @@ pub struct SymbolOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct LibraryOptions<'a> {
-    pub directories: &'a [std::path::PathBuf],
+    pub directories: &'a [PathBuf],
     pub link_static: bool,
 }
 
@@ -160,7 +156,7 @@ fn load_plugin<'link>(
              or recompile without -flto / with -ffat-lto-objects)"
         );
     };
-    let gcc = std::path::Path::new(&plugin_path)
+    let gcc = Path::new(&plugin_path)
         .file_name()
         .and_then(|file| file.to_str())
         .is_some_and(|file| file.contains("lto_plugin"));
@@ -171,11 +167,10 @@ fn load_plugin<'link>(
         let wrapper_option = options
             .iter()
             .position(|option| option.ends_with("lto-wrapper"));
-        let explicit_wrapper =
-            wrapper_option.map(|index| std::path::PathBuf::from(&options[index]));
+        let explicit_wrapper = wrapper_option.map(|index| PathBuf::from(&options[index]));
         let real_wrapper = match explicit_wrapper {
             Some(path) => path.is_file().then_some(path),
-            None => std::path::Path::new(&plugin_path)
+            None => Path::new(&plugin_path)
                 .parent()
                 .map(|directory| directory.join("lto-wrapper"))
                 .filter(|path| path.is_file())
@@ -256,14 +251,14 @@ fn load_plugin<'link>(
 fn integrate_generated<'link>(
     input_context: &InputContext<'link>,
     mut kept: Vec<RawInput<'link>>,
-    objects: Vec<std::path::PathBuf>,
+    objects: Vec<PathBuf>,
     libraries: Vec<String>,
-    extra_paths: Vec<std::path::PathBuf>,
+    extra_paths: Vec<PathBuf>,
     output_kind: OutputKind,
     library_options: LibraryOptions<'_>,
 ) -> Result<Vec<RawInput<'link>>> {
     let storage = input_context.storage();
-    let parse_generated = |path: &std::path::PathBuf| -> Result<RawInput<'link>> {
+    let parse_generated = |path: &PathBuf| -> Result<RawInput<'link>> {
         let data = mmap_input(input_context, path)
             .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
         let name = storage.retain(path.display().to_string()).as_str();
@@ -436,7 +431,7 @@ fn claim_inputs<'link: 'names, 'names>(
 ) -> Result<ClaimedInputs<'link, 'names>> {
     let mut temporary_directory = None;
     let mut extract = |name: &str, data: &[u8], index: usize| -> Result<String> {
-        if std::path::Path::new(name).is_file() {
+        if Path::new(name).is_file() {
             return Ok(name.to_string());
         }
         if temporary_directory.is_none() {
@@ -550,22 +545,20 @@ pub struct RunOutput<'link> {
     pub excluded_symbols: ExcludedLtoSymbols,
 }
 
+/// Run LTO over the expanded inputs. Returns the rewritten input list and,
+/// when the plugin ran, the live plugin handle (kept so its temp files
+/// survive until the output is written, then cleaned up by the caller).
 pub fn run<'link: 'options, 'options>(
     input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,
     options: RunOptions<'options>,
 ) -> Result<RunOutput<'link>> {
     // A linker plugin should see only archive IR members selected by ordinary
-    // symbol reachability. Offering every member makes GCC deserialize and
-    // optimize code that a conventional archive scan never extracts (and can
-    // incorrectly retain constructors from otherwise-unused members). The
-    // expansion pass already preserved each GCC LTO member's embedded IR
-    // symbol summary, so run the same archive fixpoint used after code
-    // generation and discard only unreachable lazy IR. Keep regular lazy
-    // members: the generated machine-code objects still perform the
-    // authoritative final extraction pass over them. Raw LLVM bitcode has no
-    // such summary, and the selector returns None so this optional
-    // optimization fails closed.
+    // symbol reachability: offering every member makes GCC optimize code a
+    // conventional archive scan never extracts (and can retain constructors
+    // from otherwise-unused members). Regular lazy members stay for the final
+    // extraction pass over the generated objects. Raw LLVM bitcode has no IR
+    // symbol summary, so the selector returns None and nothing is dropped.
     let storage = input_context.storage();
     let (raw, archive_live) = select_archive_ir(
         storage,
@@ -654,11 +647,9 @@ pub fn run<'link: 'options, 'options>(
         options.plugin.kind,
         options.libraries,
     )?;
-    // The plugin has finished reading the IR, and every generated object has
-    // now been mapped. Under -save-temps GCC can place a generated
-    // `.debug.temp.o` beside an extracted archive member, so deleting this
-    // directory immediately after finish() made that valid output disappear
-    // before the mmap above.
+    // Only now that every generated object is mapped: under -save-temps GCC
+    // can place a generated `.debug.temp.o` beside an extracted archive
+    // member.
     drop(temporary_directory);
     Ok(RunOutput {
         raw_inputs: out,

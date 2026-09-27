@@ -5,11 +5,7 @@ use super::*;
 /// follows the input from archive discovery through native code generation.
 pub struct NativeInput<'input> {
     bytes: &'input [u8],
-    metadata: std::cell::OnceCell<InputMetadata>,
-}
-
-struct InputMetadata {
-    module: ModuleMetadata,
+    metadata: std::cell::OnceCell<ModuleMetadata>,
 }
 
 impl<'input> NativeInput<'input> {
@@ -20,20 +16,13 @@ impl<'input> NativeInput<'input> {
         }
     }
 
-    fn analysis(&self, session: &Session) -> Result<&InputMetadata> {
+    pub fn metadata(&self, session: &Session) -> Result<&ModuleMetadata> {
         if self.metadata.get().is_none() {
-            let module = Module::parse_metadata(&session.lib, self.bytes)?;
-            let metadata = InputMetadata {
-                module: module.metadata(),
-            };
+            let metadata = Module::parse_metadata(&session.lib, self.bytes)?.metadata();
             // Metadata access is single-threaded, just like the owning session.
             let _ = self.metadata.set(metadata);
         }
         Ok(self.metadata.get().unwrap())
-    }
-
-    pub fn metadata(&self, session: &Session) -> Result<&ModuleMetadata> {
-        Ok(&self.analysis(session)?.module)
     }
 
     pub fn visit_symbols(
@@ -99,7 +88,7 @@ impl<'session, 'input> NativeLink<'session, 'input> {
         helper: &Path,
         native_symbols: NativeSymbols<'_>,
         pic: bool,
-        select: &'a mut bald_llvm_lto_bridge::Select<'a>,
+        select: &'a mut Select<'a>,
     ) -> Result<Vec<Vec<u8>>> {
         self.session.compile_native(
             helper,

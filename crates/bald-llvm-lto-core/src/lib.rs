@@ -1,5 +1,6 @@
 pub mod runtime;
 use anyhow::{bail, Result};
+use bald_dynamic_library::library::DynamicLibrary;
 use bald_llvm_lto_types::ModuleMetadata;
 use runtime::Runtime;
 use std::{
@@ -19,14 +20,10 @@ pub type ModuleString = unsafe extern "C" fn(LtoModule) -> *const c_char;
 pub type ModuleDispose = unsafe extern "C" fn(LtoModule);
 pub type GetErrorMessage = unsafe extern "C" fn() -> *const c_char;
 
-use bald_dynamic_library::library;
-
-use library::DynamicLibrary;
-
 pub struct Lib {
     runtime: Runtime,
     path: std::path::PathBuf,
-    _handle: DynamicLibrary,
+    handle: DynamicLibrary,
     module_create_local: ModuleCreateLocal,
     module_get_num_symbols: ModuleGetNumSymbols,
     module_get_symbol_name: ModuleGetSymbolName,
@@ -42,13 +39,13 @@ impl Lib {
         &self.runtime
     }
     pub fn configure(&self, args: &[String]) -> Result<()> {
-        self.runtime.configure(&self._handle, &self.path, args)
+        self.runtime.configure(&self.handle, &self.path, args)
     }
     pub fn path(&self) -> &Path {
         &self.path
     }
     pub fn handle(&self) -> &DynamicLibrary {
-        &self._handle
+        &self.handle
     }
     pub fn open(path: &Path) -> Result<Self> {
         let _operation = runtime::operation()?;
@@ -96,7 +93,7 @@ impl Lib {
                 GetErrorMessage
             ),
             path: path.to_owned(),
-            _handle: handle,
+            handle,
         })
     }
 
@@ -138,28 +135,26 @@ impl<'session> Module<'session> {
     }
 
     pub fn metadata(&self) -> ModuleMetadata {
-        let module = self;
         let string = |get: ModuleString| {
             // SAFETY: the module and library remain live while the returned
             // library-owned, NUL-terminated string is copied.
-            let p = unsafe { get(module.raw) };
+            let p = unsafe { get(self.raw) };
             if p.is_null() {
                 Vec::new()
             } else {
                 unsafe { CStr::from_ptr(p) }.to_bytes().to_vec()
             }
         };
-        let symbols = (0..module.num_symbols())
+        let symbols = (0..self.num_symbols())
             .filter_map(|i| {
-                module
-                    .symbol_name(i)
-                    .map(|name| (name.to_vec(), module.symbol_attribute(i)))
+                self.symbol_name(i)
+                    .map(|name| (name.to_vec(), self.symbol_attribute(i)))
             })
             .collect();
         ModuleMetadata {
             adapter_symbols_ordered: false,
-            triple: string(module.lib.module_target),
-            linker_options: string(module.lib.module_linkeropts),
+            triple: string(self.lib.module_target),
+            linker_options: string(self.lib.module_linkeropts),
             symbols,
         }
     }

@@ -33,7 +33,6 @@ pub fn anon_fd() -> Result<OwnedFd> {
 /// that file directly. Archive members may retain a display name such as
 /// `libfoo.a(member.o)`; the memfd fallback gives those bytes an independent
 /// descriptor without requiring a filesystem extraction.
-#[cfg(unix)]
 pub fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
     if let Ok(file) = std::fs::File::open(Path::new(name))
         && file
@@ -67,7 +66,7 @@ pub fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
     Ok(fd)
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(not(target_os = "linux"))]
 pub fn anon_fd() -> Result<OwnedFd> {
     let mut tmpl: Vec<u8> = b"/tmp/bald-lto-input.XXXXXX\0".to_vec();
     let raw = unsafe { libc::mkstemp(tmpl.as_mut_ptr().cast()) };

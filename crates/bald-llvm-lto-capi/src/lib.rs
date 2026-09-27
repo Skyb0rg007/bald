@@ -18,7 +18,8 @@ use bald_dynamic_library::library::DynamicLibrary;
 use bald_dynamic_library::symbol;
 use bald_llvm_lto_core::{
     LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED, LTO_SYMBOL_DEFINITION_WEAKUNDEF,
-    Lib, LtoModule, ModuleDispose,
+    Lib, LtoModule, ModuleCreateLocal, ModuleDispose, ModuleGetNumSymbols,
+    ModuleGetSymbolAttribute, ModuleGetSymbolName,
 };
 use bald_llvm_lto_types::CompileOptions;
 use std::ffi::{CString, c_char, c_int, c_void};
@@ -28,11 +29,7 @@ type LtoCodeGen = *mut c_void;
 const PIC_MODEL_DYNAMIC: u32 = 1;
 
 type ModuleCreate = unsafe extern "C" fn(*const c_void, usize) -> LtoModule;
-type ModuleCreateLocal = unsafe extern "C" fn(*const c_void, usize, *const c_char) -> LtoModule;
 type ModuleIsThin = unsafe extern "C" fn(LtoModule) -> bool;
-type ModuleCount = unsafe extern "C" fn(LtoModule) -> u32;
-type ModuleName = unsafe extern "C" fn(LtoModule, u32) -> *const c_char;
-type ModuleAttribute = unsafe extern "C" fn(LtoModule, u32) -> u32;
 type Create = unsafe extern "C" fn() -> LtoCodeGen;
 type Dispose = unsafe extern "C" fn(LtoCodeGen);
 type SetPic = unsafe extern "C" fn(LtoCodeGen, u32) -> bool;
@@ -195,9 +192,13 @@ fn inspect(lib: &Lib, module: &[u8]) -> Result<Inspected> {
     );
     let dispose = symbol!(handle, "lto_module_dispose", ModuleDispose);
     let is_thin = symbol!(handle, "lto_module_is_thinlto", ModuleIsThin);
-    let count = symbol!(handle, "lto_module_get_num_symbols", ModuleCount);
-    let name = symbol!(handle, "lto_module_get_symbol_name", ModuleName);
-    let attribute = symbol!(handle, "lto_module_get_symbol_attribute", ModuleAttribute);
+    let count = symbol!(handle, "lto_module_get_num_symbols", ModuleGetNumSymbols);
+    let name = symbol!(handle, "lto_module_get_symbol_name", ModuleGetSymbolName);
+    let attribute = symbol!(
+        handle,
+        "lto_module_get_symbol_attribute",
+        ModuleGetSymbolAttribute
+    );
     let path = c"bald-lto-input";
     // SAFETY: the slice is valid for this synchronous parse; the guard below
     // owns the module and its private context.

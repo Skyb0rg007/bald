@@ -1,8 +1,10 @@
 //! Version-matched LLVM shared helper for controls absent from libLTO.
 //! The caller supplies selected modules and per-symbol resolutions.
 use anyhow::{ensure, Context, Result};
+use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::runtime::{HelperMismatch, Runtime};
-use bald_lto_request as request_data;
+use bald_llvm_lto_types::{Module, NativeSymbols};
+use bald_lto_request::{self as request_data, Module as ModulePayload};
 use std::{
     borrow::Cow,
     path::{Path, PathBuf},
@@ -224,12 +226,6 @@ fn llvm_major(text: &str) -> Option<u32> {
         .ok()
 }
 
-use bald_llvm_lto_bridge::Compiler;
-use bald_llvm_lto_bridge::Select;
-
-use bald_llvm_lto_types::Module;
-use bald_llvm_lto_types::NativeSymbols;
-
 pub struct Request<'a> {
     pub options: &'a Options,
     pub modules: &'a [Module<'a>],
@@ -241,8 +237,6 @@ pub struct Request<'a> {
     pub cache: Option<&'a Path>,
     pub llvm_args: &'a [String],
 }
-
-use request_data::Module as ModulePayload;
 
 pub fn compile(compiler: &Compiler, request: Request<'_>) -> Result<Vec<Vec<u8>>> {
     compile_request(compiler, request, None, None)

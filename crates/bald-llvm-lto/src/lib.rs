@@ -14,8 +14,15 @@
 //! its path, using `-lto_library` for Mach-O or `--lto-library` for PE. Use the
 //! compiler's matching library because LLVM bitcode compatibility is versioned.
 
+pub mod native;
+
 use anyhow::{Context, Result};
-use bald_llvm_lto_bridge::Select;
+use bald_llvm_lto_adapter::adapter;
+use bald_llvm_lto_bridge::{Compiler, Select};
+use bald_llvm_lto_core::*;
+use bald_llvm_lto_types::{CompileOptions, ModuleMetadata, NativeSymbols, Resolutions};
+use native::{NativeInput, NativeLink};
+use std::cell::{Ref, RefCell};
 use std::path::Path;
 
 /// LLVM bitcode, either bare or inside a Darwin wrapper.
@@ -28,11 +35,6 @@ pub fn is_bitcode(d: &[u8]) -> bool {
     d.starts_with(b"BC\xc0\xde") || d.starts_with(&0x0B17C0DEu32.to_le_bytes())
 }
 
-use bald_llvm_lto_core::*;
-pub mod native;
-use bald_llvm_lto_adapter::adapter;
-
-use native::{NativeInput, NativeLink};
 /// What a bitcode module defines and what it still needs.
 ///
 /// An archive member is pulled in only when it defines something the link is
@@ -53,7 +55,7 @@ pub enum ModuleSymbolKind {
 /// session also makes archive scanning pay for `dlopen`/`dlsym` only once.
 pub struct Session {
     lib: Lib,
-    helper: std::cell::RefCell<Option<bald_llvm_lto_bridge::Compiler>>,
+    helper: RefCell<Option<Compiler>>,
 }
 
 impl Session {
@@ -88,7 +90,7 @@ impl Session {
             .map(|(bytes, identifier)| bald_llvm_lto_types::Module {
                 identifier,
                 bytes,
-                resolutions: bald_llvm_lto_types::Resolutions::Named(Default::default()),
+                resolutions: Resolutions::Named(Default::default()),
             })
             .collect();
         let mut optimize = 2;
@@ -131,19 +133,16 @@ impl Session {
         self.lib.runtime()
     }
 
-    fn helper(&self, path: &Path) -> Result<std::cell::Ref<'_, bald_llvm_lto_bridge::Compiler>> {
+    fn helper(&self, path: &Path) -> Result<Ref<'_, Compiler>> {
         if self
             .helper
             .borrow()
             .as_ref()
             .is_none_or(|h| h.path() != path)
         {
-            *self.helper.borrow_mut() =
-                Some(bald_llvm_lto_bridge::Compiler::open(path, self.runtime())?);
+            *self.helper.borrow_mut() = Some(Compiler::open(path, self.runtime())?);
         }
-        Ok(std::cell::Ref::map(self.helper.borrow(), |h| {
-            h.as_ref().unwrap()
-        }))
+        Ok(Ref::map(self.helper.borrow(), |h| h.as_ref().unwrap()))
     }
 
     fn configure(&self, options: CompileOptions<'_>) -> Result<()> {
@@ -170,7 +169,3 @@ impl Session {
         Ok(Module::parse_metadata(&self.lib, data)?.metadata())
     }
 }
-
-use bald_llvm_lto_types::CompileOptions;
-use bald_llvm_lto_types::ModuleMetadata;
-use bald_llvm_lto_types::NativeSymbols;
