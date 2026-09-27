@@ -78,35 +78,32 @@ pub fn dedup_comdats<'link>(
         })
         .collect();
 
-    // Phase B: regroup losers per file (serial, small), then fill each
-    // file's discard mask in parallel. Member indices are validated here,
-    // for losing groups only — exactly the serial scan's behavior.
-    let mut per_file_lost: Vec<Vec<&'link [SectionId]>> = vec![Vec::new(); files.len()];
-    for l in &losers {
-        for lost in l {
-            per_file_lost[lost.file.index()].push(lost.members);
-        }
-    }
+    // Phase B: fill each file's discard mask in parallel. Every shard's
+    // losers are already in file order, so a file finds its own by binary
+    // search; regrouping them serially first took 75 ms of Chrome debug's
+    // 140 ms here (9.8M losing groups). Member indices are validated for
+    // losing groups only, as the serial scan did.
     par_collect_ok(
         files
             .par_iter()
             .enumerate()
             .map(|(fi, obj)| -> Result<Option<Vec<bool>>> {
-                let lost = &per_file_lost[fi];
-                if lost.is_empty() {
-                    return Ok(None);
-                }
-                let mut mask = vec![false; obj.sections.len()];
-                for members in lost {
-                    for &member in *members {
-                        let m = member.index();
-                        if m >= obj.sections.len() {
-                            bail!("{}: group member section index out of range", obj.name);
+                let file = FileId::from_usize_unchecked(fi);
+                let mut mask: Option<Vec<bool>> = None;
+                for shard in &losers {
+                    let start = shard.partition_point(|lost| lost.file < file);
+                    for lost in shard[start..].iter().take_while(|lost| lost.file == file) {
+                        let mask = mask.get_or_insert_with(|| vec![false; obj.sections.len()]);
+                        for &member in lost.members {
+                            let m = member.index();
+                            if m >= obj.sections.len() {
+                                bail!("{}: group member section index out of range", obj.name);
+                            }
+                            mask[m] = true;
                         }
-                        mask[m] = true;
                     }
                 }
-                Ok(Some(mask))
+                Ok(mask)
             }),
     )
     .and_then(|masks| dedup_linkonce(files, masks))
