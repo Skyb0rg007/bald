@@ -1,31 +1,34 @@
-# WebAssembly performance work
+# WebAssembly performance backlog
 
-The 2026-09-11 queue is complete. Its implementation and experiment results are
-in [the measurement report](scripts/results/wasm-2026-09-11/backlog-results.md).
-The original 26-item proposal is retained in Git at
-`ae14da40:WASM-PERFORMANCE-BACKLOG.md`.
+## Open
 
-The completed work includes initializer and segment indexing, resolution
-memoization, borrowed import/output data, partial-link storage reuse, LTO
-measurements and shared benchmark helpers. Parallel parsing, parallel patching
-and additional speculative caches were evaluated and rejected where their costs
-outweighed measured gains.
-
-## Continuing work
-
-- Expand representative application and mostly-dead-input coverage; measure
+- Add representative application and mostly-dead-input workloads. Measure
   instructions, output size and repeated peak RSS alongside elapsed time.
 - Extend differential, malformed-input and fuzz coverage for aliases, unordered
   relocations, segment boundaries and retired LTO objects.
-- Profile new workloads before proposing more indexing or concurrency. Preserve
+- Profile new workloads before proposing more indexing or concurrency. Keep
   format-specific resolution rules and deterministic output and diagnostics.
 
-## Measurement records
+## Rejected
 
-- [Initial results and reproduction](scripts/results/wasm-2026-09-11/backlog-results.md)
+Read these records before retrying:
+
+- Parallel parsing and parallel patching lost to the serial path at two
+  workers on every measured workload; patching lost at every width
+  ([results](scripts/results/wasm-2026-09-11/backlog-results.md#decisions-not-to-ship)).
+- A packed resolution cache added instructions without consistently lowering
+  peak RSS ([host gaps](scripts/results/wasm-2026-09-11/host-gaps.md)).
+
+## Records
+
+The completed 2026-09-11 queue (original proposal at
+`ae14da40:WASM-PERFORMANCE-BACKLOG.md`):
+
+- [Results and reproduction](scripts/results/wasm-2026-09-11/backlog-results.md)
 - [Exception retention analysis](scripts/results/wasm-2026-09-11/backlog-exceptions.md)
 - [CI, packaging and application coverage](scripts/results/wasm-2026-09-11/followup.md)
-- [Host coverage and rejected sparse-cache experiment](scripts/results/wasm-2026-09-11/host-gaps.md)
+- [Host coverage and the resolution-cache experiment](scripts/results/wasm-2026-09-11/host-gaps.md)
 - [LTO metadata and sparse-memory measurements](scripts/results/wasm-2026-09-11/lto-sparse.md)
 
-Current compatibility limits are maintained in [PARITY.md](crates/bald-wasm/PARITY.md).
+Benchmark procedure: [WASM-BENCHMARKS.md](scripts/WASM-BENCHMARKS.md).
+Compatibility limits: [PARITY.md](crates/bald-wasm/PARITY.md).
