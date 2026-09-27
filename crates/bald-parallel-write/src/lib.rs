@@ -361,16 +361,16 @@ pub fn par_flatten<T: Send>(parts: Vec<Vec<T>>) -> Vec<T> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn par_flatten_preserves_order_and_moves_owned_values() {
         let parts: Vec<Vec<String>> = (0..50)
             .map(|part| (0..part % 7).map(|i| format!("{part}.{i}")).collect())
             .collect();
         let expected: Vec<String> = parts.iter().flatten().cloned().collect();
-        assert_eq!(super::par_flatten(parts), expected);
+        assert_eq!(par_flatten(parts), expected);
     }
-
-    use super::*;
 
     #[test]
     fn seeded_once_builds_and_publishes_one_value() {

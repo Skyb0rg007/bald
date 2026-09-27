@@ -6,6 +6,7 @@ use bald_elf::{
     NT_GNU_PROPERTY_TYPE_0, SHF_ALLOC, SHF_EXECINSTR,
 };
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela, Rela32};
+use bald_elf_byteorder::swap_records;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::OutputRelocationSection;
@@ -264,14 +265,11 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             write32(out, at + 2, (slot_addr as i64 - next as i64) as u32);
             out[at + 6..stub + 16].fill(0x90);
         }
-        // Slot starts as the resolver address — harmless before
-        // startup processing, and on i386 it is also where the
-        // REL record's addend has to live, since REL has no
-        // addend field of its own.
+        // The slot starts as the resolver's address (the first word of an
+        // ELFv1 descriptor): harmless before startup processing, and where a
+        // REL record's addend lives. In the target's order directly: on ARM
+        // the dynamic writer puts the same value here concurrently.
         let slot_off = (igot.offset + i as u64 * word) as usize;
-        // The resolver's address, in the first word of an ELFv1 descriptor.
-        // In the target's order directly: on ARM the dynamic writer puts the
-        // same value here concurrently, as the REL record's addend.
         let word = word.min(layout.arch.word_size());
         let big = layout.arch.big_endian();
         if !layout.unapplied {
@@ -290,21 +288,14 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
                 // reads it from. RV32 says it in its RELA addend.
                 let off = (rela.offset + i as u64 * layout.arch.reloc_entry_size()) as usize;
                 let len = bald_elf_abi::put_reloc32(&mut out[off..], &r, layout.arch.uses_rela())?;
-                if layout.arch.big_endian() {
-                    let class = bald_elf_byteorder::Class::of(true);
-                    let fields = if layout.arch.uses_rela() {
-                        class.rela
-                    } else {
-                        class.rel
-                    };
-                    bald_elf_byteorder::swap_records(&mut out[off..off + len], fields);
+                if big {
+                    swap_records(&mut out[off..off + len], reloc_fields(layout.arch));
                 }
             } else {
                 let off = (rela.offset + i as u64 * 24) as usize;
                 out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-                if layout.arch.big_endian() {
-                    let class = bald_elf_byteorder::Class::of(false);
-                    bald_elf_byteorder::swap_records(&mut out[off..off + 24], class.rela);
+                if big {
+                    swap_records(&mut out[off..off + 24], reloc_fields(layout.arch));
                 }
             }
         }
@@ -433,6 +424,16 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>) {
     }
 }
 
+/// The byte-swap layout of `arch`'s relocation records.
+fn reloc_fields(arch: Arch) -> bald_elf_byteorder::Fields {
+    let class = bald_elf_byteorder::Class::of(arch.is_32bit());
+    if arch.uses_rela() {
+        class.rela
+    } else {
+        class.rel
+    }
+}
+
 /// `--emit-relocs` tables and a script's `BYTE`/`SHORT`/`LONG`/`QUAD` data,
 /// both in the target's byte order.
 pub fn write_auxiliary(
@@ -468,13 +469,7 @@ pub fn write_auxiliary(
             let table = &mut out[start..start + bytes.len()];
             table.copy_from_slice(bytes);
             if arch.big_endian() {
-                let class = bald_elf_byteorder::Class::of(arch.is_32bit());
-                let fields = if arch.uses_rela() {
-                    class.rela
-                } else {
-                    class.rel
-                };
-                bald_elf_byteorder::swap_records(table, fields);
+                swap_records(table, reloc_fields(arch));
             }
         }
     }

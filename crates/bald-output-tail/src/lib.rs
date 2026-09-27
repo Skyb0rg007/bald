@@ -97,7 +97,7 @@ fn index_section_links(
     }
     let mut indices = vec![0u32; output_count];
     for (position, section) in order.iter().enumerate() {
-        // Match the former position() lookup if an ID occurs more than once.
+        // The first header wins if an ID occurs more than once.
         if indices[section.index()] == 0 {
             indices[section.index()] = numbering.output(position);
         }
@@ -106,13 +106,13 @@ fn index_section_links(
     let mut links = vec![SectionLinks::default(); output_count];
     for relocation in relocations {
         if let Some(link) = links.get_mut(relocation.section.index()) {
-            // The former map kept the last relocation record for a section.
+            // The last relocation record for a section wins.
             link.relocation_target = Some(index_of(relocation.target));
         }
     }
     for target in ordered {
         if let Some(link) = links.get_mut(target.section.index()) {
-            // The former find() lookup kept the first link-order record.
+            // The first link-order record wins.
             link.order_target
                 .get_or_insert_with(|| index_of(target.target));
         }
@@ -298,30 +298,22 @@ pub fn write_tail(
         );
         let mut units = Vec::with_capacity(local_chunks.len() + global_meta.len());
         let (mut si, mut so) = (1usize, 1usize);
-        for (i, chunk) in local_chunks.iter().enumerate() {
+        let chunks = local_chunks
+            .iter()
+            .copied()
+            .zip(local_meta)
+            .chain(global_syms.chunks(gchunk).zip(global_meta));
+        for (entries, &name_bytes) in chunks {
             units.push(SymtabUnit {
-                entries: chunk,
+                entries,
                 symbol_index: si,
                 string_offset: so,
             });
             si = si
-                .checked_add(chunk.len())
+                .checked_add(entries.len())
                 .context("symbol index overflows usize")?;
             so = so
-                .checked_add(local_meta[i])
-                .context("string offset overflows usize")?;
-        }
-        for (i, chunk) in global_syms.chunks(gchunk).enumerate() {
-            units.push(SymtabUnit {
-                entries: chunk,
-                symbol_index: si,
-                string_offset: so,
-            });
-            si = si
-                .checked_add(chunk.len())
-                .context("symbol index overflows usize")?;
-            so = so
-                .checked_add(global_meta[i])
+                .checked_add(name_bytes)
                 .context("string offset overflows usize")?;
         }
         units.par_iter().with_max_len(max_units).try_for_each(
@@ -434,17 +426,13 @@ pub fn write_tail(
         // --emit-relocs sections point at the static symbol table and at the
         // section they describe, not at .dynsym like the loader's own.
         let symtab_shndx = numbering.symtab;
-        let links = if layout.emit_relocs.is_empty() && layout.link_order_targets.is_empty() {
-            Vec::new()
-        } else {
-            index_section_links(
-                layout.outsecs.len(),
-                layout.order,
-                numbering,
-                layout.emit_relocs,
-                layout.link_order_targets,
-            )
-        };
+        let links = index_section_links(
+            layout.outsecs.len(),
+            layout.order,
+            numbering,
+            layout.emit_relocs,
+            layout.link_order_targets,
+        );
 
         let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
         for (k, &i) in layout.order.iter().enumerate() {
@@ -453,10 +441,10 @@ pub fn write_tail(
             if let Some(target) = links.relocation_target {
                 shdrs.push(Shdr {
                     sh_name: name_offsets[k],
-                    sh_type: if !layout.arch.uses_rela() {
-                        SHT_REL
-                    } else {
+                    sh_type: if layout.arch.uses_rela() {
                         SHT_RELA
+                    } else {
+                        SHT_REL
                     },
                     sh_flags: osec.flags,
                     sh_addr: 0,
@@ -592,22 +580,15 @@ pub fn write_tail(
             bald_elf_byteorder::swap_records(&mut tail[at..], class.shdr);
         }
     }
-    let digest_start = if hash_id {
-        let digest_offset = tail_chunk
-            .checked_mul(DIGEST_CHUNK)
-            .context("tail digest offset overflows usize")?;
-        Some(
-            digest_offset
-                .checked_sub(tail_off)
-                .context("tail digest begins before the tail buffer")?
-                .min(tail.len()),
-        )
-    } else {
-        None
-    };
-    let Some(tail_start) = digest_start else {
+    if !hash_id {
         return Ok(None);
-    };
+    }
+    let tail_start = tail_chunk
+        .checked_mul(DIGEST_CHUNK)
+        .context("tail digest offset overflows usize")?
+        .checked_sub(tail_off)
+        .context("tail digest begins before the tail buffer")?
+        .min(tail.len());
     let digest_tail = &tail[tail_start..];
     let digest_chunk_count = digest_tail.len().div_ceil(DIGEST_CHUNK);
     tail_chunk

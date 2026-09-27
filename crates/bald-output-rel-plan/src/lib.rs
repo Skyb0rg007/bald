@@ -80,28 +80,28 @@ pub fn plan<'link>(
             );
         }
         for (section_index, placement) in object_placements.iter().enumerate() {
-            if placement.out_sec != DROPPED && placement.out_sec.output_index() >= outsecs.len() {
-                bail!(
-                    "{}: section {section_index} in input {file_index} references missing output section {}",
-                    object.name,
-                    placement.out_sec.output_index()
-                );
+            if placement.out_sec == DROPPED {
+                continue;
             }
-            if placement.out_sec != DROPPED {
-                let output_index = placement.out_sec.output_index();
-                let placement_end = add_u64(
-                    placement.offset,
-                    object.sections[section_index].sh_size,
-                    "input-section placement",
-                )?;
-                if placement_end > outsecs[output_index].size {
-                    bail!(
-                        "{}: section {section_index} ends at {placement_end:#x}, past output section {} size {:#x}",
-                        object.name,
-                        String::from_utf8_lossy(&outsecs[output_index].name),
-                        outsecs[output_index].size
-                    );
-                }
+            let output_index = placement.out_sec.output_index();
+            let Some(output_section) = outsecs.get(output_index) else {
+                bail!(
+                    "{}: section {section_index} in input {file_index} references missing output section {output_index}",
+                    object.name,
+                );
+            };
+            let placement_end = add_u64(
+                placement.offset,
+                object.sections[section_index].sh_size,
+                "input-section placement",
+            )?;
+            if placement_end > output_section.size {
+                bail!(
+                    "{}: section {section_index} ends at {placement_end:#x}, past output section {} size {:#x}",
+                    object.name,
+                    String::from_utf8_lossy(&output_section.name),
+                    output_section.size
+                );
             }
         }
     }
@@ -143,20 +143,15 @@ pub fn plan<'link>(
     // Either a real output-section index — which may pass SHN_LORESERVE and
     // then has to be spelled SHN_XINDEX plus a .symtab_shndx entry — or one
     // of ELF's reserved values, which occupy the same numeric range and are
-    // always written literally. Collapsing the two into one number is what
-    // makes this encoding easy to get wrong.
+    // always written literally.
     #[derive(Clone, Copy)]
     enum SecIdx {
         Real(u32),
         Reserved(u16),
     }
 
-    // Real section indices, which are NOT u16: an ET_REL output with one
-    // section per function passes 65535 on a large translation unit, and a
-    // truncating cast silently wrote a corrupt object (70,013 sections came
-    // back as 4,477). Anything at or past SHN_LORESERVE is encoded in a
-    // symbol as SHN_XINDEX plus an entry in .symtab_shndx, which is what
-    // Bald's own reader already expects to find.
+    // Real section indices are not u16: an ET_REL output with one section
+    // per function can pass 65535 sections.
     let mut shndx_of: Vec<u32> = Vec::with_capacity(n_content);
     for i in 0..n_content {
         let section_index = n_groups
@@ -175,8 +170,8 @@ pub fn plan<'link>(
     let mut sym_sec: Vec<SecIdx> = vec![SecIdx::Reserved(SHN_UNDEF)];
     let mut strtab: Vec<u8> = vec![0];
     // Section symbols (symtab index = 1 + outsec index).
-    for (i, _) in outsecs.iter().enumerate() {
-        sym_sec.push(SecIdx::Real(shndx_of[i]));
+    for &shndx in &shndx_of {
+        sym_sec.push(SecIdx::Real(shndx));
         syms.push(Sym {
             st_name: 0,
             st_info: STT_SECTION, // STB_LOCAL << 4 | STT_SECTION
@@ -194,12 +189,9 @@ pub fn plan<'link>(
         let mut map = vec![0u32; obj.first_global];
         for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
             let ty = sym.sym_type();
-            // STT_FILE stays. It names the source each following local came
-            // from, and dropping it in a partial link spent that association
-            // permanently: a staged build's final symbol table had no record
-            // of which file any static belonged to, where a direct build did.
-            // Its st_shndx is already SHN_ABS, so it takes the branch below
-            // unchanged.
+            // STT_FILE stays: it names the source each following local came
+            // from, and the final link's symbol table should still say so.
+            // Its st_shndx is already SHN_ABS, so it takes the branch below.
             if ty == STT_SECTION || sym.is_undef() {
                 continue; // section refs remap via section_sym at reloc rewrite
             }
@@ -208,7 +200,7 @@ pub fn plan<'link>(
             // section itself. That section is rewritten rather than placed,
             // so the symbol keeps only its name, which is all a signature is
             // read for.
-            let in_group = files[fi]
+            let in_group = obj
                 .sym_real_section(i)
                 .and_then(|section| obj.sections.get(section.index()))
                 .is_some_and(|section| section.sh_type == SHT_GROUP);
@@ -218,7 +210,7 @@ pub fn plan<'link>(
                     if in_group { 0 } else { sym.st_value },
                 )
             } else {
-                let input_section = files[fi].sym_real_section(i).with_context(|| {
+                let input_section = obj.sym_real_section(i).with_context(|| {
                     format!("{}: local symbol {i} has no input section", obj.name)
                 })?;
                 let p = placements[fi].get(input_section.index()).with_context(|| {
@@ -481,9 +473,7 @@ pub fn plan<'link>(
     // A reference into a COMDAT copy that lost its election still has a
     // surviving twin, and in a relocatable link that twin is where the
     // reference belongs: the debug info holding it is still in the output,
-    // only its target moved. Neutralizing instead is a FINAL link's rule, and
-    // applying it here spent the addresses — `.debug_addr` in the executable
-    // came out with zero entries where an inline function's address belonged.
+    // only its target moved. Neutralizing instead is a final link's rule.
     // Built on the first miss only, since most links discard nothing.
     let mut kept_by_name: Option<FxHashMap<&'link [u8], (u32, u64)>> = None;
     let survivor = |kept: &mut Option<FxHashMap<&'link [u8], (u32, u64)>>,
@@ -511,20 +501,16 @@ pub fn plan<'link>(
             if p.out_sec == DROPPED {
                 continue;
             }
+            // The placement table was checked to match the section table.
+            let input_section = &obj.sections[shndx];
             for rela in obj.relas_for(shndx)? {
-                let input_section = obj
-                    .sections
-                    .get(shndx)
-                    .context("relocation holder references a missing input section")?;
-                let relocation_input_offset = rela.r_offset;
-                let input_section_size = input_section.sh_size;
-                if rela.rtype() != R_X86_64_NONE && relocation_input_offset >= input_section_size {
+                if rela.rtype() != R_X86_64_NONE && rela.r_offset >= input_section.sh_size {
                     bail!(
                         "{}: relocation offset {:#x} is outside section {} of size {:#x}",
                         obj.name,
-                        relocation_input_offset,
+                        { rela.r_offset },
                         String::from_utf8_lossy(obj.section_name(input_section)),
-                        input_section_size
+                        { input_section.sh_size }
                     );
                 }
                 let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
@@ -533,15 +519,14 @@ pub fn plan<'link>(
                 let Some(sym) = obj.symbols.get(si) else {
                     bail!("{}: relocation references bad symbol index {si}", obj.name);
                 };
-                let (new_sym, extra_addend) = if si == 0 {
-                    (0, 0)
+                // `None` neutralizes a reference to discarded code.
+                let target = if si == 0 {
+                    Some((0, 0))
                 } else if si < obj.first_global {
                     if sym.sym_type() == STT_SECTION {
                         // Redirect to the output section's symbol; the input
                         // section's position inside it moves into the addend.
-                        let Some(teff) = obj.sym_real_section(
-                            bald_input_types::SymbolId::from_u32(rela.sym()).index(),
-                        ) else {
+                        let Some(teff) = obj.sym_real_section(si) else {
                             bail!("{}: section symbol with reserved index", obj.name);
                         };
                         let tp = placements[fi].get(teff.index()).with_context(|| {
@@ -570,37 +555,25 @@ pub fn plan<'link>(
                                     )
                                 })?;
                             let name = obj.section_name(target_section);
-                            let redirect = (!holder_alloc)
+                            match (!holder_alloc)
                                 .then(|| survivor(&mut kept_by_name, name))
-                                .flatten();
-                            match redirect {
-                                Some((out_sec, offset)) => (
+                                .flatten()
+                            {
+                                Some((out_sec, offset)) => Some((
                                     section_symbol(out_sec)?,
                                     i64::try_from(offset)
                                         .context("COMDAT survivor offset exceeds i64")?,
-                                ),
-                                None => {
-                                    let relocation_offset = add_u64(
-                                        p.offset,
-                                        rela.r_offset,
-                                        "relocation output offset",
-                                    )?;
-                                    out_relas[p.out_sec.output_index()].push(Rela {
-                                        r_offset: relocation_offset,
-                                        r_info: R_X86_64_NONE as u64,
-                                        r_addend: 0,
-                                    });
-                                    continue;
-                                }
+                                )),
+                                None => None,
                             }
                         } else if let Some(output_section) = tp.out_sec.output_section() {
-                            (
+                            Some((
                                 section_symbol(output_section.get())?,
                                 i64::try_from(tp.offset)
                                     .context("section-symbol addend exceeds i64")?,
-                            )
+                            ))
                         } else {
-                            (0, 0)
+                            Some((0, 0))
                         }
                     } else {
                         let mapped = *local_map
@@ -609,18 +582,8 @@ pub fn plan<'link>(
                             .with_context(|| {
                                 format!("{}: missing local symbol mapping {si}", obj.name)
                             })?;
-                        if mapped == 0 {
-                            // Local defined in a discarded COMDAT copy.
-                            let relocation_offset =
-                                add_u64(p.offset, rela.r_offset, "relocation output offset")?;
-                            out_relas[p.out_sec.output_index()].push(Rela {
-                                r_offset: relocation_offset,
-                                r_info: R_X86_64_NONE as u64,
-                                r_addend: 0,
-                            });
-                            continue;
-                        }
-                        (mapped, 0)
+                        // Zero: a local defined in a discarded COMDAT copy.
+                        (mapped != 0).then_some((mapped, 0))
                     }
                 } else {
                     let gidx = resolution
@@ -630,24 +593,30 @@ pub fn plan<'link>(
                         .with_context(|| {
                             format!("{}: missing global symbol mapping {si}", obj.name)
                         })?;
-                    (
+                    Some((
                         *global_map.get(gidx.index()).with_context(|| {
                             format!("{}: unmapped global symbol {si}", obj.name)
                         })?,
                         0,
-                    )
+                    ))
                 };
-                let relocation_offset =
-                    add_u64(p.offset, rela.r_offset, "relocation output offset")?;
-                let relocation_addend = rela
-                    .r_addend
-                    .checked_add(extra_addend)
-                    .context("relocation addend overflows i64")?;
-                out_relas[p.out_sec.output_index()].push(Rela {
-                    r_offset: relocation_offset,
-                    r_info: ((new_sym as u64) << 32) | (rela.rtype() as u64),
-                    r_addend: relocation_addend,
-                });
+                let r_offset = add_u64(p.offset, rela.r_offset, "relocation output offset")?;
+                let relocation = match target {
+                    Some((new_sym, extra_addend)) => Rela {
+                        r_offset,
+                        r_info: ((new_sym as u64) << 32) | (rela.rtype() as u64),
+                        r_addend: rela
+                            .r_addend
+                            .checked_add(extra_addend)
+                            .context("relocation addend overflows i64")?,
+                    },
+                    None => Rela {
+                        r_offset,
+                        r_info: R_X86_64_NONE as u64,
+                        r_addend: 0,
+                    },
+                };
+                out_relas[p.out_sec.output_index()].push(relocation);
             }
         }
     }

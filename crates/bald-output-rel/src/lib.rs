@@ -20,10 +20,7 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_placement::DROPPED;
-use bald_layout_placement::ehdr_size;
-use bald_layout_placement::shdr_size;
-use bald_layout_placement::sym_size;
+use bald_layout_placement::{DROPPED, ehdr_size, shdr_size, sym_size};
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve_types::Resolution;
 use std::ops::Range;
@@ -111,12 +108,6 @@ struct OutputLayout {
     section_name_table_index: usize,
     symbol_table_index: u32,
     needs_extended_indices: bool,
-}
-
-impl OutputLayout {
-    fn symbol_table_index(&self) -> u32 {
-        self.symbol_table_index
-    }
 }
 
 fn build_section_names(
@@ -364,6 +355,7 @@ fn layout_output(
         needs_extended_indices,
     })
 }
+
 /// The path and ownership capability for one relocatable output.
 #[derive(Clone, Copy)]
 pub struct RelocatableOutput<'a> {
@@ -371,15 +363,11 @@ pub struct RelocatableOutput<'a> {
     pub transaction: &'a bald_output_io::OutputTransaction,
 }
 
-fn create_output(
-    path: &Path,
-    size: u64,
-    output_transaction: &bald_output_io::OutputTransaction,
-) -> Result<memmap2::MmapMut> {
-    let (file, _) = bald_output_io::open_regular_output(path, output_transaction)?;
+fn create_output(output: RelocatableOutput<'_>, size: u64) -> Result<memmap2::MmapMut> {
+    let (file, _) = bald_output_io::open_regular_output(output.path, output.transaction)?;
     file.set_len(size)?;
     unsafe { memmap2::MmapMut::map_mut(&file) }
-        .with_context(|| format!("cannot mmap output file {}", path.display()))
+        .with_context(|| format!("cannot mmap output file {}", output.path.display()))
 }
 
 fn copy_section_contents(
@@ -464,72 +452,39 @@ fn copy_section_contents(
 
 fn write_synthetic_sections(bin: &Bin<'_>, layout: &OutputLayout, out: &mut [u8]) -> Result<()> {
     if let Some(metadata) = &bin.metadata.gnu_property {
-        let section = metadata.section;
+        let section = metadata.section.index();
         let properties = &metadata.value;
         let offset = *layout
             .sections
-            .get(section.index())
+            .get(section)
             .context("GNU property note references a missing output section")?;
         // The layout sized each entry for the output class: 12 bytes in
         // ELF32, 16 in ELF64.
         let stride = if properties.is_empty() {
             16
         } else {
-            bin.outsecs.secs[section.index()].size.saturating_sub(16) / properties.len() as u64
+            bin.outsecs.secs[section].size.saturating_sub(16) / properties.len() as u64
         };
         let property_size = byte_size(properties.len(), stride, "GNU property payload")?;
         let descriptor_size = u32::try_from(property_size)
             .context("GNU property payload exceeds the ELF note size field")?;
         let total_size = add(16, property_size, "GNU property note size")?;
-        output_range(
+        let range = output_range(
             out.len(),
             offset,
             usize::try_from(total_size).context("GNU property note size exceeds usize")?,
             "GNU property note",
         )?;
-        copy_output(out, offset, &4u32.to_le_bytes(), "GNU property name size")?;
-        copy_output(
-            out,
-            add(offset, 4, "GNU property descriptor-size offset")?,
-            &descriptor_size.to_le_bytes(),
-            "GNU property descriptor size",
-        )?;
-        copy_output(
-            out,
-            add(offset, 8, "GNU property type offset")?,
-            &NT_GNU_PROPERTY_TYPE_0.to_le_bytes(),
-            "GNU property type",
-        )?;
-        copy_output(
-            out,
-            add(offset, 12, "GNU property name offset")?,
-            b"GNU\0",
-            "GNU property name",
-        )?;
+        let note = &mut out[range];
+        note[..4].copy_from_slice(&4u32.to_le_bytes());
+        note[4..8].copy_from_slice(&descriptor_size.to_le_bytes());
+        note[8..12].copy_from_slice(&NT_GNU_PROPERTY_TYPE_0.to_le_bytes());
+        note[12..16].copy_from_slice(b"GNU\0");
         for (index, property) in properties.iter().enumerate() {
-            let property_offset = add(
-                add(offset, 16, "GNU property entry offset")?,
-                byte_size(index, stride, "GNU property entry offset")?,
-                "GNU property entry offset",
-            )?;
-            copy_output(
-                out,
-                property_offset,
-                &property.kind.to_le_bytes(),
-                "GNU property type",
-            )?;
-            copy_output(
-                out,
-                add(property_offset, 4, "GNU property size offset")?,
-                &4u32.to_le_bytes(),
-                "GNU property size",
-            )?;
-            copy_output(
-                out,
-                add(property_offset, 8, "GNU property value offset")?,
-                &property.value.to_le_bytes(),
-                "GNU property value",
-            )?;
+            let at = 16 + index * stride as usize;
+            note[at..at + 4].copy_from_slice(&property.kind.to_le_bytes());
+            note[at + 4..at + 8].copy_from_slice(&4u32.to_le_bytes());
+            note[at + 8..at + 12].copy_from_slice(&property.value.to_le_bytes());
         }
     }
     if let Some(metadata) = &bin.metadata.riscv_attributes {
@@ -572,18 +527,18 @@ fn write_payload_tables(plan: &RelPlan, layout: &OutputLayout, out: &mut [u8]) -
         }
     }
 
-    if layout.class32 {
-        let narrowed = plan
+    let narrowed: Vec<Sym32>;
+    let symbols: &[u8] = if layout.class32 {
+        narrowed = plan
             .syms
             .iter()
             .map(Sym32::try_from)
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
-        copy_output(out, layout.tables.symbols, bytes, "i386 symbol table")?;
+            .collect::<std::result::Result<_, _>>()?;
+        bytemuck::cast_slice(&narrowed)
     } else {
-        let bytes: &[u8] = bytemuck::cast_slice(&plan.syms);
-        copy_output(out, layout.tables.symbols, bytes, "symbol table")?;
-    }
+        bytemuck::cast_slice(&plan.syms)
+    };
+    copy_output(out, layout.tables.symbols, symbols, "symbol table")?;
     copy_output(
         out,
         layout.tables.strings,
@@ -655,16 +610,15 @@ fn write_elf_header(
     };
     if layout.class32 {
         let header = Ehdr32::try_from(&header)?;
-        copy_output(out, 0, bytemuck::bytes_of(&header), "ELF header")?;
+        copy_output(out, 0, bytemuck::bytes_of(&header), "ELF header")
     } else {
-        copy_output(out, 0, bytemuck::bytes_of(&header), "ELF header")?;
+        copy_output(out, 0, bytemuck::bytes_of(&header), "ELF header")
     }
-    Ok(())
 }
 
 fn primary_section_headers(bin: &Bin<'_>, layout: &OutputLayout) -> Result<Vec<Shdr>> {
     let outsecs = &bin.outsecs.secs;
-    let symbol_table_index = layout.symbol_table_index();
+    let symbol_table_index = layout.symbol_table_index;
     let mut headers = vec![bytemuck::Zeroable::zeroed()];
     for ((signature, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
         let group_size = add(
@@ -731,7 +685,7 @@ fn append_relocation_headers(
     headers: &mut Vec<Shdr>,
 ) -> Result<()> {
     let outsecs = &bin.outsecs.secs;
-    let symbol_table_index = layout.symbol_table_index();
+    let symbol_table_index = layout.symbol_table_index;
     for (index, relocations) in plan.out_relas.iter().enumerate() {
         if relocations.is_empty() {
             continue;
@@ -780,7 +734,7 @@ fn append_table_headers(
     arch: Arch,
     headers: &mut Vec<Shdr>,
 ) -> Result<()> {
-    let symbol_table_index = layout.symbol_table_index();
+    let symbol_table_index = layout.symbol_table_index;
     headers.push(Shdr {
         sh_name: layout.names.symbols,
         sh_type: SHT_SYMTAB,
@@ -876,28 +830,22 @@ fn write_section_headers(
             headers.len()
         );
     }
-    if layout.class32 {
-        let narrowed = headers
+    let narrowed: Vec<Shdr32>;
+    let bytes: &[u8] = if layout.class32 {
+        narrowed = headers
             .iter()
             .map(Shdr32::try_from)
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
-        copy_output(
-            out,
-            layout.tables.section_headers,
-            bytes,
-            "i386 section-header table",
-        )?;
+            .collect::<std::result::Result<_, _>>()?;
+        bytemuck::cast_slice(&narrowed)
     } else {
-        let bytes: &[u8] = bytemuck::cast_slice(&headers);
-        copy_output(
-            out,
-            layout.tables.section_headers,
-            bytes,
-            "section-header table",
-        )?;
-    }
-    Ok(())
+        bytemuck::cast_slice(&headers)
+    };
+    copy_output(
+        out,
+        layout.tables.section_headers,
+        bytes,
+        "section-header table",
+    )
 }
 
 pub fn write<'link>(
@@ -911,7 +859,7 @@ pub fn write<'link>(
 ) -> Result<()> {
     let mut plan = plan_relocatable(storage, files, resolution, bin)?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
-    let mut output = create_output(output.path, layout.tables.total, output.transaction)?;
+    let mut output = create_output(output, layout.tables.total)?;
     copy_section_contents(files, bin, &layout, arch, &mut output)?;
     // SH-4 is RELA in form, but its objects keep the addend in place like
     // REL and say 0 in the record, which is what GNU ld and mold write.
