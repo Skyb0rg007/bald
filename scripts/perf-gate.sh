@@ -242,11 +242,35 @@ measure_null() { # side binary
     summary "$cg"
 }
 
+# BALD_GATE_CONTROL_CACHE lets a caller that gates several candidates
+# against one control in one sitting (pgo-select) measure the control once.
+# Counts for an unchanged binary and corpus repeat to within 0.01% (A/A), and
+# entries are keyed by the control's hash. The caller owns the directory and
+# must not keep it past a corpus change.
+CONTROL_CACHE=${BALD_GATE_CONTROL_CACHE:-}
+CONTROL_KEY=$(sha256sum "$CONTROL" | awk '{print $1}')
+control_count() { # name command...
+    local name=$1 cached
+    shift
+    cached="$CONTROL_CACHE/$CONTROL_KEY.$name"
+    if [ -n "$CONTROL_CACHE" ] && [ -s "$cached" ]; then
+        cat "$cached"
+        return
+    fi
+    local count
+    count=$("$@") || return 1
+    if [ -n "$CONTROL_CACHE" ]; then
+        mkdir -p "$CONTROL_CACHE"
+        printf '%s\n' "$count" >"$cached"
+    fi
+    printf '%s\n' "$count"
+}
+
 declare -A BASE CUR
 run_pair() { # name workdir args...
     local name=$1 wd=$2
     shift 2
-    BASE[$name]=$(measure base "$CONTROL" "$name" "$wd" "$@")
+    BASE[$name]=$(control_count "$name" measure base "$CONTROL" "$name" "$wd" "$@")
     CUR[$name]=$(measure cand "$BALD" "$name" "$wd" "$@")
 }
 
@@ -257,7 +281,7 @@ run_pair w8 "$MOLD_BUILD" "@$BENCH/mold-fs-link.rsp"
 run_pair w10 "$BENCH" "@$W10_RSP"
 run_pair musl "$BENCH" /usr/lib/x86_64-linux-musl/crt1.o \
     "$BENCH/musl/main.o" /usr/lib/x86_64-linux-musl/libc.a
-BASE[w6null]=$(measure_null base "$CONTROL")
+BASE[w6null]=$(control_count w6null measure_null base "$CONTROL")
 CUR[w6null]=$(measure_null cand "$BALD")
 
 echo "perf-gate: same-run A/B, RAYON_NUM_THREADS=1, tolerance +1.50%"

@@ -132,10 +132,23 @@ score() {
     ' "$REPORT"
 }
 
-printf 'incumbent  '
-INCUMBENT_SCORE=$(score)
-echo "worst row ${INCUMBENT_SCORE}%"
-cp target/release/bald "$WORK/incumbent.bald"
+# Candidates gate against one control: measure it once per selection.
+export BALD_GATE_CONTROL_CACHE="$WORK/gate-control"
+# A stale incumbent can never be kept, so its gate score is unused; it is
+# built only as the wall-time baseline.
+INCUMBENT_SCORE=""
+if [ "$INCUMBENT_FRESH" = 1 ]; then
+    printf 'incumbent  '
+    INCUMBENT_SCORE=$(score)
+    echo "worst row ${INCUMBENT_SCORE}%"
+    cp target/release/bald "$WORK/incumbent.bald"
+elif [ "$WALL" = 1 ]; then
+    echo "incumbent  stale for this source; built as the wall baseline, not gated"
+    ./scripts/build-pgo.sh --allow-stale-profile >/dev/null 2>&1
+    cp target/release/bald "$WORK/incumbent.bald"
+else
+    echo "incumbent  stale for this source; not gated"
+fi
 
 # Best candidate outright: they are all equally fresh draws, so there is no
 # reason to prefer the earlier one. The margin belongs on the decision to
