@@ -7,15 +7,13 @@
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use rayon::prelude::*;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use bald_input_libsearch::{LibrarySearch, probe};
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta_mode};
-#[cfg(test)]
-use bald_input_name::{NameHashContext, c_str_hash, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_parse::{parse_object, parse_object_or_lto};
-use bald_input_scan::is_bitcode;
-use bald_input_scan::scan_member_retained;
+use bald_input_scan::{MemberScan, is_bitcode, scan_member_retained};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{ExpandedInputs, LtoUnit, MemberUnit, RawInput};
 
@@ -24,8 +22,7 @@ use bald_input_cache_format::Key;
 use bald_input_cache_state as cache;
 use bald_input_elf32 as elf32;
 
-use bald_ar::ARCHIVE_MAGIC;
-use bald_ar::THIN_MAGIC;
+use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
 
 use bald_args_common::{Input, InputKind};
 use bald_elf::{
@@ -34,15 +31,6 @@ use bald_elf::{
 };
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 
-/// Cast a byte range of `data` to a slice of `T`, validating bounds. Never
-/// fails on alignment: if the range is already naturally aligned (the common
-/// case, and always so for command-line objects and aligned archive members)
-/// it borrows in place; otherwise it copies just this table into link storage
-/// 8-byte-aligned buffer. This lets a 2-byte-aligned archive member keep its
-/// bulk section *content* borrowed from the original mmap while only its small
-/// structural tables (headers/symbols/relocations) are copied — replacing the
-/// old whole-member copy, which duplicated megabytes of alignment-agnostic
-/// debug bytes for nothing.
 /// Expand `-l` names and archives into a flat list of raw input units,
 /// preserving command-line order. Splitting this from the parse lets the
 /// driver interpose an LTO claim pass between expansion and parsing.
@@ -115,8 +103,8 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             // (borrowed — no clone, no revalidation). Resolved library paths
             // (a handful per link) are retained by this link's storage.
             let (p, dso_name): (&'link str, Option<&'link str>) = match &input.kind {
-                InputKind::File(std::borrow::Cow::Borrowed(p)) => (*p, None),
-                InputKind::File(std::borrow::Cow::Owned(p)) => {
+                InputKind::File(Cow::Borrowed(p)) => (*p, None),
+                InputKind::File(Cow::Owned(p)) => {
                     (retain_string(input_context.storage(), p.clone()), None)
                 }
                 InputKind::Lib(name) => {
@@ -144,7 +132,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 // Frameworks are a Mach-O concept; reaching here means the
                 // link was routed to the ELF backend, which cannot use one.
                 InputKind::Framework(name) => {
-                    anyhow::bail!("-framework {name} is a Mach-O option, but this is an ELF link")
+                    bail!("-framework {name} is a Mach-O option, but this is an ELF link")
                 }
             };
             Ok(ExpansionPath {
@@ -167,12 +155,10 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         prefer_known_len,
     };
 
-    // Collect into `Vec<Result<..>>`, NOT `Result<Vec<..>>`: the fallible
-    // collect drops rayon to the unindexed path, which funnels every
-    // `RawGroup` through per-thread buffers and tree merges — measured as
-    // ~4k Vec growths and ~1M instructions on a 2000-object link. The
-    // indexed collect writes each slot exactly once; errors surface in the
-    // serial flatten below.
+    // Collect into `Vec<Result<..>>`, not `Result<Vec<..>>`: the fallible
+    // collect drops rayon to the unindexed path, funneling every `RawGroup`
+    // through per-thread buffers and tree merges. The indexed collect writes
+    // each slot once; errors surface in the serial flatten below.
     let groups: Vec<Result<RawGroup<'link>>> = paths
         .par_iter()
         .map(|&input| {
@@ -242,11 +228,69 @@ fn retain_string(storage: &LinkStorage, value: String) -> &str {
 }
 
 fn retain_path(storage: &LinkStorage, path: PathBuf) -> &str {
-    let value = match path.into_os_string().into_string() {
-        Ok(value) => value,
-        Err(os) => os.to_string_lossy().into_owned(),
-    };
+    let value = path
+        .into_os_string()
+        .into_string()
+        .unwrap_or_else(|os| os.to_string_lossy().into_owned());
     retain_string(storage, value)
+}
+
+/// An LTO unit for bitcode `scan` describes.
+fn lto_unit<'link>(
+    storage: &'link LinkStorage,
+    name: &'link str,
+    data: &'link [u8],
+    scan: MemberScan<'link>,
+    lazy: bool,
+) -> RawInput<'link> {
+    RawInput::Lto(storage.with_arena(|arena| {
+        arena.boxed(LtoUnit {
+            name,
+            data,
+            syms: scan.summary_known.then_some(scan.symbols),
+            meta: scan.metadata,
+            lazy,
+        })
+    }))
+}
+
+/// A unit that joins the link only if it defines something still needed.
+fn lazy_unit<'link>(
+    storage: &'link LinkStorage,
+    name: &'link str,
+    data: &'link [u8],
+) -> Result<RawInput<'link>> {
+    let scan = scan_member_retained(storage, name, data)?;
+    if scan.is_lto {
+        return Ok(lto_unit(storage, name, data, scan, true));
+    }
+    Ok(RawInput::Member(storage.with_arena(|arena| {
+        arena.boxed(MemberUnit {
+            name,
+            data,
+            syms: scan.symbols,
+            meta: scan.metadata,
+        })
+    })))
+}
+
+/// An object, or bitcode for an unconditional LTO unit.
+fn eager_unit<'link>(
+    storage: &'link LinkStorage,
+    recorder: cache::CacheRecorder<'link>,
+    name: &'link str,
+    data: &'link [u8],
+    cache_key: Option<Key<'link>>,
+) -> Result<RawInput<'link>> {
+    Ok(
+        match parse_object_or_lto(storage, recorder, name, data, cache_key)? {
+            Some(object) => RawInput::Object(object),
+            None => {
+                let scan = scan_member_retained(storage, name, data)?;
+                lto_unit(storage, name, data, scan, false)
+            }
+        },
+    )
 }
 
 /// One object between `--start-lib` and `--end-lib`: an archive member in
@@ -263,28 +307,7 @@ fn lazy_object_input<'link>(
     prefer_known_len: bool,
 ) -> Result<RawGroup<'link>> {
     let (data, _) = mmap_input_meta_mode(input_context, Path::new(path), prefer_known_len)?;
-    let storage = input_context.storage();
-    let scan = scan_member_retained(storage, path, data)?;
-    let unit = if scan.is_lto {
-        RawInput::Lto(storage.with_arena(|arena| {
-            arena.boxed(LtoUnit {
-                name: path,
-                data,
-                syms: scan.summary_known.then_some(scan.symbols),
-                meta: scan.metadata,
-                lazy: true,
-            })
-        }))
-    } else {
-        RawInput::Member(storage.with_arena(|arena| {
-            arena.boxed(MemberUnit {
-                name: path,
-                data,
-                syms: scan.symbols,
-                meta: scan.metadata,
-            })
-        }))
-    };
+    let unit = lazy_unit(input_context.storage(), path, data)?;
     Ok(RawGroup::One(unit, data.len() as u64))
 }
 
@@ -485,34 +508,10 @@ fn expand_object<'link>(
     data: &'link [u8],
     mtime_ns: u64,
 ) -> Result<RawGroup<'link>> {
-    let storage = input_context.storage();
-    match parse_object_or_lto(
-        storage,
-        input_context.cache_recorder(),
-        path,
-        data,
-        input_context
-            .cache_recorder()
-            .is_enabled()
-            .then_some(Key { path, mtime_ns }),
-    )? {
-        Some(object) => Ok(RawGroup::One(RawInput::Object(object), data.len() as u64)),
-        None => {
-            let scan = scan_member_retained(storage, path, data)?;
-            Ok(RawGroup::One(
-                RawInput::Lto(storage.with_arena(|arena| {
-                    arena.boxed(LtoUnit {
-                        name: path,
-                        data,
-                        syms: scan.summary_known.then_some(scan.symbols),
-                        meta: scan.metadata,
-                        lazy: false,
-                    })
-                })),
-                data.len() as u64,
-            ))
-        }
-    }
+    let recorder = input_context.cache_recorder();
+    let key = recorder.is_enabled().then_some(Key { path, mtime_ns });
+    let unit = eager_unit(input_context.storage(), recorder, path, data, key)?;
+    Ok(RawGroup::One(unit, data.len() as u64))
 }
 
 fn expand_archive<'link>(
@@ -522,13 +521,6 @@ fn expand_archive<'link>(
     thin: bool,
     whole_archive: bool,
 ) -> Result<RawGroup<'link>> {
-    #[derive(Clone, Copy)]
-    enum ExpansionMode {
-        Regular,
-        RustArchive,
-        WholeArchive,
-    }
-
     let storage = input_context.storage();
     let archive::ExpandedArchive {
         members,
@@ -540,75 +532,26 @@ fn expand_archive<'link>(
         data.len(),
         rayon::current_num_threads,
     );
-    let mode = if whole_archive {
-        ExpansionMode::WholeArchive
-    } else if path.ends_with(".rlib") {
-        ExpansionMode::RustArchive
-    } else {
-        ExpansionMode::Regular
-    };
+    let rlib = path.ends_with(".rlib");
     members
         .into_par_iter()
         .with_min_len(min_len)
         .map(|member| {
-            match mode {
-                ExpansionMode::WholeArchive => {
-                    return Ok(
-                        match parse_object_or_lto(
-                            storage,
-                            cache::CacheRecorder::disabled(),
-                            member.name,
-                            member.data,
-                            None,
-                        )? {
-                            Some(object) => RawInput::Object(object),
-                            None => {
-                                let scan = scan_member_retained(storage, member.name, member.data)?;
-                                RawInput::Lto(storage.with_arena(|arena| {
-                                    arena.boxed(LtoUnit {
-                                        name: member.name,
-                                        data: member.data,
-                                        syms: scan.summary_known.then_some(scan.symbols),
-                                        meta: scan.metadata,
-                                        lazy: false,
-                                    })
-                                }))
-                            }
-                        },
-                    );
-                }
-                ExpansionMode::RustArchive if member.name.ends_with("(lib.rmeta)") => {
-                    return Ok(RawInput::Member(storage.with_arena(|arena| {
-                        arena.boxed(MemberUnit {
-                            name: member.name,
-                            data: member.data,
-                            syms: &[],
-                            meta: &[],
-                        })
-                    })));
-                }
-                ExpansionMode::Regular | ExpansionMode::RustArchive => {}
+            if whole_archive {
+                let recorder = cache::CacheRecorder::disabled();
+                return eager_unit(storage, recorder, member.name, member.data, None);
             }
-            let scan = scan_member_retained(storage, member.name, member.data)?;
-            if scan.is_lto {
-                return Ok(RawInput::Lto(storage.with_arena(|arena| {
-                    arena.boxed(LtoUnit {
+            if rlib && member.name.ends_with("(lib.rmeta)") {
+                return Ok(RawInput::Member(storage.with_arena(|arena| {
+                    arena.boxed(MemberUnit {
                         name: member.name,
                         data: member.data,
-                        syms: scan.summary_known.then_some(scan.symbols),
-                        meta: scan.metadata,
-                        lazy: true,
+                        syms: &[],
+                        meta: &[],
                     })
                 })));
             }
-            Ok(RawInput::Member(storage.with_arena(|arena| {
-                arena.boxed(MemberUnit {
-                    name: member.name,
-                    data: member.data,
-                    syms: scan.symbols,
-                    meta: scan.metadata,
-                })
-            })))
+            lazy_unit(storage, member.name, member.data)
         })
         .collect::<Result<_>>()
         .map(|units| RawGroup::Many(units, member_bytes))
@@ -661,14 +604,10 @@ fn expand_input_script<'link>(
              `-T {path}` so its layout applies"
         );
     }
-    let entries = script.inputs.into_iter().map(|input| ScriptEntry {
-        path: input.path,
-        as_needed: input.as_needed,
-    });
     let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
-    for entry in entries {
+    for entry in script.inputs {
         let resolved = if let Some(lib) = entry.path.strip_prefix("-l") {
             context
                 .libraries
@@ -721,11 +660,11 @@ fn expand_path<'link>(
         whole_archive,
         ..
     } = input;
-    let prefer_known_len = context.prefer_known_len;
     if depth > 8 {
         bail!("{path}: linker scripts nested too deeply");
     }
-    let (data, mtime_ns) = mmap_input_meta_mode(context.input, Path::new(path), prefer_known_len)?;
+    let (data, mtime_ns) =
+        mmap_input_meta_mode(context.input, Path::new(path), context.prefer_known_len)?;
     match detect_kind(data) {
         Kind::Object => expand_object(context.input, path, data, mtime_ns),
         Kind::Archive => expand_archive(context.input, path, data, false, whole_archive),
@@ -754,12 +693,6 @@ fn expand_path<'link>(
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct ScriptEntry {
-    path: String,
-    as_needed: bool,
-}
-
 /// A text input that is not an object, archive or shared object: a linker
 /// script. Parsed in full (`bald_script`) so a real script's braces and
 /// commands are understood, but only its INPUT/GROUP file list is used from
@@ -780,28 +713,6 @@ fn parse_input_script(data: &[u8]) -> Result<Option<bald_script_types::Script>> 
     Ok((!empty).then_some(script))
 }
 
-/// The INPUT/GROUP file list of a script, with each entry's AS_NEEDED scope.
-#[cfg(test)]
-fn parse_script_file_list(data: &[u8]) -> Result<Option<Vec<ScriptEntry>>> {
-    let Some(script) = parse_input_script(data)? else {
-        return Ok(None);
-    };
-    if script.inputs.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(
-        script
-            .inputs
-            .into_iter()
-            .map(|i| ScriptEntry {
-                path: i.path,
-                as_needed: i.as_needed,
-            })
-            .collect(),
-    ))
-}
-
-#[derive(PartialEq)]
 enum Kind {
     Object,
     Archive,
@@ -811,7 +722,6 @@ enum Kind {
     Unknown,
 }
 
-/// LLVM bitcode: raw magic "BC\xc0\xde" or the 0x0B17C0DE wrapper header.
 fn detect_kind(data: &[u8]) -> Kind {
     if data.starts_with(ARCHIVE_MAGIC) {
         return Kind::Archive;
@@ -842,102 +752,19 @@ fn detect_kind(data: &[u8]) -> Kind {
     Kind::Unknown
 }
 
-/// `exists`, with failed probes fed to the null-link ledger: `-l`
-/// resolution is a function of which candidate paths exist, so a file
-/// APPEARING at an earlier-probed path must defeat the null link.
 #[cfg(test)]
-mod hash_tests {
+mod tests {
     use super::*;
-
-    // xorshift so the test needs no dev-dependencies; coverage matters more
-    // than the quality of the randomness here.
-    fn rng(state: &mut u64) -> u64 {
-        let mut x = *state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *state = x;
-        x
-    }
-
-    /// The combined metadata producer must agree with the two separate
-    /// producers (`c_str_hash` for routing, `name_confirm` for keyed identity)
-    /// for every name length — probe-time equality
-    /// compares values from both, so any divergence is silent misresolution.
-    #[test]
-    fn combined_metadata_matches_separate_lanes() {
-        let context = NameHashContext::default();
-        let keys = context.keys();
-        let mut state = 0x1234_5678_9abc_def0u64;
-        // Every length through several NH pair/word/chunk boundaries, the 8KB
-        // chunk edge (8185..8200 crosses the recursive fallback), and a deep
-        // multi-chunk name.
-        let lengths: Vec<usize> = (0..64)
-            .chain([100, 255, 1000, 4095, 4096, 4097])
-            .chain(8185..8200)
-            .chain([16384, 40000])
-            .collect();
-        for &len in &lengths {
-            for pad in [1usize, 9] {
-                // strtab = [prefix byte][name][NUL][pad garbage] so reads are
-                // exercised both mid-buffer and near the end (pad=1: the NUL
-                // is the final byte, forcing the scalar tail).
-                let mut strtab = vec![0xA5u8; 1 + len + pad];
-                for b in &mut strtab[1..1 + len] {
-                    *b = (rng(&mut state) % 255) as u8 + 1; // non-NUL
-                }
-                strtab[1 + len] = 0;
-                let (name, h, c) = c_str_hash2(keys, &strtab, 1);
-                let (name1, h1) = c_str_hash(&strtab, 1);
-                assert_eq!(name, name1);
-                assert_eq!(name.len(), len);
-                assert_eq!(h, h1, "routing lane diverged at len {len} pad {pad}");
-                assert_eq!(
-                    c,
-                    name_confirm(keys, name),
-                    "confirm lane diverged at len {len} pad {pad}"
-                );
-                assert_eq!(h, name_bytes_hash(name));
-            }
-        }
-        // Degenerate offsets: empty name, offset at/past the end.
-        let strtab = b"\0abc\0";
-        assert_eq!(
-            c_str_hash2(keys, strtab, 0),
-            (&b""[..], c_str_hash(strtab, 0).1, name_confirm(keys, b""))
-        );
-        assert_eq!(c_str_hash2(keys, strtab, 5).2, name_confirm(keys, b""));
-        assert_eq!(c_str_hash2(keys, strtab, 9).2, name_confirm(keys, b""));
-        // Unterminated name running to the end of the strtab.
-        let strtab = b"xhello";
-        let (name, h, c) = c_str_hash2(keys, strtab, 1);
-        assert_eq!(name, b"hello");
-        assert_eq!(h, c_str_hash(strtab, 1).1);
-        assert_eq!(c, name_confirm(keys, b"hello"));
-    }
-
-    #[test]
-    fn route_collision_keeps_distinct_keyed_identity() {
-        let context = NameHashContext::default();
-        let keys = context.keys();
-        // The route deliberately samples [0..8], [36..44], and [72..80].
-        // A difference elsewhere must be allowed to collide there while the
-        // keyed identity lane still distinguishes the two symbol names.
-        let a = [b'x'; 80];
-        let mut b = a;
-        b[16] = b'y';
-        assert_eq!(name_bytes_hash(&a), name_bytes_hash(&b));
-        assert_ne!(name_confirm(keys, &a), name_confirm(keys, &b));
-    }
 
     #[test]
     fn input_script_preserves_as_needed_scope() {
-        let entries = parse_script_file_list(
+        let script = parse_input_script(
             b"OUTPUT_FORMAT(\"elf64-x86-64\") GROUP(\"a path.o\" AS_NEEDED(libx.so liby.so) elf-helper.o)",
         )
         .unwrap()
         .unwrap();
-        let got: Vec<_> = entries
+        let got: Vec<_> = script
+            .inputs
             .iter()
             .map(|entry| (entry.path.as_str(), entry.as_needed))
             .collect();
@@ -955,7 +782,7 @@ mod hash_tests {
     #[test]
     fn input_script_preserves_syntax_errors() {
         for malformed in [&b"GROUP(a.o AS_NEEDED(libx.so)"[..], &b"GROUP a.o"[..]] {
-            let error = parse_script_file_list(malformed).unwrap_err().to_string();
+            let error = parse_input_script(malformed).unwrap_err().to_string();
             assert!(
                 error.contains("expected"),
                 "parser diagnostic was lost: {error}"

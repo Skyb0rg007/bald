@@ -1,9 +1,11 @@
 #[cfg(target_arch = "x86_64")]
+use std::sync::atomic::{AtomicPtr, Ordering};
+
+#[cfg(target_arch = "x86_64")]
 type NulLenFn = unsafe fn(&[u8]) -> usize;
 
 #[cfg(target_arch = "x86_64")]
-static NUL_LEN_IMPL: std::sync::atomic::AtomicPtr<()> =
-    std::sync::atomic::AtomicPtr::new(nul_len_resolve as *mut ());
+static NUL_LEN_IMPL: AtomicPtr<()> = AtomicPtr::new(nul_len_resolve as *mut ());
 
 #[inline]
 fn nul_len(rest: &[u8]) -> usize {
@@ -20,7 +22,7 @@ fn nul_len(rest: &[u8]) -> usize {
         // Dispatch through a self-patching function pointer. Only the first
         // call performs feature detection; subsequent calls are one relaxed
         // load plus an indirect call to the selected implementation.
-        let implementation = NUL_LEN_IMPL.load(std::sync::atomic::Ordering::Relaxed);
+        let implementation = NUL_LEN_IMPL.load(Ordering::Relaxed);
         // SAFETY: NUL_LEN_IMPL is initialized and updated only from NulLenFn
         // values, whose code remains live for the duration of the process.
         let implementation: NulLenFn = unsafe { std::mem::transmute(implementation) };
@@ -42,10 +44,7 @@ unsafe fn nul_len_resolve(rest: &[u8]) -> usize {
     } else {
         nul_len_sse2
     };
-    NUL_LEN_IMPL.store(
-        implementation as *mut (),
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    NUL_LEN_IMPL.store(implementation as *mut (), Ordering::Relaxed);
     // SAFETY: the selected implementation is supported by this CPU, and its
     // loads are bounded by rest.len().
     unsafe { implementation(rest) }
@@ -319,11 +318,9 @@ pub fn name_bytes_hash(name: &[u8]) -> u64 {
 // --- Keyed confirmation hash for symbol-name identity. ---------------------
 //
 // Every hash table keyed on symbol names uses the keyed lane below for bucket
-// placement and identity. Confirming with memcmp is a full pass over the name
-// — ~500k confirmations of ~100-byte
-// mangled names on a large C++ link, almost all of them true matches
-// (the same name defined in hundreds of objects), measured ~5% of the
-// link. Confirming with the deterministic route sample alone would be
+// placement and identity. Confirming with memcmp is a full pass over the name,
+// and on a large C++ link almost every confirmation of a ~100-byte mangled
+// name is a true match. Confirming with the deterministic route sample alone would be
 // unsound: it deliberately reads only three words, so colliding names are
 // trivial to construct and a collision would mean silent misresolution.
 //
@@ -596,36 +593,29 @@ fn nh_chunk(bytes: &[u8], keys: &NameHashKeys, tag: u64) -> u128 {
 /// then hash the chunk digests, recursively; each level folds its level
 /// number into the appended tag so levels cannot alias.
 pub fn name_confirm(keys: &NameHashKeys, name: &[u8]) -> u64 {
-    let mut level = 0u64;
-    let mut acc128 = nh_chunk(
-        &name[..name.len().min(NH_CHUNK_WORDS * 8)],
-        keys,
-        name.len() as u64,
-    );
-    if name.len() > NH_CHUNK_WORDS * 8 {
-        // Chunk digests of the full name, then recurse over the digest bytes.
-        let mut digests: Vec<u8> = Vec::with_capacity(16 * name.len().div_ceil(NH_CHUNK_WORDS * 8));
-        for chunk in name.chunks(NH_CHUNK_WORDS * 8) {
-            let d = nh_chunk(chunk, keys, name.len() as u64);
-            digests.extend_from_slice(&d.to_le_bytes());
+    const CHUNK: usize = NH_CHUNK_WORDS * 8;
+    fn digests(bytes: &[u8], keys: &NameHashKeys, tag: u64) -> Vec<u8> {
+        let mut out = Vec::with_capacity(16 * bytes.len().div_ceil(CHUNK));
+        for chunk in bytes.chunks(CHUNK) {
+            out.extend_from_slice(&nh_chunk(chunk, keys, tag).to_le_bytes());
         }
-        let mut cur = digests;
-        level = 1;
+        out
+    }
+    let len = name.len() as u64;
+    let acc128 = if name.len() <= CHUNK {
+        nh_chunk(name, keys, len)
+    } else {
+        let mut cur = digests(name, keys, len);
+        let mut level = 1u64;
         loop {
-            if cur.len() <= NH_CHUNK_WORDS * 8 {
-                acc128 = nh_chunk(&cur, keys, (name.len() as u64) | (level << 56));
-                break;
+            let tag = len | (level << 56);
+            if cur.len() <= CHUNK {
+                break nh_chunk(&cur, keys, tag);
             }
-            let mut next: Vec<u8> = Vec::with_capacity(16 * cur.len().div_ceil(NH_CHUNK_WORDS * 8));
-            for chunk in cur.chunks(NH_CHUNK_WORDS * 8) {
-                let d = nh_chunk(chunk, keys, (name.len() as u64) | (level << 56));
-                next.extend_from_slice(&d.to_le_bytes());
-            }
-            cur = next;
+            cur = digests(&cur, keys, tag);
             level += 1;
         }
-    }
-    let _ = level;
+    };
     (acc128 as u64) ^ ((acc128 >> 64) as u64)
 }
 
@@ -686,6 +676,87 @@ mod tests {
             assert_eq!(c_str_hash2(&keys, b"abc", 3), empty);
             assert_eq!(c_str_hash2(&keys, b"abc", u32::MAX), empty);
         }
+    }
+
+    // xorshift so the test needs no dev-dependencies; coverage matters more
+    // than the quality of the randomness here.
+    fn rng(state: &mut u64) -> u64 {
+        let mut x = *state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *state = x;
+        x
+    }
+
+    /// The combined metadata producer must agree with the two separate
+    /// producers (`c_str_hash` for routing, `name_confirm` for keyed identity)
+    /// for every name length — probe-time equality
+    /// compares values from both, so any divergence is silent misresolution.
+    #[test]
+    fn combined_metadata_matches_separate_lanes() {
+        let context = NameHashContext::default();
+        let keys = context.keys();
+        let mut state = 0x1234_5678_9abc_def0u64;
+        // Every length through several NH pair/word/chunk boundaries, the 8KB
+        // chunk edge (8185..8200 crosses the recursive fallback), and a deep
+        // multi-chunk name.
+        let lengths: Vec<usize> = (0..64)
+            .chain([100, 255, 1000, 4095, 4096, 4097])
+            .chain(8185..8200)
+            .chain([16384, 40000])
+            .collect();
+        for &len in &lengths {
+            for pad in [1usize, 9] {
+                // strtab = [prefix byte][name][NUL][pad garbage] so reads are
+                // exercised both mid-buffer and near the end (pad=1: the NUL
+                // is the final byte, forcing the scalar tail).
+                let mut strtab = vec![0xA5u8; 1 + len + pad];
+                for b in &mut strtab[1..1 + len] {
+                    *b = (rng(&mut state) % 255) as u8 + 1; // non-NUL
+                }
+                strtab[1 + len] = 0;
+                let (name, h, c) = c_str_hash2(keys, &strtab, 1);
+                let (name1, h1) = c_str_hash(&strtab, 1);
+                assert_eq!(name, name1);
+                assert_eq!(name.len(), len);
+                assert_eq!(h, h1, "routing lane diverged at len {len} pad {pad}");
+                assert_eq!(
+                    c,
+                    name_confirm(keys, name),
+                    "confirm lane diverged at len {len} pad {pad}"
+                );
+                assert_eq!(h, name_bytes_hash(name));
+            }
+        }
+        // Degenerate offsets: empty name, offset at/past the end.
+        let strtab = b"\0abc\0";
+        assert_eq!(
+            c_str_hash2(keys, strtab, 0),
+            (&b""[..], c_str_hash(strtab, 0).1, name_confirm(keys, b""))
+        );
+        assert_eq!(c_str_hash2(keys, strtab, 5).2, name_confirm(keys, b""));
+        assert_eq!(c_str_hash2(keys, strtab, 9).2, name_confirm(keys, b""));
+        // Unterminated name running to the end of the strtab.
+        let strtab = b"xhello";
+        let (name, h, c) = c_str_hash2(keys, strtab, 1);
+        assert_eq!(name, b"hello");
+        assert_eq!(h, c_str_hash(strtab, 1).1);
+        assert_eq!(c, name_confirm(keys, b"hello"));
+    }
+
+    #[test]
+    fn route_collision_keeps_distinct_keyed_identity() {
+        let context = NameHashContext::default();
+        let keys = context.keys();
+        // The route deliberately samples [0..8], [36..44], and [72..80].
+        // A difference elsewhere must be allowed to collide there while the
+        // keyed identity lane still distinguishes the two symbol names.
+        let a = [b'x'; 80];
+        let mut b = a;
+        b[16] = b'y';
+        assert_eq!(name_bytes_hash(&a), name_bytes_hash(&b));
+        assert_ne!(name_confirm(keys, &a), name_confirm(keys, &b));
     }
 
     #[test]
