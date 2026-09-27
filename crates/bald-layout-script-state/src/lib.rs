@@ -5,8 +5,7 @@ use rustc_hash::FxHashMap;
 
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::Placement;
-use bald_layout_placement::Segment;
+use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::{
     MemoryRegionUsage, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite,
 };
@@ -164,6 +163,16 @@ pub fn evaluate_memory_regions(sections: &Sections, page: u64) -> Result<Vec<Reg
         .collect()
 }
 
+impl LayoutEnv<'_> {
+    fn placed_section(&self, name: &str) -> Option<&OutputSection> {
+        self.outsecs
+            .iter()
+            .zip(self.placed)
+            .find(|(o, p)| **p && o.name.as_ref() == name.as_bytes())
+            .map(|(o, _)| o)
+    }
+}
+
 impl Env for LayoutEnv<'_> {
     fn dot(&self) -> u64 {
         self.dot
@@ -195,11 +204,8 @@ impl Env for LayoutEnv<'_> {
         })
     }
     fn section(&self, name: &str) -> Option<(u64, u64)> {
-        self.outsecs
-            .iter()
-            .zip(self.placed)
-            .find(|(o, p)| **p && o.name.as_ref() == name.as_bytes())
-            .map(|(o, _)| (o.addr, o.size))
+        self.placed_section(name)
+            .map(|o| (o.addr, o.size))
             .or_else(|| {
                 self.prev
                     .get(name.as_bytes())
@@ -210,11 +216,8 @@ impl Env for LayoutEnv<'_> {
             .or(Some((0, 0)))
     }
     fn section_lma(&self, name: &str) -> Option<u64> {
-        self.outsecs
-            .iter()
-            .zip(self.placed)
-            .find(|(o, p)| **p && o.name.as_ref() == name.as_bytes())
-            .map(|(o, _)| o.lma)
+        self.placed_section(name)
+            .map(|o| o.lma)
             .or_else(|| {
                 self.prev
                     .get(name.as_bytes())

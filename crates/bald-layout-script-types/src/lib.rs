@@ -166,18 +166,11 @@ impl OutSecs {
     /// A section that must stay its own output section (COMDAT group members
     /// under -r): never merged by name, SHF_GROUP retained.
     pub fn add_unique(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
-        self.secs.push(OutputSection {
-            name: name.into(),
-            flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_GROUP),
+        self.secs.push(empty_section(
+            name,
+            flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_GROUP),
             sh_type,
-            align: 1,
-            size: 0,
-            entsize: 0,
-            addr: 0,
-            lma: 0,
-            offset: 0,
-            rank: 0,
-        });
+        ));
         OutputSectionId::from_usize_unchecked(self.secs.len() - 1)
     }
 
@@ -203,20 +196,28 @@ impl OutSecs {
     #[inline(never)]
     fn insert_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
         let index = OutputSectionId::from_usize_unchecked(self.secs.len());
-        self.secs.push(OutputSection {
-            name: name.into(),
-            flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),
+        self.secs.push(empty_section(
+            name,
+            flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),
             sh_type,
-            align: 1,
-            size: 0,
-            entsize: 0,
-            addr: 0,
-            lma: 0,
-            offset: 0,
-            rank: 0,
-        });
+        ));
         self.by_name.insert(name.to_vec(), index);
         index
+    }
+}
+
+fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
+    OutputSection {
+        name: name.into(),
+        flags,
+        sh_type,
+        align: 1,
+        size: 0,
+        entsize: 0,
+        addr: 0,
+        lma: 0,
+        offset: 0,
+        rank: 0,
     }
 }
 

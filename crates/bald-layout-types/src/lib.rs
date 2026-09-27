@@ -2,6 +2,8 @@
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
 
+use std::collections::hash_map::Entry;
+
 use bald_elf::Arch;
 use bald_elf_abi::{Phdr, Rela, Sym};
 use bald_input_types::{
@@ -77,14 +79,14 @@ pub struct GotTable {
 }
 
 impl GotTable {
-    pub fn new(arch: bald_elf::Arch) -> GotTable {
+    pub fn new(arch: Arch) -> GotTable {
         GotTable {
             word: arch.word_size(),
             ..Default::default()
         }
     }
     pub fn add(&mut self, entry: GotEntry) {
-        if let std::collections::hash_map::Entry::Vacant(e) = self.offsets.entry(entry) {
+        if let Entry::Vacant(e) = self.offsets.entry(entry) {
             e.insert(self.size);
             self.entries.push((entry, self.size));
             self.size += entry.size(self.word);
@@ -233,7 +235,7 @@ pub struct IfuncSections {
 
 impl IpltTable {
     pub fn try_add(&mut self, key: GotTarget) -> bool {
-        if let std::collections::hash_map::Entry::Vacant(e) = self.slots.entry(key) {
+        if let Entry::Vacant(e) = self.slots.entry(key) {
             let Some(index) = IpltSlotId::try_from_usize(self.keys.len()) else {
                 return false;
             };
@@ -518,14 +520,7 @@ impl Default for GlobalSet {
 
 impl GlobalSet {
     pub fn from_indices(indices: Vec<GlobalId>, globals: usize) -> Self {
-        if !bald_performance_policy::symbols::PRODUCTION.dense_global_set(indices.len()) {
-            return Self::Sparse(indices.into_iter().collect());
-        }
-        let mut flags = vec![0; globals];
-        for &index in &indices {
-            flags[index.index()] = 1;
-        }
-        Self::Dense(flags.into())
+        Self::from_slice(&indices, globals)
     }
 
     pub fn from_slice(indices: &[GlobalId], globals: usize) -> Self {

@@ -15,7 +15,7 @@ use bald_layout_control::{OrderToken, SectionGroup, SeparateCode};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 
-use crate::align_with_skew;
+use crate::{align_with_skew, pads_between};
 
 /// The token that places `section`: one naming it, else its group's.
 /// Non-allocated sections come after everything and need none.
@@ -190,15 +190,9 @@ fn place(
     let push = |items: &mut Vec<Item>, addr: &mut u64, mut item: Item| {
         if let Some(prev) = items.last()
             && prev.flags != item.flags
+            && pads_between(separate, prev.flags, item.flags)
         {
-            let pad = match separate {
-                SeparateCode::Loadable => true,
-                SeparateCode::Code => prev.flags & PF_X != item.flags & PF_X,
-                SeparateCode::Off => false,
-            };
-            if pad {
-                *addr = align_up(*addr, page);
-            }
+            *addr = align_up(*addr, page);
         }
         *addr = align_up(*addr, item.align);
         item.addr = *addr;

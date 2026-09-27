@@ -16,17 +16,16 @@ use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_elf::SHF_ALLOC;
-use bald_layout_merge_types::OutputSection;
-use bald_layout_placement::Placement;
-use bald_layout_placement::ehdr_size;
-use bald_layout_placement::phdr_size;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_placement::{Placement, ehdr_size, phdr_size};
 use bald_layout_script_order::Plan;
 use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
 use bald_layout_script_state::{
     ObjSym, PassInputs, ScriptLayoutInputs, SectionSnapshot, refresh_objsyms,
 };
-use bald_layout_script_types::ScriptSecPlan;
+use bald_layout_script_types::{ScriptDot, ScriptSecPlan};
 use bald_script_expr::AssignId;
+use bald_script_sections::Sections;
 
 #[derive(PartialEq, Eq)]
 struct SectionAddress {
@@ -41,13 +40,36 @@ struct SettledState {
 }
 
 pub struct AssignInputs<'a> {
-    pub sections: &'a bald_script_sections::Sections,
-    pub order: &'a [bald_layout_merge_types::OutputSectionId],
-    pub script_dots: &'a [bald_layout_script_types::ScriptDot],
+    pub sections: &'a Sections,
+    pub order: &'a [OutputSectionId],
+    pub script_dots: &'a [ScriptDot],
     pub object_symbols: FxHashMap<Vec<u8>, ObjSym>,
     pub provided_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
     pub base: u64,
     pub page: u64,
+}
+
+fn dot_offsets(script_dots: &[ScriptDot]) -> FxHashMap<AssignId, u64> {
+    script_dots
+        .iter()
+        .map(|dot| (dot.assignment, dot.offset))
+        .collect()
+}
+
+fn snapshots(outsecs: &[OutputSection]) -> FxHashMap<Vec<u8>, SectionSnapshot> {
+    outsecs
+        .iter()
+        .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
+        .collect()
+}
+
+fn check_assertions(failures: &[String]) -> Result<()> {
+    match failures.first() {
+        Some(msg) => Err(bald_error::invalid_invocation(format!(
+            "linker script assertion failed: {msg}"
+        ))),
+        None => Ok(()),
+    }
 }
 
 pub struct Assigned {
@@ -95,10 +117,7 @@ pub fn assign(
             )));
         }
     }
-    let dots: FxHashMap<AssignId, u64> = script_dots
-        .iter()
-        .map(|dot| (dot.assignment, dot.offset))
-        .collect();
+    let dots = dot_offsets(script_dots);
     // A script that declares PHDRS decides the count outright, so the header
     // size is known before the first pass instead of converging on it.
     let declared = (!sc.phdrs().is_empty()).then(|| sc.phdrs().len() as u64);
@@ -161,19 +180,15 @@ pub fn assign(
             // The addresses are final, so an ASSERT that is false now is
             // false about the image — on an earlier pass it was only false
             // about a guess.
-            if let Some(msg) = pass.assertion_failures.first() {
-                return Err(bald_error::invalid_invocation(format!(
-                    "linker script assertion failed: {msg}"
-                )));
-            }
+            check_assertions(&pass.assertion_failures)?;
             // A script that packs sections of different permissions into one
             // page leaves one LOAD segment carrying both — GNU ld warns
             // rather than spreading the sections out, and so does this
             // (the alternative is moving addresses the script chose). The
             // warning itself is the general RWX-segment one, raised where
             // every path's segments are final.
-            let phdrs = match declared {
-                Some(_) => Some(declared_phdrs(&DeclaredPhdrInputs {
+            let phdrs = if declared.is_some() {
+                Some(declared_phdrs(&DeclaredPhdrInputs {
                     sections: sc,
                     output_sections: outsecs,
                     order,
@@ -182,8 +197,9 @@ pub fn assign(
                     headers_size,
                     page_size: page,
                     arch,
-                })?),
-                None => None,
+                })?)
+            } else {
+                None
             };
             // A region with no contents is no region: nothing to protect,
             // and ld emits no PT_GNU_RELRO for it either.
@@ -210,10 +226,7 @@ pub fn assign(
         nseg = pass.segments.len() as u64;
         // The CONTENT length, not the padded one.
         prev_relro_len = pass.relro.map(|bounds| bounds.content_end - bounds.start);
-        prev = outsecs
-            .iter()
-            .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
-            .collect();
+        prev = snapshots(outsecs);
         last = Some(SettledState {
             segment_count,
             sections,
@@ -235,40 +248,17 @@ pub fn symbols(
     placements: &mut [&mut [Placement]],
     headers_size: u64,
 ) -> Result<FxHashMap<Vec<u8>, u64>> {
-    let ScriptLayoutInputs {
-        sections: sc,
-        order,
-        script_dots,
-        object_symbols: objsyms,
-        provided_symbols: provided,
-        base,
-        page,
-    } = inputs;
-    let dots: FxHashMap<AssignId, u64> = script_dots
-        .iter()
-        .map(|dot| (dot.assignment, dot.offset))
-        .collect();
+    let dots = dot_offsets(inputs.script_dots);
     // The walk takes `&mut` for the assigning path; in this mode it reads.
     // Addresses are already final here, so nothing is forward-referenced.
-    let placed: FxHashMap<Vec<u8>, SectionSnapshot> = outsecs
-        .iter()
-        .map(|o| (o.name.to_vec(), SectionSnapshot::new(o.addr, o.lma, o.size)))
-        .collect();
+    let placed = snapshots(outsecs);
     // An INSERT script's sections keep the offsets binning gave them: the
     // ordinary layout placed them, alignment and all.
     let pass = bald_layout_script_walk::one_pass(
         outsecs,
         placements,
         &PassInputs {
-            layout: ScriptLayoutInputs {
-                sections: sc,
-                order,
-                script_dots,
-                object_symbols: objsyms,
-                provided_symbols: provided,
-                base,
-                page,
-            },
+            layout: inputs,
             plans: &[],
             anchors: &[],
             dots: &dots,
@@ -278,10 +268,6 @@ pub fn symbols(
             assign_addresses: false,
         },
     )?;
-    if let Some(msg) = pass.assertion_failures.first() {
-        return Err(bald_error::invalid_invocation(format!(
-            "linker script assertion failed: {msg}"
-        )));
-    }
+    check_assertions(&pass.assertion_failures)?;
     Ok(pass.symbols)
 }

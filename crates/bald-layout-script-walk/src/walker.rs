@@ -10,13 +10,18 @@ use bald_layout_script_state::{
     Event, LayoutEnv, PassInputs, PassResult, Region, RelroBounds, evaluate_memory_regions,
 };
 use bald_layout_script_types::{MemoryRegionUsage, ReplayOut, ScriptItem};
-use bald_script_expr::{AssignId, Expr};
+use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{events, replay, segments};
 
 type BodyAssignment<'a> = (Option<Vec<u8>>, &'a Expr);
+
+/// `.tbss` occupies no address space in the image, so it does not advance `.`.
+fn is_tbss(section: &OutputSection) -> bool {
+    section.flags & SHF_TLS != 0 && section.sh_type == SHT_NOBITS
+}
 
 #[derive(Default)]
 struct Overlay {
@@ -120,7 +125,6 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     placed: Vec<bool>,
     regions: Vec<Region>,
     assertion_failures: RefCell<Vec<String>>,
-    empty_body_symbols: FxHashMap<Vec<u8>, u64>,
     dot: u64,
     lma_delta: u64,
     lma_delta_region: Option<usize>,
@@ -172,7 +176,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             data_segment: Cell::new(None),
             placed: vec![false; outsecs.len()],
             assertion_failures: RefCell::new(Vec::new()),
-            empty_body_symbols: FxHashMap::default(),
             dot: inputs.layout.base,
             lma_delta: 0,
             lma_delta_region: None,
@@ -210,13 +213,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn handle_command(&mut self, index: usize) -> Result<()> {
         match &self.inputs.layout.sections.commands[index] {
             Command::Assign(assignment) => {
-                if assignment.provide
-                    && !self
-                        .inputs
-                        .layout
-                        .provided_symbols
-                        .contains(assignment.name.as_bytes())
-                {
+                if self.unused_provide(assignment) {
                     return Ok(());
                 }
                 let value = self.eval(&assignment.expr, self.dot)?;
@@ -236,12 +233,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 for command in &output.body {
                     if let SecCommand::Assign(assignment) = command
                         && !assignment.is_dot()
-                        && !(assignment.provide
-                            && !self
-                                .inputs
-                                .layout
-                                .provided_symbols
-                                .contains(assignment.name.as_bytes()))
+                        && !self.unused_provide(assignment)
                     {
                         let value = self.eval(&assignment.expr, self.dot)?;
                         self.symbols
@@ -252,6 +244,16 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             Command::Discard(_) => {}
         }
         Ok(())
+    }
+
+    /// A PROVIDE nothing referenced is never evaluated, as in ld.
+    fn unused_provide(&self, assignment: &Assign) -> bool {
+        assignment.provide
+            && !self
+                .inputs
+                .layout
+                .provided_symbols
+                .contains(assignment.name.as_bytes())
     }
 
     fn read_placed_section(&mut self, section: usize) -> Result<()> {
@@ -272,9 +274,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.dot = address;
         self.placed[section] = true;
         self.write_body_symbols(section, match_cmd(commands, &self.outsecs[section].name))?;
-        if !(self.outsecs[section].flags & SHF_TLS != 0
-            && self.outsecs[section].sh_type == SHT_NOBITS)
-        {
+        if !is_tbss(&self.outsecs[section]) {
             self.dot = address + size;
         }
         Ok(())
@@ -564,8 +564,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         size: u64,
         section: usize,
     ) {
-        let advances = !(self.outsecs[section].flags & SHF_TLS != 0
-            && self.outsecs[section].sh_type == SHT_NOBITS);
+        let advances = !is_tbss(&self.outsecs[section]);
         match overlay_group {
             Some(group) => {
                 if self.overlay.group != Some(group) {
@@ -589,16 +588,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
 
     fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> {
-        bald_script_expr::eval(expression, &self.environment(dot, &self.empty_body_symbols))
-            .map_err(|message| anyhow::anyhow!("linker script: {message}"))
-    }
-
-    fn environment<'a>(&'a self, dot: u64, body: &'a FxHashMap<Vec<u8>, u64>) -> LayoutEnv<'a> {
-        LayoutEnv {
+        let environment = LayoutEnv {
             sc: self.inputs.layout.sections,
             dot,
             syms: &self.symbols,
-            body,
+            body: &FxHashMap::default(),
             asserts: Some(&self.assertion_failures),
             outsecs: self.outsecs,
             placed: &self.placed,
@@ -610,7 +604,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             prev_relro_len: self.inputs.previous_relro_len,
             headers_size: self.inputs.headers_size,
             page: self.inputs.layout.page,
-        }
+        };
+        bald_script_expr::eval(expression, &environment)
+            .map_err(|message| anyhow::anyhow!("linker script: {message}"))
     }
 
     fn finish(self) -> Result<PassResult> {
@@ -625,36 +621,29 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 used: region.cursor - region.origin,
             })
             .collect();
-        if !self.inputs.assign_addresses {
-            return Ok(PassResult {
-                segments: Vec::new(),
-                file_offset: 0,
-                image_end: 0,
-                symbols: self.symbols,
-                relro: None,
-                replayed,
-                regions: spent,
-                assertion_failures: self.assertion_failures.into_inner(),
-            });
-        }
-        let (segments, offset, image_end) = segments::layout(
-            self.outsecs,
-            self.inputs.layout.order,
-            self.inputs.headers_size,
-            self.inputs.layout.base,
-            self.inputs.layout.page,
-        )?;
-        let relro = match (self.data_segment.get(), self.relro_end.get()) {
-            (Some(start), Some((content_end, region_end))) => Some(RelroBounds {
-                start,
-                content_end,
-                region_end,
-            }),
-            _ => None,
+        let (segments, file_offset, image_end, relro) = if self.inputs.assign_addresses {
+            let (segments, offset, image_end) = segments::layout(
+                self.outsecs,
+                self.inputs.layout.order,
+                self.inputs.headers_size,
+                self.inputs.layout.base,
+                self.inputs.layout.page,
+            )?;
+            let relro = match (self.data_segment.get(), self.relro_end.get()) {
+                (Some(start), Some((content_end, region_end))) => Some(RelroBounds {
+                    start,
+                    content_end,
+                    region_end,
+                }),
+                _ => None,
+            };
+            (segments, offset, image_end, relro)
+        } else {
+            (Vec::new(), 0, 0, None)
         };
         Ok(PassResult {
             segments,
-            file_offset: offset,
+            file_offset,
             image_end,
             symbols: self.symbols,
             relro,

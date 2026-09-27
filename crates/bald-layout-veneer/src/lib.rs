@@ -20,13 +20,10 @@ mod bins;
 
 use bald_elf::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_elf_arm::branch::thunk_target;
-use bald_input_types::{FileRef, GlobalId, SymbolValue};
+use bald_input_types::{FileRef, GlobalId, SymbolId, SymbolValue};
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::DROPPED;
-use bald_layout_placement::EH_FRAME_SEC;
-use bald_layout_placement::MERGE_SEC;
-use bald_layout_placement::Placement;
+use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{DynInfo, Layout, Veneer};
 use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
 use bald_veneer_routes::{VeneerRoutes, distinct_keys, first_use_targets};
@@ -105,17 +102,10 @@ fn in_range(site: u64, target: u64, range: i64) -> bool {
     distance >= -(range as i128) && distance < range as i128
 }
 
-/// Collect branch relocations in command-line order. Each file is scanned in
-/// parallel, while indexed `collect` preserves the order needed to associate
-/// a call with its pessimistic plan after layout changes its address.
-fn calls(files: &[FileRef], layout: VeneerLayout<'_, '_>) -> anyhow::Result<Vec<Vec<Call>>> {
-    let mut by_file = Vec::new();
-    calls_into(files, layout, &mut by_file)?;
-    Ok(by_file)
-}
-
-/// Refill `by_file` with each file's branches, reusing its lists: routing
-/// after planning would otherwise allocate another 200 MB for Chrome.
+/// Refill `by_file` with each file's branches in command-line order, the
+/// order that associates a call with its pessimistic plan after layout
+/// changes its address. Routing reuses planning's lists: it would otherwise
+/// allocate another 200 MB for Chrome.
 fn calls_into(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
@@ -151,7 +141,7 @@ fn calls_into(
                         let Some(addend) = bald_reloc_scan_ppc32::calls::branch_addend(rela) else {
                             continue;
                         };
-                        let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+                        let sym = SymbolId::from_u32(rela.sym()).index();
                         let Some(value) = values.get(sym).and_then(|value| value.get()) else {
                             continue;
                         };
@@ -187,7 +177,7 @@ fn calls_into(
                     {
                         continue;
                     }
-                    let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+                    let sym = SymbolId::from_u32(rela.sym()).index();
                     let Some(mut value) = values.get(sym).and_then(|value| value.get()) else {
                         continue;
                     };
@@ -276,9 +266,10 @@ impl Islands {
             .iter()
             .map(|&target| {
                 let offset = slots * self.stride;
-                slots += match self.ppc64 {
-                    true => thunk_slots(base + offset, target),
-                    false => 1,
+                slots += if self.ppc64 {
+                    thunk_slots(base + offset, target)
+                } else {
+                    1
                 };
                 offset
             })
@@ -451,7 +442,8 @@ pub fn plan(
             "aarch64 branch range must be positive",
         ));
     }
-    let by_file = calls(files, layout)?;
+    let mut by_file = Vec::new();
+    calls_into(files, layout, &mut by_file)?;
     let total: usize = by_file.iter().map(Vec::len).sum();
     let stride = match layout.ppc32 {
         Some(_) => bald_elf_ppc32::THUNK_SIZE,
@@ -744,12 +736,11 @@ pub fn route(
         .map(|section| vec![0; section.positions.len()])
         .collect();
     for group in &groups {
-        counts[group.island.section][group.island.group] = match islands.ppc64 {
-            true => {
-                let base = islands.group_addr(layout.outsecs, group.island)?;
-                islands.slot_offsets(base, &group.targets).1
-            }
-            false => group.targets.len(),
+        counts[group.island.section][group.island.group] = if islands.ppc64 {
+            let base = islands.group_addr(layout.outsecs, group.island)?;
+            islands.slot_offsets(base, &group.targets).1
+        } else {
+            group.targets.len()
         };
     }
     Ok(Some(Route { counts, groups }))

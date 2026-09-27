@@ -1,5 +1,7 @@
 //! Script-declared program headers and synthetic data writes.
 
+use std::cell::Cell;
+
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 
@@ -10,7 +12,7 @@ use bald_layout_placement::ehdr_size;
 use bald_layout_script_state::{LayoutEnv, ObjSym, Region, evaluate_memory_regions};
 use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
 use bald_script_expr::DataCommandId;
-use bald_script_sections::{Command, SecCommand, Sections};
+use bald_script_sections::{Command, DataCommand, SecCommand, Sections};
 
 /// Inputs for building a linker-script-declared program header table.
 pub struct DeclaredPhdrInputs<'a> {
@@ -40,7 +42,6 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         arch,
     } = inputs;
     let decls = sc.phdrs();
-    // Which declared segments each placed section belongs to.
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); decls.len()];
     let mut current: Vec<usize> = Vec::new();
     for &i in order {
@@ -112,45 +113,28 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             file_end = file_end.max(head_len);
             mem_end = mem_end.max(vaddr + head_len);
         }
+        let env = LayoutEnv {
+            sc,
+            body: &FxHashMap::default(),
+            asserts: None,
+            dot: vaddr,
+            syms,
+            outsecs,
+            placed: &placed,
+            regions: &regions,
+            prev: &prev,
+            objsyms,
+            relro_end: &Cell::new(None),
+            dataseg: &Cell::new(None),
+            prev_relro_len: None,
+            headers_size,
+            page,
+        };
         if let Some(e) = &d.at {
-            let env = LayoutEnv {
-                sc,
-                body: &FxHashMap::default(),
-                asserts: None,
-                dot: vaddr,
-                syms,
-                outsecs,
-                placed: &placed,
-                regions: &regions,
-                prev: &prev,
-                objsyms,
-                relro_end: &std::cell::Cell::new(None),
-                dataseg: &std::cell::Cell::new(None),
-                prev_relro_len: None,
-                headers_size,
-                page,
-            };
             paddr =
                 bald_script_expr::eval(e, &env).map_err(|m| anyhow::anyhow!("PHDRS AT: {m}"))?;
         }
         if let Some(e) = &d.flags {
-            let env = LayoutEnv {
-                sc,
-                body: &FxHashMap::default(),
-                asserts: None,
-                dot: vaddr,
-                syms,
-                outsecs,
-                placed: &placed,
-                regions: &regions,
-                prev: &prev,
-                objsyms,
-                relro_end: &std::cell::Cell::new(None),
-                dataseg: &std::cell::Cell::new(None),
-                prev_relro_len: None,
-                headers_size,
-                page,
-            };
             flags = bald_script_expr::eval(e, &env)
                 .map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))? as u32;
         }
@@ -189,9 +173,7 @@ pub fn data_writes(
     let regions = evaluate_memory_regions(sc, page)?;
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
-    // Data commands by id, in one pass over the script.
-    let mut by_id: FxHashMap<DataCommandId, &bald_script_sections::DataCommand> =
-        FxHashMap::default();
+    let mut by_id: FxHashMap<DataCommandId, &DataCommand> = FxHashMap::default();
     for cmd in &sc.commands {
         if let Command::Output(os) = cmd {
             for c in &os.body {
@@ -225,7 +207,7 @@ pub fn data_writes(
                 "internal error: script data site has unsupported width {}",
                 site.size
             )));
-        };
+        }
         let env = LayoutEnv {
             sc,
             body: &FxHashMap::default(),
@@ -241,8 +223,8 @@ pub fn data_writes(
             regions: &regions,
             prev: &prev,
             objsyms,
-            relro_end: &std::cell::Cell::new(None),
-            dataseg: &std::cell::Cell::new(None),
+            relro_end: &Cell::new(None),
+            dataseg: &Cell::new(None),
             prev_relro_len: None,
             headers_size,
             page,

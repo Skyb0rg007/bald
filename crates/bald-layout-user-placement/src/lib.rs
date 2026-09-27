@@ -57,6 +57,16 @@ pub fn segment_addresses(
     placed
 }
 
+/// Whether `-z separate-*` puts a page boundary between segments with these
+/// permissions.
+fn pads_between(separate: SeparateCode, prev_flags: u32, flags: u32) -> bool {
+    match separate {
+        SeparateCode::Loadable => true,
+        SeparateCode::Code => prev_flags & PF_X != flags & PF_X,
+        SeparateCode::Off => false,
+    }
+}
+
 /// Where the next LOAD segment starts in memory and in the file, given where
 /// the previous one ended, under `-z separate-*`.
 pub fn next_segment_start(
@@ -67,12 +77,7 @@ pub fn next_segment_start(
     off: u64,
     page: u64,
 ) -> (u64, u64) {
-    let pad = match separate {
-        SeparateCode::Loadable => true,
-        SeparateCode::Code => prev_flags & PF_X != flags & PF_X,
-        SeparateCode::Off => false,
-    };
-    if pad {
+    if pads_between(separate, prev_flags, flags) {
         return (align_up(vaddr, page), align_up(off, page));
     }
     // The file page is shared: both segments map it. In memory the next one
