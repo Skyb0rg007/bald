@@ -7,7 +7,6 @@ baseline image and PDB bytes. Inputs are warm and output artifacts are fresh.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,18 +18,11 @@ import subprocess
 
 import bench_env
 import bench_exec
+from script_support import sha256_file as sha
 
 
 def run(command):
     return subprocess.run(list(map(str, command)), check=True, capture_output=True, text=True).stdout
-
-
-def sha(path):
-    h = hashlib.sha256()
-    with path.open('rb') as f:
-        for block in iter(lambda: f.read(1 << 20), b''):
-            h.update(block)
-    return h.hexdigest()
 
 
 def prepare(work, clang, ar):

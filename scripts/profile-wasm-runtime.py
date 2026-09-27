@@ -7,7 +7,6 @@ in the new output directory, while results.json contains compact summaries.
 """
 import argparse
 from collections import Counter
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,10 +17,7 @@ import sys
 import time
 
 from bench_env import controlled_environment, thread_command
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+from script_support import sha256_file as digest
 
 
 def run(command, env, **kwargs):

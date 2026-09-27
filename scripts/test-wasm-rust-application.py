@@ -9,15 +9,12 @@ import shutil
 import subprocess
 import tarfile
 import urllib.request
+from script_support import sha256_file as digest
 
 VERSION = '0.13.4'
 SHA256 = 'e9f068eba8e7071c5f9511831b44f32c740d5adf574e990f946ddb53db2f314e'
 URL = f'https://static.crates.io/crates/pulldown-cmark/pulldown-cmark-{VERSION}.crate'
 MODES = ['native', 'debug', 'unoptimized', 'full', 'thin']
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def main():

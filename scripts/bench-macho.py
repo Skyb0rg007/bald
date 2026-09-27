@@ -26,7 +26,6 @@ Usage:
 """
 
 import argparse
-import hashlib
 import os
 import shutil
 import statistics
@@ -38,6 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import bench_env
 import bench_exec
+from script_support import sha256_file as sha256
 
 
 def controlled_env(overrides=None) -> dict:
@@ -66,14 +66,6 @@ def sdk_version() -> str:
     return subprocess.run(
         ["xcrun", "--show-sdk-version"], capture_output=True, text=True, check=True
     ).stdout.strip()
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def build_corpus(d: Path, n: int, clang: str) -> None:
@@ -231,7 +223,7 @@ def main() -> int:
 
     print(f"\n== corpus: {args.n} objects, {corpus}")
     print(f"== host:   {os.uname().machine}, {os.cpu_count()} logical CPUs, SDK {Path(sdk).name}")
-    print(f"\n== correctness (every linker's output is executed)")
+    print("\n== correctness (every linker's output is executed)")
     cmds = linkers(sdk, sdk_ver, objs, out_stem, apple_ld, bald)
     outs = {"bald": f"{out_stem}.bald", "bald --no-fork": f"{out_stem}.baldnf",
             "ld64.lld": f"{out_stem}.lld", "ld (Apple)": f"{out_stem}.ld"}

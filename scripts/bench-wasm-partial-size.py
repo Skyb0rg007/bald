@@ -9,7 +9,6 @@ With --direct, compare identical final-link arguments across the two binaries.
 """
 import argparse
 import csv
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,12 +18,8 @@ import shutil
 import statistics
 import subprocess
 import sys
-import tempfile
 import time
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+from script_support import sha256_file as digest
 
 
 def expand(args):

@@ -21,10 +21,7 @@ import subprocess
 import bench_env
 import bench_manifest
 from wasm_measure import measure
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+from script_support import sha256_file as digest
 
 
 def verify_files(files):

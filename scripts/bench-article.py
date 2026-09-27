@@ -2,7 +2,6 @@
 """Balanced full-link candidate comparison on article inputs, with byte validation."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import statistics
@@ -17,11 +16,7 @@ from bench_exec import run
 from bench_stats import balanced_pair_orders, paired_ratio
 from elf_exports import dynamic_exports
 from large_cpp_validate import runtime_environment, smoke
-
-
-def digest(path):
-    with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+from script_support import sha256_file as digest
 
 
 def main():

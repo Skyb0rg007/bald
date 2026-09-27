@@ -21,6 +21,7 @@ import tempfile
 
 import bench_env
 import bench_exec
+from script_support import sha256_file as digest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -28,10 +29,6 @@ ROOT = Path(__file__).resolve().parent.parent
 def run(argv):
     return subprocess.run(list(map(str, argv)), check=True, capture_output=True,
                           text=True).stdout
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def tool(name, llvm_bin):

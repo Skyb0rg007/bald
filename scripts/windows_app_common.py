@@ -6,16 +6,9 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+from script_support import sha256_file as sha256
 
 SCHEMA = "bald.windows-application-link"
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(4 * 1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def save(path: Path, value: object) -> None:
@@ -69,7 +62,7 @@ def option(value: str) -> tuple[str, str] | None:
 
 def output_path(values: list[str], cwd: Path) -> Path | None:
     outputs = [payload for value in values if (item := option(value))
-               and (key := item[0]) == 'out' and (payload := item[1])]
+               and item[0] == 'out' and (payload := item[1])]
     if len(outputs) > 1:
         raise ValueError('Ambiguous linker output')
     return (cwd / outputs[0]).resolve() if outputs else None

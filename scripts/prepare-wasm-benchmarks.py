@@ -7,7 +7,6 @@ full/ThinLTO fixtures; the standard preparer always requests both and Rust.
 This low-level builder alone does not produce a complete scorecard.
 """
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -15,12 +14,9 @@ import subprocess
 import sys
 
 import bench_env
+from script_support import sha256_file as digest
 
 ROOT = Path(__file__).resolve().parent
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def executable(value):

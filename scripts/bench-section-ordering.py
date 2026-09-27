@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import gzip
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,10 +22,7 @@ import subprocess
 import bench_env
 import bench_exec
 import bench_stats
-
-
-def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+from script_support import sha256_file as digest
 
 
 def checked(argv, env, cwd):

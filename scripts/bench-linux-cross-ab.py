@@ -17,10 +17,7 @@ import subprocess
 
 import bench_env
 import bench_exec
-
-
-def sha256(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+from script_support import sha256_file as sha256
 
 
 def main():

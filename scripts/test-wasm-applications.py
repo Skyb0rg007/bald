@@ -5,7 +5,6 @@ Downloads stay in --directory. No performance measurements or hosted CI runs.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +12,7 @@ import subprocess
 import shutil
 import tarfile
 import urllib.request
+from script_support import sha256_file as digest
 
 SOURCES = {
     'zlib': ('1.3.2', 'https://zlib.net/zlib-1.3.2.tar.gz', 'bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16'),
@@ -25,9 +25,6 @@ LUA_TESTS = ('https://www.lua.org/tests/lua-5.5.1-tests.tar.gz',
              'da07b543872dc0bb2ff12aabd0c248578d78df3eb6b67efdc537a46d455c7f31')
 
 MODES = ['native', 'debug', 'unoptimized', 'full', 'thin']
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def run(command, env, log, cwd=None):
