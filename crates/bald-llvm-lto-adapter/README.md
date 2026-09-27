@@ -1,21 +1,22 @@
 # LLVM LTO adapter
 
-This crate discovers the shared C++ adapter and builds requests for synchronous,
-in-process compilation. `--lto-adapter` and `BALD_LTO_ADAPTER` select the shared
-library. Build it with `scripts/build-lto-adapter.py`.
+Discovers the shared C++ LTO helper and builds requests for synchronous,
+in-process compilation. `--lto-adapter=PATH` or `BALD_LTO_ADAPTER` selects the
+library explicitly; build it with `scripts/build-lto-adapter.py`.
+[LTO.md](../bald-wasm/LTO.md) covers discovery order and packaging.
 
-The adapter and libLTO must return the same LLVM-owned version-string address,
-in addition to compatible version text. This detects separate runtime copies
-even when their version strings match. Successfully configured libraries stay
-loaded because LLVM keeps global registrations pointing into them.
+The helper and libLTO must return the same LLVM-owned version-string address,
+not just matching version text, which detects two copies of the LLVM runtime.
+Successfully configured libraries stay loaded because LLVM keeps global
+registrations pointing into them.
 
-`bald-llvm-lto-core` configures process-global backend arguments once per runtime.
-Subsequent sessions must supply identical arguments. Conflicts return an error;
-optimization level and scheduling are supplied per request. LLVM entry is
-serialized across sessions, while LLVM's internal parallel tasks remain enabled.
+`bald-llvm-lto-core` sets process-global backend arguments once per runtime.
+Later sessions must pass identical arguments or get an error; optimization
+level and scheduling are per request. Entry into LLVM is serialized across
+sessions; LLVM's internal parallelism stays enabled.
 
-Native and Wasm ThinLTO share a cache namespace covering helper and loaded LLVM
-image contents, backend arguments, optimization/code-generation levels, PIC,
-thread count, and partition count. LLVM's module cache key covers bitcode,
-resolutions, and imports. Library fingerprints are computed lazily and reused
-within a compiler session; installed libraries must remain unchanged while used.
+Native and Wasm ThinLTO share a cache namespace keyed on the helper and loaded
+LLVM image contents, backend arguments, optimization and code-generation
+levels, PIC, thread count and partition count. LLVM's module key covers
+bitcode, resolutions and imports. Library fingerprints are computed lazily once
+per compiler session, so installed libraries must not change while in use.
