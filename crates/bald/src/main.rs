@@ -12,9 +12,10 @@ use bald_response::Arguments;
 use bald_route as route;
 use bald_subprocess as subprocess;
 use bald_timing::Timer;
+use std::sync::atomic::{AtomicBool, Ordering};
 #[global_allocator]
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
-static COLOR_DIAGNOSTICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static COLOR_DIAGNOSTICS: AtomicBool = AtomicBool::new(false);
 
 struct CliFailure {
     error: bald_error::Error,
@@ -76,9 +77,8 @@ fn run() -> std::result::Result<(), CliFailure> {
     }
     let timing_start = std::time::Instant::now();
     bald_bumpalloc::configure_one_shot_process();
-    // Collect the expanded command line once: args::parse consumes it, and
-    // its hash (with aux-input content folded in after parse) keys the
-    // null-link fast path.
+    // The expanded command line is both parsed and hashed (keying the
+    // null-link fast path).
     let diagnostics = Diagnostics::default();
     let arguments = Arguments::load()?;
     let argv: Vec<&str> = arguments.iter().collect();
@@ -109,13 +109,10 @@ fn run() -> std::result::Result<(), CliFailure> {
     }
     for arg in &argv {
         if matches!(*arg, "--color-diagnostics" | "--no-color-diagnostics") {
-            COLOR_DIAGNOSTICS.store(
-                *arg == "--color-diagnostics",
-                std::sync::atomic::Ordering::Relaxed,
-            );
+            COLOR_DIAGNOSTICS.store(*arg == "--color-diagnostics", Ordering::Relaxed);
         }
     }
-    let parsed = match args::parse_with_diagnostics(&diagnostics, argv.iter().copied()) {
+    let mut parsed = match args::parse_with_diagnostics(&diagnostics, argv.iter().copied()) {
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {
             use std::io::Write as _;
@@ -130,7 +127,6 @@ fn run() -> std::result::Result<(), CliFailure> {
         }
         Err(error) => return Err(error.into()),
     };
-    let mut parsed = parsed;
     bald_special_output::redirect(&mut parsed.common.output);
     let worker_environment = bald_env::workers();
     if worker_environment.invalid() {
@@ -147,9 +143,7 @@ fn run() -> std::result::Result<(), CliFailure> {
     let record_dependencies =
         parsed.common.dependency_file.is_some() || parsed.common.reproduce.is_some();
     // --remap-inputs: installed before the first open, since that is what it
-    // rewrites. The glob is the same matcher version scripts and
-    // --compress-sections use, so one spelling of `*` serves the whole
-    // command line.
+    // rewrites. Uses the same glob matcher as version scripts.
     let input_remap: Option<bald_input_load::Remap> =
         if parsed.elf.optimization.remap_inputs.is_empty() {
             None
@@ -175,13 +169,11 @@ fn run() -> std::result::Result<(), CliFailure> {
             }))
         };
     // Rust gives every codegen object a fresh hash-bearing path after an
-    // edit. Keep a second command identity which replaces only DIRECT input
-    // path tokens with an impossible UTF-8 marker. The cache still proves
-    // every renamed file's bytes before using it; this identity merely proves
-    // that all non-file arguments and every input position stayed fixed.
-    // The argument hashes key only the relink cache. Hashing a large command
-    // line byte by byte costs milliseconds (Chrome: 1.9 MB of arguments), so
-    // skip it when the cache is disabled.
+    // edit, so a second identity replaces direct input path tokens with a
+    // marker. The cache still proves every renamed file's bytes; this identity
+    // only proves that non-file arguments and input positions stayed fixed.
+    // The hashes key only the relink cache, and hashing a large command line
+    // costs milliseconds (Chrome: 1.9 MB), so skip it when the cache is off.
     let cache_mode = bald_env::cache();
     let hash_arguments = !matches!(cache_mode, bald_env::CacheMode::Disabled);
     let exe_arg_identity = hash_arguments
@@ -205,8 +197,6 @@ fn run() -> std::result::Result<(), CliFailure> {
     } else {
         let mut strict = 0xCBF2_9CE4_8422_2325u64;
         let mut rename = strict;
-        let hash_byte =
-            |h: &mut u64, b: u8| *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
         let mut direct_inputs = direct_input_paths(&parsed.common.inputs);
         let mut next_direct = direct_inputs.next();
         for a in &argv {
@@ -255,10 +245,8 @@ fn run() -> std::result::Result<(), CliFailure> {
             rename ^ parsed.elf.dynamic.aux_hash,
         )
     };
-    // Preserve the coordinator's startup resources before a measurement-enabled
-    // fork. RUSAGE_SELF resets in the child, although the phase wall clock
-    // deliberately starts at process entry. Without this offset the first
-    // phase omitted argument parsing and other pre-fork CPU/fault work.
+    // RUSAGE_SELF resets in a forked child while the phase wall clock starts
+    // at process entry, so capture pre-fork usage for the first phase.
     let capture_resources =
         parsed.common.stats || route_config.enabled() || parsed.common.time_trace.is_some();
     #[cfg(unix)]
@@ -285,31 +273,15 @@ fn run() -> std::result::Result<(), CliFailure> {
         pre_fork_usage,
         arena_counter.clone(),
     );
-    // After the fork (threads do not survive it), before any rayon use.
-    //
-    // Building the pool costs ~0.25 ms plus ~25 us per thread, and on a null
-    // link of a small project that is nearly the whole link: the fast-path
-    // check itself measures 0.074 ms on a 3-input link against 0.59 ms to
-    // build a 12-thread pool it then barely uses. Below the cutoff the pool
-    // waits until the check has had its say, so an unchanged small project
-    // relinks without ever spawning a worker.
-    //
-    // The cutoff sits under the one in the fast-relink cache proof, which only
-    // reaches for rayon at 64 files or more; below that the check is serial
-    // and cannot trigger Rayon's lazy global executor before Bald enters its
-    // explicitly sized local one.
-    // Above the cutoff the check's parallel stat sweep is worth far more
-    // than the pool costs — 2000 inputs measure 0.67 ms parallel against
-    // 2.34 ms serial.
+    // Pools are built after the fork (threads do not survive it). Building
+    // one costs more than a small project's whole null link, so below the
+    // cutoff the pool waits until the fast-relink check has run. The cutoff
+    // sits under the cache proof's own parallel threshold, so the serial check
+    // cannot start Rayon's lazy global pool first.
     let defer_pool = bald_performance_policy::fast_relink::PRODUCTION
         .defer_pool_before_check(parsed.common.inputs.len());
-    // ELF links with no explicit width may select the automatic two-stage
-    // route. Mach-O and COFF retain their established single pool.
-    // Detect once and carry the answer through policy selection and backend
-    // dispatch. The old pair of boolean probes reopened the same first input
-    // here and then repeated both probes inside `link`.
-    // /MACHINE is an explicit PE target. Its library inputs can require
-    // /LIBPATH lookup before any concrete object is available to inspect.
+    // /MACHINE is an explicit PE target whose library inputs may need
+    // /LIBPATH lookup before any object is available to inspect.
     let (detection, elf_arch) = if parsed.pe.machine.is_some()
         || parsed.pe.lto_library.is_some()
         || parsed.pe.lto_cache.is_some()
@@ -323,14 +295,11 @@ fn run() -> std::result::Result<(), CliFailure> {
     let riscv64_input = elf_arch.is_some_and(ElfArch::is_riscv);
     let input_format = match detection {
         Detection::Recognized(format) => format,
-        // Plain text can be a GNU linker script. The ELF input layer owns
-        // that content-level decision, so weak/unknown evidence retains the
-        // established ELF fallback.
+        // Plain text may be a GNU linker script, which the ELF input layer
+        // recognizes.
         Detection::Unknown { .. } => InputFormat::Elf,
         Detection::Unreadable(error) => {
-            // Backend-only options have a stable diagnostic even when no
-            // input header is available to select a backend. Preserve that
-            // argument contract before reporting the independent I/O error.
+            // PE-only options are diagnosed ahead of the I/O error.
             if bald_driver_reports::uses_pe_only_options(&parsed) {
                 return Err(CliFailure::categorized(
                     ErrorKind::UnsupportedFeature,
@@ -383,10 +352,8 @@ fn run() -> std::result::Result<(), CliFailure> {
     } else {
         bald_layout_options::Tuning::default()
     };
-    // Mach-O only consumes this estimate while sizing the initial pool. If
-    // the pool is explicit, or the machine has at most the four-worker floor,
-    // no byte total can change that decision. Avoid up to 64 path-based stats
-    // before opening the same object files on the hot macOS link path.
+    // Mach-O uses the estimate only to size the initial pool; when the width
+    // is fixed, skip the up to 64 stats it costs.
     let fixed_macho_pool = input_format == InputFormat::Macho
         && (!pool::allows_automatic_route(worker_environment, parsed.common.threads)
             || pool::threads(worker_environment, parsed.common.threads) <= 4);
@@ -400,12 +367,8 @@ fn run() -> std::result::Result<(), CliFailure> {
             allow_automatic_route,
         ))
     };
-    // Large links retain enough symbol and section metadata to repay
-    // huge-page backing, with or without section GC (Chrome, Firefox,
-    // ClickHouse and TensorFlow GC links measured 11-38% faster). Keep small
-    // links on ordinary magazines. Price all named inputs only on this large
-    // route to avoid requesting huge pages beyond the available high-order
-    // memory.
+    // Large links retain enough metadata to repay huge-page backing; small
+    // links stay on ordinary magazines.
     let mut full_input_bytes = None;
     if elf_input
         && parsed.common.inputs.len() >= 64
@@ -413,8 +376,7 @@ fn run() -> std::result::Result<(), CliFailure> {
             .and_then(|estimate| estimate.bytes)
             .is_some_and(|bytes| bytes >= 16 << 20)
     {
-        // Price every input once, in parallel, only on the route that needs
-        // them all: the sampled estimate above stats at most 64.
+        // The sampled estimate above stats at most 64 inputs; price them all.
         bald_elf_estimate::prime_input_sizes(&parsed.common.inputs);
         let input_bytes = parsed
             .common
@@ -487,10 +449,9 @@ fn run() -> std::result::Result<(), CliFailure> {
                 estimate.bytes,
                 builder.get_num_threads(),
             );
-        let skip_empty = riscv64_input;
         let builder = builder
             .short_idle_search(short_search)
-            .skip_empty_stealers(skip_empty);
+            .skip_empty_stealers(riscv64_input);
         if riscv64_input {
             let seed = bald_elf_memory::riscv_arena_seed(
                 link_storage,
@@ -516,8 +477,6 @@ fn run() -> std::result::Result<(), CliFailure> {
     let (args_hash, rename_args_hash) =
         if matches!(input_format, InputFormat::Coff | InputFormat::Macho) {
             let (mut strict, mut rename) = (args_hash, rename_args_hash);
-            let hash_byte =
-                |h: &mut u64, b: u8| *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
             // Native worker discovery depends on the search environment even
             // with an explicit libLTO. File probes cover installation/replacement.
             for value in [
@@ -639,11 +598,9 @@ fn run() -> std::result::Result<(), CliFailure> {
                 return Err(error.into());
             }
             output_transaction.commit();
-            // Delete the renamed-aside previous output only AFTER the parent
-            // is released: evicting its pages zeroes them on kernels with
-            // init_on_free, which measured ~40% of the link's CPU when it
-            // ran concurrently with the write phase. Here it happens in the
-            // lingering teardown child, invisible to the build.
+            // Delete the renamed-aside previous output only after the parent
+            // is released: freeing its pages is expensive on kernels with
+            // init_on_free, and here it runs in the lingering child.
             for p in output_transaction.take_superseded() {
                 remove_file_after_success(&p);
             }
@@ -653,11 +610,8 @@ fn run() -> std::result::Result<(), CliFailure> {
             } else {
                 Vec::new()
             };
-            // Refresh the warm-relink hash cache — also in the lingering
-            // child, so no link ever pays the write on its critical path.
-            // Cache persistence is explicitly best-effort: rewrite when
-            // inputs or arguments changed, otherwise just re-stamp the
-            // output identity used by the null-link path.
+            // Refresh the relink cache, also off the critical path.
+            // Persistence is best-effort.
             match bald_input_cache_state::finish_recording(cache_commit, direct_inputs) {
                 Ok(finalized) => bald_input_cache_store::persist_best_effort(finalized),
                 Err(error) => report_boundary_error(ErrorKind::InternalInvariant, error),
@@ -673,9 +627,8 @@ fn run() -> std::result::Result<(), CliFailure> {
         }
         Err(error) => {
             rollback_output_reporting(&output_transaction);
-            // A link that failed is exactly the one worth reproducing
-            // elsewhere, so the tar and the trace are written before the
-            // error takes the process down.
+            // A failed link is the one worth reproducing, so side reports
+            // are still written.
             let dependencies = input_context.dependencies();
             let report_transaction = OutputTransaction::default();
             if let Err(side) = bald_driver_reports::write_side_reports(
@@ -698,6 +651,11 @@ fn run() -> std::result::Result<(), CliFailure> {
         }
     }
     Ok(())
+}
+
+/// One FNV-1a step.
+fn hash_byte(h: &mut u64, b: u8) {
+    *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
 }
 
 #[cold]
@@ -736,8 +694,7 @@ fn complete_link(
         phases,
     )
     .with_kind(ErrorKind::Environment)?;
-    // --dependency-file: the make rule, written before the caller is released
-    // so the build system finds it the moment the link is reported done.
+    // Written before the caller is released so the build sees it on completion.
     if let Some(path) = &args.common.dependency_file {
         bald_elf_driver_inputs::write_dependency_file(
             path,
@@ -747,7 +704,6 @@ fn complete_link(
         )
         .with_kind(ErrorKind::Environment)?;
     }
-    // --fatal-warnings: the link ran, but a link that warned did not succeed.
     if args.common.fatal_warnings && diagnostics.warnings() > 0 {
         let warnings = diagnostics.warnings();
         return Err(bald_error::message(
@@ -777,7 +733,7 @@ fn rollback_output_reporting(transaction: &OutputTransaction) {
 
 fn report_error(error: &bald_error::Error) {
     let kind = bald_error::kind(error);
-    if COLOR_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed) {
+    if COLOR_DIAGNOSTICS.load(Ordering::Relaxed) {
         eprintln!("bald: \x1b[1;31merror[{}]:\x1b[0m {error:#}", kind.code());
     } else {
         eprintln!("bald: error[{}]: {error:#}", kind.code());
@@ -822,19 +778,12 @@ fn link<'arg: 'link, 'link>(
             ),
         ));
     }
-    // Mach-O and COFF do not go through the ELF fast-path check below, so a
-    // deferred pool has to be entered before handing either one off.
-    // A SECTIONS command is an ELF layout: the Mach-O and PE backends have
-    // no place to apply one, and applying nothing quietly would produce an
-    // image that ignores what the script asked for.
     if args.elf.script.script_sections.is_some() && input_format != InputFormat::Elf {
         return Err(bald_error::message(
             ErrorKind::UnsupportedFeature,
             "a linker script's SECTIONS command is an ELF feature; this link is not ELF",
         ));
     }
-    // --be8/--be32 choose a big-endian ARM ELF image's form; no Mach-O or
-    // COFF image has one.
     if let Some(be8) = args.elf.optimization.arm_be8
         && input_format != InputFormat::Elf
     {
@@ -846,6 +795,8 @@ fn link<'arg: 'link, 'link>(
             ),
         ));
     }
+    // Mach-O and COFF skip the ELF fast-path check, so a deferred pool is
+    // entered before handing either one off.
     match input_format {
         InputFormat::Macho => {
             let request = bald_macho_driver::LinkRequest {
