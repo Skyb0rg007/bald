@@ -64,6 +64,7 @@ paired rounds; ratios are candidate/current.
 | Read cutoff 512 KiB or 1 MiB instead of 256 KiB below 4 GiB of input | 11 release links: 512 KiB geomean 0.988, 1 MiB about 1.02; 16-round recheck of the best 512 KiB rows 0.991-1.009 | Keep 256 KiB |
 | Read cutoff 64, 16 or 4 KiB on Chrome release | 1.04, 1.10, 1.20 | Keep reading medium inputs |
 | Explicit `--threads` 40/48/64 on Chrome release | 1.057-1.069 against the automatic policy over 12 rounds (an 8-round run had suggested the opposite) | Keep the automatic policy |
+| 32 name shards (`NAME_SHARDS`, `SHARD_SHIFT` 27) instead of 16 | Chrome release x86-64 0.972-0.977 (resolve 102 to 87 ms), arm64 1.003; Chrome debug 1.068 (resolve about 470 to 650 ms); seven other release links 1.004-1.025 | Keep 16 |
 
 With `--stats` and Mold's `--perf` on Chrome release with a reused output,
 the totals match (about 660 ms). Mold spends about 211 ms reading, parsing
@@ -71,3 +72,10 @@ and resolving, against about 310 ms for Bald's expand, extract and resolve;
 Bald recovers that in GC, ICF and layout (242 against about 306 ms) and in
 writing (90 against 139 ms). ICF is about 115 ms, of which the dependency
 graph build is 15 ms and the refinement rounds 12 ms.
+
+Chrome debug's resolve phase allocates 2.9 GB. With the page cache holding
+most of this host's memory, `/proc/buddyinfo` showed only about 4 GiB free in
+huge-page-sized blocks, so `bald-memory-advice` caps huge-page advice and most
+of those allocations fault 4 KiB pages; resolve then spends much of its time
+in the kernel's LRU lock (`folio_lruvec_lock_irqsave`). Timings of large links
+on this host therefore vary with free high-order memory.
