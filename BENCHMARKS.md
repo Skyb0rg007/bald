@@ -51,6 +51,12 @@ Canonical competitive measurements follow these rules:
 - Use a fresh output for cold links and disable Bald's full-link cache. A warm
   null or patch relink is a separate capability and is never included in a
   cold-link comparison.
+- Headline links read warm inputs. Any change to input mapping, advice,
+  readahead or read-versus-map policy must also be timed with uncached inputs:
+  `scripts/bench-cold-inputs.py` evicts only the workload's own files before
+  every link and verifies with `mincore` that they left the cache. Warm
+  harnesses hid a 5.5x cold regression from per-file `MADV_RANDOM` for six
+  weeks ([record](scripts/results/cold-inputs-2026-09-27/README.md)).
 - Use the build directory's disk-backed filesystem for production-oriented
   headline comparisons (ext4 on this host). Verify and record the filesystem;
   `/tmp` is a path, not a filesystem type. Keep tmpfs as a separately reported
