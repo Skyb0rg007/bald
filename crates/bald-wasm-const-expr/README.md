@@ -1,31 +1,31 @@
 # bald-wasm-const-expr
 
-Shared instruction decoding for global and element initializers, plus element
-reference checking, symbol binding and index remapping. It does not validate
-expression operand stacks.
+Decoding for global and element initializers, plus element reference checking,
+symbol binding and index remapping. It does not validate operand stacks.
 
-The decoder accepts the same supported integer, float, SIMD, reference and GC
-constant instructions as before. It records function/global/type operands once.
-Binding updates those records; emission copies literal spans and rewrites only
-indices. Plain function references store their index directly without allocating
-a byte buffer. Complex expressions retain additional reference metadata to avoid
-repeated parsing. Function-only segments retain the compact LLVM-readable form.
+The decoder accepts integer, float, SIMD, reference and GC constant
+instructions and records each function, global and type operand once. Binding
+updates those records; emission copies literal spans and rewrites only the
+indices. Plain function references are stored as bare indices. Function-only
+segments keep the compact LLVM-readable form.
 
-`global::read` scans without copying initializer bytes and records operand spans
-relative to the first opcode. Existing Bald relocation patching, symbol binding,
-and final/partial-link remapping continue to use those original spans. Global
-and element instruction policies remain distinct: globals retain their existing
-raw signed-33 heap operand handling and reject SIMD constants. Element heap
-operands use the supported reference-type codec. The legacy five-byte negative
-heap-operand classification is explicitly covered by differential tests.
+`global::read` scans without copying and records operand spans relative to the
+first opcode; relocation patching, binding and remapping use those spans.
+Global and element policies differ: globals keep raw signed-33 heap operands
+and reject SIMD constants, while element heap operands use the reference-type
+codec. Differential tests cover the legacy five-byte negative heap-operand
+case.
 
-Binary reads and integer writes reuse `bald-wasm-binary`; heap/reference types
-reuse `bald-wasm-value-types`. No production dependency on wasmparser or
-wasm-encoder. The previous implementation is retained only as a differential
-test, benchmark and fuzz oracle for each path.
+Binary reads and integer writes use `bald-wasm-binary`; heap and reference
+types use `bald-wasm-value-types`. wasmparser and wasm-encoder are dev
+dependencies only: the previous implementation is kept as a differential test,
+benchmark and fuzz oracle.
 
-Run `cargo test -p bald-wasm-const-expr`,
-`cargo bench -p bald-wasm-const-expr --bench expressions` (or `--bench globals`), or
-`cargo +nightly fuzz run wasm_const_expr`. The synthetic whole-link benchmark is
-`scripts/bench-wasm-elements.py`; it reuses the existing GC object builders and
-checks byte equality and Node execution before timing.
+```sh
+cargo test -p bald-wasm-const-expr
+cargo bench -p bald-wasm-const-expr --bench expressions   # or --bench globals
+cargo +nightly fuzz run wasm_const_expr
+```
+
+`scripts/bench-wasm-elements.py` is the synthetic whole-link benchmark. It
+builds GC objects, checks byte equality and Node execution, then times links.

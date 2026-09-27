@@ -1,30 +1,26 @@
 # bald-wasm-sections
 
-Allocation-free, borrowed section framing for complete core WebAssembly modules.
-Used by lazy archive symbol discovery and shared-library interface loading.
+Allocation-free, borrowed section framing for complete core WebAssembly
+modules. Lazy archive symbol discovery and shared-library interface loading use
+it; checked LEB and slice reads come from `bald-wasm-binary`.
 
 The reader checks the header, section bounds and ordering, count encodings,
-custom-name UTF-8, start/data-count scalar payloads, function-body boundaries,
-function/code counts and data counts. Section item contents belong to consumers.
-Function bodies are opaque; this is not a program validator. Unknown section IDs
-below 128 are bounded and returned for consumer-specific policy. Components are
-unsupported. Consume the iterator to completion to check end-of-module counts.
+custom-section name UTF-8, start and data-count payloads, function-body
+boundaries, and function/code and data counts. Section contents belong to
+consumers, and function bodies are opaque: this is not a program validator.
+Unknown section IDs below 128 are bounded and returned to the consumer.
+Components are unsupported. Consume the iterator to the end to check
+end-of-module counts.
 
-This replaces the general Parser/Payload machinery on those paths. It reuses
-bald-wasm-binary's existing checked LEB and slice reader. It does not replace
-wasmparser's type/interface readers or instruction decoder; wasmparser is only a
-dev dependency of this crate, used as a differential oracle.
+wasmparser is a dev dependency only, used as a differential oracle.
 
-Validation:
+```sh
+cargo test -p bald-wasm-sections
+cargo +nightly fuzz run wasm_sections -- -max_total_time=60
+cargo bench -p bald-wasm-sections --bench framing
+```
 
-    cargo test -p bald-wasm-sections
-    cargo +nightly fuzz run wasm_sections -- -max_total_time=60
-
-The benchmark compares against the previous production archive path, including
-its bulk code-body skip, with four warmup pairs and 31 alternating-order samples:
-
-    cargo bench -p bald-wasm-sections --bench framing
-
-It measures framing alone, not symbol processing or complete links. The fixtures
-include tiny objects, many functions, large bodies and large data sections.
-See the [measurement report](../../scripts/results/wasm-2026-09-18/section-framing/README.md).
+The benchmark measures framing alone against the previous wasmparser archive
+path (including its bulk code-body skip), with four warmup pairs and 31 alternating samples, over tiny objects, many
+functions, large bodies and large data sections. See the
+[measurement report](../../scripts/results/wasm-2026-09-18/section-framing/README.md).
