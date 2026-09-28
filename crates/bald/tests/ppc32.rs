@@ -15,163 +15,30 @@
 //! linked here; the unwinding tests run the same `.eh_frame`/LSDA/
 //! personality machinery.)
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use bald_test_support_base::cross::{Cross, Ld};
 
-use bald_test_support_base::cross::gnu_and_qemu;
-use bald_test_support_base::fs::make_file_link;
-
-const SYSROOT: &str = "/usr/powerpc-linux-gnu";
-
-fn tools() -> Option<(&'static str, &'static str)> {
-    gnu_and_qemu("powerpc-linux-gnu-gcc", &["qemu-ppc-static", "qemu-ppc"])
-        .filter(|_| Path::new(SYSROOT).join("lib/libc.a").exists())
+fn setup() -> Option<Cross> {
+    Cross::glibc(
+        "powerpc-linux-gnu-",
+        &["qemu-ppc-static", "qemu-ppc"],
+        "/usr/powerpc-linux-gnu",
+        false,
+        "skipping: no powerpc-linux-gnu toolchain, sysroot or qemu-ppc",
+    )
 }
 
-macro_rules! require_tools {
-    () => {
-        match tools() {
-            Some(tools) => tools,
-            None => {
-                eprintln!("skipping: no powerpc-linux-gnu toolchain, sysroot or qemu-ppc");
-                return;
-            }
-        }
-    };
-}
-
-struct T {
-    dir: tempfile::TempDir,
-    qemu: &'static str,
-}
-
-impl T {
-    fn new(qemu: &'static str) -> T {
-        let t = T {
-            dir: tempfile::tempdir().expect("tempdir"),
-            qemu,
-        };
-        let bdir = t.path("bdir");
-        std::fs::create_dir_all(&bdir).unwrap();
-        make_file_link(Path::new(env!("CARGO_BIN_EXE_bald")), bdir.join("ld")).unwrap();
-        t
-    }
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.path(name), text).unwrap();
-    }
-    /// A directory whose `ld` is mold, when the reference binary exists.
-    fn mold_dir(&self) -> Option<PathBuf> {
-        let mold = std::env::var_os("BALD_MOLD")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/dev/shm/bald-mold-attribution-build/release/mold"));
-        if !mold.exists() {
-            return None;
-        }
-        let dir = self.path("molddir");
-        if !dir.exists() {
-            std::fs::create_dir_all(&dir).unwrap();
-            make_file_link(&mold, dir.join("ld")).unwrap();
-        }
-        Some(dir)
-    }
-    /// Run the cross compiler driver with `ld` as its linker: "bald",
-    /// "mold" or GNU ld (anything else).
-    fn driver(&self, ld: &str, args: &[&str]) -> Output {
-        let mut cmd = Command::new("powerpc-linux-gnu-gcc");
-        match ld {
-            "bald" => {
-                cmd.arg(format!("-B{}", self.path("bdir").display()));
-            }
-            "mold" => {
-                cmd.arg(format!("-B{}", self.mold_dir().unwrap().display()));
-            }
-            _ => {}
-        }
-        cmd.current_dir(self.dir.path())
-            .args(args)
-            .output()
-            .expect("run the cross compiler")
-    }
-    fn ok(&self, ld: &str, args: &[&str]) {
-        let out = self.driver(ld, args);
-        assert!(
-            out.status.success(),
-            "{ld}: {args:?} failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    fn cc(&self, args: &[&str]) {
-        self.ok("bald", args);
-    }
-    fn gnu(&self, args: &[&str]) {
-        self.ok("gnu", args);
-    }
-    fn fails(&self, args: &[&str]) -> String {
-        let out = self.driver("bald", args);
-        assert!(!out.status.success(), "{args:?} unexpectedly linked");
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    }
-    fn run(&self, exe: &str, env: &[(&str, &str)]) -> (String, Option<i32>) {
-        let mut set = format!("LD_LIBRARY_PATH={}", self.dir.path().display());
-        for (key, value) in env {
-            set.push_str(&format!(",{key}={value}"));
-        }
-        let out = Command::new(self.qemu)
-            .env("QEMU_LD_PREFIX", SYSROOT)
-            .env("QEMU_SET_ENV", set)
-            .arg(self.path(exe))
-            .output()
-            .expect("run under qemu");
-        (
-            String::from_utf8_lossy(&out.stdout).into_owned()
-                + &String::from_utf8_lossy(&out.stderr),
-            out.status.code(),
-        )
-    }
-    fn expect(&self, exe: &str, want: &str) {
-        let (out, code) = self.run(exe, &[]);
-        assert_eq!(out, want, "{exe} printed the wrong thing");
-        assert_eq!(code, Some(0), "{exe} exited {code:?}");
-    }
-    /// readelf's view, which must come with no complaint about the image.
-    fn readelf(&self, args: &[&str], name: &str) -> String {
-        let out = Command::new("powerpc-linux-gnu-readelf")
-            .args(args)
-            .arg("-W")
-            .arg(self.path(name))
-            .output()
-            .expect("readelf");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.trim().is_empty(),
-            "readelf {args:?} {name}: {stderr}"
-        );
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-}
-
-/// Dynamic relocations as (type, symbol) pairs, sorted: what the loader
-/// will do, without the addresses. GNU ld calls `__tls_get_addr_opt`, its
-/// own optimization of `__tls_get_addr`.
-fn relocations(t: &T, name: &str) -> Vec<String> {
+/// Dynamic relocations as sorted `type symbol` pairs. GNU ld calls
+/// `__tls_get_addr_opt`, its own optimization of `__tls_get_addr`.
+fn relocations(t: &Cross, name: &str) -> Vec<String> {
     let mut out: Vec<String> = t
-        .readelf(&["-r"], name)
-        .lines()
-        .filter(|line| line.contains("R_PPC_"))
-        .map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            let symbol = fields
-                .get(4)
-                .map_or("", |s| s.split('@').next().unwrap_or(""));
-            let symbol = if symbol == "__tls_get_addr_opt" {
-                "__tls_get_addr"
-            } else {
-                symbol
-            };
-            format!("{} {symbol}", fields[2])
+        .dynamic_relocations(name, "R_PPC_")
+        .iter()
+        .map(|r| {
+            let r = r.split('@').next().unwrap_or("");
+            match r.strip_suffix(" __tls_get_addr_opt") {
+                Some(kind) => format!("{kind} __tls_get_addr"),
+                None => r.to_string(),
+            }
         })
         .collect();
     out.sort();
@@ -180,7 +47,7 @@ fn relocations(t: &T, name: &str) -> Vec<String> {
 
 /// A shared object's non-local dynamic symbols as sorted (type, binding,
 /// name) triples.
-fn dynamic_symbols(t: &T, name: &str) -> Vec<String> {
+fn dynamic_symbols(t: &Cross, name: &str) -> Vec<String> {
     let mut out: Vec<String> = t
         .readelf(&["--dyn-syms"], name)
         .lines()
@@ -197,23 +64,16 @@ fn dynamic_symbols(t: &T, name: &str) -> Vec<String> {
     out
 }
 
-const HELLO: &str = r#"
-#include <stdio.h>
-#include <stdlib.h>
-static __thread int counter = 40;
-int main(int argc, char **argv) {
-    char *p = malloc(16);
-    counter += argc;
-    printf("ppc32 ok %d %d\n", counter, p != NULL);
-    return 0;
+fn hello() -> String {
+    include_str!("fixtures/glibc/hello_tls.c").replace("ARCH", "ppc32")
 }
-"#;
 
 #[test]
 fn static_dynamic_and_position_independent_programs_run() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
-    t.write("hello.c", HELLO);
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("hello.c", &hello());
     for (exe, mode) in [("static", "-static"), ("nopie", "-no-pie"), ("pie", "-pie")] {
         t.cc(&[mode, "-fPIE", "-O2", "hello.c", "-o", exe]);
         t.expect(exe, "ppc32 ok 41 1\n");
@@ -238,47 +98,17 @@ fn static_dynamic_and_position_independent_programs_run() {
     assert!(error.contains("-EL does not match"), "{error}");
 }
 
-const LIB: &str = r#"
-__thread int lib_tls = 100;
-static __thread int lib_local = 7;
-int lib_data = 5;
-int (*saved)(int);
-int lib_add(int x) { return x + lib_data + lib_tls + lib_local; }
-int lib_call(int (*f)(int), int x) { saved = f; return saved(x); }
-extern int exe_var;
-int read_exe(void) { return exe_var; }
-static int impl1(void) { return 11; }
-static int impl2(void) { return 22; }
-static void *resolve(void) { return lib_data == 5 ? (void *)impl1 : (void *)impl2; }
-int picked(void) __attribute__((ifunc("resolve")));
-"#;
+const LIB: &str = include_str!("fixtures/glibc/dso_lib.c");
 
-const MAIN: &str = r#"
-#include <stdio.h>
-extern __thread int lib_tls;
-__thread int exe_tls = 9;
-extern int lib_data;
-int exe_var = 77;
-int lib_add(int), lib_call(int (*)(int), int), read_exe(void), picked(void);
-static int twice(int x) { return 2 * x; }
-static int one(void) { return 1; }
-static void *pick_one(void) { return (void *)one; }
-int local_ifunc(void) __attribute__((ifunc("pick_one")));
-int main(void) {
-    printf("%d %d %d %d %d %d %d %d\n", lib_add(1), lib_call(twice, 21), read_exe(),
-           lib_tls, lib_data, picked(), local_ifunc(), exe_tls);
-    lib_data = 6;
-    printf("%d %d\n", lib_data, lib_add(0));
-    return 0;
-}
-"#;
+const MAIN: &str = include_str!("fixtures/glibc/dso_main.c");
 
 const MAIN_OUT: &str = "113 42 77 100 5 11 1 9\n6 113\n";
 
 #[test]
 fn shared_libraries_bind_eagerly_and_lazily_and_match_gnu_ld_and_mold() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("lib.c", LIB);
     t.write("main.c", MAIN);
     // `-fpic` reaches the GOT from r30 = `_GLOBAL_OFFSET_TABLE_`; `-fPIC`
@@ -357,7 +187,8 @@ fn shared_libraries_bind_eagerly_and_lazily_and_match_gnu_ld_and_mold() {
     );
     if t.mold_dir().is_some() {
         t.ok(
-            "mold",
+            "gcc",
+            Ld::Mold,
             &["-fPIC", "-shared", "-O2", "lib.c", "-o", "libmold.so"],
         );
         t.cc(&["-fPIC", "-shared", "-O2", "lib.c", "-o", "libl.so"]);
@@ -370,31 +201,15 @@ fn shared_libraries_bind_eagerly_and_lazily_and_match_gnu_ld_and_mold() {
     }
 }
 
-const TLS: &str = r#"
-extern __thread int ext;
-__thread int gd_var = 3;
-static __thread int ld_var = 4;
-static __thread int ld_var2 = 40;
-int f(void) { ext += 1; return ext + gd_var + ld_var + ld_var2; }
-"#;
+const TLS: &str = include_str!("fixtures/glibc/tls_ext.c");
 
-const TLS_MAIN: &str = r#"
-#include <stdio.h>
-#include <pthread.h>
-int f(void);
-static void *thread(void *p) { return (void *)(long)f(); }
-int main(void) {
-    pthread_t t; void *r; int a = f();
-    pthread_create(&t, 0, thread, 0); pthread_join(t, &r);
-    printf("%d %ld\n", a, (long)r);
-    return 0;
-}
-"#;
+const TLS_MAIN: &str = include_str!("fixtures/glibc/tls_threads.c");
 
 #[test]
 fn every_tls_model_links_statically_dynamically_and_in_a_library() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("tls.c", TLS);
     t.write("main.c", TLS_MAIN);
     t.write("def.c", "__thread int ext = 1000;\n");
@@ -486,8 +301,9 @@ const UNWOUND: &str = "exiting 41\ncleaned 41 ret 41\n";
 
 #[test]
 fn forced_unwinding_crosses_a_library_and_survives_gc_icf_and_relocatable_links() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("thrower.c", THROWER);
     t.write("catcher.c", CATCHER);
     let eh = "-fexceptions";
@@ -571,8 +387,9 @@ int main(void) { if (maybe2) maybe2(); int (*volatile p)(void) = ifn; return lib
 
 #[test]
 fn inline_plt_calls_ifuncs_and_weak_calls_bind() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("lib.c", CALLS_LIB);
     t.write("main.c", CALLS_MAIN);
     // `-mlongcall` and `-fno-plt` load the callee from its GOT slot
@@ -607,8 +424,9 @@ fn inline_plt_calls_ifuncs_and_weak_calls_bind() {
 
 #[test]
 fn far_calls_go_through_thunks() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write(
         "main.c",
         "#include <stdio.h>\nint far_func(int);\nint near_back(int x) { return x * 2; }\n\
@@ -650,8 +468,9 @@ fn far_calls_go_through_thunks() {
 
 #[test]
 fn object_attributes_merge_and_unsupported_forms_are_refused_by_name() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write(
         "f.c",
         "double half(double x) { return x / 2; }\nint main(void) { return half(2.0) != 1.0; }\n",

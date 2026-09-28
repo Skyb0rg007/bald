@@ -13,34 +13,23 @@
 //! cleanly when the toolchain, the sysroot or the emulator is missing.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use bald_test_support_base::cross::gnu_and_qemu;
-use bald_test_support_base::fs::make_file_link;
+use bald_test_support_base::cross::Cross;
+use bald_test_support_base::elf_tools::read_at_va;
 
 const SYSROOT: &str = "/usr/powerpc64-linux-gnu";
-const GCC: &str = "powerpc64-linux-gnu-gcc";
-const READELF: &str = "powerpc64-linux-gnu-readelf";
-const OBJDUMP: &str = "powerpc64-linux-gnu-objdump";
 
-fn tools() -> Option<&'static str> {
-    let (_, qemu) = gnu_and_qemu(GCC, &["qemu-ppc64-static", "qemu-ppc64"])?;
-    Path::new(SYSROOT)
-        .join("lib/libc.a")
-        .exists()
-        .then_some(qemu)
-}
-
-macro_rules! require_tools {
-    () => {
-        match tools() {
-            Some(qemu) => qemu,
-            None => {
-                eprintln!("skipping: no powerpc64-linux-gnu toolchain, sysroot or qemu-ppc64");
-                return;
-            }
-        }
-    };
+fn setup() -> Option<Cross> {
+    let mut t = Cross::glibc(
+        "powerpc64-linux-gnu-",
+        &["qemu-ppc64-static", "qemu-ppc64"],
+        SYSROOT,
+        false,
+        "skipping: no powerpc64-linux-gnu toolchain, sysroot or qemu-ppc64",
+    )?;
+    t.trailing_args = &["-L."];
+    Some(t)
 }
 
 /// clang's C++ front end for the big-endian target, with the libstdc++
@@ -60,151 +49,36 @@ fn cxx_headers() -> Option<(PathBuf, PathBuf)> {
     (clang && so.exists()).then_some((root, arch))
 }
 
-struct T {
-    dir: tempfile::TempDir,
-    qemu: &'static str,
-    env: Vec<(&'static str, String)>,
+/// Compile C++ to an object with clang for ELFv1.
+fn cxx_object(t: &Cross, (include, arch): &(PathBuf, PathBuf), args: &[&str]) {
+    let out = Command::new("clang++")
+        .current_dir(t.dir.path())
+        .args(["--target=powerpc64-linux-gnu", "-nostdinc++", "-c"])
+        .arg("-isystem")
+        .arg(include)
+        .arg("-isystem")
+        .arg(arch)
+        .arg("-isystem")
+        .arg(Path::new(SYSROOT).join("include"))
+        .args(args)
+        .output()
+        .expect("run clang++");
+    assert!(
+        out.status.success(),
+        "clang++ {args:?} failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
-impl T {
-    fn new(qemu: &'static str) -> T {
-        let t = T {
-            dir: tempfile::tempdir().expect("tempdir"),
-            qemu,
-            env: Vec::new(),
-        };
-        let bdir = t.path("bdir");
-        std::fs::create_dir_all(&bdir).unwrap();
-        make_file_link(Path::new(env!("CARGO_BIN_EXE_bald")), bdir.join("ld")).unwrap();
-        t
-    }
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.path(name), text).unwrap();
-    }
-    fn driver(&self, bald: bool, args: &[&str]) -> Output {
-        let mut cmd = Command::new(GCC);
-        if bald {
-            cmd.arg(format!("-B{}", self.path("bdir").display()));
-        }
-        cmd.current_dir(self.dir.path())
-            .envs(self.env.iter().map(|(k, v)| (k, v)))
-            .args(args)
-            .arg("-L.")
-            .output()
-            .expect("run the cross compiler")
-    }
-    fn ok(&self, bald: bool, args: &[&str]) {
-        let out = self.driver(bald, args);
-        assert!(
-            out.status.success(),
-            "{args:?} failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    /// Compile or link with bald as the driver's `ld`.
-    fn cc(&self, args: &[&str]) {
-        self.ok(true, args);
-    }
-    /// The same with GNU ld: the comparison baseline.
-    fn gnu(&self, args: &[&str]) {
-        self.ok(false, args);
-    }
-    /// Compile C++ to an object with clang for ELFv1.
-    fn cxx_object(&self, (include, arch): &(PathBuf, PathBuf), args: &[&str]) {
-        let out = Command::new("clang++")
-            .current_dir(self.dir.path())
-            .args(["--target=powerpc64-linux-gnu", "-nostdinc++", "-c"])
-            .arg("-isystem")
-            .arg(include)
-            .arg("-isystem")
-            .arg(arch)
-            .arg("-isystem")
-            .arg(Path::new(SYSROOT).join("include"))
-            .args(args)
-            .output()
-            .expect("run clang++");
-        assert!(
-            out.status.success(),
-            "clang++ {args:?} failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    fn run(&self, exe: &str, env: &[(&str, &str)]) -> (String, Option<i32>) {
-        let mut set = format!("LD_LIBRARY_PATH={}", self.dir.path().display());
-        for (key, value) in env {
-            set.push_str(&format!(",{key}={value}"));
-        }
-        let out = Command::new(self.qemu)
-            .env("QEMU_LD_PREFIX", SYSROOT)
-            .env("QEMU_SET_ENV", set)
-            .arg(self.path(exe))
-            .output()
-            .expect("run under qemu");
-        (
-            String::from_utf8_lossy(&out.stdout).into_owned()
-                + &String::from_utf8_lossy(&out.stderr),
-            out.status.code(),
-        )
-    }
-    fn expect(&self, exe: &str, want: &str) {
-        let (out, code) = self.run(exe, &[]);
-        assert_eq!(out, want, "{exe} printed the wrong thing");
-        assert_eq!(code, Some(0), "{exe} exited {code:?}");
-    }
-    /// A cross binutils tool's view, which must come with no complaint.
-    fn tool(&self, tool: &str, args: &[&str], name: &str) -> String {
-        let out = Command::new(tool)
-            .args(args)
-            .arg(self.path(name))
-            .output()
-            .expect("run binutils");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.trim().is_empty(), "{tool} {args:?} {name}: {stderr}");
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-    fn readelf(&self, args: &[&str], name: &str) -> String {
-        self.tool(READELF, &[args, &["-W"]].concat(), name)
-    }
-    /// (address, size) of a section.
-    fn section(&self, name: &str, section: &str) -> Option<(u64, u64)> {
-        self.readelf(&["-S"], name).lines().find_map(|line| {
-            let rest = line.trim_start().strip_prefix('[')?.split_once(']')?.1;
-            let fields: Vec<&str> = rest.split_whitespace().collect();
-            (*fields.first()? == section).then_some(())?;
-            Some((
-                u64::from_str_radix(fields.get(2)?, 16).ok()?,
-                u64::from_str_radix(fields.get(4)?, 16).ok()?,
-            ))
-        })
-    }
-    fn symbol(&self, name: &str, symbol: &str) -> Option<u64> {
-        self.readelf(&["-s"], name).lines().find_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            (fields.last() == Some(&symbol))
-                .then(|| u64::from_str_radix(fields.get(1)?, 16).ok())
-                .flatten()
-        })
-    }
-    fn dynamic_tag(&self, name: &str, tag: &str) -> Option<u64> {
-        self.readelf(&["-d"], name).lines().find_map(|line| {
-            let rest = line.split_once(&format!("({tag})"))?.1;
-            let value = rest.split_whitespace().next()?;
-            u64::from_str_radix(value.trim_start_matches("0x"), 16).ok()
-        })
-    }
-    /// The big-endian doubleword at a virtual address.
-    fn read_u64(&self, name: &str, addr: u64) -> u64 {
-        let bytes = bald_test_support_base::elf_tools::read_at_va(&self.path(name), addr, 8);
-        u64::from_be_bytes(bytes.try_into().unwrap())
-    }
+/// The big-endian doubleword at a virtual address.
+fn read_u64(t: &Cross, name: &str, addr: u64) -> u64 {
+    let bytes = read_at_va(&t.path(name), addr, 8);
+    u64::from_be_bytes(bytes.try_into().unwrap())
 }
 
 /// Dynamic relocations as sorted `type symbol` pairs, the loader's work
 /// without the addresses; relative ones and GNU ld's extras left out.
-fn symbolic_relocations(t: &T, name: &str) -> Vec<String> {
+fn symbolic_relocations(t: &Cross, name: &str) -> Vec<String> {
     let mut out: Vec<String> = t
         .readelf(&["-r"], name)
         .lines()
@@ -255,8 +129,9 @@ const HELLO_OUT: &str = "hello 6-2 3 tls=42 42\n";
 /// `.got[0]` holding `.TOC.` = `.got` + 0x8000.
 #[test]
 fn static_program_runs_and_keeps_the_descriptor_conventions() {
-    let qemu = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("hello.c", HELLO);
     t.cc(&["-O2", "-static", "hello.c", "-o", "static"]);
     t.expect("static", HELLO_OUT);
@@ -270,7 +145,7 @@ fn static_program_runs_and_keeps_the_descriptor_conventions() {
     let (got, _) = t.section("static", ".got").expect(".got");
     let toc = got + 0x8000;
     assert_eq!(
-        t.read_u64("static", got),
+        read_u64(&t, "static", got),
         toc,
         ".got[0] holds the TOC pointer"
     );
@@ -288,12 +163,12 @@ fn static_program_runs_and_keeps_the_descriptor_conventions() {
             (opd..opd + opd_size).contains(&descriptor),
             "{what} ({descriptor:#x}) is not a descriptor in .opd"
         );
-        let code = t.read_u64("static", descriptor);
+        let code = read_u64(&t, "static", descriptor);
         assert!(
             (text..text + text_size).contains(&code),
             "{what}'s descriptor points at {code:#x}, outside .text"
         );
-        assert_eq!(t.read_u64("static", descriptor + 8), toc, "{what}'s TOC");
+        assert_eq!(read_u64(&t, "static", descriptor + 8), toc, "{what}'s TOC");
     }
 }
 
@@ -305,8 +180,9 @@ fn static_program_runs_and_keeps_the_descriptor_conventions() {
 /// and DT_FINI name descriptors, which the loader calls through.
 #[test]
 fn dynamic_executables_run_eagerly_and_lazily_bound() {
-    let qemu = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("hello.c", HELLO);
     for (exe, flags) in [
         ("pie", &["-pie"][..]),
@@ -412,8 +288,9 @@ const MAIN_OUT: &str = "lib ok 118 1129\n";
 /// leaves it preemptible.
 #[test]
 fn shared_libraries_tls_and_ifuncs_pair_with_gnu_ld() {
-    let qemu = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("lib.c", LIB);
     t.write("main.c", MAIN);
     t.cc(&["-O2", "-fPIC", "-shared", "lib.c", "-o", "libl.so"]);
@@ -479,7 +356,7 @@ fn shared_libraries_tls_and_ifuncs_pair_with_gnu_ld() {
         "-lpthread",
     ]);
     t.expect("static", MAIN_OUT);
-    let disassembly = t.tool(OBJDUMP, &["-d"], "static");
+    let disassembly = t.view("objdump", &["-d"], "static");
     for function in ["<.lib_get>:", "<.lib_bump>:", "<.thread>:"] {
         let body = disassembly
             .split(function)
@@ -492,27 +369,7 @@ fn shared_libraries_tls_and_ifuncs_pair_with_gnu_ld() {
     }
 }
 
-const IFUNC: &str = r#"
-#include <stdio.h>
-#include <string.h>
-static int impl_a(int x) { return x + 1; }
-static int impl_b(int x) { return x + 2; }
-int choose(void) { return 1; }
-static int (*pick(void))(int) { return choose() ? impl_a : impl_b; }
-int twiddle(int x) __attribute__((ifunc("resolve_twiddle")));
-static void *resolve_twiddle(void) { return (void *)pick(); }
-int (*fp)(int) = twiddle;
-int main(void) {
-    char buf[32];
-    strcpy(buf, "ifunc");
-    int a = twiddle(40);
-    int b = fp(40);
-    int (*volatile q)(int) = twiddle;
-    int c = q(40);
-    printf("%s %d %d %d %d\n", buf, a, b, c, fp == q);
-    return (a == 41 && b == 41 && c == 41 && fp == q) ? 0 : 1;
-}
-"#;
+const IFUNC: &str = include_str!("fixtures/glibc/ifunc.c");
 
 /// An IFUNC called directly, through a data pointer and through a local
 /// pointer, in every kind of executable. Its address is its `.igot`
@@ -520,8 +377,9 @@ int main(void) {
 /// fill with a copy of the descriptor the resolver returns.
 #[test]
 fn ifuncs_resolve_in_static_pie_and_lazy_executables() {
-    let qemu = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("ifunc.c", IFUNC);
     for (exe, flags) in [
         ("static", &["-static"][..]),
@@ -541,8 +399,9 @@ fn ifuncs_resolve_in_static_pie_and_lazy_executables() {
 /// routines the linker provides — big-endian here — only when named.
 #[test]
 fn register_save_and_restore_routines_are_provided_on_demand() {
-    let qemu = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write(
         "savres.c",
         r#"
@@ -587,21 +446,13 @@ int main(void) {
 /// GNU ld.
 #[test]
 fn relocatable_output_links_again_with_bald_and_gnu_ld() {
-    let qemu = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("lib.c", LIB);
     t.write("main.c", MAIN);
     t.cc(&["-O2", "-fPIC", "-c", "main.c", "lib.c"]);
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .current_dir(t.dir.path())
-        .args(["-r", "-o", "combined.o", "main.o", "lib.o"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    t.bald_ok(&["-r", "-o", "combined.o", "main.o", "lib.o"]);
     assert!(t.readelf(&["-h"], "combined.o").contains("abiv1"));
     let relocations = t.readelf(&["-r"], "combined.o");
     for kind in [
@@ -625,8 +476,9 @@ fn relocatable_output_links_again_with_bald_and_gnu_ld() {
 /// stay distinct.
 #[test]
 fn gc_and_icf_work_per_function() {
-    let qemu = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write(
         "gc.c",
         r#"
@@ -653,8 +505,8 @@ int main(void) {
     let b = t.symbol("icf", "used_b").unwrap();
     assert_ne!(a, b, "each function keeps its descriptor");
     assert_eq!(
-        t.read_u64("icf", a),
-        t.read_u64("icf", b),
+        read_u64(&t, "icf", a),
+        read_u64(&t, "icf", b),
         "the identical code folded"
     );
 }
@@ -721,23 +573,25 @@ int main() {
 /// and still with `--gc-sections` and `--icf=all`.
 #[test]
 fn cxx_exceptions_unwind_across_a_library() {
-    let qemu = require_tools!();
+    let Some(t) = setup() else {
+        return;
+    };
     let Some(headers) = cxx_headers() else {
         eprintln!("skipping: no clang++ or libstdc++ headers for big-endian ppc64 C++");
         return;
     };
-    let t = T::new(qemu);
     let libstdcxx = Path::new(SYSROOT).join("lib/libstdc++.so.6");
     let libstdcxx = libstdcxx.to_str().unwrap();
     t.write("exc.cpp", EXC_CPP);
     t.write("other.cpp", EXC_OTHER_CPP);
     t.write("dlib.cpp", DSO_LIB_CPP);
     t.write("dmain.cpp", DSO_MAIN_CPP);
-    t.cxx_object(
+    cxx_object(
+        &t,
         &headers,
         &["-O2", "-ffunction-sections", "exc.cpp", "other.cpp"],
     );
-    t.cxx_object(&headers, &["-O2", "-fPIC", "dlib.cpp", "dmain.cpp"]);
+    cxx_object(&t, &headers, &["-O2", "-fPIC", "dlib.cpp", "dmain.cpp"]);
     for (exe, flags) in [
         ("exc", &[][..]),
         ("exc_pie", &["-pie"][..]),
@@ -762,8 +616,9 @@ fn cxx_exceptions_unwind_across_a_library() {
 /// through a copy relocation, lazily bound.
 #[test]
 fn interposition_and_copy_relocations() {
-    let qemu = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write(
         "ilib.c",
         "int helper(int x) { return x + 1; }\nint compute(int x) { return helper(x) * 10; }\n\
@@ -802,8 +657,9 @@ fn interposition_and_copy_relocations() {
 /// stubs, in a static and a dynamic program.
 #[test]
 fn range_extension_thunks_bridge_far_calls() {
-    let qemu = require_tools!();
-    let mut t = T::new(qemu);
+    let Some(mut t) = setup() else {
+        return;
+    };
     t.write("hello.c", HELLO);
     t.cc(&["-O2", "-static", "hello.c", "-o", "near"]);
     t.env = vec![(
@@ -877,8 +733,9 @@ void _start(void) {
 /// program that still runs.
 #[test]
 fn static_pie_relocates_itself_and_emit_relocs_keeps_relocations() {
-    let qemu = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("spie.c", SPIE);
     t.cc(&[
         "-O2",
@@ -888,23 +745,14 @@ fn static_pie_relocates_itself_and_emit_relocs_keeps_relocations() {
         "-c",
         "spie.c",
     ]);
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .current_dir(t.dir.path())
-        .args([
-            "-static",
-            "-pie",
-            "--no-dynamic-linker",
-            "-o",
-            "spie",
-            "spie.o",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    t.bald_ok(&[
+        "-static",
+        "-pie",
+        "--no-dynamic-linker",
+        "-o",
+        "spie",
+        "spie.o",
+    ]);
     assert!(
         t.readelf(&["-h"], "spie")
             .contains("DYN (Position-Independent")
@@ -927,29 +775,17 @@ fn static_pie_relocates_itself_and_emit_relocs_keeps_relocations() {
 /// ld's emulation name for the target is accepted.
 #[test]
 fn elfv2_objects_are_refused_and_the_emulation_is_accepted() {
-    let qemu = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("f.c", "int f(void) { return 1; }\n");
     t.cc(&["-O2", "-c", "f.c"]);
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .current_dir(t.dir.path())
-        .args(["-m", "elf64ppc", "-r", "-o", "ok.o", "f.o"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    t.bald_ok(&["-m", "elf64ppc", "-r", "-o", "ok.o", "f.o"]);
     let mut bytes = std::fs::read(t.path("f.o")).unwrap();
     // e_flags sits at 48 in a 64-bit header; 2 says ELFv2.
     bytes[48..52].copy_from_slice(&2u32.to_be_bytes());
     std::fs::write(t.path("v2.o"), bytes).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .current_dir(t.dir.path())
-        .args(["-r", "-o", "out.o", "v2.o"])
-        .output()
-        .unwrap();
+    let out = t.bald(&["-r", "-o", "out.o", "v2.o"]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("ELFv2"), "{stderr}");

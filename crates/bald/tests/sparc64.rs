@@ -12,141 +12,30 @@
 //! when the toolchain or the emulator is missing.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use bald_test_support_base::cross::gnu_and_qemu;
-use bald_test_support_base::fs::make_file_link;
+use bald_test_support_base::cross::Cross;
 
-const SYSROOT: &str = "/usr/sparc64-linux-gnu";
-
-fn tools() -> Option<(&'static str, &'static str)> {
-    gnu_and_qemu(
-        "sparc64-linux-gnu-gcc",
+fn setup() -> Option<Cross> {
+    Cross::glibc(
+        "sparc64-linux-gnu-",
         &["qemu-sparc64-static", "qemu-sparc64"],
+        "/usr/sparc64-linux-gnu",
+        false,
+        "skipping: no sparc64-linux-gnu toolchain, sysroot or qemu-sparc64",
     )
-    .filter(|_| Path::new(SYSROOT).join("lib/libc.a").exists())
 }
 
-macro_rules! require_tools {
-    () => {
-        match tools() {
-            Some(tools) => tools,
-            None => {
-                eprintln!("skipping: no sparc64-linux-gnu toolchain, sysroot or qemu-sparc64");
-                return;
-            }
-        }
-    };
-}
-
-struct T {
-    dir: tempfile::TempDir,
-    qemu: &'static str,
-}
-
-impl T {
-    fn new(qemu: &'static str) -> T {
-        let t = T {
-            dir: tempfile::tempdir().expect("tempdir"),
-            qemu,
-        };
-        let bdir = t.path("bdir");
-        std::fs::create_dir_all(&bdir).unwrap();
-        make_file_link(Path::new(env!("CARGO_BIN_EXE_bald")), bdir.join("ld")).unwrap();
-        t
-    }
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.path(name), text).unwrap();
-    }
-    /// Run the cross compiler driver; `bald` selects bald as its linker.
-    fn driver(&self, bald: bool, args: &[&str]) -> Output {
-        let mut cmd = Command::new("sparc64-linux-gnu-gcc");
-        if bald {
-            cmd.arg(format!("-B{}", self.path("bdir").display()));
-        }
-        cmd.current_dir(self.dir.path())
-            .args(args)
-            .output()
-            .expect("run the cross compiler")
-    }
-    fn ok(&self, bald: bool, args: &[&str]) {
-        let out = self.driver(bald, args);
-        assert!(
-            out.status.success(),
-            "{args:?} failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    fn cc(&self, args: &[&str]) {
-        self.ok(true, args);
-    }
-    fn gnu(&self, args: &[&str]) {
-        self.ok(false, args);
-    }
-    fn fails(&self, args: &[&str]) -> String {
-        let out = self.driver(true, args);
-        assert!(!out.status.success(), "{args:?} unexpectedly linked");
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    }
-    fn run(&self, exe: &str, env: &[(&str, &str)]) -> (String, Option<i32>) {
-        let mut set = format!("LD_LIBRARY_PATH={}", self.dir.path().display());
-        for (key, value) in env {
-            set.push_str(&format!(",{key}={value}"));
-        }
-        let out = Command::new(self.qemu)
-            .env("QEMU_LD_PREFIX", SYSROOT)
-            .env("QEMU_SET_ENV", set)
-            .arg(self.path(exe))
-            .output()
-            .expect("run under qemu");
-        (
-            String::from_utf8_lossy(&out.stdout).into_owned()
-                + &String::from_utf8_lossy(&out.stderr),
-            out.status.code(),
-        )
-    }
-    fn expect(&self, exe: &str, want: &str) {
-        let (out, code) = self.run(exe, &[]);
-        assert_eq!(out, want, "{exe} printed the wrong thing");
-        assert_eq!(code, Some(0), "{exe} exited {code:?}");
-    }
-    /// readelf's view, which must come with no complaint about the image.
-    fn readelf(&self, args: &[&str], name: &str) -> String {
-        let out = Command::new("sparc64-linux-gnu-readelf")
-            .args(args)
-            .arg("-W")
-            .arg(self.path(name))
-            .output()
-            .expect("readelf");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.trim().is_empty(),
-            "readelf {args:?} {name}: {stderr}"
-        );
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-}
-
-/// Symbolic dynamic relocations as (type, symbol) pairs, sorted: what the
-/// loader binds, without addresses. GNU ld keeps GOT slots for local
-/// addresses that bald (like mold) relaxes to arithmetic, pads `.rela.dyn`
-/// with `R_SPARC_NONE`, and names an IFUNC's PLT slot `R_SPARC_JMP_IREL`
-/// where bald has an `R_SPARC_IRELATIVE` GOT slot; those are left out.
-fn relocations(t: &T, name: &str) -> Vec<String> {
+/// Symbolic dynamic relocations as sorted `type symbol` pairs. GNU ld keeps
+/// GOT slots for local addresses that bald (like mold) relaxes to
+/// arithmetic, pads `.rela.dyn` with `R_SPARC_NONE`, and names an IFUNC's
+/// PLT slot `R_SPARC_JMP_IREL` where bald has an `R_SPARC_IRELATIVE` GOT
+/// slot; those are left out.
+fn relocations(t: &Cross, name: &str) -> Vec<String> {
     let mut out: Vec<String> = t
-        .readelf(&["-r"], name)
-        .lines()
-        .filter(|line| line.contains("R_SPARC_"))
-        .map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            let symbol = fields
-                .get(4)
-                .map_or("", |s| s.split('@').next().unwrap_or(""));
-            format!("{} {symbol}", fields[2])
-        })
+        .dynamic_relocations(name, "R_SPARC_")
+        .iter()
+        .map(|r| r.split('@').next().unwrap_or("").to_string())
         .filter(|r| {
             !r.starts_with("R_SPARC_RELATIVE")
                 && !r.starts_with("R_SPARC_NONE")
@@ -158,34 +47,16 @@ fn relocations(t: &T, name: &str) -> Vec<String> {
     out
 }
 
-/// A section's address, from readelf's section table.
-fn section_addr(t: &T, exe: &str, name: &str) -> u64 {
-    let table = t.readelf(&["-S"], exe);
-    let line = table
-        .lines()
-        .find(|line| line.split_whitespace().nth(1) == Some(name))
-        .unwrap_or_else(|| panic!("no {name} in\n{table}"));
-    let fields: Vec<&str> = line.split_whitespace().collect();
-    u64::from_str_radix(fields[3], 16).unwrap()
+fn hello() -> String {
+    include_str!("fixtures/glibc/hello_tls.c").replace("ARCH", "sparc64")
 }
-
-const HELLO: &str = r#"
-#include <stdio.h>
-#include <stdlib.h>
-static __thread int counter = 40;
-int main(int argc, char **argv) {
-    char *p = malloc(16);
-    counter += argc;
-    printf("sparc64 ok %d %d\n", counter, p != NULL);
-    return 0;
-}
-"#;
 
 #[test]
 fn static_dynamic_and_position_independent_programs_run() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
-    t.write("hello.c", HELLO);
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("hello.c", &hello());
     // glibc ships no rcrt1.o for sparc64, so there is no static PIE to make.
     for (exe, mode) in [("static", "-static"), ("nopie", "-no-pie"), ("pie", "-pie")] {
         t.cc(&[mode, "-fPIE", "-O2", "hello.c", "-o", exe]);
@@ -216,7 +87,7 @@ fn static_dynamic_and_position_independent_programs_run() {
         .find(|line| line.contains("(PLTGOT)"))
         .expect("DT_PLTGOT");
     assert!(
-        pltgot.ends_with(&format!("{:#x}", section_addr(&t, "pie", ".plt"))),
+        pltgot.ends_with(&format!("{:#x}", t.section("pie", ".plt").expect(".plt").0)),
         "{pltgot}"
     );
     // An absolute address cannot go into a PIE.
@@ -225,47 +96,17 @@ fn static_dynamic_and_position_independent_programs_run() {
     assert!(error.contains("recompile with -fPIC"), "{error}");
 }
 
-const LIB: &str = r#"
-__thread int lib_tls = 100;
-static __thread int lib_local = 7;
-int lib_data = 5;
-int (*saved)(int);
-int lib_add(int x) { return x + lib_data + lib_tls + lib_local; }
-int lib_call(int (*f)(int), int x) { saved = f; return saved(x); }
-extern int exe_var;
-int read_exe(void) { return exe_var; }
-static int impl1(void) { return 11; }
-static int impl2(void) { return 22; }
-static void *resolve(void) { return lib_data == 5 ? (void *)impl1 : (void *)impl2; }
-int picked(void) __attribute__((ifunc("resolve")));
-"#;
+const LIB: &str = include_str!("fixtures/glibc/dso_lib.c");
 
-const MAIN: &str = r#"
-#include <stdio.h>
-extern __thread int lib_tls;
-__thread int exe_tls = 9;
-extern int lib_data;
-int exe_var = 77;
-int lib_add(int), lib_call(int (*)(int), int), read_exe(void), picked(void);
-static int twice(int x) { return 2 * x; }
-static int one(void) { return 1; }
-static void *pick_one(void) { return (void *)one; }
-int local_ifunc(void) __attribute__((ifunc("pick_one")));
-int main(void) {
-    printf("%d %d %d %d %d %d %d %d\n", lib_add(1), lib_call(twice, 21), read_exe(),
-           lib_tls, lib_data, picked(), local_ifunc(), exe_tls);
-    lib_data = 6;
-    printf("%d %d\n", lib_data, lib_add(0));
-    return 0;
-}
-"#;
+const MAIN: &str = include_str!("fixtures/glibc/dso_main.c");
 
 const MAIN_OUT: &str = "113 42 77 100 5 11 1 9\n6 113\n";
 
 #[test]
 fn shared_libraries_bind_eagerly_and_lazily_and_match_gnu_ld() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("lib.c", LIB);
     t.write("main.c", MAIN);
     t.cc(&["-fPIC", "-shared", "-O2", "lib.c", "-o", "libl.so"]);
@@ -299,8 +140,9 @@ fn shared_libraries_bind_eagerly_and_lazily_and_match_gnu_ld() {
 /// PLT, so a preloaded definition takes it over.
 #[test]
 fn a_library_call_to_its_own_export_can_be_interposed() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write(
         "ilib.c",
         "int helper(int x) { return x + 1; }\nint compute(int x) { return helper(x) * 10; }\n",
@@ -332,23 +174,13 @@ extern __thread int ext;
 int bump_ext(void) { return ++ext; }
 "#;
 
-const TLS_MAIN: &str = r#"
-#include <stdio.h>
-#include <pthread.h>
-int f(void);
-static void *thread(void *p) { return (void *)(long)f(); }
-int main(void) {
-    pthread_t t; void *r; int a = f();
-    pthread_create(&t, 0, thread, 0); pthread_join(t, &r);
-    printf("%d %ld\n", a, (long)r);
-    return 0;
-}
-"#;
+const TLS_MAIN: &str = include_str!("fixtures/glibc/tls_threads.c");
 
 #[test]
 fn every_tls_model_links_statically_dynamically_and_in_a_library() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("tls.c", TLS);
     t.write("ext.c", TLS_EXT);
     t.write("main.c", TLS_MAIN);
@@ -418,8 +250,9 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
 
 #[test]
 fn ifuncs_resolve_in_static_and_dynamic_programs() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write(
         "ifunc.c",
         r#"
@@ -449,8 +282,9 @@ int main(void) { printf("%d %d %d\n", chosen(), address(), address == chosen); r
 /// data words the loader fills. Called lazily and eagerly, and by address.
 #[test]
 fn a_plt_past_the_small_entries_binds_lazily_and_eagerly() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     const N: usize = 33_000;
     let mut lib = String::from("\t.text\n");
     let mut calls = String::from(
@@ -509,8 +343,9 @@ int main(void) {
 
 #[test]
 fn every_relocation_form_computes_its_value() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     t.write("relocs.s", include_str!("fixtures/sparc64/relocs.s"));
     t.write("abs.s", include_str!("fixtures/sparc64/abs.s"));
     t.write("main.c", include_str!("fixtures/sparc64/relocs_main.c"));
@@ -534,9 +369,10 @@ fn every_relocation_form_computes_its_value() {
 
 #[test]
 fn options_and_header_flags() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
-    t.write("hello.c", HELLO);
+    let Some(t) = setup() else {
+        return;
+    };
+    t.write("hello.c", &hello());
     t.cc(&["-O2", "-c", "hello.c"]);
     t.cc(&["hello.o", "-Wl,-m,elf64_sparc", "-o", "emulated"]);
     t.expect("emulated", "sparc64 ok 41 1\n");
@@ -559,8 +395,8 @@ fn options_and_header_flags() {
 
 /// The clang++ that stands in for the missing sparc64 g++, if it can
 /// target sparc64 against the sysroot's libstdc++.
-fn clang_cxx(t: &T) -> Option<PathBuf> {
-    let libstdcxx = Path::new(SYSROOT).join("lib/libstdc++.so.6");
+fn clang_cxx(t: &Cross) -> Option<PathBuf> {
+    let libstdcxx = Path::new(t.sysroot).join("lib/libstdc++.so.6");
     if !libstdcxx.exists() {
         return None;
     }
@@ -612,8 +448,9 @@ int main() {
 
 #[test]
 fn cxx_exceptions_unwind_across_a_library_and_through_gc_icf_and_relocatable_links() {
-    let (_, qemu) = require_tools!();
-    let t = T::new(qemu);
+    let Some(t) = setup() else {
+        return;
+    };
     let Some(libstdcxx) = clang_cxx(&t) else {
         eprintln!("skipping: no clang++ for sparc64 or no sysroot libstdc++");
         return;
