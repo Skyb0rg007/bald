@@ -313,7 +313,7 @@ pub fn apply<const BE: bool>(
         }
         other => {
             return Err(bald_error::unsupported(format!(
-                "unsupported aarch64 relocation R_AARCH64_<{other}> (dynamic/GOT/TLS forms are not yet implemented)"
+                "unsupported aarch64 relocation R_AARCH64_<{other}>"
             )));
         }
     }

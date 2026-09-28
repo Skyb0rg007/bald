@@ -195,12 +195,7 @@ pub fn scan_file_aarch64(
                         imports.push((g, ImportKind::Got));
                     }
                 }
-                other => bail!(
-                    "{}: aarch64 relocation type {} is not yet supported \
-                     (TLS/IFUNC forms arrive in a later phase)",
-                    obj.name,
-                    other
-                ),
+                other => bail!("{}: unsupported aarch64 relocation R_AARCH64_<{other}>", obj.name),
             }
         }
     }
