@@ -5,6 +5,7 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_dynamic::driver::*;
+use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -21,14 +22,6 @@ fn bald(dir: &Path, args: &[&str]) -> Output {
         .args(args)
         .output()
         .expect("run bald")
-}
-
-fn ok(out: &Output) {
-    assert!(
-        out.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
 }
 
 fn untar(tar: &Path, into: &Path) {
@@ -48,13 +41,13 @@ fn chroot_tree(t: &mut TestDir) -> PathBuf {
     let start = t.obj("start.s", START, &[]);
     let bar = t.obj("bar.s", BAR, &[]);
     std::fs::rename(&start, root.join("src/start.o")).unwrap();
-    let out = Command::new("ar")
-        .arg("crs")
-        .arg(root.join("libs/libbar.a"))
-        .arg(&bar)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
+    output_ok(
+        Command::new("ar")
+            .arg("crs")
+            .arg(root.join("libs/libbar.a"))
+            .arg(&bar),
+        "ar",
+    );
     std::fs::write(root.join("src/exports.map"), "V1 { global: *; };\n").unwrap();
     root
 }
@@ -93,7 +86,7 @@ fn chroot_resolves_absolute_paths_under_the_root() {
         let mut args = link.to_vec();
         // Last on the line: the version script before it is still rooted.
         args.push(&spelling);
-        ok(&bald(dir, &args));
+        assert_success(&bald(dir, &args));
         let status = Command::new(root.join("out/prog")).status().unwrap();
         assert_eq!(status.code(), Some(7), "{spelling}");
         // Inputs are recorded by their logical names, as mold records them;
@@ -139,7 +132,7 @@ fn repro_writes_a_reproducer_beside_the_output() {
             root.join("out/prog.repro.tar"),
         ),
     ] {
-        ok(&bald(&root, &args));
+        assert_success(&bald(&root, &args));
         let unpacked = t.path("unpacked");
         let _ = std::fs::remove_dir_all(&unpacked);
         untar(&tar, &unpacked);
@@ -147,7 +140,7 @@ fn repro_writes_a_reproducer_beside_the_output() {
         let response = std::fs::read_to_string(replay.join("response.txt")).unwrap();
         assert!(!response.contains("repro\""), "{response}");
         assert!(!response.contains("chroot"), "{response}");
-        ok(&bald(&replay, &["@response.txt", "-o", "again"]));
+        assert_success(&bald(&replay, &["@response.txt", "-o", "again"]));
         assert_eq!(
             std::fs::read(&output).unwrap(),
             std::fs::read(replay.join("again")).unwrap(),
@@ -179,7 +172,7 @@ fn run_substitutes_bald_for_the_linker_a_driver_executes() {
         }
         drivers += 1;
         let out = bald(t.dir.path(), &["-run", driver, "-Wl,--version", "prog.c"]);
-        ok(&out);
+        assert_success(&out);
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(stdout.contains("bald "), "{driver}: {stdout}");
 
@@ -188,19 +181,19 @@ fn run_substitutes_bald_for_the_linker_a_driver_executes() {
             t.dir.path(),
             &["--run", driver, "-Wl,--perf", "-o", &exe, "prog.c"],
         );
-        ok(&out);
+        assert_success(&out);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             stderr.contains("bald:") && stderr.contains("write:"),
             "{stderr}"
         );
-        let run = Command::new(t.path(&exe)).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&run.stdout), "linked\n");
+        let linked = run(&t.path(&exe));
+        assert_eq!(String::from_utf8_lossy(&linked.stdout), "linked\n");
     }
     assert!(drivers > 0, "no compiler driver to test with");
     // Naming the linker itself runs bald directly, as mold does.
     let out = bald(t.dir.path(), &["-run", "ld.lld", "--version"]);
-    ok(&out);
+    assert_success(&out);
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("bald "));
     let out = bald(t.dir.path(), &["-run"]);
     assert!(!out.status.success());
@@ -237,7 +230,7 @@ fn process_lifetime_options_do_not_change_the_output() {
     }
     for flag in ["--perf", "-perf"] {
         let (_, out) = t.link(&[flag]);
-        ok(&out);
+        assert_success(&out);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("write:"), "{flag}: {stderr}");
     }
@@ -281,21 +274,19 @@ fn no_quick_exit_runs_exit_handlers() {
         .args(&t.objects)
         .output()
         .unwrap();
-    ok(&out);
+    assert_success(&out);
     assert!(marker.exists(), "exit handlers did not run");
 }
 
-/// `-o` naming something that is not a regular file — `/dev/null` in a
-/// toolchain probe, a FIFO — is written through, never replaced: bald links
-/// into a private temporary file and streams the image into the path.
-/// Replacing the node would break every later reader of `/dev/null`.
+/// `-o` naming something that is not a regular file, such as `/dev/null` or a
+/// FIFO, is written through rather than replaced.
 #[test]
 fn outputs_that_are_not_regular_files_are_written_through() {
-    if !bald_test_support_base::elf_core::elf_x86_64_host() {
+    if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    let mut t = bald_test_support_base::elf_core::TestDir::new();
+    let mut t = TestDir::new();
     t.compile(
         "main.c",
         "void _start(void) { __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }",
@@ -304,7 +295,7 @@ fn outputs_that_are_not_regular_files_are_written_through() {
     let regular = t.link_ok(&[]);
     let expected = std::fs::read(&regular).unwrap();
     let fifo = t.path("pipe");
-    let made = std::process::Command::new("mkfifo")
+    let made = Command::new("mkfifo")
         .arg(&fifo)
         .status()
         .is_ok_and(|status| status.success());
@@ -319,15 +310,13 @@ fn outputs_that_are_not_regular_files_are_written_through() {
     let (_, output) = t.link(&["-o", fifo.to_str().unwrap()]);
     assert_success(&output);
     let received = reader.join().unwrap();
-    use std::os::unix::fs::FileTypeExt;
     assert!(
         std::fs::symlink_metadata(&fifo)
             .unwrap()
             .file_type()
             .is_fifo()
     );
-    // The same image as a regular link, apart from nothing: no build-id,
-    // no path-dependent bytes in a static executable.
+    // A static executable has no path-dependent bytes to differ in.
     assert_eq!(received.len(), expected.len());
     assert_eq!(received, expected);
 }

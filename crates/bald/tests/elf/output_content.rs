@@ -6,20 +6,14 @@
 
 use bald_test_support_base::cross::gnu_and_qemu;
 use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_dynamic::driver::*;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn tool(program: &str, args: &[&str], file: &Path) -> String {
-    let out = Command::new(program).args(args).arg(file).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
 /// `readelf -SW` rows as (name, type, flags) triples.
 fn sections(file: &Path) -> Vec<(String, String, String)> {
-    tool(readelf(), &["-SW"], file)
+    readelf_stdout(&["-SW"], file)
         .lines()
         .filter_map(|line| {
             let row = line.split_once(']')?.1;
@@ -33,8 +27,7 @@ fn sections(file: &Path) -> Vec<(String, String, String)> {
 }
 
 fn gcc(t: &TestDir, args: &[&str], sources: &[&Path], out: &Path) -> Output {
-    Command::new("gcc")
-        .arg(format!("-B{}", bald_as_ld(t).display()))
+    with_bald("gcc", t)
         .arg("-o")
         .arg(out)
         .args(sources)
@@ -45,12 +38,7 @@ fn gcc(t: &TestDir, args: &[&str], sources: &[&Path], out: &Path) -> Output {
 
 fn gcc_ok(t: &TestDir, args: &[&str], sources: &[&Path], name: &str) -> PathBuf {
     let out_path = t.path(name);
-    let out = gcc(t, args, sources, &out_path);
-    assert!(
-        out.status.success(),
-        "gcc/bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&gcc(t, args, sources, &out_path));
     out_path
 }
 
@@ -197,13 +185,12 @@ fn rodynamic_makes_dynamic_read_only_and_drops_debug() {
         // The loader relocates a writable `.dynamic` in place; a read-only
         // one must say so in PT_DYNAMIC or glibc writes to it and faults.
         assert_eq!(stdout_of(&exe, Some(t.dir.path())), "42\n", "{name}");
-        let dynamic = tool(readelf(), &["-dW"], &exe);
-        let headers = tool(readelf(), &["-lW"], &exe);
+        let dynamic = readelf_stdout(&["-dW"], &exe);
+        let headers = readelf_stdout(&["-lW"], &exe);
         let pt_dynamic = headers
             .lines()
             .find(|line| line.trim_start().starts_with("DYNAMIC"))
-            .unwrap()
-            .to_string();
+            .unwrap();
         let flags = sections(&exe)
             .into_iter()
             .find(|row| row.0 == ".dynamic")
@@ -238,7 +225,7 @@ fn rodynamic_makes_dynamic_read_only_and_drops_debug() {
 fn dynamic_places(file: &Path) -> Vec<(String, u64)> {
     let image = std::fs::read(file).unwrap();
     // (address, offset, size) of each file-backed section.
-    let spans: Vec<(u64, u64, u64)> = tool(readelf(), &["-SW"], file)
+    let spans: Vec<(u64, u64, u64)> = readelf_stdout(&["-SW"], file)
         .lines()
         .filter_map(|line| {
             let cols: Vec<&str> = line.split_once(']')?.1.split_whitespace().collect();
@@ -254,7 +241,7 @@ fn dynamic_places(file: &Path) -> Vec<(String, u64)> {
         let at = (offset + va - addr) as usize;
         image[at..at + len as usize].to_vec()
     };
-    tool(readelf(), &["-rW"], file)
+    readelf_stdout(&["-rW"], file)
         .lines()
         .filter_map(|line| {
             let cols: Vec<&str> = line.split_whitespace().collect();
@@ -386,22 +373,20 @@ fn riscv64_leaves_dynamic_relocation_places_zero_by_default() {
          char *plus3 = (char *)&value + 3;\n\
          int main(void) { printf(\"%d %d\\n\", *ptr, (int)(plus3 - (char *)&value)); return 0; }\n",
     );
-    let driver = bald_as_ld(&t);
     for (name, flags) in [
         ("default", &[][..]),
         ("applied", &["-Wl,--apply-dynamic-relocs"][..]),
     ] {
         let exe = t.path(name);
-        let out = Command::new(cc)
-            .arg(format!("-B{}", driver.display()))
-            .args(["-O1", "-fPIE", "-pie"])
-            .args(flags)
-            .arg("-o")
-            .arg(&exe)
-            .arg(&src)
-            .output()
-            .unwrap();
-        assert_success(&out);
+        output_ok(
+            with_bald(cc, &t)
+                .args(["-O1", "-fPIE", "-pie"])
+                .args(flags)
+                .arg("-o")
+                .arg(&exe)
+                .arg(&src),
+            cc,
+        );
         let places = dynamic_places(&exe);
         let relative: Vec<u64> = places
             .iter()
@@ -414,12 +399,16 @@ fn riscv64_leaves_dynamic_relocation_places_zero_by_default() {
         } else {
             assert!(relative.iter().all(|&word| word != 0), "{places:?}");
         }
-        let run = Command::new(qemu)
+        let emulated = Command::new(qemu)
             .args(["-L", "/usr/riscv64-linux-gnu"])
             .arg(&exe)
             .output()
             .unwrap();
-        assert_eq!(String::from_utf8_lossy(&run.stdout), "42 3\n", "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&emulated.stdout),
+            "42 3\n",
+            "{name}"
+        );
     }
 }
 

@@ -3,11 +3,43 @@
 //! ELF end-to-end tests: relr debug.
 
 use bald_test_support_base::elf_core::*;
-use bald_test_support_base::elf_libc::*;
 use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_base::python;
 use bald_test_support_dynamic::driver::*;
 use bald_test_support_elf::elf_debug::*;
 use std::{path::Path, process::Command};
+
+/// `driver -B<bald> <flags> -o <out> <src> <extra>`, asserting success.
+fn link(t: &TestDir, driver: &str, flags: &[&str], out: &Path, src: &Path, extra: &[&str]) {
+    output_ok(
+        with_bald(driver, t)
+            .args(flags)
+            .arg("-o")
+            .arg(out)
+            .arg(src)
+            .args(extra),
+        "link",
+    );
+}
+
+/// Link `DEBUG_PROG` (in `src`) with `-g -O0` plus `extra`.
+fn link_debug(t: &TestDir, exe: &Path, src: &Path, extra: &[&str]) {
+    link(t, "g++", &["-g", "-O0"], exe, src, extra);
+}
+
+/// `readelf --debug-dump=info` output, which inflates compressed sections.
+fn dwarf_info(exe: &Path) -> Vec<u8> {
+    Command::new(readelf())
+        .args(["--debug-dump=info"])
+        .arg(exe)
+        .output()
+        .unwrap()
+        .stdout
+}
+
+fn gxx_available() -> bool {
+    Command::new("g++").arg("--version").output().is_ok()
+}
 
 #[test]
 fn relr_static_pie_relocates_under_aslr() {
@@ -22,41 +54,25 @@ fn relr_static_pie_relocates_under_aslr() {
     let t = TestDir::new();
     let src = t.path("p.c");
     std::fs::write(&src, RELR_PROG).unwrap();
-    let bdir = bald_as_ld(&t);
-    let build = |exe: &Path, relr: bool| {
-        let mut cmd = Command::new("gcc");
-        cmd.arg(format!("-B{}", bdir.display()))
-            .args(["-static-pie", "-fPIE", "-o"])
-            .arg(exe)
-            .arg(&src);
-        if relr {
-            cmd.arg("-Wl,-z,pack-relative-relocs");
-        }
-        let out = cmd.output().unwrap();
-        assert!(
-            out.status.success(),
-            "link: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    };
+    let static_pie = ["-static-pie", "-fPIE"];
     let exe = t.path("sp.relr");
-    build(&exe, true);
-    // static-pie carries no verneed, so the loader gate is skipped: DT_RELR
-    // present, DT_RELRSZ a positive multiple of 8, DT_RELRENT == 8.
+    link(
+        &t,
+        "gcc",
+        &static_pie,
+        &exe,
+        &src,
+        &["-Wl,-z,pack-relative-relocs"],
+    );
     let d = readelf_dynamic(&exe);
     assert!(d.contains("(RELR)"), "no DT_RELR:\n{d}");
     assert!(
         d.contains("(RELRENT)") && d.contains("8 (bytes)"),
         "bad RELRENT:\n{d}"
     );
-    // A static-pie has no GLIBC_ABI_DT_RELR verneed (nothing to depend on).
     run_aslr_times(&exe, 10, 42);
 
-    // The .relr.dyn SECTION HEADER must have sh_entsize == 8. bfd (gdb,
-    // objdump, strip, addr2line) rejects the ENTIRE file as "not recognized"
-    // when a SHT_RELR section has entsize 0 — the kernel loads it fine via
-    // program headers, so only a bfd tool catches it. Guard both: entsize
-    // and an actual objdump load.
+    // bfd rejects the whole file when a SHT_RELR section's sh_entsize is 0.
     let od = Command::new("objdump")
         .args(["-h"])
         .arg(&exe)
@@ -68,15 +84,13 @@ fn relr_static_pie_relocates_under_aslr() {
         String::from_utf8_lossy(&od.stderr)
     );
 
-    // The .relr.dyn bitmap must be strictly smaller than the .rela.dyn it
-    // replaces (24 bytes/reloc vs ~1 bit): that packing IS the feature.
+    // The .relr.dyn bitmap is smaller than the .rela.dyn it replaces.
     let unpacked = t.path("sp.rela");
-    build(&unpacked, false);
+    link(&t, "gcc", &static_pie, &unpacked, &src, &[]);
     let sz = |e: &Path, sec: &str| -> u64 {
         let o = readelf_stdout(&["-S", "-W"], e);
         for l in o.lines() {
             if let Some(p) = l.find(sec) {
-                // columns after the name: ... Address Off Size ...
                 let rest: Vec<&str> = l[p + sec.len()..].split_whitespace().collect();
                 if rest.len() >= 4 {
                     return u64::from_str_radix(rest[3], 16).unwrap_or(0);
@@ -108,22 +122,17 @@ fn relr_dynamic_pie_carries_glibc_marker() {
     let src = t.path("p.c");
     std::fs::write(&src, RELR_PROG).unwrap();
     let exe = t.path("dp.relr");
-    let out = with_bald("gcc", &t)
-        .args(["-pie", "-fPIE", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .arg("-Wl,-z,pack-relative-relocs")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "link: {}",
-        String::from_utf8_lossy(&out.stderr)
+    link(
+        &t,
+        "gcc",
+        &["-pie", "-fPIE"],
+        &exe,
+        &src,
+        &["-Wl,-z,pack-relative-relocs"],
     );
     let d = readelf_dynamic(&exe);
     assert!(d.contains("(RELR)"), "no DT_RELR:\n{d}");
-    // A dynamic executable using DT_RELR MUST carry a bare verneed on
-    // GLIBC_ABI_DT_RELR, so an old loader refuses rather than mis-relocating.
+    // The GLIBC_ABI_DT_RELR verneed makes an old loader refuse the file.
     let vt = readelf_stdout(&["-V", "-W"], &exe);
     assert!(
         vt.contains("GLIBC_ABI_DT_RELR"),
@@ -138,7 +147,7 @@ fn relr_shared_library_loads_and_runs() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    if !relr_prereqs() || !bald_test_support_base::python::available() {
+    if !relr_prereqs() || !python::available() {
         eprintln!("skipping: gcc/uv-managed Python unavailable");
         return;
     }
@@ -154,20 +163,16 @@ int total(void){int s=0; for(int i=0;i<6;i++) s+=fns[i](); return s;}
     )
     .unwrap();
     let so = t.path("librelr.so");
-    let out = with_bald("gcc", &t)
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&so)
-        .arg(&src)
-        .arg("-Wl,-z,pack-relative-relocs")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "link: {}",
-        String::from_utf8_lossy(&out.stderr)
+    link(
+        &t,
+        "gcc",
+        &["-shared", "-fPIC"],
+        &so,
+        &src,
+        &["-Wl,-z,pack-relative-relocs"],
     );
     assert!(readelf_dynamic(&so).contains("(RELR)"), "no DT_RELR in .so");
-    let py = bald_test_support_base::python::run(
+    let py = python::run(
         "import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); assert lib.total()==90, lib.total()",
         &[so.as_os_str()],
     )
@@ -185,36 +190,18 @@ fn compress_debug_sections_zlib_roundtrips() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    if !relr_prereqs() || Command::new("g++").arg("--version").output().is_err() {
+    if !relr_prereqs() || !gxx_available() {
         eprintln!("skipping: g++/readelf unavailable");
         return;
     }
     let t = TestDir::new();
     let src = t.path("p.cpp");
     std::fs::write(&src, DEBUG_PROG).unwrap();
-    let bdir = bald_as_ld(&t);
-    let build = |exe: &Path, compress: bool| {
-        let mut cmd = Command::new("g++");
-        cmd.arg(format!("-B{}", bdir.display()))
-            .args(["-g", "-O0", "-o"])
-            .arg(exe)
-            .arg(&src);
-        if compress {
-            cmd.arg("-Wl,--compress-debug-sections=zlib");
-        }
-        let out = cmd.output().unwrap();
-        assert!(
-            out.status.success(),
-            "link: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    };
     let plain = t.path("plain");
     let comp = t.path("comp");
-    build(&plain, false);
-    build(&comp, true);
+    link_debug(&t, &plain, &src, &[]);
+    link_debug(&t, &comp, &src, &["-Wl,--compress-debug-sections=zlib"]);
 
-    // Both run identically.
     assert_eq!(run(&plain).status.code(), Some(42));
     assert_eq!(
         run(&comp).status.code(),
@@ -223,8 +210,7 @@ fn compress_debug_sections_zlib_roundtrips() {
         String::from_utf8_lossy(&run(&comp).stderr)
     );
 
-    // .debug_info must carry the SHF_COMPRESSED flag ("C") when compressed and
-    // must NOT when plain. readelf's -SW flag column shows C for compressed.
+    // SHF_COMPRESSED shows as a `C` flag.
     let cs = readelf_sections(&comp);
     let ps = readelf_sections(&plain);
     let comp_info = section_line(&cs, ".debug_info");
@@ -233,7 +219,6 @@ fn compress_debug_sections_zlib_roundtrips() {
         !comp_info.is_empty() && !plain_info.is_empty(),
         "no .debug_info section"
     );
-    // The flags field for a compressed PROGBITS section contains 'C'.
     assert!(
         comp_info.contains(" C "),
         "compressed .debug_info missing C flag:\n{comp_info}"
@@ -242,20 +227,16 @@ fn compress_debug_sections_zlib_roundtrips() {
         !plain_info.contains(" C "),
         "plain .debug_info unexpectedly has C flag:\n{plain_info}"
     );
-    // The SHF_MERGE string section .debug_str must compress too (it has no
-    // copy jobs — assembled from merge fragments), else the biggest section is
-    // left on the table.
+    // The merged string section .debug_str is compressed too.
     let comp_str = section_line(&cs, ".debug_str");
     assert!(
         comp_str.contains(" C "),
         "compressed .debug_str (merge) missing C flag:\n{comp_str}"
     );
 
-    // The compressed section is strictly smaller on disk than the plain one.
     let size_hex = |line: &str| -> u64 {
-        // readelf -SW columns: [n] name type addr off size ...
+        // The size follows the six-digit offset column.
         let toks: Vec<&str> = line.split_whitespace().collect();
-        // find the offset field (6 hex digits) then size is next.
         for w in toks.windows(2) {
             if w[0].len() == 6 && u64::from_str_radix(w[0], 16).is_ok() {
                 return u64::from_str_radix(w[1], 16).unwrap_or(0);
@@ -270,25 +251,13 @@ fn compress_debug_sections_zlib_roundtrips() {
         ".debug_info did not shrink: {pz} -> {cz}"
     );
 
-    // readelf transparently inflates SHF_COMPRESSED; the decoded DWARF must be
-    // byte-identical to the uncompressed build — proof the Chdr + stream are
-    // correct and relocations were applied before compression.
-    let dump = |e: &Path| -> Vec<u8> {
-        Command::new(readelf())
-            .args(["--debug-dump=info"])
-            .arg(e)
-            .output()
-            .unwrap()
-            .stdout
-    };
-    let dp = dump(&plain);
-    let dc = dump(&comp);
+    // The inflated DWARF is identical to the uncompressed build's.
+    let dp = dwarf_info(&plain);
+    let dc = dwarf_info(&comp);
     assert!(
         !dc.is_empty() && dc.windows(16).any(|w| w == b"DW_TAG_compile_u"),
         "no DWARF decoded"
     );
-    // The dumps embed the file path/section offsets identically for both, so
-    // compare the actual DIE content lines.
     assert_eq!(
         dp, dc,
         "decompressed DWARF differs from the uncompressed build"
@@ -301,31 +270,17 @@ fn compress_debug_sections_deterministic() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    if !relr_prereqs() || Command::new("g++").arg("--version").output().is_err() {
+    if !relr_prereqs() || !gxx_available() {
         eprintln!("skipping: g++/readelf unavailable");
         return;
     }
     let t = TestDir::new();
     let src = t.path("p.cpp");
     std::fs::write(&src, DEBUG_PROG).unwrap();
-    let link = |exe: &Path| {
-        let out = with_bald("g++", &t)
-            .args(["-g", "-O0", "-o"])
-            .arg(exe)
-            .arg(&src)
-            .arg("-Wl,--compress-debug-sections=zlib")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "link: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    };
     let a = t.path("a");
     let b = t.path("b");
-    link(&a);
-    link(&b);
+    link_debug(&t, &a, &src, &["-Wl,--compress-debug-sections=zlib"]);
+    link_debug(&t, &b, &src, &["-Wl,--compress-debug-sections=zlib"]);
     let ba = std::fs::read(&a).unwrap();
     let bb = std::fs::read(&b).unwrap();
     assert_eq!(
@@ -340,32 +295,17 @@ fn compress_debug_sections_zstd_roundtrips() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    if !relr_prereqs() || Command::new("g++").arg("--version").output().is_err() {
+    if !relr_prereqs() || !gxx_available() {
         eprintln!("skipping: g++/readelf unavailable");
         return;
     }
     let t = TestDir::new();
     let src = t.path("p.cpp");
     std::fs::write(&src, DEBUG_PROG).unwrap();
-    let bdir = bald_as_ld(&t);
     let plain = t.path("plain");
     let zst = t.path("zst");
-    let build = |exe: &Path, args: &[&str]| {
-        let mut cmd = Command::new("g++");
-        cmd.arg(format!("-B{}", bdir.display()))
-            .args(["-g", "-O0", "-o"])
-            .arg(exe)
-            .arg(&src)
-            .args(args);
-        let out = cmd.output().unwrap();
-        assert!(
-            out.status.success(),
-            "link: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    };
-    build(&plain, &[]);
-    build(&zst, &["-Wl,--compress-debug-sections=zstd"]);
+    link_debug(&t, &plain, &src, &[]);
+    link_debug(&t, &zst, &src, &["-Wl,--compress-debug-sections=zstd"]);
 
     assert_eq!(
         run(&zst).status.code(),
@@ -386,18 +326,8 @@ fn compress_debug_sections_zstd_roundtrips() {
     );
 
     // The ZSTD stream decodes back to the exact uncompressed DWARF.
-    let dp = Command::new(readelf())
-        .args(["--debug-dump=info"])
-        .arg(&plain)
-        .output()
-        .unwrap()
-        .stdout;
-    let dz = Command::new(readelf())
-        .args(["--debug-dump=info"])
-        .arg(&zst)
-        .output()
-        .unwrap()
-        .stdout;
+    let dp = dwarf_info(&plain);
+    let dz = dwarf_info(&zst);
     assert!(
         !dz.is_empty() && dz.windows(16).any(|w| w == b"DW_TAG_compile_u"),
         "no DWARF decoded (zstd)"
@@ -407,9 +337,8 @@ fn compress_debug_sections_zstd_roundtrips() {
         "zstd-decompressed DWARF differs from the uncompressed build"
     );
 
-    // Deterministic across runs (byte-identity trust invariant).
     let zst2 = t.path("zst2");
-    build(&zst2, &["-Wl,--compress-debug-sections=zstd"]);
+    link_debug(&t, &zst2, &src, &["-Wl,--compress-debug-sections=zstd"]);
     assert_eq!(
         std::fs::read(&zst).unwrap(),
         std::fs::read(&zst2).unwrap(),

@@ -3,7 +3,41 @@
 //! ELF end-to-end tests: route.
 
 use bald_test_support_base::elf_core::*;
+use std::path::PathBuf;
 use std::process::Command;
+
+/// Link `inputs` with workload recording into `records`, run the result
+/// expecting `exit_code`, and return the one record written.
+fn link_and_record(
+    t: &TestDir,
+    name: &str,
+    args: &[&str],
+    inputs: &[PathBuf],
+    exit_code: i32,
+) -> (PathBuf, String) {
+    let exe = t.path(&format!("{name}-out"));
+    let records = t.path(&format!("{name}-records"));
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .arg("--no-fork")
+            .args(args)
+            .arg("-o")
+            .arg(&exe)
+            .args(inputs)
+            .env("BALD_CACHE", "0")
+            .env("BALD_ROUTE_DIR", &records)
+            .env("BALD_ROUTE_WORKLOAD_ID", format!("integration-{name}")),
+        "bald with workload recording",
+    );
+    assert_eq!(run(&exe).status.code(), Some(exit_code));
+    let entries: Vec<_> = std::fs::read_dir(&records)
+        .expect("record directory")
+        .map(|entry| entry.expect("record entry").path())
+        .collect();
+    assert!(!entries.is_empty(), "no workload record");
+    let body = std::fs::read_to_string(&entries[0]).expect("read workload record");
+    (records, body)
+}
 
 #[test]
 fn workload_shape_record_is_opt_in_atomic_and_path_free() {
@@ -17,35 +51,16 @@ fn workload_shape_record_is_opt_in_atomic_and_path_free() {
         ".globl _start\n_start:\n mov $7, %edi\n mov $60, %eax\n syscall\n",
         &[],
     );
-    let exe = t.path("route-out");
-    let records = t.path("route-records");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--threads=2"])
-        .arg("-o")
-        .arg(&exe)
-        .args(&t.objects)
-        .env("BALD_CACHE", "0")
-        .env("BALD_ROUTE_DIR", &records)
-        .env("BALD_ROUTE_WORKLOAD_ID", "integration-route")
-        .output()
-        .expect("run bald with workload recording");
-    assert!(
-        out.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(run(&exe).status.code(), Some(7));
-
+    let (records, body) = link_and_record(&t, "route", &["--threads=2"], &t.objects, 7);
     let entries: Vec<_> = std::fs::read_dir(&records)
-        .expect("record directory")
-        .map(|entry| entry.expect("record entry").path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
         .collect();
     assert_eq!(entries.len(), 1, "unexpected record files: {entries:?}");
     assert_eq!(
         entries[0].extension().and_then(|s| s.to_str()),
         Some("json")
     );
-    let body = std::fs::read_to_string(&entries[0]).expect("read workload record");
     assert!(body.ends_with("}\n"));
     assert!(body.contains("\"schema\":\"bald.workload-shape\""));
     assert!(!body.contains("\"version\":"));
@@ -88,85 +103,27 @@ fn automatic_route_keeps_moderate_leaf_at_eight_after_expansion() {
     );
     let empty = t.obj("adaptive-empty.s", ".text\n", &[]);
     let members = vec![empty.as_path(); 725];
+    // Exactly 300 command inputs keep the cheap estimate in the moderate
+    // band; expansion then yields 1,023 or 1,024 units, either side of the
+    // old boundary, and both must keep eight workers.
+    let inputs = |archive: PathBuf| {
+        let mut inputs = Vec::with_capacity(300);
+        inputs.push(start.clone());
+        inputs.extend((0..298).map(|_| empty.clone()));
+        inputs.push(archive);
+        assert_eq!(inputs.len(), 300);
+        inputs
+    };
     let below_archive = t.archive("libadaptive-below.a", &members[..724], "qc");
     let archive = t.archive("libadaptive.a", &members, "qc");
+    let eight_workers = "\"pool_lifecycle\":\"precreated\",\"bootstrap_workers\":8,\"intermediate_workers\":null,\"workers\":8,\"refinement_phase\":null";
 
-    let mut below_inputs = Vec::with_capacity(300);
-    below_inputs.push(start.clone());
-    below_inputs.extend((0..298).map(|_| empty.clone()));
-    below_inputs.push(below_archive);
-    assert_eq!(below_inputs.len(), 300);
+    let (_, below) = link_and_record(&t, "adaptive-route-below", &[], &inputs(below_archive), 9);
+    assert!(below.contains(eight_workers));
+    assert!(below.contains("\"expanded\":{\"units\":1023"));
 
-    let below_exe = t.path("adaptive-route-below-out");
-    let below_records = t.path("adaptive-route-below-records");
-    let below = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .arg("--no-fork")
-        .arg("-o")
-        .arg(&below_exe)
-        .args(&below_inputs)
-        .env("BALD_CACHE", "0")
-        .env("BALD_ROUTE_DIR", &below_records)
-        .env("BALD_ROUTE_WORKLOAD_ID", "integration-adaptive-route-below")
-        .output()
-        .expect("run bald below the historical expansion boundary");
-    assert!(
-        below.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&below.stderr)
-    );
-    assert_eq!(run(&below_exe).status.code(), Some(9));
-    let below_record = std::fs::read_dir(&below_records)
-        .expect("below-boundary record directory")
-        .next()
-        .expect("below-boundary record")
-        .expect("below-boundary record entry")
-        .path();
-    let below_body =
-        std::fs::read_to_string(below_record).expect("read below-boundary workload record");
-    assert!(below_body.contains(
-        "\"pool_lifecycle\":\"precreated\",\"bootstrap_workers\":8,\"intermediate_workers\":null,\"workers\":8,\"refinement_phase\":null"
-    ));
-    assert!(below_body.contains("\"expanded\":{\"units\":1023"));
-
-    // Exactly 300 command inputs keep the cheap estimate in the measured
-    // moderate band. Expansion turns the 299 direct objects plus 725 archive
-    // members into 1,024 units. The rejected late candidates must not alter
-    // the established eight-worker action on either side of that old edge.
-    let mut inputs = Vec::with_capacity(300);
-    inputs.push(start);
-    inputs.extend((0..298).map(|_| empty.clone()));
-    inputs.push(archive);
-    assert_eq!(inputs.len(), 300);
-
-    let exe = t.path("adaptive-route-out");
-    let records = t.path("adaptive-route-records");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .arg("--no-fork")
-        .arg("-o")
-        .arg(&exe)
-        .args(&inputs)
-        .env("BALD_CACHE", "0")
-        .env("BALD_ROUTE_DIR", &records)
-        .env("BALD_ROUTE_WORKLOAD_ID", "integration-adaptive-route")
-        .output()
-        .expect("run bald above the historical expansion boundary");
-    assert!(
-        out.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(run(&exe).status.code(), Some(9));
-
-    let record = std::fs::read_dir(&records)
-        .expect("adaptive record directory")
-        .next()
-        .expect("adaptive record")
-        .expect("adaptive record entry")
-        .path();
-    let body = std::fs::read_to_string(record).expect("read adaptive workload record");
+    let (_, body) = link_and_record(&t, "adaptive-route", &[], &inputs(archive), 9);
     assert!(!body.contains("\"version\":"));
-    assert!(body.contains(
-        "\"pool_lifecycle\":\"precreated\",\"bootstrap_workers\":8,\"intermediate_workers\":null,\"workers\":8,\"refinement_phase\":null"
-    ));
+    assert!(body.contains(eight_workers));
     assert!(body.contains("\"expanded\":{\"units\":1024"));
 }
