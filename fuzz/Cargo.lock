@@ -130,6 +130,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-macho",
+ "bald-args-parse-macho",
  "bald-args-script",
  "bald-args-state",
  "bald-args-values",
@@ -170,6 +171,17 @@ dependencies = [
  "bald-chroot",
  "bald-layout-control",
  "bald-temporal-profile",
+]
+
+[[package]]
+name = "bald-args-parse-macho"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-macho",
+ "bald-args-script",
+ "bald-args-state",
+ "bald-args-values",
 ]
 
 [[package]]
@@ -1248,6 +1260,7 @@ version = "0.1.0"
 dependencies = [
  "bald-arithmetic",
  "bald-error",
+ "bald-id",
 ]
 
 [[package]]
@@ -1384,7 +1397,6 @@ dependencies = [
  "bald-wasm-parse",
  "bald-wasm-partial",
  "bald-wasm-reports",
- "bald-wasm-resolution",
  "bald-wasm-select",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",
@@ -1622,7 +1634,6 @@ dependencies = [
  "bald-wasm-options",
  "bald-wasm-output",
  "bald-wasm-reports",
- "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-tables",
  "bald-wasm-types",
@@ -1691,6 +1702,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-gc-types",
+ "bald-wasm-object",
  "bald-wasm-reachability",
  "bald-wasm-resolution",
  "bald-wasm-select",
@@ -1715,7 +1727,6 @@ dependencies = [
  "bald-wasm-image-sections",
  "bald-wasm-object",
  "bald-wasm-output",
- "bald-wasm-resolution",
  "bald-wasm-runtime",
  "bald-wasm-segments",
  "bald-wasm-shared",
