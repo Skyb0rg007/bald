@@ -19,15 +19,6 @@ use bald_output_bytes::copy_bytes;
 use bald_parallel_write::{UninitVec, assume_init_prefix};
 use bald_resolve_types::Resolution;
 
-/// Collect copy jobs (one per non-empty PROGBITS input section), bucketed
-/// per output section. Serial on purpose: parallelizing this walk measured
-/// *slower* at this size. Within one output section the walk already yields
-/// ascending offsets (chunk bases grow in file order, members in section
-/// order), so ordering jobs by output position is a bucket concatenation,
-/// not a comparison sort — the sort was ~10% of the link's single-core
-/// instructions. The one exception is the init/fini arrays, whose
-/// placements were re-sorted by ctor priority; a bucket that comes out
-/// non-monotonic falls back to sorting just itself (checked by the caller).
 /// zlib level for --compress-debug-sections. Fixed so the deflate output is
 /// deterministic — the whole link stays byte-identical across runs.
 const DEBUG_COMPRESS_LEVEL: u8 = 6;
@@ -41,26 +32,6 @@ pub struct DebugBlob {
 const _: [(); std::mem::size_of::<(OutputSectionId, Vec<u8>)>()] =
     [(); std::mem::size_of::<DebugBlob>()];
 
-/// Compress job-assembled `.debug_*` output sections into ELF
-/// `SHF_COMPRESSED` blobs. Runs after `compute` and before `write`; the caller
-/// commits the resulting section geometry with [`apply_compressed_sections`].
-///
-/// For each such section it assembles the fully-relocated bytes the write
-/// phase would produce (the same copy + `apply_relocations`) into a scratch
-/// buffer, deflates it, and — only when the result is smaller — rewrites the
-/// section to `Elf64_Chdr ++ zlib-stream`, sets `SHF_COMPRESSED`, shrinks its
-/// size, and re-flows the non-alloc file-offset suffix. Debug sections are
-/// NON-ALLOC (`sh_addr == 0`), so this changes no virtual address and no
-/// relocated byte of any section (cross-debug references are section-relative
-/// offsets, not file offsets); only the file offsets of the non-alloc tail —
-/// and, downstream, the metadata/section-header offsets the writer derives
-/// from `file_data_end` — move. `SHF_MERGE` debug sections (`.debug_str`,
-/// `.debug_line_str`) have no copy jobs and are left uncompressed.
-///
-/// Returns the blobs keyed by output-section index for the writer to emit. On
-/// ANY assembly error a section is left raw: compression is an opt-in size
-/// optimization, never a correctness dependency. This stage has immutable
-/// access only; failed assembly cannot partially mutate final layout state.
 #[derive(Clone, Copy)]
 pub struct CompressionLayout<'a, 'link> {
     pub jobs: JobLayout<'a, 'link>,
@@ -68,6 +39,17 @@ pub struct CompressionLayout<'a, 'link> {
     pub merge_inputs: &'a [InputSectionId],
 }
 
+/// Compress non-allocated output sections into ELF `SHF_COMPRESSED` blobs.
+/// Runs after `compute` and before `write`; the caller commits the resulting
+/// section geometry with [`apply_compressed_sections`].
+///
+/// Each candidate's fully relocated bytes are assembled as the write phase
+/// would produce them (the same copy + `apply_relocations`, and the owned
+/// fragments of a merged section), compressed, and kept only when smaller.
+/// The sections are non-allocated, so this moves no address and no relocated
+/// byte; only the file offsets of the non-allocated tail change. On any
+/// assembly error a section is left raw: compression is an opt-in size
+/// optimization, never a correctness dependency.
 pub fn compress_sections<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -141,114 +123,17 @@ pub fn compress_sections<'link>(
         if jobs.is_empty() && !is_merge {
             continue; // no content
         }
-        let Ok(scratch_len) = usize::try_from(osec.size) else {
+        let Some(scratch) = assemble(
+            files,
+            resolution,
+            layout,
+            osec,
+            output_section,
+            jobs,
+            is_merge,
+        ) else {
             continue;
         };
-        let mut scratch = Vec::new();
-        if scratch.try_reserve_exact(scratch_len).is_err() {
-            continue;
-        }
-        scratch.resize(scratch_len, 0);
-        let mut ok = true;
-        let Ok(output_offset) = usize::try_from(osec.offset) else {
-            continue;
-        };
-        // Job-assembled sections (.debug_info, .debug_line, …): copy + relocate.
-        for job in jobs {
-            let Some(relative) = job.output.start().checked_sub(output_offset) else {
-                ok = false;
-                break;
-            };
-            let Some(end) = relative.checked_add(job.output.len()) else {
-                ok = false;
-                break;
-            };
-            let Some(obj) = files.get(job.section.file().index()) else {
-                ok = false;
-                break;
-            };
-            let shndx = job.section.section().index();
-            let Ok(src) = obj.section_bytes(shndx) else {
-                ok = false;
-                break;
-            };
-            let relaxed = layout.relocation.deletions.relaxed(job.section, src);
-            let Some(dst) = scratch.get_mut(relative..end) else {
-                ok = false;
-                break;
-            };
-            if dst.len() != relaxed.len() {
-                ok = false;
-                break;
-            }
-            copy_bytes(dst, &relaxed);
-            if apply_relocations(job, dst, obj, resolution, &layout.relocation, src).is_err() {
-                ok = false;
-                break;
-            }
-        }
-        // SHF_MERGE debug sections (.debug_str, .debug_line_str): the owning
-        // occurrence of each deduplicated fragment writes its bytes (merge
-        // strings carry no relocations), mirroring the writer's merge loop —
-        // so the assembled buffer matches what `write` would have emitted.
-        if ok && is_merge {
-            if layout.merge_inputs.len() != layout.relocation.merge.len() {
-                ok = false;
-            }
-            for (&section, fm) in layout
-                .merge_inputs
-                .iter()
-                .zip(layout.relocation.merge.iter())
-            {
-                if !ok {
-                    break;
-                }
-                if fm.outsec != output_section || !fm.owns_fragments() {
-                    continue;
-                }
-                let Some(object) = files.get(section.file().index()) else {
-                    ok = false;
-                    break;
-                };
-                let Ok(data) = object.section_bytes(section.section().index()) else {
-                    ok = false;
-                    break;
-                };
-                for f in fm.fragments() {
-                    if !f.owned {
-                        continue;
-                    }
-                    let (Ok(destination_start), Ok(input_start), Ok(len)) = (
-                        usize::try_from(f.out_off),
-                        usize::try_from(f.in_off),
-                        usize::try_from(f.len),
-                    ) else {
-                        ok = false;
-                        break;
-                    };
-                    let (Some(destination_end), Some(input_end)) = (
-                        destination_start.checked_add(len),
-                        input_start.checked_add(len),
-                    ) else {
-                        ok = false;
-                        break;
-                    };
-                    let Some(source) = data.get(input_start..input_end) else {
-                        ok = false;
-                        break;
-                    };
-                    let Some(destination) = scratch.get_mut(destination_start..destination_end)
-                    else {
-                        ok = false;
-                        break;
-                    };
-                    destination.copy_from_slice(source);
-                }
-            }
-        }
-        if !ok {
-            continue;
-        }
         // A fixed level/algorithm keeps the deflate/zstd stream deterministic,
         // so the whole link stays byte-identical across runs.
         let stream = if scheme == bald_args_elf::DebugCompress::Zstd {
@@ -290,6 +175,66 @@ pub fn compress_sections<'link>(
         }
     }
     Ok(blobs)
+}
+
+/// The bytes `write` would produce for `osec`: its copy jobs, relocated, and
+/// for a merged section (`.debug_str`) each fragment's owning occurrence.
+/// `None` when any piece cannot be assembled.
+fn assemble<'link>(
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    layout: CompressionLayout<'_, 'link>,
+    osec: &OutputSection,
+    output_section: OutputSectionId,
+    jobs: &[Job],
+    is_merge: bool,
+) -> Option<Vec<u8>> {
+    let scratch_len = usize::try_from(osec.size).ok()?;
+    let mut scratch = Vec::new();
+    scratch.try_reserve_exact(scratch_len).ok()?;
+    scratch.resize(scratch_len, 0);
+    let output_offset = usize::try_from(osec.offset).ok()?;
+    for job in jobs {
+        let relative = job.output.start().checked_sub(output_offset)?;
+        let end = relative.checked_add(job.output.len())?;
+        let obj = files.get(job.section.file().index())?;
+        let src = obj.section_bytes(job.section.section().index()).ok()?;
+        let relaxed = layout.relocation.deletions.relaxed(job.section, src);
+        let dst = scratch.get_mut(relative..end)?;
+        if dst.len() != relaxed.len() {
+            return None;
+        }
+        copy_bytes(dst, &relaxed);
+        apply_relocations(job, dst, obj, resolution, &layout.relocation, src).ok()?;
+    }
+    if !is_merge {
+        return Some(scratch);
+    }
+    // Merge strings carry no relocations.
+    if layout.merge_inputs.len() != layout.relocation.merge.len() {
+        return None;
+    }
+    for (&section, fm) in layout
+        .merge_inputs
+        .iter()
+        .zip(layout.relocation.merge.iter())
+    {
+        if fm.outsec != output_section || !fm.owns_fragments() {
+            continue;
+        }
+        let object = files.get(section.file().index())?;
+        let data = object.section_bytes(section.section().index()).ok()?;
+        for f in fm.fragments().iter().filter(|f| f.owned) {
+            let destination_start = usize::try_from(f.out_off).ok()?;
+            let input_start = usize::try_from(f.in_off).ok()?;
+            let len = usize::try_from(f.len).ok()?;
+            let source = data.get(input_start..input_start.checked_add(len)?)?;
+            scratch
+                .get_mut(destination_start..destination_start.checked_add(len)?)?
+                .copy_from_slice(source);
+        }
+    }
+    Some(scratch)
 }
 
 pub fn apply_compressed_sections(
@@ -345,23 +290,6 @@ pub fn apply_compressed_sections(
     Ok(())
 }
 
-/// Build the copy jobs, grouped by output section, ascending in file order
-/// within each group — the flat list the write phase consumes, plus one span
-/// one [`JobSpan`] per non-empty group in ascending output-offset order.
-///
-/// This is a counting sort in three stages. Stage 1 fans out over input
-/// files: each file's kept sections become jobs in an arena slice, tagged
-/// with their output section and counted per output section. Stage 2 turns
-/// those per-file counts into exact destination slots (the prefix pass) —
-/// files × outsecs of integer adds, tens of microseconds. Stage 3 scatters
-/// every file's jobs straight into their final positions, in parallel and
-/// with no intermediate per-section vectors to append.
-///
-/// The serial push-then-append form this replaces was measured at 2-3 ms on
-/// the mold self-link and, being serial, got *slower* as the pool grew (the
-/// idle workers yield-spin around it: 2.07 ms at 1 thread, 3.26 ms at 32).
-/// The 4-core-era note that this loop was not worth parallelizing was true
-/// there and is not true on a many-core host.
 #[derive(Clone, Copy)]
 pub struct JobLayout<'a, 'link> {
     pub outsecs: &'a [OutputSection],
@@ -370,6 +298,16 @@ pub struct JobLayout<'a, 'link> {
     pub deletions: &'a Deletions,
 }
 
+/// Build the copy jobs, grouped by output section, ascending in file order
+/// within each group — the flat list the write phase consumes, plus one
+/// [`JobSpan`] per non-empty group in ascending output-offset order.
+///
+/// This is a counting sort in three stages. Stage 1 fans out over input
+/// files: each file's kept sections become jobs in an arena slice, tagged
+/// with their output section and counted per output section. Stage 2 turns
+/// those per-file counts into exact destination slots (the prefix pass).
+/// Stage 3 scatters every file's jobs straight into their final positions,
+/// in parallel and with no intermediate per-section vectors to append.
 pub fn build_jobs<'link>(
     storage: &'link LinkStorage,
     cache_session: cache::CacheRecorder<'_>,
@@ -539,56 +477,46 @@ pub fn build_jobs<'link>(
     let make_job = |file_index: usize, staged: StagedJob| -> Job {
         let output_section = &layout.outsecs[staged.outsec.index()];
         let section_index = staged.shndx.index();
+        let section = InputSectionId::new(
+            bald_input_types::FileId::from_usize_unchecked(file_index),
+            staged.shndx,
+        );
         let output_offset = staged.out_off.resolve(|| {
             let placement = &layout.placements[file_index][section_index];
             output_section.offset + placement.offset
         });
         let size = staged.size.resolve(|| {
-            files[file_index].section_geometry(section_index).0
-                - layout.deletions.total(InputSectionId::new(
-                    bald_input_types::FileId::from_usize_unchecked(file_index),
-                    staged.shndx,
-                ))
+            files[file_index].section_geometry(section_index).0 - layout.deletions.total(section)
         });
         Job {
-            section: InputSectionId::new(
-                bald_input_types::FileId::from_usize_unchecked(file_index),
-                staged.shndx,
-            ),
+            section,
             output: validated.output_range(output_offset, size),
             addr: output_section.addr + (output_offset - output_section.offset),
+        }
+    };
+    let scatter = |f: usize, list: &[StagedJob], cur: &mut [u32]| {
+        for &staged in list {
+            let sec = staged.outsec;
+            let slot = cur[sec.index()];
+            cur[sec.index()] += 1;
+            let job = make_job(f, staged);
+            // SAFETY: `slot` is this file's next reserved slot for `sec`,
+            // inside the section's span and inside the allocation.
+            unsafe { job_out.write(slot as usize, job) };
         }
     };
     if in_place_cursors {
         let starts_view = bald_parallel_write::SharedMut::new(&mut starts);
         per_file.par_iter().enumerate().for_each(|(f, (list, _))| {
-            // Reuse the prefix table as this file's mutable cursors. Copying
-            // each row into a temporary Vec caused one allocation per object
-            // just as the many-object write path was trying to start.
+            // Reuse the prefix table as this file's mutable cursors rather
+            // than allocate a copy of its row per object.
             // SAFETY: each file owns one distinct `nsec`-element row.
             let cur = unsafe { starts_view.range(f * nsec..(f + 1) * nsec) };
-            for &staged in list.iter() {
-                let sec = staged.outsec;
-                let slot = cur[sec.index()];
-                cur[sec.index()] += 1;
-                let job = make_job(f, staged);
-                // SAFETY: `slot` is this file's next reserved slot for `sec`,
-                // inside the section's span and inside the allocation.
-                unsafe { job_out.write(slot as usize, job) };
-            }
+            scatter(f, list, cur);
         });
     } else {
         per_file.par_iter().enumerate().for_each(|(f, (list, _))| {
-            let mut cur: Vec<u32> = starts[f * nsec..(f + 1) * nsec].to_vec();
-            for &staged in list.iter() {
-                let sec = staged.outsec;
-                let slot = cur[sec.index()];
-                cur[sec.index()] += 1;
-                let job = make_job(f, staged);
-                // SAFETY: `slot` is this file's next reserved slot for `sec`,
-                // inside the section's span and inside the allocation.
-                unsafe { job_out.write(slot as usize, job) };
-            }
+            scatter(f, list, &mut starts[f * nsec..(f + 1) * nsec].to_vec());
         });
     }
     // SAFETY: the section/file prefix sums partition every slot below

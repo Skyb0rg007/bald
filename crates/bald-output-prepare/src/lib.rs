@@ -47,9 +47,7 @@ pub struct OpenPlan {
     pub upfront: Vec<(u64, u64)>,
 }
 
-/// Successfully opened output and the mapping state that belongs to that
-/// exact open route. A failed prepared mapping can no longer be paired with a
-/// separately successful file result by accident.
+/// An opened output, with the mapping its preparation made, if any.
 pub struct OpenedOutput {
     pub file: std::fs::File,
     pub reused: bool,
@@ -72,14 +70,13 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         giant_write,
     } = request;
     let output = match prepared_output {
-        Some(prepared) => match prepared.finish(output_transaction) {
-            Ok((file, map, reused)) => Ok(OpenedOutput {
+        Some(prepared) => prepared
+            .finish(output_transaction)
+            .map(|(file, map, reused)| OpenedOutput {
                 file,
                 reused,
                 prepared_map: Some(map),
             }),
-            Err(error) => Err(error),
-        },
         None => open_output(path, output_transaction).map(|(file, reused)| OpenedOutput {
             file,
             reused,
@@ -173,8 +170,6 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
         if tail_start > cursor {
             upfront.push((cursor, tail_start));
         }
-    }
-    if reused {
         // A contiguous retained merge stream overwrites every byte in its
         // range. Omit that range from synthetic-section clearing; ordinary
         // copy padding remains fused with the existing per-job writers.
