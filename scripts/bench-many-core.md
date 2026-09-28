@@ -1,22 +1,32 @@
 # WebAssembly and RISC-V many-core scorecards
 
-Use `bench-many-core.py` for complete scaling coverage. It runs the existing
-backend scorecards, runtime validators, direct-exec measurement boundary,
-paired statistics and input tracing. It does not introduce a second timer.
-The older 1/8/16 backend scorecards remain reproducible as dated fixed-width
-comparisons; the many-core command is the full scaling entry point.
+`bench-many-core.py` runs the Wasm or RISC-V backend scorecard at every worker
+width the host supports. It reuses the backend harnesses, runtime validators,
+direct-exec timing boundary, paired statistics, and input tracing. The
+fixed-width [RISC-V](bench-riscv.md) and [Wasm](WASM-BENCHMARKS.md) scorecards
+remain available for 1/8/16-thread comparisons. Published results are
+summarized in [BENCHMARKS.md](../BENCHMARKS.md).
 
-Prepare the complete 49-workload Wasm manifest with
-`prepare-wasm-scorecard.py`, or the complete 18-workload RISC-V corpus with
-`prepare-riscv-benchmarks.py`. Preparation, compiler builds, PGO training and
-runtime/tool installation must finish before timing. Use explicit, immutable
-linker paths and retain their source revisions, build recipes and profiles.
-For Reld, force `--engine=reld` so an unsupported target cannot silently use
-its LLD bridge. An extra comparator arm can retain an ordinary release build
-alongside a PGO build; do not silently choose whichever produces a better row.
+## Preparing a campaign
 
-Run on an otherwise idle Linux host with permission to read hardware counters
-and set CPU frequency governors:
+Prepare the 49-workload Wasm manifest with `prepare-wasm-scorecard.py`, or the
+18-workload RISC-V corpus with `prepare-riscv-benchmarks.py`. Finish
+preparation, compiler builds, PGO training, and tool installation before
+timing.
+
+- Use explicit, immutable linker paths and keep their source revisions, build
+  recipes, and profiles.
+- Reld arms must pass `--engine=reld`, so an unsupported target fails instead
+  of silently using its LLD bridge. The runner rejects Reld arms without it.
+- An extra arm may keep an ordinary release build beside a PGO build. Report
+  both; do not pick whichever row looks better.
+- RISC-V commands come from `--arms` (format in [bench-riscv.md](bench-riscv.md));
+  Wasm commands are in the manifest.
+
+## Running
+
+Run on an otherwise idle Linux host with permission to read user and kernel
+hardware counters and to set CPU frequency governors:
 
 ```sh
 python3 scripts/bench-many-core.py --backend wasm \
@@ -28,24 +38,30 @@ python3 scripts/bench-many-core.py --backend riscv \
   --directory /path/to/new-riscv-campaign
 ```
 
-Every campaign directory must be new. `--preflight-only` exercises the entire
-corpus at every width without timing or changing governors. `--summarize`
-revalidates a completed campaign without recollecting samples; use its original
-manifest, topology and sample counts. Failures and interrupted directories are
-retained. A partial campaign cannot publish a complete scorecard.
+- `--directory` must be new. Failed and interrupted directories are kept; a
+  partial campaign cannot publish a complete scorecard.
+- `--preflight-only` links the whole corpus at every width without timing or
+  changing governors.
+- `--summarize` revalidates and republishes a completed campaign without
+  collecting samples. Use the original manifest, topology, and sample counts.
+- `--samples` and `--confirmation-samples` default to 12 and 24. Larger counts
+  must be declared before the campaign; smaller counts are rejected.
 
-## Fixed coverage and CPU policy
+No other benchmark or build may run concurrently. The runner records the
+original governors, sets `performance` on the allowed CPUs, and restores the
+recorded values on exit.
 
-The runner discovers the inherited CPU affinity and Linux socket/core topology.
-It selects one logical CPU per physical core, then measures 1, 4, 8, 16, 32 and
-the physical-core maximum, deduplicating widths and omitting only those beyond
-the host's capacity. All physical-width configurations share that same physical
-CPU mask. This keeps available CPU placement constant while changing worker
-count. If SMT siblings are available, an additional explicit configuration
-uses every allowed logical CPU. Automatic mode also sees every allowed CPU,
-with explicit thread flags and `RAYON_NUM_THREADS` removed.
+## Width plan
 
-On the 48-core / 96-thread EPYC host this means:
+The runner reads the inherited CPU affinity and the socket/core topology,
+selects one logical CPU per physical core, and measures 1, 4, 8, 16, 32, and
+the physical-core count, dropping widths the host cannot supply. All
+physical-width configurations share that CPU mask, so only the worker count
+changes. On SMT hosts one more configuration uses every allowed logical CPU.
+Automatic mode also sees every allowed CPU, with explicit thread flags and
+`RAYON_NUM_THREADS` removed.
+
+On the 48-core / 96-thread EPYC host:
 
 | Policy | Requested workers | Allowed CPUs |
 |---|---|---|
@@ -53,65 +69,64 @@ On the 48-core / 96-thread EPYC host this means:
 | Matched SMT scaling | 96 | All 96 logical CPUs |
 | Automatic policy | No explicit request | All 96 logical CPUs |
 
-All 49 Wasm or 18 RISC-V workloads run at every configuration: 392 or 144 cells
-per pass on this host. This includes tiny links as well as large, archive,
-debug, GC, language and target-specific cases. Automatic results measure each
-linker's default pool-sizing policy, not equal worker counts. The measured
-Bald/Wild/Reld commands retain `--no-fork`; automatic does not mean forked
-caller latency. SMT is reported
-separately from physical-core scaling. RISC-V linkers execute on the host;
-QEMU checks output behavior outside timing. This does not measure execution of
-the linker on native RISC-V hardware.
+Every workload runs at every configuration: 392 Wasm or 144 RISC-V cells per
+pass on this host.
 
-## Measurement and acceptance
+Scope limits:
 
-The fixed default is 12 primary and 24 independent confirmation samples,
-three RSS samples per arm per pass, and 4,000 paired bootstrap resamples.
-Higher sample counts can be declared before the campaign using `--samples`
-and `--confirmation-samples`; reduced counts cannot claim this scope. Retain
-all observations. Losses and inconclusive comparisons are valid results and
-must remain in the report; they do not trigger automatic sample extensions.
+- Automatic results compare each linker's default pool-sizing policy, not equal
+  worker counts.
+- Bald, Wild, and Reld run with `--no-fork`; results do not measure forked
+  caller latency.
+- SMT is reported separately from physical-core scaling.
+- RISC-V linkers run on the host; QEMU checks outputs outside timing.
+  This does not measure a linker running on RISC-V hardware.
 
-Every successful arm must pass the backend's runtime/structural contract.
-Every output uses a fresh path with Bald's cache disabled. Inputs remain warm
-in the page cache. Linker order is balanced; instructions, elapsed time and RSS
-are collected separately. Input tracing, compilation, bootstrap analysis and
-report generation happen outside measured links. No other benchmark or build
-may run concurrently. The runner records original governors, uses performance
-mode for the allowed CPUs, and restores the recorded values on exit.
+## Measurement
 
-Publishing requires complete primary/confirmation coverage, valid sample
-counts and medians, hardware counters running at least 99% of their interval,
-unchanged input/tool identities, and identical Bald output bytes across all
-widths and both passes. A confirmed win requires the upper 95% Bald/competitor
-ratio bound below one in both passes. Unsupported or invalid comparator
-outputs remain unavailable, never wins. Full LTO, ThinLTO and non-LTO averages
-remain separate, as do physical, SMT and automatic configurations.
+- Each cell takes 12 primary and 24 independent confirmation samples, three
+  RSS samples per arm per pass, and 4,000 paired bootstrap resamples.
+- Every output goes to a fresh path with Bald's cache disabled. Inputs stay
+  warm in the page cache. Linker order is balanced.
+- Elapsed time, instructions, and RSS are collected in separate runs. Input
+  tracing, compilation, bootstrap analysis, and reporting happen outside
+  measured links.
+- Every successful arm must pass the backend's runtime or structural checks.
+- All observations are retained. Losses and inconclusive comparisons are
+  reported and never trigger extra samples.
 
-Each backend retains raw measurements, resolved-input traces, commands,
-hashes and runtime outcomes. The parent directory adds the CPU plan, governor
-records, complete comparisons and per-width geometric averages. `summary.md`
-is the readable report and `summary.json` contains all comparisons, including
-losses and inconclusive cases. There is no aggregate across worker widths.
+A confirmed win requires the upper 95% Bald/competitor ratio bound below one
+in both passes. Unsupported or invalid comparator outputs are reported as
+unavailable, never as wins. Full LTO, ThinLTO, and non-LTO results stay
+separate, as do physical, SMT, and automatic configurations. There is no
+aggregate across widths.
 
-For source-change qualification, include the prior Bald binary as a `before`
-arm with identical arguments. Both backends then enforce the existing output
-size and three-percent instruction regression guards; Wasm also requires
-byte-identical baseline output. The `before` comparisons remain in the complete
-report alongside the external linkers.
+Publishing requires complete primary and confirmation coverage, valid sample
+counts and medians, hardware counters running for at least 99% of their
+interval, unchanged input and tool identities, and byte-identical Bald outputs
+across all widths and both passes.
 
-New measurements retain both `instructions:u` and `instructions` (user plus
-kernel), collected together. The three-percent work guard uses total
-instructions: filesystem allocation and copying are linker work too. This
-avoids penalizing sparse output for replacing kernel work with a smaller user
-scan. User-only counts remain visible for diagnosis. Both counters must run
-for at least 99% of the interval; permissions must include kernel events.
-Historical records without the total counter keep their original user-only
-guard. Event sets cannot be mixed across arms, passes or thread widths, and
-this protocol change does not reclassify any historical measurement.
+## Qualifying a source change
 
-A completed width with failed qualification guards does not truncate the grid.
-The runner collects the remaining planned widths, retains every failure in the
-root summary, and exits unsuccessfully. Incomplete measurements, invalid samples,
-changed inputs, and missing outputs still prevent publication of a complete grid.
-A timing win in a failed scorecard does not imply passed regression guards.
+Add the previous Bald binary as a `before` arm with identical arguments. Both
+backends then enforce the output-size guard and a 3% instruction-growth guard;
+Wasm also requires byte-identical output against `before`. The `before`
+comparisons appear in the report beside the external linkers.
+
+The instruction guard uses total instructions (`instructions`, user plus
+kernel), because filesystem allocation and copying are linker work too.
+`instructions:u` is collected alongside for diagnosis. Both counters must run
+for at least 99% of the interval. Older records with only user counts keep
+their user-only guard; never mix event sets across arms, passes, or widths.
+
+A width that fails a guard does not stop the grid. The runner measures the
+remaining widths, lists every failure in the root summary, and exits non-zero.
+A timing win in a failed scorecard does not mean the guards passed.
+
+## Outputs
+
+Each backend subdirectory keeps raw measurements, resolved-input traces,
+commands, hashes, and runtime outcomes. The campaign root adds the CPU plan,
+original and restored governors, all comparisons, and per-width geometric
+means. `summary.md` is the readable report; `summary.json` holds every
+comparison, including losses and inconclusive cases.
