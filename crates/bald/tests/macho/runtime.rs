@@ -558,6 +558,47 @@ fn weak_definitions_coalesce_between_a_dylib_and_its_executable() {
     }
 }
 
+/// A name two dylibs export resolves to the strong definition, whatever the
+/// link order: ld64 treats a weak export as a default, so an executable
+/// linked against the weak one first still reaches the later strong one.
+#[test]
+fn a_strong_dylib_export_beats_an_earlier_weak_one() {
+    let Some(sdk) = native_sdk() else {
+        return;
+    };
+    let t = Md::new();
+    let weak = t.cc(
+        "weakdef.c",
+        "__attribute__((weak)) int w = 1;\n__attribute__((weak)) int f(void){ return 10; }\n",
+    );
+    let strong = t.cc("strongdef.c", "int w = 3;\nint f(void){ return 30; }\n");
+    let link_lib = |name: &str, object: &Path| {
+        t.link_to_ok(
+            name,
+            &[object],
+            &sdk.with(&["-dylib", "-install_name", &format!("@rpath/{name}")]),
+        )
+    };
+    let libweak = link_lib("libweakdef.dylib", &weak);
+    let libstrong = link_lib("libstrongdef.dylib", &strong);
+    let dir = libweak.parent().unwrap().to_str().unwrap().to_owned();
+    let main = t.cc(
+        "usemain.c",
+        "extern int w; int f(void);\nint main(void){ return w + f(); }\n",
+    );
+    // Weak dylib first, then strong, and the reverse: both reach 3 + 30.
+    for order in [[&libweak, &libstrong], [&libstrong, &libweak]] {
+        let mut inputs: Vec<&Path> = vec![&main];
+        inputs.extend(order.iter().map(|lib| lib.as_path()));
+        let exe = t.link_ok(&inputs, &sdk.with(&["-rpath", &dir]));
+        assert_eq!(
+            exit_code(&exe),
+            Some(33),
+            "executable did not resolve to the strong definition"
+        );
+    }
+}
+
 /// Vtables and catch-by-base need local GOT slots via `GOT_LOAD_PAGE21/
 /// PAGEOFF12` as well as `POINTER_TO_GOT`; matching a derived class against
 /// a base walks the hierarchy through the typeinfo's vtable.

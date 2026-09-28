@@ -452,10 +452,11 @@ bytes at its address.
   agrees on, such as an executable's override. Classic dyld info gets a
   weak-bind stream and chained fixups get weak-lookup imports, both with
   `MH_BINDS_TO_WEAK`. An executable does this only for weak definitions a
-  linked dylib also exports weak. Not done: an executable's references to a
-  symbol that dylibs export weak are bound to the named dylib, not
-  weak-bound, so two dylibs defining the same weak name may disagree with
-  ld64 about which copy that executable reaches.
+  linked dylib also exports weak. A name several dylibs export resolves to a
+  strong export in preference to a weak one, whatever the link order, as in
+  ld64. Not done: an executable's own references to a symbol a dylib exports
+  weak are bound to that dylib and not weak-bound, and no ld64 difference
+  from that has been found.
 - LTO: see [LLVM LTO (Mach-O and PE)](#llvm-lto-mach-o-and-pe).
 
 ## PE/COFF

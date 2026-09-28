@@ -39,6 +39,15 @@ pub fn plan(
     let exports: Vec<Vec<Vec<u8>>> = (dylibs.iter_mut())
         .map(|dylib| std::mem::take(&mut dylib.exports))
         .collect();
+    // A weak export is only a default: ld resolves a name to a later dylib's
+    // strong export in preference, where dyld would otherwise coalesce to the
+    // first dylib's copy. `weak_choice` holds names whose chosen dylib
+    // exports them weak.
+    let weak_exports: Vec<FxHashSet<&[u8]>> = dylibs
+        .iter()
+        .map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice).collect())
+        .collect();
+    let mut weak_choice: FxHashSet<NameId> = FxHashSet::default();
     for reexported in [false, true] {
         for (index, (dylib, exports)) in dylibs.iter().zip(&exports).enumerate() {
             let own = dylib.own_exports.min(exports.len());
@@ -47,10 +56,24 @@ pub fn plan(
             } else {
                 0..own
             };
+            let ordinal = DylibOrdinal::from_load_command_index_unchecked(index);
+            let weak = &weak_exports[index];
             for name in &exports[range] {
-                import_ordinal
-                    .entry(names.intern_unchecked(name))
-                    .or_insert(DylibOrdinal::from_load_command_index_unchecked(index));
+                let id = names.intern_unchecked(name);
+                let is_weak = !weak.is_empty() && weak.contains(name.as_slice());
+                match import_ordinal.entry(id) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(ordinal);
+                        if is_weak {
+                            weak_choice.insert(id);
+                        }
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => {
+                        if !is_weak && weak_choice.remove(&id) {
+                            slot.insert(ordinal);
+                        }
+                    }
+                }
             }
         }
     }
