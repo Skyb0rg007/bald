@@ -8,12 +8,42 @@ use bald_test_support_dynamic::driver::*;
 use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_elf::elf_metadata::*;
 use bald_test_support_elf::elf_script::*;
-use std::{path::Path, process::Command};
+use std::{
+    path::Path,
+    process::Command,
+    time::{Duration, SystemTime},
+};
 
-/// Call-graph ordering: the objects of a profiled build carry measured call
-/// counts, and the linker's job is to put the two ends of a hot call on the
-/// same page. The assembler writes the profile from `.cg_profile`
-/// directives, which is how this test gets one without a profiling run.
+/// Freestanding debug-info fixture flags.
+const DEBUG_FLAGS: &[&str] = &[
+    "-g",
+    "-O0",
+    "-ffreestanding",
+    "-fno-pic",
+    "-fno-asynchronous-unwind-tables",
+];
+
+/// A `_start` that exits 0 through a call to `helper`.
+const HELPER_START: &str = r#"
+int helper(int x) { return x + 1; }
+void _start(void) {
+    __asm__ volatile("syscall" :: "a"(60), "D"(helper(6) - 7));
+    __builtin_unreachable();
+}
+"#;
+
+/// Text symbols in address order, as `nm -n` lists them.
+fn text_symbol_order(exe: &Path) -> Vec<String> {
+    let out = Command::new("nm").arg("-n").arg(exe).output().expect("nm");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| l.contains(" T "))
+        .filter_map(|l| l.split_whitespace().nth(2).map(str::to_string))
+        .collect()
+}
+
+/// Call-graph ordering from the `.cg_profile` records in the objects puts the
+/// two ends of a hot call next to each other.
 #[test]
 fn call_graph_profile_puts_hot_callers_next_to_their_callees() {
     if !elf_x86_64_host() {
@@ -64,14 +94,7 @@ _start:
     }
     t.objects.push(obj);
 
-    let order = |exe: &Path| -> Vec<String> {
-        let out = Command::new("nm").arg("-n").arg(exe).output().expect("nm");
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|l| l.contains(" T "))
-            .filter_map(|l| l.split_whitespace().nth(2).map(str::to_string))
-            .collect()
-    };
+    let order = text_symbol_order;
     let plain = t.path("plain");
     let (_, out) = t.link(&[
         "--no-call-graph-profile-sort",
@@ -100,17 +123,14 @@ _start:
         "data compression must preserve profile-guided code order"
     );
 
-    // The profile section and the relocations that name its symbols are the
-    // linker's input, not the program's output. (bald used to copy the
-    // relocation section forward, and nm refused to read the result.)
+    // The profile section and its relocations are not copied to the output.
     let sections = readelf_stdout(&["-S", "-W"], &sorted);
     assert!(!sections.contains("call-graph"), "{sections}");
     assert!(!sections.contains("call_graph"), "{sections}");
 }
 
-/// The same ordering from a text file, for a build that has measurements but
-/// not instrumented objects — and `--print-symbol-order`, which writes the
-/// answer back out in the form `--symbol-ordering-file` reads.
+/// The same ordering from a text file, and `--print-symbol-order`, which
+/// writes the result in the form `--symbol-ordering-file` reads.
 #[test]
 fn call_graph_ordering_file_orders_and_can_be_replayed() {
     if !elf_x86_64_host() {
@@ -135,24 +155,13 @@ fn call_graph_ordering_file_orders_and_can_be_replayed() {
         &format!("--call-graph-ordering-file={}", graph.display()),
         &format!("--print-symbol-order={}", printed.display()),
     ]);
-    let order = |exe: &Path| -> Vec<String> {
-        let out = Command::new("nm").arg("-n").arg(exe).output().expect("nm");
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|l| l.contains(" T "))
-            .filter_map(|l| l.split_whitespace().nth(2).map(str::to_string))
-            .collect()
-    };
-    let sorted = order(&exe);
-    // f3 calls f1 calls f4: the chain is contiguous and in call order, and
-    // f2 — whose only edge is a light one into f3 — leads the cluster it
-    // starts.
+    let sorted = text_symbol_order(&exe);
+    // The chain f3 -> f1 -> f4 is contiguous and in call order.
     let at = |n: &str| sorted.iter().position(|s| s == n).unwrap();
     assert_eq!(at("f1") + 1, at("f4"), "{sorted:?}");
     assert_eq!(at("f3") + 1, at("f1"), "{sorted:?}");
 
-    // Replaying the printed order as a symbol ordering file reproduces it,
-    // which is the whole reason to print it.
+    // Replaying the printed order reproduces it.
     let text = std::fs::read_to_string(&printed).expect("no --print-symbol-order file");
     assert!(text.contains("f1\n"), "{text}");
     let replayed = t.path("replayed");
@@ -163,13 +172,11 @@ fn call_graph_ordering_file_orders_and_can_be_replayed() {
         replayed.to_str().unwrap(),
     ]);
     assert_success(&out);
-    assert_eq!(order(&replayed), sorted);
+    assert_eq!(text_symbol_order(&replayed), sorted);
 }
 
-/// `--no-define-common` turns a common symbol from storage the library
-/// provides into one it imports, which is a statement about who allocates it
-/// at run time — so the test is a run: the executable defines it, the
-/// library writes through it, and the executable sees the write.
+/// `--no-define-common` makes a library import its common symbols, so at run
+/// time it writes through the executable's definition.
 #[test]
 fn no_define_common_makes_commons_imports_of_a_shared_library() {
     if !elf_x86_64_host() {
@@ -220,20 +227,15 @@ fn no_define_common_makes_commons_imports_of_a_shared_library() {
     }
     assert_eq!(run(&exe).status.code(), Some(0));
 
-    // Only a shared library has somewhere for the storage to come from; ld
-    // rejects the option otherwise and so does this.
+    // Like ld, reject the option outside a shared library.
     let (_, out) = t.link(&["--no-define-common"]);
     assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("without -shared"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("without -shared"), "{stderr}");
 }
 
 /// `--default-symver` gives every unversioned export a version named after
-/// the soname — the same version definition table ld writes, checked against
-/// ld's own output for the same library.
+/// the soname, with the version definition table ld writes.
 #[test]
 fn default_symver_versions_exports_with_the_soname() {
     if !elf_x86_64_host() {
@@ -258,20 +260,15 @@ fn default_symver_versions_exports_with_the_soname() {
     assert!(versions.contains("Flags: BASE"), "{versions}");
     assert_eq!(versions.matches("libdsv.so.3").count(), 3, "{versions}");
 
-    // The version name comes from the soname; with no soname there is no
-    // name, and ld's own answer is to refuse rather than invent one.
+    // Like ld, refuse when there is no soname to name the version after.
     let (_, out) = t.link(&["-shared", "--default-symver"]);
     assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("soname"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("soname"), "{stderr}");
 }
 
-/// Bare `--unique` gives every ORPHAN input section an output section of its
-/// own, and leaves the sections a script names alone. Checked against ld,
-/// which is where the definition of "orphan" comes from.
+/// Bare `--unique` gives every orphan input section an output section of its
+/// own, and leaves the sections a script names alone.
 #[test]
 fn unique_splits_orphan_sections_and_nothing_else() {
     if !elf_x86_64_host() {
@@ -287,8 +284,8 @@ fn unique_splits_orphan_sections_and_nothing_else() {
     t.compile("uq1.c", &source(1), PLAIN);
     t.compile("uq2.c", &source(2), PLAIN);
     let count = |path: &Path, name: &str| -> usize {
-        let out = readelf_stdout(&["-S", "-W"], path);
-        out.lines()
+        readelf_stdout(&["-S", "-W"], path)
+            .lines()
             .filter(|l| l.contains(&format!(" {name} ")))
             .count()
     };
@@ -299,15 +296,13 @@ fn unique_splits_orphan_sections_and_nothing_else() {
     let unique = t.path("unique");
     let (_, out) = t.link(&["-e", "f1", "--unique", "-o", unique.to_str().unwrap()]);
     assert_success(&out);
-    // One per input section — and .text, which the default script names, is
-    // not touched.
+    // One per input section; .text is named by the default layout.
     assert_eq!(count(&unique, "orphaned"), 2);
     assert_eq!(count(&unique, ".text"), 1);
 }
 
-/// `--remap-inputs` rewrites a path just before it is opened. The test links
-/// the same command line twice and gets a different program, which is the
-/// whole point of the option.
+/// `--remap-inputs` rewrites a path just before it is opened, so the same
+/// command line links a different program.
 #[test]
 fn remap_inputs_substitutes_a_file_at_open_time() {
     if !elf_x86_64_host() {
@@ -347,10 +342,8 @@ void _start(void) {
     );
 }
 
-/// `--gdb-index` builds the section gdb would otherwise spend its startup
-/// deriving. The test is a differential against gdb itself: `gdb-add-index`
-/// writes an index for the same binary, and the compilation-unit table and
-/// the address ranges have to agree, since both describe the same DWARF.
+/// `--gdb-index` agrees with the CU and address tables `gdb-add-index` writes
+/// for the same binary.
 #[test]
 fn gdb_index_agrees_with_the_index_gdb_writes_itself() {
     if !elf_x86_64_host() {
@@ -358,14 +351,7 @@ fn gdb_index_agrees_with_the_index_gdb_writes_itself() {
         return;
     }
     let mut t = TestDir::new();
-    let flags = [
-        "-g",
-        "-ggnu-pubnames",
-        "-O0",
-        "-ffreestanding",
-        "-fno-pic",
-        "-fno-asynchronous-unwind-tables",
-    ];
+    let flags = [DEBUG_FLAGS, &["-ggnu-pubnames"]].concat();
     t.compile("gi1.c", "int one(int x){return x+1;}\n", &flags);
     t.compile("gi2.c", "int two(int x){return x+2;}\n", &flags);
     t.compile(
@@ -382,31 +368,26 @@ void _start(void) {
     let exe = t.link_ok(&["--gdb-index"]);
     assert_eq!(run(&exe).status.code(), Some(0));
 
-    let dump = |path: &Path| -> String { readelf_stdout(&["--debug-dump=gdb_index"], path) };
+    let dump = |path: &Path| readelf_stdout(&["--debug-dump=gdb_index"], path);
     let ours = dump(&exe);
     assert!(ours.contains("Version 7"), "{ours}");
-    // The symbols the pubnames sections named, at the slots gdb's hash puts
-    // them in.
     for symbol in ["one:", "two:", "int:"] {
         assert!(ours.contains(symbol), "{symbol} missing from:\n{ours}");
     }
-    // The linker consumed the pubnames sections, as lld does once they have
-    // become an index.
+    // As in lld, the pubnames sections are consumed by the index.
     let sections = readelf_stdout(&["-S", "-W"], &exe);
     assert!(sections.contains(" .gdb_index "), "{sections}");
     assert!(!sections.contains(".debug_gnu_pubnames"), "{sections}");
 
-    // gdb's own index for the very same layout: link again without the flag
-    // (addresses are identical, since an index is a non-allocated section)
-    // and let gdb-add-index write one.
+    // The same layout without the index, for gdb-add-index to index.
     let plain = t.path("plain");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .arg("-o")
-        .arg(&plain)
-        .args(&t.objects)
-        .output()
-        .expect("run bald");
-    assert!(out.status.success());
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .arg("-o")
+            .arg(&plain)
+            .args(&t.objects),
+        "bald",
+    );
     let added = Command::new("gdb-add-index").arg(&plain).output();
     match added {
         Ok(out) if out.status.success() => {}
@@ -422,8 +403,6 @@ void _start(void) {
             .skip(1)
             .take_while(|l| !l.starts_with(to))
             .filter(|l| !l.trim().is_empty())
-            // gdb numbers units its own way when type units are present;
-            // the ranges themselves are the claim being checked.
             .map(|l| l.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
             .collect()
     };
@@ -439,9 +418,7 @@ void _start(void) {
     );
 }
 
-/// Without `-ggnu-pubnames` there is nothing to build a symbol table from.
-/// The index is still worth writing — it maps addresses to units — but a
-/// build that asked for one and would get half of it is told why.
+/// Without `-ggnu-pubnames` the index has no symbol table, and bald says why.
 #[test]
 fn gdb_index_says_so_when_the_inputs_have_no_pubnames() {
     if !elf_x86_64_host() {
@@ -449,26 +426,9 @@ fn gdb_index_says_so_when_the_inputs_have_no_pubnames() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "gnp.c",
-        r#"
-int helper(int x) { return x + 1; }
-void _start(void) {
-    __asm__ volatile("syscall" :: "a"(60), "D"(helper(6) - 7));
-    __builtin_unreachable();
-}
-"#,
-        &[
-            "-g",
-            "-O0",
-            "-ffreestanding",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-        ],
-    );
+    t.compile("gnp.c", HELPER_START, DEBUG_FLAGS);
     let (exe, out) = t.link(&["--gdb-index"]);
-    assert!(out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stderr = assert_success(&out);
     assert!(stderr.contains("-ggnu-pubnames"), "{stderr}");
     assert_eq!(run(&exe).status.code(), Some(0));
     let dump = readelf_stdout(&["--debug-dump=gdb_index"], &exe);
@@ -477,9 +437,8 @@ void _start(void) {
     assert!(dump.contains("[  0]"), "{dump}");
 }
 
-/// `--separate-debug-file` has one test that matters: gdb, given only the
-/// stripped program, has to find its way to the debug file and read line
-/// numbers out of it. Everything else about the split is a means to that.
+/// `--separate-debug-file` writes a debug file and a `.gnu_debuglink` that
+/// gdb can follow from the stripped program.
 #[test]
 fn separate_debug_file_is_a_debuglink_gdb_can_follow() {
     if !elf_x86_64_host() {
@@ -487,35 +446,17 @@ fn separate_debug_file_is_a_debuglink_gdb_can_follow() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "sdf.c",
-        r#"
-int helper(int x) { return x + 1; }
-void _start(void) {
-    __asm__ volatile("syscall" :: "a"(60), "D"(helper(6) - 7));
-    __builtin_unreachable();
-}
-"#,
-        &[
-            "-g",
-            "-O0",
-            "-ffreestanding",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-        ],
-    );
+    t.compile("sdf.c", HELPER_START, DEBUG_FLAGS);
     let exe = t.link_ok(&["--separate-debug-file"]);
     let debug = exe.with_file_name("out.dbg");
     assert!(debug.exists(), "no debug file beside the output");
 
-    // The program is the program: still runs, and no longer carries DWARF.
+    // The program still runs and no longer carries DWARF.
     assert_eq!(run(&exe).status.code(), Some(0));
     let sections = readelf_stdout(&["-S", "-W"], &exe);
     assert!(!sections.contains(" .debug_info "), "{sections}");
     assert!(sections.contains(" .gnu_debuglink "), "{sections}");
-    // And readelf finds nothing structurally wrong with either file — the
-    // section header table, the segments and the string table all have to be
-    // rebuilt for the split, and a mistake there shows up here.
+    // readelf finds nothing structurally wrong with either file.
     for file in [&exe, &debug] {
         let out = Command::new(readelf())
             .args(["-a", "-W"])
@@ -523,8 +464,7 @@ void _start(void) {
             .output()
             .expect("readelf");
         let text = String::from_utf8_lossy(&out.stderr);
-        // The debug file has a NOBITS .interp, which readelf remarks on
-        // for objcopy's output too; nothing else is acceptable.
+        // Only the NOBITS .interp remark, as for objcopy's output, is allowed.
         let complaints: Vec<&str> = text
             .lines()
             .filter(|l| !l.contains("program interpreter"))
@@ -532,13 +472,11 @@ void _start(void) {
         assert!(complaints.is_empty(), "{}: {complaints:?}", file.display());
     }
 
-    // The link between them: the name, and a CRC gdb checks before trusting
-    // the file it found.
+    // The debuglink names the file and carries its CRC.
     let dump = readelf_stdout(&["-x", ".gnu_debuglink", "-W"], &exe);
     assert!(dump.contains("out.dbg"), "{dump}");
-    // readelf's hex dump: an address, up to four four-byte groups, then the
-    // same bytes as text — which is also hex-looking, so the groups are
-    // taken while they are exactly eight hex digits.
+    // Take hex-dump groups while they are exactly eight hex digits; the text
+    // column after them can look like hex too.
     let bytes: Vec<u8> = dump
         .lines()
         .filter_map(|l| l.trim().strip_prefix("0x"))
@@ -557,7 +495,6 @@ void _start(void) {
     let crc = u32::from_le_bytes(bytes[bytes.len() - 4..].try_into().unwrap());
     assert_eq!(crc, crc32(&std::fs::read(&debug).expect("debug file")));
 
-    // The whole point, if gdb is installed to prove it.
     let gdb = Command::new("gdb")
         .args(["-batch", "-ex", "info line helper"])
         .arg(&exe)
@@ -574,9 +511,7 @@ void _start(void) {
     }
 }
 
-/// A partial link splits too, and when a debug section goes so must the
-/// relocations that pointed into it — an orphaned `.rela.debug_info` is a
-/// section whose `sh_info` names nothing.
+/// A split partial link moves each debug section's relocations with it.
 #[test]
 fn separate_debug_file_takes_the_debug_relocations_with_it() {
     if !elf_x86_64_host() {
@@ -620,10 +555,8 @@ fn separate_debug_file_takes_the_debug_relocations_with_it() {
     assert!(dbg.contains(".rela.debug_info"), "{dbg}");
 }
 
-/// `--why-extract` answers the question a build asks when a member it did
-/// not expect is in the output: who referenced what. The transitive case is
-/// the one worth testing — a member pulled in by another member's reference,
-/// not by anything on the command line.
+/// `--why-extract` names the reference that pulled each member, including a
+/// member pulled in by another member.
 #[test]
 fn why_extract_names_the_reference_that_pulled_each_member() {
     if !elf_x86_64_host() {
@@ -652,9 +585,7 @@ fn why_extract_names_the_reference_that_pulled_each_member() {
     let rows: Vec<&str> = lines.collect();
     let main_o = t.path("wmain.o");
     let mid_row = format!("{}\t{}(wmid.o)\tmid", main_o.display(), archive.display());
-    // The reference to `deep` is inside the member that `mid` pulled in, so
-    // the report has to name the MEMBER as the reference, not the object
-    // that started the chain.
+    // The reference to `deep` comes from the member, not from wmain.o.
     let deep_row = format!(
         "{}(wmid.o)\t{}(wdeep.o)\tdeep",
         archive.display(),
@@ -662,15 +593,12 @@ fn why_extract_names_the_reference_that_pulled_each_member() {
     );
     assert!(rows.contains(&mid_row.as_str()), "{text}");
     assert!(rows.contains(&deep_row.as_str()), "{text}");
-    // Nothing referenced `unused`, so it is not in the link and not in the
-    // report.
     assert!(!text.contains("wunused.o"), "{text}");
     assert_eq!(rows.len(), 2, "{text}");
 }
 
-/// A `-u NAME` extraction has no referring file. lld calls that `<internal>`
-/// and so does this, because a report a build can diff against a reference
-/// linker's is worth more than a spelling of our own.
+/// A `-u NAME` extraction has no referring file, which lld reports as
+/// `<internal>`.
 #[test]
 fn why_extract_reports_a_command_line_undefined_as_internal() {
     if !elf_x86_64_host() {
@@ -699,10 +627,8 @@ fn why_extract_reports_a_command_line_undefined_as_internal() {
     );
 }
 
-/// `--print-archive-stats` is the whole-archive view of the same fixpoint:
-/// how many members each archive holds against how many the link needed.
-/// An archive nothing was taken from still gets a line — that is the row
-/// that tells a build it is linking something for nothing.
+/// `--print-archive-stats` counts each archive's members against its
+/// extractions, including an archive nothing was taken from.
 #[test]
 fn print_archive_stats_counts_members_against_extractions() {
     if !elf_x86_64_host() {
@@ -762,8 +688,6 @@ fn print_symbol_counts_reports_definitions_offered_and_taken() {
         &format!("--print-symbol-counts={}", report.display()),
     ]);
     let text = std::fs::read_to_string(&report).expect("no --print-symbol-counts report");
-    // The member defines two globals and the link uses both (nothing else
-    // defines them); main.o defines one.
     assert!(
         text.contains(&format!("symbols {} 1 1\n", t.path("scmain.o").display())),
         "{text}"
@@ -778,9 +702,7 @@ fn print_symbol_counts_reports_definitions_offered_and_taken() {
     );
 }
 
-/// `--time-trace` writes the Chrome trace every profiler reads. The test is
-/// that it parses and that the phases are inside the link, because a trace
-/// with overlapping or negative spans renders as garbage rather than failing.
+/// `--time-trace` writes a Chrome trace whose phases fall inside the link.
 #[test]
 fn time_trace_writes_phase_spans_inside_the_link() {
     if !elf_x86_64_host() {
@@ -794,13 +716,11 @@ fn time_trace_writes_phase_spans_inside_the_link() {
         "-e",
         "main",
         &format!("--time-trace={}", trace.display()),
-        // Every phase, however short, so the events are not all filtered.
         "--time-trace-granularity=0",
     ]);
     let text = std::fs::read_to_string(&trace).expect("no --time-trace file");
     assert!(text.starts_with("{\"traceEvents\":["), "{text}");
     assert!(text.contains("\"beginningOfTime\":"), "{text}");
-    // The whole-link event, and the phases inside it.
     let total: u64 = text
         .split("\"name\":\"link\"")
         .next()
@@ -878,8 +798,7 @@ fn side_artifacts_roll_back_together() {
     assert!(!missing_reproducer.exists());
 }
 
-/// `--reproduce` has one test that matters: unpack the tar somewhere else,
-/// run the response file, and get the same bytes.
+/// A `--reproduce` tar relinks to the same bytes from its response file.
 #[test]
 fn reproduce_tar_relinks_byte_identically() {
     if !elf_x86_64_host() {
@@ -920,19 +839,15 @@ fn reproduce_tar_relinks_byte_identically() {
         "tar failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    // Everything lives under one directory named for the tarball, so a bug
-    // report can hold several without them colliding.
+    // Everything lives under one directory named for the tarball.
     let root = unpacked.join("rp");
     assert!(root.join("response.txt").exists(), "no response file");
     assert!(root.join("version.txt").exists(), "no version file");
-    // The linker script was read by the argument parser, not the input
-    // layer; a tar without it does not relink.
+    // The linker script, read by the argument parser, is included too.
     let response = std::fs::read_to_string(root.join("response.txt")).expect("response");
     assert!(response.contains("rp.ld"), "{response}");
 
-    // The response file keeps the output path the link was given, which is
-    // absolute here; point the reproduction at a file of its own instead of
-    // overwriting what it is being compared against.
+    // Relink to a new file rather than over the original's absolute path.
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
         .current_dir(&root)
         .arg("@response.txt")
@@ -949,8 +864,8 @@ fn reproduce_tar_relinks_byte_identically() {
     assert_eq!(original, again, "the reproduction is a different binary");
 }
 
-/// `-b binary` embeds a data file: its bytes become a section, and the
-/// `_binary_*` symbols bracket them at exactly the addresses ld gives them.
+/// `-b binary` embeds a data file bracketed by the `_binary_*` symbols ld
+/// defines.
 #[test]
 fn binary_input_embeds_a_data_file() {
     if !elf_x86_64_host() {
@@ -972,8 +887,7 @@ fn binary_input_embeds_a_data_file() {
     )
     .unwrap();
     let exe = t.path("bm.out");
-    // The name comes from the path as written, so the link runs from the
-    // directory holding the blob — exactly as a build would.
+    // The symbol names come from the path as written.
     output_ok(
         with_bald("gcc", &t)
             .current_dir(t.dir.path())
@@ -986,12 +900,9 @@ fn binary_input_embeds_a_data_file() {
     );
     let r = run(&exe);
     assert_eq!(String::from_utf8_lossy(&r.stdout), "hello blob\n");
-    // The size symbol is absolute and equal to the length, which is what
-    // makes the `&_binary_..._size` idiom read as a number.
+    // The size symbol is absolute and equal to the length.
     assert_eq!(symbol_value(&exe, "_binary_blob_txt_size"), Some(11));
 
-    // And the `-r` form, which is how a build turns a blob into an object
-    // once and links it everywhere.
     let obj = t.path("blob.o");
     output_ok(
         Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -1044,17 +955,20 @@ hot_b: ret
         );
         t.objects.push(obj.clone());
         let image = t.link_ok(&[]);
-        let symbols = Command::new("nm").arg("-n").arg(image).output().unwrap();
-        let symbols = String::from_utf8(symbols.stdout).unwrap();
-        let order: Vec<_> = symbols
-            .lines()
-            .filter(|line| line.contains(" T "))
-            .filter_map(|line| line.split_whitespace().nth(2))
-            .collect();
-        assert_eq!(order, ["hot_a", "hot_b", "_start"], "{target}");
+        assert_eq!(
+            text_symbol_order(&image),
+            ["hot_a", "hot_b", "_start"],
+            "{target}"
+        );
         if target.starts_with("x86_64") {
-            // Truncate only the profile weight payload in the section header,
-            // leaving the relocation section intact and otherwise parseable.
+            // Zero the profile weights (a changed profile must relink), then
+            // corrupt the entry size (a record-count mismatch must fail).
+            let touch = || {
+                std::fs::File::open(&obj)
+                    .unwrap()
+                    .set_modified(SystemTime::now() + Duration::from_secs(1))
+                    .unwrap();
+            };
             let mut bytes = std::fs::read(&obj).unwrap();
             let shoff = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
             let count = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as usize;
@@ -1067,12 +981,7 @@ hot_b: ret
                             as usize;
                     bytes[payload..payload + 8].copy_from_slice(&0u64.to_le_bytes());
                     std::fs::write(&obj, &bytes).unwrap();
-                    std::fs::File::open(&obj)
-                        .unwrap()
-                        .set_modified(
-                            std::time::SystemTime::now() + std::time::Duration::from_secs(1),
-                        )
-                        .unwrap();
+                    touch();
                     let reordered = t.link_ok(&[]);
                     let symbols = Command::new("nm")
                         .arg("-n")
@@ -1089,10 +998,7 @@ hot_b: ret
                 }
             }
             std::fs::write(&obj, bytes).unwrap();
-            std::fs::File::open(&obj)
-                .unwrap()
-                .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(1))
-                .unwrap();
+            touch();
             let (_, output) = t.link(&[]);
             assert!(!output.status.success());
             assert!(String::from_utf8_lossy(&output.stderr).contains("call-graph profile weight"));
