@@ -29,6 +29,9 @@ pub fn parse_relocations(
     Ok(())
 }
 
+// Keep the relocation loop's live state separate from section/type parsing.
+// Large objects spend most parser time here; sharing its register pressure
+// with the full object decoder causes repeated spills in optimized builds.
 #[inline(never)]
 fn decode_relocations<R: relocations::Representation>(
     o: &mut Object<'_>,

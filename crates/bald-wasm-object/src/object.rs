@@ -1,8 +1,8 @@
 pub mod relocations;
 
 use anyhow::{Context, Result, ensure};
-use relocations::Relocations;
-use relocations::Relocs;
+use bald_wasm_const_expr::global::GlobalRef;
+use relocations::{Relocations, Relocs};
 
 pub const TRAP_BODY: &[u8] = &[0, 0, 0x0b];
 
@@ -94,9 +94,8 @@ impl Reloc {
             for (i, byte) in field.iter_mut().enumerate() {
                 *byte = ((value >> (i * 7)) & 127) as u8 | if i + 1 < width { 128 } else { 0 };
             }
-            let sign = if width == 5 { 1u64 << 31 } else { 1u64 << 63 };
-            if self.signed() && value & sign != 0 {
-                field[width - 1] |= if width == 5 { 0x70 } else { 0x7e };
+            if self.signed() && value & (1 << 63) != 0 {
+                field[width - 1] |= 0x7e;
             }
         }
         Ok(())
@@ -121,7 +120,20 @@ pub struct Chunk<'a> {
     pub discarded: bool,
     pub tls: bool,
 }
-impl Chunk<'_> {
+impl<'a> Chunk<'a> {
+    /// A live, unaligned chunk without relocations or segment flags.
+    pub fn new(bytes: &'a [u8], start: u32) -> Self {
+        Self {
+            bytes,
+            start,
+            alignment_and_flags: 0,
+            retain: false,
+            relocs: 0..0,
+            discarded: false,
+            tls: false,
+        }
+    }
+
     pub fn alignment(&self) -> u32 {
         u32::from(self.alignment_and_flags & 0x7f)
     }
@@ -135,12 +147,12 @@ pub struct Comdat<'a> {
     pub name: &'a str,
     pub entries: Vec<(u8, u32)>,
 }
-use bald_wasm_const_expr::global::GlobalRef;
 pub struct Custom<'a> {
     pub name: String,
     pub section: usize,
     pub chunk: Chunk<'a>,
 }
+#[derive(Default)]
 pub struct Object<'a> {
     pub relocations: Relocations,
     pub direct_calls: std::sync::OnceLock<Vec<bool>>,
@@ -263,8 +275,4 @@ impl<'a> Object<'a> {
             _ => false,
         }
     }
-
-    // Keep the relocation loop's live state separate from section/type parsing.
-    // Large objects spend most parser time here; sharing its register pressure
-    // with the full object decoder causes repeated spills in optimized builds.
 }

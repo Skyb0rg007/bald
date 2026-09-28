@@ -1,7 +1,6 @@
 use crate::object::*;
 use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_binary::binary::Reader;
-use bald_wasm_object::object::relocations::Relocations;
 pub fn parse<'a>(name: String, bytes: &'a [u8]) -> Result<Object<'a>> {
     parse_inner(name.clone(), bytes, false).with_context(|| name)
 }
@@ -12,6 +11,20 @@ pub fn parse_for_link<'a>(
 ) -> Result<Object<'a>> {
     parse_inner(name.clone(), bytes, opts.strip_all || opts.strip_debug).with_context(|| name)
 }
+/// Validate a memory type, returning whether it is 64-bit.
+fn memory_limits(s: &mut Reader<'_>, unsupported: &str) -> Result<bool> {
+    let flags = s.u32()?;
+    ensure!(flags & !13 == 0, "{unsupported}");
+    let memory64 = flags & 4 != 0;
+    s.address(memory64)?;
+    if flags & 1 != 0 {
+        s.address(memory64)?;
+    }
+    if flags & 8 != 0 {
+        ensure!(s.u32()? < 32, "invalid input memory page size");
+    }
+    Ok(memory64)
+}
 fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<Object<'a>> {
     let mut r = Reader::new(bytes);
     ensure!(
@@ -19,41 +32,8 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         "expected a WebAssembly relocatable object"
     );
     let mut o = Object {
-        relocations: Relocations::default(),
-        direct_calls: Default::default(),
-        initializer_symbols: Default::default(),
         name,
-        memory64: false,
-        type_info: Default::default(),
-        imports: vec![],
-        globals: vec![],
-        tables: vec![],
-        table_types: vec![],
-        defined_globals: vec![],
-        global_types: vec![],
-        global_refs: vec![],
-        tag_imports: vec![],
-        tags: vec![],
-        discarded_tags: vec![],
-        functions: vec![],
-        code: vec![],
-        data: vec![],
-        data_passive: vec![],
-        runtime_data_segments: vec![],
-        code_data_refs: vec![],
-        elements: vec![],
-        runtime_element_segments: false,
-        code_element_refs: vec![],
-        data_names: vec![],
-        data_strings: vec![],
-        symbols: vec![],
-        constructors: vec![],
-        comdats: vec![],
-        features: vec![],
-        exports: vec![],
-        custom: vec![],
-        producers: vec![],
-        debug_names: Default::default(),
+        ..Default::default()
     };
     let mut sections = Vec::new();
     let mut linking = None;
@@ -134,15 +114,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                     _ => o.custom.push(Custom {
                         name,
                         section: sections.len() - 1,
-                        chunk: Chunk {
-                            bytes: &bytes[s.pos..],
-                            start: 0,
-                            alignment_and_flags: 0,
-                            retain: false,
-                            relocs: 0..0,
-                            discarded: false,
-                            tls: false,
-                        },
+                        chunk: Chunk::new(&bytes[s.pos..], 0),
                     }),
                 }
             }
@@ -170,16 +142,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                         2 => {
                             ensure!(!has_memory, "multiple input memories are unsupported");
                             has_memory = true;
-                            let flags = s.u32()?;
-                            ensure!(flags & !13 == 0, "unsupported input memory limits");
-                            o.memory64 = flags & 4 != 0;
-                            s.address(o.memory64)?;
-                            if flags & 1 != 0 {
-                                s.address(o.memory64)?;
-                            }
-                            if flags & 8 != 0 {
-                                ensure!(s.u32()? < 32, "invalid input memory page size");
-                            }
+                            o.memory64 = memory_limits(&mut s, "unsupported input memory limits")?;
                         }
                         3 => {
                             let ty = bald_wasm_value_types::read_global(&mut s)?;
@@ -193,7 +156,6 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                         k => bail!("unsupported import kind {k}"),
                     }
                 }
-
                 s.finish()?;
             }
             4 => {
@@ -207,16 +169,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                 ensure!(!has_memory, "multiple input memories are unsupported");
                 has_memory = true;
                 ensure!(s.u32()? == 1, "partial objects must have one memory");
-                let flags = s.u32()?;
-                ensure!(flags & !13 == 0, "unsupported partial object memory limits");
-                o.memory64 = flags & 4 != 0;
-                s.address(o.memory64)?;
-                if flags & 1 != 0 {
-                    s.address(o.memory64)?;
-                }
-                if flags & 8 != 0 {
-                    ensure!(s.u32()? < 32, "invalid input memory page size");
-                }
+                o.memory64 = memory_limits(&mut s, "unsupported partial object memory limits")?;
                 s.finish()?;
             }
             3 => {
@@ -242,15 +195,8 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                     let references = bald_wasm_const_expr::global::read(&mut s)?;
                     o.global_types.push(ty);
                     o.global_refs.push(references);
-                    o.defined_globals.push(Chunk {
-                        bytes: &bytes[start..s.pos],
-                        start: start as u32,
-                        alignment_and_flags: 0,
-                        retain: false,
-                        relocs: 0..0,
-                        discarded: false,
-                        tls: false,
-                    });
+                    o.defined_globals
+                        .push(Chunk::new(&bytes[start..s.pos], start as u32));
                 }
                 s.finish()?;
             }
@@ -356,15 +302,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                     let size = s.u32()?;
                     let start = s.pos;
                     let bytes = s.take(size as usize)?;
-                    o.code.push(Chunk {
-                        bytes,
-                        start: start as u32,
-                        alignment_and_flags: 0,
-                        retain: false,
-                        relocs: 0..0,
-                        discarded: false,
-                        tls: false,
-                    });
+                    o.code.push(Chunk::new(bytes, start as u32));
                 }
                 s.finish()?;
             }
@@ -405,15 +343,7 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                     o.data_names.push("");
                     o.data_passive.push(flags == 1);
                     o.data_strings.push(false);
-                    o.data.push(Chunk {
-                        bytes,
-                        start: start as u32,
-                        alignment_and_flags: 0,
-                        retain: false,
-                        relocs: 0..0,
-                        discarded: false,
-                        tls: false,
-                    });
+                    o.data.push(Chunk::new(bytes, start as u32));
                 }
                 s.finish()?;
             }

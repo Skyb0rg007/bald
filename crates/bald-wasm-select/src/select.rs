@@ -1,20 +1,21 @@
 use crate::{Options, object::*};
 use anyhow::{Context, Result, ensure};
-#[cfg(test)]
-use bald_wasm_binary::binary::{blob, name, section, uint};
+use bald_wasm_binary::Ref;
 use bald_wasm_definitions::definitions::Definitions;
+use bald_wasm_resolution::link::{function_type_index, resolve, same_function_type};
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
-
-use bald_wasm_binary::Ref;
 
 pub fn select_comdats<'a>(
     objects: &mut [Object<'a>],
     active: &[bool],
     selected: &mut HashSet<&'a str>,
 ) {
-    for (i, o) in objects.iter_mut().enumerate().filter(|(i, _)| active[*i]) {
-        let _ = i;
+    for (o, _) in objects
+        .iter_mut()
+        .zip(active)
+        .filter(|(_, active)| **active)
+    {
         if o.comdats.is_empty() {
             continue;
         }
@@ -75,7 +76,7 @@ pub fn definitions<'a>(
 }
 
 // Ordinary selection has no diagnostic side effects. Exceptional conflicts
-// retry the existing ordered variant/diagnostic pass after all workers finish.
+// retry the ordered variant/diagnostic pass after all workers finish.
 pub fn ordinary_winner(
     objects: &[Object<'_>],
     opts: &Options,
@@ -105,21 +106,23 @@ pub fn ordinary_winner(
     {
         return None;
     }
-    let rank = |s: &Symbol| {
-        if s.weak() {
-            0
-        } else if s.common() {
-            1
-        } else {
-            2
-        }
-    };
     Some(if rank(symbol) > rank(prev) { new } else { old })
+}
+
+/// Definition strength: weak < common < strong.
+fn rank(s: &Symbol) -> u8 {
+    if s.weak() {
+        0
+    } else if s.common() {
+        1
+    } else {
+        2
+    }
 }
 
 // Archive closure supplies the same definitions in input order as the final
 // selection pass. Reuse its name IDs, but defer all exceptional diagnostics to
-// the full pass so signature conflicts retain their established precedence.
+// the full pass so signature conflicts keep their diagnostic precedence.
 pub fn record_definition<'a>(
     slots: &mut Vec<Option<(&'a str, Ref)>>,
     id: usize,
@@ -315,9 +318,6 @@ pub fn select_definitions<'a>(
             }
             let duplicate = !prev.weak() && !s.weak() && !prev.common() && !s.common();
             if duplicate && !opts.allow_multiple_definition {
-                if variants.is_none() {
-                    return Ok(None);
-                }
                 let message = format!(
                     "duplicate symbol {} in {} and {}",
                     s.name, objects[pi].name, o.name
@@ -325,15 +325,6 @@ pub fn select_definitions<'a>(
                 ensure!(opts.no_inhibit_exec, "{message}");
                 warnings.push(message);
             }
-            let rank = |s: &Symbol| {
-                if s.weak() {
-                    0
-                } else if s.common() {
-                    1
-                } else {
-                    2
-                }
-            };
             if rank(s) > rank(prev)
                 || (duplicate && opts.no_inhibit_exec && !opts.allow_multiple_definition)
             {
@@ -408,8 +399,7 @@ pub fn normalize_import_signatures(
         } else {
             let base = objects[oi].type_info.len();
             let bytes = source.type_info.shifted_section(base as u32)?;
-            let object = &mut objects[oi];
-            object.type_info.read(&bytes)?;
+            objects[oi].type_info.read(&bytes)?;
             base + source_ty as usize
         };
         let object = &mut objects[oi];
@@ -508,34 +498,20 @@ pub fn make_signature_stub<'a>(
     symbol.flags = (symbol.flags & !(0x10 | 0x20 | 3)) | 2 | 4;
     symbol.name = storage.retain(format!("signature_mismatch:{}", symbol.name));
     object.functions.push(ty);
-    object.code.push(Chunk {
-        bytes: TRAP_BODY,
-        start: 0,
-        alignment_and_flags: 0,
-        retain: false,
-        relocs: 0..0,
-        discarded: false,
-        tls: false,
-    });
+    object.code.push(Chunk::new(TRAP_BODY, 0));
     Ok(())
 }
 
 pub fn align(n: u64, power: u32) -> Result<u64> {
     let alignment = 1u64.checked_shl(power).context("alignment overflow")?;
-    let aligned =
-        bald_arithmetic::checked_align_up_pow2(n, alignment).context("linear memory overflow")?;
-    Ok(aligned)
+    bald_arithmetic::checked_align_up_pow2(n, alignment).context("linear memory overflow")
 }
-
-use bald_wasm_resolution::link::{function_type_index, resolve, same_function_type};
-
-#[cfg(test)]
-use bald_wasm_inputs::inputs::ArchivePool;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_wasm_inputs::inputs::EagerInputs;
+    use bald_wasm_binary::binary::{blob, name, section, uint};
+    use bald_wasm_inputs::inputs::{ArchivePool, EagerInputs};
 
     #[test]
     fn parallel_definition_buckets_preserve_winners_and_conflict_fallback() {

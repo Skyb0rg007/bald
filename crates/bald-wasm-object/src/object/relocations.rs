@@ -71,25 +71,6 @@ impl Relocations {
             Storage::Wide(v) => v.push(r),
         }
     }
-    #[cfg(test)]
-    pub fn reordered(&self, ranges: impl IntoIterator<Item = Range<usize>>) -> Self {
-        match &self.0 {
-            Storage::Compact(v) => {
-                let mut out = Vec::with_capacity(v.len());
-                for range in ranges {
-                    out.extend_from_slice(&v[range]);
-                }
-                Self(Storage::Compact(out))
-            }
-            Storage::Wide(v) => {
-                let mut out = Vec::with_capacity(v.len());
-                for range in ranges {
-                    out.extend_from_slice(&v[range]);
-                }
-                Self(Storage::Wide(out))
-            }
-        }
-    }
     #[inline]
     pub fn slice(&self, range: Range<usize>) -> Relocs<'_> {
         match &self.0 {
@@ -189,7 +170,7 @@ impl ExactSizeIterator for Iter<'_> {}
 mod tests {
     use super::*;
     #[test]
-    fn compact_and_promoted_arrays_preserve_values_and_revisited_runs() {
+    fn compact_and_promoted_arrays_preserve_values() {
         assert_eq!(std::mem::size_of::<Compact>(), 16);
         let mut actual = Relocations::default();
         let mut expected = Vec::new();
@@ -207,22 +188,6 @@ mod tests {
             expected.push(r);
             assert_eq!(matches!(actual.0, Storage::Compact(_)), i < 3);
             for (a, e) in actual.slice(0..actual.len()).into_iter().zip(&expected) {
-                assert_eq!(
-                    (a.kind, a.offset, a.index, a.addend),
-                    (e.kind, e.offset, e.index, e.addend)
-                );
-            }
-        }
-        for limit in [3, 6] {
-            let mut original = Relocations::default();
-            for r in &expected[..limit] {
-                original.push(r.clone());
-            }
-            let ranges = [1..2, 0..1, 2..limit];
-            let order: Vec<_> = ranges.clone().into_iter().flatten().collect();
-            let reordered = original.reordered(ranges);
-            for (a, index) in reordered.slice(0..limit).into_iter().zip(order) {
-                let e = &expected[index];
                 assert_eq!(
                     (a.kind, a.offset, a.index, a.addend),
                     (e.kind, e.offset, e.index, e.addend)
