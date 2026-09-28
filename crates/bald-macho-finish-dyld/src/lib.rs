@@ -157,15 +157,9 @@ pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
             image_base: base,
             text_vmsize,
         })?;
-        for &(_, slot_address) in tlvp_rebases {
-            let (segment, segment_base) = segment_of(slot_address);
-            rebases.push(Rebase {
-                seg: segment,
-                seg_off: slot_address - segment_base,
-                auth: None,
-            });
-        }
-        for &slot_address in local_got_rebases {
+        let slot_rebases = (tlvp_rebases.iter().map(|&(_, address)| address))
+            .chain(local_got_rebases.iter().copied());
+        for slot_address in slot_rebases {
             let (segment, segment_base) = segment_of(slot_address);
             rebases.push(Rebase {
                 seg: segment,
@@ -178,27 +172,16 @@ pub fn build(input: DyldInput<'_, '_>) -> Result<DyldBlobs> {
         } else {
             rebase_blob = macho_dyld::encode_rebase(rebases);
         }
-    }
 
-    if output_mode.has_dyld() {
         let mut binds = Vec::new();
-        for (index, name) in got_names.iter().enumerate() {
+        let slot_binds = (got_names.iter().enumerate())
+            .map(|(index, name)| (name, got_addr + (index * 8) as u64))
+            .chain(
+                (tlvp_imports.iter())
+                    .map(|(index, name)| (name, tlvp_addr + (index.index() * 8) as u64)),
+            );
+        for (name, address) in slot_binds {
             push_import(*name, &mut import_symbols, &mut seen_imports);
-            let address = got_addr + (index * 8) as u64;
-            let (segment, segment_base) = segment_of(address);
-            binds.push(Bind {
-                seg: segment,
-                seg_off: address - segment_base,
-                auth: None,
-                dylib_ordinal: import_set.get(name).copied().unwrap_or(DylibOrdinal::SELF),
-                name: names[*name].to_vec(),
-                addend: 0,
-                weak: weak_imports.contains(name),
-            });
-        }
-        for (index, name) in tlvp_imports {
-            push_import(*name, &mut import_symbols, &mut seen_imports);
-            let address = tlvp_addr + (index.index() * 8) as u64;
             let (segment, segment_base) = segment_of(address);
             binds.push(Bind {
                 seg: segment,
@@ -334,11 +317,8 @@ fn build_chained(input: ChainedInput<'_>) -> Result<Vec<u8>> {
         dylib,
         arm64e,
     } = input;
-    use bald_macho_chain_encoding::Fixup;
-    use bald_macho_chain_encoding::FixupKind;
-    use bald_macho_chain_encoding::Import;
-    use bald_macho_chain_encoding::ImportId;
-    use bald_macho_chain_encoding::SegmentSpan;
+    use bald_macho_chain_encoding::{Fixup, FixupKind, Import, ImportId, SegmentSpan};
+
     let mut imports = Vec::new();
     let mut import_indices: FxHashMap<Vec<u8>, ImportId> = FxHashMap::default();
     let mut fixups = Vec::new();

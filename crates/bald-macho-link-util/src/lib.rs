@@ -8,8 +8,7 @@ use bald_macho_core::{MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase};
 use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, ObjectId, OutputSegmentId, SymbolId};
 use bald_macho_input::MachoObject;
-use bald_macho_loh::import_ord;
-use bald_macho_loh::reloc_is_import;
+use bald_macho_loh::{import_ord, reloc_is_import};
 use bald_macho_names::{NameId, ObjectNames};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -18,6 +17,20 @@ use rustc_hash::{FxHashMap, FxHashSet};
 fn relocation_field(bytes: &[u8], offset: usize) -> Result<FixedRecord<'_, 8>> {
     FixedRecord::at(bytes, offset)
         .internal_context("Mach-O relocation field escaped its validated section bounds")
+}
+
+/// The data segment holding `address`, and that segment's base.
+fn data_segment(
+    data_segments: &[SegOut],
+    text_segment_index: OutputSegmentId,
+    address: u64,
+) -> Option<(OutputSegmentId, u64)> {
+    let (k, segment) = (data_segments.iter().enumerate())
+        .find(|(_, sg)| address >= sg.vmaddr && address < sg.vmaddr + sg.vmsize)?;
+    Some((
+        OutputSegmentId::from_usize_unchecked(text_segment_index.index() + 1 + k),
+        segment.vmaddr,
+    ))
 }
 
 /// Byte offset of the 16-byte payload of the LC_UUID load command.
@@ -90,20 +103,10 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                     if sec.sect_type() == S_THREAD_LOCAL_VARIABLES {
                         continue;
                     }
-                    // Debug data is not slid at runtime. A debugger reads these
-                    // sections from the file and applies the slide itself, which is
-                    // why ld64 emits no fixups for them at all.
-                    //
-                    // Rebasing them is not merely wasteful, it corrupts the image.
-                    // Chained fixups thread every site on a page onto one chain whose
-                    // `next` counts 4-byte strides, and DWARF puts its address fields
-                    // at whatever offset the encoding lands on. An unrepresentable
-                    // step truncates, the chain leaves the page, and dyld then reads
-                    // arbitrary DWARF bytes as fixup entries: "fixup chain entry
-                    // off end of page" and "out of range bind ordinal 398853 (max
-                    // 191)". Every broken chain in a bald-linked proc-macro dylib was
-                    // in __debug_info, __debug_line or an __apple_* accelerator table;
-                    // the real data sections were intact.
+                    // Debug data is not slid at runtime: a debugger applies the
+                    // slide itself, and ld64 emits no fixups for it. Rebasing it
+                    // would also corrupt chained fixups, whose `next` counts 4-byte
+                    // strides that DWARF's unaligned address fields cannot meet.
                     if matches!(
                         out_sections[pl.out_sec.index()].segname.as_str(),
                         "__DWARF" | "__LLVM"
@@ -136,26 +139,15 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                             }
                         }
                         let field_addr = out_addr + r.r_address as u64;
-                        // __TEXT is mapped read-only, so dyld cannot slide anything
-                        // there and a rebase naming it is meaningless. The consumers
-                        // here assume __DATA regardless of the segment recorded, so
-                        // such an entry read a slot at data_fileoff + a __TEXT offset
-                        // and then registered a fixup at that bogus __DATA address.
+                        // __TEXT is mapped read-only; dyld cannot slide it.
                         if field_addr < data_vmaddr {
                             continue;
                         }
-                        // Which data segment holds it. With __DATA_CONST split out
-                        // there is more than one, and naming the first for everything
-                        // put every __DATA fixup at an offset into __DATA_CONST.
-                        let Some((k, sg)) = data_segments.iter().enumerate().find(|(_, sg)| {
-                            field_addr >= sg.vmaddr && field_addr < sg.vmaddr + sg.vmsize
-                        }) else {
+                        let Some((seg, seg_base)) =
+                            data_segment(data_segments, text_segment_index, field_addr)
+                        else {
                             continue;
                         };
-                        let seg = OutputSegmentId::from_usize_unchecked(
-                            text_segment_index.index() + 1 + k,
-                        );
-                        let seg_base = sg.vmaddr;
                         rebases.push(Rebase {
                             seg,
                             seg_off: field_addr - seg_base,
@@ -166,12 +158,9 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                 Ok(rebases)
             }))
         .collect::<Result<_>>()?;
-    let rebases = per_object.into_iter().flatten().collect();
-    Ok(rebases)
+    Ok(per_object.into_iter().flatten().collect())
 }
 
-/// Collect direct 64-bit pointer imports (a UNSIGNED reloc to a dylib symbol):
-/// dyld binds the pointer in place. Returns one Bind per such location.
 pub struct DirectBindInputs<'a> {
     pub out_sections: &'a [OutSec],
     pub placements: &'a MachoPlacements,
@@ -191,6 +180,8 @@ pub struct NamedBind {
     pub bind: Bind,
 }
 
+/// Direct 64-bit pointer imports (an UNSIGNED reloc to a dylib symbol), which
+/// dyld binds in place: one bind per such location.
 pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBind>> {
     let &DirectBindInputs {
         out_sections: out_secs,
@@ -217,10 +208,8 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                     if out_secs[pl.out_sec.index()].zerofill {
                         continue;
                     }
-                    // Debug data is never fixed up at load time — same reason as in
-                    // collect_rebases, and the accelerator tables reach undefined
-                    // symbols, so they generate BINDS rather than rebases. Both kinds
-                    // land on the same badly-aligned chains.
+                    // Debug data is never fixed up at load time; see
+                    // collect_rebases. Accelerator tables reach undefined symbols.
                     if matches!(
                         out_secs[pl.out_sec.index()].segname.as_str(),
                         "__DWARF" | "__LLVM"
@@ -253,19 +242,9 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                         let Some(ord) = import_ord(obj, *r, name, imports) else {
                             continue;
                         };
-                        // Mach-O UNSIGNED relocations carry their addend IMPLICITLY, in
-                        // the field itself — there is no explicit addend in the
-                        // relocation record. Hardcoding 0 here silently dropped it, and
-                        // dyld overwrites the field wholesale, so the addend was simply
-                        // lost.
-                        //
-                        // C++ makes this fatal rather than cosmetic: a typeinfo's first
-                        // word is `__ZTVN10__cxxabiv117__class_type_infoE + 16` (the
-                        // vtable, past its two header words). Bound with addend 0 it
-                        // pointed at the vtable's start, so virtual dispatch during the
-                        // personality routine's type match ran two slots early and
-                        // segfaulted — every C++ program that threw a class type
-                        // crashed, while the unwind tables themselves were correct.
+                        // An UNSIGNED relocation's addend is IMPLICIT, in the field,
+                        // which dyld overwrites wholesale, so the bind must carry it
+                        // (e.g. a typeinfo's `vtable + 16`).
                         let addend = match auth_and_addend {
                             Some((_, addend)) => addend,
                             None => {
@@ -275,22 +254,16 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                             }
                         };
                         let field_addr = out_addr + r.r_address as u64;
-                        // Same as for rebases: find the segment that actually holds
-                        // the slot rather than assuming there is only one.
-                        let Some((k, sg)) = data_segs.iter().enumerate().find(|(_, sg)| {
-                            field_addr >= sg.vmaddr && field_addr < sg.vmaddr + sg.vmsize
-                        }) else {
+                        let Some((seg, seg_base)) =
+                            data_segment(data_segs, text_seg_idx, field_addr)
+                        else {
                             continue;
                         };
-                        let bind_seg = (
-                            OutputSegmentId::from_usize_unchecked(text_seg_idx.index() + 1 + k),
-                            sg.vmaddr,
-                        );
                         binds.push(NamedBind {
                             name,
                             bind: Bind {
-                                seg: bind_seg.0,
-                                seg_off: field_addr - bind_seg.1,
+                                seg,
+                                seg_off: field_addr - seg_base,
                                 dylib_ordinal: ord,
                                 name: obj.sym_name(&obj.symbols[symbol_id.index()]).to_vec(),
                                 addend,
@@ -303,6 +276,5 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                 Ok(binds)
             }))
         .collect::<Result<_>>()?;
-    let binds = per_object.into_iter().flatten().collect();
-    Ok(binds)
+    Ok(per_object.into_iter().flatten().collect())
 }

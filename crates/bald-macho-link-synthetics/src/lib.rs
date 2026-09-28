@@ -48,9 +48,29 @@ pub struct SyntheticSections {
     pub common_layout: Vec<(NameId, u64)>,
 }
 
-struct CommonSection {
-    id: Option<OutputSectionId>,
-    layout: Vec<(NameId, u64)>,
+/// The `__common` section, and each common symbol's offset in it.
+type CommonSection = (Option<OutputSectionId>, Vec<(NameId, u64)>);
+
+fn section(
+segname: &str, sectname: &str, flags: u32, align_pow2: u32, size: u64) -> OutSec {
+    OutSec {
+        segname: segname.into(),
+        sectname: sectname.into(),
+        flags,
+        align_pow2,
+        size,
+        addr: 0,
+        offset: 0,
+        zerofill: false,
+        reserved1: 0,
+        reserved2: 0,
+        parts: Vec::new(),
+    }
+}
+
+fn push_section(out_secs: &mut Vec<OutSec>, section: OutSec) -> OutputSectionId {
+    out_secs.push(section);
+    OutputSectionId::from_usize_unchecked(out_secs.len() - 1)
 }
 
 fn table_size(count: usize, entry_size: usize, name: &str) -> Result<u64> {
@@ -104,75 +124,41 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     let tlvp = add_section_if(
         out_secs,
         !tlvp_names.is_empty(),
-        OutSec {
-            segname: "__DATA".into(),
-            sectname: "__thread_ptrs".into(),
-            flags: S_THREAD_LOCAL_VARIABLE_POINTERS,
-            align_pow2: 3,
-            size: table_size(tlvp_names.len(), 8, "thread-pointer section")?,
-            addr: 0,
-            offset: 0,
-            zerofill: false,
-            reserved1: 0,
-            reserved2: 0,
-            parts: Vec::new(),
-        },
+        section(
+            "__DATA",
+            "__thread_ptrs",
+            S_THREAD_LOCAL_VARIABLE_POINTERS,
+            3,
+            table_size(tlvp_names.len(), 8, "thread-pointer section")?,
+        ),
     );
     let sectcreate = requested_sections
         .iter()
-        .map(|(segment, section, data)| -> Result<OutputSectionId> {
+        .map(|(segment, sectname, data)| -> Result<OutputSectionId> {
             let size = u64::try_from(data.len()).context("Mach-O -sectcreate data exceeds u64")?;
-            out_secs.push(OutSec {
-                segname: segment.clone(),
-                sectname: section.clone(),
-                flags: S_REGULAR,
-                align_pow2: 0,
-                size,
-                addr: 0,
-                offset: 0,
-                zerofill: false,
-                reserved1: 0,
-                reserved2: 0,
-                parts: Vec::new(),
-            });
-            Ok(OutputSectionId::from_usize_unchecked(out_secs.len() - 1))
+            Ok(push_section(
+                out_secs,
+                section(segment, sectname, S_REGULAR, 0, size),
+            ))
         })
         .collect::<Result<_>>()?;
     let init = add_section_if(
         out_secs,
         has_init,
-        OutSec {
-            segname: "__TEXT".into(),
-            sectname: "__init_offsets".into(),
-            flags: S_INIT_FUNC_OFFSETS,
-            align_pow2: 2,
-            size: 4,
-            addr: 0,
-            offset: 0,
-            zerofill: false,
-            reserved1: 0,
-            reserved2: 0,
-            parts: Vec::new(),
-        },
+        section("__TEXT", "__init_offsets", S_INIT_FUNC_OFFSETS, 2, 4),
     );
     let unwind_size =
         bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, personality_count)?;
     let unwind = add_section_if(
         out_secs,
         unwind_size > 0 && !no_unwind_info,
-        OutSec {
-            segname: "__TEXT".into(),
-            sectname: "__unwind_info".into(),
-            flags: S_REGULAR,
-            align_pow2: 2,
-            size: u64::try_from(unwind_size).context("Mach-O unwind section exceeds u64")?,
-            addr: 0,
-            offset: 0,
-            zerofill: false,
-            reserved1: 0,
-            reserved2: 0,
-            parts: Vec::new(),
-        },
+        section(
+            "__TEXT",
+            "__unwind_info",
+            S_REGULAR,
+            2,
+            u64::try_from(unwind_size).context("Mach-O unwind section exceeds u64")?,
+        ),
     );
     let objc_methname_size = objc_stub_names.iter().try_fold(0usize, |total, &name| {
         let selector = names[name]
@@ -230,17 +216,14 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         out_secs,
         !stub_names.is_empty(),
         OutSec {
-            segname: "__TEXT".into(),
-            sectname: "__stubs".into(),
-            flags: S_SYMBOL_STUBS | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
-            align_pow2: 2,
-            size: table_size(stub_names.len(), stub_size, "stub section")?,
-            addr: 0,
-            offset: 0,
-            zerofill: false,
-            reserved1: 0,
             reserved2: u32::try_from(stub_size).context("Mach-O stub size exceeds u32")?,
-            parts: Vec::new(),
+            ..section(
+                "__TEXT",
+                "__stubs",
+                S_SYMBOL_STUBS | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
+                2,
+                table_size(stub_names.len(), stub_size, "stub section")?,
+            )
         },
     );
     let got_slots = got_names
@@ -250,24 +233,15 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     let got = add_section_if(
         out_secs,
         got_slots != 0,
-        OutSec {
-            segname: "__DATA".into(),
-            sectname: "__got".into(),
-            flags: S_NON_LAZY_SYMBOL_POINTERS,
-            align_pow2: 3,
-            size: table_size(got_slots, 8, "GOT section")?,
-            addr: 0,
-            offset: 0,
-            zerofill: false,
-            reserved1: 0,
-            reserved2: 0,
-            parts: Vec::new(),
-        },
+        section(
+            "__DATA",
+            "__got",
+            S_NON_LAZY_SYMBOL_POINTERS,
+            3,
+            table_size(got_slots, 8, "GOT section")?,
+        ),
     );
-    let CommonSection {
-        id: common,
-        layout: common_layout,
-    } = add_common(out_secs, commons, names)?;
+    let (common, common_layout) = add_common(out_secs, commons, names)?;
     Ok(SyntheticSections {
         tlvp,
         sectcreate,
@@ -291,23 +265,20 @@ fn add_section_if(
     condition: bool,
     section: OutSec,
 ) -> Option<OutputSectionId> {
-    condition.then(|| {
-        out_secs.push(section);
-        OutputSectionId::from_usize_unchecked(out_secs.len() - 1)
-    })
+    condition.then(|| push_section(out_secs, section))
 }
 
 fn append_objc(
     out_secs: &mut Vec<OutSec>,
     segment: &str,
-    section: &str,
+    sectname: &str,
     flags: u32,
     align_pow2: u32,
     size: u64,
 ) -> Result<(Option<OutputSectionId>, u64)> {
     if let Some(index) = out_secs
         .iter()
-        .position(|item| item.segname == segment && item.sectname == section)
+        .position(|item| item.segname == segment && item.sectname == sectname)
     {
         let base = out_secs[index].size;
         out_secs[index].size = out_secs[index]
@@ -318,23 +289,11 @@ fn append_objc(
         out_secs[index].align_pow2 = out_secs[index].align_pow2.max(align_pow2);
         return Ok((Some(OutputSectionId::from_usize_unchecked(index)), base));
     }
-    out_secs.push(OutSec {
-        segname: segment.into(),
-        sectname: section.into(),
-        flags,
-        align_pow2,
-        size,
-        addr: 0,
-        offset: 0,
-        zerofill: false,
-        reserved1: 0,
-        reserved2: 0,
-        parts: Vec::new(),
-    });
-    Ok((
-        Some(OutputSectionId::from_usize_unchecked(out_secs.len() - 1)),
-        0,
-    ))
+    let id = push_section(
+        out_secs,
+        section(segment, sectname, flags, align_pow2, size),
+    );
+    Ok((Some(id), 0))
 }
 
 fn add_common(
@@ -343,10 +302,7 @@ fn add_common(
     names: &NameTable,
 ) -> Result<CommonSection> {
     if commons.is_empty() {
-        return Ok(CommonSection {
-            id: None,
-            layout: Vec::new(),
-        });
+        return Ok((None, Vec::new()));
     }
     let mut ids: Vec<NameId> = commons.keys().copied().collect();
     ids.sort_by(|&left, &right| names[left].cmp(&names[right]));
@@ -365,23 +321,11 @@ fn add_common(
             .checked_add(symbol_size)
             .context("Mach-O common section exceeds u64")?;
     }
-    out_secs.push(OutSec {
-        segname: "__DATA".into(),
-        sectname: "__common".into(),
-        flags: S_ZEROFILL,
-        align_pow2: max_align,
-        size,
-        addr: 0,
-        offset: 0,
+    let common = OutSec {
         zerofill: true,
-        reserved1: 0,
-        reserved2: 0,
-        parts: Vec::new(),
-    });
-    Ok(CommonSection {
-        id: Some(OutputSectionId::from_usize_unchecked(out_secs.len() - 1)),
-        layout,
-    })
+        ..section("__DATA", "__common", S_ZEROFILL, max_align, size)
+    };
+    Ok((Some(push_section(out_secs, common)), layout))
 }
 
 #[cfg(test)]

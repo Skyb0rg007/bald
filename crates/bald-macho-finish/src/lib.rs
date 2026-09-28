@@ -66,7 +66,6 @@ pub struct FinishConfig {
     pub page: u64,
     pub arm64e: bool,
     pub chained: bool,
-    pub flat_ok: bool,
     pub install_name: String,
     pub sizeofcmds: u32,
     pub dylib_uses: Vec<bald_macho_core::DylibUse>,

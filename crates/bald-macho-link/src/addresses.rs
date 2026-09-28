@@ -51,6 +51,11 @@ pub(super) struct ResolvedAddresses {
     pub tlvp: u64,
 }
 
+/// The address of an optional synthetic section, or 0.
+pub(super) fn section_addr(out_secs: &[OutSec], section: Option<OutputSectionId>) -> u64 {
+    section.map_or(0, |index| out_secs[index.index()].addr)
+}
+
 pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
     let AddressRequest {
         options:
@@ -84,18 +89,12 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
             },
         section_order: (text_out, data_out),
     } = request;
-    let stubs = synthetic
-        .stubs
-        .map(|index| out_secs[index.index()].addr)
-        .unwrap_or(0);
+    let stubs = section_addr(out_secs, synthetic.stubs);
     let objc_stubs = synthetic
         .objc_stubs
         .map(|index| out_secs[index.index()].addr + synthetic.objc_stubs_base)
         .unwrap_or(0);
-    let got = synthetic
-        .got
-        .map(|index| out_secs[index.index()].addr)
-        .unwrap_or(0);
+    let got = section_addr(out_secs, synthetic.got);
     let mut imports = Imports::default();
     for (index, name) in stub_names.iter().enumerate() {
         imports
@@ -116,10 +115,7 @@ pub(super) fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> 
             .local_got
             .insert(*name, local_got + (index * 8) as u64);
     }
-    let tlvp = synthetic
-        .tlvp
-        .map(|index| out_secs[index.index()].addr)
-        .unwrap_or(0);
+    let tlvp = section_addr(out_secs, synthetic.tlvp);
     for (index, name) in tlvp_names.iter().enumerate() {
         imports.tlv.insert(*name, tlvp + (index * 8) as u64);
     }

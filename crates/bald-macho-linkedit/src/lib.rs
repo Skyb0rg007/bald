@@ -115,10 +115,6 @@ impl LinkeditLayout {
         })
     }
 
-    /// Append the payload to `image`, which ends where the link-edit data
-    /// starts, zeroing only the padding between pieces and the signature
-    /// space: zeroing the whole region first, only to overwrite it, was
-    /// most of this step on a 180 MB image.
     /// Each piece of `payload` at its file offset, in file order.
     pub fn pieces<'a>(&self, payload: &LinkeditPayload<'a>) -> [(usize, &'a [u8]); 9] {
         [
@@ -134,6 +130,9 @@ impl LinkeditLayout {
         ]
     }
 
+    /// Append the payload to `image`, which holds the file from `base`, where
+    /// the link-edit data starts, zeroing only the padding between pieces and
+    /// the signature space.
     pub fn append(
         &self,
         image: &mut Vec<u8>,
@@ -141,41 +140,17 @@ impl LinkeditLayout {
         payload: &LinkeditPayload<'_>,
         file_end: usize,
     ) -> Result<()> {
-        // `image` holds the file from `base`, which is where the link-edit
-        // data starts; offsets below are the file's.
         let file_end = file_end
             .checked_sub(base)
             .context("Mach-O link-edit data precedes the image")?;
-        let LinkeditPayload {
-            rebase,
-            bind,
-            chained,
-            export,
-            function_starts,
-            data_in_code,
-            symtab,
-            indirect,
-            strtab,
-        } = payload;
-        let mut pieces = [
-            (self.rebase, *rebase),
-            (self.bind, *bind),
-            (self.chained, *chained),
-            (self.export, *export),
-            (self.function_starts, *function_starts),
-            (self.data_in_code, *data_in_code),
-            (self.symtab, *symtab),
-            (self.indirect, *indirect),
-            (self.strtab, *strtab),
-        ];
+        let mut pieces = self.pieces(payload);
         pieces.sort_by_key(|&(offset, _)| offset);
         image.reserve(file_end.saturating_sub(image.len()));
         if append_parallel(image, base, &pieces, file_end)? {
             return Ok(());
         }
         for (offset, bytes) in pieces {
-            let start = usize::try_from(offset)
-                .context("Mach-O linkedit offset exceeds usize")?
+            let start = offset
                 .checked_sub(base)
                 .context("Mach-O link-edit piece precedes the link-edit data")?;
             let end = start
@@ -201,29 +176,7 @@ impl LinkeditLayout {
 
     #[cfg(test)]
     fn write(&self, output: &mut [u8], payload: &LinkeditPayload<'_>) -> Result<()> {
-        let LinkeditPayload {
-            rebase,
-            bind,
-            chained,
-            export,
-            function_starts,
-            data_in_code,
-            symtab,
-            indirect,
-            strtab,
-        } = payload;
-        for (offset, bytes) in [
-            (self.rebase, rebase),
-            (self.bind, bind),
-            (self.chained, chained),
-            (self.export, export),
-            (self.function_starts, function_starts),
-            (self.data_in_code, data_in_code),
-            (self.symtab, symtab),
-            (self.indirect, indirect),
-            (self.strtab, strtab),
-        ] {
-            let start = usize::try_from(offset).context("Mach-O linkedit offset exceeds usize")?;
+        for (start, bytes) in self.pieces(payload) {
             let end = start
                 .checked_add(bytes.len())
                 .context("Mach-O linkedit range overflows usize")?;
@@ -243,7 +196,7 @@ impl LinkeditLayout {
 fn append_parallel(
     image: &mut Vec<u8>,
     file_base: usize,
-    pieces: &[(u32, &[u8])],
+    pieces: &[(usize, &[u8])],
     file_end: usize,
 ) -> Result<bool> {
     use rayon::prelude::*;
@@ -257,10 +210,7 @@ fn append_parallel(
         if bytes.is_empty() {
             continue;
         }
-        let Some(start) = usize::try_from(offset)
-            .context("Mach-O linkedit offset exceeds usize")?
-            .checked_sub(file_base)
-        else {
+        let Some(start) = offset.checked_sub(file_base) else {
             return Ok(false);
         };
         if start < at {

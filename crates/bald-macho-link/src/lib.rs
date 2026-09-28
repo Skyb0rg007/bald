@@ -57,18 +57,18 @@ pub fn link(
         page,
         stub_size,
         mode,
-        dylib_uses,
+        mut dylib_uses,
         names,
         object_names,
-        import_ordinal,
+        mut import_ordinal,
         flat_ok,
         objects,
-        dylibs,
+        mut dylibs,
         folds,
         live,
         mut out_secs,
         placements,
-        globals,
+        mut globals,
         commons,
         alias_common_targets,
         weak_imports,
@@ -98,7 +98,6 @@ pub fn link(
     )?;
     let dylib = mode.is_dylib_like();
     let base = opts.header.base(mode);
-    let mut globals = globals;
     let Discovery {
         stub_names,
         objc_stub_names,
@@ -130,7 +129,6 @@ pub fn link(
         .filter(|_| opts.warn_unused_dylibs)
         .map(|&index| dylibs[index].install_name.clone())
         .collect();
-    let (mut dylibs, mut dylib_uses, mut import_ordinal) = (dylibs, dylib_uses, import_ordinal);
     bald_macho_dylib_plan::weaken_optional(
         &mut dylib_uses,
         &import_all,
@@ -321,7 +319,6 @@ pub fn link(
             page,
             arm64e,
             chained,
-            flat_ok,
             install_name,
             sizeofcmds,
             dylib_uses,
@@ -336,14 +333,8 @@ pub fn link(
             unwind_sec: synthetic.unwind,
             stubs_sec: synthetic.stubs,
             got_sec: synthetic.got,
-            got_addr: synthetic
-                .got
-                .map(|index| out_secs[index.index()].addr)
-                .unwrap_or(0),
-            tlvp_addr: synthetic
-                .tlvp
-                .map(|index| out_secs[index.index()].addr)
-                .unwrap_or(0),
+            got_addr: addresses::section_addr(&out_secs, synthetic.got),
+            tlvp_addr: addresses::section_addr(&out_secs, synthetic.tlvp),
         },
         image: FinishImage {
             out: image,

@@ -346,9 +346,6 @@ struct LocalGotEntries<'a> {
     local_definitions: &'a [Option<Def>],
 }
 
-const _: [(); size_of::<LocalGotEntries<'static>>()] =
-    [(); size_of::<(&'static [NameId], &'static [NameId], &'static [Option<Def>])>()];
-
 fn write_local_got(
     output: &mut [u8],
     section: Option<OutputSectionId>,
@@ -413,7 +410,7 @@ fn write_tlvp(
             let address = linked.address(definition);
             output[field..field + 8].copy_from_slice(&address.to_le_bytes());
             rebases.push((field as u64, section_address + (index * 8) as u64));
-        } else if import_ordinal.get(name).is_some() || flat_ok {
+        } else if import_ordinal.contains_key(name) || flat_ok {
             imports.push((TlvpSlotId::from_usize_unchecked(index), *name));
         }
     }

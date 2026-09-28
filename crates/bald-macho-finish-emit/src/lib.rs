@@ -176,14 +176,12 @@ pub fn complete_signature(
     mut hashes: Vec<[u8; 32]>,
 ) -> Result<()> {
     let code_signature = signature.code_signature;
-    if let Some(field) = write_uuid(image, &hashes)? {
-        if signature.size == 0 {
-            return Ok(());
-        }
-        bald_macho_sign::rehash_pages(image, &mut hashes, field);
-    }
+    let uuid = write_uuid(image, &hashes)?;
     if signature.size == 0 {
         return Ok(());
+    }
+    if let Some(field) = uuid {
+        bald_macho_sign::rehash_pages(image, &mut hashes, field);
     }
     let blob = bald_macho_sign::build_with_hashes(
         &signature.identifier,
@@ -715,15 +713,12 @@ fn build_indirect_symbols(input: IndirectInputs<'_>) -> Result<Vec<u32>> {
             .iter()
             .map(|(index, name)| (*index, *name))
             .collect();
-        for index in 0..tlvp_names.len() {
-            match imported
+        indirect.extend((0..tlvp_names.len()).map(|index| {
+            imported
                 .get(&TlvpSlotId::from_usize_unchecked(index))
                 .and_then(|name| import_index.get(name))
-            {
-                Some(&symbol) => indirect.push(symbol.raw()),
-                None => indirect.push(INDIRECT_SYMBOL_LOCAL),
-            }
-        }
+                .map_or(INDIRECT_SYMBOL_LOCAL, |symbol| symbol.raw())
+        }));
     }
     Ok(indirect)
 }
