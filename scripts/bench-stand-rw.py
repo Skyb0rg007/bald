@@ -22,16 +22,10 @@ L = {"bald": [BALD],
 names = list(L)
 
 
-def controlled_env():
-    env = bench_env.controlled_environment()
-    env["BALD_CACHE"] = "0"
-    return env
-
-
 def run(n, tag):
     out = f"{OUTD}/o.{n}.{tag}"
     argv = rwargs.argv(RW, L[n], out)
-    environment = controlled_env()
+    environment = bench_env.cold_link_environment()
     ms, returncode, drained, _ = bench_exec.run(
         argv,
         cwd=os.getcwd(),

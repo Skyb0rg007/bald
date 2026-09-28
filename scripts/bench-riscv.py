@@ -114,8 +114,8 @@ def main():
     assert {'bald','wild','reld','mold','lld'} <= arms.keys()
     args.directory.mkdir(parents=True, exist_ok=False)
     directory = args.directory.resolve();output = directory/'output.elf'
-    env = bench_env.controlled_environment()
-    env.update(BALD_CACHE='0', WILD_EXPERIMENTAL_PLATFORMS='1')
+    env = bench_env.cold_link_environment()
+    env['WILD_EXPERIMENTAL_PLATFORMS'] = '1'
     host = bench_manifest.linux_host_controls()
     if not args.preflight_only:
         if args.threads is None:

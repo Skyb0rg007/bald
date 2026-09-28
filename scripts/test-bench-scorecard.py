@@ -78,7 +78,7 @@ def main() -> None:
             "MIMALLOC_PURGE_DELAY": "0",
             "LD_PRELOAD": "/does/not/exist.so",
         })
-        environment = scorecard.linker_env()
+        environment = scorecard.bench_env.cold_link_environment()
         for key in (
             "MAKEFLAGS", "CARGO_MAKEFLAGS", "BALD_THREADS", "WILD_THREADS",
             "RELD_ENGINE",
@@ -105,7 +105,7 @@ def main() -> None:
             result = scorecard.Runner.fork_exec(
                 ["/bin/sleep", "0.02"],
                 Path("/"),
-                scorecard.linker_env(),
+                scorecard.bench_env.cold_link_environment(),
                 cgroup,
                 error_file.fileno(),
             )
@@ -134,7 +134,7 @@ def main() -> None:
                          "os._exit(0)"),
                     ],
                     Path("/"),
-                    scorecard.linker_env(),
+                    scorecard.bench_env.cold_link_environment(),
                     descendant,
                     error_file.fileno(),
                 )
@@ -237,7 +237,7 @@ def main() -> None:
         rc, diagnostic, inputs = bench_manifest.trace_command_inputs(
             ["/bin/true"],
             cwd=Path("/"),
-            environment=scorecard.linker_env(),
+            environment=scorecard.bench_env.cold_link_environment(),
             trace=trace,
         )
         assert rc == 0, diagnostic

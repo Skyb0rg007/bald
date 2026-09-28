@@ -517,14 +517,14 @@ def verify_output(wl: Workload, out: Path) -> bool:
         if kind in ("exit", "exit-sections"):
             p = subprocess.run([str(out)], stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=30,
-                               env=linker_env())
+                               env=bench_env.cold_link_environment())
             if p.returncode != value:
                 return False
             return kind == "exit" or elf_section_count(out) >= CUSTOM_SECTION_COUNT
         if kind == "version":
             p = subprocess.run([str(out), "--version"], stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=30,
-                               env=linker_env())
+                               env=bench_env.cold_link_environment())
             return p.returncode == 0
         if kind == "dso":
             probe = ("import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); "
@@ -532,7 +532,7 @@ def verify_output(wl: Workload, out: Path) -> bool:
                      "raise SystemExit(0 if f()==int(sys.argv[2]) else 1)")
             p = subprocess.run([sys.executable, "-c", probe, str(out), str(value)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=30, env=linker_env())
+                               timeout=30, env=bench_env.cold_link_environment())
             return p.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
@@ -569,16 +569,9 @@ def elf_section_count(path: Path) -> int:
         return int.from_bytes(raw_count, byteorder) if len(raw_count) == width else 0
 
 
-def linker_env() -> dict[str, str]:
-    """Controlled cold-link environment shared by every competitive arm."""
-    env = bench_env.controlled_environment()
-    env["BALD_CACHE"] = "0"
-    return env
-
-
 def build_env() -> dict[str, str]:
     """Remove ambient compiler choices while preserving tool/cache locations."""
-    env = linker_env()
+    env = bench_env.cold_link_environment()
     exact = {
         "AR", "CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS",
         "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_TARGET_DIR",
@@ -612,7 +605,7 @@ def resolved_input_manifest(wl: Workload) -> dict:
             returncode, stderr, paths = bench_manifest.trace_command_inputs(
                 traced_argv,
                 cwd=wl.cwd,
-                environment=linker_env(),
+                environment=bench_env.cold_link_environment(),
                 trace=trace,
                 excluded=(out, cache, trace),
             )
@@ -817,7 +810,7 @@ class Runner:
         for path in (out, Path(str(out) + ".bald-cache")):
             path.unlink(missing_ok=True)
         argv = command(linker, wl, out, threads)
-        env = linker_env()
+        env = bench_env.cold_link_environment()
 
         with tempfile.TemporaryFile(mode="w+") as err:
             (rc, wall_ms, completion_ms, drained, total, user, system,
@@ -1098,7 +1091,7 @@ def main() -> int:
             "scrubbed_environment": sorted(LINKER_ENV_EXACT),
             "scrubbed_environment_prefixes": list(LINKER_ENV_PREFIXES),
             "full_link_environment_sha256": bench_manifest.environment_fingerprint(
-                linker_env()
+                bench_env.cold_link_environment()
             ),
             "build_environment_sha256": bench_manifest.environment_fingerprint(build_env()),
         },

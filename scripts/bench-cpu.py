@@ -91,12 +91,6 @@ def drain(cg, timeout=10.0):
     return False
 
 
-def controlled_env():
-    environment = bench_env.controlled_environment()
-    environment["BALD_CACHE"] = "0"
-    return environment
-
-
 def fork_exec(cmd, cwd, env, cg):
     """Exec after a ready/go barrier; charge CPU from the same boundary as wall."""
     ready_r, ready_w = os.pipe()
@@ -162,7 +156,7 @@ def run_one(cg, linker, wl, tag):
         cmd += ["-e", "_start"]
     cmd += args + ["-o", out]
 
-    environment = controlled_env()
+    environment = bench_env.cold_link_environment()
     rc, wall, completion, drained, total, user, system = fork_exec(
         cmd, cwd, environment, cg
     )

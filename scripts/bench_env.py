@@ -49,6 +49,13 @@ def controlled_environment(preserve: Iterable[str] = ()) -> dict[str, str]:
     return environment
 
 
+def cold_link_environment() -> dict[str, str]:
+    """Return the controlled environment with Bald's reuse cache disabled."""
+    environment = controlled_environment()
+    environment["BALD_CACHE"] = "0"
+    return environment
+
+
 def matching_files(directory: str, pattern: str) -> list[str]:
     return sorted(glob.glob(os.path.join(directory, pattern)))
 

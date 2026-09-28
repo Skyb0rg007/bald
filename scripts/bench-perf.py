@@ -97,12 +97,6 @@ def cgroups():
     return "/sys/fs/cgroup/" + rel, rel
 
 
-def controlled_env():
-    environment = bench_env.controlled_environment()
-    environment["BALD_CACHE"] = "0"
-    return environment
-
-
 def blocked_linker(command, cwd, environment, cgroup):
     """Fork a linker that joins its cgroup, signals ready, then waits."""
     ready_r, ready_w = os.pipe()
@@ -158,7 +152,7 @@ def run_one(cg, cgrel, linker, wl, tag, events):
         cmd += ["-e", "_start"]
     cmd += args + ["-o", out]
 
-    environment = controlled_env()
+    environment = bench_env.cold_link_environment()
     with open(os.path.join(cg, "cgroup.procs")) as processes:
         if processes.read().strip():
             raise RuntimeError(f"bench-perf: measurement cgroup is occupied: {cg}")

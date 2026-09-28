@@ -59,8 +59,8 @@ EXPECTED = {"w6": "version", "w8": "version", "w1": 17, "w5": 26, "musl": 42}
 
 
 def controlled_env(threads):
-    environment = bench_env.controlled_environment()
-    environment.update(BALD_CACHE="0", RAYON_NUM_THREADS=str(threads))
+    environment = bench_env.cold_link_environment()
+    environment["RAYON_NUM_THREADS"] = str(threads)
     return environment
 
 

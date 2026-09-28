@@ -81,13 +81,6 @@ WORKLOADS = {
 }
 
 
-def controlled_env():
-    """Remove ambient linker/thread/jobserver policy from measured children."""
-    env = bench_env.controlled_environment()
-    env["BALD_CACHE"] = "0"
-    return env
-
-
 def my_cgroup():
     """The cgroup v2 directory this process is in (see bench-cpu.py)."""
     with open("/proc/self/cgroup") as f:
@@ -282,7 +275,7 @@ def run_batch(parent, wl, arm, jobs, tag, load=None):
         return None
     cg = make_cgroup(parent, f"bpar-{os.getpid()}-{tag}-{safe(arm)}-{jobs}")
     prefix, extra, binary = spec
-    env = controlled_env()
+    env = bench_env.cold_link_environment()
     outs = [f"{OUTD}/{wl}.{tag}.{i}" for i in range(jobs)]
     for o in outs:
         for f in (o, o + ".bald-cache"):

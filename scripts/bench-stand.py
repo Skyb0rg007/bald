@@ -46,7 +46,7 @@ RG_RUNWITH = f"{BENCH}/rg/run-with"
 def run_rg(linker, tag):
     """W9 reconstructs the capture and execs the linker directly."""
     out = f"{OUTD}/rg.{linker}.{tag}"
-    env = controlled_env()
+    env = bench_env.cold_link_environment()
     command = rwargs.argv(RG_RUNWITH, LINKERS[linker], out)
     ms, returncode, drained, _ = bench_exec.run(
         command, cwd=os.getcwd(), environment=env
@@ -56,12 +56,6 @@ def run_rg(linker, tag):
         try: os.unlink(f)
         except FileNotFoundError: pass
     return ms, ok
-
-
-def controlled_env():
-    env = bench_env.controlled_environment()
-    env["BALD_CACHE"] = "0"
-    return env
 
 
 def run_one(linker, wl, tag):
@@ -75,7 +69,7 @@ def run_one(linker, wl, tag):
     # -o goes LAST: the W6/W8 response files carry their own `-o mold`, and the
     # last -o wins. (Putting ours first silently relinked mold's build tree.)
     cmd += args + ["-o", out]
-    env = controlled_env()
+    env = bench_env.cold_link_environment()
     ms, returncode, drained, _ = bench_exec.run(
         cmd, cwd=cwd, environment=env
     )

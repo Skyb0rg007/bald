@@ -54,8 +54,7 @@ def run_one(wl, threads, tag):
     if threads:
         cmd.append(f"--threads={threads}")
     cmd += args + ["-o", out]
-    env = bench_env.controlled_environment()
-    env["BALD_CACHE"] = "0"
+    env = bench_env.cold_link_environment()
     ms, returncode, drained, _ = bench_exec.run(
         cmd, cwd=cwd, environment=env
     )

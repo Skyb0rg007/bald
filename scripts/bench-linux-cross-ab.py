@@ -31,8 +31,7 @@ def main():
     if args.runs < 2 or args.runs % 2:
         p.error('--runs must be positive, even, and at least two')
     manifest = json.loads(args.manifest.read_text())
-    env = bench_env.controlled_environment()
-    env['BALD_CACHE'] = '0'
+    env = bench_env.cold_link_environment()
     builds = {name: str(path.resolve()) for name, path in
               [('before', args.before), ('after', args.after)]}
     report = {

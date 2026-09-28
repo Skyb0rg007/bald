@@ -53,8 +53,7 @@ def main():
     clang, macho, pe, readobj, nm = [tool(x, args.llvm_bin) for x in
                                     ('clang', 'ld64.lld', 'lld-link', 'llvm-readobj', 'llvm-nm')]
     bald = str(args.bald.resolve())
-    environment = bench_env.controlled_environment()
-    environment['BALD_CACHE'] = '0'
+    environment = bench_env.cold_link_environment()
     report = {
         'commit': run(['git', '-C', ROOT, 'rev-parse', 'HEAD']).strip(),
         'host': platform.platform(), 'cpu': next(line.split(':', 1)[1].strip()

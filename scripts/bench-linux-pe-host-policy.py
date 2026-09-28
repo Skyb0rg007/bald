@@ -88,8 +88,7 @@ def main():
     if (args.result is None or args.runs < 4 or args.runs % 4
             or len(args.arms) not in (2, 4) or args.arms[0] != 'baseline'):
         p.error('require --result, runs divisible by four, and two or four arms with baseline first')
-    env = bench_env.controlled_environment()
-    env['BALD_CACHE'] = '0'
+    env = bench_env.cold_link_environment()
     cases = json.loads((work / 'cases.json').read_text())
     if args.cases:
         cases = [case for case in cases if case['name'] in args.cases]

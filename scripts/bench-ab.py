@@ -67,8 +67,7 @@ for name, cwd_var, rsp_var in (
 def run(binary, wl, tag, threads=None):
     cwd, args, expect = WL[wl]
     out = f"{OUTD}/{wl}.{tag}"
-    env = bench_env.controlled_environment()
-    env["BALD_CACHE"] = "0"
+    env = bench_env.cold_link_environment()
     if threads:
         env["RAYON_NUM_THREADS"] = str(threads)
     ms, returncode, drained, _ = bench_exec.run(

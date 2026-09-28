@@ -247,11 +247,9 @@ def compiler_command(
 
 
 def controlled_environment() -> dict[str, str]:
-    environment = bench_env.controlled_environment()
-    for name in list(environment):
-        if name in SCRUBBED_ENVIRONMENT:
-            environment.pop(name, None)
-    environment.update(BALD_CACHE="0", LANG="C", LC_ALL="C", TZ="UTC")
+    environment = bench_env.cold_link_environment()
+    for name in SCRUBBED_ENVIRONMENT:
+        environment.pop(name, None)
     return environment
 
 
