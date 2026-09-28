@@ -115,7 +115,6 @@ pub fn write_header_and_commands(
     commands: &CommandInputs,
     out_secs: &[OutSec],
     text_out: &[OutputSectionId],
-    _data_out: &[OutputSectionId],
 ) -> Result<()> {
     let CommandInputs {
         header,
@@ -789,8 +788,7 @@ mod tests {
     fn writes_and_counts_static_x86_commands() {
         const COMMAND_BYTES: u32 = 616;
         let mut output = vec![0u8; 32 + usize::try_from(COMMAND_BYTES).unwrap()];
-        write_header_and_commands(&mut output, &static_commands(COMMAND_BYTES), &[], &[], &[])
-            .unwrap();
+        write_header_and_commands(&mut output, &static_commands(COMMAND_BYTES), &[], &[]).unwrap();
         assert_eq!(u32::from_le_bytes(output[16..20].try_into().unwrap()), 12);
         assert_eq!(
             u32::from_le_bytes(output[20..24].try_into().unwrap()),
@@ -806,7 +804,6 @@ mod tests {
             &static_commands(COMMAND_BYTES),
             &[],
             &[],
-            &[],
         )
         .unwrap_err();
         assert!(error.to_string().contains("past the"), "{error}");
@@ -814,7 +811,6 @@ mod tests {
         let error = write_header_and_commands(
             &mut vec![0u8; 1024],
             &static_commands(COMMAND_BYTES - 1),
-            &[],
             &[],
             &[],
         )

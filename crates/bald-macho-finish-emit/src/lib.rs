@@ -81,7 +81,6 @@ pub struct EmitImage {
     pub output: Vec<u8>,
     pub sections: Vec<OutSec>,
     pub text_sections: Vec<OutputSectionId>,
-    pub data_sections: Vec<OutputSectionId>,
     pub section_order: Vec<OutputSectionId>,
     pub data_segments: Vec<SegOut>,
     pub entry_addr: u64,
@@ -346,7 +345,6 @@ fn emit_parts(
                 output: _,
                 mut sections,
                 text_sections,
-                data_sections,
                 section_order,
                 data_segments,
                 entry_addr,
@@ -615,7 +613,7 @@ fn emit_parts(
                 code_sig_size: layout.code_signature_size,
             },
         };
-        write_header_and_commands(head, &commands, &sections, &text_sections, &data_sections)?;
+        write_header_and_commands(head, &commands, &sections, &text_sections)?;
         let signature = PendingSignature {
             identifier: layout.signature_identifier.clone(),
             code_signature,

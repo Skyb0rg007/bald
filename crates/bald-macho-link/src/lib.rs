@@ -340,7 +340,6 @@ pub fn link(
             out: image,
             out_secs,
             text_out,
-            data_out,
             sec_order: section_order,
             entry_addr: entry,
             text_filesize,
