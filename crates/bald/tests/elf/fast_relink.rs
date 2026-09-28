@@ -232,10 +232,8 @@ fn fast_relink_patches_more_than_eight_files() {
         "multi-file patch differs from a scratch full link"
     );
 
-    // The parallel collector must preserve both sides of a mixed verdict:
-    // one real edit plus content-identical timestamp churn in every other
-    // candidate. Repair records update the cache while the edit still forms
-    // a patch, and the following invocation should therefore be a pure null.
+    // One real edit amid same-content rewrites still patches, and the
+    // repaired cache makes the next link a null.
     for i in 1..FILES {
         churn(&t.path(&format!("f{i}.o")));
     }
@@ -256,10 +254,7 @@ fn fast_relink_patches_more_than_eight_files() {
     let (_, out) = t.link(&args);
     assert_verdict(&out, "null");
 
-    // One rejecting proof must cancel the parallel batch and take a correct
-    // full link. Keep the other 63 files in the candidate set as identical
-    // rewrites so this cannot accidentally exercise the serial small-batch
-    // path.
+    // One rejecting proof cancels the whole (parallel-sized) batch.
     for i in 1..FILES {
         churn(&t.path(&format!("f{i}.o")));
     }
@@ -348,10 +343,8 @@ fn incremental_size_drift_patches_in_place() {
     if !x86_64_host() {
         return;
     }
-    // Per-function sections, like -ffunction-sections: the edited function
-    // owns its section, so its symbol (offset 0) never moves and the
-    // drift stays local. helper2 in its own section gives the transplant
-    // a real cross-section PLT32 to move.
+    // The edited function owns its section, and helper2's own section gives
+    // the transplant a cross-section PLT32 to move.
     const DRIFT_A: &str = r#"
 .section .text.value,"ax",@progbits
 .globl value
@@ -413,10 +406,8 @@ fn incremental_c_function_edit_patches() {
     if !x86_64_host() {
         return;
     }
-    // The dominant real-world edit: a compiled C function's body changes,
-    // moving its size AND its st_size. -ffunction-sections isolates the
-    // drift; -fno-asynchronous-unwind-tables removes eh_frame, covering
-    // the no-unwind-tables path (the with-tables path is the next test).
+    // A C body edit moves the size and st_size; no unwind tables here (the
+    // next test has them).
     const FLAGS: &[&str] = &[
         "-O1",
         "-ffunction-sections",
@@ -457,13 +448,8 @@ fn incremental_c_eh_frame_edit_patches() {
     if !x86_64_host() {
         return;
     }
-    // Same body-edit scenario with unwind tables ON (the compiler default):
-    // the input .eh_frame drifts — pc_range and the epilogue's
-    // DW_CFA_advance_loc delta both move — and the patcher repairs the
-    // output by copying the new FDE body over the recorded slot, restoring
-    // the linker-written fields (CIE pointer, pc_begin). The extern call
-    // makes value() a real frame (prologue/epilogue CFI rows), so the CFI
-    // delta actually changes, not just pc_range.
+    // With unwind tables the FDE's pc_range and CFI advance both drift (the
+    // extern call gives value() a real frame).
     let mut t = TestDir::new();
     t.compile("h.c", "int helper(int x) { return x * 2; }\n", DRIFT_FLAGS);
     t.compile(
@@ -486,8 +472,7 @@ fn incremental_c_eh_frame_edit_patches() {
     assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(73));
 
-    // Identity vs scratch: the repaired FDE (new pc_range, new CFI advance
-    // delta) must match what a from-nothing incremental link produces.
+    // The repaired FDE must match a scratch incremental link.
     assert_eq!(
         std::fs::read(&exe).unwrap(),
         link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
@@ -499,11 +484,7 @@ fn incremental_shared_lib_exported_edit_patches() {
     if !x86_64_host() {
         return;
     }
-    // An EXPORTED symbol's body edit in a shared library: st_size lives in
-    // BOTH the static symtab and the dynsym, and the patcher repairs both
-    // through the slots the writers record. Byte-identity vs a scratch
-    // incremental link proves the dynsym entry (and the untouched hash
-    // tables around it) came out exactly right.
+    // An exported symbol's st_size is repaired in both .symtab and .dynsym.
     const FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fPIC"];
     for (strip, large) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut t = TestDir::new();

@@ -286,10 +286,8 @@ fn tlsdesc_against_dso_symbol_relaxes_to_ie() {
     if !x86_64_host() {
         return;
     }
-    // An executable referencing a DSO-defined TLS variable through a TLSDESC
-    // sequence (-mtls-dialect=gnu2) cannot use LE (the offset is the
-    // loader's) and cannot keep DESC pointing at a local descriptor: bald
-    // rewrites lea->mov against a GOTTPOFF slot (initial-exec).
+    // TLSDESC against a DSO's variable relaxes to initial-exec: lea becomes
+    // mov from a GOTTPOFF slot.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;

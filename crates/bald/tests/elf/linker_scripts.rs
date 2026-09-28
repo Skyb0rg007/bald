@@ -273,10 +273,8 @@ fn linker_script_memory_regions_and_load_addresses() {
     if !x86_64_host() {
         return;
     }
-    // The pattern every firmware script is: .data runs from RAM but is
-    // stored in ROM after .text, and the startup code copies it across using
-    // LOADADDR(). Getting the load address wrong produces an image that
-    // links, flashes, and starts executing garbage.
+    // Firmware's pattern: .data runs from RAM but is stored in ROM after
+    // .text, where the startup code finds it through LOADADDR().
     let mut t = TestDir::new();
     let obj = t.compile("fw.s", FIRMWARE_FIXTURE, &[]);
     let script = write_file(&t, "fw.ld", FIRMWARE_SCRIPT);
@@ -514,10 +512,8 @@ fn linker_script_handles_gnu_lds_own_default_script() {
         eprintln!("skipping: no system ld to take the default script from");
         return;
     };
-    // The hardest script in circulation, and the one everybody starts from:
-    // `ld --verbose` prints the linker's own. It uses SEGMENT_START,
-    // DATA_SEGMENT_ALIGN/RELRO_END/END, ONLY_IF_RO, EXCLUDE_FILE,
-    // SORT_BY_INIT_PRIORITY, PROVIDE_HIDDEN and a hundred output sections.
+    // The script `ld --verbose` prints: SEGMENT_START, DATA_SEGMENT_*,
+    // ONLY_IF_RO, EXCLUDE_FILE, SORT_BY_INIT_PRIORITY, PROVIDE_HIDDEN, ...
     let out = Command::new(ld).arg("--verbose").output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     // The script sits between two rules of `=` characters.
@@ -973,10 +969,8 @@ fn linker_script_automatic_binning_paths_agree() {
         return;
     }
 
-    // More than 8192 input sections selects the normal parallel path. A
-    // --unique pattern which matches nothing selects the serial path without
-    // changing the image, so this checks the real dispatch conditions rather
-    // than a test-only environment override.
+    // Over 8192 input sections takes the parallel path; a --unique pattern
+    // matching nothing forces the serial one without changing the image.
     let mut t = TestDir::new();
     t.compile("prog.c", SCRIPT_FIXTURE, FIXTURE_FLAGS);
     let mut padding = String::new();
@@ -1340,10 +1334,8 @@ fn linker_script_region_overflow_is_an_error() {
 
 #[test]
 fn a_positional_script_with_sections_says_to_pass_it_with_dash_t() {
-    // A script named as an input file is read for its INPUT/GROUP list only
-    // (that is how glibc's libc.so stub works). One that also lays the image
-    // out has to arrive through -T, where layout can see it — and saying so
-    // beats applying half of it.
+    // A positional script is read for INPUT/GROUP only (like glibc's libc.so
+    // stub); one with SECTIONS must come through -T.
     let t = TestDir::new();
     let path = write_file(&t, "full.ld", "SECTIONS { .text : { *(.text) } }");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -1361,10 +1353,8 @@ fn linker_script_insert_adds_to_the_built_in_layout() {
     if !x86_64_host() {
         return;
     }
-    // `INSERT AFTER` is the other half of SECTIONS: the script does not
-    // replace the layout, it adds output sections to it at a named point.
-    // Everything else — addresses, segments, RELRO, the dynamic machinery —
-    // stays the linker's own.
+    // `INSERT AFTER` adds output sections to the built-in layout rather than
+    // replacing it.
     let mut t = TestDir::new();
     t.compile(
         "ins.c",
