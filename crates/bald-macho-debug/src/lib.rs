@@ -213,7 +213,7 @@ fn cstr_at(sec: &[u8], off: usize) -> Option<String> {
 fn skip_form(p: &mut Cur, form: u64) -> Option<()> {
     let n = match form {
         0x01 => 8,                           // addr (64-bit targets only, as here)
-        0x0b | 0x21_00 => 1,                 // data1
+        0x0b => 1,                           // data1
         0x05 => 2,                           // data2
         0x06 => 4,                           // data4
         0x07 => 8,                           // data8
