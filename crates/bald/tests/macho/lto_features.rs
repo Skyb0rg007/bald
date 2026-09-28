@@ -1,30 +1,40 @@
 //! Mach-O backend tests: lto features.
 
-use bald_test_support_base::fs::make_file_link;
+use bald_test_support_base::elf_tools::available;
+use bald_test_support_macho::image::*;
 use bald_test_support_macho::macho::*;
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
 
+/// Write `src` to `name` and compile it with `xcrun clang flags -c`; None when
+/// this toolchain cannot (e.g. produce bitcode).
+fn xcrun_cc(t: &Md, flags: &[&str], name: &str, src: &str) -> Option<PathBuf> {
+    let source = t.path(name);
+    std::fs::write(&source, src).unwrap();
+    let object = source.with_extension("o");
+    let out = Command::new("xcrun")
+        .arg("clang")
+        .args(flags)
+        .arg("-c")
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output();
+    matches!(out, Ok(o) if o.status.success()).then_some(object)
+}
+
+/// `-lSystem -L <sdk>/usr/lib -syslibroot <sdk>`.
+fn sysroot_libs(sdk: &Sdk) -> Vec<&str> {
+    [&sdk.libs()[..], &["-syslibroot", sdk.path.as_str()]].concat()
+}
+
 /// `-flto` links, and only the symbols the rest of the link needs survive.
 ///
-/// LTO objects are PURE LLVM BITCODE — nothing in them says Mach-O — so a
-/// linker dispatching on the first input's magic sends the whole link to the
-/// wrong backend. bald did, and reported "cannot find -lSystem": the ELF
-/// backend looking for a library that is not an ELF one.
-///
-/// macOS drives LTO through `libLTO.dylib`, which is a different interface
-/// from the GNU linker-plugin API bald already implements for ELF. There the
-/// compiler's plugin drives the linker; here the linker drives, handing over
-/// every bitcode module and saying which symbols must survive.
-///
-/// That preserve set is the part worth testing. Too small and libLTO
-/// internalises a definition the rest of the link still needs, and the link
-/// fails on a symbol the bitcode plainly defined. So this mixes a bitcode
-/// object with a plain one that calls into it, and checks both that the
-/// program runs and that a purely-internal bitcode function is GONE — a
-/// preserve set of "everything" would link fine and optimise nothing.
+/// LTO objects are pure bitcode, so format dispatch must not send them to
+/// the ELF backend, and the preserve set handed to libLTO must keep what a
+/// plain object calls while letting a bitcode-only function go.
 #[test]
 fn lto_links_and_preserves_exactly_what_is_needed() {
     if !can_execute_macho() {
@@ -32,47 +42,29 @@ fn lto_links_and_preserves_exactly_what_is_needed() {
         return;
     }
     let t = Md::new();
-    let stage = t.path("ltostage");
-    std::fs::create_dir_all(&stage).unwrap();
-    for n in ["ld", "ld.lld"] {
-        let link = stage.join(n);
-        let _ = std::fs::remove_file(&link);
-        make_file_link(env!("CARGO_BIN_EXE_bald"), &link).unwrap();
-    }
-
-    let lto_src = t.path("lto_lib.c");
-    std::fs::write(
-        &lto_src,
+    let stage = t.linker_stage("ltostage");
+    let lto_o = xcrun_cc(
+        &t,
+        &["-flto"],
+        "lto_lib.c",
         "int from_lto(int x){ return x + 22; }\n\
          int lto_only(int x){ return x * 7; }\n\
          int chain(int x){ return lto_only(x); }\n",
-    )
-    .unwrap();
-    let plain_src = t.path("lto_main.c");
-    std::fs::write(
-        &plain_src,
-        "int from_lto(int);\nint main(void){ return from_lto(20); }\n",
-    )
-    .unwrap();
-
-    let compile = |src: &Path, obj: &Path, lto: bool| -> bool {
-        let mut c = Command::new("xcrun");
-        c.arg("clang");
-        if lto {
-            c.arg("-flto");
-        }
-        let out = c.arg("-c").arg(src).arg("-o").arg(obj).output();
-        matches!(out, Ok(o) if o.status.success())
-    };
-    let lto_o = t.path("lto_lib.o");
-    let plain_o = t.path("lto_main.o");
-    if !compile(&lto_src, &lto_o, true) || !compile(&plain_src, &plain_o, false) {
+    );
+    let plain_o = lto_o.as_ref().and_then(|_| {
+        xcrun_cc(
+            &t,
+            &[],
+            "lto_main.c",
+            "int from_lto(int);\nint main(void){ return from_lto(20); }\n",
+        )
+    });
+    let (Some(lto_o), Some(plain_o)) = (lto_o, plain_o) else {
         eprintln!("skipping: this toolchain cannot produce bitcode");
         return;
-    }
+    };
 
-    // Linked through the driver, because that is what supplies -lto_library
-    // and the bitcode must be compiled by its own compiler's LTO.
+    // Through the driver, which supplies -lto_library.
     let exe = t.path("lto.out");
     let out = Command::new("xcrun")
         .arg("clang")
@@ -84,16 +76,9 @@ fn lto_links_and_preserves_exactly_what_is_needed() {
         .arg(&exe)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "LTO link failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must run");
+    assert_success(&out, "LTO link failed");
     assert_eq!(
-        run.status.code(),
+        exit_code(&exe),
         Some(42),
         "the LTO-linked program misbehaved"
     );
@@ -104,58 +89,34 @@ fn lto_links_and_preserves_exactly_what_is_needed() {
             .find(|l| l.split_whitespace().nth(2) == Some(want))
             .and_then(|l| l.split_whitespace().nth(1).map(str::to_string))
     };
-    // Referenced from the plain object, so it had to be preserved.
     assert_eq!(
         class_of("_from_lto").as_deref(),
         Some("T"),
         "_from_lto was not preserved for the non-bitcode caller:\n{syms}"
     );
-    // Reachable only from bitcode, so LTO was free to internalise it away.
     assert!(
         class_of("_lto_only").is_none(),
         "_lto_only survived; the preserve set is too broad and LTO optimised nothing:\n{syms}"
     );
 }
 
-/// A stripped function's exception table goes with it.
-///
-/// `__gcc_except_tab` used to be a liveness ROOT, because nothing in the
-/// relocation graph reaches it: the only references come from unwind records,
-/// and those deliberately do not propagate — an FDE names every function, so
-/// following those edges keeps the whole program. Rooting it whole meant
-/// every LSDA an input offered survived, including those of functions that
-/// were dead-stripped.
-///
-/// The meaningful edge runs the other way: an unwind record names its
-/// function AND its table, so the table is live exactly when the function is.
-/// It has to be indexed from BOTH places that record it — a compact-unwind
-/// entry carries the table at offset 24, but a Rust object's frames are DWARF
-/// and name it in the FDE's augmentation instead. Indexing only the first
-/// form dropped every LSDA in a Rust link, which is not a link error: the
-/// program runs until it throws.
-///
-/// So this throws, twice, through frames that must still find their handlers.
+/// A stripped function's exception table goes with it: the table is live
+/// exactly when an unwind record (compact unwind or FDE) of a live function
+/// names it. This throws through frames that must still find their handlers.
 #[test]
 fn a_stripped_function_takes_its_exception_table_with_it() {
     if !can_execute_macho() {
         eprintln!("skipping: not a macOS arm64 host");
         return;
     }
-    if Command::new("clang++")
-        .arg("--version")
-        .output()
-        .map(|o| !o.status.success())
-        .unwrap_or(true)
-    {
+    if !have_clangxx() {
         eprintln!("skipping: clang++ unavailable");
         return;
     }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = Sdk::find() else {
         return;
     };
     let t = Md::new();
-    let src = t.path("gx.cpp");
     // Many unreachable throwers, each with a table of its own.
     let mut prog = String::from("#include <stdexcept>\n#include <string>\n");
     for i in 0..40 {
@@ -172,69 +133,22 @@ fn a_stripped_function_takes_its_exception_table_with_it() {
            try { deep1(1); } catch (const std::exception &) { c++; }\n\
            return c == 2 ? 42 : 1; }\n",
     );
-    std::fs::write(&src, &prog).unwrap();
-    let obj = t.path("gx.o");
-    let cc = Command::new("clang++")
-        .args([
-            "-target",
-            "arm64-apple-macos11",
-            "-isysroot",
-            &sdk,
-            "-O1",
-            "-c",
-        ])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        cc.status.success(),
-        "clang++: {}",
-        String::from_utf8_lossy(&cc.stderr)
-    );
-    let libs = ["-lc++", "-lSystem", "-L", &format!("{sdk}/usr/lib")];
-
-    let tab_size = |exe: &Path| -> u64 {
-        let d = std::fs::read(exe).unwrap();
-        let ncmds = u32::from_le_bytes(d[16..20].try_into().unwrap()) as usize;
-        let mut off = 32usize;
-        for _ in 0..ncmds {
-            let cmd = u32::from_le_bytes(d[off..off + 4].try_into().unwrap());
-            let csz = u32::from_le_bytes(d[off + 4..off + 8].try_into().unwrap()) as usize;
-            if cmd == 0x19 {
-                let n = u32::from_le_bytes(d[off + 64..off + 68].try_into().unwrap()) as usize;
-                for i in 0..n {
-                    let p = off + 72 + i * 80;
-                    if d[p..p + 16] == *b"__gcc_except_tab" {
-                        return u64::from_le_bytes(d[p + 40..p + 48].try_into().unwrap());
-                    }
-                }
-            }
-            off += csz;
-        }
-        0
-    };
+    let obj = t.cxx_with("gx.cpp", &prog, &["-isysroot", &sdk.path, "-O1"]);
 
     let mut sizes = Vec::new();
     for (label, extra) in [("plain", vec![]), ("strip", vec!["-dead_strip"])] {
-        let args: Vec<&str> = extra.iter().copied().chain(libs.iter().copied()).collect();
-        let (exe, out) = t.link_to(&format!("gx_{label}.out"), &[&obj], &args);
-        assert!(
-            out.status.success(),
-            "{label}: {}",
-            String::from_utf8_lossy(&out.stderr)
+        let exe = t.link_to_ok(
+            &format!("gx_{label}.out"),
+            &[&obj],
+            &sdk.with(&[&extra[..], &["-lc++"]].concat()),
         );
-        let run = Command::new(&exe)
-            .output()
-            .expect("the linked binary must run");
         assert_eq!(
-            run.status.code(),
+            exit_code(&exe),
             Some(42),
             "{label}: a throw did not reach its handler — a live function lost its \
              exception table"
         );
-        sizes.push(tab_size(&exe));
+        sizes.push(section_size(&exe, "__gcc_except_tab"));
     }
     assert!(sizes[0] > 0, "no __gcc_except_tab at all");
     assert!(
@@ -247,9 +161,6 @@ fn a_stripped_function_takes_its_exception_table_with_it() {
 }
 
 /// `-flto=thin` links and optimises, through the same path as full LTO.
-///
-/// The native ThinLTO pipeline preserves cross-module references and eliminates
-/// unused definitions while producing independently compiled objects.
 #[test]
 fn thin_lto_bitcode_links_and_optimises() {
     if !can_execute_macho() {
@@ -257,50 +168,22 @@ fn thin_lto_bitcode_links_and_optimises() {
         return;
     }
     let t = Md::new();
-    let stage = t.path("thinstage");
-    std::fs::create_dir_all(&stage).unwrap();
-    for n in ["ld", "ld.lld"] {
-        let link = stage.join(n);
-        let _ = std::fs::remove_file(&link);
-        make_file_link(env!("CARGO_BIN_EXE_bald"), &link).unwrap();
-    }
-    let write = |name: &str, body: &str| -> PathBuf {
-        let p = t.path(name);
-        std::fs::write(&p, body).unwrap();
-        p
-    };
-    let thin = |src: &Path, obj: &Path| -> bool {
-        let out = Command::new("xcrun")
-            .args(["clang", "-flto=thin", "-c"])
-            .arg(src)
-            .arg("-o")
-            .arg(obj)
-            .output();
-        matches!(out, Ok(o) if o.status.success())
-    };
-    let lib_o = t.path("thin_lib.o");
-    let main_o = t.path("thin_main.o");
-    let ok = thin(
-        &write(
-            "thin_lib.c",
-            "int helper(int x){ return x * 3; }
-int unused_thin(int x){ return x + 7; }
-",
-        ),
-        &lib_o,
-    ) && thin(
-        &write(
-            "thin_main.c",
-            "int helper(int);
-int main(void){ return helper(14); }
-",
-        ),
-        &main_o,
+    let stage = t.linker_stage("thinstage");
+    let thin = |name: &str, src: &str| xcrun_cc(&t, &["-flto=thin"], name, src);
+    let lib_o = thin(
+        "thin_lib.c",
+        "int helper(int x){ return x * 3; }\nint unused_thin(int x){ return x + 7; }\n",
     );
-    if !ok {
+    let main_o = lib_o.as_ref().and_then(|_| {
+        thin(
+            "thin_main.c",
+            "int helper(int);\nint main(void){ return helper(14); }\n",
+        )
+    });
+    let (Some(lib_o), Some(main_o)) = (lib_o, main_o) else {
         eprintln!("skipping: this toolchain cannot produce ThinLTO bitcode");
         return;
-    }
+    };
 
     let exe = t.path("thin.out");
     let out = Command::new("xcrun")
@@ -313,40 +196,22 @@ int main(void){ return helper(14); }
         .arg(&exe)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "ThinLTO link failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must run");
+    assert_success(&out, "ThinLTO link failed");
     assert_eq!(
-        run.status.code(),
+        exit_code(&exe),
         Some(42),
         "the ThinLTO-linked program misbehaved"
     );
-    // Optimisation really happened: nothing refers to this, so it is gone.
-    let syms = nm(&exe);
     assert!(
-        !syms.lines().any(|l| l.trim_end().ends_with("_unused_thin")),
-        "ThinLTO input linked but nothing was internalised:\n{syms}"
+        !nm_has(&exe, "_unused_thin"),
+        "ThinLTO input linked but nothing was internalised:\n{}",
+        nm(&exe)
     );
 }
 
-/// Bitcode inside a static archive links, and only what is needed is taken.
-///
-/// A member built with `-flto` is BITCODE, not Mach-O. bald parsed every
-/// archive member as Mach-O and failed the whole link — "not a 64-bit Mach-O
-/// object" — which is what any static library built with LTO does, since that
-/// is the normal result of `ar` over `-flto` objects.
-///
-/// Selection is the interesting half. An archive member joins only when it
-/// defines something the link still wants, and a bitcode member has no Mach-O
-/// symbol table to decide that from; libLTO is the only thing that can say
-/// what it defines. It runs to a fixpoint, because one bitcode member may
-/// need another — so the test puts the needed function behind a second member
-/// and leaves a third that nothing wants.
+/// Bitcode archive members link, and only those needed are taken: libLTO is
+/// the only thing that can say what a bitcode member defines, and one member
+/// may need another.
 #[test]
 fn bitcode_archive_members_link_and_only_the_needed_ones_are_taken() {
     if !can_execute_macho() {
@@ -354,69 +219,29 @@ fn bitcode_archive_members_link_and_only_the_needed_ones_are_taken() {
         return;
     }
     let t = Md::new();
-    let stage = t.path("bcstage");
-    std::fs::create_dir_all(&stage).unwrap();
-    for n in ["ld", "ld.lld"] {
-        let link = stage.join(n);
-        let _ = std::fs::remove_file(&link);
-        make_file_link(env!("CARGO_BIN_EXE_bald"), &link).unwrap();
-    }
-    let write = |name: &str, body: &str| -> PathBuf {
-        let p = t.path(name);
-        std::fs::write(&p, body).unwrap();
-        p
-    };
-    let bc = |src: &Path, obj: &Path| -> bool {
-        let out = Command::new("xcrun")
-            .args(["clang", "-flto", "-c"])
-            .arg(src)
-            .arg("-o")
-            .arg(obj)
-            .output();
-        matches!(out, Ok(o) if o.status.success())
-    };
+    let stage = t.linker_stage("bcstage");
+    let bc = |name: &str, src: &str| xcrun_cc(&t, &["-flto"], name, src);
 
     // mid() needs deep(); unused() is wanted by nobody.
-    let deep_o = t.path("bc_deep.o");
-    let mid_o = t.path("bc_mid.o");
-    let unused_o = t.path("bc_unused.o");
-    let main_o = t.path("bc_main.o");
-    let ok = bc(
-        &write("bc_deep.c", "int deep(int x){ return x + 22; }\n"),
-        &deep_o,
-    ) && bc(
-        &write(
-            "bc_mid.c",
-            "int deep(int);\nint mid(int x){ return deep(x); }\n",
-        ),
-        &mid_o,
-    ) && bc(
-        &write("bc_unused.c", "int unused_fn(int x){ return x * 9; }\n"),
-        &unused_o,
-    ) && bc(
-        &write(
-            "bc_main.c",
-            "int mid(int);\nint main(void){ return mid(20); }\n",
-        ),
-        &main_o,
-    );
-    if !ok {
+    let objects = (|| {
+        Some([
+            bc("bc_deep.c", "int deep(int x){ return x + 22; }\n")?,
+            bc(
+                "bc_mid.c",
+                "int deep(int);\nint mid(int x){ return deep(x); }\n",
+            )?,
+            bc("bc_unused.c", "int unused_fn(int x){ return x * 9; }\n")?,
+            bc(
+                "bc_main.c",
+                "int mid(int);\nint main(void){ return mid(20); }\n",
+            )?,
+        ])
+    })();
+    let Some([deep_o, mid_o, unused_o, main_o]) = objects else {
         eprintln!("skipping: this toolchain cannot produce bitcode");
         return;
-    }
-
-    let lib = t.path("libbc.a");
-    let ar = Command::new("ar")
-        .arg("rcs")
-        .arg(&lib)
-        .args([&mid_o, &deep_o, &unused_o])
-        .output()
-        .unwrap();
-    assert!(
-        ar.status.success(),
-        "ar: {}",
-        String::from_utf8_lossy(&ar.stderr)
-    );
+    };
+    t.archive("libbc.a", &[&mid_o, &deep_o, &unused_o]);
 
     let exe = t.path("bc.out");
     let out = Command::new("xcrun")
@@ -430,41 +255,21 @@ fn bitcode_archive_members_link_and_only_the_needed_ones_are_taken() {
         .arg(&exe)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "linking against an archive of bitcode failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must run");
+    assert_success(&out, "linking against an archive of bitcode failed");
     assert_eq!(
-        run.status.code(),
+        exit_code(&exe),
         Some(42),
         "the program misbehaved — a needed bitcode member may not have been taken"
     );
-
-    // The member nothing wants must not have come along.
-    let syms = nm(&exe);
     assert!(
-        !syms.lines().any(|l| l.trim_end().ends_with("_unused_fn")),
-        "an unreferenced bitcode member was pulled in:\n{syms}"
+        !nm_has(&exe, "_unused_fn"),
+        "an unreferenced bitcode member was pulled in:\n{}",
+        nm(&exe)
     );
 }
 
-/// arm64e: authenticated pointers link, sign, and run.
-///
-/// arm64e is arm64 with pointer authentication. A program that stores no
-/// function pointer never exercises it and links either way — which is how it
-/// looked supported while `ARM64_RELOC_AUTHENTICATED_POINTER` was rejected
-/// outright. So this stores two: one bound from a dylib and one rebased
-/// in-image, which are the two authenticated forms.
-///
-/// The bug that made this hard was in the chain, not the relocation. arm64e
-/// walks its fixup chain in 8-byte strides where the plain 64-bit format uses
-/// 4, so an 8-byte gap encoded as "2 strides" sent the reader 16 bytes on. It
-/// did not fail to link: the chain walked past the real fixup and read
-/// whatever followed as a pointer record, which is a crash at first use.
+/// arm64e: authenticated pointers (one bound from a dylib, one rebased
+/// in-image) link, sign and run; arm64e chains stride 8 bytes, not 4.
 #[test]
 fn arm64e_authenticated_pointers_link_and_run() {
     if !can_execute_macho() {
@@ -472,13 +277,7 @@ fn arm64e_authenticated_pointers_link_and_run() {
         return;
     }
     let t = Md::new();
-    let stage = t.path("pacstage");
-    std::fs::create_dir_all(&stage).unwrap();
-    for n in ["ld", "ld.lld"] {
-        let link = stage.join(n);
-        let _ = std::fs::remove_file(&link);
-        make_file_link(env!("CARGO_BIN_EXE_bald"), &link).unwrap();
-    }
+    let stage = t.linker_stage("pacstage");
     let src = t.path("pac.c");
     std::fs::write(
         &src,
@@ -507,20 +306,16 @@ fn arm64e_authenticated_pointers_link_and_run() {
         }
         panic!("arm64e link failed: {err}");
     }
-    // It has to RUN: a mis-signed pointer is not a link error, it is a crash
-    // the first time the pointer is used.
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must run");
+    // A mis-signed pointer is a crash at first use, not a link error.
+    let result = run(&exe);
     assert_eq!(
-        run.status.code(),
+        result.status.code(),
         Some(42),
         "the arm64e program died — stderr: {}",
-        String::from_utf8_lossy(&run.stderr)
+        String::from_utf8_lossy(&result.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "pac 42");
+    assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "pac 42");
 
-    // And both authenticated forms must be present, signed rather than plain.
     if let Ok(d) = Command::new("xcrun")
         .args(["dyld_info", "-fixups"])
         .arg(&exe)
@@ -534,56 +329,22 @@ fn arm64e_authenticated_pointers_link_and_run() {
     }
 }
 
-/// `-bundle` produces an MH_BUNDLE that dlopen can load.
-///
-/// bald rejected the flag outright ("unknown flag: -bundle"), so the whole
-/// class of loadable modules could not be linked at all — macOS plugins and,
-/// notably, every Python C extension are built this way rather than as
-/// dylibs.
-///
-/// A bundle is laid out exactly like a dylib and differs in two things: the
-/// filetype, and carrying no LC_ID_DYLIB, because nothing links against it by
-/// name — it is opened by path at runtime.
+/// `-bundle` produces an MH_BUNDLE, with no LC_ID_DYLIB, that dlopen loads.
 #[test]
 fn bundle_output_loads_through_dlopen() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
     let o = t.cc("bun.c", "int plugin_entry(void){ return 42; }\n");
-    let (bundle, out) = t.link_to(
-        "pl.bundle",
-        &[&o],
-        &["-bundle", "-lSystem", "-L", &format!("{sdk}/usr/lib")],
-    );
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let bundle = t.link_to_ok("pl.bundle", &[&o], &sdk.with(&["-bundle"]));
 
     let d = std::fs::read(&bundle).unwrap();
-    assert_eq!(
-        u32::from_le_bytes(d[12..16].try_into().unwrap()),
-        0x8,
-        "filetype is not MH_BUNDLE"
-    );
-    // No LC_ID_DYLIB (0xd).
-    let ncmds = u32::from_le_bytes(d[16..20].try_into().unwrap()) as usize;
-    let mut off = 32usize;
-    for _ in 0..ncmds {
-        let cmd = u32::from_le_bytes(d[off..off + 4].try_into().unwrap());
-        let sz = u32::from_le_bytes(d[off + 4..off + 8].try_into().unwrap()) as usize;
-        assert_ne!(cmd, 0xd, "a bundle must not carry LC_ID_DYLIB");
-        off += sz;
+    assert_eq!(le32(&d, 12), 0x8, "filetype is not MH_BUNDLE");
+    for c in load_commands(&d) {
+        assert_ne!(c.cmd, LC_ID_DYLIB, "a bundle must not carry LC_ID_DYLIB");
     }
 
-    // The real test: the loader accepts it and the symbol is callable.
     let py = bald_test_support_base::python::run(
         "import ctypes,sys; sys.exit(ctypes.CDLL(sys.argv[1]).plugin_entry())",
         &[bundle.as_os_str()],
@@ -599,118 +360,47 @@ fn bundle_output_loads_through_dlopen() {
     }
 }
 
-/// -force_load / -all_load pull every archive member, and an archive listed
-/// first still routes to the Mach-O backend.
-///
-/// Three separate faults met here. `-force_load` and `-all_load` were
-/// rejected outright ("unknown flag"), and even once parsed the Mach-O path
-/// never consulted the flag — it ran its reachability fixpoint regardless, so
-/// the options would have been SILENT no-ops. That matters beyond size: it is
-/// how Objective-C categories in a static library get linked at all, and a
-/// missing category fails at runtime with no diagnostic.
-///
-/// Reaching them also exposed a bug of its own: format detection stopped at
-/// the first input file, and an archive's `!<arch>` magic is the same on
-/// every platform, so a Mach-O link whose first input was a static library
-/// was handed to the ELF backend and failed with "cannot find -lSystem".
-/// `-force_load libfoo.a` puts an archive first by construction.
+/// `-force_load` / `-all_load` pull every archive member, and a link whose
+/// first input is an archive still routes to the Mach-O backend.
 #[test]
 fn whole_archive_flags_pull_every_member() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
     let used = t.cc("wa_used.c", "int used(void){ return 40; }\n");
     // Nothing references this member, so only a whole-archive flag pulls it.
     let extra = t.cc("wa_extra.c", "int never_referenced(void){ return 7; }\n");
-    let archive = t.path("libwa.a");
-    let ar = Command::new("ar")
-        .arg("rcs")
-        .arg(&archive)
-        .args([&used, &extra])
-        .output()
-        .unwrap();
-    assert!(
-        ar.status.success(),
-        "ar: {}",
-        String::from_utf8_lossy(&ar.stderr)
-    );
+    let archive = t.archive("libwa.a", &[&used, &extra]);
     let m = t.cc(
         "wa_main.c",
         "int used(void);\nint main(void){ return used() + 2; }\n",
     );
-    let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib")];
+    let pulled = |exe: &Path| nm_has(exe, " _never_referenced");
 
-    let pulled = |exe: &Path| -> bool {
-        nm(exe)
-            .lines()
-            .any(|l| l.trim_end().ends_with(" _never_referenced"))
-    };
-
-    // Baseline: the unreferenced member stays out.
-    let args: Vec<&str> = libs.to_vec();
-    let (plain, out) = t.link_to("wa_plain.out", &[&m, &archive], &args);
-    assert!(
-        out.status.success(),
-        "plain: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        Command::new(&plain).output().unwrap().status.code(),
-        Some(42)
-    );
+    let plain = t.link_to_ok("wa_plain.out", &[&m, &archive], &sdk.libs());
+    assert_eq!(exit_code(&plain), Some(42));
     assert!(
         !pulled(&plain),
         "the plain link should not pull an unreferenced member"
     );
 
-    // -all_load pulls it.
-    let args: Vec<&str> = ["-all_load"]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (all, out) = t.link_to("wa_all.out", &[&m, &archive], &args);
-    assert!(
-        out.status.success(),
-        "-all_load: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(Command::new(&all).output().unwrap().status.code(), Some(42));
+    let all = t.link_to_ok("wa_all.out", &[&m, &archive], &sdk.with(&["-all_load"]));
+    assert_eq!(exit_code(&all), Some(42));
     assert!(pulled(&all), "-all_load did not pull every member");
 
-    // -force_load names the archive, which also places it FIRST on the line —
-    // the case that used to route the link to the ELF backend.
+    // -force_load also puts the archive FIRST on the line.
     let arch_str = archive.display().to_string();
-    let args: Vec<&str> = ["-force_load", &arch_str]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (forced, out) = t.link_to("wa_force.out", &[&m], &args);
-    assert!(
-        out.status.success(),
-        "-force_load: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let forced = t.link_to_ok(
+        "wa_force.out",
+        &[&m],
+        &sdk.with(&["-force_load", &arch_str]),
     );
-    assert_eq!(
-        Command::new(&forced).output().unwrap().status.code(),
-        Some(42)
-    );
+    assert_eq!(exit_code(&forced), Some(42));
     assert!(pulled(&forced), "-force_load did not pull every member");
 }
 
-/// `-map` must not be read as the ELF `-m <emulation>` flag.
-///
-/// The `-m<emulation>` prefix rule swallowed it, so asking for a link map
-/// failed the link with "unsupported emulation ap" — an error with no visible
-/// connection to what was asked for. bald writes no map yet; what it must do
-/// is consume the argument and link.
+/// `-map` is not the ELF `-m <emulation>` flag.
 #[test]
 fn map_flag_is_not_parsed_as_an_emulation() {
     if !have_tools() {
@@ -721,61 +411,19 @@ fn map_flag_is_not_parsed_as_an_emulation() {
     let o = t.cc("mapf.c", "int _start(void){ return 0; }\n");
     let mp = t.path("out.map");
     let mp_s = mp.display().to_string();
-    let (_exe, out) = t.link(&[&o], &["-map", &mp_s, "-static"]);
-    assert!(
-        out.status.success(),
-        "-map broke the link: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    t.link_ok(&[&o], &["-map", &mp_s, "-static"]);
 }
 
-/// `-ObjC` pulls archive members carrying Objective-C metadata.
-///
-/// A category adds methods to a class that already exists, so NOTHING refers
-/// to its member by symbol and ordinary archive extraction leaves it out. The
-/// program links cleanly and then dies at runtime on an unrecognised
-/// selector. `-ObjC` is how every Xcode project solves this, and bald
-/// accepted the flag and ignored it — the same silent no-op as -force_load,
-/// but on the option people actually reach for.
-///
-/// The member is recognised by SECTION (`__objc_*`, `__cfstring`) rather than
-/// by symbol, because having no referenced symbol is precisely the problem.
+/// `-ObjC` pulls archive members carrying Objective-C metadata, recognised by
+/// section since a category has no referenced symbol.
 #[test]
 fn objc_flag_pulls_category_members_from_an_archive() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
-    let objc = |name: &str, src: &str| -> PathBuf {
-        let s = t.path(name);
-        std::fs::write(&s, src).unwrap();
-        let o = s.with_extension("o");
-        let out = Command::new("clang")
-            .args([
-                "-target",
-                "arm64-apple-macos11",
-                "-isysroot",
-                &sdk,
-                "-fobjc-arc",
-                "-O1",
-                "-c",
-            ])
-            .arg(&s)
-            .arg("-o")
-            .arg(&o)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "clang: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        o
+    let objc = |name: &str, src: &str| {
+        t.cc_with(name, src, &["-isysroot", &sdk.path, "-fobjc-arc", "-O1"])
     };
     let cat = objc(
         "oc_cat.m",
@@ -784,18 +432,7 @@ fn objc_flag_pulls_category_members_from_an_archive() {
          @implementation NSString (Shout)\n\
          - (NSString *)shout { return [self uppercaseString]; }\n@end\n",
     );
-    let archive = t.path("libcat.a");
-    let ar = Command::new("ar")
-        .arg("rcs")
-        .arg(&archive)
-        .arg(&cat)
-        .output()
-        .unwrap();
-    assert!(
-        ar.status.success(),
-        "ar: {}",
-        String::from_utf8_lossy(&ar.stderr)
-    );
+    let archive = t.archive("libcat.a", &[&cat]);
     let m = objc(
         "oc_main.m",
         "#import <Foundation/Foundation.h>\n\
@@ -804,60 +441,29 @@ fn objc_flag_pulls_category_members_from_an_archive() {
            if (![[@\"ok\" shout] isEqualToString:@\"OK\"]) return 1;\n\
          } return 42; }\n",
     );
-    let libs = [
-        "-framework",
-        "Foundation",
-        "-lobjc",
-        "-lSystem",
-        "-L",
-        &format!("{sdk}/usr/lib"),
-        "-syslibroot",
-        &sdk,
-    ];
-    let args: Vec<&str> = ["-ObjC"]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (exe, out) = t.link_to("oc.out", &[&m, &archive], &args);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let exe = t.link_to_ok(
+        "oc.out",
+        &[&m, &archive],
+        &[
+            &["-ObjC", "-framework", "Foundation", "-lobjc"][..],
+            &sysroot_libs(&sdk),
+        ]
+        .concat(),
     );
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must run");
-    // Without -ObjC taking effect this aborts on an unrecognised selector,
-    // exactly as ld64 does when the flag is omitted.
+    // Without -ObjC this aborts on an unrecognised selector.
+    let result = run(&exe);
     assert_eq!(
-        run.status.code(),
+        result.status.code(),
         Some(42),
         "-ObjC did not pull the category member: {}",
-        String::from_utf8_lossy(&run.stderr)
+        String::from_utf8_lossy(&result.stderr)
     );
 }
 
 /// `-x` omits local symbols; without it they stay.
-///
-/// Part of an audit of the flags bald "accepts and ignores". Most of that
-/// list is genuinely cosmetic — `-no_deduplicate` asks for behaviour bald
-/// already has — but `-x` changes
-/// the output and was being dropped: on one link ld64 emitted 4 symbols where
-/// bald emitted 6. It matters more since bald started emitting local symbols
-/// at all, which it did not use to.
-///
-/// `-X` stays a no-op deliberately: it discards the compiler's TEMPORARY
-/// locals, and bald never emits those — `L`/`l`-prefixed names are filtered
-/// where the table is built.
 #[test]
 fn discard_all_omits_local_symbols() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
@@ -868,10 +474,8 @@ fn discard_all_omits_local_symbols() {
          int pub_fn(int x){ return helper(x) + tbl[x & 3]; }\n\
          int main(void){ return pub_fn(2) + 33; }\n",
     );
-    let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib")];
     let count_locals = |exe: &Path| -> usize {
-        let out = llvm_tool("llvm-nm").arg("-a").arg(exe).output().unwrap();
-        String::from_utf8_lossy(&out.stdout)
+        nm_with(&["-a"], exe)
             .lines()
             .filter(|l| {
                 let mut it = l.split_whitespace();
@@ -883,25 +487,12 @@ fn discard_all_omits_local_symbols() {
             })
             .count()
     };
-    let (plain, out) = t.link_to("dl_plain.out", &[&o], &libs);
-    assert!(
-        out.status.success(),
-        "plain: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let args: Vec<&str> = ["-x"].iter().copied().chain(libs.iter().copied()).collect();
-    let (stripped, out) = t.link_to("dl_x.out", &[&o], &args);
-    assert!(
-        out.status.success(),
-        "-x: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let plain = t.link_to_ok("dl_plain.out", &[&o], &sdk.libs());
+    let stripped = t.link_to_ok("dl_x.out", &[&o], &sdk.with(&["-x"]));
 
-    // Both must still run, and produce the same answer.
-    let a = Command::new(&plain).output().unwrap().status.code();
-    let b = Command::new(&stripped).output().unwrap().status.code();
+    let a = exit_code(&plain);
     assert_eq!(a, Some(42), "the plain link misbehaved");
-    assert_eq!(b, a, "-x changed what the program does");
+    assert_eq!(exit_code(&stripped), a, "-x changed what the program does");
 
     assert!(
         count_locals(&plain) > 0,
@@ -914,37 +505,19 @@ fn discard_all_omits_local_symbols() {
     );
 }
 
-/// Every flag bald "accepts and ignores" must actually be inert.
-///
-/// bald errors on any flag it does not know, so this list is an explicit
-/// opt-in: these are the ones a compiler driver passes that genuinely do not
-/// change what the linker produces. That is the right shape — without it no
-/// `cc`-driven link works at all — but the entries were judgement calls, and
-/// five of them turned out to be wrong across this branch (-rpath,
-/// -force_load, -all_load, -ObjC, -x, -dead_strip). Each linked cleanly and
-/// produced a program that was wrong at runtime.
-///
-/// So the claim is checked rather than asserted, with ld64 as the oracle: if
-/// adding the flag changes what LD64 produces, it is not inert, and bald
-/// silently dropping it is a divergence. Anything genuinely inert changes
-/// nothing for either linker.
+/// Every flag bald accepts and ignores must be inert, with ld64 as the
+/// oracle: if adding it changes what ld64 produces, it is not.
 #[test]
 fn ignored_flags_are_actually_inert() {
     if !can_execute_macho() {
         eprintln!("skipping: not a macOS arm64 host");
         return;
     }
-    if Command::new("ld64.lld")
-        .arg("--version")
-        .output()
-        .map(|o| !o.status.success())
-        .unwrap_or(true)
-    {
+    if !available("ld64.lld") {
         eprintln!("skipping: ld64.lld unavailable — inertness NOT checked");
         return;
     }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = Sdk::find() else {
         return;
     };
     let t = Md::new();
@@ -955,8 +528,6 @@ fn ignored_flags_are_actually_inert() {
          int main(void){ return pub_fn(14); }\n",
     );
 
-    // The flags bald accepts and discards, each with the reason it is
-    // believed inert. A flag that takes an argument is written with it.
     let claimed_inert: &[&[&str]] = &[
         &["-no_deduplicate"],                // bald does not deduplicate anyway
         &["-dynamic"],                       // the default bald already produces
@@ -965,28 +536,27 @@ fn ignored_flags_are_actually_inert() {
         &["-X"],                             // temporary locals bald never emits
     ];
 
-    // Fingerprint of what ld64 produced: how the program behaves, plus the
-    // shape of the symbol table. Raw bytes are too strict (timestamps, UUID).
+    // What ld64 produced: exit code and symbol count (bytes differ by UUID).
     let fingerprint = |extra: &[&str], tag: &str| -> Option<(Option<i32>, usize)> {
         let out = t.path(&format!("inert_{tag}"));
-        let mut argv: Vec<String> = vec![
-            "-arch".into(),
-            "arm64".into(),
-            "-platform_version".into(),
-            "macos".into(),
-            "11.0".into(),
-            "11.0".into(),
-            "-syslibroot".into(),
-            sdk.clone(),
-            "-o".into(),
-            out.display().to_string(),
-            o.display().to_string(),
-            "-lSystem".into(),
-            "-L".into(),
-            format!("{sdk}/usr/lib"),
-        ];
-        argv.extend(extra.iter().map(|s| s.to_string()));
-        let r = Command::new("ld64.lld").args(&argv).output().unwrap();
+        let r = Command::new("ld64.lld")
+            .args([
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+                "-syslibroot",
+                &sdk.path,
+                "-o",
+            ])
+            .arg(&out)
+            .arg(&o)
+            .args(sdk.libs())
+            .args(extra)
+            .output()
+            .unwrap();
         if !r.status.success() {
             return None; // ld64 does not take this spelling; nothing to compare
         }
@@ -1014,25 +584,11 @@ fn ignored_flags_are_actually_inert() {
     }
 }
 
-/// A `weak_import` symbol may be missing at runtime without the image
-/// failing to load.
-///
-/// bald marked no import weak — the field existed and was hardcoded false —
-/// so dyld treated every import as required. A program built against a
-/// library that later loses the symbol then does not start at all, where it
-/// should load, see a null address, and take its fallback path. That is the
-/// entire mechanism behind availability checks on macOS.
-///
-/// Tested by removing the symbol, which is the only way to observe it: with
-/// the symbol present a weak import and a strong one behave identically.
+/// A `weak_import` symbol may vanish from its dylib without the image
+/// failing to load; the fallback path runs instead.
 #[test]
 fn weak_import_tolerates_a_missing_symbol() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
@@ -1050,81 +606,49 @@ fn weak_import_tolerates_a_missing_symbol() {
            if (&maybe_gone) t += maybe_gone();\n\
            return t; }\n",
     );
-    let libs = [
-        "-lSystem",
-        "-L",
-        &format!("{sdk}/usr/lib"),
-        "-syslibroot",
-        &sdk,
-    ];
+    let libs = sysroot_libs(&sdk);
 
-    // The dylib keeps ONE install name across both builds, so the executable
-    // linked against the full one loads the slim one unchanged.
+    // One install name across both builds, so the executable loads either.
     let build_dylib = |obj: &Path, tag: &str| -> PathBuf {
-        let args: Vec<&str> = ["-dylib", "-install_name", "@rpath/libwi.dylib"]
-            .iter()
-            .copied()
-            .chain(libs.iter().copied())
-            .collect();
-        let (p, out) = t.link_to(&format!("libwi_{tag}.dylib"), &[obj], &args);
-        assert!(
-            out.status.success(),
-            "dylib {tag}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        p
+        t.link_to_ok(
+            &format!("libwi_{tag}.dylib"),
+            &[obj],
+            &[
+                &["-dylib", "-install_name", "@rpath/libwi.dylib"][..],
+                &libs,
+            ]
+            .concat(),
+        )
     };
     let full_dylib = build_dylib(&full, "full");
     let slim_dylib = build_dylib(&slim, "slim");
 
-    let exe_args: Vec<&str> = ["-rpath", "@executable_path"]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (exe, out) = t.link_to("wi.out", &[&m, &full_dylib], &exe_args);
-    assert!(
-        out.status.success(),
-        "exe: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let exe = t.link_to_ok(
+        "wi.out",
+        &[&m, &full_dylib],
+        &[&["-rpath", "@executable_path"][..], &libs].concat(),
     );
 
-    // dyld resolves @rpath/libwi.dylib next to the executable.
     let beside = exe.parent().unwrap().join("libwi.dylib");
     std::fs::copy(&full_dylib, &beside).unwrap();
-    let run = Command::new(&exe).output().expect("must run");
-    assert_eq!(run.status.code(), Some(42), "with the symbol present");
+    assert_eq!(exit_code(&exe), Some(42), "with the symbol present");
 
-    // Same executable, a library that no longer defines it.
     std::fs::copy(&slim_dylib, &beside).unwrap();
-    let run = Command::new(&exe).output().expect("must still run");
+    let result = run(&exe);
     assert_eq!(
-        run.status.code(),
+        result.status.code(),
         Some(37),
         "the symbol is gone: dyld should bind null and the fallback should run, \
          not refuse to load the image ({})",
-        String::from_utf8_lossy(&run.stderr)
+        String::from_utf8_lossy(&result.stderr)
     );
 }
 
-/// `-weak_library` / `-weak_framework`: the whole dependency may be absent.
-///
-/// The per-symbol version (`weak_import`) is not enough on its own. A
-/// framework that does not exist on an older system is missing ENTIRELY, and
-/// dyld refuses to load an image whose LC_LOAD_DYLIB names a file it cannot
-/// find. LC_LOAD_WEAK_DYLIB is what makes that survivable, with every symbol
-/// from the library binding to zero.
-///
-/// bald rejected `-weak_library` outright and quietly treated
-/// `-weak_framework` as a plain `-framework`, so neither half worked.
+/// `-weak_library` emits LC_LOAD_WEAK_DYLIB, so the whole dependency may be
+/// absent at runtime.
 #[test]
 fn weak_library_tolerates_a_missing_dylib() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
@@ -1134,98 +658,53 @@ fn weak_library_tolerates_a_missing_dylib() {
         "extern int opt_fn(void) __attribute__((weak_import));\n\
          int main(void){ return &opt_fn ? opt_fn() + 37 : 37; }\n",
     );
-    let libs = [
-        "-lSystem",
-        "-L",
-        &format!("{sdk}/usr/lib"),
-        "-syslibroot",
-        &sdk,
-    ];
-    let dargs: Vec<&str> = ["-dylib", "-install_name", "@rpath/libwl.dylib"]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (dylib, out) = t.link_to("libwl.dylib", &[&o], &dargs);
-    assert!(
-        out.status.success(),
-        "dylib: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let libs = sysroot_libs(&sdk);
+    let dylib = t.link_to_ok(
+        "libwl.dylib",
+        &[&o],
+        &[
+            &["-dylib", "-install_name", "@rpath/libwl.dylib"][..],
+            &libs,
+        ]
+        .concat(),
     );
 
     let dstr = dylib.display().to_string();
-    let eargs: Vec<&str> = ["-weak_library", &dstr, "-rpath", "@executable_path"]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (exe, out) = t.link_to("wl.out", &[&m], &eargs);
-    assert!(
-        out.status.success(),
-        "exe: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let exe = t.link_to_ok(
+        "wl.out",
+        &[&m],
+        &[
+            &["-weak_library", &dstr, "-rpath", "@executable_path"][..],
+            &libs,
+        ]
+        .concat(),
     );
 
-    // The command must be the WEAK one, or dyld will insist on the file.
-    let d = std::fs::read(&exe).unwrap();
-    let ncmds = u32::from_le_bytes(d[16..20].try_into().unwrap()) as usize;
-    let (mut off, mut weak) = (32usize, 0);
-    for _ in 0..ncmds {
-        let cmd = u32::from_le_bytes(d[off..off + 4].try_into().unwrap());
-        let sz = u32::from_le_bytes(d[off + 4..off + 8].try_into().unwrap()) as usize;
-        if cmd == (0x18 | 0x8000_0000) {
-            weak += 1;
-        }
-        off += sz;
-    }
+    let weak = load_commands(&std::fs::read(&exe).unwrap())
+        .iter()
+        .filter(|c| c.cmd == LC_LOAD_WEAK_DYLIB)
+        .count();
     assert_eq!(weak, 1, "expected one LC_LOAD_WEAK_DYLIB");
 
-    // The dylib is already beside the executable — both were linked into the
-    // same directory — so there is nothing to copy. (Copying it onto itself
-    // truncates the file, which reads exactly like the bug under test.)
-    assert_eq!(
-        Command::new(&exe).output().unwrap().status.code(),
-        Some(42),
-        "with the dylib"
-    );
+    // The dylib was linked into the same directory, so it is already beside
+    // the executable.
+    assert_eq!(exit_code(&exe), Some(42), "with the dylib");
 
-    // The point of the exercise: take it away entirely.
-    let hidden = t.path("libwl.dylib.hidden");
-    std::fs::rename(&dylib, &hidden).unwrap();
-    let run = Command::new(&exe).output().expect("must still run");
+    std::fs::rename(&dylib, t.path("libwl.dylib.hidden")).unwrap();
+    let result = run(&exe);
     assert_eq!(
-        run.status.code(),
+        result.status.code(),
         Some(37),
         "with the dylib GONE dyld should bind null and the fallback should run: {}",
-        String::from_utf8_lossy(&run.stderr)
+        String::from_utf8_lossy(&result.stderr)
     );
 }
 
-/// A thread-local defined in another image must be usable.
-///
-/// bald filled a `__thread_ptrs` slot only when the variable was defined in
-/// THIS image. An imported thread-local matched neither the globals nor the
-/// object-local table, so its slot stayed zero — and the code's own comment
-/// spells out the consequence: "dyld loads it, calls through it, and the
-/// process dies on the first access to that variable". It did: the program
-/// segfaulted.
-///
-/// The slot needs a BIND, not a rebase: there is no address in this image to
-/// write, and dyld resolves it to the descriptor in the defining image (whose
-/// export is flagged per-thread). The indirect-symbol entry names the import
-/// too, rather than claiming INDIRECT_SYMBOL_LOCAL.
-///
-/// ld64 refuses this link outright when the dylib does not advertise the
-/// symbol as thread-local, which is how the fault was localised to bald's
-/// EXECUTABLE rather than its dylib — both linkers' dylibs flag it correctly.
+/// A thread-local imported from a dylib gets a bound `__thread_ptrs` slot
+/// and works from a second thread too.
 #[test]
 fn thread_local_imported_from_a_dylib_works() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
@@ -1237,15 +716,9 @@ fn thread_local_imported_from_a_dylib_works() {
          void lib_set(int v){ lib_tls = v; lib_bss_tls = v * 2; }\n\
          int lib_get_bss(void){ return lib_bss_tls; }\n",
     );
-    // Both an initialised (__thread_data) and a zero (__thread_bss)
-    // thread-local, read and written from a second thread, so a slot that
-    // resolved to the wrong descriptor shows up as a wrong value rather than
-    // only as a crash.
+    // pthread is declared by hand: `cc` passes no -isysroot.
     let m = t.cc(
         "tls_main.c",
-        // pthread declared by hand: `t.cc` compiles with an explicit
-        // -target and no -isysroot, so the SDK headers are not on the
-        // include path. pthread_t is a pointer on macOS.
         "typedef void *pthread_t_;\n\
          extern int pthread_create(pthread_t_ *, void *, void *(*)(void *), void *);\n\
          extern int pthread_join(pthread_t_, void **);\n\
@@ -1269,80 +742,40 @@ fn thread_local_imported_from_a_dylib_works() {
            if (lib_tls != 11 || lib_get_bss() != 22) return 4;\n\
            return 42; }\n",
     );
-    let libs = [
-        "-lSystem",
-        "-L",
-        &format!("{sdk}/usr/lib"),
-        "-syslibroot",
-        &sdk,
-    ];
-    let dargs: Vec<&str> = ["-dylib", "-install_name", "@rpath/libtls.dylib"]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (dylib, out) = t.link_to("libtls.dylib", &[&lib], &dargs);
-    assert!(
-        out.status.success(),
-        "dylib: {}",
-        String::from_utf8_lossy(&out.stderr)
+    let libs = sysroot_libs(&sdk);
+    let dylib = t.link_to_ok(
+        "libtls.dylib",
+        &[&lib],
+        &[
+            &["-dylib", "-install_name", "@rpath/libtls.dylib"][..],
+            &libs,
+        ]
+        .concat(),
+    );
+    let exe = t.link_to_ok(
+        "tls.out",
+        &[&m, &dylib],
+        &[&["-rpath", "@executable_path"][..], &libs].concat(),
     );
 
-    let eargs: Vec<&str> = ["-rpath", "@executable_path"]
-        .iter()
-        .copied()
-        .chain(libs.iter().copied())
-        .collect();
-    let (exe, out) = t.link_to("tls.out", &[&m, &dylib], &eargs);
-    assert!(
-        out.status.success(),
-        "exe: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must run");
+    let result = run(&exe);
     assert_eq!(
-        run.status.code(),
+        result.status.code(),
         Some(42),
         "an imported thread-local misbehaved (1-4 = wrong value on the main \
          thread, 11-13 = wrong on the worker): {}",
-        String::from_utf8_lossy(&run.stderr)
+        String::from_utf8_lossy(&result.stderr)
     );
 }
 
-/// An extern UNSIGNED relocation must keep the addend held in its field.
-///
-/// Mach-O stores relocation addends IMPLICITLY, in the bytes being patched.
-/// bald handled that for section-based relocations and assumed extern ones
-/// always had an addend of zero, so `&symbol + N` through an extern reference
-/// linked as `&symbol`.
-///
-/// The consequence found in the wild was Swift: class metadata stores its
-/// rodata pointer as `rodata + 2`, the low bit being
-/// SWIFT_CLASS_IS_SWIFT_MASK — the flag saying "this is a Swift class".
-/// Losing the +2 left every Swift class looking like a plain Objective-C one,
-/// so `type(of:)` reported the mangled ObjC name (`_TtC1r6Widget` rather than
-/// `Widget`) and every dynamic cast to a protocol returned nil. Nothing
-/// warned; the metadata was otherwise perfectly formed.
-///
-/// This checks the arithmetic directly, so it fails for any addend rather
-/// than only the value Swift happens to use.
+/// An extern UNSIGNED relocation keeps the addend stored in its field (Swift
+/// class metadata stores `rodata + 2`).
 #[test]
 fn extern_unsigned_relocation_keeps_its_addend() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
-    // `target` is a global in another TU, so the reference is EXTERN, and the
-    // pointers carry non-zero addends — including a tagged one, which is the
-    // shape Swift's metadata uses.
     let a = t.cc("ad_a.c", "long target[4] = {10, 20, 30, 40};\n");
     let b = t.cc(
         "ad_b.c",
@@ -1357,58 +790,28 @@ fn extern_unsigned_relocation_keeps_its_addend() {
            if (*p_far != 40) return 4;\n\
            return 42; }\n",
     );
-    let (exe, out) = t.link(&[&a, &b], &["-lSystem", "-L", &format!("{sdk}/usr/lib")]);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must run");
+    let exe = t.link_ok(&[&a, &b], &sdk.libs());
     assert_eq!(
-        run.status.code(),
+        exit_code(&exe),
         Some(42),
         "an extern UNSIGNED relocation lost its addend (1 = the +2 tag, \
          2 = the +24 offset, 3/4 = the base pointer itself is wrong)"
     );
 }
 
-/// A chained bind's inline addend has only eight unsigned bits. Anything
-/// outside 0..=255 must move to the import table, and because that addend is
-/// attached to the import record, one symbol used with +300 and -8 needs two
-/// distinct records. Keeping one record per symbol truncated those pointers
-/// to +44 and +248 respectively; dyld loaded the image cleanly, but every
-/// consumer saw the wrong address.
+/// A chained bind's inline addend has eight unsigned bits; one symbol used
+/// with +300 and -8 needs two import records carrying the addends.
 #[test]
 fn chained_imports_preserve_wide_and_negative_addends() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
     let library = t.cc("wide-lib.c", "char target[1024] = { 7 };\n");
-    let libdir = format!("{sdk}/usr/lib");
-    let (dylib, link) = t.link_to(
+    let dylib = t.link_to_ok(
         "libwide.dylib",
         &[&library],
-        &[
-            "-dylib",
-            "-install_name",
-            "@rpath/libwide.dylib",
-            "-lSystem",
-            "-L",
-            &libdir,
-        ],
-    );
-    assert!(
-        link.status.success(),
-        "bald dylib: {}",
-        String::from_utf8_lossy(&link.stderr)
+        &sdk.with(&["-dylib", "-install_name", "@rpath/libwide.dylib"]),
     );
 
     let main = t.cc(
@@ -1427,15 +830,9 @@ fn chained_imports_preserve_wide_and_negative_addends() {
          }\n",
     );
     let rpath = t.dir.path().display().to_string();
-    let common = ["-rpath", &rpath, "-lSystem", "-L", &libdir];
-    let (exe, link) = t.link_to("wide", &[&main, &dylib], &common);
-    assert!(
-        link.status.success(),
-        "bald executable: {}",
-        String::from_utf8_lossy(&link.stderr)
-    );
+    let exe = t.link_to_ok("wide", &[&main, &dylib], &sdk.with(&["-rpath", &rpath]));
     assert_eq!(
-        Command::new(&exe).status().unwrap().code(),
+        exit_code(&exe),
         Some(42),
         "chained import addend was truncated"
     );
@@ -1445,16 +842,12 @@ fn chained_imports_preserve_wide_and_negative_addends() {
         "wide import addends are not represented in the fixup table:\n{fixups}"
     );
 
-    let no_chains: Vec<&str> = std::iter::once("-no_fixup_chains")
-        .chain(common.iter().copied())
-        .collect();
-    let (exe, link) = t.link_to("wide-classic", &[&main, &dylib], &no_chains);
-    assert!(
-        link.status.success(),
-        "bald -no_fixup_chains: {}",
-        String::from_utf8_lossy(&link.stderr)
+    let exe = t.link_to_ok(
+        "wide-classic",
+        &[&main, &dylib],
+        &sdk.with(&["-no_fixup_chains", "-rpath", &rpath]),
     );
-    assert_eq!(Command::new(&exe).status().unwrap().code(), Some(42));
+    assert_eq!(exit_code(&exe), Some(42));
 }
 
 #[test]
@@ -1590,11 +983,7 @@ fn mixed_lto_weak_definitions_follow_native_link_order() {
         return;
     }
     let t = Md::new();
-    let stage = t.path("linker");
-    std::fs::create_dir(&stage).unwrap();
-    for name in ["ld", "ld.lld"] {
-        make_file_link(env!("CARGO_BIN_EXE_bald"), stage.join(name)).unwrap();
-    }
+    let stage = t.linker_stage("linker");
     let run = |c: &mut Command| {
         let out = c.output().unwrap();
         assert!(out.status.success(), "{out:?}");
