@@ -69,11 +69,25 @@ struct Cluster {
 
 impl Cluster {
     fn density(&self) -> f64 {
-        if self.size == 0 {
-            return 0.0;
-        }
-        self.weight as f64 / self.size as f64
+        density(self.weight, self.size)
     }
+}
+
+fn density(weight: u64, size: u64) -> f64 {
+    if size == 0 {
+        return 0.0;
+    }
+    weight as f64 / size as f64
+}
+
+/// Sort `nodes` densest cluster first, ties by node index.
+fn sort_densest_first(clusters: &[Cluster], nodes: &mut [NodeId]) {
+    nodes.sort_by(|&a, &b| {
+        clusters[b.index()]
+            .density()
+            .total_cmp(&clusters[a.index()].density())
+            .then(a.cmp(&b))
+    });
 }
 
 /// Order `sizes.len()` nodes by the call graph. Returns the node indices of
@@ -138,12 +152,7 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         .map(NodeId::from_usize_unchecked)
         .filter(|&node| !clusters[node.index()].merged)
         .collect();
-    order.sort_by(|&a, &b| {
-        clusters[b.index()]
-            .density()
-            .total_cmp(&clusters[a.index()].density())
-            .then(a.cmp(&b))
-    });
+    sort_densest_first(&clusters, &mut order);
 
     for &node in &order {
         let this = find(&mut leader, node);
@@ -170,11 +179,7 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
         if size > MAX_CLUSTER_SIZE {
             continue;
         }
-        let new_density = if size == 0 {
-            0.0
-        } else {
-            weight_sum as f64 / size as f64
-        };
+        let new_density = density(weight_sum, size);
         let parts = clusters[pred.index()]
             .density()
             .max(clusters[this.index()].density());
@@ -198,12 +203,7 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
             !clusters[node.index()].merged && !clusters[node.index()].members.is_empty()
         })
         .collect();
-    live.sort_by(|&a, &b| {
-        clusters[b.index()]
-            .density()
-            .total_cmp(&clusters[a.index()].density())
-            .then(a.cmp(&b))
-    });
+    sort_densest_first(&clusters, &mut live);
     let mut out = Vec::new();
     for c in live {
         out.extend_from_slice(&clusters[c.index()].members);
@@ -336,22 +336,22 @@ mod tests {
         ];
         assert_eq!(sort(&sizes, &edges), ids(&[0, 1]));
     }
-}
 
-#[test]
-fn maximum_profile_weights_do_not_overflow() {
-    let nodes: Vec<_> = (0..3).map(NodeId::from_usize_unchecked).collect();
-    let edges = [
-        Edge {
-            from: nodes[0],
-            to: nodes[1],
-            weight: u64::MAX,
-        },
-        Edge {
-            from: nodes[1],
-            to: nodes[2],
-            weight: u64::MAX,
-        },
-    ];
-    assert_eq!(sort(&[16, 16, 16], &edges), nodes);
+    #[test]
+    fn maximum_profile_weights_do_not_overflow() {
+        let nodes = ids(&[0, 1, 2]);
+        let edges = [
+            Edge {
+                from: nodes[0],
+                to: nodes[1],
+                weight: u64::MAX,
+            },
+            Edge {
+                from: nodes[1],
+                to: nodes[2],
+                weight: u64::MAX,
+            },
+        ];
+        assert_eq!(sort(&[16, 16, 16], &edges), nodes);
+    }
 }
