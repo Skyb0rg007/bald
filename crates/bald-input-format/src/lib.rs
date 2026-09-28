@@ -4,8 +4,7 @@ use bald_args_common::{Input, InputKind};
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
 use bald_input_archive as archive;
-#[cfg(test)]
-use bald_macho as macho;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use bald_elf::Arch as ElfArch;
@@ -195,11 +194,9 @@ fn detect_inner<'input>(
                 return Detection::Unreadable(UnreadableInput { path, source });
             }
         };
-        use std::io::Read;
-        // COFF needs 20 bytes; Mach-O, fat, ELF, bitcode and ar need at most
-        // eight. One read replaces the old Mach-O and COFF reads.
-        // Bigobj's distinguishing class ID extends beyond the ordinary
-        // 20-byte COFF header. Read the complete largest supported header.
+        // Mach-O, fat, ELF, bitcode and ar need at most eight bytes and COFF
+        // 20, but bigobj's distinguishing class ID extends beyond that: read
+        // the largest supported header.
         let mut header = [0u8; 56];
         let n = match file.read(&mut header) {
             Ok(n) => n,
@@ -250,6 +247,7 @@ fn detect_inner<'input>(
 #[cfg(test)]
 mod input_format_tests {
     use super::*;
+    use bald_macho as macho;
 
     #[test]
     fn elf_arch_hint_respects_byte_order_and_truncated_headers() {
@@ -290,11 +288,10 @@ mod input_format_tests {
             };
             std::fs::write(&path, data).unwrap();
             let path_arg = path.display().to_string();
-            let std::ops::ControlFlow::Continue(args) =
-                bald_args::parse([path_arg.as_str()].into_iter()).unwrap()
-            else {
-                unreachable!()
-            };
+            let args = bald_args::parse([path_arg.as_str()].into_iter())
+                .unwrap()
+                .continue_value()
+                .unwrap();
             let (detection, arch) = detect_with_elf_arch(&args.common.inputs, &[]);
             assert!(matches!(detection, Detection::Recognized(InputFormat::Elf)));
             assert_eq!(arch, Some(ElfArch::Riscv64));
@@ -377,13 +374,12 @@ mod input_format_tests {
         let definition = dir.path().join("exports.DEF");
         std::fs::write(&definition, "EXPORTS forwarded=KERNEL32.Sleep\n").unwrap();
         let def_arg = definition.display().to_string();
-        let std::ops::ControlFlow::Continue(args) =
-            bald_args::parse([def_arg.as_str()].into_iter()).unwrap()
-        else {
-            unreachable!()
-        };
+        let args = bald_args::parse([def_arg.as_str()].into_iter())
+            .unwrap()
+            .continue_value()
+            .unwrap();
         assert!(matches!(
-            detect(&args.common.inputs, &args.pe.definitions,),
+            detect(&args.common.inputs, &args.pe.definitions),
             Detection::Recognized(InputFormat::Coff)
         ));
 
@@ -392,13 +388,12 @@ mod input_format_tests {
         coff_header[..2].copy_from_slice(&bald_coff_types::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         std::fs::write(&object, coff_header).unwrap();
         let object_arg = object.display().to_string();
-        let std::ops::ControlFlow::Continue(args) =
-            bald_args::parse([def_arg.as_str(), object_arg.as_str()].into_iter()).unwrap()
-        else {
-            unreachable!()
-        };
+        let args = bald_args::parse([def_arg.as_str(), object_arg.as_str()].into_iter())
+            .unwrap()
+            .continue_value()
+            .unwrap();
         assert!(matches!(
-            detect(&args.common.inputs, &args.pe.definitions,),
+            detect(&args.common.inputs, &args.pe.definitions),
             Detection::Recognized(InputFormat::Coff)
         ));
     }
@@ -409,11 +404,10 @@ mod input_format_tests {
         let unknown = dir.path().join("script.ld");
         std::fs::write(&unknown, "SECTIONS {}\n").unwrap();
         let unknown_arg = unknown.display().to_string();
-        let std::ops::ControlFlow::Continue(args) =
-            bald_args::parse([unknown_arg.as_str()].into_iter()).unwrap()
-        else {
-            unreachable!()
-        };
+        let args = bald_args::parse([unknown_arg.as_str()].into_iter())
+            .unwrap()
+            .continue_value()
+            .unwrap();
         assert!(matches!(
             detect(&args.common.inputs, &[]),
             Detection::Unknown { path: Some(path) } if path == unknown
@@ -422,11 +416,10 @@ mod input_format_tests {
         let bitcode = dir.path().join("input.bc");
         std::fs::write(&bitcode, b"BC\xc0\xde").unwrap();
         let bitcode_arg = bitcode.display().to_string();
-        let std::ops::ControlFlow::Continue(args) =
-            bald_args::parse([bitcode_arg.as_str()].into_iter()).unwrap()
-        else {
-            unreachable!()
-        };
+        let args = bald_args::parse([bitcode_arg.as_str()].into_iter())
+            .unwrap()
+            .continue_value()
+            .unwrap();
         assert!(matches!(
             detect(&args.common.inputs, &[]),
             Detection::AmbiguousBitcode { path } if path == bitcode
@@ -434,11 +427,10 @@ mod input_format_tests {
 
         let missing = dir.path().join("missing.o");
         let missing_arg = missing.display().to_string();
-        let std::ops::ControlFlow::Continue(args) =
-            bald_args::parse([missing_arg.as_str()].into_iter()).unwrap()
-        else {
-            unreachable!()
-        };
+        let args = bald_args::parse([missing_arg.as_str()].into_iter())
+            .unwrap()
+            .continue_value()
+            .unwrap();
         assert!(matches!(
             detect(&args.common.inputs, &[]),
             Detection::Unreadable(error) if error.path() == missing
