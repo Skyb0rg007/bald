@@ -62,6 +62,10 @@ def write_if_changed(path: Path, contents: str) -> None:
     path.write_bytes(encoded)
 
 
+def stale(output: Path, source: Path) -> bool:
+    return not output.is_file() or output.stat().st_mtime_ns < source.stat().st_mtime_ns
+
+
 def compile_one(command: tuple[str, ...]) -> None:
     completed = subprocess.run(command, stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE, text=True)
@@ -138,7 +142,7 @@ def prepare_cpp(base: Path, jobs: int) -> list[dict]:
         source = directory / f"unit{index:05d}.cpp"
         obj = directory / f"unit{index:05d}.o"
         write_if_changed(source, cpp_source(index, CPP_UNITS, CPP_ROUTINES))
-        if not obj.is_file() or obj.stat().st_mtime_ns < source.stat().st_mtime_ns:
+        if stale(obj, source):
             commands.append(("g++", "-c", "-O2", "-g", "-fno-exceptions",
                              "-fno-rtti", "-fno-stack-protector", str(source), "-o", str(obj)))
     start = directory / "start.cpp"
@@ -158,7 +162,7 @@ def prepare_cpp(base: Path, jobs: int) -> list[dict]:
     ]
     write_if_changed(start, "\n".join(calls) + "\n")
     start_obj = directory / "start.o"
-    if not start_obj.is_file() or start_obj.stat().st_mtime_ns < start.stat().st_mtime_ns:
+    if stale(start_obj, start):
         commands.append(("g++", "-c", "-O2", "-g", "-fno-exceptions", "-fno-rtti",
                          "-fno-stack-protector", str(start), "-o", str(start_obj)))
     score = directory / "score.cpp"
@@ -174,7 +178,7 @@ extern "C" unsigned score(void) {{
 """
     write_if_changed(score, score_text)
     score_obj = directory / "score.o"
-    if not score_obj.is_file() or score_obj.stat().st_mtime_ns < score.stat().st_mtime_ns:
+    if stale(score_obj, score):
         commands.append(("g++", "-c", "-O2", "-g", "-fPIC", "-fno-exceptions", "-fno-rtti",
                          "-fno-stack-protector", str(score), "-o", str(score_obj)))
     compile_many(commands, jobs, "C++ monolith and SDK")
@@ -216,87 +220,44 @@ def dso_source(index: int, exports: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-def prepare_dso(base: Path, jobs: int) -> dict:
-    directory = base / "shared-registry"
+def prepare_registry_dso(base: Path, jobs: int, *, name: str, label: str, stem: str,
+                         units: int, exports: int, soname: str) -> dict:
+    """A DSO of ``units`` objects exporting ``exports`` functions each."""
+    directory = base / name
     directory.mkdir(parents=True, exist_ok=True)
     commands: list[tuple[str, ...]] = []
-    for index in range(DSO_UNITS):
-        source = directory / f"unit{index:05d}.c"
-        obj = directory / f"unit{index:05d}.o"
-        write_if_changed(source, dso_source(index, DSO_EXPORTS))
-        if not obj.is_file() or obj.stat().st_mtime_ns < source.stat().st_mtime_ns:
+    for index in range(units):
+        source = directory / f"{stem}{index:05d}.c"
+        obj = directory / f"{stem}{index:05d}.o"
+        write_if_changed(source, dso_source(index, exports))
+        if stale(obj, source):
             commands.append(("cc", "-c", "-O2", "-fPIC", "-fno-asynchronous-unwind-tables",
                              str(source), "-o", str(obj)))
     score_source = directory / "score.c"
     score_lines = [
-        *[f"unsigned registry_unit_{i:05d}_operation_0(unsigned);" for i in range(DSO_UNITS)],
+        *[f"unsigned registry_unit_{i:05d}_operation_0(unsigned);" for i in range(units)],
         "unsigned score(void) {",
         "  unsigned value = 11u;",
-        *[f"  value = registry_unit_{i:05d}_operation_0(value);" for i in range(DSO_UNITS)],
+        *[f"  value = registry_unit_{i:05d}_operation_0(value);" for i in range(units)],
         "  return value;",
         "}",
     ]
     write_if_changed(score_source, "\n".join(score_lines) + "\n")
     score_obj = directory / "score.o"
-    if not score_obj.is_file() or score_obj.stat().st_mtime_ns < score_source.stat().st_mtime_ns:
+    if stale(score_obj, score_source):
         commands.append(("cc", "-c", "-O2", "-fPIC", "-fno-asynchronous-unwind-tables",
                          str(score_source), "-o", str(score_obj)))
-    compile_many(commands, jobs, "shared registry")
+    compile_many(commands, jobs, label)
     expected = 11
-    for index in range(DSO_UNITS):
-        expected = (expected * 33 + index * DSO_EXPORTS + 11) & 0xFFFFFFFF
-    objects = [score_obj] + [directory / f"unit{i:05d}.o" for i in range(DSO_UNITS)]
-    response = directory / "link.rsp"
-    args = [str(p) for p in objects] + ["-shared", "-soname", "libregistry.so", "-z", "now"]
-    write_if_changed(response, "\n".join(shlex.quote(a) for a in args) + "\n")
-    return {
-        "name": "shared-registry",
-        "cwd": directory,
-        "args": (f"@{response}",),
-        "verify": ("dso", expected),
-        "needs_entry": False,
-        "inputs": objects,
-    }
-
-
-def prepare_mega_dso(base: Path, jobs: int) -> dict:
-    directory = base / "generated-api-server"
-    directory.mkdir(parents=True, exist_ok=True)
-    commands: list[tuple[str, ...]] = []
-    for index in range(MEGA_DSO_UNITS):
-        source = directory / f"endpoint{index:05d}.c"
-        obj = directory / f"endpoint{index:05d}.o"
-        write_if_changed(source, dso_source(index, MEGA_DSO_EXPORTS))
-        if not obj.is_file() or obj.stat().st_mtime_ns < source.stat().st_mtime_ns:
-            commands.append(("cc", "-c", "-O2", "-fPIC", "-fno-asynchronous-unwind-tables",
-                             str(source), "-o", str(obj)))
-    score_source = directory / "score.c"
-    score_lines = [
-        *[f"unsigned registry_unit_{i:05d}_operation_0(unsigned);"
-          for i in range(MEGA_DSO_UNITS)],
-        "unsigned score(void) {",
-        "  unsigned value = 11u;",
-        *[f"  value = registry_unit_{i:05d}_operation_0(value);"
-          for i in range(MEGA_DSO_UNITS)],
-        "  return value;",
-        "}",
-    ]
-    write_if_changed(score_source, "\n".join(score_lines) + "\n")
-    score_obj = directory / "score.o"
-    if not score_obj.is_file() or score_obj.stat().st_mtime_ns < score_source.stat().st_mtime_ns:
-        commands.append(("cc", "-c", "-O2", "-fPIC", "-fno-asynchronous-unwind-tables",
-                         str(score_source), "-o", str(score_obj)))
-    compile_many(commands, jobs, "generated API server")
-    expected = 11
-    for index in range(MEGA_DSO_UNITS):
-        expected = (expected * 33 + index * MEGA_DSO_EXPORTS + 11) & 0xFFFFFFFF
-    objects = [score_obj] + [directory / f"endpoint{i:05d}.o" for i in range(MEGA_DSO_UNITS)]
+    for index in range(units):
+        expected = (expected * 33 + index * exports + 11) & 0xFFFFFFFF
+    objects = [score_obj] + [directory / f"{stem}{i:05d}.o" for i in range(units)]
     response = directory / "link.rsp"
     link_args = [str(p) for p in objects] + [
-        "-shared", "-soname", "libgenerated-api-server.so", "-z", "now"]
+        "-shared", "-soname", soname, "-z", "now"]
     write_if_changed(response, "\n".join(shlex.quote(a) for a in link_args) + "\n")
     return {
-        "name": "generated-api-server",
+        "name": name,
         "cwd": directory,
         "args": (f"@{response}",),
         "verify": ("dso", expected),
@@ -324,7 +285,7 @@ def prepare_api_consumer(base: Path, jobs: int) -> dict:
     missing = [path for path in endpoint_objects if not path.is_file()]
     if missing:
         raise RuntimeError(
-            "generated API consumer requires prepare_mega_dso first; "
+            "generated API consumer requires the generated API server first; "
             f"missing {len(missing)} endpoint objects"
         )
 
@@ -336,7 +297,7 @@ def prepare_api_consumer(base: Path, jobs: int) -> dict:
     )
     state_obj = directory / "provider-state.o"
     commands: list[tuple[str, ...]] = []
-    if not state_obj.is_file() or state_obj.stat().st_mtime_ns < state_source.stat().st_mtime_ns:
+    if stale(state_obj, state_source):
         commands.append((
             "cc", "-c", "-O2", "-fPIC", "-fno-asynchronous-unwind-tables",
             str(state_source), "-o", str(state_obj),
@@ -361,7 +322,7 @@ def prepare_api_consumer(base: Path, jobs: int) -> dict:
     ]
     write_if_changed(consumer_source, "\n".join(consumer_lines) + "\n")
     consumer_obj = directory / "consumer.o"
-    if not consumer_obj.is_file() or consumer_obj.stat().st_mtime_ns < consumer_source.stat().st_mtime_ns:
+    if stale(consumer_obj, consumer_source):
         commands.append((
             "cc", "-c", "-O1", "-fPIC", "-fno-asynchronous-unwind-tables",
             str(consumer_source), "-o", str(consumer_obj),
@@ -433,7 +394,7 @@ def prepare_archive(base: Path, jobs: int) -> dict:
         source = directory / f"member{index:05d}.c"
         obj = directory / f"member{index:05d}.o"
         write_if_changed(source, archive_source(index, ARCHIVE_MEMBERS))
-        if not obj.is_file() or obj.stat().st_mtime_ns < source.stat().st_mtime_ns:
+        if stale(obj, source):
             commands.append(("cc", "-c", "-O2", "-fno-asynchronous-unwind-tables",
                              str(source), "-o", str(obj)))
     start = directory / "start.c"
@@ -446,7 +407,7 @@ void _start(void) {
 """
     write_if_changed(start, start_text)
     start_obj = directory / "start.o"
-    if not start_obj.is_file() or start_obj.stat().st_mtime_ns < start.stat().st_mtime_ns:
+    if stale(start_obj, start):
         commands.append(("cc", "-c", "-O2", "-fno-asynchronous-unwind-tables",
                          str(start), "-o", str(start_obj)))
     compile_many(commands, jobs, "archive service")
@@ -480,7 +441,7 @@ def prepare_vendor_sdk(base: Path, jobs: int) -> dict:
             f"unsigned vendor_sdk_component_{index:05d}(unsigned x) "
             f"{{ return x * 33u + {index + 7}u; }}\n")
         write_if_changed(source, source_text)
-        if not obj.is_file() or obj.stat().st_mtime_ns < source.stat().st_mtime_ns:
+        if stale(obj, source):
             commands.append(("cc", "-c", "-O2", "-fno-asynchronous-unwind-tables",
                              str(source), "-o", str(obj)))
     selected = list(range(0, VENDOR_SDK_MEMBERS, VENDOR_SDK_SELECTION_STRIDE))
@@ -497,7 +458,7 @@ def prepare_vendor_sdk(base: Path, jobs: int) -> dict:
     ]
     write_if_changed(start, "\n".join(start_lines) + "\n")
     start_obj = directory / "start.o"
-    if not start_obj.is_file() or start_obj.stat().st_mtime_ns < start.stat().st_mtime_ns:
+    if stale(start_obj, start):
         commands.append(("cc", "-c", "-O2", "-fno-asynchronous-unwind-tables",
                          str(start), "-o", str(start_obj)))
     compile_many(commands, jobs, "vendor SDK")
@@ -614,10 +575,15 @@ def main() -> int:
                 "use a new --corpus")
     write_if_changed(manifest_path, json.dumps(manifest, indent=2) + "\n")
 
-    mega_dso = prepare_mega_dso(args.corpus, args.jobs)
+    mega_dso = prepare_registry_dso(
+        args.corpus, args.jobs, name="generated-api-server", label="generated API server",
+        stem="endpoint", units=MEGA_DSO_UNITS, exports=MEGA_DSO_EXPORTS,
+        soname="libgenerated-api-server.so")
     workloads = [
         *prepare_cpp(args.corpus, args.jobs),
-        prepare_dso(args.corpus, args.jobs),
+        prepare_registry_dso(args.corpus, args.jobs, name="shared-registry",
+                             label="shared registry", stem="unit", units=DSO_UNITS,
+                             exports=DSO_EXPORTS, soname="libregistry.so"),
         mega_dso,
         prepare_api_consumer(args.corpus, args.jobs),
         prepare_archive(args.corpus, args.jobs),
