@@ -69,6 +69,33 @@ impl Ppc {
         path
     }
 
+    /// Compile `-O2` C or assembly to the object beside its source.
+    fn object(&self, src: &Path, flags: &[&str]) -> PathBuf {
+        let obj = src.with_extension("o");
+        let output = Command::new(GCC)
+            .args(["-O2", "-c", "-o"])
+            .arg(&obj)
+            .arg(src)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        obj
+    }
+    /// Run bald itself.
+    fn bald(&self, args: &[&str], output: &Path, inputs: &[&Path]) -> std::process::Output {
+        Command::new(bald_test_support_base::bald_executable())
+            .args(args)
+            .arg("-o")
+            .arg(output)
+            .args(inputs)
+            .output()
+            .unwrap()
+    }
     /// Compile and link with bald as the driver's `ld`.
     fn build(&self, out: &str, driver: &str, args: &[&str], inputs: &[&Path]) -> PathBuf {
         self.build_with(Some(&self.bdir), out, driver, args, inputs)
@@ -496,27 +523,10 @@ fn relocatable_output_links_again_with_bald_and_gnu_ld() {
     let Some(p) = setup() else { return };
     let lib_src = p.write("tlslib.c", TLS_LIB);
     let main_src = p.write("tlsmain.c", TLS_MAIN);
-    let compile = |src: &Path, out: &str| {
-        let obj = p.t.path(out);
-        let output = Command::new(GCC)
-            .args(["-O2", "-fPIC", "-c", "-o"])
-            .arg(&obj)
-            .arg(src)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        obj
-    };
-    let a = compile(&main_src, "tlsmain.o");
-    let b = compile(&lib_src, "tlslib.o");
+    let a = p.object(&main_src, &["-fPIC"]);
+    let b = p.object(&lib_src, &["-fPIC"]);
     let combined = p.t.path("combined.o");
-    let output = Command::new(bald_test_support_base::bald_executable())
-        .args(["-r", "-o"])
-        .arg(&combined)
-        .arg(&a)
-        .arg(&b)
-        .output()
-        .unwrap();
+    let output = p.bald(&["-r"], &combined, &[&a, &b]);
     assert!(
         output.status.success(),
         "{}",
@@ -656,24 +666,12 @@ fn dynamic_relocations_match_gnu_ld() {
 fn elfv1_objects_are_refused() {
     let Some(p) = setup() else { return };
     let src = p.write("v1.c", "int f(void) { return 1; }\n");
-    let obj = p.t.path("v1.o");
-    let output = Command::new(GCC)
-        .args(["-O2", "-c", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
+    let obj = p.object(&src, &[]);
     let mut bytes = std::fs::read(&obj).unwrap();
     // e_flags sits at 48 in a 64-bit header; 1 says ELFv1.
     bytes[48..52].copy_from_slice(&1u32.to_le_bytes());
     std::fs::write(&obj, bytes).unwrap();
-    let output = Command::new(bald_test_support_base::bald_executable())
-        .args(["-r", "-o"])
-        .arg(p.t.path("out.o"))
-        .arg(&obj)
-        .output()
-        .unwrap();
+    let output = p.bald(&["-r"], &p.t.path("out.o"), &[&obj]);
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("ELFv1"),
@@ -744,23 +742,8 @@ fn power10_and_toc_code_interwork() {
         eprintln!("skipping: {} has no Power10 model", p.qemu);
         return;
     }
-    let compile = |name: &str, source: &str, flags: &[&str]| {
-        let src = p.write(name, source);
-        let obj = src.with_extension("o");
-        let output = Command::new(GCC)
-            .args(["-O2", "-c", "-o"])
-            .arg(&obj)
-            .arg(&src)
-            .args(flags)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        obj
-    };
+    let compile =
+        |name: &str, source: &str, flags: &[&str]| p.object(&p.write(name, source), flags);
     let p10 = compile(
         "p10part.c",
         r#"
@@ -811,21 +794,7 @@ fn power10_calls_through_the_plt_bind_to_the_global_entry() {
         return;
     }
     let compile = |name: &str, source: &str, flags: &[&str]| {
-        let src = p.write(name, source);
-        let obj = src.with_extension("o");
-        let output = Command::new(GCC)
-            .args(["-O2", "-fPIC", "-c", "-o"])
-            .arg(&obj)
-            .arg(&src)
-            .args(flags)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        obj
+        p.object(&p.write(name, source), &[&["-fPIC"], flags].concat())
     };
     let p10 = compile(
         "mt_p10.c",
@@ -866,23 +835,8 @@ fn power10_and_toc_code_interwork_across_forty_megabytes() {
         eprintln!("skipping: {} has no Power10 model", p.qemu);
         return;
     }
-    let compile = |name: &str, source: &str, flags: &[&str]| {
-        let src = p.write(name, source);
-        let obj = src.with_extension("o");
-        let output = Command::new(GCC)
-            .args(["-O2", "-c", "-o"])
-            .arg(&obj)
-            .arg(&src)
-            .args(flags)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        obj
-    };
+    let compile =
+        |name: &str, source: &str, flags: &[&str]| p.object(&p.write(name, source), flags);
     let p10 = compile(
         "p10far.c",
         r#"
@@ -968,32 +922,9 @@ fn range_extension_thunks_bridge_far_calls() {
 fn static_pie_relocates_itself_and_emit_relocs_keeps_relocations() {
     let Some(p) = setup() else { return };
     let src = p.write("spie.c", SPIE);
-    let obj = p.t.path("spie.o");
-    let output = Command::new(GCC)
-        .args([
-            "-O2",
-            "-fPIE",
-            "-fno-stack-protector",
-            "-nostdlib",
-            "-c",
-            "-o",
-        ])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let obj = p.object(&src, &["-fPIE", "-fno-stack-protector", "-nostdlib"]);
     let exe = p.t.path("spie");
-    let output = Command::new(bald_test_support_base::bald_executable())
-        .args(["-static", "-pie", "--no-dynamic-linker", "-o"])
-        .arg(&exe)
-        .arg(&obj)
-        .output()
-        .unwrap();
+    let output = p.bald(&["-static", "-pie", "--no-dynamic-linker"], &exe, &[&obj]);
     assert!(
         output.status.success(),
         "{}",
