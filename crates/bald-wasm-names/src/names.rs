@@ -21,6 +21,12 @@ impl<'input> NameEntry<Vec<Cow<'input, str>>> for Entry {
     }
 }
 
+/// Shard selection for a power-of-two shard count.
+#[inline]
+fn shard(hash: u64, count: usize) -> usize {
+    (hash >> 32) as usize & (count - 1)
+}
+
 #[derive(Clone)]
 enum Tables {
     Single(HashTable<Entry>),
@@ -35,10 +41,7 @@ impl Tables {
     fn for_hash(&mut self, hash: u64) -> &mut HashTable<Entry> {
         match self {
             Self::Single(table) => table,
-            Self::Sharded(tables) => {
-                let shard = (hash >> 32) as usize & (tables.len() - 1);
-                &mut tables[shard]
-            }
+            Self::Sharded(tables) => &mut tables[shard(hash, tables.len())],
         }
     }
     fn reserve(&mut self, additional: usize) {
@@ -81,8 +84,7 @@ impl<'input> Names<'input> {
                         .collect();
                     for (offset, name) in names.iter().enumerate() {
                         let hash = bald_name_table::hash_bytes(name.as_bytes());
-                        buckets[(hash >> 32) as usize & (count - 1)]
-                            .push((hash, chunk * 8192 + offset));
+                        buckets[shard(hash, count)].push((hash, chunk * 8192 + offset));
                     }
                     buckets
                 })
@@ -129,40 +131,32 @@ impl<'input> Names<'input> {
             }
             tables.push(table);
         }
-        if unique {
-            // No alias changed an input position. Table IDs are already dense
-            // and final, so no compaction or additional worker join is needed.
-            return (
-                Self {
-                    table: Tables::Sharded(tables.into_boxed_slice()),
-                    values,
-                },
-                aliases,
-            );
+        // Without aliases, table IDs are already dense and final.
+        if !unique {
+            let mut index = 0;
+            let mut next = 0;
+            values.retain(|_| {
+                let canonical = aliases[index];
+                debug_assert!(canonical <= index);
+                let first = canonical == index;
+                aliases[index] = if first {
+                    let id = next;
+                    next += 1;
+                    id
+                } else {
+                    aliases[canonical]
+                };
+                index += 1;
+                first
+            });
+            pool.install(|| {
+                tables.par_iter_mut().for_each(|table| {
+                    for entry in table.iter_mut() {
+                        entry.id = aliases[entry.id];
+                    }
+                })
+            });
         }
-        let mut index = 0;
-        let mut next = 0;
-        values.retain(|_| {
-            let canonical = aliases[index];
-            debug_assert!(canonical <= index);
-            let first = canonical == index;
-            aliases[index] = if first {
-                let id = next;
-                next += 1;
-                id
-            } else {
-                aliases[canonical]
-            };
-            index += 1;
-            first
-        });
-        pool.install(|| {
-            tables.par_iter_mut().for_each(|table| {
-                for entry in table.iter_mut() {
-                    entry.id = aliases[entry.id];
-                }
-            })
-        });
         (
             Self {
                 table: Tables::Sharded(tables.into_boxed_slice()),
@@ -183,7 +177,7 @@ impl<'input> Names<'input> {
         let hash = bald_name_table::hash_bytes(name.as_bytes());
         let table = match &self.table {
             Tables::Single(table) => table,
-            Tables::Sharded(tables) => &tables[(hash >> 32) as usize & (tables.len() - 1)],
+            Tables::Sharded(tables) => &tables[shard(hash, tables.len())],
         };
         table
             .find(hash, |entry| self.values[entry.id] == name)

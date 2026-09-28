@@ -3,7 +3,8 @@
 //! name, so later objects still see the unwrapped definition.
 use crate::{Options, link::function_type_index, object::Object};
 use anyhow::{Result, ensure};
-use bald_wasm_binary::binary::{blob, section, uint};
+use bald_wasm_binary::Ref;
+use bald_wasm_binary::binary::{blob, name as name_write, section, uint};
 use hashbrown::HashSet;
 
 pub fn needed(
@@ -44,6 +45,19 @@ pub fn export_name(opts: &Options, name: &str) -> String {
     }
 }
 
+fn find_global(objects: &[Object], active: &[bool], name: &str) -> Option<Ref> {
+    objects
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| active[*i])
+        .find_map(|(oi, o)| {
+            o.symbols
+                .iter()
+                .position(|s| !s.local() && s.name == name)
+                .map(|si| (oi, si))
+        })
+}
+
 pub fn apply<'a>(
     opts: &Options,
     objects: &mut Vec<Object<'a>>,
@@ -52,18 +66,10 @@ pub fn apply<'a>(
     storage: &'a bald_input_storage::LinkStorage,
 ) -> Result<()> {
     for name in &opts.wrap {
-        let original = defs.get(name.as_str()).copied().or_else(|| {
-            objects
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| active[*i])
-                .find_map(|(oi, o)| {
-                    o.symbols
-                        .iter()
-                        .position(|s| !s.local() && s.name == *name)
-                        .map(|si| (oi, si))
-                })
-        });
+        let original = defs
+            .get(name.as_str())
+            .copied()
+            .or_else(|| find_global(objects, active, name));
         let Some(original) = original else { continue };
         ensure!(
             objects[original.0].symbols[original.1].kind == 0,
@@ -71,18 +77,10 @@ pub fn apply<'a>(
         );
         let real = format!("__real_{name}");
         let wrapper = format!("__wrap_{name}");
-        let target = defs.get(wrapper.as_str()).copied().or_else(|| {
-            objects
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| active[*i])
-                .find_map(|(oi, o)| {
-                    o.symbols
-                        .iter()
-                        .position(|s| !s.local() && s.name == wrapper)
-                        .map(|si| (oi, si))
-                })
-        });
+        let target = defs
+            .get(wrapper.as_str())
+            .copied()
+            .or_else(|| find_global(objects, active, &wrapper));
         let target = if let Some(target) = target {
             target
         } else {
@@ -142,5 +140,3 @@ pub fn apply<'a>(
     }
     Ok(())
 }
-// Keep the symbol variable's natural name without shadowing the binary writer.
-use bald_wasm_binary::binary::name as name_write;

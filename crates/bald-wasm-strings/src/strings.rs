@@ -351,8 +351,8 @@ mod tests {
                     bytes
                 })
                 .collect();
-            // Reference the previous reversed-key algorithm independently of
-            // the new shared interner and its encounter-order IDs.
+            // Reference model: sort reversed keys directly, independently of
+            // the shared interner and its encounter-order IDs.
             let unique: BTreeSet<Vec<u8>> = inputs
                 .iter()
                 .flat_map(|input| input.split_inclusive(|&b| b == 0))

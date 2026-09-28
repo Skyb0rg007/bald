@@ -2,8 +2,9 @@
 //! group use relative member indices; references to earlier groups use their
 //! already-interned output indices. Never compare object-local indices as types.
 use anyhow::{Context, Result, ensure};
-use bald_wasm_binary::binary::{Reader, uint};
+use bald_wasm_binary::binary::{Reader, blob, uint};
 use bald_wasm_rec_types::{Composite, FuncType, SubType, encode_group, read_group};
+use bald_wasm_value_types::concrete;
 use hashbrown::HashSet;
 
 #[derive(Clone)]
@@ -13,6 +14,19 @@ struct Group {
     shape: Vec<u8>,
     dependencies: Vec<u32>,
     relocates: bool,
+}
+
+impl Group {
+    /// Canonical identity: the group's shape plus the canonical indices of
+    /// the earlier types it references.
+    fn key(&self, ids: &[u32]) -> Vec<u8> {
+        let mut key = Vec::new();
+        blob(&mut key, &self.shape);
+        for &dependency in &self.dependencies {
+            uint(&mut key, ids[dependency as usize]);
+        }
+        key
+    }
 }
 
 #[derive(Clone, Default)]
@@ -79,12 +93,7 @@ impl InputTypes {
             let mut ids = Vec::with_capacity(self.len());
             let mut groups = hashbrown::HashMap::new();
             for group in &self.groups {
-                let mut key = Vec::new();
-                bald_wasm_binary::binary::blob(&mut key, &group.shape);
-                for &dependency in &group.dependencies {
-                    uint(&mut key, ids[dependency as usize]);
-                }
-                let base = *groups.entry(key).or_insert(ids.len() as u32);
+                let base = *groups.entry(group.key(&ids)).or_insert(ids.len() as u32);
                 ids.extend((0..group.members.len() as u32).map(|i| base + i));
             }
             let members: Vec<_> = self.groups.iter().flat_map(|g| &g.members).collect();
@@ -177,7 +186,7 @@ impl Types {
         // Linker-generated types are flat signatures. Use exactly the same
         // key as a dependency-free input group without parsing a tiny module.
         let mut key = Vec::new();
-        bald_wasm_binary::binary::blob(&mut key, signature);
+        blob(&mut key, signature);
         if let Some(&index) = self.table.get(&key) {
             return Ok(index);
         }
@@ -191,11 +200,7 @@ impl Types {
     pub fn intern_input(&mut self, input: &InputTypes) -> Result<Vec<u32>> {
         let mut map = Vec::with_capacity(input.positions.len());
         for group in &input.groups {
-            let mut key = Vec::new();
-            bald_wasm_binary::binary::blob(&mut key, &group.shape);
-            for &dependency in &group.dependencies {
-                uint(&mut key, map[dependency as usize]);
-            }
+            let key = group.key(&map);
             if let Some(&base) = self.table.get(&key) {
                 map.extend((0..group.members.len() as u32).map(|i| base + i));
             } else {
@@ -225,8 +230,6 @@ impl Types {
     }
 }
 
-use bald_wasm_value_types::concrete;
-
 pub fn same_value(a: u32, at: &InputTypes, b: u32, bt: &InputTypes) -> bool {
     match (concrete(a), concrete(b)) {
         (Some(a_index), Some(b_index)) => {
@@ -237,11 +240,6 @@ pub fn same_value(a: u32, at: &InputTypes, b: u32, bt: &InputTypes) -> bool {
     }
 }
 
-/// GC object code follows the normal object contract: every embedded type
-/// index has a padded TYPE_INDEX_LEB relocation. Scanning these objects avoids
-/// silently leaving a local/ref.null/cast operand in the input type namespace.
-/// Also scan ordinary runtime-segment objects for bulk-memory indices. LLVM
-/// objects without runtime segments keep their relocation-only fast path.
 #[cfg(test)]
 mod tests {
     use super::*;

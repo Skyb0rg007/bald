@@ -3,6 +3,7 @@
 use bald_ragged_table::RaggedTable;
 use bald_ragged_table::dense::DenseRange;
 use bald_wasm_binary::Ref;
+use std::cell::Cell;
 use std::ops::Index;
 
 pub struct SymbolValues {
@@ -151,8 +152,8 @@ impl<T> Index<&Ref> for IndexedValues<T> {
 /// Per-link memoization after symbol selection has stopped changing. Narrow
 /// coordinates are selected from the complete, immutable input shape.
 pub enum ResolutionCache {
-    Narrow(RaggedTable<std::cell::Cell<u64>>),
-    Wide(RaggedTable<std::cell::Cell<Ref>>),
+    Narrow(RaggedTable<Cell<u64>>),
+    Wide(RaggedTable<Cell<Ref>>),
 }
 trait ResolutionValue: Copy + Send {
     const EMPTY: Self;
@@ -187,7 +188,7 @@ fn compact_resolution_shape(rows: usize, longest: usize) -> bool {
     rows <= u32::MAX as usize && longest <= u32::MAX as usize
 }
 fn prefill_resolution<T: ResolutionValue>(
-    entries: &mut RaggedTable<std::cell::Cell<T>>,
+    entries: &mut RaggedTable<Cell<T>>,
     pool: &rayon::ThreadPool,
     compute: impl Fn(Ref) -> Ref + Sync,
 ) -> Vec<Ref> {
@@ -221,10 +222,7 @@ fn prefill_resolution<T: ResolutionValue>(
 }
 
 #[inline]
-fn resolve_entry<T: ResolutionValue>(
-    entry: &std::cell::Cell<T>,
-    compute: impl FnOnce() -> Ref,
-) -> Ref {
+fn resolve_entry<T: ResolutionValue>(entry: &Cell<T>, compute: impl FnOnce() -> Ref) -> Ref {
     if let Some(value) = entry.get().decode() {
         return value;
     }
@@ -254,22 +252,16 @@ impl ResolutionCache {
     /// Freeze and thaw reuse the same entry allocation within each representation.
     pub fn freeze(self) -> FrozenResolution {
         match self {
-            Self::Narrow(entries) => {
-                FrozenResolution::Narrow(entries.map(std::cell::Cell::into_inner))
-            }
-            Self::Wide(entries) => FrozenResolution::Wide(entries.map(std::cell::Cell::into_inner)),
+            Self::Narrow(entries) => FrozenResolution::Narrow(entries.map(Cell::into_inner)),
+            Self::Wide(entries) => FrozenResolution::Wide(entries.map(Cell::into_inner)),
         }
     }
     pub fn new(lengths: impl IntoIterator<Item = usize>) -> Self {
         let lengths: Vec<_> = lengths.into_iter().collect();
         if compact_resolution_shape(lengths.len(), lengths.iter().copied().max().unwrap_or(0)) {
-            Self::Narrow(RaggedTable::from_fn(lengths, |_, _| {
-                std::cell::Cell::new(u64::EMPTY)
-            }))
+            Self::Narrow(RaggedTable::from_fn(lengths, |_, _| Cell::new(u64::EMPTY)))
         } else {
-            Self::Wide(RaggedTable::from_fn(lengths, |_, _| {
-                std::cell::Cell::new(bald_wasm_binary::Ref::EMPTY)
-            }))
+            Self::Wide(RaggedTable::from_fn(lengths, |_, _| Cell::new(Ref::EMPTY)))
         }
     }
     #[inline]
@@ -287,8 +279,8 @@ pub enum FrozenResolution {
 impl FrozenResolution {
     pub fn thaw(self) -> ResolutionCache {
         match self {
-            Self::Narrow(entries) => ResolutionCache::Narrow(entries.map(std::cell::Cell::new)),
-            Self::Wide(entries) => ResolutionCache::Wide(entries.map(std::cell::Cell::new)),
+            Self::Narrow(entries) => ResolutionCache::Narrow(entries.map(Cell::new)),
+            Self::Wide(entries) => ResolutionCache::Wide(entries.map(Cell::new)),
         }
     }
     #[inline]
@@ -357,8 +349,8 @@ mod tests {
     #[test]
     fn packed_resolution_matches_wide_storage_and_shape_bounds() {
         use super::{ResolutionCache, ResolutionValue, compact_resolution_shape};
-        use bald_ragged_table::RaggedTable;
         use std::cell::Cell;
+        use bald_ragged_table::RaggedTable;
         let max = u32::MAX as usize;
         assert!(compact_resolution_shape(max, max));
         if let Some(wide) = max.checked_add(1) {
@@ -499,7 +491,7 @@ mod alias_prefill_tests {
                 let lengths = [0, 17000, 9];
                 let mut cache = if wide {
                     ResolutionCache::Wide(RaggedTable::from_fn(lengths, |_, _| {
-                        std::cell::Cell::new(bald_wasm_binary::Ref::EMPTY)
+                        Cell::new(Ref::EMPTY)
                     }))
                 } else {
                     ResolutionCache::new(lengths)

@@ -1,5 +1,6 @@
 use crate::object::Object;
 use bald_wasm_binary::binary::{blob, name, section, uint, uint_len};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub fn append(
@@ -12,7 +13,7 @@ pub fn append(
     let mut p = vec![];
     if opts.keep_metadata("producers") {
         let mut producers = BTreeMap::<String, BTreeMap<String, String>>::new();
-        for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for (object, _) in objects.iter().zip(active).filter(|(_, active)| **active) {
             for (field, tool, version) in &object.producers {
                 producers
                     .entry(field.clone())
@@ -48,15 +49,15 @@ pub fn append(
     }
 }
 
-pub fn display_name(symbol: &str, demangle: bool) -> std::borrow::Cow<'_, str> {
+pub fn display_name(symbol: &str, demangle: bool) -> Cow<'_, str> {
     if demangle
         && let Some(name) = cpp_demangle::Symbol::new(symbol)
             .ok()
             .and_then(|s| s.demangle().ok())
     {
-        return std::borrow::Cow::Owned(name);
+        return Cow::Owned(name);
     }
-    std::borrow::Cow::Borrowed(symbol)
+    Cow::Borrowed(symbol)
 }
 
 fn append_display_name(output: &mut Vec<u8>, symbol: &str, demangle: bool, scratch: &mut String) {
@@ -77,7 +78,7 @@ fn append_display_name(output: &mut Vec<u8>, symbol: &str, demangle: bool, scrat
 
 // A literal subsection has a known encoded size. Count it before writing so
 // its entries can go straight into the section body without a growing scratch
-// buffer and a second copy. Oversized maps retain the established fallback.
+// buffer and a second copy. Oversized maps use the buffered encoder instead.
 fn literal_name_map<S: AsRef<str>>(
     body: &mut Vec<u8>,
     kind: u8,
@@ -203,17 +204,16 @@ pub fn names<S: AsRef<str> + Sync>(
                 body.extend(encoded);
             }
             continue;
-        } else {
-            let mut scratch = String::new();
-            for (index, symbol) in named() {
-                uint(&mut entries, index);
-                append_display_name(
-                    &mut entries,
-                    symbol.as_ref(),
-                    opts.demangle && matches!(kind, 1 | 7) && !literal.contains(&(*kind, index)),
-                    &mut scratch,
-                );
-            }
+        }
+        let mut scratch = String::new();
+        for (index, symbol) in named() {
+            uint(&mut entries, index);
+            append_display_name(
+                &mut entries,
+                symbol.as_ref(),
+                opts.demangle && matches!(kind, 1 | 7) && !literal.contains(&(*kind, index)),
+                &mut scratch,
+            );
         }
         body.push(*kind);
         blob(&mut body, &entries);
@@ -247,7 +247,7 @@ mod tests {
                 ..Default::default()
             };
             let mut expected = Vec::new();
-            // Explicit literals force the existing buffered path to keep every
+            // Explicit literals force the buffered path to keep every
             // spelling, even with demangling enabled for this subsection.
             names(&mut expected, &opts, &maps, &literal, None);
             opts.demangle = false;

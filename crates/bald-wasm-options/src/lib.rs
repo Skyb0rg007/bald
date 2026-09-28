@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 use bald_wasm_binary::build_id;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -13,7 +14,7 @@ pub struct Options {
     pub time_trace: Option<PathBuf>,
     pub map: Option<PathBuf>,
     pub print_map: bool,
-    pub trace_symbols: std::collections::HashSet<String>,
+    pub trace_symbols: HashSet<String>,
     pub why_extract: Option<PathBuf>,
     pub print_gc: bool,
     pub build_id: Option<build_id::BuildId>,
@@ -22,15 +23,15 @@ pub struct Options {
     pub shared: bool,
     pub pie: bool,
     pub symbolic: bool,
-    pub wrap: std::collections::BTreeSet<String>,
+    pub wrap: BTreeSet<String>,
     pub check_features: bool,
-    pub features: Option<std::collections::BTreeSet<String>>,
-    pub extra_features: std::collections::BTreeSet<String>,
+    pub features: Option<BTreeSet<String>>,
+    pub extra_features: BTreeSet<String>,
     pub merge_data_segments: bool,
     pub optimize: u8,
     pub allow_multiple_definition: bool,
     pub no_inhibit_exec: bool,
-    pub keep_sections: std::collections::HashSet<String>,
+    pub keep_sections: HashSet<String>,
     pub soname: Option<String>,
     pub demangle: bool,
     pub runtime_paths: Vec<String>,
@@ -51,7 +52,7 @@ pub struct Options {
     pub compress_relocations: bool,
     pub strip_all: bool,
     pub inputs: Vec<(PathBuf, bool)>,
-    pub lazy_inputs: std::collections::HashSet<usize>,
+    pub lazy_inputs: HashSet<usize>,
     pub exports: Vec<String>,
     pub undefined: Vec<String>,
     pub export_dynamic: bool,
@@ -73,7 +74,7 @@ pub struct Options {
     pub fatal_warnings: bool,
     pub no_warnings: bool,
     pub import_dynamic: bool,
-    pub allowed_undefined: std::collections::HashSet<String>,
+    pub allowed_undefined: HashSet<String>,
     pub gc: bool,
     pub stack_size: u64,
     pub stack_first: bool,
@@ -178,6 +179,3 @@ impl Default for Options {
         }
     }
 }
-
-// GNU-style spellings accepted by lld/wasm/Options.td. Keep this allowlist
-// explicit: Wasm-only options such as --import-memory require two dashes.

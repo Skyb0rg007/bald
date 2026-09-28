@@ -42,6 +42,17 @@ fn ptr(out: &mut Vec<u8>, value: u64, memory64: bool) {
         i32(out, value.try_into().expect("checked wasm32 address"));
     }
 }
+/// Push `offset`, relative to the `memory_base` global when there is one.
+fn address(out: &mut Vec<u8>, memory_base: Option<u32>, offset: u64, memory64: bool) {
+    if let Some(base) = memory_base {
+        out.push(0x23);
+        uint(out, base);
+    }
+    ptr(out, offset, memory64);
+    if memory_base.is_some() {
+        out.push(if memory64 { 0x7c } else { 0x6a });
+    }
+}
 fn atomic(out: &mut Vec<u8>, opcode: u8) {
     out.extend([0xfe, opcode, 2, 0]); // natural alignment, no offset
 }
@@ -61,16 +72,7 @@ pub fn init_memory(
     memory_base: Option<u32>,
     global_relocs: Option<u32>,
 ) -> Vec<u8> {
-    let address = |body: &mut Vec<u8>, offset| {
-        if let Some(base) = memory_base {
-            body.push(0x23);
-            uint(body, base);
-        }
-        ptr(body, offset, memory64);
-        if memory_base.is_some() {
-            body.push(if memory64 { 0x7c } else { 0x6a });
-        }
-    };
+    let address = |body: &mut Vec<u8>, offset| address(body, memory_base, offset, memory64);
     let mut body = vec![0]; // no locals
     // Match the structured atomic-once form recognized by Emscripten's passive
     // segment metadata reader. States are 0 (unclaimed), 1 (busy), 2 (complete).
@@ -158,14 +160,7 @@ pub fn init_bss(
 ) -> Vec<u8> {
     let mut body = vec![0];
     for segment in segments.iter().filter(|s| s.index.is_none()) {
-        if let Some(base) = memory_base {
-            body.push(0x23);
-            uint(&mut body, base);
-        }
-        ptr(&mut body, segment.address, memory64);
-        if memory_base.is_some() {
-            body.push(if memory64 { 0x7c } else { 0x6a });
-        }
+        address(&mut body, memory_base, segment.address, memory64);
         i32(&mut body, 0);
         ptr(&mut body, segment.size.into(), memory64);
         body.extend([0xfc, 11, 0]);

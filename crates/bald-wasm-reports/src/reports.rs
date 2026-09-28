@@ -53,7 +53,7 @@ pub fn garbage_collection(
         return;
     }
     for (oi, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-        for (ci, _) in o.code.iter().enumerate() {
+        for ci in 0..o.code.len() {
             if !code.contains(&(oi, ci)) {
                 let name = o
                     .symbols

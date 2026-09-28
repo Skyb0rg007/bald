@@ -1,6 +1,9 @@
 //! Output data grouping is independent of symbol addresses and input relocation
 //! coordinates. Omitted zero-fill ranges still participate in runtime startup.
 use anyhow::{Context, Result};
+use bald_wasm_binary::binary::{Reader, pointer, uint};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 pub fn name(input: &str, tls: bool, merge: bool) -> &str {
     if tls {
@@ -22,7 +25,7 @@ pub fn name(input: &str, tls: bool, merge: bool) -> &str {
 pub struct Output<'a> {
     pub name: String,
     pub runtime: crate::runtime::Segment,
-    pub bytes: std::borrow::Cow<'a, [u8]>,
+    pub bytes: Cow<'a, [u8]>,
 }
 
 /// Emit ordinary active/passive segments straight into the final module. Only
@@ -53,22 +56,32 @@ pub fn write_data<'a>(
     Ok(())
 }
 
+/// Replace `header` with one segment's flags, address and payload length.
+fn segment_header(
+    header: &mut Vec<u8>,
+    address: Option<u64>,
+    len: usize,
+    memory64: bool,
+) -> Result<()> {
+    header.clear();
+    uint(header, u32::from(address.is_none()));
+    if let Some(address) = address {
+        pointer(header, address, memory64);
+    }
+    uint(header, len.try_into()?);
+    Ok(())
+}
+
 fn data_header<'a>(
     segments: impl Iterator<Item = (Option<u64>, &'a [u8])>,
     memory64: bool,
 ) -> Result<Option<(Vec<u8>, usize)>> {
-    use bald_wasm_binary::binary::{pointer, uint};
     let mut header = Vec::with_capacity(24);
     let mut count = 0u32;
     let mut size = 0usize;
     for (address, bytes) in segments {
         count = count.checked_add(1).context("too many data segments")?;
-        header.clear();
-        uint(&mut header, u32::from(address.is_none()));
-        if let Some(address) = address {
-            pointer(&mut header, address, memory64);
-        }
-        uint(&mut header, bytes.len().try_into()?);
+        segment_header(&mut header, address, bytes.len(), memory64)?;
         size = size
             .checked_add(header.len())
             .and_then(|n| n.checked_add(bytes.len()))
@@ -97,16 +110,10 @@ fn write_data_parts<'a>(
     segments: impl Iterator<Item = (Option<u64>, &'a [u8])>,
     memory64: bool,
 ) -> Result<()> {
-    use bald_wasm_binary::binary::{pointer, uint};
     output.write_all(header)?;
     let mut header = Vec::with_capacity(24);
     for (address, bytes) in segments {
-        header.clear();
-        uint(&mut header, u32::from(address.is_none()));
-        if let Some(address) = address {
-            pointer(&mut header, address, memory64);
-        }
-        uint(&mut header, bytes.len().try_into()?);
+        segment_header(&mut header, address, bytes.len(), memory64)?;
         output.write_all(&header)?;
         output.write_all(bytes)?;
     }
@@ -117,13 +124,13 @@ fn write_data_parts<'a>(
 /// reverse-input-order precedence for end labels. Normal layouts are disjoint.
 pub struct AddressIndex {
     ranges: Vec<(u64, u64, usize)>,
-    ends: std::collections::BTreeMap<u64, usize>,
+    ends: BTreeMap<u64, usize>,
     overlap: bool,
 }
 impl AddressIndex {
     pub fn new(segments: &[Output]) -> Self {
         let mut ranges = Vec::new();
-        let mut ends = std::collections::BTreeMap::new();
+        let mut ends = BTreeMap::new();
         for (index, segment) in segments.iter().enumerate() {
             let start = segment.runtime.address;
             let end = start
@@ -172,7 +179,7 @@ pub fn append<'a>(
     segments: &mut Vec<Output<'a>>,
     name: &str,
     address: u64,
-    bytes: std::borrow::Cow<'a, [u8]>,
+    bytes: Cow<'a, [u8]>,
     tls: bool,
     omit_zero: bool,
 ) -> Result<()> {
@@ -208,12 +215,12 @@ pub fn append<'a>(
     Ok(())
 }
 
-pub type PendingSegment<'a> = (&'a str, u64, std::borrow::Cow<'a, [u8]>, bool, bool);
+pub type PendingSegment<'a> = (&'a str, u64, Cow<'a, [u8]>, bool, bool);
 
 /// A layout without pooled strings or common symbols already supplies segments
 /// in nondecreasing address order. Coalesce that stream without collecting a
-/// second vector. Defer coalescing errors until all input relocations have been
-/// patched, retaining the original first-error precedence.
+/// second vector. Coalescing errors are deferred until all input relocations
+/// have been patched, so relocation errors are reported first.
 pub enum Pending<'a> {
     Ordered {
         output: Vec<Output<'a>>,
@@ -232,7 +239,7 @@ impl<'a> Pending<'a> {
             Self::Unordered(Vec::new())
         }
     }
-    pub fn push(&mut self, entry: (&'a str, u64, std::borrow::Cow<'a, [u8]>, bool, bool)) {
+    pub fn push(&mut self, entry: PendingSegment<'a>) {
         match self {
             Self::Ordered { output, error } => {
                 if error.is_none() {
@@ -245,12 +252,7 @@ impl<'a> Pending<'a> {
     }
     pub fn finish(self) -> Result<Vec<Output<'a>>> {
         match self {
-            Self::Ordered { output, error } => {
-                if let Some(error) = error {
-                    return Err(error);
-                }
-                Ok(output)
-            }
+            Self::Ordered { output, error } => error.map_or(Ok(output), Err),
             Self::Unordered(mut entries) => {
                 entries.sort_by_key(|s| s.1);
                 let mut output = Vec::new();
@@ -356,18 +358,18 @@ pub fn rewrite_code<'b>(
     mut data_index: impl FnMut(usize) -> u32,
     mut element_index: impl FnMut(usize) -> u32,
     compress: bool,
-) -> Result<(std::borrow::Cow<'b, [u8]>, crate::compress::Location)> {
+) -> Result<(Cow<'b, [u8]>, crate::compress::Location)> {
     let mut edits = vec![];
     for (refs, element) in [
         (object.code_data_refs.get(ci), false),
         (object.code_element_refs.get(ci), true),
     ] {
         for &(offset, index) in refs.into_iter().flatten() {
-            let mut reader = bald_wasm_binary::binary::Reader::new(&bytes[offset..]);
+            let mut reader = Reader::new(&bytes[offset..]);
             reader.u32()?;
             let width = reader.pos;
             let mut encoded = vec![];
-            bald_wasm_binary::binary::uint(
+            uint(
                 &mut encoded,
                 if element {
                     element_index(index)
@@ -384,10 +386,7 @@ pub fn rewrite_code<'b>(
         }
     }
     if edits.is_empty() && !compress {
-        return Ok((
-            std::borrow::Cow::Borrowed(bytes),
-            crate::compress::Location::default(),
-        ));
+        return Ok((Cow::Borrowed(bytes), crate::compress::Location::default()));
     }
     let (bytes, location) =
         crate::compress::rewrite(bytes, object.relocs(&object.code[ci]), edits, compress)?;
@@ -398,7 +397,6 @@ pub fn rewrite_code<'b>(
 mod tests {
     #[test]
     fn ordered_pending_matches_sorted_segments_and_defers_errors() {
-        use std::borrow::Cow;
         let snapshot = |segments: Vec<Output<'_>>| {
             segments
                 .into_iter()
@@ -470,7 +468,7 @@ mod tests {
     use super::*;
     #[test]
     fn direct_data_matches_buffered_encoding() {
-        use bald_wasm_binary::binary::{blob, pointer, section, uint};
+        use bald_wasm_binary::binary::{blob, section};
         let payloads: Vec<_> = [0, 1, 127, 128, 16383, 16384]
             .into_iter()
             .map(|len| vec![0x5a; len])

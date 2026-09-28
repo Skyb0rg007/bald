@@ -1,12 +1,11 @@
 //! Table types and index assignment shared by final and relocatable output.
 
-use crate::object::Import;
-use crate::object::Object;
+use crate::object::{Import, Object};
+use crate::table_type::*;
 use anyhow::{Result, ensure};
 use bald_wasm_binary::Ref;
 use hashbrown::HashMap;
 
-use crate::table_type::*;
 pub struct Tables<'a> {
     pub imports: Vec<(Import<'a>, TableType)>,
     pub definitions: Vec<TableType>,
@@ -37,6 +36,12 @@ impl<'a> Tables<'a> {
             ));
             out.indirect = Some(0);
         }
+        // Table types with element references in the output type namespace.
+        let output_type = |r: Ref, index: u32| -> Result<TableType> {
+            let mut ty = objects[r.0].table_types[index as usize].clone();
+            ty.element = bald_wasm_value_types::remap_value(ty.element, &type_maps[r.0])?;
+            Ok(ty)
+        };
         let mut imports = HashMap::new();
         for &r in refs {
             let o = &objects[r.0];
@@ -45,8 +50,7 @@ impl<'a> Tables<'a> {
                 continue;
             }
             let import = &o.tables[s.index as usize];
-            let mut ty = o.table_types[s.index as usize].clone();
-            ty.element = bald_wasm_value_types::remap_value(ty.element, &type_maps[r.0])?;
+            let ty = output_type(r, s.index)?;
             let key = (import.module, import.name, ty.clone());
             let index = if let Some(&index) = imports.get(&key) {
                 ensure!(
@@ -83,8 +87,7 @@ impl<'a> Tables<'a> {
                     out.values.insert(r, index);
                 }
             } else if !s.undefined() {
-                let mut ty = o.table_types[s.index as usize].clone();
-                ty.element = bald_wasm_value_types::remap_value(ty.element, &type_maps[r.0])?;
+                let ty = output_type(r, s.index)?;
                 let index = *definitions.entry((r.0, s.index)).or_insert_with(|| {
                     let index = (out.imports.len() + out.definitions.len()) as u32;
                     out.definitions.push(ty);

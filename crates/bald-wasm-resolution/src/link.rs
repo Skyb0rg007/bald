@@ -15,14 +15,14 @@ pub fn function_type_index(objects: &[Object<'_>], r: Ref) -> Result<u32> {
     let s = &o.symbols[r.1];
     ensure!(s.kind == 0, "{} is not a function", s.name);
     let index = s.index as usize;
-    let ty = if index < o.imports.len() {
-        o.imports[index].ty
+    if index < o.imports.len() {
+        Ok(o.imports[index].ty)
     } else {
-        *o.functions
+        o.functions
             .get(index - o.imports.len())
-            .context("invalid function index")?
-    };
-    Ok(ty)
+            .copied()
+            .context("invalid function index")
+    }
 }
 pub fn same_function_type(objects: &[Object<'_>], a: Ref, b: Ref) -> Result<bool> {
     Ok(objects[a.0].type_info.equivalent(
