@@ -1,5 +1,5 @@
 //! Allocation-free field proofs. A rejected encoding is replayed by the full
-//! relocation decoder, which retains the established diagnostics.
+//! relocation decoder, which reports its diagnostics.
 pub(super) struct Reader<'a> {
     rest: &'a [u8],
 }

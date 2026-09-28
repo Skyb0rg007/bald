@@ -1,15 +1,12 @@
+use crate::definitions::Definitions;
 use crate::{Options, object::*};
 use anyhow::{Result, ensure};
+use bald_wasm_dso::interface::ExternalKind;
+use bald_wasm_resolution::link::function_type_index;
+use bald_wasm_select::select::{add_export, function_signature_is};
 use hashbrown::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-use crate::definitions::Definitions;
-
-use bald_wasm_resolution::link::function_type_index;
-use bald_wasm_select::select::add_export;
-use bald_wasm_select::select::function_signature_is;
 pub struct ImportsInputs<'ctx, 'a> {
     pub active: Vec<bool>,
     pub defs: Definitions<'a>,
@@ -148,7 +145,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             );
             let compatible = match s.kind {
                 0 => {
-                    export.kind == bald_wasm_dso::interface::ExternalKind::Func
+                    export.kind == ExternalKind::Func
                         && (!opts.check_shared_signatures
                             || library.types.equivalent(
                                 export.type_index,
@@ -156,12 +153,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                                 function_type_index(&objects, *r)?,
                             ))
                 }
-                1 => {
-                    export.kind == bald_wasm_dso::interface::ExternalKind::Global
-                        && export.ty == u32::from(pointer_type)
-                }
+                1 => export.kind == ExternalKind::Global && export.ty == u32::from(pointer_type),
                 2 => {
-                    export.kind == bald_wasm_dso::interface::ExternalKind::Global
+                    export.kind == ExternalKind::Global
                         && crate::types::same_value(
                             export.ty,
                             &library.types,
@@ -170,7 +164,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         )
                 }
                 4 => {
-                    export.kind == bald_wasm_dso::interface::ExternalKind::Tag
+                    export.kind == ExternalKind::Tag
                         && library.types.equivalent(
                             export.type_index,
                             &o.type_info,
@@ -304,7 +298,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 warn(s, o);
                 weak_functions.push((*r, type_maps[r.0][o.imports[s.index as usize].ty as usize]));
             }
-
             (0, _)
                 if opts.allow_undefined
                     || opts.import_dynamic
@@ -457,7 +450,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             dynamic_got.insert(r, index);
         }
     }
-
     if opts.shared_memory {
         for (name, mutable) in [
             ("__tls_base", true),
@@ -474,7 +466,6 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         values.insert(r, u64::from(global_imports.len() as u32 + index));
     }
     timer.phase("wasm-imports");
-
     Ok(Imports {
         active,
         defs,

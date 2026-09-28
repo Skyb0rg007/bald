@@ -35,8 +35,8 @@ fn read_heap(reader: &mut Reader<'_>) -> Result<Option<(u32, bool)>> {
     }
 }
 impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool> Scan<'_, F, INTERFACE> {
-    // Locals historically parse a broader grammar than Bald's packed object
-    // types. Reuse that codec for scalars and ordinary abbreviations.
+    // Locals accept a broader grammar than Bald's packed object types; that
+    // codec still handles scalars and ordinary abbreviations.
     pub(super) fn value(&mut self, local: bool) -> Result<()> {
         let first = *self
             .reader
@@ -103,7 +103,7 @@ impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool> Scan<'_, F, INTERFA
         if INTERFACE {
             return Ok(());
         }
-        // Preserve the old two-s33 relocation walk even for shared/exact heap
+        // Report operands as two raw s33 fields even for shared/exact heap
         // prefixes, whose grammar spans more bytes than a single signed LEB.
         let mut raw = Reader {
             bytes: self.reader.bytes,

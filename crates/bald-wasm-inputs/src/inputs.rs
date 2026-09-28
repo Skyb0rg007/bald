@@ -1,9 +1,6 @@
 use crate::{Options, object::*};
 use anyhow::{Context, Result};
 
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-
 pub enum ArchivePool {
     Scoped(rayon::ThreadPool),
     Process(bald_process_lifetime::ProcessLifetime<rayon::ThreadPool>),
@@ -54,8 +51,7 @@ impl ArchivePool {
                 Some(bytes as u64),
                 workers,
             );
-        // Avoid pinning the epoch just to discover an empty victim queue,
-        // including in the existing short-search path for narrow Wasm pools.
+        // Avoid pinning the epoch just to discover an empty victim queue.
         let builder = builder
             .short_idle_search(short_search)
             .skip_empty_stealers(true);
@@ -224,7 +220,7 @@ impl<'a> EagerInputs<'a> {
             let parsed: Vec<_> = if self.0.len() <= pool.current_num_threads().saturating_mul(4) {
                 // Bounded batches can give every object its own task. Start
                 // larger inputs first, while writing results to input-order
-                // slots so diagnostics and publication keep their old order.
+                // slots so diagnostics and publication keep input order.
                 let mut slots = Vec::with_capacity(self.0.len());
                 slots.resize_with(self.0.len(), || None);
                 let mut jobs: Vec<_> = std::mem::take(&mut self.0)
@@ -341,7 +337,7 @@ impl<'a> LazyInputs<'a> {
 
 // While collecting native archives, queued eager inputs always precede the
 // queued lazy metadata. Parse those independent batches on the same bounded
-// pool, then consume errors and reports in their original input order.
+// pool, then consume errors and reports in input order.
 pub fn parse_native_inputs<'a>(
     eager: &mut EagerInputs<'a>,
     pending_lazy: &mut LazyInputs<'a>,

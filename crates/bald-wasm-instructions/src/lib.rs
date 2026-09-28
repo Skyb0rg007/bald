@@ -82,7 +82,7 @@ impl<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool> Scan<'_, F, INTERFA
 
 /// Scan locals and operators, reporting only operands the linker transforms.
 /// Callback offsets refer to `bytes`, including the local declaration prefix.
-/// As in the previous scanner, this does not require a final end instruction.
+/// A final end instruction is not required.
 pub fn scan(bytes: &[u8], emit: impl FnMut(Operand) -> Result<()>) -> Result<()> {
     let mut s = Scan::<_, false> {
         reader: Reader::new(bytes),

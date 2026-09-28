@@ -31,11 +31,10 @@ pub fn parse_relocations(
 
 #[inline(never)]
 fn decode_relocations<R: relocations::Representation>(
-    object: &mut Object<'_>,
+    o: &mut Object<'_>,
     sections: &[u8],
     relocations: &[&[u8]],
 ) -> Result<bool> {
-    let o = object;
     let mut custom_by_section = vec![None; sections.len()];
     for (index, custom) in o.custom.iter().enumerate() {
         custom_by_section[custom.section] = Some(index);

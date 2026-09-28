@@ -1,25 +1,21 @@
 use crate::Options;
 use anyhow::{Context, Result, ensure};
+use bald_wasm_inputs::inputs::{
+    ArchivePool, EagerInputs, LazyInputs, PARSE_MIN_BYTES, parse_native_inputs,
+};
 use hashbrown::HashMap;
+use std::borrow::Cow;
 
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-
-use bald_wasm_inputs::inputs::ArchivePool;
-use bald_wasm_inputs::inputs::EagerInputs;
-use bald_wasm_inputs::inputs::LazyInputs;
-use bald_wasm_inputs::inputs::PARSE_MIN_BYTES;
-use bald_wasm_inputs::inputs::parse_native_inputs;
 pub struct LoadedInputs<'ctx, 'a> {
     pub context: &'ctx bald_input_load::InputContext<'a>,
     pub opts: &'ctx Options,
     pub storage: &'a bald_input_storage::LinkStorage,
 }
 pub struct Loaded<'ctx, 'a> {
-    pub archive_pool: Option<bald_wasm_inputs::inputs::ArchivePool>,
+    pub archive_pool: Option<ArchivePool>,
     pub environment: bald_env::WorkerConfig,
     pub extraction_rows: Vec<(String, String, String)>,
-    pub input_names: Vec<std::borrow::Cow<'ctx, str>>,
+    pub input_names: Vec<Cow<'ctx, str>>,
     pub lazy: Vec<bald_wasm_archive::archive::Lazy<'a>>,
     pub libraries: Vec<bald_wasm_dso::dso::Library>,
     pub lto: bald_wasm_lto::lto::Lto<'a>,
@@ -50,30 +46,28 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     let mut archive_pool = None;
     let mut archive_work = 0usize;
     let mut input_names = Vec::new();
+    // Parse queued native inputs before anything that depends on their order.
+    macro_rules! flush {
+        () => {
+            parse_native_inputs(
+                &mut eager,
+                &mut pending_lazy,
+                &mut objects,
+                &mut lazy,
+                opts,
+                environment,
+                &mut archive_pool,
+            )
+        };
+    }
     for (input_index, (path, whole)) in opts.inputs.iter().enumerate() {
         input_names.push(path.to_string_lossy());
         let bytes = bald_input_load::mmap_input(context, path).or_else(|error| {
-            parse_native_inputs(
-                &mut eager,
-                &mut pending_lazy,
-                &mut objects,
-                &mut lazy,
-                opts,
-                environment,
-                &mut archive_pool,
-            )?;
+            flush!()?;
             Err(error)
         })?;
         if bytes.starts_with(b"#STUB") {
-            parse_native_inputs(
-                &mut eager,
-                &mut pending_lazy,
-                &mut objects,
-                &mut lazy,
-                opts,
-                environment,
-                &mut archive_pool,
-            )?;
+            flush!()?;
             for line in std::str::from_utf8(bytes)?
                 .lines()
                 .skip(1)
@@ -94,15 +88,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         let library = crate::dso::Library::parse(path, bytes)
             .with_context(|| format!("reading {}", path.display()));
         if !matches!(&library, Ok(None)) {
-            parse_native_inputs(
-                &mut eager,
-                &mut pending_lazy,
-                &mut objects,
-                &mut lazy,
-                opts,
-                environment,
-                &mut archive_pool,
-            )?;
+            flush!()?;
         }
         if let Some(library) = library? {
             ensure!(
@@ -130,17 +116,9 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         let thin = bytes.starts_with(bald_ar::THIN_MAGIC);
         if thin || bytes.starts_with(bald_ar::ARCHIVE_MAGIC) {
             // Tiny eager batches cannot repay another parallel join. Finish
-            // them before constructing the archive pool, as in the serial path.
+            // them before constructing the archive pool.
             if *whole || (!eager.0.is_empty() && !eager.substantial()) {
-                parse_native_inputs(
-                    &mut eager,
-                    &mut pending_lazy,
-                    &mut objects,
-                    &mut lazy,
-                    opts,
-                    environment,
-                    &mut archive_pool,
-                )?;
+                flush!()?;
             }
             // The shared parser owns GNU/BSD names, thin-member loading and
             // archive fan-out policy. Keep its work in bald's bounded local
@@ -163,15 +141,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                 archive_pool = Some(
                     ArchivePool::with_storage(opts, environment, pool_bytes, Some(storage), 0)
                         .or_else(|error| {
-                            parse_native_inputs(
-                                &mut eager,
-                                &mut pending_lazy,
-                                &mut objects,
-                                &mut lazy,
-                                opts,
-                                environment,
-                                &mut archive_pool,
-                            )?;
+                            flush!()?;
                             Err(error)
                         })?,
                 );
@@ -195,18 +165,10 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                 )
             };
             let mut members = members.or_else(|error| {
-                parse_native_inputs(
-                    &mut eager,
-                    &mut pending_lazy,
-                    &mut objects,
-                    &mut lazy,
-                    opts,
-                    environment,
-                    &mut archive_pool,
-                )?;
+                flush!()?;
                 Err(error)
             })?;
-            input_names.extend(members.iter().map(|m| std::borrow::Cow::Borrowed(m.name)));
+            input_names.extend(members.iter().map(|m| Cow::Borrowed(m.name)));
             members.retain(|m| !m.name.ends_with(".rmeta)") && !m.name.ends_with(".rmeta"));
             if !whole && members.iter().all(|m| !bald_llvm_lto::is_bitcode(m.data)) {
                 // Consecutive native archives share one metadata scan. Rust
@@ -217,15 +179,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                     .extend(members.into_iter().map(|member| (member.name, member.data)));
                 continue;
             }
-            parse_native_inputs(
-                &mut eager,
-                &mut pending_lazy,
-                &mut objects,
-                &mut lazy,
-                opts,
-                environment,
-                &mut archive_pool,
-            )?;
+            flush!()?;
             for member in members {
                 if bald_llvm_lto::is_bitcode(member.data) {
                     objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
@@ -253,54 +207,22 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             }
         } else if opts.lazy_inputs.contains(&input_index) && !whole {
             if !eager.0.is_empty() && !eager.substantial() {
-                parse_native_inputs(
-                    &mut eager,
-                    &mut pending_lazy,
-                    &mut objects,
-                    &mut lazy,
-                    opts,
-                    environment,
-                    &mut archive_pool,
-                )?;
+                flush!()?;
             }
             let name = storage.retain(path.display().to_string());
             if bald_llvm_lto::is_bitcode(bytes) {
-                parse_native_inputs(
-                    &mut eager,
-                    &mut pending_lazy,
-                    &mut objects,
-                    &mut lazy,
-                    opts,
-                    environment,
-                    &mut archive_pool,
-                )?;
+                flush!()?;
                 let metadata = lto.metadata(bytes, opts)?;
                 lazy.push(crate::archive::Lazy::bitcode(name, bytes, metadata)?);
             } else {
                 pending_lazy.0.push((name, bytes));
             }
         } else if bald_llvm_lto::is_bitcode(bytes) {
-            parse_native_inputs(
-                &mut eager,
-                &mut pending_lazy,
-                &mut objects,
-                &mut lazy,
-                opts,
-                environment,
-                &mut archive_pool,
-            )?;
+            flush!()?;
             lto.add(&path.display().to_string(), bytes, opts)?;
         } else {
             if !pending_lazy.0.is_empty() {
-                parse_native_inputs(
-                    &mut eager,
-                    &mut pending_lazy,
-                    &mut objects,
-                    &mut lazy,
-                    opts,
-                    environment,
-                    &mut archive_pool,
-                )?;
+                flush!()?;
             }
             eager.0.push((path.display().to_string(), bytes));
             if opts.trace || opts.verbose {
@@ -308,15 +230,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             }
         }
     }
-    parse_native_inputs(
-        &mut eager,
-        &mut pending_lazy,
-        &mut objects,
-        &mut lazy,
-        opts,
-        environment,
-        &mut archive_pool,
-    )?;
+    flush!()?;
     // One large object has no input-level parsing parallelism, but its code
     // still benefits from the shared emission worker budget.
     // Price actual code bytes so a large data-only input stays on its cheap path.
@@ -330,7 +244,6 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             archive_pool = Some(ArchivePool::new(opts, environment, code_bytes)?);
         }
     }
-
     Ok(Loaded {
         archive_pool,
         environment,

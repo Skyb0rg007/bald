@@ -1,7 +1,6 @@
 //! Keep bitcode selection lazy and reuse bald's LLVM full/ThinLTO code generator.
 use anyhow::{Context, Result, ensure};
 use bald_llvm_lto::Session;
-use bald_llvm_lto_types::CompileOptions;
 use bald_llvm_wasm_metadata::wasm_metadata::Metadata;
 use hashbrown::HashSet;
 use std::borrow::Cow;
@@ -29,6 +28,7 @@ pub struct Resolution<'a> {
     pub visible: &'a hashbrown::HashSet<String>,
 }
 
+#[derive(Default)]
 pub struct Lto<'a> {
     session: Option<Session>,
     metadata_reader: Option<bald_llvm_wasm_metadata::wasm_metadata::Reader>,
@@ -43,28 +43,9 @@ pub struct Lto<'a> {
     pub generated: Vec<usize>,
     pub winning_bitcode: HashSet<String>,
 }
-impl<'a> Default for Lto<'a> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl<'a> Lto<'a> {
     pub fn new() -> Self {
-        Self {
-            session: None,
-            metadata_reader: None,
-            compiler: None,
-            memory64: None,
-            inputs: vec![],
-            names: vec![],
-            extraction_symbols: Default::default(),
-            extraction_pending: HashSet::new(),
-            extraction_processed: 0,
-            dirty: false,
-            generated: vec![],
-            winning_bitcode: HashSet::new(),
-        }
+        Self::default()
     }
     fn session(&mut self, opts: &crate::Options) -> Result<&Session> {
         if self.session.is_none() {
@@ -268,15 +249,6 @@ impl<'a> Lto<'a> {
         skipped: &[String],
         diagnostics: &bald_args_diagnostics::Diagnostics,
     ) -> Result<Vec<Vec<u8>>> {
-        let mut backend = opts.llvm_args.clone();
-        if let Some(level) = opts.lto_optimization {
-            backend.push(format!("-O{level}"));
-        }
-        let options = CompileOptions {
-            threads: worker_threads(opts, pool_width),
-            cache_dir: opts.lto_cache.as_deref(),
-            backend: &backend,
-        };
         self.winning_bitcode.clear();
         let output = {
             // Lookup-only tables: symbol/input traversal, not hash iteration,
@@ -398,9 +370,9 @@ impl<'a> Lto<'a> {
                     skipped,
                     output: &opts.output,
                     optimize: opts.lto_optimization.unwrap_or(2),
-                    threads: options.threads,
+                    threads: worker_threads(opts, pool_width),
                     pic: opts.pic() || opts.relocatable,
-                    cache: options.cache_dir,
+                    cache: opts.lto_cache.as_deref(),
                     llvm_args: &opts.llvm_args,
                 },
             )?
