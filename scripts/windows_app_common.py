@@ -19,6 +19,24 @@ def save(path: Path, value: object) -> None:
     temporary.replace(path)
 
 
+def json_digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def source_inventory(repo: Path) -> dict[str, str | None]:
+    """Hash the tracked and new files that can change a Bald build.
+
+    Byte hashes catch transferred edits even when their mtimes move
+    backwards; deleted files map to None.
+    """
+    names = subprocess.check_output([
+        'git', '-C', str(repo), 'ls-files', '-z', '--cached', '--others', '--exclude-standard',
+        '--', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain*', '.cargo', 'crates', 'third-party',
+    ]).decode().split('\0')
+    return {name: sha256(repo / name) if (repo / name).is_file() else None
+            for name in sorted(set(filter(None, names)))}
+
+
 def read_text(path: Path) -> str:
     data = path.read_bytes()
     return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")

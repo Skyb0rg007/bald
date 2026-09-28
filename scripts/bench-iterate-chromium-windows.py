@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 from datetime import UTC, datetime
 import fnmatch
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,27 +18,17 @@ import subprocess
 import time
 
 from script_support import load_script
+import windows_app_common as common
 
 benchmark = load_script("bench-chromium-windows.py", "benchmark")
 
 
-def digest(value) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
-
-
 def content_inventory(paths: list[Path], root: Path) -> str:
-    return digest([(str(p.relative_to(root)), benchmark.sha256(p)) for p in sorted(set(paths))])
+    return common.json_digest([(str(p.relative_to(root)), benchmark.sha256(p)) for p in sorted(set(paths))])
 
 
 def source_fingerprint(repo: Path) -> str:
-    # Include edited, deleted and new source files, including patched dependencies.
-    # Byte hashes catch transferred edits even when their mtimes move backwards.
-    names = subprocess.check_output([
-        "git", "-C", str(repo), "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-        "--", "Cargo.toml", "Cargo.lock", "rust-toolchain*", ".cargo", "crates", "third-party",
-    ]).decode().split("\0")
-    return digest([(name, benchmark.sha256(repo / name) if (repo / name).is_file() else None)
-                   for name in sorted(set(filter(None, names)))])
+    return common.json_digest(list(common.source_inventory(repo).items()))
 
 
 def runtime_files(build: Path) -> list[Path]:
@@ -78,7 +67,7 @@ def validation_context(repo: Path, build: Path, inputs: str, response: Path, evi
 
 def validate_sample(sample: dict, context: dict, cache: dict, report_path: Path,
                     fresh, force: bool = False) -> dict:
-    key = digest({"outputs": [p["sha256"] for p in sample["outputs"]], "context": context})
+    key = common.json_digest({"outputs": [p["sha256"] for p in sample["outputs"]], "context": context})
     entry = cache.get(key)
     try:
         reusable = entry and benchmark.matches_validation(sample, entry["validation"])
@@ -132,7 +121,7 @@ def run(args) -> None:
     binary = target / "release" / "bald.exe"
     toolchain = subprocess.check_output(["rustc", "-vV"], text=True).strip()
     state = json.loads(benchmark.read_text(state_path)) if state_path.exists() else {}
-    build_key = digest({"source": report["source_content_sha256"], "rustc": toolchain,
+    build_key = common.json_digest({"source": report["source_content_sha256"], "rustc": toolchain,
                         "RUSTFLAGS": os.environ.get("RUSTFLAGS"),
                         "CARGO_ENCODED_RUSTFLAGS": os.environ.get("CARGO_ENCODED_RUSTFLAGS")})
     build_start = time.perf_counter()

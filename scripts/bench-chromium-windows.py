@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 
 import bench_stats
 from script_support import sha256_file as sha256
-from windows_app_common import arguments as windows_arguments, read_text
+from windows_app_common import arguments as windows_arguments, read_text, save
 
 
 def replace_once(text: str, old: str, new: str) -> str:
@@ -99,12 +99,6 @@ def quiet_cpu() -> list[float]:
         if consecutive == 2:
             return samples
     raise RuntimeError(f"Host did not settle below 10% CPU: {samples}")
-
-
-def save(path: Path, value: object) -> None:
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
 
 
 def run_probes(repo: Path, evidence: Path, build: Path, arms: list[str], logs: Path, tag: str,

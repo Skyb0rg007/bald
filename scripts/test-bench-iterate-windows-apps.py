@@ -60,23 +60,23 @@ class IterationTests(unittest.TestCase):
         path = self.root / 'crates' / 'driver' / 'lib.rs'
         path.parent.mkdir(parents=True)
         path.write_text('before')
-        before = iteration.source_inventory(self.root)
+        before = common.source_inventory(self.root)
         stat = path.stat()
         path.write_text('after!')
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-        after = iteration.source_inventory(self.root)
+        after = common.source_inventory(self.root)
         packages = [{'name': 'driver', 'source': None, 'manifest_path': str(path.parent / 'Cargo.toml')},
                     {'name': 'patch', 'source': None, 'manifest_path': str(self.root / 'third-party/patch/Cargo.toml')}]
         self.assertEqual(iteration.affected_packages(before, after, packages, self.root), ['driver'])
         subprocess.run(['git', '-C', str(self.root), 'add', 'crates'], check=True)
         path.unlink()
-        deleted = iteration.source_inventory(self.root)
+        deleted = common.source_inventory(self.root)
         self.assertIsNone(deleted['crates/driver/lib.rs'])
         self.assertEqual(iteration.affected_packages(after, deleted, packages, self.root), ['driver'])
         new = self.root / 'third-party/patch/lib.rs'
         new.parent.mkdir(parents=True)
         new.write_text('patched dependency')
-        self.assertEqual(iteration.affected_packages(deleted, iteration.source_inventory(self.root), packages, self.root), ['patch'])
+        self.assertEqual(iteration.affected_packages(deleted, common.source_inventory(self.root), packages, self.root), ['patch'])
         self.assertEqual(iteration.affected_packages({}, {'Cargo.lock': 'changed'}, packages, self.root), ['driver', 'patch'])
 
     def output(self):
@@ -123,7 +123,7 @@ class IterationTests(unittest.TestCase):
         directory.mkdir()
         common.save(state_path, {'sources': {'crates/lib.rs': 'old'}, 'configuration': 'old'})
         outputs = ['rustc version', b'{"packages": []}', b'patch', b'']
-        with patch.object(iteration, 'source_inventory', return_value={'crates/lib.rs': 'new'}), \
+        with patch.object(common, 'source_inventory', return_value={'crates/lib.rs': 'new'}), \
                 patch.object(subprocess, 'check_output', side_effect=outputs), \
                 patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'cargo')):
             with self.assertRaises(subprocess.CalledProcessError):

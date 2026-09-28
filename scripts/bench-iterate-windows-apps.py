@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,10 +21,6 @@ import windows_app_common as common
 from script_support import load_script
 
 applications = load_script('bench-windows-apps.py', 'applications')
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
 def read_state(path):
@@ -57,7 +52,7 @@ def check_inputs(manifest, state_path, fresh=False):
     # restored timestamps. Full scored comparisons always hash the pinned corpus.
     paths = [Path(item['path']) for item in manifest['inputs']]
     before = inventory(paths)
-    key = digest({'manifest': manifest, 'inventory': before})
+    key = common.json_digest({'manifest': manifest, 'inventory': before})
     cached = read_state(state_path)
     mode = 'metadata-cache'
     if fresh or cached.get('verified_key') != key:
@@ -67,15 +62,6 @@ def check_inputs(manifest, state_path, fresh=False):
         common.save(state_path, {'verified_key': key})
         mode = 'full-content'
     return {'mode': mode, 'identity': key}, paths, before
-
-
-def source_inventory(repo):
-    names = subprocess.check_output([
-        'git', '-C', str(repo), 'ls-files', '-z', '--cached', '--others', '--exclude-standard',
-        '--', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain*', '.cargo', 'crates', 'third-party',
-    ]).decode().split('\0')
-    return {name: common.sha256(repo / name) if (repo / name).is_file() else None
-            for name in sorted(set(filter(None, names)))}
 
 
 def affected_packages(before, after, packages, repo):
@@ -102,16 +88,16 @@ def build(repo, state, directory, report):
     target = state / 'build'
     state_path = target / 'iteration-state.json'
     before = read_state(state_path)
-    sources = source_inventory(repo)
+    sources = common.source_inventory(repo)
     configuration = {'rustc': subprocess.check_output(['rustc', '-vV'], text=True),
                      'environment': {k: v for k, v in os.environ.items()
                                      if k.startswith(('CARGO_', 'RUST', 'CC', 'CXX', 'AR'))}}
     metadata = json.loads(subprocess.check_output(
         ['cargo', 'metadata', '--locked', '--format-version', '1'], cwd=repo))
     local = sorted({p['name'] for p in metadata['packages'] if p['source'] is None})
-    invalidated = (local if before.get('configuration') != digest(configuration) else
+    invalidated = (local if before.get('configuration') != common.json_digest(configuration) else
                    affected_packages(before.get('sources', {}), sources, metadata['packages'], repo))
-    report['build'] = {'source_content_sha256': digest(sources), 'configuration': digest(configuration),
+    report['build'] = {'source_content_sha256': common.json_digest(sources), 'configuration': common.json_digest(configuration),
                        'invalidated_packages': invalidated, 'target': str(target)}
     common.save(directory / 'source-inventory.json', sources)
     # Retain tracked patches plus new source bytes locally, so an uncommitted
@@ -134,9 +120,9 @@ def build(repo, state, directory, report):
             subprocess.run(command, cwd=repo, stdout=log, stderr=subprocess.STDOUT, check=True)
         subprocess.run(['cargo', 'build', '--locked', '--release', '-p', 'bald', '--target-dir', str(target)],
                        cwd=repo, stdout=log, stderr=subprocess.STDOUT, check=True)
-    if source_inventory(repo) != sources:
+    if common.source_inventory(repo) != sources:
         raise ValueError('Source changed during build')
-    common.save(state_path, {'configuration': digest(configuration), 'sources': sources})
+    common.save(state_path, {'configuration': common.json_digest(configuration), 'sources': sources})
     return target / 'release/bald.exe'
 
 
