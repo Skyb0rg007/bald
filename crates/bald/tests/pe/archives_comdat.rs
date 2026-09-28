@@ -1,5 +1,6 @@
 //! Windows PE/COFF archive and COMDAT tests.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::*;
 use std::{
     path::{Path, PathBuf},
@@ -14,27 +15,17 @@ fn defaultlib_primary_definition_replaces_a_previous_fallback() {
     let t = P::new();
     let archive = |name: &str, source: &str| {
         let object = t.cc(&format!("{name}.c"), source);
-        let library = t.path(&format!("{name}.lib"));
-        let output = Command::new("llvm-ar")
-            .arg("rcs")
-            .arg(&library)
-            .arg(object)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        library
+        t.llvm_ar(&format!("{name}.lib"), &[&object])
     };
-    let fallback_marker = 0x1839_5abc_de76_102fu64.to_le_bytes();
-    let primary_marker = 0x9712_38ef_ab64_50cdu64.to_le_bytes();
     let fallback = archive(
         "fallback",
         "volatile unsigned long long fallback_marker = 0x18395abcde76102fULL; int fallback(void) { return fallback_marker ? 7 : 0; }",
     );
-    let _unused = archive(
+    archive(
         "unused",
         "#pragma comment(lib, \"missing_dormant_library\")\nint unused(void) { return 1; }",
     );
-    let _primary = archive(
+    archive(
         "primary",
         "volatile unsigned long long primary_marker = 0x971238efab6450cdULL; int primary(void) { return primary_marker ? 42 : 0; }",
     );
@@ -48,32 +39,17 @@ fn defaultlib_primary_definition_replaces_a_previous_fallback() {
             }
         );
         let object = t.cc("root.c", &source);
-        for is_bald in [true, false] {
+        for linker in [bald_executable(), PathBuf::from("lld-link")] {
             let image = t.path("result.exe");
-            let mut command = Command::new(if is_bald {
-                bald_test_support_base::bald_executable()
-            } else {
-                PathBuf::from("lld-link")
-            });
-            command
+            run(Command::new(linker)
                 .env("LIB", "")
                 .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/OPT:NOREF"])
                 .arg(format!("/LIBPATH:{}", t.dir.path().display()))
                 .arg(format!("/OUT:{}", image.display()))
                 .arg(&object)
-                .arg(&fallback);
-            let output = command.output().unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let bytes = std::fs::read(&image).unwrap();
-            assert_eq!(bytes.windows(8).any(|b| b == primary_marker), with_primary);
-            assert_eq!(
-                bytes.windows(8).any(|b| b == fallback_marker),
-                !with_primary
-            );
+                .arg(&fallback));
+            assert_eq!(file_has_u64(&image, 0x9712_38ef_ab64_50cd), with_primary);
+            assert_eq!(file_has_u64(&image, 0x1839_5abc_de76_102f), !with_primary);
             if cfg!(windows) {
                 assert_eq!(
                     Command::new(&image).status().unwrap().code(),
@@ -92,17 +68,7 @@ fn defaultlib_reconsiders_failed_lookups_even_when_later_members_define_them() {
     let t = P::new();
     let archive = |name: &str, source: &str| {
         let object = t.cc(&format!("{name}.c"), source);
-        let library = t.path(&format!("{name}.lib"));
-        assert!(
-            Command::new("llvm-ar")
-                .arg("rcs")
-                .arg(&library)
-                .arg(object)
-                .status()
-                .unwrap()
-                .success()
-        );
-        library
+        t.llvm_ar(&format!("{name}.lib"), &[&object])
     };
     let carrier = archive(
         "carrier",
@@ -131,7 +97,7 @@ fn defaultlib_reconsiders_failed_lookups_even_when_later_members_define_them() {
         ));
         let mut success = None;
         for explicit in [true, false] {
-            let mut command = Command::new(bald_test_support_base::bald_executable());
+            let mut command = Command::new(bald_executable());
             command
                 .env("LIB", "")
                 .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/OPT:NOREF"])
@@ -143,7 +109,7 @@ fn defaultlib_reconsiders_failed_lookups_even_when_later_members_define_them() {
                 command.arg(&late);
             }
             let output = command.output().unwrap();
-            let log = String::from_utf8_lossy(&output.stderr);
+            let log = stderr(&output);
             if !output.status.success() {
                 assert!(
                     log.contains("duplicate") && log.contains("primary"),
@@ -174,29 +140,18 @@ fn defaultlib_eager_objects_are_loaded_once_and_report_duplicates() {
         "root.c",
         "#pragma comment(linker, \"/defaultlib:late.obj\")\nint entry(void) { return 42; }",
     );
-    let _late = t.cc("late.c", "int entry(void) { return 7; }");
+    t.cc("late.c", "int entry(void) { return 7; }");
     let unused = t.cc("unused.c", "int unused(void) { return 0; }");
-    let library = t.path("unused.lib");
-    assert!(
-        Command::new("llvm-ar")
-            .arg("rcs")
-            .arg(&library)
-            .arg(unused)
-            .status()
-            .unwrap()
-            .success()
+    let library = t.llvm_ar("unused.lib", &[&unused]);
+    let log = run_err(
+        Command::new(bald_executable())
+            .env("LIB", "")
+            .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE"])
+            .arg(format!("/LIBPATH:{}", t.dir.path().display()))
+            .arg(format!("/OUT:{}", t.path("result.exe").display()))
+            .arg(root)
+            .arg(library),
     );
-    let output = Command::new(bald_test_support_base::bald_executable())
-        .env("LIB", "")
-        .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE"])
-        .arg(format!("/LIBPATH:{}", t.dir.path().display()))
-        .arg(format!("/OUT:{}", t.path("result.exe").display()))
-        .arg(root)
-        .arg(library)
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let log = String::from_utf8_lossy(&output.stderr);
     assert!(log.contains("duplicate") && log.contains("entry"), "{log}");
 }
 
@@ -219,23 +174,15 @@ fn repeated_archives_preserve_first_definitions_and_pdb_bytes() {
         &["-g", "-gcodeview"],
     );
     let second = t.cc("second.c", "int answer(void) { return 7; }");
-    let libraries = [t.path("first.lib"), t.path("second.lib")];
-    for (library, object) in libraries.iter().zip([&first, &second]) {
-        assert!(
-            Command::new("llvm-ar")
-                .arg("rcs")
-                .arg(library)
-                .arg(object)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
+    let libraries = [
+        t.llvm_ar("first.lib", &[&first]),
+        t.llvm_ar("second.lib", &[&second]),
+    ];
     let image = t.path("repeat.exe");
     let pdb = t.path("repeat.pdb");
     let mut reference = None;
     for order in [vec![0, 1], vec![0, 0, 1, 0, 1, 0]] {
-        let output = Command::new(bald_test_support_base::bald_executable())
+        run(Command::new(bald_executable())
             .args([
                 "/ENTRY:entry",
                 "/SUBSYSTEM:CONSOLE",
@@ -245,33 +192,21 @@ fn repeated_archives_preserve_first_definitions_and_pdb_bytes() {
             .arg(format!("/OUT:{}", image.display()))
             .arg(format!("/PDB:{}", pdb.display()))
             .arg(&main)
-            .args(order.into_iter().map(|i| &libraries[i]))
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .args(order.into_iter().map(|i| &libraries[i])));
         let bytes = (std::fs::read(&image).unwrap(), std::fs::read(&pdb).unwrap());
-        if let Some(reference) = &reference {
-            assert_eq!(&bytes, reference);
-        } else {
-            reference = Some(bytes);
-        }
+        assert_eq!(reference.get_or_insert_with(|| bytes.clone()), &bytes);
         if let Some(mut command) = pe_command(&image) {
             assert_eq!(command.status().unwrap().code(), Some(42));
         }
     }
     // Loading bytes once must not silently erase repeated eager objects.
-    let output = Command::new(bald_test_support_base::bald_executable())
-        .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/NODEFAULTLIB"])
-        .arg(format!("/OUT:{}", t.path("duplicate.exe").display()))
-        .args([&main, &main, &libraries[0]])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("duplicate"));
+    let error = run_err(
+        Command::new(bald_executable())
+            .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/NODEFAULTLIB"])
+            .arg(format!("/OUT:{}", t.path("duplicate.exe").display()))
+            .args([&main, &main, &libraries[0]]),
+    );
+    assert!(error.contains("duplicate"));
 }
 
 #[test]
@@ -283,33 +218,16 @@ fn defaultlib_reuses_an_explicit_archive_outside_the_search_path() {
     let main = t.cc("default-main.c", "#pragma comment(lib, \"PYTHON311\")\nint answer(void); int entry(void) { return answer(); }");
     let implementation = t.cc("answer.c", "int answer(void) { return 42; }");
     std::fs::create_dir(t.path("private")).unwrap();
-    let library = t.path("private/python311.lib");
-    let result = Command::new("llvm-ar")
-        .arg("rcs")
-        .arg(&library)
-        .arg(&implementation)
-        .output()
-        .unwrap();
-    assert!(result.status.success());
-    for linker in [
-        bald_test_support_base::bald_executable(),
-        PathBuf::from("lld-link"),
-    ] {
+    let library = t.llvm_ar("private/python311.lib", &[&implementation]);
+    for linker in [bald_executable(), PathBuf::from("lld-link")] {
         let image = t.path("default.exe");
-        let result = Command::new(linker)
+        run(Command::new(linker)
             .env("LIB", "")
             .current_dir(t.dir.path())
             .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE"])
             .arg(format!("/OUT:{}", image.display()))
             .arg(&main)
-            .arg(&library)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+            .arg(&library));
         if cfg!(windows) {
             assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
         }
@@ -330,37 +248,16 @@ fn bigobj_archive_and_wide_associative_comdat_sections_link() {
     let obj = t.cc("big.s", &source);
     let bytes = std::fs::read(&obj).unwrap();
     assert_eq!(&bytes[..6], &[0, 0, 255, 255, 2, 0]);
-    let library = t.path("big.lib");
-    let result = Command::new("llvm-ar")
-        .arg("rcs")
-        .arg(&library)
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    let library = t.llvm_ar("big.lib", &[&obj]);
     for input in [&obj, &library] {
-        for linker in [
-            bald_test_support_base::bald_executable(),
-            PathBuf::from("lld-link"),
-        ] {
+        for linker in [bald_executable(), PathBuf::from("lld-link")] {
             let image = t.path("big.exe");
-            let result = Command::new(linker)
+            run(Command::new(linker)
                 .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/OPT:REF,ICF"])
                 .arg(format!("/OUT:{}", image.display()))
-                .arg(input)
-                .output()
-                .unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+                .arg(input));
             let (_, data) = pe_section(&image, b".rdata");
-            assert!(data.windows(4).any(|v| v == 42u32.to_le_bytes()));
+            assert!(contains_bytes(&data, &42u32.to_le_bytes()));
             if cfg!(windows) {
                 assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
             }
@@ -368,12 +265,11 @@ fn bigobj_archive_and_wide_associative_comdat_sections_link() {
     }
 }
 
-/// The exception directory (`.pdata`) must be registered in the PE header and
-/// sorted by function start address, or SEH / C++ unwinding can't find a
-/// function's unwind info. Verified against lld-link.
+/// `.pdata` must be registered in the PE header and sorted by function start,
+/// or unwinding cannot find a function's unwind info.
 #[test]
 fn exception_directory_is_registered_and_sorted() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -391,145 +287,74 @@ int mainCRTStartup(void){ return a(3) + b(2); }
     );
     let bald = t.link_bald("u.exe", "mainCRTStartup", &[&o]);
 
-    let starts = |exe: &Path| -> Vec<u64> {
-        let out = Command::new("llvm-readobj")
-            .args(["--unwind"])
-            .arg(exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter_map(|l| l.trim().strip_prefix("StartAddress:"))
-            .filter_map(|v| {
-                u64::from_str_radix(
-                    v.trim()
-                        .trim_start_matches('(')
-                        .trim_end_matches(')')
-                        .trim_start_matches("0x"),
-                    16,
-                )
-                .ok()
-            })
-            .collect()
-    };
-    let dir = |exe: &Path| -> String {
-        let out = Command::new("llvm-readobj")
-            .arg("--file-headers")
-            .arg(exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .find(|l| l.contains("ExceptionTableSize:"))
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    };
-    let s = starts(&bald);
+    let starts: Vec<u64> = readobj(&["--unwind"], &bald)
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("StartAddress:"))
+        .filter_map(|v| {
+            u64::from_str_radix(
+                v.trim()
+                    .trim_start_matches('(')
+                    .trim_end_matches(')')
+                    .trim_start_matches("0x"),
+                16,
+            )
+            .ok()
+        })
+        .collect();
     assert!(
-        s.len() >= 3,
+        starts.len() >= 3,
         "expected several RUNTIME_FUNCTIONs, got {}",
-        s.len()
+        starts.len()
     );
     assert!(
-        s.windows(2).all(|w| w[0] <= w[1]),
-        ".pdata not sorted by start address: {s:?}"
+        starts.windows(2).all(|w| w[0] <= w[1]),
+        ".pdata not sorted by start address: {starts:?}"
     );
+    let size = |exe: &Path| header_field(exe, "ExceptionTableSize");
     assert!(
-        !dir(&bald).ends_with("0x0"),
+        !size(&bald).ends_with("0x0"),
         "exception directory not registered"
     );
 
-    // lld-link agrees on the table size.
-    let lld = t.path("u_lld.exe");
-    let out = Command::new("lld-link")
-        .arg("/entry:mainCRTStartup")
-        .arg("/subsystem:console")
-        .arg("/nodefaultlib")
-        .arg(format!("/out:{}", lld.display()))
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let lld = t.link_lld("u_lld.exe", "mainCRTStartup", &[&o]);
     assert_eq!(
-        dir(&bald),
-        dir(&lld),
+        size(&bald),
+        size(&lld),
         "exception table size differs from lld"
     );
 }
 
-/// A static library (`.lib` of regular COFF members) is extracted lazily: only
-/// members that define a referenced symbol are pulled in. An unused member's
-/// code must not appear in the image.
+/// Only static-library members that define a referenced symbol are pulled.
 #[test]
 fn static_archive_members_are_pulled_lazily() {
-    if !tools()
-        || Command::new("llvm-lib").arg("--version").output().is_err()
-        || Command::new("lld-link").arg("--version").output().is_err()
-    {
+    if !tools() || !has("llvm-lib") || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
     let t = P::new();
     let used = t.cc("used.c", "int lib_used(int x){ return x*100; }\n");
     let unused = t.cc("unused.c", "int lib_unused(int x){ return x+999; }\n");
-    let lib = t.path("mylib.lib");
-    let out = Command::new("llvm-lib")
-        .arg(format!("/out:{}", lib.display()))
-        .arg(&used)
-        .arg(&unused)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "llvm-lib: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let lib = t.llvm_lib("mylib.lib", &[&used, &unused]);
     let m = t.cc(
         "m.c",
         "extern int lib_used(int); int mainCRTStartup(void){ return lib_used(3); }\n",
     );
     let bald = t.link_bald("m.exe", "mainCRTStartup", &[&m, &lib]);
+    let lld = t.link_lld("m_lld.exe", "mainCRTStartup", &[&m, &lib]);
 
-    // Same .text size as lld — proving only the referenced member was pulled
-    // (pulling the unused one too would enlarge .text).
+    // Pulling the unused member too would enlarge .text past lld's.
     let tsize = |exe: &Path| -> u64 {
-        let s = Command::new("llvm-readobj")
-            .args(["--sections"])
-            .arg(exe)
-            .output()
-            .unwrap();
-        let s = String::from_utf8_lossy(&s.stdout);
         let mut in_text = false;
-        for l in s.lines() {
+        for l in readobj(&["--sections"], exe).lines() {
             let tl = l.trim();
             if let Some(v) = tl.strip_prefix("Name:") {
                 in_text = v.trim().starts_with(".text");
             } else if in_text && let Some(v) = tl.strip_prefix("VirtualSize:") {
-                return u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).unwrap();
+                return hex(v);
             }
         }
         0
     };
-    let lld = t.path("m_lld.exe");
-    let out = Command::new("lld-link")
-        .arg("/entry:mainCRTStartup")
-        .arg("/subsystem:console")
-        .arg("/nodefaultlib")
-        .arg(format!("/out:{}", lld.display()))
-        .arg(&m)
-        .arg(&lib)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
     assert_eq!(
         tsize(&bald),
         tsize(&lld),
@@ -537,15 +362,11 @@ fn static_archive_members_are_pulled_lazily() {
     );
 }
 
-/// `/INCLUDE:symbol` in `.drectve` is a real archive-reachability root even
-/// when no relocation names the symbol. Directives discovered in a pulled
-/// member can force another member, while unrelated members stay lazy.
+/// `/INCLUDE:symbol` is an archive-reachability root even without a
+/// relocation; directives in a pulled member can force further members.
 #[test]
 fn include_directives_force_transitive_archive_members() {
-    if !tools()
-        || Command::new("llvm-lib").arg("--version").output().is_err()
-        || Command::new("lld-link").arg("--version").output().is_err()
-    {
+    if !tools() || !has("llvm-lib") || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -572,57 +393,24 @@ unsigned long long first_registration = 0x13579bdf2468ace0ULL;
         "include_unused.c",
         "unsigned long long unused_registration = 0x8877665544332211ULL;\n",
     );
-    let library = t.path("registrations.lib");
-    let archived = Command::new("llvm-lib")
-        .arg(format!("/out:{}", library.display()))
-        .args([&first, &second, &unused])
-        .output()
-        .unwrap();
-    assert!(
-        archived.status.success(),
-        "llvm-lib: {}",
-        String::from_utf8_lossy(&archived.stderr)
-    );
+    let library = t.llvm_lib("registrations.lib", &[&first, &second, &unused]);
 
-    let bald = t.link_bald(
-        "include.exe",
-        "mainCRTStartup",
-        &[root.as_path(), library.as_path()],
-    );
-    let lld = t.path("include_lld.exe");
-    let linked = Command::new("lld-link")
-        .args([
-            "/entry:mainCRTStartup",
-            "/subsystem:console",
-            "/nodefaultlib",
-        ])
-        .arg(format!("/out:{}", lld.display()))
-        .args([&root, &library])
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
-
-    let first_marker = 0x1357_9bdf_2468_ace0u64.to_le_bytes();
-    let second_marker = 0x0f1e_2d3c_4b5a_6978u64.to_le_bytes();
-    let unused_marker = 0x8877_6655_4433_2211u64.to_le_bytes();
-    for image in [&bald, &lld] {
-        let bytes = std::fs::read(image).unwrap();
+    let inputs = [root.as_path(), library.as_path()];
+    let bald_image = t.link_bald("include.exe", "mainCRTStartup", &inputs);
+    let lld_image = t.link_lld("include_lld.exe", "mainCRTStartup", &inputs);
+    for image in [&bald_image, &lld_image] {
         assert!(
-            bytes.windows(8).any(|window| window == first_marker),
+            file_has_u64(image, 0x1357_9bdf_2468_ace0),
             "{} did not pull the directly forced member",
             image.display()
         );
         assert!(
-            bytes.windows(8).any(|window| window == second_marker),
+            file_has_u64(image, 0x0f1e_2d3c_4b5a_6978),
             "{} did not pull the transitively forced member",
             image.display()
         );
         assert!(
-            !bytes.windows(8).any(|window| window == unused_marker),
+            !file_has_u64(image, 0x8877_6655_4433_2211),
             "{} eagerly pulled the unrelated member",
             image.display()
         );
@@ -635,42 +423,19 @@ unsigned long long first_registration = 0x13579bdf2468ace0ULL;
 int missing_entry(void){ return 0; }
 "#,
     );
-    let bald_missing = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-e", "missing_entry", "-o"])
-        .arg(t.path("include_missing.exe"))
-        .arg(&missing)
-        .output()
-        .unwrap();
-    assert!(!bald_missing.status.success());
+    let error = run_err(bald("missing_entry", &t.path("include_missing.exe")).arg(&missing));
     assert!(
-        String::from_utf8_lossy(&bald_missing.stderr)
-            .contains("undefined symbol `missing_registration` forced by /INCLUDE"),
-        "{}",
-        String::from_utf8_lossy(&bald_missing.stderr)
+        error.contains("undefined symbol `missing_registration` forced by /INCLUDE"),
+        "{error}"
     );
-
-    let lld_missing = Command::new("lld-link")
-        .args([
-            "/entry:missing_entry",
-            "/subsystem:console",
-            "/nodefaultlib",
-        ])
-        .arg(format!(
-            "/out:{}",
-            t.path("include_missing_lld.exe").display()
-        ))
-        .arg(&missing)
-        .output()
-        .unwrap();
-    assert!(!lld_missing.status.success());
+    run_err(lld_link("missing_entry", &t.path("include_missing_lld.exe")).arg(&missing));
 }
 
-/// A forced symbol may be supplied by an import library rather than a regular
-/// object member. Even without a relocation, `/INCLUDE` must keep the import
-/// descriptor and IAT entry live.
+/// `/INCLUDE` of an import-library symbol keeps its descriptor and IAT entry
+/// live without any relocation.
 #[test]
 fn include_directive_keeps_an_unreferenced_import() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -686,35 +451,11 @@ fn include_directive_keeps_an_unreferenced_import() {
 int mainCRTStartup(void){ return 0; }
 "#,
     );
-    let bald = t.link_bald(
-        "forced_import.exe",
-        "mainCRTStartup",
-        &[root.as_path(), library.as_path()],
-    );
-    let lld = t.path("forced_import_lld.exe");
-    let linked = Command::new("lld-link")
-        .args([
-            "/entry:mainCRTStartup",
-            "/subsystem:console",
-            "/nodefaultlib",
-        ])
-        .arg(format!("/out:{}", lld.display()))
-        .args([&root, &library])
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
-
+    let inputs = [root.as_path(), library.as_path()];
+    let bald = t.link_bald("forced_import.exe", "mainCRTStartup", &inputs);
+    let lld = t.link_lld("forced_import_lld.exe", "mainCRTStartup", &inputs);
     for image in [&bald, &lld] {
-        let imports = Command::new("llvm-readobj")
-            .arg("--coff-imports")
-            .arg(image)
-            .output()
-            .unwrap();
-        let imports = String::from_utf8_lossy(&imports.stdout);
+        let imports = readobj(&["--coff-imports"], image);
         assert!(
             imports.contains("ForcedImport"),
             "{} omitted the forced import:\n{imports}",
@@ -723,14 +464,10 @@ int mainCRTStartup(void){ return 0; }
     }
 }
 
-/// The entry point is itself a link root. It may live entirely in a static
-/// library, with no eager object referring to it.
+/// The entry point is a link root, so it may live only in a static library.
 #[test]
 fn archive_entry_symbol_is_pulled_without_an_eager_reference() {
-    if !tools()
-        || Command::new("llvm-lib").arg("--version").output().is_err()
-        || Command::new("lld-link").arg("--version").output().is_err()
-    {
+    if !tools() || !has("llvm-lib") || !has("lld-link") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -739,33 +476,9 @@ fn archive_entry_symbol_is_pulled_without_an_eager_reference() {
         "entry.c",
         "int mainCRTStartup(void){ volatile int value = 42; return value; }\n",
     );
-    let lib = t.path("entry.lib");
-    let out = Command::new("llvm-lib")
-        .arg(format!("/out:{}", lib.display()))
-        .arg(&entry)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "llvm-lib: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
+    let lib = t.llvm_lib("entry.lib", &[&entry]);
     let bald = t.link_bald("entry.exe", "mainCRTStartup", &[&lib]);
-    let lld = t.path("entry_lld.exe");
-    let out = Command::new("lld-link")
-        .arg("/entry:mainCRTStartup")
-        .arg("/subsystem:console")
-        .arg("/nodefaultlib")
-        .arg(format!("/out:{}", lld.display()))
-        .arg(&lib)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let lld = t.link_lld("entry_lld.exe", "mainCRTStartup", &[&lib]);
     assert_ne!(header_field(&bald, "AddressOfEntryPoint"), "0x0");
     assert_eq!(
         header_field(&bald, "AddressOfEntryPoint"),
@@ -774,34 +487,17 @@ fn archive_entry_symbol_is_pulled_without_an_eager_reference() {
     );
 }
 
-/// Two objects that both pull in the same inline function each carry it as a
-/// COMDAT section. bald must keep exactly one copy (and drop its associated
-/// .pdata/.xdata), so the link succeeds and .text matches lld-link's.
+/// An inline function emitted as COMDAT by two objects keeps one copy (and
+/// drops the other's .pdata/.xdata), matching lld-link's .text.
 #[test]
 fn comdat_sections_are_deduplicated() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools or lld-link unavailable");
         return;
     }
     let t = P::new();
     std::fs::write(t.path("inl.h"), "inline int si(int x){ return x*x + 1; }\n").unwrap();
-    let mk = |name: &str, src: &str| -> PathBuf {
-        std::fs::write(t.path(name), src).unwrap();
-        let o = t.path(name).with_extension("obj");
-        let out = Command::new("clang")
-            .args(["--target=x86_64-pc-windows-msvc", "-O0", "-c"])
-            .arg(t.path(name))
-            .arg("-o")
-            .arg(&o)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "clang: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        o
-    };
+    let mk = |name: &str, src: &str| t.cc_flags("x86_64-pc-windows-msvc", name, src, &["-O0"]);
     let o1 = mk(
         "c1.c",
         "#include \"inl.h\"\nint f1(int x){ return si(x)+1; }\n",
@@ -812,68 +508,19 @@ fn comdat_sections_are_deduplicated() {
          int mainCRTStartup(void){ return f1(3)+f2(4); }\n",
     );
     let bald = t.link_bald("cd.exe", "mainCRTStartup", &[&o1, &o2]);
-    let lld = t.path("cd_lld.exe");
-    let out = Command::new("lld-link")
-        .arg("/entry:mainCRTStartup")
-        .arg("/subsystem:console")
-        .arg("/nodefaultlib")
-        .arg(format!("/out:{}", lld.display()))
-        .arg(&o1)
-        .arg(&o2)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "lld-link: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
-    // The deduplicated .text must be the same size and same bytes as lld's
-    // (trap-padded, single copy of the inline function).
-    let text = |exe: &Path| -> Vec<u8> {
-        let secs = Command::new("llvm-readobj")
-            .args(["--sections"])
-            .arg(exe)
-            .output()
-            .unwrap();
-        let secs = String::from_utf8_lossy(&secs.stdout);
-        let mut name = String::new();
-        let (mut rva, mut off, mut sz) = (0u64, 0u64, 0u64);
-        for l in secs.lines() {
-            let tl = l.trim();
-            if let Some(v) = tl.strip_prefix("Name:") {
-                name = v.trim().split(' ').next().unwrap().to_string();
-            } else if let Some(v) = tl.strip_prefix("VirtualAddress:") {
-                if name == ".text" {
-                    rva = u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).unwrap();
-                }
-            } else if let Some(v) = tl.strip_prefix("PointerToRawData:") {
-                if name == ".text" {
-                    off = u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).unwrap();
-                }
-            } else if let Some(v) = tl.strip_prefix("VirtualSize:")
-                && name == ".text"
-                && rva != 0
-            {
-                sz = u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).unwrap();
-            }
-        }
-        let file = std::fs::read(exe).unwrap();
-        file[off as usize..(off + sz) as usize].to_vec()
-    };
+    let lld = t.link_lld("cd_lld.exe", "mainCRTStartup", &[&o1, &o2]);
     assert_eq!(
-        text(&bald),
-        text(&lld),
+        pe_section_bytes(&bald, b".text"),
+        pe_section_bytes(&lld, b".text"),
         ".text differs from lld after COMDAT dedup"
     );
 }
 
-/// Exercise every selectable COFF COMDAT mode with hand-written assembly so
-/// the exact selection metadata is under the test's control. bald and LLD
-/// must agree on both accepted and rejected pairs.
+/// Every selectable COMDAT mode, written in assembly so the selection metadata
+/// is exact: bald and LLD agree on accepted and rejected pairs.
 #[test]
 fn comdat_selection_constraints_match_lld() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools or lld-link unavailable");
         return;
     }
@@ -934,42 +581,35 @@ fn comdat_selection_constraints_match_lld() {
     ];
 
     for (name, first, second, should_succeed) in cases {
-        let bald = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-e", "entry", "-o"])
-            .arg(t.path(&format!("{name}-bald.exe")))
-            .args([&entry, &first, &second])
+        let inputs = [&entry, &first, &second];
+        let bald = bald("entry", &t.path(&format!("{name}-bald.exe")))
+            .args(inputs)
             .output()
             .unwrap();
-        let lld = Command::new("lld-link")
-            .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
-            .arg(format!(
-                "/out:{}",
-                t.path(&format!("{name}-lld.exe")).display()
-            ))
-            .args([&entry, &first, &second])
+        let lld = lld_link("entry", &t.path(&format!("{name}-lld.exe")))
+            .args(inputs)
             .output()
             .unwrap();
         assert_eq!(
             bald.status.success(),
             should_succeed,
             "bald {name}: {}",
-            String::from_utf8_lossy(&bald.stderr)
+            stderr(&bald)
         );
         assert_eq!(
             lld.status.success(),
             should_succeed,
             "lld-link {name}: {}",
-            String::from_utf8_lossy(&lld.stderr)
+            stderr(&lld)
         );
     }
 }
 
-/// LARGEST cannot be implemented as first-wins: a later, bigger leader must
-/// replace the earlier candidate, and its associative sections must replace
-/// the earlier candidate's associates as a unit.
+/// LARGEST is not first-wins: a later, bigger leader replaces the earlier one
+/// together with its associative sections.
 #[test]
 fn largest_comdat_and_associates_are_order_independent() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools or lld-link unavailable");
         return;
     }
@@ -1047,38 +687,22 @@ large_marker:
         ),
     ] {
         let bald = t.link_bald(&format!("{name}-bald.exe"), "entry", &inputs);
-        let image = std::fs::read(&bald).unwrap();
-        assert!(image.windows(4).any(|bytes| bytes == winner), "{name}");
-        assert!(!image.windows(4).any(|bytes| bytes == loser), "{name}");
-
-        let lld = t.path(&format!("{name}-lld.exe"));
-        let output = Command::new("lld-link")
-            .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
-            .arg(format!("/out:{}", lld.display()))
-            .args(inputs)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "lld-link: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let reference = std::fs::read(&lld).unwrap();
-        assert!(reference.windows(4).any(|bytes| bytes == winner), "{name}");
-        assert!(!reference.windows(4).any(|bytes| bytes == loser), "{name}");
-
+        let lld = t.link_lld(&format!("{name}-lld.exe"), "entry", &inputs);
+        for image in [&bald, &lld] {
+            let image = std::fs::read(image).unwrap();
+            assert!(contains_bytes(&image, &winner), "{name}");
+            assert!(!contains_bytes(&image, &loser), "{name}");
+        }
         if let Some(mut command) = pe_command(&bald) {
-            let status = command.status().unwrap();
-            assert_eq!(status.code(), Some(42), "{name}");
+            assert_eq!(command.status().unwrap().code(), Some(42), "{name}");
         }
     }
 }
 
-/// Import-free images must not advertise a one-entry table consisting only of
-/// its null terminator or retain a synthetic writable `.idata` section.
+/// Import-free images have no import directory, IAT or synthetic `.idata`.
 #[test]
 fn import_free_images_omit_import_sections_and_directories() {
-    if !tools() || Command::new("lld-link").arg("--version").output().is_err() {
+    if !tools() || !has("lld-link") {
         eprintln!("skipping: tools or lld-link unavailable");
         return;
     }
@@ -1098,22 +722,9 @@ fn import_free_images_omit_import_sections_and_directories() {
             &[&object],
         );
         let lld = t.path(&format!("no_imports_{tag}_lld.exe"));
-        let linked = Command::new("lld-link")
+        run(lld_link("mainCRTStartup", &lld)
             .arg(format!("/machine:{machine}"))
-            .args([
-                "/entry:mainCRTStartup",
-                "/subsystem:console",
-                "/nodefaultlib",
-            ])
-            .arg(format!("/out:{}", lld.display()))
-            .arg(&object)
-            .output()
-            .unwrap();
-        assert!(
-            linked.status.success(),
-            "lld-link {tag}: {}",
-            String::from_utf8_lossy(&linked.stderr)
-        );
+            .arg(&object));
         for image in [&bald, &lld] {
             assert!(
                 !pe_has_section(image, b".idata"),
@@ -1138,8 +749,10 @@ fn nonadjacent_static_comdat_leaders_remain_object_local() {
             &format!("static __declspec(noinline) int local_fn(void) {{ volatile int x = {value}; return x; }} int {name}(void) {{ return local_fn(); }}"),
             &["-ffunction-sections"]);
         let mut bytes = std::fs::read(&object).unwrap();
-        let u32_at =
-            |bytes: &[u8], at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let u32_at = |bytes: &[u8], at| read_u32(bytes, at) as usize;
+        let u16_at = |bytes: &[u8], at: usize| {
+            u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize
+        };
         let table = u32_at(&bytes, 8);
         let count = u32_at(&bytes, 12);
         let mut index = 0;
@@ -1163,16 +776,14 @@ fn nonadjacent_static_comdat_leaders_remain_object_local() {
         bytes[table + (count - 1) * 18..table + count * 18].copy_from_slice(&record);
         // Moving the local leader after all section records reproduces MSVC's
         // layout. Relocations retain the same logical symbol references.
-        let sections = u16::from_le_bytes(bytes[2..4].try_into().unwrap()) as usize;
-        for section in 0..sections {
+        for section in 0..u16_at(&bytes, 2) {
             let at = 20 + section * 40;
             let reloc = u32_at(&bytes, at + 24);
-            let count = u16::from_le_bytes(bytes[at + 32..at + 34].try_into().unwrap()) as usize;
-            for slot in 0..count {
+            for slot in 0..u16_at(&bytes, at + 32) {
                 let at = reloc + slot * 10 + 4;
                 let old = u32_at(&bytes, at);
                 let new = if old == leader {
-                    u32_at(&bytes, 12) - 1
+                    count - 1
                 } else if old > leader {
                     old - 1
                 } else {
@@ -1189,17 +800,10 @@ fn nonadjacent_static_comdat_leaders_remain_object_local() {
         "int first(void); int second(void); int mainCRTStartup(void) { return first()+second(); }",
     ));
     let output = t.path("static-comdats.exe");
-    let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
+    run(Command::new(bald_executable())
         .args(["--no-fork", "/OPT:REF,ICF", "/ENTRY:mainCRTStartup"])
         .arg(format!("/OUT:{}", output.display()))
-        .args(&objects)
-        .output()
-        .unwrap();
-    assert!(
-        linked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&linked.stderr)
-    );
+        .args(&objects));
     if let Some(mut command) = pe_command(&output) {
         assert_eq!(command.status().unwrap().code(), Some(42));
     }
@@ -1237,21 +841,16 @@ shared_type: .long 22
         let main = t.cc(&format!("{tag}-main.c"), &format!("extern int shared_type; int mainCRTStartup(void) {{ return shared_type=={expected} ? 42 : 1; }}"));
         for gc in [false, true] {
             let output = t.path(&format!("rtti-{tag}-{gc}.exe"));
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let mut cmd = Command::new(bald_executable());
             cmd.args(["--no-fork", "/ENTRY:mainCRTStartup"])
                 .arg(format!("/OUT:{}", output.display()))
                 .args([a, b, &main]);
             if gc {
                 cmd.arg("/OPT:REF,ICF");
             }
-            let linked = cmd.output().unwrap();
-            assert!(
-                linked.status.success(),
-                "{}",
-                String::from_utf8_lossy(&linked.stderr)
-            );
+            run(&mut cmd);
             let (_, bytes) = pe_section(&output, b".xdata");
-            assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()), expected);
+            assert_eq!(read_u32(&bytes, 0), expected);
             if let Some(mut command) = pe_command(&output) {
                 assert_eq!(command.status().unwrap().code(), Some(42));
             }
@@ -1259,11 +858,11 @@ shared_type: .long 22
     }
 }
 
-/// SQLite's shell defines wmain. The inferred CRT entry must pull the wide
-/// startup member, including when the application entry is itself lazy.
+/// A `wmain`/`wWinMain` program must pull the wide CRT startup member, even
+/// when the application entry is itself lazy.
 #[test]
 fn infer_wide_crt_startup_before_archive_extraction() {
-    if !tools() || Command::new("llvm-lib").arg("--version").output().is_err() {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -1284,17 +883,13 @@ fn infer_wide_crt_startup_before_archive_extraction() {
                 "narrow.c",
                 "int main(void); int mainCRTStartup(void) { return main(); }",
             );
-            let library = t.path("startup.lib");
-            let mut command = Command::new("llvm-lib");
-            command
-                .arg(format!("/out:{}", library.display()))
-                .args([&wide, &narrow]);
+            let mut members = vec![wide.as_path(), narrow.as_path()];
             if lazy {
-                command.arg(&app);
+                members.push(&app);
             }
-            assert!(command.output().unwrap().status.success());
+            let library = t.llvm_lib("startup.lib", &members);
             let output = t.path("wide.exe");
-            let mut command = Command::new(bald_test_support_base::bald_executable());
+            let mut command = Command::new(bald_executable());
             command
                 .args(["/nodefaultlib", "/opt:ref"])
                 .arg(format!("/subsystem:{subsystem}"))
@@ -1303,21 +898,11 @@ fn infer_wide_crt_startup_before_archive_extraction() {
             if !lazy {
                 command.arg(&app);
             }
-            let result = command.output().unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            run(&mut command);
             assert_ne!(header_field(&output, "AddressOfEntryPoint"), "0x0");
             // An explicit entry remains authoritative even with a wide main.
             let custom = t.cc("custom.c", "int custom(void) { return 7; }");
-            let explicit = command.arg("/entry:custom").arg(custom).output().unwrap();
-            assert!(
-                explicit.status.success(),
-                "{}",
-                String::from_utf8_lossy(&explicit.stderr)
-            );
+            run(command.arg("/entry:custom").arg(custom));
         }
     }
 }
@@ -1359,7 +944,7 @@ fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
     let mut images = Vec::new();
     for threads in [1, 4] {
         let output = t.path(&format!("graph-{threads}.exe"));
-        let result = Command::new(bald_test_support_base::bald_executable())
+        run(Command::new(bald_executable())
             .env("RAYON_NUM_THREADS", threads.to_string())
             .args([
                 "--no-fork",
@@ -1368,17 +953,10 @@ fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
                 "/TIMESTAMP:0",
             ])
             .arg(format!("/OUT:{}", output.display()))
-            .args([&object, &duplicate])
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+            .args([&object, &duplicate]));
         let (_, text) = pe_section(&output, b".text");
-        // 9000 live nine-byte nodes (branch and shared target), plus the entry. Section file padding
-        // is below a file-alignment unit and cannot hide another whole cycle.
+        // 9000 live nine-byte nodes plus the entry; file padding is below one
+        // file-alignment unit and cannot hide another whole cycle.
         assert!((81005..81517).contains(&text.len()), "{}", text.len());
         images.push(std::fs::read(output).unwrap());
     }
@@ -1387,22 +965,21 @@ fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
 
 #[test]
 fn archive_prefetch_ignores_unused_malformed_members_but_rejects_selected_ones() {
-    if !tools() || Command::new("llvm-ar").arg("--version").output().is_err() {
+    if !tools() || !has("llvm-ar") {
         return;
     }
     let t = P::new();
     let good = t.cc("good.c", "int good(void){return 42;}");
     let bad = t.cc("bad.c", "int bad(void){return 13;}");
     let root = t.cc("root.c", "int good(void); int entry(void){return good();}");
-    let library = t.path("prefetch.lib");
-    let mut command = Command::new("llvm-ar");
-    command.arg("rcs").arg(&library).arg(&bad);
+    let mut members = vec![bad];
     for i in 0..128 {
         let copy = t.path(&format!("copy{i}.obj"));
         std::fs::copy(&good, &copy).unwrap();
-        command.arg(copy);
+        members.push(copy);
     }
-    assert!(command.status().unwrap().success());
+    let members: Vec<_> = members.iter().map(PathBuf::as_path).collect();
+    let library = t.llvm_ar("prefetch.lib", &members);
     // Corrupt only the first regular member after the valid linker indexes
     // were written. Its symbol-table offset is now outside the member body.
     let mut bytes = std::fs::read(&library).unwrap();
@@ -1425,7 +1002,7 @@ fn archive_prefetch_ignores_unused_malformed_members_but_rejects_selected_ones()
     std::fs::write(&library, bytes).unwrap();
     for threads in [1, 4] {
         for selected in [false, true] {
-            let mut command = Command::new(bald_test_support_base::bald_executable());
+            let mut command = Command::new(bald_executable());
             command
                 .env("RAYON_NUM_THREADS", threads.to_string())
                 .args(["--no-fork", "/ENTRY:entry"])
@@ -1435,17 +1012,10 @@ fn archive_prefetch_ignores_unused_malformed_members_but_rejects_selected_ones()
                 command.arg("/INCLUDE:bad");
             }
             let result = command.output().unwrap();
-            assert_eq!(
-                result.status.success(),
-                !selected,
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            let error = stderr(&result);
+            assert_eq!(result.status.success(), !selected, "{error}");
             if selected {
-                assert!(
-                    String::from_utf8_lossy(&result.stderr)
-                        .contains("symbol table is out of bounds")
-                );
+                assert!(error.contains("symbol table is out of bounds"));
             }
         }
     }
