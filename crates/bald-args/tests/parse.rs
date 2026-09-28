@@ -1,13 +1,12 @@
 use anyhow::{Result, bail};
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use bald_args_common::InputKind;
-use bald_args_elf::HashStyle;
-use bald_args_elf::OutputKind;
+use bald_args_common::{IcfArg, InputKind};
+use bald_args_elf::{HashStyle, OutputKind, SortCommon};
 use bald_args_types::Args;
 
-use bald_elf::{DF_1_ORIGIN, DF_ORIGIN};
+use bald_elf::{DF_1_GROUP, DF_1_ORIGIN, DF_ORIGIN};
 
 use bald_args::*;
 
@@ -17,6 +16,11 @@ fn p<'arg>(args: &'arg [&'arg str]) -> Result<Args<'arg>> {
         ControlFlow::Continue(args) => Ok(args),
         ControlFlow::Break(_) => bail!("unexpected print-only option"),
     }
+}
+
+#[track_caller]
+fn ok<'arg>(args: &'arg [&'arg str]) -> Args<'arg> {
+    p(args).unwrap()
 }
 
 fn paths(a: &Args<'_>) -> Vec<String> {
@@ -123,46 +127,30 @@ fn parse_errors_have_a_stable_category() {
 
 #[test]
 fn output_forms() {
-    assert_eq!(
-        p(&["-o", "x", "a.o"])
-            .unwrap()
-            .common
-            .output
-            .display()
-            .to_string(),
-        "x"
-    );
-    assert_eq!(
-        p(&["--output", "x", "a.o"])
-            .unwrap()
-            .common
-            .output
-            .display()
-            .to_string(),
-        "x"
-    );
-    assert_eq!(
-        p(&["-ox", "a.o"])
-            .unwrap()
-            .common
-            .output
-            .display()
-            .to_string(),
-        "x"
-    ); // glued
+    for args in [
+        &["-o", "x", "a.o"][..],
+        &["--output", "x", "a.o"],
+        &["-ox", "a.o"],
+    ] {
+        assert_eq!(
+            ok(args).common.output.display().to_string(),
+            "x",
+            "{args:?}"
+        );
+    }
 }
 
 #[test]
 fn entry_forms() {
-    assert_eq!(p(&["-e", "start", "a.o"]).unwrap().common.entry, "start");
-    assert_eq!(p(&["-estart", "a.o"]).unwrap().common.entry, "start"); // glued
-    assert_eq!(p(&["--entry=start", "a.o"]).unwrap().common.entry, "start");
-    assert_eq!(p(&["a.o"]).unwrap().common.entry, "_start"); // default
+    assert_eq!(ok(&["-e", "start", "a.o"]).common.entry, "start");
+    assert_eq!(ok(&["-estart", "a.o"]).common.entry, "start"); // glued
+    assert_eq!(ok(&["--entry=start", "a.o"]).common.entry, "start");
+    assert_eq!(ok(&["a.o"]).common.entry, "_start"); // default
 }
 
 #[test]
 fn lib_and_libpath_forms() {
-    let a = p(&["-L", "/x", "-L/y", "-l", "foo", "-lbar", "a.o"]).unwrap();
+    let a = ok(&["-L", "/x", "-L/y", "-l", "foo", "-lbar", "a.o"]);
     assert_eq!(
         a.common
             .lib_dirs
@@ -176,33 +164,26 @@ fn lib_and_libpath_forms() {
 
 #[test]
 fn output_kind_flags() {
+    assert_eq!(ok(&["-shared", "a.o"]).elf.output_kind, OutputKind::Shared);
+    assert!(ok(&["--dll", "a.o"]).common.shared);
+    assert_eq!(ok(&["-pie", "a.o"]).elf.output_kind, OutputKind::Pie);
     assert_eq!(
-        p(&["-shared", "a.o"]).unwrap().elf.output_kind,
-        OutputKind::Shared
-    );
-    assert!(p(&["--dll", "a.o"]).unwrap().common.shared);
-    assert_eq!(
-        p(&["-pie", "a.o"]).unwrap().elf.output_kind,
-        OutputKind::Pie
-    );
-    assert_eq!(
-        p(&["-pie", "-no-pie", "a.o"]).unwrap().elf.output_kind,
+        ok(&["-pie", "-no-pie", "a.o"]).elf.output_kind,
         OutputKind::Executable
     ); // last wins
     assert!(p(&["-r", "-shared", "a.o"]).is_err());
     assert!(p(&["-r", "-pie", "a.o"]).is_err());
-    assert!(p(&["-static", "a.o"]).unwrap().elf.linking.static_mode);
-    assert!(p(&["-s", "a.o"]).unwrap().common.strip_all);
-    assert!(p(&["--strip-all", "a.o"]).unwrap().common.strip_all);
-    assert!(p(&["-S", "a.o"]).unwrap().common.strip_debug);
-    assert!(!p(&["-S", "a.o"]).unwrap().common.strip_all); // -S keeps the symtab
-    assert!(p(&["-x", "a.o"]).unwrap().common.discard_locals);
-    assert!(p(&["a.o"]).unwrap().common.fork); // fork on by default
-    assert!(!p(&["--no-fork", "a.o"]).unwrap().common.fork);
-    assert!(p(&["--gc-sections", "a.o"]).unwrap().elf.layout.gc_sections);
+    assert!(ok(&["-static", "a.o"]).elf.linking.static_mode);
+    assert!(ok(&["-s", "a.o"]).common.strip_all);
+    assert!(ok(&["--strip-all", "a.o"]).common.strip_all);
+    assert!(ok(&["-S", "a.o"]).common.strip_debug);
+    assert!(!ok(&["-S", "a.o"]).common.strip_all); // -S keeps the symtab
+    assert!(ok(&["-x", "a.o"]).common.discard_locals);
+    assert!(ok(&["a.o"]).common.fork); // fork on by default
+    assert!(!ok(&["--no-fork", "a.o"]).common.fork);
+    assert!(ok(&["--gc-sections", "a.o"]).elf.layout.gc_sections);
     assert!(
-        p(&["-ignore_optimization_hints", "a.o"])
-            .unwrap()
+        ok(&["-ignore_optimization_hints", "a.o"])
             .macho
             .ignore_optimization_hints
     );
@@ -211,11 +192,11 @@ fn output_kind_flags() {
 #[test]
 fn thread_count_flags() {
     // Default: no request, the pool policy decides.
-    assert_eq!(p(&["a.o"]).unwrap().common.threads, None);
-    assert_eq!(p(&["--threads=8", "a.o"]).unwrap().common.threads, Some(8));
-    assert_eq!(p(&["--no-threads", "a.o"]).unwrap().common.threads, Some(1));
+    assert_eq!(ok(&["a.o"]).common.threads, None);
+    assert_eq!(ok(&["--threads=8", "a.o"]).common.threads, Some(8));
+    assert_eq!(ok(&["--no-threads", "a.o"]).common.threads, Some(1));
     // Bare --threads is mold's "decide for me", not an error.
-    assert_eq!(p(&["--threads", "a.o"]).unwrap().common.threads, None);
+    assert_eq!(ok(&["--threads", "a.o"]).common.threads, None);
     // A build system passing these must never fail the link outright,
     // but a nonsense count is worth rejecting loudly.
     assert!(p(&["--threads=0", "a.o"]).is_err());
@@ -224,7 +205,7 @@ fn thread_count_flags() {
 
 #[test]
 fn mold_symbol_policy_options() {
-    let execstack = |args: &[&str]| p(args).unwrap().elf.layout.execstack;
+    let execstack = |args: &[&str]| ok(args).elf.layout.execstack;
     assert_eq!(execstack(&["-z", "execstack-if-needed", "a.o"]), None);
     assert_eq!(
         execstack(&["-z", "execstack-if-needed", "-z", "noexecstack", "a.o"]),
@@ -234,7 +215,7 @@ fn mold_symbol_policy_options() {
         execstack(&["-z", "execstack", "-z", "execstack-if-needed", "a.o"]),
         Some(true)
     );
-    let policy = |args: &[&str]| p(args).unwrap().elf.linking.z_flags.symbols;
+    let policy = |args: &[&str]| ok(args).elf.linking.z_flags.symbols;
     assert_eq!(policy(&["a.o"]).dynamic_undefined_weak, None);
     assert_eq!(
         policy(&["-z", "dynamic-undefined-weak", "a.o"]).dynamic_undefined_weak,
@@ -258,8 +239,7 @@ fn mold_symbol_policy_options() {
     assert!(p(&["-z", "start-stop-visibility=default", "a.o"]).is_err());
     assert!(policy(&["--start-stop", "a.o"]).start_stop_all);
     assert!(
-        p(&["--print-dependencies", "a.o"])
-            .unwrap()
+        ok(&["--print-dependencies", "a.o"])
             .elf
             .diagnostics
             .print_dependencies
@@ -268,23 +248,16 @@ fn mold_symbol_policy_options() {
 
 #[test]
 fn z_keywords_spaced_and_glued() {
-    assert!(p(&["-z", "now", "a.o"]).unwrap().elf.layout.now);
-    assert!(p(&["-znow", "a.o"]).unwrap().elf.layout.now); // glued form
+    assert!(ok(&["-z", "now", "a.o"]).elf.layout.now);
+    assert!(ok(&["-znow", "a.o"]).elf.layout.now); // glued form
     assert_eq!(
-        p(&["-z", "noexecstack", "a.o"])
-            .unwrap()
-            .elf
-            .layout
-            .execstack,
+        ok(&["-z", "noexecstack", "a.o"]).elf.layout.execstack,
         Some(false)
     );
-    assert_eq!(
-        p(&["-zexecstack", "a.o"]).unwrap().elf.layout.execstack,
-        Some(true)
-    );
-    assert!(!p(&["-z", "norelro", "a.o"]).unwrap().elf.layout.relro);
-    assert!(p(&["a.o"]).unwrap().elf.layout.relro); // relro on by default
-    let a = p(&[
+    assert_eq!(ok(&["-zexecstack", "a.o"]).elf.layout.execstack, Some(true));
+    assert!(!ok(&["-z", "norelro", "a.o"]).elf.layout.relro);
+    assert!(ok(&["a.o"]).elf.layout.relro); // relro on by default
+    let a = ok(&[
         "-Bgroup",
         "-z",
         "defs",
@@ -298,8 +271,7 @@ fn z_keywords_spaced_and_glued() {
         "stack-size=16384",
         "-zorigin",
         "a.o",
-    ])
-    .unwrap();
+    ]);
     assert!(a.elf.linking.no_undefined);
     assert!(a.common.allow_multiple_def);
     assert!(a.elf.layout.pack_relative_relocs);
@@ -307,7 +279,7 @@ fn z_keywords_spaced_and_glued() {
     assert!(a.common.strip_all);
     assert_eq!(a.elf.layout.max_page_size, Some(8192));
     assert_eq!(a.elf.linking.z_flags.stack_size, Some(16384));
-    assert_ne!(a.elf.linking.z_flags.dt_flags_1 & bald_elf::DF_1_GROUP, 0);
+    assert_ne!(a.elf.linking.z_flags.dt_flags_1 & DF_1_GROUP, 0);
     assert_ne!(a.elf.linking.z_flags.dt_flags_1 & DF_1_ORIGIN, 0);
     assert_ne!(a.elf.linking.z_flags.dt_flags & DF_ORIGIN, 0);
     // Unknown -z keywords are errors rather than silently ignored typos.
@@ -317,7 +289,7 @@ fn z_keywords_spaced_and_glued() {
 #[test]
 fn as_needed_is_positional() {
     // Only inputs *after* --as-needed carry the flag; --no-as-needed resets.
-    let a = p(&["a.o", "--as-needed", "-lb", "--no-as-needed", "-lc"]).unwrap();
+    let a = ok(&["a.o", "--as-needed", "-lb", "--no-as-needed", "-lc"]);
     assert_eq!(a.common.inputs.len(), 3);
     assert!(!a.common.inputs[0].as_needed); // a.o (before)
     assert!(a.common.inputs[1].as_needed); //  -lb (in region)
@@ -326,7 +298,7 @@ fn as_needed_is_positional() {
 
 #[test]
 fn whole_archive_is_positional() {
-    let a = p(&["--whole-archive", "x.a", "--no-whole-archive", "y.a"]).unwrap();
+    let a = ok(&["--whole-archive", "x.a", "--no-whole-archive", "y.a"]);
     assert!(a.common.inputs[0].whole_archive); // x.a bracketed
     assert!(!a.common.inputs[1].whole_archive); // y.a after --no-whole-archive
 }
@@ -334,36 +306,35 @@ fn whole_archive_is_positional() {
 #[test]
 fn bstatic_bdynamic_is_positional() {
     // How rustc brackets its static rlibs while leaving system libs dynamic.
-    let a = p(&["-Bstatic", "-lfoo", "-Bdynamic", "-lc", "-ldl"]).unwrap();
+    let a = ok(&["-Bstatic", "-lfoo", "-Bdynamic", "-lc", "-ldl"]);
     assert!(a.common.inputs[0].link_static); // -lfoo inside -Bstatic
     assert!(!a.common.inputs[1].link_static); // -lc after -Bdynamic
     assert!(!a.common.inputs[2].link_static); // -ldl still dynamic
     // -Bstatic is positional, NOT the global -static: a .so must still link.
     assert!(!a.elf.linking.static_mode);
     // -dn/-dy are the classic aliases.
-    let b = p(&["-dn", "-lx", "-dy", "-ly"]).unwrap();
+    let b = ok(&["-dn", "-lx", "-dy", "-ly"]);
     assert!(b.common.inputs[0].link_static);
     assert!(!b.common.inputs[1].link_static);
     // -static remains the global mode and marks every -l static.
-    let c = p(&["-static", "-lz"]).unwrap();
+    let c = ok(&["-static", "-lz"]);
     assert!(c.elf.linking.static_mode);
 }
 
 #[test]
 fn defsym_parsing() {
     assert_eq!(
-        p(&["--defsym=a=0x10", "o.o"]).unwrap().elf.dynamic.defsyms,
+        ok(&["--defsym=a=0x10", "o.o"]).elf.dynamic.defsyms,
         vec![("a".into(), 0x10)]
     );
     assert_eq!(
-        p(&["--defsym", "b=42", "o.o"]).unwrap().elf.dynamic.defsyms,
+        ok(&["--defsym", "b=42", "o.o"]).elf.dynamic.defsyms,
         vec![("b".into(), 42)]
     );
     assert!(p(&["--defsym=bad", "o.o"]).is_err()); // no '='
     // A bare identifier RHS is a symbol alias, not an error.
     assert_eq!(
-        p(&["--defsym=x=other_sym", "o.o"])
-            .unwrap()
+        ok(&["--defsym=x=other_sym", "o.o"])
             .elf
             .dynamic
             .defsym_aliases,
@@ -376,8 +347,7 @@ fn defsym_parsing() {
 #[test]
 fn rpath_accumulates() {
     assert_eq!(
-        p(&["-rpath", "/a", "-rpath=/b", "-R", "/c", "o.o"])
-            .unwrap()
+        ok(&["-rpath", "/a", "-rpath=/b", "-R", "/c", "o.o"])
             .common
             .rpath,
         vec!["/a", "/b", "/c"]
@@ -387,24 +357,16 @@ fn rpath_accumulates() {
 #[test]
 fn wrap_and_export_and_muldefs() {
     assert_eq!(
-        p(&["--wrap=malloc", "--wrap", "free", "o.o"])
-            .unwrap()
+        ok(&["--wrap=malloc", "--wrap", "free", "o.o"])
             .elf
             .dynamic
             .wrap,
         vec!["malloc", "free"]
     );
-    assert!(p(&["-E", "o.o"]).unwrap().elf.linking.export_dynamic);
+    assert!(ok(&["-E", "o.o"]).elf.linking.export_dynamic);
+    assert!(ok(&["--export-dynamic", "o.o"]).elf.linking.export_dynamic);
     assert!(
-        p(&["--export-dynamic", "o.o"])
-            .unwrap()
-            .elf
-            .linking
-            .export_dynamic
-    );
-    assert!(
-        p(&["--allow-multiple-definition", "o.o"])
-            .unwrap()
+        ok(&["--allow-multiple-definition", "o.o"])
             .common
             .allow_multiple_def
     );
@@ -412,54 +374,28 @@ fn wrap_and_export_and_muldefs() {
 
 #[test]
 fn soname_forms() {
-    assert_eq!(
-        p(&["-soname", "libx.so", "o.o"])
-            .unwrap()
-            .common
-            .soname
-            .as_deref(),
-        Some("libx.so")
-    );
-    assert_eq!(
-        p(&["-h", "libx.so", "o.o"])
-            .unwrap()
-            .common
-            .soname
-            .as_deref(),
-        Some("libx.so")
-    );
-    assert_eq!(
-        p(&["-hlibx.so", "o.o"]).unwrap().common.soname.as_deref(),
-        Some("libx.so")
-    ); // glued
-    assert_eq!(
-        p(&["-soname=libx.so", "o.o"])
-            .unwrap()
-            .common
-            .soname
-            .as_deref(),
-        Some("libx.so")
-    );
-    // The glued `-h<soname>` rule must NOT swallow -hash-style=<style>
-    // (the GCC driver passes the single-dash form): a shared library's
-    // DT_SONAME would otherwise be corrupted to "ash-style=gnu".
-    let gnu = p(&["-hash-style=gnu", "o.o"]).unwrap();
+    for args in [
+        &["-soname", "libx.so", "o.o"][..],
+        &["-h", "libx.so", "o.o"],
+        &["-hlibx.so", "o.o"],
+        &["-soname=libx.so", "o.o"],
+    ] {
+        assert_eq!(
+            ok(args).common.soname.as_deref(),
+            Some("libx.so"),
+            "{args:?}"
+        );
+    }
+    // The glued `-h<soname>` rule must not swallow the GCC driver's -hash-style=.
+    let gnu = ok(&["-hash-style=gnu", "o.o"]);
     assert_eq!(gnu.common.soname, None);
     assert_eq!(gnu.elf.layout.hash_style, HashStyle::Gnu);
     assert_eq!(
-        p(&["--hash-style=sysv", "o.o"])
-            .unwrap()
-            .elf
-            .layout
-            .hash_style,
+        ok(&["--hash-style=sysv", "o.o"]).elf.layout.hash_style,
         HashStyle::Sysv
     );
     assert_eq!(
-        p(&["--hash-style=both", "o.o"])
-            .unwrap()
-            .elf
-            .layout
-            .hash_style,
+        ok(&["--hash-style=both", "o.o"]).elf.layout.hash_style,
         HashStyle::Both
     );
     assert!(p(&["--hash-style=unknown", "o.o"]).is_err());
@@ -469,13 +405,11 @@ fn soname_forms() {
 fn emulation_and_unknown_flags() {
     assert!(p(&["-m", "elf_x86_64", "o.o"]).is_ok());
     assert!(p(&["-m", "i386pep", "o.o"]).is_ok());
-    // The 32-bit target is real now; what it does not do (dynamic
-    // linking) is refused later, where the link knows it is dynamic.
+    // i386 dynamic linking is refused later, not at parse time.
     assert!(p(&["-m", "elf_i386", "o.o"]).is_ok());
     assert!(p(&["-m", "elf32_x86_64", "o.o"]).is_err()); // x32, which bald has not
     assert!(p(&["--totally-unknown-flag", "o.o"]).is_err());
-    // Cross-target emulations the GCC driver passes, in the joined `-m<emu>`
-    // spelling it uses — aarch64 and riscv64 must be accepted, not just x86.
+    // Cross-target emulations in the GCC driver's joined `-m<emu>` spelling.
     assert!(p(&["-maarch64linux", "o.o"]).is_ok());
     assert!(p(&["-melf64lriscv", "o.o"]).is_ok());
     assert!(p(&["-melf32lriscv", "o.o"]).is_ok());
@@ -493,9 +427,9 @@ fn emulation_and_unknown_flags() {
     assert!(p(&["-m", "elf64ppc", "o.o"]).is_ok()); // big-endian ELFv1
     assert!(p(&["-mfoobar", "o.o"]).is_err()); // still rejects unknown targets
     assert!(p(&["-b", "elf32-i386", "o.o"]).is_ok());
-    let bundle = p(&["-bundle", "o.o"]).unwrap();
+    let bundle = ok(&["-bundle", "o.o"]);
     assert!(bundle.common.shared && bundle.macho.bundle);
-    assert!(p(&["-demangle", "o.o"]).unwrap().macho.demangle);
+    assert!(ok(&["-demangle", "o.o"]).macho.demangle);
     // Genuine invariants/tuning hints remain accepted no-ops.
     assert!(
         p(&[
@@ -509,20 +443,10 @@ fn emulation_and_unknown_flags() {
         .is_ok()
     );
     // The common-symbol options are implemented, not refused.
-    assert!(
-        p(&["--warn-common", "o.o"])
-            .unwrap()
-            .elf
-            .diagnostics
-            .warn_common
-    );
+    assert!(ok(&["--warn-common", "o.o"]).elf.diagnostics.warn_common);
     assert_eq!(
-        p(&["--sort-common", "o.o"])
-            .unwrap()
-            .elf
-            .linking
-            .sort_common,
-        bald_args_elf::SortCommon::Descending
+        ok(&["--sort-common", "o.o"]).elf.linking.sort_common,
+        SortCommon::Descending
     );
     // Output- and diagnostic-changing requests bald lacks are explicit errors.
     assert!(p(&["--warn-backrefs", "o.o"]).is_err());
@@ -532,40 +456,28 @@ fn emulation_and_unknown_flags() {
 #[test]
 fn formerly_silent_output_options_are_explicit() {
     assert_eq!(
-        p(&["-dynamic-linker=/custom/ld.so", "o.o"])
-            .unwrap()
+        ok(&["-dynamic-linker=/custom/ld.so", "o.o"])
             .elf
             .layout
             .dynamic_linker,
         "/custom/ld.so"
     );
     assert!(
-        p(&["--no-dynamic-linker", "o.o"])
-            .unwrap()
+        ok(&["--no-dynamic-linker", "o.o"])
             .elf
             .layout
             .dynamic_linker
             .is_empty()
     );
     assert!(p(&["--enable-new-dtags", "o.o"]).is_ok());
-    assert!(
-        p(&["--disable-new-dtags", "o.o"])
-            .unwrap()
-            .elf
-            .dynamic
-            .legacy_rpath
-    );
+    assert!(ok(&["--disable-new-dtags", "o.o"]).elf.dynamic.legacy_rpath);
     assert!(p(&["--sort-section=name", "o.o"]).is_err());
     assert_eq!(
-        p(&["--rpath-link=/tmp", "o.o"])
-            .unwrap()
-            .elf
-            .dynamic
-            .rpath_link,
+        ok(&["--rpath-link=/tmp", "o.o"]).elf.dynamic.rpath_link,
         ["/tmp"]
     );
     assert!(p(&["--compress-debug-sections=zlib-gnu", "o.o"]).is_err());
-    let restored = p(&[
+    let restored = ok(&[
         "--as-needed",
         "--push-state",
         "--no-as-needed",
@@ -573,24 +485,22 @@ fn formerly_silent_output_options_are_explicit() {
         "inner.a",
         "--pop-state",
         "outer.so",
-    ])
-    .unwrap();
+    ]);
     assert!(!restored.common.inputs[0].as_needed);
     assert!(restored.common.inputs[0].whole_archive);
     assert!(restored.common.inputs[1].as_needed);
     assert!(!restored.common.inputs[1].whole_archive);
     assert!(p(&["--push-state", "o.o"]).is_err());
     assert!(p(&["--pop-state", "o.o"]).is_err());
-    let fixed = p(&["--fix-cortex-a53-843419", "--fix-cortex-a53-835769", "o.o"]).unwrap();
+    let fixed = ok(&["--fix-cortex-a53-843419", "--fix-cortex-a53-835769", "o.o"]);
     assert!(fixed.elf.optimization.fix_cortex_a53_843419);
     assert!(fixed.elf.optimization.fix_cortex_a53_835769);
-    let unfixed = p(&[
+    let unfixed = ok(&[
         "--fix-cortex-a53-843419",
         "--no-fix-cortex-a53-843419",
         "--no-fix-cortex-a53-835769",
         "o.o",
-    ])
-    .unwrap();
+    ]);
     assert!(!unfixed.elf.optimization.fix_cortex_a53_843419);
     assert!(!unfixed.elf.optimization.fix_cortex_a53_835769);
 }
@@ -603,27 +513,22 @@ fn version_script_missing_file_errors() {
 #[test]
 fn subsystem_forms() {
     assert_eq!(
-        p(&["--subsystem", "windows", "o.o"])
-            .unwrap()
+        ok(&["--subsystem", "windows", "o.o"])
             .pe
             .subsystem
             .as_deref(),
         Some("windows")
     );
     assert_eq!(
-        p(&["--subsystem=console", "o.o"])
-            .unwrap()
-            .pe
-            .subsystem
-            .as_deref(),
+        ok(&["--subsystem=console", "o.o"]).pe.subsystem.as_deref(),
         Some("console")
     );
-    assert_eq!(p(&["o.o"]).unwrap().pe.subsystem, None);
+    assert_eq!(ok(&["o.o"]).pe.subsystem, None);
 }
 
 #[test]
 fn pe_optional_header_controls() {
-    let a = p(&[
+    let a = ok(&[
         "--stack=0x300000,0x8000",
         "--heap",
         "0x400000,0x9000",
@@ -638,8 +543,7 @@ fn pe_optional_header_controls() {
         "--minor-image-version=4",
         "--subsystem=windows:7.5",
         "o.o",
-    ])
-    .unwrap();
+    ]);
     assert_eq!((a.pe.stack_reserve, a.pe.stack_commit), (0x300000, 0x8000));
     assert_eq!((a.pe.heap_reserve, a.pe.heap_commit), (0x400000, 0x9000));
     assert_eq!((a.pe.file_alignment, a.pe.section_alignment), (1024, 8192));
@@ -650,41 +554,33 @@ fn pe_optional_header_controls() {
     assert!(p(&["--stack=4096,8192", "o.o"]).is_err());
     assert!(p(&["--file-alignment=768", "o.o"]).is_err());
     assert_eq!(
-        p(&["--pdb=app.pdb", "o.o"]).unwrap().pe.pdb.as_deref(),
-        Some(std::path::Path::new("app.pdb"))
+        ok(&["--pdb=app.pdb", "o.o"]).pe.pdb.as_deref(),
+        Some(Path::new("app.pdb"))
     );
-    let pe = p(&[
+    let pe = ok(&[
         "--out-implib=app.lib",
         "--output-def",
         "app.def",
         "--export-all-symbols",
         "--disable-large-address-aware",
         "o.o",
-    ])
-    .unwrap();
-    assert_eq!(
-        pe.pe.out_implib.as_deref(),
-        Some(std::path::Path::new("app.lib"))
-    );
-    assert_eq!(
-        pe.pe.output_def.as_deref(),
-        Some(std::path::Path::new("app.def"))
-    );
+    ]);
+    assert_eq!(pe.pe.out_implib.as_deref(), Some(Path::new("app.lib")));
+    assert_eq!(pe.pe.output_def.as_deref(), Some(Path::new("app.def")));
     assert!(pe.pe.export_all_symbols);
     assert!(!pe.pe.large_address_aware);
 }
 
 #[test]
 fn pe_explicit_exports_preserve_absolute_input_paths() {
-    let args = p(&[
+    let args = ok(&[
         "/ExPoRt:public=internal,@7,DATA",
         "--export",
         "forwarded=KERNEL32.GetCurrentProcessId",
         "--export=plain",
         "/DeF:/tmp/exports.txt",
         "/tmp/input.obj",
-    ])
-    .unwrap();
+    ]);
     assert_eq!(
         args.pe.exports,
         [
@@ -703,14 +599,13 @@ fn pe_explicit_exports_preserve_absolute_input_paths() {
 #[test]
 fn platform_version_is_parsed_and_validated() {
     assert_eq!(
-        p(&[
+        ok(&[
             "-platform_version",
             "ios-simulator",
             "17.2",
             "18.1.3",
             "o.o"
         ])
-        .unwrap()
         .macho
         .platform_version,
         (7, (17 << 16) | (2 << 8), (18 << 16) | (1 << 8) | 3)
@@ -721,15 +616,14 @@ fn platform_version_is_parsed_and_validated() {
 
 #[test]
 fn sysroot_expands_marked_library_paths_independent_of_option_order() {
-    let args = p(&[
+    let args = ok(&[
         "-L=/usr/lib",
         "-L$SYSROOT/lib64",
         "-L${SYSROOT}/opt/lib",
         "-L/not/sysrooted",
         "--sysroot=/sdk",
         "o.o",
-    ])
-    .unwrap();
+    ]);
     assert_eq!(
         args.common.lib_dirs,
         vec![
@@ -741,48 +635,29 @@ fn sysroot_expands_marked_library_paths_independent_of_option_order() {
     );
     assert_eq!(args.elf.linking.sysroot, Some(PathBuf::from("/sdk")));
     assert_eq!(
-        p(&["-L=/host/lib", "o.o"]).unwrap().common.lib_dirs,
+        ok(&["-L=/host/lib", "o.o"]).common.lib_dirs,
         vec![PathBuf::from("/host/lib")]
     );
 }
 
 #[test]
 fn pe_opt_ref_icf_are_case_insensitive_and_last_option_wins() {
+    assert!(ok(&["/oPt:ReF,NoIcF", "a.obj"]).elf.layout.gc_sections);
     assert!(
-        p(&["/oPt:ReF,NoIcF", "a.obj"])
-            .unwrap()
+        !ok(&["--gc-sections", "-opt:noref", "a.obj"])
             .elf
             .layout
             .gc_sections
     );
-    assert!(
-        !p(&["--gc-sections", "-opt:noref", "a.obj"])
-            .unwrap()
-            .elf
-            .layout
-            .gc_sections
+    assert_eq!(ok(&["/OPT:REF,ICF", "a.obj"]).common.icf, IcfArg::All);
+    assert_eq!(ok(&["/OPT:ICF,NOICF", "a.obj"]).common.icf, IcfArg::None);
+    assert_eq!(
+        ok(&["/PROFILE", "/oPt:IcF,SaFeIcF", "a.obj"]).common.icf,
+        IcfArg::Safe
     );
     assert_eq!(
-        p(&["/OPT:REF,ICF", "a.obj"]).unwrap().common.icf,
-        bald_args_common::IcfArg::All
-    );
-    assert_eq!(
-        p(&["/OPT:ICF,NOICF", "a.obj"]).unwrap().common.icf,
-        bald_args_common::IcfArg::None
-    );
-    assert_eq!(
-        p(&["/PROFILE", "/oPt:IcF,SaFeIcF", "a.obj"])
-            .unwrap()
-            .common
-            .icf,
-        bald_args_common::IcfArg::Safe
-    );
-    assert_eq!(
-        p(&["/OPT:SAFEICF", "--icf=none", "a.obj"])
-            .unwrap()
-            .common
-            .icf,
-        bald_args_common::IcfArg::None
+        ok(&["/OPT:SAFEICF", "--icf=none", "a.obj"]).common.icf,
+        IcfArg::None
     );
     assert!(p(&["/OPT:", "a.obj"]).is_err());
     assert!(p(&["/OPT:unknown", "a.obj"]).is_err());
@@ -790,15 +665,14 @@ fn pe_opt_ref_icf_are_case_insensitive_and_last_option_wins() {
 
 #[test]
 fn llvm_backend_options_preserve_arguments_and_validate_optimization_levels() {
-    let args = p(&[
+    let args = ok(&[
         "-mllvm",
         "-inline-threshold=0",
         "--lto-O0",
         "--lto-O=3",
         "/mllvm:-lto-freestanding",
         "a.obj",
-    ])
-    .unwrap();
+    ]);
     assert_eq!(
         args.common.llvm_options,
         ["-inline-threshold=0", "-O3", "-lto-freestanding"]
@@ -826,51 +700,44 @@ fn native_pe_options_preserve_explicit_optimization_and_version_choices() {
         ],
     ] {
         let flags = [flags[0], flags[1], flags[2], flags[3], "input.obj"];
-        let args = p(&flags).unwrap();
+        let args = ok(&flags);
         assert!(!args.elf.layout.gc_sections);
-        assert_eq!(args.common.icf, bald_args_common::IcfArg::All);
+        assert_eq!(args.common.icf, IcfArg::All);
         assert_eq!(args.pe.os_version, (6, 1));
         assert_eq!(args.pe.subsystem_version, (10, 0));
     }
-    let args = p(&[
+    let args = ok(&[
         "/pRoFiLe",
         "/sUbSyStEm:CoNsOlE,10.0",
         "/DEBUG:GHASH",
         "-out:app.exe",
         "input.obj",
-    ])
-    .unwrap();
+    ]);
     assert!(args.elf.layout.gc_sections);
-    assert_eq!(args.common.icf, bald_args_common::IcfArg::None);
+    assert_eq!(args.common.icf, IcfArg::None);
     assert_eq!(args.pe.os_version, (10, 0));
     assert_eq!(args.pe.pdb, Some("app.pdb".into()));
-    assert_eq!(
-        paths(&p(&["/tmp/input.obj"]).unwrap()),
-        ["F:/tmp/input.obj"]
-    );
+    assert_eq!(paths(&ok(&["/tmp/input.obj"])), ["F:/tmp/input.obj"]);
 }
 
 #[test]
 fn native_pe_cmake_image_options() {
     let flags = ["/SAFESEH:NO", "/IGNORE:4049,4099,4217,4221", "a.obj"];
-    assert_eq!(paths(&p(&flags).unwrap()), ["F:a.obj"]);
+    assert_eq!(paths(&ok(&flags)), ["F:a.obj"]);
     assert!(p(&["/SAFESEH", "a.obj"]).is_err());
     assert!(p(&["/IGNORE:9999", "a.obj"]).is_err());
-    assert_eq!(
-        p(&["/VERSION:7.42", "a.obj"]).unwrap().pe.image_version,
-        (7, 42)
-    );
+    assert_eq!(ok(&["/VERSION:7.42", "a.obj"]).pe.image_version, (7, 42));
     assert!(p(&["/VERSION:65536.0", "a.obj"]).is_err());
     for (flag, id) in [
         ("/MANIFEST:EMBED,ID=1", 1),
         ("/manifest:embed,id=65535", 65535),
     ] {
         let flags = [flag, "a.obj"];
-        let args = p(&flags).unwrap();
+        let args = ok(&flags);
         assert!(args.pe.manifest_embed);
         assert_eq!(args.pe.manifest_id, Some(id));
     }
-    let args = p(&["/MANIFEST:EMBED,ID=42", "/MANIFEST:EMBED", "a.obj"]).unwrap();
+    let args = ok(&["/MANIFEST:EMBED,ID=42", "/MANIFEST:EMBED", "a.obj"]);
     assert_eq!(args.pe.manifest_id, None);
     for flag in [
         "/MANIFEST:EMBED,ID=65536",
@@ -884,19 +751,17 @@ fn native_pe_cmake_image_options() {
 
 #[test]
 fn native_pe_incremental_accepts_standard_controls_and_last_option_wins() {
-    assert!(!p(&["input.obj"]).unwrap().elf.linking.incremental);
+    assert!(!ok(&["input.obj"]).elf.linking.incremental);
     for flag in ["/INCREMENTAL", "/INCREMENTAL:YES", "/incremental:yes"] {
-        assert!(p(&[flag, "input.obj"]).unwrap().elf.linking.incremental);
+        assert!(ok(&[flag, "input.obj"]).elf.linking.incremental);
         assert!(
-            !p(&[flag, "/INCREMENTAL:NO", "input.obj"])
-                .unwrap()
+            !ok(&[flag, "/INCREMENTAL:NO", "input.obj"])
                 .elf
                 .linking
                 .incremental
         );
         assert!(
-            p(&["/INCREMENTAL:NO", flag, "input.obj"])
-                .unwrap()
+            ok(&["/INCREMENTAL:NO", flag, "input.obj"])
                 .elf
                 .linking
                 .incremental
@@ -926,23 +791,16 @@ fn native_pe_rejects_invalid_values_and_unimplemented_modes() {
 
 #[test]
 fn lto_cache_paths_are_retained_and_last_option_wins() {
-    let args = p(&[
+    let args = ok(&[
         "-cache_path_lto",
         "old",
         "-cache_path_lto",
         "new",
         "input.o",
-    ])
-    .unwrap();
-    assert_eq!(
-        args.macho.lto_cache.as_deref(),
-        Some(std::path::Path::new("new"))
-    );
-    let args = p(&["--lto-cache-dir", "old", "--lto-cache-dir=new", "input.obj"]).unwrap();
-    assert_eq!(
-        args.pe.lto_cache.as_deref(),
-        Some(std::path::Path::new("new"))
-    );
+    ]);
+    assert_eq!(args.macho.lto_cache.as_deref(), Some(Path::new("new")));
+    let args = ok(&["--lto-cache-dir", "old", "--lto-cache-dir=new", "input.obj"]);
+    assert_eq!(args.pe.lto_cache.as_deref(), Some(Path::new("new")));
     for flag in ["-cache_path_lto", "--lto-cache-dir"] {
         assert!(p(&[flag]).is_err());
     }
@@ -950,19 +808,19 @@ fn lto_cache_paths_are_retained_and_last_option_wins() {
 
 #[test]
 fn guard_modes_accumulate_and_can_be_disabled() {
-    let args = p(&["/GUARD:CF,EHCONT", "input.obj"]).unwrap();
+    let args = ok(&["/GUARD:CF,EHCONT", "input.obj"]);
     assert!(args.pe.guard_cf && args.pe.guard_longjmp && args.pe.guard_ehcont);
-    let args = p(&["/GUARD:EHCONT", "input.obj"]).unwrap();
+    let args = ok(&["/GUARD:EHCONT", "input.obj"]);
     assert!(args.pe.guard_cf && args.pe.guard_ehcont && !args.pe.guard_longjmp);
-    let args = p(&["/GUARD:CF,EHCONT", "/GUARD:NOEHCONT,NOLONGJMP", "input.obj"]).unwrap();
+    let args = ok(&["/GUARD:CF,EHCONT", "/GUARD:NOEHCONT,NOLONGJMP", "input.obj"]);
     assert!(args.pe.guard_cf && !args.pe.guard_longjmp && !args.pe.guard_ehcont);
-    let args = p(&["/GUARD:CF,EHCONT", "/GUARD:NO", "input.obj"]).unwrap();
+    let args = ok(&["/GUARD:CF,EHCONT", "/GUARD:NO", "input.obj"]);
     assert!(!args.pe.guard_cf && !args.pe.guard_longjmp && !args.pe.guard_ehcont);
 }
 
 #[test]
 fn elf_mllvm_aliases_preserve_plugin_option_order() {
-    let args = p(&[
+    let args = ok(&[
         "--plugin-opt=-inline-threshold=10",
         "-mllvm",
         "-enable-machine-outliner=never",
@@ -974,8 +832,7 @@ fn elf_mllvm_aliases_preserve_plugin_option_order() {
         "--plugin-opt=O1",
         "--lto-O=3",
         "input.o",
-    ])
-    .unwrap();
+    ]);
     assert_eq!(
         args.elf.linking.plugin_opts,
         [
@@ -1003,15 +860,15 @@ fn elf_mllvm_aliases_preserve_plugin_option_order() {
 #[test]
 fn layout_control_options_parse_in_every_spelling() {
     use bald_layout_control::{OrderToken, SectionGroup, SeparateCode};
-    let control = |args: &[&str]| p(args).unwrap().elf.layout.control;
-    // GNU ld's segment addresses, which `-T<script>` used to swallow.
+    let control = |args: &[&str]| ok(args).elf.layout.control;
+    // GNU ld's segment addresses are not `-T<script>`.
     for args in [
         &["-Trodata-segment=0x800000", "a.o"][..],
         &["-Trodata-segment", "0x800000", "a.o"],
         &["--Trodata-segment=0x800000", "a.o"],
     ] {
         assert_eq!(control(args).rodata_segment, Some(0x800000), "{args:?}");
-        assert!(p(args).unwrap().elf.script.script_sections.is_none());
+        assert!(ok(args).elf.script.script_sections.is_none());
     }
     assert_eq!(
         control(&["-Tldata-segment=0x10000000", "a.o"]).ldata_segment,
@@ -1065,16 +922,9 @@ fn layout_control_options_parse_in_every_spelling() {
     assert!(p(&["--section-align=.data=3", "a.o"]).is_err());
     assert!(p(&["--filler=0x100", "a.o"]).is_err());
     // --section-order turns RELRO off, unless -z relro/norelro was said.
+    assert!(!ok(&["--section-order=TEXT", "a.o"]).elf.layout.relro);
     assert!(
-        !p(&["--section-order=TEXT", "a.o"])
-            .unwrap()
-            .elf
-            .layout
-            .relro
-    );
-    assert!(
-        p(&["-z", "relro", "--section-order=TEXT", "a.o"])
-            .unwrap()
+        ok(&["-z", "relro", "--section-order=TEXT", "a.o"])
             .elf
             .layout
             .relro
