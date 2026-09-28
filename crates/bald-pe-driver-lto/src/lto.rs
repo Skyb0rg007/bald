@@ -2,6 +2,7 @@
 //! symbol-only views with objects from the shared LLVM code generator.
 use super::*;
 use anyhow::{bail, ensure};
+use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_llvm_lto::Session;
 use bald_llvm_lto::is_bitcode;
 use bald_llvm_lto_types::ModuleMetadata;
@@ -137,7 +138,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 Some("aarch64") => bald_coff_types::IMAGE_FILE_MACHINE_ARM64,
                 _ => bail!("{name}: unsupported PE LLVM target `{triple}`"),
             };
-            let (summary, _) = summary(machine, metadata)?;
+            let summary = summary(machine, metadata)?;
             let has_strong_definitions = metadata.symbols.iter().any(|(_, attributes)| {
                 attributes & 0x3800 != 0x800
                     && attributes & 0x700 == 0x100
@@ -154,7 +155,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 key,
                 Input {
                     bitcode,
-                    name: name.to_owned(),
+                    name: name.clone(),
                     summary,
                     empty,
                     machine,
@@ -222,7 +223,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 !self.summaries.contains_key(&address)
                     && !self.generated_data.contains(&address)
                     && object.symbols.iter().any(|symbol| {
-                        symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                        symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                             && (symbol.section_number != 0 || symbol.value != 0)
                     })
             })
@@ -246,8 +247,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             for symbol in &object.symbols {
                 if matches!(
                     symbol.storage_class,
-                    bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                        | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                    IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL
                 ) && (!generated || symbol.section_number == 0)
                 {
                     self.visible
@@ -308,7 +308,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     continue;
                 }
                 for symbol in &object.symbols {
-                    if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                    if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                         && (symbol.section_number != 0 || symbol.value != 0)
                     {
                         native.insert(std::str::from_utf8(object.symbol_name(symbol))?.to_owned());
@@ -346,32 +346,25 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     }
 }
 
-pub fn summary(machine: u16, metadata: &ModuleMetadata) -> Result<(Vec<u8>, Vec<usize>)> {
+pub fn summary(machine: u16, metadata: &ModuleMetadata) -> Result<Vec<u8>> {
     let mut symbols = Vec::new();
-    let mut preserve = Vec::new();
-    for (index, (name, attributes)) in metadata.symbols.iter().enumerate() {
-        if attributes & 0x3800 == 0x800 {
-            continue;
-        } // internal scope
+    for (name, attributes) in &metadata.symbols {
+        // Internal symbols are invisible, and weak undefineds do not pull
+        // archive members.
         let definition = attributes & 0x700;
-        if definition == 0x500 {
+        if attributes & 0x3800 == 0x800 || definition == 0x500 {
             continue;
-        } // weak undefineds do not pull archives
+        }
         let section = if definition == 0x400 || definition == 0x200 {
             0i16
         } else {
             1
         };
-        let value = u32::from(definition == 0x200); // tentative definitions satisfy roots
-        if definition != 0x400 {
-            preserve.push(index);
-        }
+        // Tentative definitions satisfy roots.
+        let value = u32::from(definition == 0x200);
         symbols.push((name.as_slice(), section, value));
     }
-    Ok((
-        summary_object(machine, &metadata.linker_options, &symbols)?,
-        preserve,
-    ))
+    summary_object(machine, &metadata.linker_options, &symbols)
 }
 
 /// The resolver consumes only symbol and directive metadata from this object.
@@ -403,7 +396,7 @@ fn summary_object(
         out.extend_from_slice(&value.to_le_bytes());
         out.extend_from_slice(&section.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&[bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL, 0]);
+        out.extend_from_slice(&[IMAGE_SYM_CLASS_EXTERNAL, 0]);
     }
     let len = u32::try_from(strings.len())?;
     strings[..4].copy_from_slice(&len.to_le_bytes());

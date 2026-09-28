@@ -4,7 +4,7 @@
 //! `.def` export lines into that grammar so aliases, forwarders, ordinals and
 //! attributes have exactly one implementation.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct ModuleDefinition {
@@ -143,13 +143,11 @@ fn image_version(source: &str, line: usize, tokens: &[Token]) -> Result<(u16, u1
         bail!("{source}:{line}: unexpected tokens after VERSION");
     }
     let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
-    let major = major
-        .parse::<u16>()
-        .with_context(|| format!("{source}:{line}: invalid VERSION `{version}`"))?;
-    let minor = minor
-        .parse::<u16>()
-        .with_context(|| format!("{source}:{line}: invalid VERSION `{version}`"))?;
-    Ok((major, minor))
+    let parse = |part: &str| {
+        part.parse::<u16>()
+            .with_context(|| format!("{source}:{line}: invalid VERSION `{version}`"))
+    };
+    Ok((parse(major)?, parse(minor)?))
 }
 
 fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
@@ -230,14 +228,14 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
         .first()
         .and_then(Token::word)
         .context("section name expected")?;
-    anyhow::ensure!(
+    ensure!(
         !name.is_empty() && !name.contains(','),
         "{source}:{line}: invalid section name"
     );
     let mut at = 1;
     if tokens.get(at).is_some_and(|t| is_keyword(t, "CLASS")) {
         at += 1;
-        anyhow::ensure!(
+        ensure!(
             tokens.get(at).and_then(Token::word).is_some(),
             "{source}:{line}: class name expected"
         );
@@ -256,7 +254,7 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
             _ => bail!("{source}:{line}: unsupported section attribute {word}"),
         });
     }
-    anyhow::ensure!(
+    ensure!(
         !flags.is_empty(),
         "{source}:{line}: section attributes expected"
     );
@@ -273,8 +271,8 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
         bail!("{source}: module-definition file contains a NUL byte");
     }
     let mut result = ModuleDefinition::default();
-    let mut in_exports = false;
-    let mut in_sections = false;
+    // Which block continuation lines belong to.
+    let (mut in_exports, mut in_sections) = (false, false);
     for (index, raw_line) in text.lines().enumerate() {
         let line_number = index + 1;
         let line = raw_line.trim();
@@ -286,8 +284,7 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
             continue;
         }
         if is_keyword(&tokens[0], "SECTIONS") || is_keyword(&tokens[0], "SEGMENTS") {
-            in_exports = false;
-            in_sections = true;
+            (in_exports, in_sections) = (false, true);
             if tokens.len() > 1 {
                 result
                     .directives
@@ -296,8 +293,7 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
             continue;
         }
         if is_keyword(&tokens[0], "EXPORTS") {
-            in_exports = true;
-            in_sections = false;
+            (in_exports, in_sections) = (true, false);
             if tokens.len() > 1 {
                 result
                     .exports
@@ -306,8 +302,7 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
             continue;
         }
         if is_keyword(&tokens[0], "LIBRARY") || is_keyword(&tokens[0], "NAME") {
-            in_exports = false;
-            in_sections = false;
+            (in_exports, in_sections) = (false, false);
             let name = match tokens.get(1).and_then(Token::word) {
                 Some((name, _)) if !name.is_empty() => Some(name.to_string()),
                 Some(_) => bail!("{source}:{line_number}: module name is empty"),
@@ -347,20 +342,17 @@ pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefini
             continue;
         }
         if is_keyword(&tokens[0], "STACKSIZE") {
-            in_exports = false;
-            in_sections = false;
+            (in_exports, in_sections) = (false, false);
             result.stack = Some(size_pair(source, line_number, "STACKSIZE", &tokens[1..])?);
             continue;
         }
         if is_keyword(&tokens[0], "HEAPSIZE") {
-            in_exports = false;
-            in_sections = false;
+            (in_exports, in_sections) = (false, false);
             result.heap = Some(size_pair(source, line_number, "HEAPSIZE", &tokens[1..])?);
             continue;
         }
         if is_keyword(&tokens[0], "VERSION") {
-            in_exports = false;
-            in_sections = false;
+            (in_exports, in_sections) = (false, false);
             result.image_version = Some(image_version(source, line_number, &tokens[1..])?);
             continue;
         }

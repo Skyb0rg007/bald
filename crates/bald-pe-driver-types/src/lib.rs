@@ -18,6 +18,12 @@ pub struct LoadedInputs<'link> {
 use bald_args_common::Input;
 use bald_args_pe::PeArgs;
 use bald_pe_write_plan::IcfMode;
+
+/// `/SUBSYSTEM:WINDOWS` (or GNU's `gui`) rather than a console image.
+pub fn is_gui_subsystem(subsystem: Option<&str>) -> bool {
+    subsystem.is_some_and(|s| s.eq_ignore_ascii_case("windows") || s.eq_ignore_ascii_case("gui"))
+}
+
 /// Format-neutral inputs the PE backend shares with the other drivers.
 pub struct LinkRequest<'view, 'arg> {
     pub worker_route: Option<bald_pool_policy::PeRoute>,
@@ -34,4 +40,19 @@ pub struct LinkRequest<'view, 'arg> {
     pub incremental: bool,
     pub llvm_options: &'view [String],
     pub options: &'view PeArgs,
+}
+
+impl LinkRequest<'_, '_> {
+    /// The PDB, import library, and .def outputs written beside the image.
+    pub fn side_outputs(&self) -> Vec<std::path::PathBuf> {
+        [
+            &self.options.pdb,
+            &self.options.out_implib,
+            &self.options.output_def,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect()
+    }
 }

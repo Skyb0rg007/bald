@@ -4,24 +4,15 @@ use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_load::InputContext;
 use bald_pe_driver_relink::relink;
 use bald_pe_driver_types::LinkRequest;
-/// Windows PE backend (Phase 1): parse the COFF object inputs, link them into
-/// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
-/// driver's default `_start` is remapped to the usual PE CRT entry.
+/// Link `request`'s COFF inputs into a PE image. On success the side outputs
+/// (PDB, import library, .def) are recorded for later fast relinks.
 pub fn link<'link>(
     input_context: &InputContext<'link>,
     cache_commit: bald_input_cache_state::CacheCommit<'link>,
     request: LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
 ) -> bald_error::Result<()> {
-    let side_outputs: Vec<_> = [
-        &request.options.pdb,
-        &request.options.out_implib,
-        &request.options.output_def,
-    ]
-    .into_iter()
-    .flatten()
-    .cloned()
-    .collect();
+    let side_outputs = request.side_outputs();
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let result = link_inner(input_context, request, timer).with_kind(ErrorKind::MalformedInput);
     if result.is_ok() {

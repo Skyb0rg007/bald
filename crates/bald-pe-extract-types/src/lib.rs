@@ -240,7 +240,7 @@ mod tests {
                 (b"internal".to_vec(), 0x900),
             ],
         };
-        let (bytes, preserve) = summary(0x8664, &metadata).unwrap();
+        let bytes = summary(0x8664, &metadata).unwrap();
         let object = coff::CoffObject::parse("summary", &bytes).unwrap();
         let mut names = ArchiveNames::default();
         let symbols = coff_archive_symbols(&object, &mut names);
@@ -250,11 +250,6 @@ mod tests {
             b"weak_definition",
         ] {
             assert!(symbols.defined.contains(&names.lookup(name).unwrap()));
-            assert!(
-                preserve
-                    .iter()
-                    .any(|&index| metadata.symbols[index].0 == name)
-            );
         }
         for name in [b"undefined".as_slice(), b"root"] {
             assert!(symbols.undefined.contains(&names.lookup(name).unwrap()));

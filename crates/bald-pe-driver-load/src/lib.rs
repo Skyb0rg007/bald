@@ -3,10 +3,13 @@ use bald_pe_driver_extract::auto_import;
 use bald_pe_driver_lto::lto;
 use bald_pe_driver_types::LinkRequest;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use bald_args_common::InputKind;
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
+use bald_coff_types::{
+    IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_SYM_CLASS_EXTERNAL,
+};
 use bald_input_format::is_module_definition_input;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_storage::CompactArena;
@@ -19,7 +22,7 @@ use bald_pe_extract_types::{
 };
 
 use bald_pe_driver_paths::*;
-use bald_pe_driver_types::LoadedInputs;
+use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem};
 pub fn load<'link>(
     input_context: &InputContext<'link>,
     request: &LinkRequest<'_, '_>,
@@ -31,7 +34,7 @@ pub fn load<'link>(
         lib_dirs,
         output,
         entry: requested_entry,
-        shared,
+        shared: dll,
         llvm_options,
         options: pe_args,
         ..
@@ -47,20 +50,16 @@ pub fn load<'link>(
     // have no entry point; an executable defaults to the CRT entry. Compute
     // this before archive extraction because an entry living in a library is
     // itself a reachability root even when no relocation names it.
-    let dll = shared;
     if !dll && (pe_args.output_def.is_some() || pe_args.export_all_symbols) {
-        anyhow::bail!("--output-def and --export-all-symbols require -shared/--dll");
+        bail!("--output-def and --export-all-symbols require -shared/--dll");
     }
-    let side_outputs: Vec<_> = [&pe_args.pdb, &pe_args.out_implib, &pe_args.output_def]
-        .into_iter()
-        .flatten()
-        .collect();
+    let side_outputs = request.side_outputs();
     for (i, side) in side_outputs.iter().enumerate() {
         if side.as_path() == output {
-            anyhow::bail!("PE side-output path must differ from the image output path");
+            bail!("PE side-output path must differ from the image output path");
         }
         if side_outputs[..i].contains(side) {
-            anyhow::bail!("PE side-output paths must be distinct");
+            bail!("PE side-output paths must be distinct");
         }
     }
     let default_entry = if dll {
@@ -100,7 +99,7 @@ pub fn load<'link>(
                 }
                 if is_module_definition_input(&pe_args.definitions, &path) {
                     if module_definition.is_some() {
-                        anyhow::bail!("a PE link accepts only one module-definition (.def) file");
+                        bail!("a PE link accepts only one module-definition (.def) file");
                     }
                     let data = mmap_input(input_context, &path).with_context(|| {
                         format!("cannot read module-definition file {}", path.display())
@@ -118,7 +117,7 @@ pub fn load<'link>(
             }
             // Frameworks are a Mach-O concept; a PE link cannot use one.
             InputKind::Framework(name) => {
-                anyhow::bail!("-framework {name} is a Mach-O option, but this is a PE link")
+                bail!("-framework {name} is a Mach-O option, but this is a PE link")
             }
             InputKind::Lib(name) => {
                 let found = lib_dirs.iter().find_map(|d| {
@@ -132,7 +131,7 @@ pub fn load<'link>(
                 });
                 match found {
                     Some(p) => paths.push(p),
-                    None => anyhow::bail!("cannot find -l{name}"),
+                    None => bail!("cannot find -l{name}"),
                 }
             }
         }
@@ -143,7 +142,7 @@ pub fn load<'link>(
     // stages a handful of tiny object files. Seed wide PE links with compact
     // 512 KiB blocks instead; workers that genuinely need more fall back to
     // the ordinary block path without changing object lifetimes.
-    let _compact_arena = (paths.len() >= COMPACT_INPUT_ARENA_MIN_FILES
+    let compact_arena = (paths.len() >= COMPACT_INPUT_ARENA_MIN_FILES
         && rayon::current_num_threads() > 1)
         .then(|| {
             CompactArena::install_current_pool_with_block(
@@ -210,22 +209,16 @@ pub fn load<'link>(
     if !pe_args.delay_load.is_empty() {
         command_directives.push("/include:__delayLoadHelper2".into());
     }
-    let directive_data = if command_directives.is_empty() {
-        None
-    } else {
+    if !command_directives.is_empty() {
         let machine = pe_args.machine.or_else(|| {
             datas
                 .iter()
                 .filter(|data| coff::is_coff(data))
                 .map(|data| {
-                    let at = if bald_coff_archive::is_bigobj(data) {
-                        6
-                    } else {
-                        0
-                    };
+                    let at = if coff_archive::is_bigobj(data) { 6 } else { 0 };
                     u16::from_le_bytes([data[at], data[at + 1]])
                 })
-                .find(|machine| *machine != bald_coff_types::IMAGE_FILE_MACHINE_UNKNOWN)
+                .find(|machine| *machine != IMAGE_FILE_MACHINE_UNKNOWN)
         });
         let machine = if let Some(machine) = machine {
             machine
@@ -236,11 +229,9 @@ pub fn load<'link>(
         {
             lto.parse(path.display().to_string(), data)?.header.machine
         } else {
-            bald_coff_types::IMAGE_FILE_MACHINE_AMD64
+            IMAGE_FILE_MACHINE_AMD64
         };
-        Some(directives::object(machine, &command_directives)?)
-    };
-    if let Some(data) = directive_data {
+        let data = directives::object(machine, &command_directives)?;
         paths.insert(0, "<command line>".into());
         datas.insert(0, input_context.storage().retain(data).as_slice());
     }
@@ -276,19 +267,17 @@ pub fn load<'link>(
             // lazy archive symbols. Do this before discovering more CRT
             // libraries: pulling mainCRTStartup for a wmain application
             // otherwise creates an unresolved reference to main.
-            let gui = pe_args.subsystem.as_deref().is_some_and(|s| {
-                s.eq_ignore_ascii_case("windows") || s.eq_ignore_ascii_case("gui")
-            });
-            let (narrow, wide, narrow_startup, wide_startup): (&[u8], &[u8], &str, &str) = if gui {
-                (
-                    b"WinMain",
-                    b"wWinMain",
-                    "WinMainCRTStartup",
-                    "wWinMainCRTStartup",
-                )
-            } else {
-                (b"main", b"wmain", "mainCRTStartup", "wmainCRTStartup")
-            };
+            let (narrow, wide, narrow_startup, wide_startup): (&[u8], &[u8], &str, &str) =
+                if is_gui_subsystem(pe_args.subsystem.as_deref()) {
+                    (
+                        b"WinMain",
+                        b"wWinMain",
+                        "WinMainCRTStartup",
+                        "wWinMainCRTStartup",
+                    )
+                } else {
+                    (b"main", b"wmain", "mainCRTStartup", "wmainCRTStartup")
+                };
             // Eager definitions never change during default-library discovery.
             // Cache these two probes instead of rescanning every extracted CRT
             // object on each restart; lazy definitions use the archive index.
@@ -297,7 +286,7 @@ pub fn load<'link>(
                     extraction_cache.object_slots.iter().any(|&slot| {
                         let object = &extraction_cache.objects[&(slot, u64::MAX)];
                         object.symbols.iter().any(|symbol| {
-                            symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                            symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                                 && symbol.section_number > 0
                                 && object.symbol_name(symbol) == name
                         })
@@ -341,7 +330,7 @@ pub fn load<'link>(
                     .first()
                     .map(|o| o.header.machine)
                     .or(pe_args.machine)
-                    .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
+                    .unwrap_or(IMAGE_FILE_MACHINE_AMD64);
                 let bytes = directives::object(machine, &directives)?;
                 paths.push("<auto-import>".into());
                 datas.push(input_context.storage().retain(bytes).as_slice());
@@ -443,6 +432,6 @@ pub fn load<'link>(
             explicit_exports,
             auto_import_names: auto_imports.names,
         },
-        _compact_arena,
+        compact_arena,
     ))
 }

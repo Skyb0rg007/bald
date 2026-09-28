@@ -1,7 +1,9 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use bald_input_storage::par_collect_ok;
 use bald_pe_extract_types::ParsedCoff;
 use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::path::{Path, PathBuf};
 
 /// Resolve the filename syntax used by `/DEFAULTLIB:` and `/NODEFAULTLIB:`.
 /// MSVC appends `.lib` when the directive has no extension. Bald's PE path is
@@ -9,19 +11,19 @@ use rayon::prelude::*;
 /// `lib<name>.a` fallback after the Windows spelling misses.
 pub fn find_pe_default_library(
     name: &[u8],
-    dirs: &[std::path::PathBuf],
+    dirs: &[PathBuf],
     recorder: bald_input_cache_state::CacheRecorder<'_>,
-) -> Result<std::path::PathBuf> {
+) -> Result<PathBuf> {
     let name = std::str::from_utf8(name).context("/DEFAULTLIB name is not valid UTF-8")?;
     if name.is_empty() {
-        anyhow::bail!("/DEFAULTLIB has an empty library name");
+        bail!("/DEFAULTLIB has an empty library name");
     }
     let filename = if name.contains('.') {
         name.to_string()
     } else {
         format!("{name}.lib")
     };
-    let path = std::path::PathBuf::from(&filename);
+    let path = PathBuf::from(&filename);
     if path.is_absolute() {
         return Ok(path);
     }
@@ -36,7 +38,7 @@ pub fn find_pe_default_library(
     }
 
     if !filename.contains(['/', '\\']) {
-        let stem = std::path::Path::new(&filename)
+        let stem = Path::new(&filename)
             .file_stem()
             .and_then(std::ffi::OsStr::to_str)
             .unwrap_or(&filename);
@@ -47,8 +49,8 @@ pub fn find_pe_default_library(
                 return Ok(candidate);
             }
         }
-        if bald_input_probe::exists(recorder, std::path::Path::new(&mingw)) {
-            return Ok(std::path::PathBuf::from(mingw));
+        if bald_input_probe::exists(recorder, Path::new(&mingw)) {
+            return Ok(PathBuf::from(mingw));
         }
     }
     // Preserve the Windows spelling in the eventual diagnostic.
@@ -59,11 +61,11 @@ pub fn find_pe_default_library(
 /// storage is immutable for a link, so repeated objects can safely share bytes
 /// without sharing mutable parser state or changing duplicate-symbol handling.
 pub fn load_unique_inputs<'a>(
-    paths: &[std::path::PathBuf],
-    load: impl Fn(&std::path::Path) -> Result<&'a [u8]> + Sync,
+    paths: &[PathBuf],
+    load: impl Fn(&Path) -> Result<&'a [u8]> + Sync,
 ) -> Result<Vec<&'a [u8]>> {
     let mut unique = Vec::new();
-    let mut seen = rustc_hash::FxHashMap::default();
+    let mut seen = FxHashMap::default();
     let slots: Vec<_> = paths
         .iter()
         .map(|path| {
@@ -87,11 +89,11 @@ mod input_tests {
     fn repeated_paths_share_one_read_but_retain_all_occurrences() {
         let paths: Vec<_> = ["a.lib", "b.obj", "a.lib", "b.obj", "a.lib"]
             .into_iter()
-            .map(std::path::PathBuf::from)
+            .map(PathBuf::from)
             .collect();
         let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
         let loaded = load_unique_inputs(&paths, |path| {
-            let index = usize::from(path == std::path::Path::new("b.obj"));
+            let index = usize::from(path == Path::new("b.obj"));
             assert_eq!(calls[index].fetch_add(1, Ordering::Relaxed), 0);
             Ok(if index == 0 { b"archive" } else { b"object" })
         })
@@ -107,11 +109,11 @@ mod input_tests {
             ]
         );
         assert!(calls.iter().all(|calls| calls.load(Ordering::Relaxed) == 1));
-        assert!(load_unique_inputs(&paths, |_| anyhow::bail!("read failed")).is_err());
+        assert!(load_unique_inputs(&paths, |_| bail!("read failed")).is_err());
     }
 }
 
-pub fn pe_library_key(path: &std::path::Path) -> String {
+pub fn pe_library_key(path: &Path) -> String {
     std::fs::canonicalize(path)
         .unwrap_or_else(|_| path.to_path_buf())
         .to_string_lossy()
@@ -122,12 +124,12 @@ pub fn pe_library_key(path: &std::path::Path) -> String {
 // identity across extraction restarts, while evaluating directive order afresh.
 #[derive(Default)]
 pub struct DefaultLibraryCache {
-    pub loaded: rustc_hash::FxHashSet<String>,
-    pub loaded_names: rustc_hash::FxHashSet<Vec<u8>>,
-    pub resolved: rustc_hash::FxHashMap<Vec<u8>, (std::path::PathBuf, String)>,
+    pub loaded: FxHashSet<String>,
+    pub loaded_names: FxHashSet<Vec<u8>>,
+    pub resolved: FxHashMap<Vec<u8>, (PathBuf, String)>,
 }
 impl DefaultLibraryCache {
-    pub fn mark_loaded(&mut self, path: &std::path::Path) {
+    pub fn mark_loaded(&mut self, path: &Path) {
         self.loaded.insert(pe_library_key(path));
         if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
             self.loaded_names
@@ -137,9 +139,9 @@ impl DefaultLibraryCache {
     pub fn resolve(
         &mut self,
         name: &[u8],
-        dirs: &[std::path::PathBuf],
+        dirs: &[PathBuf],
         recorder: bald_input_cache_state::CacheRecorder<'_>,
-    ) -> Result<&(std::path::PathBuf, String)> {
+    ) -> Result<&(PathBuf, String)> {
         if !self.resolved.contains_key(name) {
             let path = find_pe_default_library(name, dirs, recorder)?;
             let key = pe_library_key(&path);
@@ -156,19 +158,19 @@ impl DefaultLibraryCache {
 pub fn next_pe_default_library(
     objects: &[ParsedCoff<'_>],
     cache: &mut DefaultLibraryCache,
-    dirs: &[std::path::PathBuf],
+    dirs: &[PathBuf],
     suppress_all: bool,
     recorder: bald_input_cache_state::CacheRecorder<'_>,
-) -> Result<Option<(std::path::PathBuf, String)>> {
-    let mut visited_names: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
-    let mut suppressed: rustc_hash::FxHashSet<String> = Default::default();
+) -> Result<Option<(PathBuf, String)>> {
+    let mut visited_names: FxHashSet<Vec<u8>> = Default::default();
+    let mut suppressed: FxHashSet<String> = Default::default();
     for object in objects {
         for (option, value) in object.directives() {
             if option.eq_ignore_ascii_case(b"nodefaultlib")
                 || option.eq_ignore_ascii_case(b"disallowlib")
             {
                 let Some(name) = value.filter(|name| !name.is_empty()) else {
-                    anyhow::bail!(
+                    bail!(
                         "{}: /NODEFAULTLIB is not allowed without a library name in .drectve",
                         object.name
                     );
@@ -180,7 +182,7 @@ pub fn next_pe_default_library(
                 continue;
             }
             let Some(name) = value.filter(|name| !name.is_empty()) else {
-                anyhow::bail!("{}: /DEFAULTLIB has an empty library name", object.name);
+                bail!("{}: /DEFAULTLIB has an empty library name", object.name);
             };
             let folded = name.iter().map(u8::to_ascii_lowercase).collect::<Vec<_>>();
             if suppress_all || !visited_names.insert(folded) {
@@ -203,7 +205,7 @@ pub fn next_pe_default_library(
                 continue;
             }
             if !path.exists() {
-                anyhow::bail!(
+                bail!(
                     "{}: cannot find default library `{}`",
                     object.name,
                     String::from_utf8_lossy(name)

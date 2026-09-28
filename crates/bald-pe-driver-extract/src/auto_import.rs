@@ -2,6 +2,7 @@
 use anyhow::{Context, Result};
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
+use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_extract_types::{ExtractionCache, ParsedCoff};
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
@@ -22,7 +23,7 @@ impl Aliases {
             .iter()
             .flat_map(|o| {
                 o.symbols.iter().filter_map(|s| {
-                    (s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                    (s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                         && (s.section_number != 0 || s.value != 0))
                         .then_some(o.symbol_name(s))
                 })
@@ -34,8 +35,7 @@ impl Aliases {
             .map(|&(from, _)| from)
             .chain(objects.iter().flat_map(|o| {
                 o.symbols.iter().filter_map(|s| {
-                    (s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
-                        .then_some(o.symbol_name(s))
+                    (s.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL).then_some(o.symbol_name(s))
                 })
             }))
             .collect();
@@ -54,7 +54,7 @@ impl Aliases {
             .iter()
             .flat_map(|o| {
                 o.symbols.iter().filter_map(|s| {
-                    (s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                    (s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                         && s.section_number == 0
                         && s.value == 0)
                         .then_some(o.symbol_name(s))

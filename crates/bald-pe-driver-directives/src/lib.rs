@@ -1,5 +1,5 @@
 //! Feed command-line directives through the same extraction/resolution path as COFF .drectve.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 /// Do not silently discard behavior-changing compiler directives. Report all
 /// unsupported kinds together so a large application does not require one
@@ -21,13 +21,11 @@ pub fn validate(objects: &[bald_coff::CoffObject<'_>]) -> Result<()> {
                     | b"section"
                     | b"merge"
                     | b"disallowlib"
-            ) {
-                continue;
-            }
-            // Compiler annotations accepted as no-ops by LLD for full links.
-            if matches!(
-                lower.as_slice(),
-                b"editandcontinue" | b"guardsym" | b"throwingnew" | b"inferasanlibs"
+                    // Compiler annotations accepted as no-ops by LLD for full links.
+                    | b"editandcontinue"
+                    | b"guardsym"
+                    | b"throwingnew"
+                    | b"inferasanlibs"
             ) {
                 continue;
             }
@@ -56,7 +54,7 @@ pub fn object(machine: u16, directives: &[String]) -> Result<Vec<u8>> {
         // COFF directive tokenization retains spaces inside double quotes.
         let (key, value) = directive
             .split_once(':')
-            .ok_or_else(|| anyhow::anyhow!("directive requires a value"))?;
+            .context("directive requires a value")?;
         data.extend_from_slice(key.as_bytes());
         data.extend_from_slice(b":\"");
         data.extend_from_slice(value.as_bytes());

@@ -47,18 +47,9 @@ pub fn try_relink(
     if !context.cache_read().is_enabled() {
         return None;
     }
-    let paths: Vec<_> = [
-        &request.options.pdb,
-        &request.options.out_implib,
-        &request.options.output_def,
-    ]
-    .into_iter()
-    .flatten()
-    .cloned()
-    .collect();
     let valid = proof_path(cache)
         .and_then(|path| read_bounded(&path, 1 << 20))
-        .zip(output_proof(&paths))
+        .zip(output_proof(&request.side_outputs()))
         .is_some_and(|(old, now)| old == now);
     if !valid {
         if stats {
@@ -78,16 +69,8 @@ pub fn try_relink(
     {
         return Some(result);
     }
-    if !matches!(verdict, bald_fast_relink_plan::FastVerdict::Full(_))
-        && let Some(loaded) = context.cache_read().loaded()
-        && let Some(mut notes) =
-            bald_input_cache_format::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
-    {
-        for _ in 0..notes.counts.notes {
-            if let Some(note) = notes.cursor.next_note() {
-                context.record_cached_dependency(Path::new(note.path));
-            }
-        }
+    if !matches!(verdict, bald_fast_relink_plan::FastVerdict::Full(_)) {
+        record_cached_dependencies(context);
     }
     bald_fast_relink::complete_fast_relink(
         cache,
@@ -98,6 +81,20 @@ pub fn try_relink(
         timer,
     )
     .map(|r| r.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
+}
+
+/// Record the cached link's inputs as dependencies of this one.
+fn record_cached_dependencies(context: &InputContext<'_>) {
+    if let Some(loaded) = context.cache_read().loaded()
+        && let Some(mut notes) =
+            bald_input_cache_format::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
+    {
+        for _ in 0..notes.counts.notes {
+            if let Some(note) = notes.cursor.next_note() {
+                context.record_cached_dependency(Path::new(note.path));
+            }
+        }
+    }
 }
 
 pub fn record_outputs<'a>(context: &InputContext<'a>, cache: CacheCommit<'a>, paths: &[PathBuf]) {
@@ -281,17 +278,8 @@ fn patch(
         for (at, value) in repairs {
             valid &= write_all(&cache_file, &value.to_le_bytes(), at as u64).is_ok();
         }
-        let sides: Vec<_> = [
-            &request.options.pdb,
-            &request.options.out_implib,
-            &request.options.output_def,
-        ]
-        .into_iter()
-        .flatten()
-        .cloned()
-        .collect();
         valid &= proof_path(cache)
-            .zip(output_proof(&sides))
+            .zip(output_proof(&request.side_outputs()))
             .is_some_and(|(p, b)| save_bytes(&p, &b).is_some());
         if valid && let Some((_, id)) = stat_path(request.output) {
             let identity_patch = CacheHeader::output_identity_patch(id);
@@ -307,15 +295,7 @@ fn patch(
                 write_all(&cache_file, patch.bytes(), patch.offset() as u64)?;
             }
         }
-        if let Some(mut notes) =
-            bald_input_cache_format::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
-        {
-            for _ in 0..notes.counts.notes {
-                if let Some(note) = notes.cursor.next_note() {
-                    context.record_cached_dependency(Path::new(note.path));
-                }
-            }
-        }
+        record_cached_dependencies(context);
         bald_input_cache_state::mark_fast_relink_committed(cache);
         timer.phase("patch-link");
         Ok(())

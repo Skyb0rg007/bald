@@ -3,7 +3,7 @@ use bald_pe_driver_relink::relink;
 use bald_pe_driver_types::LinkRequest;
 use bald_pe_resources::resources;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use bald_coff as coff;
 use bald_input_load::{InputContext, mmap_input};
 use bald_pe_implib::{definition_file, import_library};
@@ -12,7 +12,21 @@ use bald_pe_write_link::{
 };
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
 
-use bald_pe_driver_types::LoadedInputs;
+use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem};
+
+/// Apply a definition file's nonzero reserve and commit sizes.
+fn override_sizes(sizes: Option<(u64, Option<u64>)>, reserve: &mut u64, commit: &mut u64) {
+    let Some((new_reserve, new_commit)) = sizes else {
+        return;
+    };
+    if new_reserve != 0 {
+        *reserve = new_reserve;
+    }
+    if let Some(new_commit) = new_commit.filter(|&value| value != 0) {
+        *commit = new_commit;
+    }
+}
+
 pub fn finish<'link>(
     input_context: &InputContext<'link>,
     request: LinkRequest<'_, '_>,
@@ -22,8 +36,8 @@ pub fn finish<'link>(
     let LinkRequest {
         output,
         output_transaction,
-        shared,
-        image_base,
+        shared: dll,
+        mut image_base,
         allow_multiple_definition,
         gc_sections,
         icf,
@@ -31,9 +45,8 @@ pub fn finish<'link>(
         options: pe_args,
         ..
     } = request;
-    let dll = shared;
     let LoadedInputs {
-        objects,
+        mut objects,
         imports,
         entry,
         paths,
@@ -43,7 +56,6 @@ pub fn finish<'link>(
         explicit_exports,
         auto_import_names,
     } = loaded;
-    let mut objects = objects;
     directives::validate(&objects)?;
     let dll_name = module_definition
         .as_ref()
@@ -54,11 +66,10 @@ pub fn finish<'link>(
                 .map(|name| name.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "a.dll".to_string());
-    let subsystem = match pe_args.subsystem.as_deref() {
-        Some(s) if s.eq_ignore_ascii_case("windows") || s.eq_ignore_ascii_case("gui") => {
-            SUBSYSTEM_GUI
-        }
-        _ => SUBSYSTEM_CONSOLE,
+    let subsystem = if is_gui_subsystem(pe_args.subsystem.as_deref()) {
+        SUBSYSTEM_GUI
+    } else {
+        SUBSYSTEM_CONSOLE
     };
     // Target machine comes from the objects (x86-64 or ARM64).
     let machine = objects
@@ -68,7 +79,7 @@ pub fn finish<'link>(
         .or(pe_args.machine)
         .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
     if let Some(expected) = pe_args.machine {
-        anyhow::ensure!(
+        ensure!(
             machine == expected,
             "input machine {machine:#x} does not match /MACHINE {expected:#x}"
         );
@@ -83,12 +94,9 @@ pub fn finish<'link>(
     )?;
     timer.phase("pe-resources");
     if let Some(data) = &resource_data {
-        anyhow::ensure!(
-            !objects.iter().any(|object| object
-                .sections
-                .iter()
-                .enumerate()
-                .any(|(si, _)| object.section_name_at(si).starts_with(b".rsrc"))),
+        ensure!(
+            !objects.iter().any(|object| (0..object.sections.len())
+                .any(|si| object.section_name_at(si).starts_with(b".rsrc"))),
             "cannot merge precompiled COFF resources with .res inputs"
         );
         objects.push(coff::CoffObject::parse("<resources>", data)?);
@@ -97,7 +105,6 @@ pub fn finish<'link>(
     // each nonzero definition-file field independently. Thus a definition
     // reserve can replace `--stack` while an omitted commit keeps the command
     // line's commit, and VERSION 0.5 changes only the minor component.
-    let mut image_base = image_base;
     let mut stack_reserve = pe_args.stack_reserve;
     let mut stack_commit = pe_args.stack_commit;
     let mut heap_reserve = pe_args.heap_reserve;
@@ -107,22 +114,8 @@ pub fn finish<'link>(
         if let Some(value) = definition.image_base.filter(|&value| value != 0) {
             image_base = Some(value);
         }
-        if let Some((reserve, commit)) = definition.stack {
-            if reserve != 0 {
-                stack_reserve = reserve;
-            }
-            if let Some(commit) = commit.filter(|&value| value != 0) {
-                stack_commit = commit;
-            }
-        }
-        if let Some((reserve, commit)) = definition.heap {
-            if reserve != 0 {
-                heap_reserve = reserve;
-            }
-            if let Some(commit) = commit.filter(|&value| value != 0) {
-                heap_commit = commit;
-            }
-        }
+        override_sizes(definition.stack, &mut stack_reserve, &mut stack_commit);
+        override_sizes(definition.heap, &mut heap_reserve, &mut heap_commit);
         if let Some((major, minor)) = definition.image_version {
             if major != 0 {
                 image_version.0 = major;
@@ -164,15 +157,10 @@ pub fn finish<'link>(
             pe_args.pdb_alt_path.as_ref().map_or_else(
                 || path.to_string_lossy().into_owned(),
                 |pattern| {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
                     pattern
-                        .replace(
-                            "%_PDB%",
-                            &path.file_name().unwrap_or_default().to_string_lossy(),
-                        )
-                        .replace(
-                            "%_pdb%",
-                            &path.file_name().unwrap_or_default().to_string_lossy(),
-                        )
+                        .replace("%_PDB%", &name)
+                        .replace("%_pdb%", &name)
                         .replace(
                             "%_EXT%",
                             &output.extension().unwrap_or_default().to_string_lossy(),
