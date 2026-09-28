@@ -1974,7 +1974,6 @@ dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-elf",
- "bald-elf-abi",
  "bald-error",
  "bald-input-storage",
  "bald-input-types",

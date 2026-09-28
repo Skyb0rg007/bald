@@ -743,7 +743,7 @@ pub fn classify_file<'link>(
 }
 
 /// Lay one placed section out in its file's chunk for `(name, rank)`.
-#[inline]
+#[inline(always)]
 fn pack_section<'link>(
     chunks: &mut Chunks<'link>,
     lookup: &mut ChunkLookup<'link>,
