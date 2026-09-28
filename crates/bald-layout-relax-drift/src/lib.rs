@@ -126,7 +126,7 @@ impl Drift {
     }
 
     /// The output section holding `addr`, if any.
-    pub fn section_of(&self, addr: u64) -> Option<usize> {
+    fn section_of(&self, addr: u64) -> Option<usize> {
         let i = self.spans.partition_point(|&(start, _, _)| start <= addr);
         let &(_, end, section) = self.spans.get(i.checked_sub(1)?)?;
         (addr < end).then_some(section as usize)

@@ -1,12 +1,12 @@
 //! Script output-section ordering and orphan placement.
 
-use bald_elf::{PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
+use bald_elf::{PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
 use bald_elf_abi::Phdr;
-use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_merge_types::{OutputSection, OutputSectionId, segment_perm};
 use bald_layout_placement::Segment;
 use bald_layout_script_state::Replayed;
 use bald_layout_script_types::MemoryRegionUsage;
-use bald_script_sections::Sections;
+use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
 
 /// Everything the script decided.
@@ -41,10 +41,9 @@ pub struct Plan {
 /// — address assignment relies on their being a strict suffix, whatever the
 /// script says. Field order is the sort precedence.
 ///
-/// `section` is the output section's index — the order its first
-/// input appeared in — because that is the order GNU ld keeps orphans in
-/// after their anchor. Sorting them by name instead put `.aaa` before
-/// `.zzz` where ld had written them the other way round.
+/// `section` is the output section's index — the order its first input
+/// appeared in — because that is the order GNU ld keeps orphans in after
+/// their anchor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OrderKey {
     non_alloc: u8,
@@ -101,7 +100,7 @@ pub fn orphans<'a>(
         .map(|(_, o)| o)
         .filter(|o| {
             !sc.commands.iter().any(
-                |cmd| matches!(cmd, bald_script_sections::Command::Output(os) if os.name.as_bytes() == o.name.as_ref()),
+                |cmd| matches!(cmd, Command::Output(os) if os.name.as_bytes() == o.name.as_ref()),
             )
         })
         .map(|o| o.name.as_ref())
@@ -121,7 +120,7 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
         .iter()
         .enumerate()
         .filter_map(|(ci, cmd)| match cmd {
-            bald_script_sections::Command::Output(os) => Some((ci as i64, os.name.as_bytes())),
+            Command::Output(os) => Some((ci as i64, os.name.as_bytes())),
             _ => None,
         })
         .map(
@@ -138,7 +137,7 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection]) -> Vec<OrderKey> {
                     ScriptSection {
                         command: ci,
                         rank: section_rank(name, flags, SHT_PROGBITS),
-                        permissions: perm_of(flags),
+                        permissions: segment_perm(flags),
                         name,
                         nobits: false,
                     }
@@ -271,18 +270,6 @@ pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<Ou
         .map(|p| if ins.after { p + 1 } else { p })
         .unwrap_or(at);
     order.splice(at..at, moved);
-}
-
-/// The p_flags a section of these SHF_ flags would carry.
-fn perm_of(flags: u64) -> u32 {
-    let mut p = PF_R;
-    if flags & SHF_WRITE != 0 {
-        p |= PF_W;
-    }
-    if flags & SHF_EXECINSTR != 0 {
-        p |= PF_X;
-    }
-    p
 }
 
 /// What a section of this name would hold, for the descriptions a script

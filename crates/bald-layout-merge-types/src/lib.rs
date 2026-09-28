@@ -105,20 +105,22 @@ impl OutputSection {
         self.sh_type == SHT_NOBITS
     }
     pub fn perm(&self) -> u32 {
-        let mut p = PF_R;
-        if self.flags & SHF_WRITE != 0 {
-            p |= PF_W;
-        }
-        if self.flags & SHF_EXECINSTR != 0 {
-            p |= PF_X;
-        }
-        p
+        segment_perm(self.flags)
     }
 }
 
-/// Where each fragment of one input SHF_MERGE section landed:
-/// (input offset, output offset within outsec, length), sorted by input
-/// offset.
+/// The p_flags a section with these sh_flags needs.
+pub fn segment_perm(flags: u64) -> u32 {
+    let mut p = PF_R;
+    if flags & SHF_WRITE != 0 {
+        p |= PF_W;
+    }
+    if flags & SHF_EXECINSTR != 0 {
+        p |= PF_X;
+    }
+    p
+}
+
 /// One fragment of a mergeable input section: where it came from, where the
 /// deduplicated copy lives, and whether this input is the one that first
 /// defined it (the owner writes the output bytes; duplicates write nothing).
@@ -289,8 +291,7 @@ impl<'link> MergeWritePlanBuilder<'link> {
         }
     }
 
-    /// Rebase and validate one already-collected write stream in the same
-    /// pass. This replaces the old rebase loop rather than adding a new scan.
+    /// Rebase and validate one already-collected write stream in one pass.
     pub fn push_rebased(
         &mut self,
         outsec: OutputSectionId,
@@ -377,30 +378,7 @@ pub struct PreparedOffsetMap<'link> {
 /// builder. `Once` gives its initializer exclusive access, which lets the
 /// builder overwrite those same bytes with the prepared radix. Afterward hot
 /// lookups read only the radix; the owner already retains all of its arrays.
-struct LinkBucket<'link> {
-    slot: SeededOnce<&'link LinkStorage, PreparedOffsetMap<'link>>,
-}
-
-impl<'link> LinkBucket<'link> {
-    fn new(storage: &'link LinkStorage) -> Self {
-        Self {
-            slot: SeededOnce::new(storage),
-        }
-    }
-
-    #[inline]
-    fn get(&self) -> Option<PreparedOffsetMap<'link>> {
-        self.slot.get()
-    }
-
-    #[inline]
-    fn get_or_init(
-        &self,
-        build: impl FnOnce(&'link LinkStorage) -> PreparedOffsetMap<'link>,
-    ) -> PreparedOffsetMap<'link> {
-        self.slot.get_or_init(build)
-    }
-}
+type LinkBucket<'link> = SeededOnce<&'link LinkStorage, PreparedOffsetMap<'link>>;
 
 const _: [(); std::mem::size_of::<std::sync::OnceLock<PreparedOffsetMap<'static>>>()] =
     [(); std::mem::size_of::<LinkBucket<'static>>()];
@@ -426,27 +404,12 @@ pub struct FragMap<'link> {
     /// starts that early).
     /// A lookup starts there and walks forward past at most the fragments
     /// inside one 64-byte window — debug-heavy links resolve hundreds of
-    /// thousands of merge references, and the binary search this replaces
-    /// paid ~17 mispredicting probes each where typical windows hold 2-3
-    /// string fragments. Lazy because the other regime is just as real:
-    /// links whose merge sections take few or no offset lookups (named
-    /// merge symbols resolve through the precomputed value table) would
-    /// pay the build for nothing — measured +7M instructions on the mold
-    /// link when this was built eagerly.
+    /// thousands of merge references, and a binary search would pay ~17
+    /// mispredicting probes each where typical windows hold 2-3 string
+    /// fragments. Lazy because links whose merge sections take few or no
+    /// offset lookups (named merge symbols resolve through the precomputed
+    /// value table) would pay the build for nothing.
     bucket: LinkBucket<'link>,
-}
-
-impl<'link> FragMap<'link> {
-    /// The same map with its lazy lookup accelerator not yet built.
-    pub fn duplicate(&self, storage: &'link LinkStorage) -> Self {
-        FragMap {
-            outsec: self.outsec,
-            frags: self.frags,
-            whole_owner: self.whole_owner,
-            compact_bucket: self.compact_bucket,
-            bucket: LinkBucket::new(storage),
-        }
-    }
 }
 
 impl<'link> FragMap<'link> {
@@ -456,14 +419,7 @@ impl<'link> FragMap<'link> {
         frags: &'link [MergeFrag],
         compact_bucket: bool,
     ) -> Self {
-        assert!(!frags.is_empty(), "fragment maps require a fragment");
-        FragMap {
-            outsec,
-            frags,
-            whole_owner: true,
-            compact_bucket,
-            bucket: LinkBucket::new(storage),
-        }
+        Self::with_owner(storage, outsec, frags, compact_bucket, true)
     }
 
     pub fn alias(
@@ -472,12 +428,33 @@ impl<'link> FragMap<'link> {
         frags: &'link [MergeFrag],
         compact_bucket: bool,
     ) -> Self {
+        Self::with_owner(storage, outsec, frags, compact_bucket, false)
+    }
+
+    fn with_owner(
+        storage: &'link LinkStorage,
+        outsec: OutputSectionId,
+        frags: &'link [MergeFrag],
+        compact_bucket: bool,
+        whole_owner: bool,
+    ) -> Self {
         assert!(!frags.is_empty(), "fragment maps require a fragment");
         FragMap {
             outsec,
             frags,
-            whole_owner: false,
+            whole_owner,
             compact_bucket,
+            bucket: LinkBucket::new(storage),
+        }
+    }
+
+    /// The same map with its lazy lookup accelerator not yet built.
+    pub fn duplicate(&self, storage: &'link LinkStorage) -> Self {
+        FragMap {
+            outsec: self.outsec,
+            frags: self.frags,
+            whole_owner: self.whole_owner,
+            compact_bucket: self.compact_bucket,
             bucket: LinkBucket::new(storage),
         }
     }
@@ -535,9 +512,7 @@ impl<'link> FragMap<'link> {
     ) -> Result<u64> {
         // The index is built once per merge section and read millions of
         // times. Both the build and the error path are outlined so this is
-        // small enough to inline into the relocation applier — with the
-        // builder's closure sitting in the middle it was not, and the call
-        // cost more than the lookup.
+        // small enough to inline into the relocation applier.
         // Clamp offsets past the last bucket onto it: the forward walk
         // still lands on the last fragment at or below the target.
         let compact = bucket.coarse != 0;
@@ -583,8 +558,8 @@ impl<'link> FragMap<'link> {
         // SAFETY: the radix supplied an in-range starting index and the loop
         // advances `i` only while visiting another element of `self.frags`.
         let f = unsafe { *self.frags.get_unchecked(i) };
-        // A target BEFORE the first fragment wraps the subtraction and
-        // fails the length test, same as the old i == 0 rejection.
+        // A target before the first fragment wraps the subtraction and
+        // fails the length test.
         let delta = in_off.wrapping_sub(f.in_off as u64);
         if delta < f.len as u64 {
             return Ok(f.out_off as u64 + delta);

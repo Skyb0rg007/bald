@@ -113,14 +113,6 @@ impl Placement {
     }
 }
 
-/// Instruction relaxation removes bytes from sections (a RISC-V
-/// `auipc+jalr` call collapses to `jal`, a `lui+addi` pair to a
-/// gp-relative `addi`, and R_RISCV_ALIGN padding shrinks to the minimum).
-/// This records, per input section, the byte ranges deleted — sorted, non
-/// overlapping — so every symbol value, relocation offset, and copied byte
-/// downstream maps through the same view. Empty for every non-relaxed
-/// section, where all maps are the identity. x86-64 basic-block relaxation
-/// uses the same ranges for deleted tail jumps.
 /// A section's deletions: sorted `(start offset, byte count)` ranges, plus a
 /// prefix sum `cum` where `cum[k]` is the total bytes deleted by `dels[..k]`.
 /// The prefix sum lets `remap` binary-search instead of scanning every deletion
@@ -320,8 +312,8 @@ impl SectionRemapper<'_> {
 
 /// --icf: give every folded section its representative's placement, so
 /// address assignment, symbol values and the symbol-table writers need no
-/// fold awareness. Chrome release folds 390k sections, and each layout pass
-/// repeats this; it was a serial 4-7 ms per pass.
+/// fold awareness. Large links fold hundreds of thousands of sections, and
+/// each layout pass repeats this, so big fold lists run in parallel.
 pub fn apply_folds(placements: &mut [&mut [Placement]], folds: &[bald_input_types::SectionFold]) {
     use rayon::prelude::*;
     if folds.len() < 1 << 14 {
@@ -407,6 +399,14 @@ mod section_remapper_tests {
     }
 }
 
+/// Instruction relaxation removes bytes from sections (a RISC-V
+/// `auipc+jalr` call collapses to `jal`, a `lui+addi` pair to a
+/// gp-relative `addi`, and R_RISCV_ALIGN padding shrinks to the minimum).
+/// This records, per input section, the byte ranges deleted — sorted, non
+/// overlapping — so every symbol value, relocation offset, and copied byte
+/// downstream maps through the same view. Empty for every non-relaxed
+/// section, where all maps are the identity. x86-64 basic-block relaxation
+/// uses the same ranges for deleted tail jumps.
 #[derive(Default, Clone, PartialEq, Eq)]
 pub struct Deletions {
     map: FxHashMap<InputSectionId, SectionDels>,
@@ -444,9 +444,7 @@ impl Deletions {
         self.map.insert(section, deletions);
     }
 
-    /// A plan from per-file lists of section deletions, in one sized table:
-    /// growing it an insertion at a time rehashed a riscv64 link's 300,000
-    /// relaxed sections several times per relaxation pass.
+    /// A plan from per-file lists of section deletions, in one sized table.
     pub fn from_files(files: Vec<Vec<(InputSectionId, SectionDels)>>) -> Self {
         let mut map = FxHashMap::default();
         map.reserve(files.iter().map(Vec::len).sum());
@@ -501,11 +499,7 @@ impl Deletions {
     /// Whether a deletion begins exactly at `off` — used to tell whether a
     /// call's `jalr` was removed (i.e. the call relaxed to `jal`).
     pub fn deleted_at(&self, section: InputSectionId, off: u64) -> bool {
-        self.map.get(&section).is_some_and(|sd| {
-            sd.dels
-                .binary_search_by_key(&(off as u32), |&(o, _)| o)
-                .is_ok()
-        })
+        self.map.get(&section).is_some_and(|sd| sd.deleted_at(off))
     }
     /// A section's relaxed byte image: `input` with every deleted range
     /// removed. Returns `input` unchanged (borrowed) when nothing is deleted.

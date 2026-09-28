@@ -38,7 +38,9 @@ use rayon::prelude::*;
 use bald_elf::SHF_EXECINSTR;
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::*;
-use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, SymbolId, SymbolValue};
+use bald_input_types::{
+    FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolId, SymbolValue,
+};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, SectionDels};
 use bald_layout_relax_drift::{Drift, reaches};
@@ -114,23 +116,23 @@ struct Section<'s, 'a, 'link> {
 }
 
 impl Section<'_, '_, '_> {
+    fn global_id(&self, sym: usize) -> Option<GlobalId> {
+        let slot = sym.checked_sub(self.obj.first_global)?;
+        Some(self.inputs.resolution.file_globals[self.file.index()][slot])
+    }
+
     fn global(&self, sym: usize) -> Option<Definition> {
-        (sym >= self.obj.first_global).then(|| {
-            let g =
-                self.inputs.resolution.file_globals[self.file.index()][sym - self.obj.first_global];
-            self.inputs.resolution.globals[g.index()].def
-        })
+        self.global_id(sym)
+            .map(|g| self.inputs.resolution.globals[g.index()].def)
     }
 
     fn interposable(&self, sym: usize) -> bool {
-        if sym < self.obj.first_global {
-            return false;
-        }
-        let g = self.inputs.resolution.file_globals[self.file.index()][sym - self.obj.first_global];
-        matches!(
-            self.inputs.resolution.globals[g.index()].def,
-            Definition::Dynamic { .. }
-        ) || self.inputs.preemptible.is_some_and(|p| p.contains(&g))
+        self.global_id(sym).is_some_and(|g| {
+            matches!(
+                self.inputs.resolution.globals[g.index()].def,
+                Definition::Dynamic { .. }
+            ) || self.inputs.preemptible.is_some_and(|p| p.contains(&g))
+        })
     }
 
     /// The symbol's address, when it is one relaxation may measure a
@@ -299,10 +301,7 @@ fn plan_section(
             R_LARCH_TLS_DESC_PC_HI20 => match tlsdesc_form(inputs.shared, cx.interposable(sym)) {
                 TlsDescForm::Descriptor => {
                     let target = bald_reloc_scan::target_of(
-                        (sym >= cx.obj.first_global).then(|| {
-                            inputs.resolution.file_globals[cx.file.index()]
-                                [sym - cx.obj.first_global]
-                        }),
+                        cx.global_id(sym),
                         InputSymbolId::new(cx.file, SymbolId::from_usize_unchecked(sym)),
                     );
                     let slot = inputs.got_addr + inputs.got.offset_of(GotEntry::TlsDesc(target));

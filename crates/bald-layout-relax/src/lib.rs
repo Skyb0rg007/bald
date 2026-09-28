@@ -44,14 +44,15 @@ use bald_elf::{
     R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC, SHF_EXECINSTR,
 };
 use bald_elf_abi::{Rela, Sym};
-use bald_input_types::{FileRef, InputSectionId, SymbolValue};
+use bald_input_types::{FileRef, InputSectionId, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, SectionDels};
 use bald_layout_relax_drift::{Drift, reaches};
 use bald_layout_types::Layout;
 use bald_ragged_table::dense::DenseRange;
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 
 /// Is `relas[i]` immediately followed by an `R_RISCV_RELAX` at the same
 /// offset — i.e. did the assembler bless this relocation as relaxable?
@@ -145,11 +146,11 @@ impl<T: Copy> LabelIndex<T> {
                 }
             }
             Self::Sparse(entries) => match entries.entry(offset) {
-                std::collections::hash_map::Entry::Vacant(entry) => {
+                Entry::Vacant(entry) => {
                     entry.insert(low);
                     true
                 }
-                std::collections::hash_map::Entry::Occupied(_) => false,
+                Entry::Occupied(_) => false,
             },
         }
     }
@@ -547,7 +548,7 @@ impl Section<'_, '_, '_> {
         }
     }
 
-    fn plan(&self, relas: &[Rela]) -> Option<bald_layout_placement::SectionDels> {
+    fn plan(&self, relas: &[Rela]) -> Option<SectionDels> {
         let layout = self.layout;
         let (obj, base) = (self.obj, self.base);
         let values = layout.values[self.file_idx];
@@ -626,7 +627,7 @@ impl Section<'_, '_, '_> {
             let off = rela.r_offset;
             match rela.rtype() {
                 R_RISCV_CALL | R_RISCV_CALL_PLT if relaxable(relas, i) => {
-                    let sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+                    let sym = SymbolId::from_u32(rela.sym()).index();
                     let plt = layout.plt.filter(|_| sym >= obj.first_global);
                     let Some(value) = plt
                         .and_then(|plt| plt(self.file_idx, sym - obj.first_global))
@@ -734,9 +735,7 @@ impl Section<'_, '_, '_> {
         );
         rebase.sort_unstable();
         rebase.dedup();
-        Some(bald_layout_placement::SectionDels::with_rebase(
-            dels, rebase,
-        ))
+        Some(SectionDels::with_rebase(dels, rebase))
     }
 }
 
