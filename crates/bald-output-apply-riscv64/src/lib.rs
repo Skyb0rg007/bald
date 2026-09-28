@@ -37,7 +37,6 @@ use bald_elf::{
 };
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
-use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
 use bald_output_apply_types::{Job, RelocationLayout};
@@ -275,9 +274,7 @@ pub fn apply_section<'link, const BE: bool>(
             if dynamic.shared && i >= obj.first_global {
                 let gidx =
                     resolution.file_globals[job.section.file().index()][i - obj.first_global];
-                if dynamic.preemptible.contains(&gidx)
-                    && let Some(address) = dynamic.plt_addr(layout.outsecs, gidx)
-                {
+                if let Some(address) = dynamic.preemptible_plt(layout.outsecs, gidx) {
                     return Ok(address as i64);
                 }
             }
@@ -287,12 +284,8 @@ pub fn apply_section<'link, const BE: bool>(
 
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
     let slot_of = |sym: u32, kind: fn(GotTarget) -> GotEntry| -> Result<i64> {
-        let t = got_target(
-            obj,
-            resolution,
-            InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym)),
-        )?;
-        Ok((layout.got_addr + layout.got.offset_of(kind(t))) as i64)
+        let id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym));
+        Ok(layout.got_slot(obj, resolution, id, kind)? as i64)
     };
 
     // TLS descriptor sequences, indexed by the auipc like the other pairs.

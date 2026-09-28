@@ -15,7 +15,6 @@ use bald_elf_loongarch::*;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
-use bald_reloc::got_target;
 use bald_reloc_scan_loongarch64::{REBASE_GOT_TO_ADDI, TlsDescForm, tlsdesc_form};
 use bald_resolve_types::Resolution;
 
@@ -93,12 +92,8 @@ pub fn apply_section<'link>(
     };
     // The address of this symbol's GOT entry of one kind (allocated in scan).
     let slot = |sym: usize, kind: fn(GotTarget) -> GotEntry| -> Result<u64> {
-        let t = got_target(
-            obj,
-            resolution,
-            InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
-        )?;
-        Ok(layout.got_addr + layout.got.offset_of(kind(t)))
+        let id = InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym));
+        layout.got_slot(obj, resolution, id, kind)
     };
     // LoongArch names a GOT entry with the same relocations whether it holds
     // an address or a thread-local's tls_index; the symbol's type decides.
@@ -197,9 +192,7 @@ pub fn apply_section<'link>(
                 && sym >= obj.first_global
             {
                 let g = resolution.file_globals[file.index()][sym - obj.first_global];
-                if dynamic.preemptible.contains(&g)
-                    && let Some(plt) = dynamic.plt_addr(layout.outsecs, g)
-                {
+                if let Some(plt) = dynamic.preemptible_plt(layout.outsecs, g) {
                     return plt.wrapping_add_signed(a);
                 }
             }

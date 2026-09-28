@@ -16,6 +16,7 @@ use bald_elf_sh4::{
     R_SH_DIR32, R_SH_GOT32, R_SH_GOTOFF, R_SH_GOTPC, R_SH_NONE, R_SH_PLT32, R_SH_REL32,
     R_SH_TLS_GD_32, R_SH_TLS_IE_32, R_SH_TLS_LD_32, R_SH_TLS_LDO_32, R_SH_TLS_LE_32,
 };
+use bald_output_apply_types::site::GotSlot;
 
 /// Values used to apply one SH-4 relocation, in the ELF ABI's notation.
 #[derive(Clone, Copy)]
@@ -39,14 +40,6 @@ pub struct ApplyInput {
 }
 
 /// Whether the type names a GOT entry, and which kind.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum GotSlot {
-    Addr,
-    TpOff,
-    TlsIndex,
-    TlsLdIndex,
-}
-
 pub(crate) const fn got_slot_kind(rtype: u32) -> Option<GotSlot> {
     match rtype {
         R_SH_GOT32 => Some(GotSlot::Addr),

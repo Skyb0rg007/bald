@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-reloc = { path = "../bald-reloc" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 bald-veneer-routes = { path = "../bald-veneer-routes" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 rustc-hash.workspace = true

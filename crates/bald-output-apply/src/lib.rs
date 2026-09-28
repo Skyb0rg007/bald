@@ -472,7 +472,7 @@ fn apply_relocations_arch<
         }
 
         if M68K {
-            let site = bald_output_apply_m68k::site::Site {
+            let site = bald_output_apply_types::site::Site {
                 job,
                 obj,
                 resolution,
@@ -488,7 +488,7 @@ fn apply_relocations_arch<
         }
 
         if SH4 {
-            let site = bald_output_apply_sh4::site::Site {
+            let site = bald_output_apply_types::site::Site {
                 job,
                 obj,
                 resolution,

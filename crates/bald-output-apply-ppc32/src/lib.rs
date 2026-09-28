@@ -16,7 +16,6 @@ use bald_elf_ppc32::*;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
-use bald_reloc::got_target;
 use bald_reloc_scan::symbol_name;
 use bald_reloc_scan_ppc32::calls::{Calls, branch_addend};
 use bald_reloc_scan_ppc32::name;
@@ -74,12 +73,8 @@ pub fn apply_section<'link>(
     // from it.
     let got = layout.got_base as i64;
     let slot = |sym: usize, kind: fn(GotTarget) -> GotEntry| -> Result<i64> {
-        let target = got_target(
-            obj,
-            resolution,
-            InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
-        )?;
-        Ok((layout.got_addr + layout.got.offset_of(kind(target))) as i64)
+        let id = InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym));
+        Ok(layout.got_slot(obj, resolution, id, kind)? as i64)
     };
     // What an inline PLT sequence's slot is relative to, as GNU ld decides:
     // r30 = `.got2` + the addend in `-fPIC` code (whose addend says so),

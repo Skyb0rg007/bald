@@ -15,6 +15,7 @@ pub mod site;
 
 use anyhow::Result;
 use bald_elf_m68k::{Op, classify};
+use bald_output_apply_types::site::GotSlot;
 
 /// Values used to apply one m68k relocation, in the ELF ABI's notation.
 #[derive(Clone, Copy)]
@@ -36,15 +37,6 @@ pub struct ApplyInput {
     /// The address of the GOT slot (or tls_index pair) the type names;
     /// `None` for a GOT32/16/8 that means the GOT itself.
     got_slot: Option<u64>,
-}
-
-/// Which GOT entry a relocation names.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum GotSlot {
-    Addr,
-    TpOff,
-    TlsIndex,
-    TlsLdIndex,
 }
 
 pub(crate) const fn got_slot_kind(op: Op) -> Option<GotSlot> {

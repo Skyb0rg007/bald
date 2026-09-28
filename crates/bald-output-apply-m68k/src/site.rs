@@ -2,29 +2,11 @@
 //! type names, and whether a call routes through a PLT entry.
 
 use anyhow::Result;
-use bald_elf_abi::Rela;
 use bald_elf_m68k::{DTP_OFFSET, GOT_SYMBOL, Op, classify};
-use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_types::GotEntry;
-use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
-use bald_reloc::got_target;
-use bald_resolve_types::Resolution;
+use bald_input_types::SymbolId;
+use bald_output_apply_types::site::Site;
 
-use crate::{ApplyInput, GotSlot, apply, got_slot_kind, is_call};
-
-/// One relocation as the shared apply loop sees it, with S (merge
-/// fragments and deferred values resolved) and A already computed.
-pub struct Site<'a, 'link> {
-    pub job: &'a Job,
-    pub obj: &'a ObjectFile<'link>,
-    pub resolution: &'a Resolution<'link>,
-    pub layout: &'a RelocationLayout<'a, 'link>,
-    pub rela: &'a Rela,
-    /// Set when linking a shared library.
-    pub shared_dyn: Option<&'a DynamicLayout<'a>>,
-    pub symbol: i64,
-    pub addend: i64,
-}
+use crate::{ApplyInput, apply, got_slot_kind, is_call};
 
 /// Apply one m68k relocation. A call to a preemptible export of a shared
 /// library goes through its PLT entry, so the loader can interpose it.
@@ -45,39 +27,13 @@ pub fn apply_site(
             got_slot_kind(op)
         }
     });
-    let got_slot = match kind {
-        None => None,
-        Some(GotSlot::TlsLdIndex) => Some(GotEntry::TlsLdIndex),
-        Some(kind) => {
-            let id =
-                InputSymbolId::new(site.job.section.file(), SymbolId::from_u32(site.rela.sym()));
-            let target = got_target(site.obj, site.resolution, id)?;
-            Some(match kind {
-                GotSlot::Addr => GotEntry::Addr(target),
-                GotSlot::TpOff => GotEntry::TpOff(target),
-                _ => GotEntry::TlsIndex(target),
-            })
-        }
-    }
-    .map(|entry| layout.got_addr + layout.got.offset_of(entry));
-    let mut symbol = site.symbol;
-    if is_call(rtype)
-        && let Some(dynamic) = site.shared_dyn
-        && let Some(index) = sym_idx.checked_sub(site.obj.first_global)
-    {
-        let global = site.resolution.file_globals[site.job.section.file().index()][index];
-        if dynamic.preemptible.contains(&global)
-            && let Some(address) = dynamic.plt_addr(layout.outsecs, global)
-        {
-            symbol = address as i64;
-        }
-    }
+    let got_slot = kind.map(|kind| site.got_slot(kind)).transpose()?;
     apply(
         dst,
         ApplyInput {
             offset,
             rtype,
-            symbol,
+            symbol: site.call_symbol(is_call(rtype)),
             addend: site.addend,
             place: (site.job.addr + offset as u64) as i64,
             thread_pointer: layout.tp_addr as i64,

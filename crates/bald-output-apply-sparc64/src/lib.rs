@@ -21,7 +21,6 @@ use bald_elf_sparc64::*;
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
-use bald_reloc::got_target;
 use bald_reloc_scan::{GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, TlsForm, tls_form};
 use bald_reloc_scan_sparc64::{GotData, gotdata_form, tls_get_addr_symbol};
 use bald_resolve_types::{Definition, Resolution};
@@ -126,12 +125,8 @@ impl Section<'_, '_> {
 
     /// The address of this symbol's GOT slot of one kind (allocated in scan).
     fn slot(&self, sym: usize, kind: fn(GotTarget) -> GotEntry) -> Result<u64> {
-        let target = got_target(
-            self.obj,
-            self.resolution,
-            InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym)),
-        )?;
-        Ok(self.layout.got_addr + self.layout.got.offset_of(kind(target)))
+        let id = InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym));
+        self.layout.got_slot(self.obj, self.resolution, id, kind)
     }
 
     /// A call's target: a preemptible export of this library, or a weak

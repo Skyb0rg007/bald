@@ -3766,14 +3766,10 @@ name = "bald-output-apply-m68k"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-elf-abi",
  "bald-elf-m68k",
  "bald-error",
  "bald-input-types",
- "bald-layout-types",
  "bald-output-apply-types",
- "bald-reloc",
- "bald-resolve-types",
 ]
 
 [[package]]
@@ -3798,7 +3794,6 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
- "bald-reloc",
  "bald-reloc-scan",
  "bald-reloc-scan-ppc32",
  "bald-resolve-types",
@@ -3879,15 +3874,10 @@ name = "bald-output-apply-sh4"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-elf-abi",
  "bald-elf-byteorder",
  "bald-elf-sh4",
  "bald-error",
- "bald-input-types",
- "bald-layout-types",
  "bald-output-apply-types",
- "bald-reloc",
- "bald-resolve-types",
 ]
 
 [[package]]
@@ -3902,7 +3892,6 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
- "bald-reloc",
  "bald-reloc-scan",
  "bald-reloc-scan-sparc64",
  "bald-resolve-types",
@@ -3912,12 +3901,16 @@ dependencies = [
 name = "bald-output-apply-types"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-elf",
+ "bald-elf-abi",
  "bald-elf-sparc64",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-reloc",
+ "bald-resolve-types",
  "bald-veneer-routes",
  "rustc-hash",
 ]

@@ -11,7 +11,6 @@ use bald_elf_s390x::*;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
-use bald_reloc::got_target;
 use bald_reloc_scan::{TlsForm, tls_form};
 use bald_resolve_types::{Definition, Resolution};
 
@@ -66,8 +65,7 @@ pub fn apply_site(
     let tls = tls_form(layout.shared, interposable);
     let ld_relaxed = !layout.shared;
     let slot_of = |entry: fn(GotTarget) -> GotEntry| -> Result<u64> {
-        let target = got_target(obj, resolution, target_id)?;
-        Ok(layout.got_addr + layout.got.offset_of(entry(target)))
+        layout.got_slot(obj, resolution, target_id, entry)
     };
     let got_slot = match rtype {
         R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64 | R_390_GOTPLT12
@@ -102,8 +100,7 @@ pub fn apply_site(
             | R_390_PLTOFF64
     ) && let Some(dynamic) = shared_dyn
         && let Some(global) = global
-        && dynamic.preemptible.contains(&global)
-        && let Some(address) = dynamic.plt_addr(layout.outsecs, global)
+        && let Some(address) = dynamic.preemptible_plt(layout.outsecs, global)
     {
         s = address as i64;
     }

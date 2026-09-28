@@ -1,7 +1,11 @@
 //! Shared output-copy and relocation-application job descriptions.
 
+pub mod site;
+
 use bald_elf::Arch;
-use bald_input_types::{FileRef, GlobalId, InputSectionId, SectionRelocationId, SymbolValue};
+use bald_input_types::{
+    FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolValue,
+};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
 use bald_layout_placement::Placement;
@@ -9,6 +13,8 @@ use bald_layout_types::GlobalSet;
 use bald_layout_types::GotTable;
 use bald_layout_types::Layout;
 use bald_layout_types::PltSlotId;
+use bald_layout_types::{GotEntry, GotTarget};
+use bald_resolve_types::Resolution;
 use rustc_hash::FxHashMap;
 
 /// A native-address-space output range prepared before copy workers start.
@@ -156,6 +162,18 @@ impl DynamicLayout<'_> {
         let size = self.arch.plt_entry_size();
         Some(section.addr + self.plt_header_size + entry.byte_offset(size))
     }
+
+    /// The PLT entry of `global` when it is a preemptible export, which a
+    /// call from the shared library exporting it goes through so the loader
+    /// can interpose it.
+    #[inline]
+    pub fn preemptible_plt(&self, outsecs: &[OutputSection], global: GlobalId) -> Option<u64> {
+        if self.preemptible.contains(&global) {
+            self.plt_addr(outsecs, global)
+        } else {
+            None
+        }
+    }
 }
 
 /// `--no-apply-dynamic-relocs`: what tells the writers which places a RELA
@@ -274,5 +292,18 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
     /// The same, with the input objects a ppc64 ELFv1 call reads.
     pub fn with_files(self, files: &'a [FileRef<'link>]) -> Self {
         Self { files, ..self }
+    }
+
+    /// The address of `symbol`'s GOT entry of one kind (allocated in scan).
+    #[inline]
+    pub fn got_slot(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        symbol: InputSymbolId,
+        kind: fn(GotTarget) -> GotEntry,
+    ) -> anyhow::Result<u64> {
+        let target = bald_reloc::got_target(obj, resolution, symbol)?;
+        Ok(self.got_addr + self.got.offset_of(kind(target)))
     }
 }
