@@ -1,6 +1,6 @@
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
@@ -56,7 +56,7 @@ pub fn resolve<'a>(
             let mut events = Vec::new();
             for (symbol_index, symbol) in object.symbols.iter().enumerate() {
                 if symbol.section_number <= 0 {
-                    if symbol.section_number == -1
+                    if symbol.section_number == IMAGE_SYM_ABSOLUTE
                         && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                     {
                         events.push(Definition::Absolute(
@@ -149,7 +149,7 @@ pub fn resolve<'a>(
                 Definition::Error(error) => return Err(error),
                 Definition::Absolute(name, value) => {
                     if let Some(&old) = absolutes.get(name) {
-                        anyhow::ensure!(
+                        ensure!(
                             allow_multiple_definition || old == value,
                             "conflicting absolute symbol {}",
                             String::from_utf8_lossy(name)

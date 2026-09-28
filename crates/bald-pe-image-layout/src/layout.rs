@@ -1,4 +1,7 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use bald_coff_types::{
+    IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SCN_MEM_READ,
+};
 use bald_pe_write_headers::DOS_STUB;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_prepare::Prepared;
@@ -48,7 +51,7 @@ pub fn reserve_rdata(prepared: &mut Prepared<'_>, size: u64) -> Result<(OutputSe
 
 fn checked_align_up(value: u64, alignment: u64) -> Result<u64> {
     if alignment == 0 {
-        anyhow::bail!("PE alignment must be nonzero");
+        bail!("PE alignment must be nonzero");
     }
     bald_arithmetic::checked_align_up(value, alignment)
         .context("PE layout overflows 64 bits while aligning")
@@ -159,9 +162,7 @@ pub fn append_base_relocations(
     let output_offset = usize::try_from(file_offset).context("PE file offset exceeds usize")?;
     prepared.outsecs.push(OutSec {
         name: b".reloc".to_vec(),
-        chars: bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA
-            | bald_coff_types::IMAGE_SCN_MEM_READ
-            | bald_coff_types::IMAGE_SCN_MEM_DISCARDABLE,
+        chars: IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_DISCARDABLE,
         align: 4,
         size,
         rva,

@@ -16,13 +16,10 @@ fn invariant(message: impl Into<String>) -> Diagnostic {
     Diagnostic::new(ErrorKind::InternalInvariant, message)
 }
 
-fn add(left: u64, right: u64) -> DiagnosticResult<u64> {
-    left.checked_add(right)
-        .ok_or_else(|| malformed("PE export-table layout overflows u64"))
-}
-
-fn align_up(value: u64, alignment: u64) -> DiagnosticResult<u64> {
-    bald_arithmetic::checked_align_up_pow2(value, alignment)
+/// The offset past a NUL-terminated `text` placed at `offset`.
+fn after_string(offset: u64, text: &str) -> DiagnosticResult<u64> {
+    offset
+        .checked_add(text.len() as u64 + 1)
         .ok_or_else(|| malformed("PE export-table layout overflows u64"))
 }
 use rustc_hash::FxHashMap;
@@ -99,35 +96,15 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
 
     let mut named: Vec<&Entry> = exports.iter().filter(|entry| !entry.noname).collect();
     named.sort_by(|a, b| a.name.cmp(&b.name));
-    let name_count =
-        u64::try_from(named.len()).map_err(|_| malformed("PE named-export count exceeds u64"))?;
-    let function_count_u64 =
-        u64::try_from(function_count).map_err(|_| malformed("PE export count exceeds u64"))?;
 
+    // Ordinals are distinct u16s, so neither count exceeds 65536 and the
+    // tables cannot overflow. Every table size is even: the strings that
+    // follow need no alignment.
     let dir_off = 0u64;
-    let mut cur = 40u64; // IMAGE_EXPORT_DIRECTORY
-    let eat_off = cur;
-    cur = add(
-        cur,
-        function_count_u64
-            .checked_mul(4)
-            .ok_or_else(|| malformed("PE export-address table size overflows u64"))?,
-    )?;
-    let nameptr_off = cur;
-    cur = add(
-        cur,
-        name_count
-            .checked_mul(4)
-            .ok_or_else(|| malformed("PE export-name table size overflows u64"))?,
-    )?;
-    let ord_off = cur;
-    cur = add(
-        cur,
-        name_count
-            .checked_mul(2)
-            .ok_or_else(|| malformed("PE export-ordinal table size overflows u64"))?,
-    )?;
-    cur = align_up(cur, 2)?;
+    let eat_off = 40; // after IMAGE_EXPORT_DIRECTORY
+    let nameptr_off = eat_off + 4 * function_count as u64;
+    let ord_off = nameptr_off + 4 * named.len() as u64;
+    let mut cur = ord_off + 2 * named.len() as u64;
 
     let mut names = Vec::new();
     for entry in named {
@@ -136,9 +113,7 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
             name_off: cur,
             ordinal_index: entry.ordinal - base_ordinal,
         });
-        let name_len = u64::try_from(entry.name.len())
-            .map_err(|_| malformed("PE export name length exceeds u64"))?;
-        cur = add(cur, add(name_len, 1)?)?;
+        cur = after_string(cur, &entry.name)?;
     }
     // Forwarder RVAs are recognized because they point back inside the export
     // directory's advertised byte range. Keep every destination string in
@@ -146,15 +121,11 @@ fn plan_inner(exports: &[Entry], dll_name: &str) -> DiagnosticResult<Edata> {
     for function in functions.iter_mut().flatten() {
         if let Some(forwarder) = &function.forwarder {
             function.forwarder_off = cur;
-            let forwarder_len = u64::try_from(forwarder.len())
-                .map_err(|_| malformed("PE export forwarder length exceeds u64"))?;
-            cur = add(cur, add(forwarder_len, 1)?)?;
+            cur = after_string(cur, forwarder)?;
         }
     }
     let dllname_off = cur;
-    let dll_name_len = u64::try_from(dll_name.len())
-        .map_err(|_| malformed("PE export DLL-name length exceeds u64"))?;
-    cur = add(cur, add(dll_name_len, 1)?)?;
+    cur = after_string(cur, dll_name)?;
 
     Ok(Edata {
         size: cur,
@@ -233,6 +204,15 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Diagnos
     let ordinal = range(ed.ord_off, ordinal_width, "ordinal table")?;
 
     let mut buf = vec![0u8; size];
+    let put_string = |buf: &mut [u8], offset: u64, text: &str, field: &str| {
+        let width = text
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| invariant(format!("PE export {field} range overflows usize")))?;
+        let at = range(offset, width, field)?;
+        buf[at..at + text.len()].copy_from_slice(text.as_bytes());
+        DiagnosticResult::Ok(())
+    };
     let put16 = |b: &mut [u8], o: usize, v: u16| {
         b[o..o + 2].copy_from_slice(&v.to_le_bytes());
     };
@@ -277,31 +257,14 @@ fn write_inner(ed: &Edata, rva: u64, rva_of: &FxHashMap<String, u64>) -> Diagnos
             encoded_rva(name.name_off, "name")?,
         );
         put16(&mut buf, ordinal + i * 2, name.ordinal_index);
-        let name_width = name
-            .name
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| invariant("PE export name range overflows usize"))?;
-        let name_offset = range(name.name_off, name_width, "name")?;
-        buf[name_offset..name_offset + name.name.len()].copy_from_slice(name.name.as_bytes());
+        put_string(&mut buf, name.name_off, &name.name, "name")?;
     }
     for function in ed.functions.iter().flatten() {
         if let Some(forwarder) = &function.forwarder {
-            let width = forwarder
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| invariant("PE export forwarder range overflows usize"))?;
-            let offset = range(function.forwarder_off, width, "forwarder")?;
-            buf[offset..offset + forwarder.len()].copy_from_slice(forwarder.as_bytes());
+            put_string(&mut buf, function.forwarder_off, forwarder, "forwarder")?;
         }
     }
-    let dllname_width = ed
-        .dllname
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| invariant("PE export DLL-name range overflows usize"))?;
-    let dllname = range(ed.dllname_off, dllname_width, "DLL name")?;
-    buf[dllname..dllname + ed.dllname.len()].copy_from_slice(ed.dllname.as_bytes());
+    put_string(&mut buf, ed.dllname_off, &ed.dllname, "DLL name")?;
     Ok(buf)
 }
 

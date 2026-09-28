@@ -70,9 +70,8 @@ pub fn extract<'a>(
     let mut alternate_roots: rustc_hash::FxHashSet<usize> = Default::default();
     // The archive index is untrusted metadata: a corrupt index can claim that
     // a member defines a name its payload does not. Remember both the selected
-    // location and the triggering claim across outer fixpoint rounds. Without
-    // this, the same lying member is appended forever each time extraction is
-    // restarted (the COFF fuzzer found exactly that with a mutated import).
+    // location and the triggering claim across outer fixpoint rounds, or the
+    // same lying member is appended again each time extraction restarts.
     let mut loaded_archive_members: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
     let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
     let mut previous_state: Option<archive_extract::IdState> = None;
@@ -175,39 +174,22 @@ pub fn extract<'a>(
                     .binary_search_by_key(&loc.1, |(offset, _)| *offset)
                     .ok()
                     .map(|index| &members[index].1);
-                match member {
-                    Some(coff_archive::Member::Coff(bytes)) => {
-                        let object = if let Some(object) = cached_objects.get(&loc) {
-                            object.clone()
-                        } else {
-                            let object = lto.parse(
-                                format!("{}(member at {:#x})", paths[loc.0].display(), loc.1),
-                                bytes,
-                            )?;
-                            cached_objects.insert(loc, object.clone());
-                            object
-                        };
-                        let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
-                        let selected = symbols.clone();
-                        summaries.push(symbols);
-                        objects.push(object);
-                        Ok(selected)
-                    }
+                let (bytes, thin_path) = match member {
+                    Some(coff_archive::Member::Coff(bytes)) => (*bytes, None),
                     Some(coff_archive::Member::Import(bytes)) => {
-                        // Import libraries participate in the same lazy, ordered
-                        // archive resolution as regular object members. Recording
-                        // every short-import member up front made a later DLL win
-                        // when two libraries exported the same name, even though
-                        // the first archive's symbol index was selected.
+                        // Import libraries take part in the same lazy, ordered
+                        // archive resolution as object members, so the first
+                        // archive's index picks the DLL when two import
+                        // libraries export the same name.
                         let import = coff_archive::parse_short_import(bytes)?;
                         let public = names.intern(import.name.as_bytes());
                         let indirect =
                             names.intern_owned(format!("__imp_{}", import.name).into_bytes());
                         imports.push(import);
-                        Ok(Arc::new(ArchiveSymbols {
+                        return Ok(Arc::new(ArchiveSymbols {
                             defined: vec![*reason, public, indirect],
                             ..Default::default()
-                        }))
+                        }));
                     }
                     Some(coff_archive::Member::Thin(name)) => {
                         let path = paths[loc.0]
@@ -221,28 +203,31 @@ pub fn extract<'a>(
                                 paths[loc.0].display()
                             )
                         })?;
-                        let object = if let Some(object) = cached_objects.get(&loc) {
-                            object.clone()
-                        } else {
-                            let object = lto.parse(
-                                format!("{}({})", paths[loc.0].display(), path.display()),
-                                bytes,
-                            )?;
-                            cached_objects.insert(loc, object.clone());
-                            object
-                        };
-                        let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
-                        let selected = symbols.clone();
-                        summaries.push(symbols);
-                        objects.push(object);
-                        Ok(selected)
+                        (bytes, Some(path))
                     }
                     Some(coff_archive::Member::Meta) | None => anyhow::bail!(
                         "{}: archive index names missing member at {:#x}",
                         paths[loc.0].display(),
                         loc.1
                     ),
-                }
+                };
+                let object = if let Some(object) = cached_objects.get(&loc) {
+                    object.clone()
+                } else {
+                    let archive = paths[loc.0].display();
+                    let name = match &thin_path {
+                        Some(path) => format!("{archive}({})", path.display()),
+                        None => format!("{archive}(member at {:#x})", loc.1),
+                    };
+                    let object = lto.parse(name, bytes)?;
+                    cached_objects.insert(loc, object.clone());
+                    object
+                };
+                let symbols = cached_archive_symbols(&object, loc, names, cached_summaries);
+                let selected = symbols.clone();
+                summaries.push(symbols);
+                objects.push(object);
+                Ok(selected)
             },
         )?;
         // Both public and IAT spellings of a selected short import enter the

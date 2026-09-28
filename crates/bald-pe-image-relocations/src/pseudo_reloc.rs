@@ -1,18 +1,12 @@
 //! MinGW v2 runtime fixups for references initially linked to an IAT slot.
 use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_REL_AMD64_ADDR32;
-use bald_coff_types::IMAGE_REL_AMD64_ADDR64;
-use bald_coff_types::IMAGE_REL_AMD64_REL32;
-use bald_coff_types::IMAGE_REL_AMD64_REL32_5;
-use bald_coff_types::IMAGE_REL_ARM64_ADDR32;
-use bald_coff_types::IMAGE_REL_ARM64_ADDR64;
-use bald_coff_types::IMAGE_REL_ARM64_REL32;
-use bald_coff_types::IMAGE_SCN_MEM_DISCARDABLE;
-use bald_coff_types::IMAGE_SYM_ABSOLUTE;
-use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
-use bald_pe_image_layout::symbols::ImportAddresses;
-use bald_pe_image_layout::symbols::Symbols;
+use bald_coff_types::{
+    IMAGE_REL_AMD64_ADDR32, IMAGE_REL_AMD64_ADDR64, IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5,
+    IMAGE_REL_ARM64_ADDR32, IMAGE_REL_ARM64_ADDR64, IMAGE_REL_ARM64_REL32,
+    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL,
+};
+use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_write_plan::PeOptions;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;

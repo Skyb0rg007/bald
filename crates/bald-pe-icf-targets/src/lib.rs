@@ -1,5 +1,5 @@
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_parallel_write::UninitVec;
 use bald_pe_comdat::Comdat;
 use bald_pe_icf_types::{Candidates, Target};
@@ -73,7 +73,7 @@ pub fn resolve<'a>(
                                 InputSectionRef::from_indices_unchecked(oi, si),
                                 symbol.value,
                             )
-                        } else if symbol.section_number == -1 {
+                        } else if symbol.section_number == IMAGE_SYM_ABSOLUTE {
                             Target::Absolute(symbol.value)
                         } else {
                             return None;
@@ -108,7 +108,7 @@ pub fn resolve<'a>(
                             symbol.value,
                         );
                     }
-                } else if symbol.section_number == -1 {
+                } else if symbol.section_number == IMAGE_SYM_ABSOLUTE {
                     return Target::Absolute(symbol.value);
                 }
                 let name = object.symbol_name(symbol);
@@ -120,7 +120,7 @@ pub fn resolve<'a>(
                 if let Some(fallback) = object
                     .weak_fallback_index(reloc.symbol)
                     .and_then(|id| object.symbols.get(id.index()))
-                    && fallback.section_number == -1
+                    && fallback.section_number == IMAGE_SYM_ABSOLUTE
                 {
                     return Target::Absolute(fallback.value);
                 }

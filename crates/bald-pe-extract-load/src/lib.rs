@@ -36,7 +36,6 @@ pub fn prepare<'a>(
     // misses later satisfied by another member, not just final undefineds:
     // a new provider for an early miss can change which later member is pulled.
     let mut unchanged = !ar_index.is_empty();
-    let imports: Vec<coff_archive::ShortImport> = Vec::new();
     // Archive symbol index: name → (data index, member header offset). First
     // definer wins. Member vectors remain in file order, so selected offsets
     // can be found without building another hash table for every member.
@@ -119,7 +118,7 @@ pub fn prepare<'a>(
     // copying every object's symbol names twice to construct archive liveness
     // sets that cannot select anything.
     if ar_index.is_empty() {
-        return Ok(Prepared::Complete(objects, imports));
+        return Ok(Prepared::Complete(objects, Vec::new()));
     }
     Ok(Prepared::Eager(objects))
 }

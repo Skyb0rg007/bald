@@ -1,6 +1,9 @@
 use bald_archive_extract as archive_extract;
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
+use bald_coff_types::{
+    IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED, SymbolId,
+};
 use std::sync::Arc;
 
 pub type ParsedCoff<'a> = Arc<coff::CoffObject<'a>>;
@@ -8,10 +11,8 @@ pub type ParsedCoff<'a> = Arc<coff::CoffObject<'a>>;
 pub const COMPACT_INPUT_ARENA_MIN_FILES: usize = 64;
 pub const COMPACT_INPUT_ARENA_BLOCK: usize = 512 * 1024;
 
-/// Translate a COFF object's symbol table into the format-neutral state used
-/// by lazy archive extraction. A common symbol is a definition for this
-/// purpose: it satisfies an unresolved reference unless a real definition is
-/// already present, and must not spuriously pull an archive member.
+/// The local symbol an `/EXPORT:` specification roots, or `None` for a
+/// forwarder.
 pub fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
     let end = value
         .iter()
@@ -118,7 +119,7 @@ pub struct ExtractionCache<'a> {
     pub bitcode_slots: Vec<usize>,
     pub definers: Vec<Option<(usize, u64)>>,
     pub archives: rustc_hash::FxHashMap<usize, CachedArchive<'a>>,
-    pub summaries: rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<ArchiveSymbols>>,
+    pub summaries: rustc_hash::FxHashMap<(usize, u64), Arc<ArchiveSymbols>>,
     pub objects: rustc_hash::FxHashMap<(usize, u64), ParsedCoff<'a>>,
     pub missing_definers: rustc_hash::FxHashSet<usize>,
     pub completed: Option<CompletedExtraction<'a>>,
@@ -135,28 +136,31 @@ pub fn cached_archive_symbols<'a>(
     object: &coff::CoffObject<'a>,
     key: (usize, u64),
     names: &mut ArchiveNames<'a>,
-    summaries: &mut rustc_hash::FxHashMap<(usize, u64), std::sync::Arc<ArchiveSymbols>>,
-) -> std::sync::Arc<ArchiveSymbols> {
+    summaries: &mut rustc_hash::FxHashMap<(usize, u64), Arc<ArchiveSymbols>>,
+) -> Arc<ArchiveSymbols> {
     summaries
         .entry(key)
-        .or_insert_with(|| std::sync::Arc::new(coff_archive_symbols(object, names)))
+        .or_insert_with(|| Arc::new(coff_archive_symbols(object, names)))
         .clone()
 }
 
+/// Translate a COFF object's symbol table into the format-neutral state used
+/// by lazy archive extraction. A common symbol is a definition for this
+/// purpose: it satisfies an unresolved reference unless a real definition is
+/// already present, and must not spuriously pull an archive member.
 pub fn coff_archive_symbols<'a>(
     o: &coff::CoffObject<'a>,
     names: &mut ArchiveNames<'a>,
 ) -> ArchiveSymbols {
     let mut symbols = ArchiveSymbols::default();
     for (index, s) in o.symbols.iter().enumerate() {
-        if s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
+        let id = SymbolId::from_usize_unchecked(index);
+        if s.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
             // A weak external is an alias record, not an ordinary definition.
             // Once its member is selected, its auxiliary target becomes a
             // reachability root (LLVM-MinGW UCRT import libraries rely on
             // this to pull the underlying short-import member).
-            if let Some(fallback) =
-                o.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
-            {
+            if let Some(fallback) = o.weak_fallback_index(id) {
                 // Retain indices, not new name IDs: default-library restarts
                 // must preserve the original interning and alias-root order.
                 symbols.weak_indices.push(index);
@@ -169,16 +173,16 @@ pub fn coff_archive_symbols<'a>(
             continue;
         }
         if s.section_number > 0
-            || s.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+            || s.section_number == IMAGE_SYM_ABSOLUTE
             || s.common_size().is_some()
         {
-            symbols.defined.push(names.intern_borrowed(
-                o.symbol_name_at(bald_coff_types::SymbolId::from_usize_unchecked(index)),
-            ));
-        } else if s.section_number == bald_coff_types::IMAGE_SYM_UNDEFINED {
-            symbols.undefined.push(names.intern_borrowed(
-                o.symbol_name_at(bald_coff_types::SymbolId::from_usize_unchecked(index)),
-            ));
+            symbols
+                .defined
+                .push(names.intern_borrowed(o.symbol_name_at(id)));
+        } else if s.section_number == IMAGE_SYM_UNDEFINED {
+            symbols
+                .undefined
+                .push(names.intern_borrowed(o.symbol_name_at(id)));
         }
     }
     // `/INCLUDE:name` in `.drectve` is an artificial undefined reference.

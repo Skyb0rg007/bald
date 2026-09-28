@@ -1,15 +1,10 @@
 //! Control-flow guard tables: reserve space before layout, resolve RVAs afterwards.
 use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_SCN_MEM_EXECUTE;
-use bald_coff_types::SymbolId;
-use bald_pe_comdat::Comdat;
-use bald_pe_comdat::comdat_info;
-use bald_pe_image_layout::symbols::ImportAddresses;
-use bald_pe_image_layout::symbols::Symbols;
-use bald_pe_write_plan::Def;
-use bald_pe_write_plan::NO_RVA;
-use bald_pe_write_plan::PeOptions;
+use bald_coff_types::{IMAGE_SCN_MEM_EXECUTE, SymbolId};
+use bald_pe_comdat::{Comdat, comdat_info};
+use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
+use bald_pe_write_plan::{Def, NO_RVA, PeOptions};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use rayon::prelude::*;
@@ -59,17 +54,15 @@ pub fn reserve(
         .enumerate()
         .map(|(oi, object)| {
             let mut entries: [Vec<Target>; 4] = std::array::from_fn(|_| Vec::new());
-            let cf = object
+            let features = object
                 .symbols
                 .iter()
-                .any(|s| object.symbol_name(s) == b"@feat.00" && s.value & 0x800 != 0);
+                .filter(|s| object.symbol_name(s) == b"@feat.00")
+                .fold(0, |features, s| features | s.value);
+            let (cf, ehcont) = (features & 0x800 != 0, features & 0x4000 != 0);
             if !opts.guard_cf {
                 return Ok((cf, entries));
             }
-            let ehcont = object
-                .symbols
-                .iter()
-                .any(|s| object.symbol_name(s) == b"@feat.00" && s.value & 0x4000 != 0);
             let roles = comdat_info(object)?;
             for (si, section) in object.sections.iter().enumerate() {
                 let kind = match object.section_name_at(si) {
@@ -107,11 +100,7 @@ pub fn reserve(
                             symbol.storage_class != 0,
                             "CFG metadata references an auxiliary symbol"
                         );
-                        entries[kind].push(Target::Input(
-                            oi,
-                            bald_coff_types::SymbolId::from_u32(index),
-                            true,
-                        ));
+                        entries[kind].push(Target::Input(oi, SymbolId::from_u32(index), true));
                         if kind == 1 {
                             let name = object
                                 .symbol_name(symbol)

@@ -10,8 +10,7 @@ use bald_pe_write_reloc::{
 use bald_pe_write_types::RelocationSite;
 use rayon::prelude::*;
 
-use bald_pe_image_layout::symbols::ImportAddresses;
-use bald_pe_image_layout::symbols::Symbols;
+use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 
 #[derive(Clone, Copy)]
 pub struct RelocationOptions {
@@ -55,30 +54,7 @@ pub fn apply(
         .enumerate()
         .map(|(object_index, object)| {
             let mut base_relocations = Vec::new();
-            let placements = prepared.placements.get(object_index).with_context(|| {
-                format!(
-                    "{}: PE placement state is missing object {object_index}",
-                    object.name
-                )
-            })?;
-            for section_index in 0..object.sections.len() {
-                let placement = *placements.get(section_index).with_context(|| {
-                    format!(
-                        "{}: PE placement state is missing section {section_index}",
-                        object.name
-                    )
-                })?;
-                let Some(job) = section_job(
-                    object_index,
-                    section_index,
-                    object,
-                    placement,
-                    prepared,
-                    output.len(),
-                )?
-                else {
-                    continue;
-                };
+            object_jobs(object_index, object, prepared, output.len(), |job| {
                 apply_section(
                     output,
                     objects,
@@ -89,16 +65,56 @@ pub fn apply(
                     section_numbers,
                     &job,
                     &mut base_relocations,
-                )?;
-            }
+                )
+            })?;
             Ok(base_relocations)
         })
         .collect();
+    concat(results)
+}
+
+fn concat(results: Vec<Result<Vec<(u64, u16)>>>) -> Result<Vec<(u64, u16)>> {
     let mut base_relocations = Vec::new();
     for result in results {
         base_relocations.extend(result?);
     }
     Ok(base_relocations)
+}
+
+/// Run `each` on the relocation job of every retained, file-backed section
+/// of one object.
+fn object_jobs(
+    object_index: usize,
+    object: &CoffObject<'_>,
+    prepared: &Prepared<'_>,
+    file_len: usize,
+    mut each: impl FnMut(SectionJob) -> Result<()>,
+) -> Result<()> {
+    let placements = prepared.placements.get(object_index).with_context(|| {
+        format!(
+            "{}: PE placement state is missing object {object_index}",
+            object.name
+        )
+    })?;
+    for section_index in 0..object.sections.len() {
+        let placement = *placements.get(section_index).with_context(|| {
+            format!(
+                "{}: PE placement state is missing section {section_index}",
+                object.name
+            )
+        })?;
+        if let Some(job) = section_job(
+            object_index,
+            section_index,
+            object,
+            placement,
+            prepared,
+            file_len,
+        )? {
+            each(job)?;
+        }
+    }
+    Ok(())
 }
 
 #[expect(
@@ -263,30 +279,10 @@ fn apply_by_section(
 ) -> Result<Vec<(u64, u16)>> {
     let mut jobs = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
-        let placements = prepared.placements.get(object_index).with_context(|| {
-            format!(
-                "{}: PE placement state is missing object {object_index}",
-                object.name
-            )
+        object_jobs(object_index, object, prepared, file.len(), |job| {
+            jobs.push(job);
+            Ok(())
         })?;
-        for section_index in 0..object.sections.len() {
-            let placement = *placements.get(section_index).with_context(|| {
-                format!(
-                    "{}: PE placement state is missing section {section_index}",
-                    object.name
-                )
-            })?;
-            if let Some(job) = section_job(
-                object_index,
-                section_index,
-                object,
-                placement,
-                prepared,
-                file.len(),
-            )? {
-                jobs.push(job);
-            }
-        }
     }
 
     let output = SharedMut::new(file);
@@ -308,11 +304,7 @@ fn apply_by_section(
             Ok(base_relocations)
         })
         .collect();
-    let mut base_relocations = Vec::new();
-    for result in results {
-        base_relocations.extend(result?);
-    }
-    Ok(base_relocations)
+    concat(results)
 }
 
 #[inline]

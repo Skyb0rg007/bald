@@ -1,7 +1,6 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_SCN_CNT_CODE;
-use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use bald_pe_export as export;
 use bald_pe_pdb as pdb;
 use bald_pe_write_debug::{ModuleMetadata, collect_pdb_modules_with_metadata};
@@ -10,8 +9,7 @@ use bald_pe_write_types::ExportSymbol;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_pe_image_layout::symbols::ImportAddresses;
-use bald_pe_image_layout::symbols::Symbols;
+use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 
 pub fn write_exports(
     file: &mut [u8],
@@ -118,7 +116,7 @@ pub fn type_sources<'a>(
             let mut types = &[][..];
             for (index, section) in object.sections.iter().enumerate() {
                 if bald_coff_types::is_codeview_type_section(object.section_name_at(index)) {
-                    anyhow::ensure!(
+                    ensure!(
                         types.is_empty(),
                         "{}: multiple CodeView type sections",
                         object.name
@@ -153,20 +151,19 @@ pub fn pdb(
     writer: Option<&mut bald_pdb_model::OutputWriter<'_>>,
     prepared_types: Option<pdb::PreparedTypes<'_>>,
 ) -> Result<PdbOutput> {
-    let Some(debug) = &prepared.debug_plan else {
+    let Some(debug) = prepared
+        .debug_plan
+        .as_ref()
+        .filter(|debug| debug.record_size != 0)
+    else {
         return Ok(PdbOutput {
             bytes: None,
             patches: Vec::new(),
             states: Vec::new(),
         });
     };
-    if debug.record_size == 0 {
-        return Ok(PdbOutput {
-            bytes: None,
-            patches: Vec::new(),
-            states: Vec::new(),
-        });
-    }
+    let record_patches =
+        options.incremental && options.incremental_record && !options.icf.enabled();
     let mut modules = collect_pdb_modules_with_metadata(
         objects,
         &prepared.placements,
@@ -175,9 +172,7 @@ pub fn pdb(
         &prepared.outsecs,
         section_numbers,
         ModuleMetadata {
-            record_patches: options.incremental
-                && options.incremental_record
-                && !options.icf.enabled(),
+            record_patches,
             patch_inputs: options.incremental_inputs.as_ref(),
             comdats: Some(&prepared.comdats),
             public_sources: symbols.public_sources.as_deref(),
@@ -234,47 +229,36 @@ pub fn pdb(
     }
     phase("pe-pdb-collect");
     let build_options = pdb::BuildOptions {
-        incremental_inputs: (options.incremental
-            && options.incremental_record
-            && !options.icf.enabled())
-        .then_some(options.incremental_inputs.as_ref())
-        .flatten(),
+        incremental_inputs: record_patches
+            .then_some(options.incremental_inputs.as_ref())
+            .flatten(),
         page_size: options.pdb_page_size,
         type_server_dir: options.type_server_dir.as_deref(),
         injected_sources: &options.natvis,
     };
-    let states;
-    let output = if let Some(writer) = writer {
-        states = pdb::write_pdb_with_prepared_types_timed(
-            debug.guid,
-            options.machine,
-            &modules,
-            image,
-            &contributions,
-            build_options,
-            prepared_types,
-            phase,
-            writer,
-        )?;
-        None
-    } else {
-        let mut bytes = Vec::new();
-        states = pdb::write_pdb_with_prepared_types_timed(
-            debug.guid,
-            options.machine,
-            &modules,
-            image,
-            &contributions,
-            build_options,
-            prepared_types,
-            phase,
-            &mut |size, populate| {
-                bytes.resize(size, 0);
-                populate(&mut bytes)
-            },
-        )?;
-        Some(bytes)
+    // Without a mapped-output writer, the PDB is built in memory.
+    let mut bytes = Vec::new();
+    let mut into_bytes = |size, populate: &mut dyn FnMut(&mut [u8]) -> Result<()>| {
+        bytes.resize(size, 0);
+        populate(&mut bytes)
     };
+    let buffered = writer.is_none();
+    let writer: &mut bald_pdb_model::OutputWriter<'_> = match writer {
+        Some(writer) => writer,
+        None => &mut into_bytes,
+    };
+    let states = pdb::write_pdb_with_prepared_types_timed(
+        debug.guid,
+        options.machine,
+        &modules,
+        image,
+        &contributions,
+        build_options,
+        prepared_types,
+        phase,
+        writer,
+    )?;
+    let output = buffered.then_some(bytes);
     let patches = modules
         .iter_mut()
         .map(|module| {
