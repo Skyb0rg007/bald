@@ -469,7 +469,7 @@ mod tests {
                 pc + 0x800,
                 pc - 0x801,
                 page(pc) + 0x7fff_f7ff,
-                page(pc) - 0x8000_0000,
+                page(pc).wrapping_sub(0x8000_0000),
             ] {
                 let hi = hi20(value, pc) as u64;
                 let hi = ((hi << 44) as i64 >> 32) as u64;
