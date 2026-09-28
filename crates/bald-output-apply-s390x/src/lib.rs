@@ -5,7 +5,7 @@
 //! forms fill displacement fields of an instruction and keep the rest of it,
 //! and everything else is a plain value of its width.
 //!
-//! TLS relaxes as the scan decided (`bald_reloc_scan_s390x::tls_form`): a
+//! TLS relaxes as the scan decided (`bald_reloc_scan::tls_form`): a
 //! general-dynamic literal becomes the TP-offset slot's GOT offset or the TP
 //! offset itself, and its `brasl __tls_get_offset` becomes a load through
 //! %r12 (the GOT pointer) or a no-op. The `R_390_PLT32DBL` that names
@@ -18,7 +18,7 @@ use anyhow::Result;
 
 use bald_elf::R_390_64;
 use bald_elf_s390x::*;
-use bald_reloc_scan_s390x::TlsForm;
+use bald_reloc_scan::TlsForm;
 
 /// `lg %r2, 0(%r2,%r12)`: a general-dynamic call relaxed to initial-exec.
 const LOAD_TP_OFFSET: [u8; 6] = [0xe3, 0x22, 0xc0, 0x00, 0x00, 0x04];

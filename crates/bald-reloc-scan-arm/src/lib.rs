@@ -4,7 +4,7 @@
 //! mold's `arch-arm32.cc`.
 
 use anyhow::Result;
-use bald_elf::{R_ARM_ABS32, SHF_ALLOC};
+use bald_elf::{Arch, R_ARM_ABS32};
 use bald_elf_arm::{
     R_ARM_BASE_PREL, R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_GOTOFF32, R_ARM_JUMP24,
     R_ARM_MOVT_ABS, R_ARM_MOVT_PREL, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_NONE,
@@ -15,11 +15,11 @@ use bald_elf_arm::{
     R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX,
 };
 use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
-use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult,
-    ifunc_target, relocation_symbol, target_of,
+    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, allocated_sections,
+    ifunc_target, pic_error, relocation_symbol, target_moves, target_of,
 };
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse the
@@ -31,33 +31,20 @@ pub fn scan_file_arm(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanInputs {
-        files: _,
-        common:
-            ScanCommonInputs {
-                resolution,
-                section_flags: sec_flags,
-                global_flags: gflags,
-                shared,
-                has_ifuncs,
-            },
-    } = *context;
+    let ScanCommonInputs {
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        shared,
+        has_ifuncs,
+    } = context.common;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
     let mut absolute = Vec::new();
-    for (shndx, placement) in placements.iter().enumerate() {
-        if placement.out_sec == DROPPED
-            || placement.out_sec == MERGE_SEC
-            || placement.out_sec == EH_FRAME_SEC
-        {
-            continue;
-        }
-        // Debug sections resolve to link-time values only; the writer
-        // refuses anything there but the absolute and DTP-relative words.
-        if sec_flags[placement.out_sec.output_index()] & SHF_ALLOC == 0 {
-            continue;
-        }
+    // Debug sections resolve to link-time values only; the writer refuses
+    // anything there but the absolute and DTP-relative words.
+    for shndx in allocated_sections(placements, sec_flags) {
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
             let rtype = rela.rtype();
             if matches!(rtype, R_ARM_NONE | R_ARM_V4BX) {
@@ -87,21 +74,14 @@ pub fn scan_file_arm(
                 // address. An executable gets a canonical PLT or copy for an
                 // import, as for any direct reference.
                 R_ARM_MOVW_ABS_NC | R_ARM_MOVT_ABS | R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVT_ABS => {
-                    let moves = match gidx {
-                        Some(g) => gflags[g.index()] & (GF_BASE_REL | GF_DYNAMIC) != 0,
-                        None => obj
-                            .symbols
-                            .get(si)
-                            .is_some_and(|s| !s.is_abs() && !s.is_undef()),
-                    };
-                    if (shared || pie) && moves {
-                        return Err(bald_error::unsupported(format!(
-                            "{}: {} against `{}` cannot be used in a position-independent \
-                             output; recompile with -fPIC",
-                            obj.name,
-                            bald_elf_arm::rtype_name(rtype),
-                            String::from_utf8_lossy(obj.sym_name(&obj.symbols[si])),
-                        )));
+                    if (shared || pie) && target_moves(obj, gflags, gidx, si) {
+                        return Err(pic_error(
+                            Arch::Arm,
+                            obj,
+                            rtype,
+                            si,
+                            "cannot be used in a position-independent output",
+                        ));
                     }
                     if let Some(g) = dso {
                         imports.push((g, ImportKind::Direct));

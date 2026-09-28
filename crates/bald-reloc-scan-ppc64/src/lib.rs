@@ -14,15 +14,15 @@
 pub mod calls;
 
 use anyhow::Result;
-use bald_elf::{SHF_ALLOC, STT_FUNC, STT_GNU_IFUNC};
+use bald_elf::{STT_FUNC, STT_GNU_IFUNC};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::*;
 use bald_input_types::{FileId, FileRef, ObjectFile, SectionRelocationId};
-use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target,
-    relocation_symbol, target_of,
+    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, allocated_sections,
+    ifunc_target, relocation_symbol, target_of,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -247,17 +247,13 @@ pub fn scan_file_ppc64<A: Abi>(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanInputs {
-        files: _,
-        common:
-            ScanCommonInputs {
-                resolution,
-                section_flags,
-                global_flags,
-                shared,
-                has_ifuncs,
-            },
-    } = *context;
+    let ScanCommonInputs {
+        resolution,
+        section_flags,
+        global_flags,
+        shared,
+        has_ifuncs,
+    } = context.common;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
@@ -265,17 +261,8 @@ pub fn scan_file_ppc64<A: Abi>(
     let mut ppc64_notoc_plt = false;
     let symbol_name =
         |si: usize| String::from_utf8_lossy(obj.sym_name(&obj.symbols[si])).into_owned();
-    for (shndx, placement) in placements.iter().enumerate() {
-        if placement.out_sec == DROPPED
-            || placement.out_sec == MERGE_SEC
-            || placement.out_sec == EH_FRAME_SEC
-        {
-            continue;
-        }
-        // Debug sections resolve to link-time values and create no demand.
-        if section_flags[placement.out_sec.output_index()] & SHF_ALLOC == 0 {
-            continue;
-        }
+    // Debug sections resolve to link-time values and create no demand.
+    for shndx in allocated_sections(placements, section_flags) {
         let relas = obj.relas_for(shndx)?;
         let mut has_markers: Option<bool> = None;
         // The `bl __tls_get_addr` of a sequence being rewritten: its call

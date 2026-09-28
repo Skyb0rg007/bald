@@ -13,7 +13,7 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-elf-s390x = { path = "../bald-elf-s390x" }
-bald-reloc-scan-s390x = { path = "../bald-reloc-scan-s390x" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
 
 [lints]
 workspace = true

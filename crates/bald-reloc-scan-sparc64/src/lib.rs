@@ -9,45 +9,19 @@
 //! does not even exist. A kept general- or local-dynamic call names the
 //! thread-local, not `__tls_get_addr`, so the scan asks for that function's
 //! PLT entry itself. The writer makes the same choices from the same
-//! predicates (`tls_form`, `gotdata_form`).
+//! predicates (`bald_reloc_scan::tls_form`, `gotdata_form`).
 
 use anyhow::Result;
-use bald_elf::SHF_ALLOC;
+use bald_elf::Arch;
 use bald_elf_sparc64::*;
-use bald_input_types::{
-    FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
-};
-use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_input_types::{FileId, GlobalId, ObjectFile, SectionRelocationId};
+use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult,
-    ifunc_target, target_of,
+    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, TlsForm,
+    allocated_sections, ifunc_target, pic_error, relocation_symbol, target_moves, target_of,
+    tls_form,
 };
-
-/// What a general-dynamic access becomes: the scan and the writer must agree.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum TlsForm {
-    /// A shared library: `__tls_get_addr` with a tls_index GOT pair.
-    GeneralDynamic,
-    /// An executable reaching a thread-local the loader places: the TP
-    /// offset from a GOT slot.
-    InitialExec,
-    /// An executable's own thread-local: the TP offset itself.
-    LocalExec,
-}
-
-/// The form a general-dynamic access takes. `interposable`: the symbol is
-/// imported or preemptible.
-#[inline]
-pub fn tls_form(shared: bool, interposable: bool) -> TlsForm {
-    if shared {
-        TlsForm::GeneralDynamic
-    } else if interposable {
-        TlsForm::InitialExec
-    } else {
-        TlsForm::LocalExec
-    }
-}
 
 /// What an `R_SPARC_GOTDATA_OP*` load of a symbol's GOT slot becomes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,15 +56,6 @@ pub fn tls_get_addr_symbol(obj: &ObjectFile) -> Option<usize> {
         .find(|&i| obj.sym_name(&obj.symbols[i]) == b"__tls_get_addr")
 }
 
-fn pic_error(obj: &ObjectFile, rtype: u32, si: usize, what: &str) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{}: {} against `{}` {what}; recompile with -fPIC",
-        obj.name,
-        rtype_name(rtype),
-        String::from_utf8_lossy(obj.sym_name(&obj.symbols[si])),
-    ))
-}
-
 /// Scan one file's allocated relocations. `pie` matters only to refuse
 /// absolute fields no dynamic relocation can fix up.
 pub fn scan_file_sparc64(
@@ -100,17 +65,13 @@ pub fn scan_file_sparc64(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanInputs {
-        files: _,
-        common:
-            ScanCommonInputs {
-                resolution,
-                section_flags: sec_flags,
-                global_flags: gflags,
-                shared,
-                has_ifuncs,
-            },
-    } = *context;
+    let ScanCommonInputs {
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        shared,
+        has_ifuncs,
+    } = context.common;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
@@ -121,18 +82,7 @@ pub fn scan_file_sparc64(
         (si >= obj.first_global && si < obj.symbols.len())
             .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global])
     };
-    for (shndx, placement) in placements.iter().enumerate() {
-        if placement.out_sec == DROPPED
-            || placement.out_sec == MERGE_SEC
-            || placement.out_sec == EH_FRAME_SEC
-        {
-            continue;
-        }
-        // Debug sections resolve to link-time values only: nothing there
-        // needs a GOT slot, a PLT entry or a dynamic relocation.
-        if sec_flags[placement.out_sec.output_index()] & SHF_ALLOC == 0 {
-            continue;
-        }
+    for shndx in allocated_sections(placements, sec_flags) {
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
             let rtype = r_type(rela.rtype());
             if matches!(
@@ -157,22 +107,14 @@ pub fn scan_file_sparc64(
             ) {
                 continue;
             }
-            let si = SymbolId::from_u32(rela.sym()).index();
-            let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
-            let gidx = global_of(si);
+            let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
             let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
             let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
             if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
                 itargets.push(t);
             }
             // Does the target's address move with the load address?
-            let moves = || match gidx {
-                Some(g) => gflags[g.index()] & (GF_BASE_REL | GF_DYNAMIC) != 0,
-                None => obj
-                    .symbols
-                    .get(si)
-                    .is_some_and(|s| !s.is_abs() && !s.is_undef()),
-            };
+            let moves = || target_moves(obj, gflags, gidx, si);
             match rtype {
                 // The pointer-sized word, aligned or not: base-relative in a
                 // PIC image, symbolic against an import or a preemptible
@@ -195,6 +137,7 @@ pub fn scan_file_sparc64(
                 | R_SPARC_H44 | R_SPARC_M44 | R_SPARC_L44 => {
                     if (shared || pie) && moves() {
                         return Err(pic_error(
+                            Arch::Sparc64,
                             obj,
                             rela.rtype(),
                             si,
@@ -227,6 +170,7 @@ pub fn scan_file_sparc64(
                 | R_SPARC_GOTDATA_LOX10 => {
                     if shared && interposable.is_some() {
                         return Err(pic_error(
+                            Arch::Sparc64,
                             obj,
                             rela.rtype(),
                             si,
@@ -242,6 +186,7 @@ pub fn scan_file_sparc64(
                     if (shared || pie) && (moves() || interposable.is_some()) =>
                 {
                     return Err(pic_error(
+                        Arch::Sparc64,
                         obj,
                         rela.rtype(),
                         si,
@@ -301,6 +246,7 @@ pub fn scan_file_sparc64(
                 }
                 R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if shared => {
                     return Err(pic_error(
+                        Arch::Sparc64,
                         obj,
                         rela.rtype(),
                         si,

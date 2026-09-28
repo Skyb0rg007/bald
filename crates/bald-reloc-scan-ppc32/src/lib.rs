@@ -12,40 +12,19 @@
 pub mod calls;
 
 use anyhow::Result;
-use bald_elf::SHF_ALLOC;
+use bald_elf::{Arch, SHF_ALLOC};
 use bald_elf_ppc32::*;
 use bald_input_types::{FileId, ObjectFile, SectionRelocationId, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult,
-    ifunc_target, relocation_symbol, target_of,
+    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target, pic_error,
+    relocation_symbol, target_moves, target_of,
 };
 
 /// A relocation's name for diagnostics.
 pub fn name(rtype: u32) -> String {
     rtype_name(rtype).map_or_else(|| format!("R_PPC_<{rtype}>"), str::to_owned)
-}
-
-/// A symbol's name for diagnostics; a section symbol's is its section's.
-pub fn symbol_name(obj: &ObjectFile, si: usize) -> String {
-    let name = obj.sym_name(&obj.symbols[si]);
-    match obj.sym_real_section(si) {
-        Some(section) if name.is_empty() => format!(
-            "section {}",
-            String::from_utf8_lossy(obj.section_name(&obj.sections[section.index()]))
-        ),
-        _ => String::from_utf8_lossy(name).into_owned(),
-    }
-}
-
-fn pic_error(obj: &ObjectFile, rtype: u32, si: usize, what: &str) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{}: {} against `{}` {what}; recompile with -fPIC",
-        obj.name,
-        name(rtype),
-        symbol_name(obj, si),
-    ))
 }
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse
@@ -57,17 +36,13 @@ pub fn scan_file_ppc32(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanInputs {
-        files: _,
-        common:
-            ScanCommonInputs {
-                resolution,
-                section_flags: sec_flags,
-                global_flags: gflags,
-                shared,
-                has_ifuncs,
-            },
-    } = *context;
+    let ScanCommonInputs {
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        shared,
+        has_ifuncs,
+    } = context.common;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
@@ -89,6 +64,7 @@ pub fn scan_file_ppc32(
                 }
                 if shared || pie {
                     return Err(pic_error(
+                        Arch::Ppc32,
                         obj,
                         R_PPC_ADDR32,
                         si,
@@ -123,13 +99,7 @@ pub fn scan_file_ppc32(
                 itargets.push(t);
             }
             // Does the target's address move with the load address?
-            let moves = || match gidx {
-                Some(g) => gflags[g.index()] & (GF_BASE_REL | GF_DYNAMIC) != 0,
-                None => obj
-                    .symbols
-                    .get(si)
-                    .is_some_and(|s| !s.is_abs() && !s.is_undef()),
-            };
+            let moves = || target_moves(obj, gflags, gidx, si);
             match rtype {
                 // The pointer-sized word (`.got2` entries, data): base-relative
                 // in a PIC image, symbolic against an import or a preemptible
@@ -156,6 +126,7 @@ pub fn scan_file_ppc32(
                 | R_PPC_ADDR30 => {
                     if (shared || pie) && moves() {
                         return Err(pic_error(
+                            Arch::Ppc32,
                             obj,
                             rtype,
                             si,
@@ -174,6 +145,7 @@ pub fn scan_file_ppc32(
                 | R_PPC_REL16_LO | R_PPC_REL16_HI | R_PPC_REL16_HA | R_PPC_REL32 => {
                     if shared && interposable.is_some() {
                         return Err(pic_error(
+                            Arch::Ppc32,
                             obj,
                             rtype,
                             si,
@@ -239,6 +211,7 @@ pub fn scan_file_ppc32(
                     if shared =>
                 {
                     return Err(pic_error(
+                        Arch::Ppc32,
                         obj,
                         rtype,
                         si,
@@ -248,6 +221,7 @@ pub fn scan_file_ppc32(
                 R_PPC_TPREL16 | R_PPC_TPREL16_LO | R_PPC_TPREL16_HI | R_PPC_TPREL16_HA => {
                     if interposable.is_some() {
                         return Err(pic_error(
+                            Arch::Ppc32,
                             obj,
                             rtype,
                             si,

@@ -12,7 +12,7 @@ use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_reloc::got_target;
-use bald_reloc_scan_s390x::{TlsForm, tls_form};
+use bald_reloc_scan::{TlsForm, tls_form};
 use bald_resolve_types::{Definition, Resolution};
 
 use crate::{ApplyInput, apply};

@@ -16,14 +16,13 @@ use bald_elf::{
     R_AARCH64_TLSDESC_CALL, R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
     R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, R_AARCH64_TLSLE_ADD_TPREL_HI12,
     R_AARCH64_TLSLE_ADD_TPREL_LO12, R_AARCH64_TLSLE_ADD_TPREL_LO12_NC, R_AARCH64_TSTBR14,
-    SHF_ALLOC,
 };
 use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
-use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanCommonInputs, ScanInputs,
-    ScanResult, ifunc_target, relocation_symbol, target_of,
+    ScanResult, allocated_sections, ifunc_target, relocation_symbol, target_of,
 };
 
 /// Scan one file's allocated relocations.
@@ -33,35 +32,22 @@ pub fn scan_file_aarch64(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanInputs {
-        files: _,
-        common:
-            ScanCommonInputs {
-                resolution,
-                section_flags: sec_flags,
-                global_flags: gflags,
-                shared,
-                has_ifuncs,
-            },
-    } = *context;
+    let ScanCommonInputs {
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        shared,
+        has_ifuncs,
+    } = context.common;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
     let mut abs64 = Vec::new();
-    for (shndx, placement) in placements.iter().enumerate() {
-        if placement.out_sec == DROPPED
-            || placement.out_sec == MERGE_SEC
-            || placement.out_sec == EH_FRAME_SEC
-        {
-            continue;
-        }
-        // Non-alloc sections (debug info) resolve to link-time values only;
-        // their relocations are applied but never create GOT/dynamic needs —
-        // skip them without touching their relocation records (they are also
-        // exempt from parse's symbol-index validation).
-        if sec_flags[placement.out_sec.output_index()] & SHF_ALLOC == 0 {
-            continue;
-        }
+    // Non-alloc sections (debug info) resolve to link-time values only; their
+    // relocations are applied but never create GOT/dynamic needs — skip them
+    // without touching their relocation records (they are also exempt from
+    // parse's symbol-index validation).
+    for shndx in allocated_sections(placements, sec_flags) {
         let relas = obj.relas_for(shndx)?;
         for (ri, rela) in relas.iter().enumerate() {
             if rela.rtype() == R_AARCH64_ABS64 {

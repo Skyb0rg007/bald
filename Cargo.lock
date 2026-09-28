@@ -3799,6 +3799,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-apply-types",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-reloc-scan-ppc32",
  "bald-resolve-types",
 ]
@@ -3869,7 +3870,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-apply-types",
  "bald-reloc",
- "bald-reloc-scan-s390x",
+ "bald-reloc-scan",
  "bald-resolve-types",
 ]
 
@@ -5383,6 +5384,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-i386",
+ "bald-elf-reloc-names",
  "bald-error",
  "bald-i386-tls",
  "bald-input-types",

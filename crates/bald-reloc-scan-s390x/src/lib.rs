@@ -7,52 +7,19 @@
 //! thread-local the loader places and local-exec otherwise, and
 //! local-dynamic becomes local-exec. That is not only an optimization: in a
 //! static link `__tls_get_offset` from libc.a just aborts. The writer makes
-//! the same choice from the same predicates (`tls_form`).
+//! the same choice from the same predicate (`bald_reloc_scan::tls_form`).
 
 use anyhow::Result;
-use bald_elf::{R_390_64, SHF_ALLOC};
+use bald_elf::{Arch, R_390_64};
 use bald_elf_s390x::*;
 use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
-use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult,
-    ifunc_target, relocation_symbol, target_of,
+    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, TlsForm,
+    allocated_sections, ifunc_target, pic_error, relocation_symbol, target_moves, target_of,
+    tls_form,
 };
-
-/// What a general-dynamic access becomes: the scan and the writer must agree.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum TlsForm {
-    /// A shared library: `__tls_get_offset` with a tls_index GOT pair.
-    GeneralDynamic,
-    /// An executable reaching a thread-local the loader places: the TP
-    /// offset from a GOT slot.
-    InitialExec,
-    /// An executable's own thread-local: the TP offset itself.
-    LocalExec,
-}
-
-/// The form a general-dynamic access takes. `interposable`: the symbol is
-/// imported or preemptible.
-#[inline]
-pub fn tls_form(shared: bool, interposable: bool) -> TlsForm {
-    if shared {
-        TlsForm::GeneralDynamic
-    } else if interposable {
-        TlsForm::InitialExec
-    } else {
-        TlsForm::LocalExec
-    }
-}
-
-fn pic_error(obj: &ObjectFile, rtype: u32, si: usize, what: &str) -> anyhow::Error {
-    bald_error::unsupported(format!(
-        "{}: {} against `{}` {what}; recompile with -fPIC",
-        obj.name,
-        rtype_name(rtype),
-        String::from_utf8_lossy(obj.sym_name(&obj.symbols[si])),
-    ))
-}
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse
 /// absolute fields no dynamic relocation can fix up.
@@ -63,33 +30,20 @@ pub fn scan_file_s390x(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanInputs {
-        files: _,
-        common:
-            ScanCommonInputs {
-                resolution,
-                section_flags: sec_flags,
-                global_flags: gflags,
-                shared,
-                has_ifuncs,
-            },
-    } = *context;
+    let ScanCommonInputs {
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        shared,
+        has_ifuncs,
+    } = context.common;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
     let mut absolute = Vec::new();
-    for (shndx, placement) in placements.iter().enumerate() {
-        if placement.out_sec == DROPPED
-            || placement.out_sec == MERGE_SEC
-            || placement.out_sec == EH_FRAME_SEC
-        {
-            continue;
-        }
-        // Debug sections resolve to link-time values only; the writer
-        // refuses anything there but absolute and DTP-relative fields.
-        if sec_flags[placement.out_sec.output_index()] & SHF_ALLOC == 0 {
-            continue;
-        }
+    // Debug sections resolve to link-time values only; the writer
+    // refuses anything there but absolute and DTP-relative fields.
+    for shndx in allocated_sections(placements, sec_flags) {
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
             let rtype = rela.rtype();
             if matches!(
@@ -105,13 +59,7 @@ pub fn scan_file_s390x(
                 itargets.push(t);
             }
             // Does the target's address move with the load address?
-            let moves = || match gidx {
-                Some(g) => gflags[g.index()] & (GF_BASE_REL | GF_DYNAMIC) != 0,
-                None => obj
-                    .symbols
-                    .get(si)
-                    .is_some_and(|s| !s.is_abs() && !s.is_undef()),
-            };
+            let moves = || target_moves(obj, gflags, gidx, si);
             match rtype {
                 // The pointer-sized word: base-relative in a PIC image,
                 // symbolic against an import or a preemptible export.
@@ -128,6 +76,7 @@ pub fn scan_file_s390x(
                 R_390_8 | R_390_12 | R_390_16 | R_390_20 | R_390_32 => {
                     if (shared || pie) && moves() {
                         return Err(pic_error(
+                            Arch::S390x,
                             obj,
                             rtype,
                             si,
@@ -146,6 +95,7 @@ pub fn scan_file_s390x(
                 | R_390_PC32DBL | R_390_PC64 => {
                     if shared && interposable.is_some() {
                         return Err(pic_error(
+                            Arch::S390x,
                             obj,
                             rtype,
                             si,
@@ -180,6 +130,7 @@ pub fn scan_file_s390x(
                 // The slot's absolute address: nothing relocates it.
                 R_390_TLS_IE32 | R_390_TLS_IE64 if shared || pie => {
                     return Err(pic_error(
+                        Arch::S390x,
                         obj,
                         rtype,
                         si,
@@ -214,6 +165,7 @@ pub fn scan_file_s390x(
                 }
                 R_390_TLS_LE32 | R_390_TLS_LE64 if shared => {
                     return Err(pic_error(
+                        Arch::S390x,
                         obj,
                         rtype,
                         si,

@@ -89,6 +89,106 @@ pub fn relocation_symbol(
     (si, InputSymbolId::new(file, symbol), global)
 }
 
+/// The input sections a relocation scan walks, with whether each lands in an
+/// allocated output section. Dropped and merged sections are not scanned,
+/// and `.eh_frame` is parsed on its own.
+#[inline]
+pub fn scanned_sections<'a>(
+    placements: &'a [Placement],
+    section_flags: &'a [u64],
+) -> impl Iterator<Item = (usize, bool)> + 'a {
+    placements
+        .iter()
+        .enumerate()
+        .filter(|(_, placement)| {
+            placement.out_sec != DROPPED
+                && placement.out_sec != MERGE_SEC
+                && placement.out_sec != EH_FRAME_SEC
+        })
+        .map(|(shndx, placement)| {
+            let alloc = section_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
+            (shndx, alloc)
+        })
+}
+
+/// The allocated sections among `scanned_sections`, for scanners that leave
+/// debug sections alone: they resolve to link-time values only, so nothing
+/// there needs a GOT slot, a PLT entry or a dynamic relocation.
+#[inline]
+pub fn allocated_sections<'a>(
+    placements: &'a [Placement],
+    section_flags: &'a [u64],
+) -> impl Iterator<Item = usize> + 'a {
+    scanned_sections(placements, section_flags).filter_map(|(shndx, alloc)| alloc.then_some(shndx))
+}
+
+/// Whether a relocation target's address moves with the load address: a
+/// global the image relocates or imports, or a local defined in a section.
+#[inline(always)]
+pub fn target_moves(
+    obj: &ObjectFile,
+    global_flags: &[u8],
+    gidx: Option<GlobalId>,
+    si: usize,
+) -> bool {
+    match gidx {
+        Some(g) => global_flags[g.index()] & (GF_BASE_REL | GF_DYNAMIC) != 0,
+        None => obj
+            .symbols
+            .get(si)
+            .is_some_and(|s| !s.is_abs() && !s.is_undef()),
+    }
+}
+
+/// A symbol's name for diagnostics; a section symbol's is its section's.
+pub fn symbol_name(obj: &ObjectFile, si: usize) -> String {
+    let name = obj.sym_name(&obj.symbols[si]);
+    match obj.sym_real_section(si) {
+        Some(section) if name.is_empty() => format!(
+            "section {}",
+            String::from_utf8_lossy(obj.section_name(&obj.sections[section.index()]))
+        ),
+        _ => String::from_utf8_lossy(name).into_owned(),
+    }
+}
+
+/// A relocation against symbol `si` that position-independent code would
+/// not have used; `what` says why the output cannot carry it out.
+pub fn pic_error(arch: Arch, obj: &ObjectFile, rtype: u32, si: usize, what: &str) -> anyhow::Error {
+    bald_error::unsupported(format!(
+        "{}: {} against `{}` {what}; recompile with -fPIC",
+        obj.name,
+        bald_elf_reloc_names::rtype_name(arch, rtype),
+        symbol_name(obj, si),
+    ))
+}
+
+/// What a general-dynamic access becomes on the targets that relax it this
+/// way (s390x, SPARC): the scan and the writer must agree.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TlsForm {
+    /// A shared library: the TLS-address call with a tls_index GOT pair.
+    GeneralDynamic,
+    /// An executable reaching a thread-local the loader places: the TP
+    /// offset from a GOT slot.
+    InitialExec,
+    /// An executable's own thread-local: the TP offset itself.
+    LocalExec,
+}
+
+/// The form a general-dynamic access takes. `interposable`: the symbol is
+/// imported or preemptible.
+#[inline]
+pub fn tls_form(shared: bool, interposable: bool) -> TlsForm {
+    if shared {
+        TlsForm::GeneralDynamic
+    } else if interposable {
+        TlsForm::InitialExec
+    } else {
+        TlsForm::LocalExec
+    }
+}
+
 /// Imports named by absolute pointers in `.eh_frame` (a personality routine
 /// or LSDA) on targets whose frame data is otherwise PC-relative. An
 /// executable supplies an imported routine's address itself, from a
@@ -429,29 +529,18 @@ pub fn scan_file_i386(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanInputs {
-        files: _,
-        common:
-            ScanCommonInputs {
-                resolution,
-                section_flags: sec_flags,
-                global_flags: gflags,
-                shared,
-                has_ifuncs,
-            },
-    } = *context;
+    let ScanCommonInputs {
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        shared,
+        has_ifuncs,
+    } = context.common;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
     let mut abs64 = Vec::new();
-    for (shndx, placement) in placements.iter().enumerate() {
-        if placement.out_sec == DROPPED
-            || placement.out_sec == MERGE_SEC
-            || placement.out_sec == EH_FRAME_SEC
-        {
-            continue;
-        }
-        let alloc = sec_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
+    for (shndx, alloc) in scanned_sections(placements, sec_flags) {
         let relas = obj.relas_for(shndx)?;
         let mut skip_call = false;
         for (ri, rela) in relas.iter().enumerate() {
@@ -572,31 +661,20 @@ pub fn scan_file_riscv64<const RV32: bool>(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanInputs {
-        files: _,
-        common:
-            ScanCommonInputs {
-                resolution,
-                section_flags: sec_flags,
-                global_flags: gflags,
-                shared,
-                has_ifuncs,
-            },
-    } = *context;
+    let ScanCommonInputs {
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        shared,
+        has_ifuncs,
+    } = context.common;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
     let mut abs64 = Vec::new();
-    for (shndx, placement) in placements.iter().enumerate() {
-        if placement.out_sec == DROPPED
-            || placement.out_sec == MERGE_SEC
-            || placement.out_sec == EH_FRAME_SEC
-        {
-            continue;
-        }
-        // Non-alloc sections (debug info) resolve to link-time values only;
-        // they never create GOT slots or dynamic relocations.
-        let alloc = sec_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
+    // Non-alloc sections (debug info) resolve to link-time values only; they
+    // never create GOT slots or dynamic relocations.
+    for (shndx, alloc) in scanned_sections(placements, sec_flags) {
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
             // These relocations cannot request a GOT entry or dynamic binding.
             // In particular, RISC-V debug information contains many paired

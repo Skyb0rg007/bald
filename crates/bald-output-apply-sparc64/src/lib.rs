@@ -22,8 +22,8 @@ use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_reloc::got_target;
-use bald_reloc_scan::{GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE};
-use bald_reloc_scan_sparc64::{GotData, TlsForm, gotdata_form, tls_form, tls_get_addr_symbol};
+use bald_reloc_scan::{GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, TlsForm, tls_form};
+use bald_reloc_scan_sparc64::{GotData, gotdata_form, tls_get_addr_symbol};
 use bald_resolve_types::{Definition, Resolution};
 
 /// `add %g7, %o0, %o0`: the delay slot of a general-dynamic call relaxed

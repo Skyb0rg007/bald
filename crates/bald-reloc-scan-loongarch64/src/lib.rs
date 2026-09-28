@@ -4,15 +4,15 @@
 //! predicates the relaxation planner and the relocation writer must agree on.
 
 use anyhow::Result;
-use bald_elf::{SHF_ALLOC, SHN_ABS, STT_GNU_IFUNC};
+use bald_elf::{SHN_ABS, STT_GNU_IFUNC};
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::*;
 use bald_input_types::{FileId, FileRef, ObjectFile, SectionRelocationId};
-use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_placement::Placement;
 use bald_layout_types::{GlobalSet, GotEntry, ImportKind};
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target,
-    relocation_symbol, target_of,
+    relocation_symbol, scanned_sections, target_of,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -192,17 +192,13 @@ pub fn scan_file_loongarch64(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let ScanInputs {
-        files: _,
-        common:
-            ScanCommonInputs {
-                resolution,
-                section_flags: sec_flags,
-                global_flags: gflags,
-                shared,
-                has_ifuncs,
-            },
-    } = *context;
+    let ScanCommonInputs {
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        shared,
+        has_ifuncs,
+    } = context.common;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
@@ -211,14 +207,7 @@ pub fn scan_file_loongarch64(
     // dynamic relocations: R_LARCH_32 on LA32, whose allocated sections have
     // no 64-bit field for R_LARCH_64 to fill.
     let word = if obj.elf32 { R_LARCH_32 } else { R_LARCH_64 };
-    for (shndx, placement) in placements.iter().enumerate() {
-        if placement.out_sec == DROPPED
-            || placement.out_sec == MERGE_SEC
-            || placement.out_sec == EH_FRAME_SEC
-        {
-            continue;
-        }
-        let alloc = sec_flags[placement.out_sec.output_index()] & SHF_ALLOC != 0;
+    for (shndx, alloc) in scanned_sections(placements, sec_flags) {
         for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
             let rtype = rela.rtype();
             if !has_ifuncs && inert(rtype) {

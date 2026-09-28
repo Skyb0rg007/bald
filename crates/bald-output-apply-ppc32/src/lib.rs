@@ -17,8 +17,9 @@ use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_reloc::got_target;
+use bald_reloc_scan::symbol_name;
 use bald_reloc_scan_ppc32::calls::{Calls, branch_addend};
-use bald_reloc_scan_ppc32::{name, symbol_name};
+use bald_reloc_scan_ppc32::name;
 use bald_resolve_types::Resolution;
 
 fn read32(b: &[u8], o: usize) -> u32 {

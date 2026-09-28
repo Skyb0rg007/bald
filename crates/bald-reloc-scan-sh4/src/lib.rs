@@ -7,7 +7,7 @@
 //! mold implements is refused by name.
 
 use anyhow::Result;
-use bald_elf::{SHF_ALLOC, STT_GNU_IFUNC};
+use bald_elf::SHF_ALLOC;
 use bald_elf_sh4::{
     R_SH_DIR32, R_SH_GOT32, R_SH_GOTOFF, R_SH_GOTPC, R_SH_NONE, R_SH_PLT32, R_SH_REL32,
     R_SH_TLS_GD_32, R_SH_TLS_IE_32, R_SH_TLS_LD_32, R_SH_TLS_LDO_32, R_SH_TLS_LE_32, rtype_name,
@@ -16,7 +16,7 @@ use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult,
+    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target,
     relocation_symbol, scan_eh_frame_absolute, target_of,
 };
 
@@ -77,14 +77,7 @@ pub fn scan_file_sh4(
             let interposable = gidx.filter(|_| flags & GF_INTERPOSABLE != 0);
             // mold: "GNU ifunc symbol is not supported on sh4". glibc's SH
             // loader has no IRELATIVE either.
-            if has_ifuncs
-                && (flags & GF_IFUNC != 0
-                    || (gidx.is_none()
-                        && obj
-                            .symbols
-                            .get(si)
-                            .is_some_and(|s| s.sym_type() == STT_GNU_IFUNC)))
-            {
+            if has_ifuncs && ifunc_target(obj, global_flags, gidx, target).is_some() {
                 return Err(bald_error::unsupported(format!(
                     "{}: GNU ifunc symbol `{}` is not supported on sh4",
                     obj.name,
