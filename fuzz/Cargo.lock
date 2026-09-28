@@ -707,6 +707,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf64-view",
@@ -755,6 +756,7 @@ name = "bald-input-scan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf64-view",
@@ -774,7 +776,6 @@ dependencies = [
  "anyhow",
  "bald-arena-core",
  "bytemuck",
- "libc",
  "rayon",
  "windows-sys",
 ]
