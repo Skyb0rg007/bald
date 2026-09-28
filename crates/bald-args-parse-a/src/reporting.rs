@@ -20,13 +20,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         "--no-rosegment" => state.elf_layout.rosegment = false,
         "--rosegment" => state.elf_layout.rosegment = true,
-        // Accepted because they describe what bald already does: the
-        // diagnostics are plain text either way, and ICF never folds data
-        // (so being allowed to is moot).
-        "--no-color-diagnostics" | "--ignore-data-address-equality" => {}
-        "--color-diagnostics" => {
-            bail!("--color-diagnostics is not implemented: Bald emits plain-text diagnostics")
-        }
+        // ICF never folds data, so being allowed to is moot.
+        "--ignore-data-address-equality" => {}
         "--apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(true),
         "--no-apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(false),
         "--zero-to-bss" => state.elf_layout.content.zero_to_bss = true,
