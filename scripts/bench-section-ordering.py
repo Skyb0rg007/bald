@@ -189,8 +189,7 @@ def main():
             for order in schedule:
                 for arm in order:
                     if metric == 'link':
-                        paths[arm].unlink(missing_ok=True)
-                        Path(str(paths[arm])+'.bald-cache').unlink(missing_ok=True)
+                        bench_exec.remove_output(paths[arm])
                         command = commands[arm]
                     else:
                         command = [str(paths[arm]), *app['workloads'][metric]]

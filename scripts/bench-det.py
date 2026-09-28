@@ -120,9 +120,7 @@ def faults(binary, wl, threads):
     out = os.path.join(TMP, "of")
     vals = []
     for _ in range(3):
-        for f in (out, out + ".bald-cache"):
-            if os.path.exists(f):
-                os.unlink(f)
+        bench_exec.remove_output(out)
         env = controlled_env(threads)
         p = subprocess.run([binary, "--stats", "--no-fork"] + args + ["-o", out],
                            cwd=cwd, env=env, capture_output=True, text=True)

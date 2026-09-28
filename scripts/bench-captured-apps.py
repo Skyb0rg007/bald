@@ -404,11 +404,7 @@ def discover_many(roots: list[Path]) -> list[dict[str, Any]]:
     for root_index, root in enumerate(roots):
         for workload in discover(root):
             capture = workload["capture"]
-            key = (
-                workload["project_id"],
-                logical_binary_name(workload["binary"]),
-                workload["lto_stratum"],
-            )
+            key = workload_key(workload)
             rank = (
                 capture.get("preserved_input_directory") is not None,
                 int(capture.get("recorded_unix_ns", 0)),
@@ -497,14 +493,6 @@ def exclusion_record(workload: dict[str, Any], reason: str) -> dict[str, Any]:
             "lto_evidence",
         )
     } | {"reason": reason}
-
-
-def clean_output(path: Path) -> None:
-    for candidate in (path, Path(f"{path}.bald-cache")):
-        try:
-            candidate.unlink()
-        except FileNotFoundError:
-            pass
 
 
 def recorded_output(arguments: list[str], cwd: Path) -> Path | None:
@@ -642,7 +630,7 @@ def probe_invocation(
     timeout: int,
 ) -> tuple[dict[str, Any] | None, bool, int, str]:
     """Run the compiler once, recording the exact selected-linker command."""
-    clean_output(output)
+    bench_exec.remove_output(output)
     shutil.rmtree(probe_root, ignore_errors=True)
     probe_root.mkdir(parents=True, exist_ok=False)
     wrapper = probe_root / "driver"
@@ -663,7 +651,7 @@ def probe_invocation(
             command, cwd=cwd, environment=environment, timeout=timeout
         )
     except (KeyError, OSError, RuntimeError, TypeError) as error:
-        clean_output(output)
+        bench_exec.remove_output(output)
         shutil.rmtree(probe_root, ignore_errors=True)
         return None, False, 0, str(error)
     valid, size = validate_elf(output, returncode)
@@ -716,7 +704,7 @@ def probe_invocation(
             argv=invocation["command"],
             identities=input_files,
         )
-    clean_output(output)
+    bench_exec.remove_output(output)
     shutil.rmtree(probe_root)
     return invocation, valid, size, diagnostic
 
@@ -729,7 +717,7 @@ def run_one(
 ) -> tuple[float, bool, int, str]:
     from bench_host import assert_no_compilers
 
-    clean_output(output)
+    bench_exec.remove_output(output)
     assert_no_compilers()
     try:
         elapsed_ms, returncode, drained, diagnostic = bench_exec.run(
@@ -747,7 +735,7 @@ def run_one(
         diagnostic = ""
     elif not drained:
         diagnostic = f"linker process group did not drain; {diagnostic}"
-    clean_output(output)
+    bench_exec.remove_output(output)
     return elapsed_ms, valid, size, diagnostic
 
 

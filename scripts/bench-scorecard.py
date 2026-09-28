@@ -53,6 +53,7 @@ except ModuleNotFoundError:  # macOS ships Python 3.9; tomllib starts in 3.11.
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench_env
+import bench_exec
 import bench_manifest
 import bench_rwargs as rwargs
 import bench_stats
@@ -789,8 +790,7 @@ class Runner:
         cgroup = self.parent / f"bscore-{os.getpid()}-{self.counter}"
         cgroup.mkdir()
         out = OUTD / f"{wl.name}.{linker}.{tag}.{self.counter}"
-        for path in (out, Path(str(out) + ".bald-cache")):
-            path.unlink(missing_ok=True)
+        bench_exec.remove_output(out)
         argv = command(linker, wl, out, threads)
         env = bench_env.cold_link_environment()
 
@@ -803,8 +803,7 @@ class Runner:
 
         ok = rc == 0 and drained and peak_rss > 0 and verify_output(wl, out)
         output_mib = out.stat().st_size / (1024 * 1024) if out.exists() else 0.0
-        for path in (out, Path(str(out) + ".bald-cache")):
-            path.unlink(missing_ok=True)
+        bench_exec.remove_output(out)
         try:
             remove_cgroup(cgroup)
         except RuntimeError as error:
