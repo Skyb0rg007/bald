@@ -330,24 +330,12 @@ pub fn scan_file_sparc64(
             imports.push((g, ImportKind::PltCall));
         }
     }
-    // Dedup within the file, keeping first occurrence, as the other scans do.
-    if keys.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        keys.retain(|k| seen.insert(*k));
-    }
-    if imports.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        imports.retain(|e| seen.insert(*e));
-    }
-    if itargets.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        itargets.retain(|t| seen.insert(*t));
-    }
     Ok(ScanResult {
         got: keys,
         ifunc_targets: itargets,
         imports,
         absolute_sites: absolute,
         notoc_plt: false,
-    })
+    }
+    .deduped())
 }

@@ -7,13 +7,12 @@ use anyhow::Result;
 use bald_elf::{SHF_ALLOC, SHN_ABS, STT_GNU_IFUNC};
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::*;
-use bald_input_types::{
-    FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
-};
+use bald_input_types::{FileId, FileRef, ObjectFile, SectionRelocationId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{GlobalSet, GotEntry, ImportKind};
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target, target_of,
+    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target,
+    relocation_symbol, target_of,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -238,10 +237,7 @@ pub fn scan_file_loongarch64(
             if rtype == word {
                 abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }
-            let si = SymbolId::from_u32(rela.sym()).index();
-            let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
-            let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
-                .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
+            let (_, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
             if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
                 itargets.push(t);
             }
@@ -355,24 +351,12 @@ pub fn scan_file_loongarch64(
             }
         }
     }
-    // Dedup within the file, keeping first occurrence, as the other scans do.
-    if keys.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        keys.retain(|k| seen.insert(*k));
-    }
-    if imports.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        imports.retain(|e| seen.insert(*e));
-    }
-    if itargets.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        itargets.retain(|t| seen.insert(*t));
-    }
     Ok(ScanResult {
         got: keys,
         ifunc_targets: itargets,
         imports,
         absolute_sites: abs64,
         notoc_plt: false,
-    })
+    }
+    .deduped())
 }

@@ -17,13 +17,12 @@ use anyhow::Result;
 use bald_elf::{SHF_ALLOC, STT_FUNC, STT_GNU_IFUNC};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::*;
-use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile};
-use bald_input_types::{SectionRelocationId, SymbolId};
+use bald_input_types::{FileId, FileRef, ObjectFile, SectionRelocationId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
-use bald_layout_types::{GotEntry, GotTarget, ImportKind};
-use bald_reloc_scan::target_of;
+use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult,
+    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, ifunc_target,
+    relocation_symbol, target_of,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -210,19 +209,6 @@ fn name(rtype: u32) -> String {
     rtype_name(rtype).map_or_else(|| format!("ppc64 relocation type {rtype}"), str::to_owned)
 }
 
-fn ifunc_target(
-    obj: &ObjectFile,
-    global_flags: &[u8],
-    gidx: Option<GlobalId>,
-    target: InputSymbolId,
-) -> Option<GotTarget> {
-    match gidx {
-        Some(g) => (global_flags[g.index()] & GF_IFUNC != 0).then(|| GotTarget::global(g)),
-        None => (obj.symbols.get(target.sym.index())?.sym_type() == STT_GNU_IFUNC)
-            .then(|| GotTarget::local(target.file, target.sym)),
-    }
-}
-
 /// Bits 5-7 of a ppc64 link's per-global flag byte: the defining symbol's
 /// `STO_PPC64_LOCAL` field, exactly where st_other keeps it, so
 /// `flags & STO_PPC64_LOCAL_MASK` reads back as an st_other. The other
@@ -313,10 +299,7 @@ pub fn scan_file_ppc64<A: Abi>(
             if inert(rtype) {
                 continue;
             }
-            let si = SymbolId::from_u32(rela.sym()).index();
-            let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
-            let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
-                .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
+            let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
             let flags = gidx.map_or(0, |g| global_flags[g.index()]);
             let interposable = flags & GF_INTERPOSABLE != 0;
             let dso = gidx.filter(|_| flags & GF_DYNAMIC != 0);
@@ -457,25 +440,12 @@ pub fn scan_file_ppc64<A: Abi>(
             }
         }
     }
-    // Dedup within the file, keeping first occurrence, as the other scans do:
-    // one file calling an import a hundred times offers a hundred keys.
-    if keys.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        keys.retain(|k| seen.insert(*k));
-    }
-    if imports.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        imports.retain(|e| seen.insert(*e));
-    }
-    if itargets.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        itargets.retain(|t| seen.insert(*t));
-    }
     Ok(ScanResult {
         got: keys,
         ifunc_targets: itargets,
         imports,
         absolute_sites: abs64,
         notoc_plt: ppc64_notoc_plt,
-    })
+    }
+    .deduped())
 }

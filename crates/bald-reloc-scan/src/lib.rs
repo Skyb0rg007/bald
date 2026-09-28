@@ -19,17 +19,14 @@ use bald_elf::{
     R_RISCV_TPREL_LO12_S, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF, R_X86_64_GOTPCREL,
     R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, SHF_ALLOC, STT_GNU_IFUNC,
 };
+use bald_elf_abi::Rela;
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };
-use bald_layout_placement::DROPPED;
-use bald_layout_placement::EH_FRAME_SEC;
-use bald_layout_placement::MERGE_SEC;
-use bald_layout_placement::Placement;
-use bald_layout_types::GotEntry;
-use bald_layout_types::GotTarget;
-use bald_layout_types::ImportKind;
+use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
+use bald_layout_types::{GotEntry, GotTarget, ImportKind};
 use bald_resolve_types::Resolution;
+use rustc_hash::FxHashSet;
 
 /// Build a `GotTarget` from a resolved global index or a local symbol.
 #[inline]
@@ -53,6 +50,82 @@ pub struct ScanResult {
     /// Such a call enters with no TOC pointer in r2, so the loader must not
     /// bind it to a local entry point (`DT_PPC64_OPT`'s multi-TOC bit).
     pub notoc_plt: bool,
+}
+
+impl ScanResult {
+    /// Drop repeated demands, keeping first occurrences so the link-wide slot
+    /// assignment is unchanged. Every reference pushes a demand, so a file
+    /// that calls one import ten times offers ten identical ones (a debug
+    /// Rust link: 64,748 GOT keys for 12,766 entries). Folding them here, in
+    /// the parallel per-file scan, keeps that work off the serial merge.
+    pub fn deduped(mut self) -> Self {
+        dedup(&mut self.got);
+        dedup(&mut self.imports);
+        dedup(&mut self.ifunc_targets);
+        self
+    }
+}
+
+fn dedup<T: Copy + Eq + std::hash::Hash>(items: &mut Vec<T>) {
+    if items.len() > 8 {
+        let mut seen = FxHashSet::default();
+        items.retain(|item| seen.insert(*item));
+    }
+}
+
+/// A relocation's symbol: its index, its file-qualified identity, and the
+/// global it names (`None` for a local or an out-of-range index).
+#[inline(always)]
+pub fn relocation_symbol(
+    resolution: &Resolution,
+    file: FileId,
+    obj: &ObjectFile,
+    rela: &Rela,
+) -> (usize, InputSymbolId, Option<GlobalId>) {
+    let symbol = SymbolId::from_u32(rela.sym());
+    let si = symbol.index();
+    let global = (si >= obj.first_global && si < obj.symbols.len())
+        .then(|| resolution.file_globals[file.index()][si - obj.first_global]);
+    (si, InputSymbolId::new(file, symbol), global)
+}
+
+/// Imports named by absolute pointers in `.eh_frame` (a personality routine
+/// or LSDA) on targets whose frame data is otherwise PC-relative. An
+/// executable supplies an imported routine's address itself, from a
+/// canonical PLT entry, as mold does. A PIC image would need a dynamic
+/// relocation in the read-only frame data, which bald does not emit, so that
+/// is refused.
+pub fn scan_eh_frame_absolute(
+    common: &ScanCommonInputs<'_>,
+    pic: bool,
+    obj: &ObjectFile,
+    file_idx: FileId,
+    shndx: usize,
+    absolute: u32,
+    imports: &mut Vec<(GlobalId, ImportKind)>,
+) -> Result<()> {
+    for rela in obj.relas_for(shndx)? {
+        if rela.rtype() != absolute {
+            continue;
+        }
+        let si = SymbolId::from_u32(rela.sym()).index();
+        if pic {
+            return Err(bald_error::unsupported(format!(
+                "{}: an absolute pointer to `{}` in .eh_frame needs a dynamic relocation, which \
+                 bald does not emit there; recompile with -fPIC",
+                obj.name,
+                String::from_utf8_lossy(obj.sym_name(&obj.symbols[si]))
+            )));
+        }
+        if let Some(index) = si.checked_sub(obj.first_global)
+            && let Some(&g) = common.resolution.file_globals[file_idx.index()].get(index)
+            && common.global_flags[g.index()] & GF_DYNAMIC != 0
+        {
+            imports.push((g, ImportKind::Direct));
+            imports.push((g, ImportKind::AbsRef));
+        }
+    }
+    Ok(())
 }
 
 /// Link-wide state shared by every per-file relocation scan.
@@ -128,66 +201,37 @@ pub fn classify_gotpcrel(
     if off < 2 || off + 4 > sec.len() {
         return GotUse::Slot;
     }
+    // REX.W prefix + 8b /r (mov r64, m64) with RIP-relative modrm.
+    let rex_mov = || {
+        off >= 3
+            && (0x48..=0x4f).contains(&sec[off - 3])
+            && sec[off - 2] == 0x8b
+            && sec[off - 1] & 0xc7 == 0x05
+    };
+    // ff /2 (call m64) with RIP-relative modrm.
+    let indirect_call = || sec[off - 2] == 0xff && sec[off - 1] == 0x15;
     match rtype {
-        R_X86_64_REX_GOTPCRELX => {
-            // REX.W prefix + 8b /r (mov r64, m64) with RIP-relative modrm.
-            if off >= 3 {
-                let rex = sec[off - 3];
-                let opcode = sec[off - 2];
-                let modrm = sec[off - 1];
-                if (0x48..=0x4f).contains(&rex) && opcode == 0x8b && modrm & 0xc7 == 0x05 {
-                    GotUse::RelaxMovToLea
-                } else {
-                    GotUse::Slot
-                }
-            } else {
-                GotUse::Slot
-            }
-        }
+        R_X86_64_REX_GOTPCRELX if rex_mov() => GotUse::RelaxMovToLea,
         // APX: REX2 (d5, payload) + 8b /r with RIP-relative modrm, and the
         // payload's W bit set so `lea` keeps the full 64-bit address.
-        R_X86_64_CODE_4_GOTPCRELX => {
+        R_X86_64_CODE_4_GOTPCRELX
             if off >= 4
                 && sec[off - 4] == 0xd5
                 && sec[off - 3] & 0x08 != 0
                 && sec[off - 2] == 0x8b
-                && sec[off - 1] & 0xc7 == 0x05
-            {
-                GotUse::RelaxMovToLea
-            } else {
-                GotUse::Slot
-            }
+                && sec[off - 1] & 0xc7 == 0x05 =>
+        {
+            GotUse::RelaxMovToLea
         }
-        R_X86_64_GOTPCRELX => {
-            // ff /2 (call m64) with RIP-relative modrm.
-            if sec[off - 2] == 0xff && sec[off - 1] == 0x15 {
-                GotUse::RelaxCallToDirect
-            } else {
-                GotUse::Slot
-            }
-        }
+        R_X86_64_GOTPCRELX if indirect_call() => GotUse::RelaxCallToDirect,
         // Rust's current x86-64 codegen uses legacy GOTPCREL for -fno-plt
         // indirect calls and address loads, even when the final target binds
         // locally. The relocation's opcode is not an assembler promise as it
         // is for GOTPCRELX, so inspect the complete instruction form before
         // applying the same length-preserving rewrites. The caller separately
         // proves the symbol is non-preemptible and has a concrete address.
-        R_X86_64_GOTPCREL if executable => {
-            if sec[off - 2] == 0xff && sec[off - 1] == 0x15 {
-                GotUse::RelaxCallToDirect
-            } else if off >= 3 {
-                let rex = sec[off - 3];
-                let opcode = sec[off - 2];
-                let modrm = sec[off - 1];
-                if (0x48..=0x4f).contains(&rex) && opcode == 0x8b && modrm & 0xc7 == 0x05 {
-                    GotUse::RelaxMovToLea
-                } else {
-                    GotUse::Slot
-                }
-            } else {
-                GotUse::Slot
-            }
-        }
+        R_X86_64_GOTPCREL if executable && indirect_call() => GotUse::RelaxCallToDirect,
+        R_X86_64_GOTPCREL if executable && rex_mov() => GotUse::RelaxMovToLea,
         _ => GotUse::Slot,
     }
 }
@@ -421,10 +465,7 @@ pub fn scan_file_i386(
             if alloc && rtype == R_386_32 {
                 abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }
-            let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
-            let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
-            let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
-                .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
+            let (_, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
             let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
             let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
             // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
@@ -510,25 +551,14 @@ pub fn scan_file_i386(
             }
         }
     }
-    if keys.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        keys.retain(|k| seen.insert(*k));
-    }
-    if imports.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        imports.retain(|e| seen.insert(*e));
-    }
-    if itargets.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        itargets.retain(|t| seen.insert(*t));
-    }
     Ok(ScanResult {
         got: keys,
         ifunc_targets: itargets,
         imports,
         absolute_sites: abs64,
         notoc_plt: false,
-    })
+    }
+    .deduped())
 }
 
 /// RISC-V relocation scan: collect GOT slots and imports, and validate that
@@ -614,13 +644,7 @@ pub fn scan_file_riscv64<const RV32: bool>(
             if alloc && rela.rtype() == word {
                 abs64.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }
-            // Resolve the global index once and reuse it across the dynamic /
-            // interposable / GOT-target classifications, as scan_file_aarch64
-            // does (parse validated rela.sym() < symbols.len()).
-            let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
-            let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
-            let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
-                .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
+            let (_, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
             if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
                 itargets.push(t);
             }
@@ -733,43 +757,20 @@ pub fn scan_file_riscv64<const RV32: bool>(
             }
         }
     }
-    // Dedup within the file, keeping first occurrence. Every GOT reference
-    // to a symbol pushes a key, so a file that calls one import ten times
-    // offers ten identical keys; a debug Rust link hands 64,748 of them to
-    // `GotTable::add` for 12,766 distinct entries. That fold is serial, and
-    // this runs per file inside the parallel scan — the same work, moved off
-    // the critical path. First-occurrence order is preserved, so the global
-    // slot assignment is unchanged.
-    if keys.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        keys.retain(|k| seen.insert(*k));
-    }
-    // Same for the import references, where the redundancy is larger still:
-    // the mold self-link offers 159,555 of them for 296 distinct imports,
-    // and the fold's only use for each is to OR one flag. Dedup is by
-    // (import, kind) because the flags are per kind.
-    if imports.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        imports.retain(|e| seen.insert(*e));
-    }
-    if itargets.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        itargets.retain(|t| seen.insert(*t));
-    }
     Ok(ScanResult {
         got: keys,
         ifunc_targets: itargets,
         imports,
         absolute_sites: abs64,
         notoc_plt: false,
-    })
+    }
+    .deduped())
 }
 
-/// Per-global flag bits, precomputed once after resolve so the per-
-/// relocation scan tests ONE byte in a dense ~100KB array instead of
-/// chasing file_globals -> globals[gidx].def -> defining symbol — three
-/// dependent loads into megabytes of scattered tables — for every
-/// relocation. The bits encode exactly the predicates the scan asks.
+/// Per-global flag bits, precomputed once after resolve so the per-relocation
+/// scan tests one byte in a dense array instead of chasing
+/// file_globals -> globals[gidx].def -> defining symbol (three dependent
+/// loads into scattered tables) for every relocation.
 pub const GF_INTERPOSABLE: u8 = 1 << 0;
 pub const GF_RELAXABLE: u8 = 1 << 1;
 pub const GF_BASE_REL: u8 = 1 << 2;

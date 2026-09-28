@@ -230,10 +230,7 @@ impl Demands {
         self.imports.push((global, kind));
     }
 
-    fn finish(mut self) -> ScanResult {
-        dedup(&mut self.got);
-        dedup(&mut self.imports);
-        dedup(&mut self.ifuncs);
+    fn finish(self) -> ScanResult {
         ScanResult {
             got: self.got,
             ifunc_targets: self.ifuncs,
@@ -241,13 +238,7 @@ impl Demands {
             absolute_sites: self.absolute,
             notoc_plt: false,
         }
-    }
-}
-
-fn dedup<T: Copy + Eq + std::hash::Hash>(values: &mut Vec<T>) {
-    if values.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        values.retain(|value| seen.insert(*value));
+        .deduped()
     }
 }
 
@@ -377,16 +368,19 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
         Ok(())
     }
 
+    #[cold]
+    fn symbol_name(&self, relocation: &Rela) -> std::borrow::Cow<'_, str> {
+        let symbol = &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()];
+        String::from_utf8_lossy(self.object.sym_name(symbol))
+    }
+
     fn unsupported_imported_tls(&self, relocation: &Rela) -> Result<()> {
         Err(bald_error::unsupported(format!(
             "{}: TLS access form {} against imported `{}` is not supported \
              (only GD/IE for imported thread-locals)",
             self.object.name,
             rtype_name(relocation.rtype()),
-            String::from_utf8_lossy(
-                self.object
-                    .sym_name(&self.object.symbols[SymbolId::from_u32(relocation.sym()).index()])
-            )
+            self.symbol_name(relocation)
         )))
     }
 
@@ -417,11 +411,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                  position-independent executable (recompile with -fPIE)",
                 self.object.name,
                 rtype_name(relocation.rtype()),
-                String::from_utf8_lossy(
-                    self.object.sym_name(
-                        &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()],
-                    )
-                )
+                self.symbol_name(relocation)
             );
         }
         Ok(())
@@ -513,9 +503,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                     bail!(
                         "{}: unrecognized TLSGD code sequence for {} (cannot relax)",
                         self.object.name,
-                        String::from_utf8_lossy(self.object.sym_name(
-                            &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()],
-                        ))
+                        self.symbol_name(relocation)
                     );
                 }
                 if global.is_some_and(|global| {
@@ -558,9 +546,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                     bail!(
                         "{}: unrecognized TLSDESC code sequence for {} (cannot relax)",
                         self.object.name,
-                        String::from_utf8_lossy(self.object.sym_name(
-                            &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()],
-                        ))
+                        self.symbol_name(relocation)
                     );
                 }
                 if global.is_some_and(|global| {
@@ -599,7 +585,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 "{}: local-exec TLS access against `{}` cannot be used in a shared \
                  library (recompile with -fPIC)",
                 self.object.name,
-                String::from_utf8_lossy(self.object.sym_name(&self.object.symbols[symbol.index()]))
+                self.symbol_name(relocation)
             ),
             R_X86_64_NONE | R_X86_64_64 | R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_32
             | R_X86_64_32S | R_X86_64_16 | R_X86_64_PC16 | R_X86_64_8 | R_X86_64_PC8
@@ -648,9 +634,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                     "{}: unsupported relocation {} against {}",
                     self.object.name,
                     rtype_name(relocation.rtype()),
-                    String::from_utf8_lossy(self.object.sym_name(
-                        &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()],
-                    ))
+                    self.symbol_name(relocation)
                 ))),
             },
         }
@@ -673,11 +657,7 @@ impl<'scan, 'context> FileScan<'scan, 'context> {
                 "{}: unsupported relocation {} against {}",
                 self.object.name,
                 rtype_name(relocation_type),
-                String::from_utf8_lossy(
-                    self.object.sym_name(
-                        &self.object.symbols[SymbolId::from_u32(relocation.sym()).index()],
-                    )
-                )
+                self.symbol_name(relocation)
             )));
         }
         if class & RC_ABS64 != 0 {

@@ -14,14 +14,12 @@ use bald_elf_arm::{
     R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32,
     R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX,
 };
-use bald_input_types::{
-    FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
-};
+use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult,
-    ifunc_target, target_of,
+    ifunc_target, relocation_symbol, target_of,
 };
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse the
@@ -65,10 +63,7 @@ pub fn scan_file_arm(
             if matches!(rtype, R_ARM_NONE | R_ARM_V4BX) {
                 continue;
             }
-            let si = SymbolId::from_u32(rela.sym()).index();
-            let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
-            let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
-                .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
+            let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
             let dso = gidx.filter(|&g| gflags[g.index()] & GF_DYNAMIC != 0);
             let interposable = gidx.filter(|&g| gflags[g.index()] & GF_INTERPOSABLE != 0);
             if has_ifuncs && let Some(t) = ifunc_target(obj, gflags, gidx, target) {
@@ -194,24 +189,12 @@ pub fn scan_file_arm(
             }
         }
     }
-    // Dedup within the file, keeping first occurrence, as the other scans do.
-    if keys.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        keys.retain(|k| seen.insert(*k));
-    }
-    if imports.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        imports.retain(|e| seen.insert(*e));
-    }
-    if itargets.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        itargets.retain(|t| seen.insert(*t));
-    }
     Ok(ScanResult {
         got: keys,
         ifunc_targets: itargets,
         imports,
         absolute_sites: absolute,
         notoc_plt: false,
-    })
+    }
+    .deduped())
 }

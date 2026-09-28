@@ -5,15 +5,14 @@
 
 use anyhow::{Result, bail};
 use bald_elf::{Arch, STT_GNU_IFUNC};
-use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId};
+use bald_input_types::{
+    FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
+};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
-use bald_layout_types::CopyRelocation;
-use bald_layout_types::GlobalSet;
-use bald_layout_types::GotEntry;
-use bald_layout_types::GotTable;
-use bald_layout_types::GotTarget;
-use bald_layout_types::PltSlotId;
+use bald_layout_types::{
+    CopyRelocation, DynamicMetadata, GlobalSet, GotEntry, GotTable, GotTarget, PltSlotId,
+};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanContext, ScanResult,
     scan_file_i386, scan_file_riscv64, target_of,
@@ -21,26 +20,27 @@ use bald_reloc_scan::{
 use bald_reloc_scan_sh4::scan_file_sh4;
 use bald_reloc_scan_x86_64::scan_file_x86_64;
 use bald_resolve_types::{Definition, Resolution};
+use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy)]
 pub struct BaseRelativeDynamic<'a> {
     pub preemptible: &'a GlobalSet,
     pub shared: bool,
-    pub plt_map: &'a rustc_hash::FxHashMap<GlobalId, PltSlotId>,
+    pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub copies: &'a [CopyRelocation],
 }
 /// The PLT entries that are their functions' addresses, for the targets
 /// whose other entries are not (none on ppc64, the canonical ones on ppc32).
 pub fn canonical_plts(
     arch: Arch,
-    metadata: Option<&bald_layout_types::DynamicMetadata>,
-) -> rustc_hash::FxHashMap<GlobalId, PltSlotId> {
+    metadata: Option<&DynamicMetadata>,
+) -> FxHashMap<GlobalId, PltSlotId> {
     match (arch, metadata) {
         (Arch::Ppc32, Some(info)) => (info.plt_map.iter())
             .filter(|(global, _)| info.canonical_plts.contains(global))
             .map(|(&global, &slot)| (global, slot))
             .collect(),
-        _ => rustc_hash::FxHashMap::default(),
+        _ => FxHashMap::default(),
     }
 }
 
@@ -83,15 +83,12 @@ pub fn build_global_flags(
                         f |= GF_RELAXABLE;
                     }
                 }
-                // A weak undefined symbol is not nothing: with a loader in
-                // the picture some other object may define it, which is how
-                // `__gmon_start__` and the `_ITM_*` hooks work. Resolving it
-                // to zero at link time and dropping it from .dynsym made
-                // those hooks permanently unbindable — a preloaded definition
-                // was ignored where GNU ld's output called it.
-                // Hidden/protected/internal weak undefineds are locally bound
-                // to zero. Only a default-visible weak name can be supplied
-                // by the process-wide dynamic scope.
+                // With a loader in the picture some other object may define
+                // a weak undefined symbol, which is how `__gmon_start__` and
+                // the `_ITM_*` hooks work. Hidden/protected/internal weak
+                // undefineds are locally bound to zero; only a
+                // default-visible weak name can be supplied by the
+                // process-wide dynamic scope.
                 Definition::WeakUndef if dynamic_weak_undefs && glob.visibility() == 0 => {
                     f |= GF_INTERPOSABLE
                 }
@@ -105,8 +102,6 @@ pub fn build_global_flags(
         .collect()
 }
 
-/// Per-file relocation scan: validate relocation types, validate TLS
-/// sequences we will relax, and collect GOT and IPLT needs.
 /// Does this global's resolved value slide with the image base? Decides
 /// R_X86_64_RELATIVE emission in PIE — must give identical answers in the
 /// scan (counting) and apply (emitting) passes.
@@ -125,8 +120,7 @@ pub fn base_relative_global(
         Definition::Section(r) => !files[r.file.index()].symbols[r.sym.index()].is_abs(),
         Definition::Common { .. } | Definition::LinkerDefined => true,
         // An absolute --defsym value is fixed, like SHN_ABS: not base-relative.
-        Definition::Absolute(_) => false,
-        Definition::WeakUndef | Definition::DeferredUndef => false,
+        Definition::Absolute(_) | Definition::WeakUndef | Definition::DeferredUndef => false,
         // Canonical PLT and COPY addresses are image-relative; GLOB_DAT
         // slots are loader-filled instead. In a shared library an import is
         // never baked in as a canonical address — a 64-bit reference becomes a
@@ -162,27 +156,18 @@ pub fn base_relative_target_cached(
     }
 }
 
-/// May a GOTPCREL reference to this symbol be relaxed to `lea`/direct? Only
-/// when the target has a concrete link-time address. Undefined-weak symbols
-/// (value 0, guarded by `test;je` in the caller) must keep the GOT slot: a
-/// relaxed `lea` would compute base+0 in a PIE, not 0, defeating the guard.
-/// Imports and preemptible exports keep the slot too (loader-filled).
-/// Shared by scan and apply.
-/// Core of `interposable_gidx` once the global index is known: does a reference
-/// to this global bind through the loader — its definition lives in a DSO, or
-/// it is a preemptible export of this shared library? Sharing this with the
-/// wrapper lets the scan pass resolve `gidx` once per relocation and reuse it.
+/// Does a reference to this global bind through the loader: its definition
+/// lives in a DSO, or it is a preemptible export of this shared library?
 #[inline]
 pub fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: GlobalId) -> bool {
     matches!(
         resolution.globals[gidx.index()].def,
-        bald_resolve_types::Definition::Dynamic { .. }
+        Definition::Dynamic { .. }
     ) || preemptible.contains(&gidx)
 }
 
-/// Find loader-mediated relocation targets: symbols whose
-/// references must stay loader-mediated (PLT / GLOB_DAT / symbolic reloc)
-/// whether the definition lives in a DSO or in this shared library itself.
+/// The global a relocation target names if references to it must stay
+/// loader-mediated (PLT / GLOB_DAT / symbolic reloc).
 pub fn interposable_gidx(
     obj: &ObjectFile,
     resolution: &Resolution,
@@ -247,7 +232,7 @@ pub fn check_no_cross_refs<'link, 'names>(
                     continue;
                 }
                 for rela in obj.relas_for(shndx)? {
-                    let si = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+                    let si = SymbolId::from_u32(rela.sym()).index();
                     // Where the target lives: a global's definition, or the
                     // local symbol's own section.
                     let target = match mapped_global(file_globals, obj.first_global, si) {
@@ -261,12 +246,9 @@ pub fn check_no_cross_refs<'link, 'names>(
                             .sym_real_section(si)
                             .and_then(|s| placements[fi].get(s.index())),
                     };
-                    let Some((_target, target_section)) = target.and_then(|target| {
-                        target
-                            .out_sec
-                            .output_section()
-                            .map(|section| (target, section))
-                    }) else {
+                    let Some(target_section) =
+                        target.and_then(|target| target.out_sec.output_section())
+                    else {
                         continue;
                     };
                     let Some(to) = member(target_section) else {
@@ -407,13 +389,10 @@ pub struct RelrLayout<'view, 'link> {
 }
 
 /// The addresses of every R_*_RELATIVE dynamic relocation site, sorted,
-/// for RELR packing. THE SINGLE SOURCE for which sites are relative: both
-/// `.relr.dyn` sizing (the layout two-pass) and `.relr.dyn` content (the
-/// writer) call this, so the two can never disagree — an emit/size mismatch
-/// would corrupt the reloc stream. It mirrors the RELATIVE walks in
-/// `write_dynamic` exactly, keeping only the site address (the value is
-/// already written in place — apply writes S+A for R_*_64 even in PIE, so
-/// the loader's in-place bias add produces the final value).
+/// for RELR packing. Both `.relr.dyn` sizing and its content come from this
+/// one function so they cannot disagree. It mirrors the RELATIVE walks in
+/// `write_dynamic`, keeping only the site address: apply already wrote S+A in
+/// place, and the loader adds the bias.
 pub fn relr_addresses(
     files: &[FileRef],
     resolution: &Resolution,
@@ -434,7 +413,7 @@ pub fn relr_addresses(
                     layout.global_flags,
                     InputSymbolId::new(
                         FileId::from_usize_unchecked(fi),
-                        bald_input_types::SymbolId::from_u32(rela.sym()),
+                        SymbolId::from_u32(rela.sym()),
                     ),
                 ) {
                     addrs.push(osec.addr + pl.offset + rela.r_offset);

@@ -12,13 +12,12 @@ use bald_elf_sh4::{
     R_SH_DIR32, R_SH_GOT32, R_SH_GOTOFF, R_SH_GOTPC, R_SH_NONE, R_SH_PLT32, R_SH_REL32,
     R_SH_TLS_GD_32, R_SH_TLS_IE_32, R_SH_TLS_LD_32, R_SH_TLS_LDO_32, R_SH_TLS_LE_32, rtype_name,
 };
-use bald_input_types::{
-    FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
-};
+use bald_input_types::{FileId, ObjectFile, SectionRelocationId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult, target_of,
+    GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, ScanCommonInputs, ScanInputs, ScanResult,
+    relocation_symbol, scan_eh_frame_absolute, target_of,
 };
 
 /// What each allocated SH-4 relocation needs from the link: a GOT slot, a
@@ -45,7 +44,15 @@ pub fn scan_file_sh4(
     };
     for (shndx, placement) in placements.iter().enumerate() {
         if placement.out_sec == EH_FRAME_SEC {
-            scan_eh_frame(context, pic, obj, file_idx, shndx, &mut imports)?;
+            scan_eh_frame_absolute(
+                &context.common,
+                pic,
+                obj,
+                file_idx,
+                shndx,
+                R_SH_DIR32,
+                &mut imports,
+            )?;
             continue;
         }
         if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
@@ -64,10 +71,7 @@ pub fn scan_file_sh4(
             if rtype == R_SH_DIR32 {
                 absolute.push(SectionRelocationId::from_usize_unchecked(shndx, ri));
             }
-            let si = SymbolId::from_u32(rela.sym()).index();
-            let target = InputSymbolId::new(file_idx, SymbolId::from_usize_unchecked(si));
-            let gidx: Option<GlobalId> = (si >= obj.first_global && si < obj.symbols.len())
-                .then(|| resolution.file_globals[file_idx.index()][si - obj.first_global]);
+            let (si, target, gidx) = relocation_symbol(resolution, file_idx, obj, rela);
             let flags = gidx.map_or(0, |g| global_flags[g.index()]);
             let dso = gidx.filter(|_| flags & GF_DYNAMIC != 0);
             let interposable = gidx.filter(|_| flags & GF_INTERPOSABLE != 0);
@@ -143,58 +147,12 @@ pub fn scan_file_sh4(
             }
         }
     }
-    dedup(&mut keys);
-    dedup(&mut imports);
     Ok(ScanResult {
         got: keys,
         ifunc_targets: Vec::new(),
         imports,
         absolute_sites: absolute,
         notoc_plt: false,
-    })
-}
-
-/// `.eh_frame` from non-PIC code names its personality routine and LSDA
-/// with absolute pointers (glibc's own objects do). An executable supplies an
-/// imported routine's address itself, from a canonical PLT entry, as mold
-/// does. A PIC image would need a dynamic relocation in the read-only frame
-/// data, which bald does not emit, so that is refused.
-fn scan_eh_frame(
-    context: &ScanInputs<'_>,
-    pic: bool,
-    obj: &ObjectFile,
-    file_idx: FileId,
-    shndx: usize,
-    imports: &mut Vec<(GlobalId, ImportKind)>,
-) -> Result<()> {
-    let common = context.common;
-    for rela in obj.relas_for(shndx)? {
-        if rela.rtype() != R_SH_DIR32 {
-            continue;
-        }
-        let si = SymbolId::from_u32(rela.sym()).index();
-        if pic {
-            return Err(bald_error::unsupported(format!(
-                "{}: an absolute pointer to `{}` in .eh_frame needs a dynamic relocation, which \
-                 bald does not emit there; recompile with -fPIC",
-                obj.name,
-                String::from_utf8_lossy(obj.sym_name(&obj.symbols[si]))
-            )));
-        }
-        if let Some(index) = si.checked_sub(obj.first_global)
-            && let Some(&g) = common.resolution.file_globals[file_idx.index()].get(index)
-            && common.global_flags[g.index()] & GF_DYNAMIC != 0
-        {
-            imports.push((g, ImportKind::Direct));
-            imports.push((g, ImportKind::AbsRef));
-        }
     }
-    Ok(())
-}
-
-fn dedup<T: Copy + Eq + std::hash::Hash>(items: &mut Vec<T>) {
-    if items.len() > 8 {
-        let mut seen = rustc_hash::FxHashSet::default();
-        items.retain(|item| seen.insert(*item));
-    }
+    .deduped())
 }

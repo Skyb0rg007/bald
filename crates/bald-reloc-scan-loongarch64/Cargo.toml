@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 bald-elf-abi = { path = "../bald-elf-abi" }
 anyhow.workspace = true
-rustc-hash.workspace = true
 bald-error = { path = "../bald-error" }
 bald-elf = { path = "../bald-elf" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
