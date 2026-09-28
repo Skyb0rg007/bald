@@ -1049,7 +1049,8 @@ from glibc C and C++, following mold's `arch-s390x.cc`.
 - **Layout.** Non-PIE base 0x1000000; 4 KiB alignment; code padding `nopr`.
 - `.eh_frame` rebuild, `--gc-sections`, `--icf`, `--emit-relocs`,
   `--build-id`, `--compress-debug-sections` and `-r` (GNU ld links it) work.
-  The incremental relink paths are not taken; a full link runs.
+  An unchanged relink takes the null-link path; changed inputs are not
+  patched in place, so a full link runs.
 
 Tests (`crates/bald/tests/s390x.rs`) run glibc C and C++ programs under
 `qemu-s390x`: static, static-PIE, non-PIE, PIE, eager and lazy
