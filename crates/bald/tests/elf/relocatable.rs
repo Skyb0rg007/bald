@@ -4,12 +4,27 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_dynamic::driver::*;
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+
+/// Compile `src` to an LTO-only (`-fno-fat-lto-objects`) object `name.o`.
+fn lto_object(t: &TestDir, name: &str, src: &str) -> PathBuf {
+    let source = t.path(&format!("{name}.c"));
+    std::fs::write(&source, src).unwrap();
+    let object = t.path(&format!("{name}.o"));
+    output_ok(
+        Command::new("gcc")
+            .args(["-O2", "-flto", "-fno-fat-lto-objects", "-c", "-o"])
+            .arg(&object)
+            .arg(&source),
+        "gcc",
+    );
+    object
+}
 
 #[test]
 fn gnu_extensions_claim_the_gnu_osabi() {
@@ -17,12 +32,8 @@ fn gnu_extensions_claim_the_gnu_osabi() {
         eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
         return;
     }
-    // STB_GNU_UNIQUE and STT_GNU_IFUNC live in the OS-specific ranges, and a
-    // reader decodes them only for an object claiming the GNU ABI. Leaving
-    // EI_OSABI at SYSV made readelf print `<OS specific>: 10` where GNU ld's
-    // output said `UNIQUE`, and report no IFUNC symbols at all. The claim
-    // travels from the inputs, the way bfd merges it — so a program using
-    // neither extension must NOT be stamped.
+    // IFUNC is only decodable under the GNU OS/ABI, which a program using no
+    // GNU extension must not claim.
     let t = TestDir::new();
     std::fs::write(
         t.path("ifunc.c"),
@@ -33,24 +44,11 @@ fn gnu_extensions_claim_the_gnu_osabi() {
     )
     .unwrap();
     std::fs::write(t.path("plain.c"), "int main(void) { return 0; }\n").unwrap();
-    let build = |src: &str, out: &str| {
-        output_ok(
-            with_bald("gcc", &t)
-                .args(["-O1", "-o", out, src])
-                .current_dir(t.path("")),
-            "gcc",
-        );
-    };
-    build("ifunc.c", "ifunc.out");
-    build("plain.c", "plain.out");
+    with_bald_in_dir(&t, "gcc", &["-O1", "-o", "ifunc.out", "ifunc.c"]);
+    with_bald_in_dir(&t, "gcc", &["-O1", "-o", "plain.out", "plain.c"]);
 
     let osabi = |exe: &str| -> String {
-        let out = Command::new(readelf())
-            .args(["-hW", exe])
-            .current_dir(t.path(""))
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout)
+        readelf_stdout(&["-hW"], &t.path(exe))
             .lines()
             .find(|l| l.contains("OS/ABI"))
             .map(|l| l.split(':').nth(1).unwrap().trim().to_string())
@@ -63,14 +61,8 @@ fn gnu_extensions_claim_the_gnu_osabi() {
         "a program using no GNU extension must not claim the GNU ABI"
     );
 
-    // The point of the claim: the symbol becomes decodable.
-    let syms = Command::new(readelf())
-        .args(["-sW", "ifunc.out"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
     assert!(
-        String::from_utf8_lossy(&syms.stdout).contains("IFUNC"),
+        readelf_stdout(&["-sW"], &t.path("ifunc.out")).contains("IFUNC"),
         "the ifunc symbol is still undecodable"
     );
     assert_eq!(run(&t.path("ifunc.out")).status.code(), Some(0));
@@ -82,11 +74,8 @@ fn relocatable_output_keeps_merge_flags() {
         eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
         return;
     }
-    // SHF_MERGE|SHF_STRINGS and the entsize say "these bytes are records the
-    // linker may deduplicate". A partial link that drops them leaves
-    // `.rodata.str1.8` looking like plain data, and the final link can never
-    // merge what the staged bundle duplicated — 90 bytes of .rodata where
-    // GNU ld's partial yielded 53, unrecoverable downstream.
+    // A -r output must keep SHF_MERGE|SHF_STRINGS so the final link can
+    // deduplicate what the partial link bundled.
     let t = TestDir::new();
     let literal = "a_long_shared_string_literal_here";
     for (name, func) in [("s1.c", "p1"), ("s2.c", "p2")] {
@@ -103,23 +92,13 @@ fn relocatable_output_keeps_merge_flags() {
          int main(void) { printf(\"%s%s\\n\", p1(), p2()); return 0; }\n",
     )
     .unwrap();
-    let gcc = |args: &[&str]| {
-        output_ok(
-            with_bald("gcc", &t)
-                .args(["-O1"])
-                .args(args)
-                .current_dir(t.path("")),
-            "gcc",
-        );
-    };
-    gcc(&["-r", "-nostdlib", "-o", "stage.o", "s1.c", "s2.c"]);
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-O1", "-r", "-nostdlib", "-o", "stage.o", "s1.c", "s2.c"],
+    );
 
-    let sections = Command::new(readelf())
-        .args(["-SW", "stage.o"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    let sections = String::from_utf8_lossy(&sections.stdout);
+    let sections = readelf_stdout(&["-SW"], &t.path("stage.o"));
     let merge_line = sections
         .lines()
         .find(|l| l.contains(".rodata.str"))
@@ -129,15 +108,8 @@ fn relocatable_output_keeps_merge_flags() {
         "the partial link dropped SHF_MERGE|SHF_STRINGS: {merge_line}"
     );
 
-    // The flags are only worth keeping if the next link acts on them: the
-    // duplicated literal must collapse to one copy.
-    gcc(&["-o", "staged.out", "main.c", "stage.o"]);
-    let final_sections = Command::new(readelf())
-        .args(["-SW", "staged.out"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    let rodata: u64 = String::from_utf8_lossy(&final_sections.stdout)
+    with_bald_in_dir(&t, "gcc", &["-O1", "-o", "staged.out", "main.c", "stage.o"]);
+    let rodata: u64 = readelf_stdout(&["-SW"], &t.path("staged.out"))
         .lines()
         .find(|l| l.split_whitespace().nth(1) == Some(".rodata"))
         .and_then(|l| u64::from_str_radix(l.split_whitespace().nth(5)?, 16).ok())
@@ -155,10 +127,8 @@ fn relocatable_output_keeps_function_section_granularity() {
         eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
         return;
     }
-    // A -r output is an input to a later link, so every input section name it
-    // collapses is granularity that link can never recover. Merging
-    // `.text.dead_alpha` into `.text` fused live and dead code into one
-    // indivisible blob, and --gc-sections in the final link kept all of it.
+    // A -r output that fuses function sections leaves a final --gc-sections
+    // nothing to collect.
     let t = TestDir::new();
     std::fs::write(
         t.path("lib.c"),
@@ -174,21 +144,11 @@ fn relocatable_output_keeps_function_section_granularity() {
     )
     .unwrap();
     let gcc = |args: &[&str]| {
-        output_ok(
-            with_bald("gcc", &t)
-                .args(["-O1", "-ffunction-sections", "-fdata-sections"])
-                .args(args)
-                .current_dir(t.path("")),
-            "gcc",
-        );
+        let flags = ["-O1", "-ffunction-sections", "-fdata-sections"];
+        with_bald_in_dir(&t, "gcc", &[&flags[..], args].concat());
     };
     gcc(&["-r", "-nostdlib", "-o", "stage.o", "lib.c"]);
-    let sections = Command::new(readelf())
-        .args(["-SW", "stage.o"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    let sections = String::from_utf8_lossy(&sections.stdout);
+    let sections = readelf_stdout(&["-SW"], &t.path("stage.o"));
     assert!(
         sections.contains(".text.dead_alpha") && sections.contains(".text.used_one"),
         "the partial link fused the function sections:\n{sections}"
@@ -211,11 +171,8 @@ fn relocatable_output_past_65k_sections_uses_extended_indices() {
         eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
         return;
     }
-    // e_shnum and st_shndx are 16-bit fields. Past SHN_LORESERVE the count
-    // moves into section header 0 and each symbol's index into a parallel
-    // .symtab_shndx table. Bald's reader had always understood that encoding;
-    // its writer truncated instead, turning 70,013 sections into 4,477 and
-    // producing an object whose section names were garbage.
+    // Past SHN_LORESERVE, e_shnum, e_shstrndx and st_shndx escape into
+    // section header 0 and .symtab_shndx.
     let t = TestDir::new();
     let count = 66_000;
     let mut asm = String::with_capacity(count * 48);
@@ -227,27 +184,16 @@ fn relocatable_output_past_65k_sections_uses_extended_indices() {
     std::fs::write(t.path("many.s"), asm).unwrap();
     let assembled = Command::new("as")
         .args(["-o", "many.o", "many.s"])
-        .current_dir(t.path(""))
+        .current_dir(t.dir.path())
         .output()
         .unwrap();
     assert!(assembled.status.success());
 
-    output_ok(
-        with_bald("gcc", &t)
-            .args(["-r", "-nostdlib", "-o", "stage.o", "many.o"])
-            .current_dir(t.path("")),
-        "gcc",
-    );
+    with_bald_in_dir(&t, "gcc", &["-r", "-nostdlib", "-o", "stage.o", "many.o"]);
 
-    let headers = Command::new(readelf())
-        .args(["-hSW", "stage.o"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    let headers = String::from_utf8_lossy(&headers.stdout);
-    // readelf prints `0 (66009)` when e_shnum escaped into section header 0,
-    // and `65535 (66007)` when e_shstrndx did — both are the encoding under
-    // test, and both are what a truncating writer cannot produce.
+    let headers = readelf_stdout(&["-hSW"], &t.path("stage.o"));
+    // readelf prints `0 (66009)` for an escaped e_shnum and `65535 (66007)`
+    // for an escaped e_shstrndx.
     let field = |label: &str| -> (u64, u64) {
         let line = headers
             .lines()
@@ -278,19 +224,13 @@ fn relocatable_output_past_65k_sections_uses_extended_indices() {
         "expected exactly one .symtab_shndx — a copied-forward input table is stale"
     );
 
-    // The real test of the encoding is that a linker can read it back: link
-    // the staged object into a running program.
+    // A linker must be able to read the encoding back.
     std::fs::write(
         t.path("m.c"),
         "int f0(void);\nint main(void) { f0(); return 0; }\n",
     )
     .unwrap();
-    output_ok(
-        with_bald("gcc", &t)
-            .args(["-O1", "-o", "big.out", "m.c", "stage.o"])
-            .current_dir(t.path("")),
-        "gcc",
-    );
+    with_bald_in_dir(&t, "gcc", &["-O1", "-o", "big.out", "m.c", "stage.o"]);
     assert_eq!(run(&t.path("big.out")).status.code(), Some(0));
 }
 
@@ -300,12 +240,7 @@ fn relocatable_output_keeps_init_priority_section_names() {
         eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
         return;
     }
-    // The number in `.init_array.00101` is the FINAL link's sort key, so a
-    // relocatable output must keep it. Collapsing every priority into one
-    // `.init_array` (the final-link rule, applied a stage too early) left the
-    // entries ordered among themselves and unordered against every other
-    // object: a two-stage build ran its constructors in the wrong order,
-    // linked cleanly and exited 0. Found by scripts/fuzz-init-order.py.
+    // `.init_array.NNNNN` is the final link's sort key, so -r must keep it.
     let t = TestDir::new();
     std::fs::write(
         t.path("prio.c"),
@@ -322,32 +257,23 @@ fn relocatable_output_keeps_init_priority_section_names() {
     .unwrap();
     std::fs::write(t.path("main.c"), "int main(void) { return 0; }\n").unwrap();
 
-    let gcc = |args: &[&str]| {
-        output_ok(
-            with_bald("gcc", &t)
-                .args(["-O1"])
-                .args(args)
-                .current_dir(t.path("")),
-            "gcc",
-        );
-    };
-    gcc(&["-r", "-nostdlib", "-o", "stage.o", "prio.c"]);
-
-    // The priority sections survive the partial link under their own names.
-    let sections = Command::new(readelf())
-        .args(["-SW", "stage.o"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    let sections = String::from_utf8_lossy(&sections.stdout);
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-O1", "-r", "-nostdlib", "-o", "stage.o", "prio.c"],
+    );
+    let sections = readelf_stdout(&["-SW"], &t.path("stage.o"));
     assert!(
         sections.contains(".init_array.00101") && sections.contains(".init_array.00500"),
         "the partial link spent the priorities:\n{sections}"
     );
 
-    // And the final link still sorts them against a plain constructor that
-    // comes FIRST on the command line: priority wins over link order.
-    gcc(&["-o", "prio.out", "main.c", "plain.c", "stage.o"]);
+    // Priority wins over a plain constructor that comes first on the line.
+    with_bald_in_dir(
+        &t,
+        "gcc",
+        &["-O1", "-o", "prio.out", "main.c", "plain.c", "stage.o"],
+    );
     let out = run(&t.path("prio.out"));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout)
@@ -364,17 +290,13 @@ fn no_eh_frame_hdr_drops_the_index_and_its_segment() {
         eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
         return;
     }
-    // --no-eh-frame-hdr drops the binary-search index and the
-    // PT_GNU_EH_FRAME segment that points at it, keeping .eh_frame itself.
-    // The write of the header used to be unconditional: an unplaced section
-    // reports offset 0, so the header bytes landed on the ELF magic and the
-    // output was not an ELF file at all. Assert the whole shape, not just
-    // that the link succeeded.
+    // --no-eh-frame-hdr drops .eh_frame_hdr and PT_GNU_EH_FRAME but keeps
+    // .eh_frame, and the output is still a valid ELF file.
     let t = TestDir::new();
     let src = t.path("unwind.c");
     std::fs::write(&src, "int main(void) { return 0; }\n").unwrap();
 
-    let build = |name: &str, extra: &[&str]| -> std::path::PathBuf {
+    let build = |name: &str, extra: &[&str]| -> PathBuf {
         let exe = t.path(name);
         output_ok(
             with_bald("gcc", &t)
@@ -389,26 +311,13 @@ fn no_eh_frame_hdr_drops_the_index_and_its_segment() {
     let plain = build("plain.out", &[]);
     let bare = build("bare.out", &["-Wl,--no-eh-frame-hdr"]);
 
-    let headers = |exe: &std::path::Path| -> String {
-        let out = Command::new(readelf())
-            .args(["-SWlh"])
-            .arg(exe)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "readelf rejected the output — not an ELF file?"
-        );
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
-    let with = headers(&plain);
-    let without = headers(&bare);
+    let with = readelf_ok(&["-SWlh"], &plain);
+    let without = readelf_ok(&["-SWlh"], &bare);
     assert!(with.contains(".eh_frame_hdr") && with.contains("GNU_EH_FRAME"));
     assert!(
         !without.contains(".eh_frame_hdr") && !without.contains("GNU_EH_FRAME"),
         "the index survived --no-eh-frame-hdr:\n{without}"
     );
-    // .eh_frame itself stays: only the index is suppressed.
     assert!(without.contains(".eh_frame"));
     let phnum = |text: &str| -> u32 {
         text.lines()
@@ -430,12 +339,8 @@ fn section_start_places_a_section_without_padding_the_file() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // --section-start and -Ttext give an output section an explicit address.
-    // GNU ld does not pad the file across the gap — it gives the section a
-    // LOAD segment of its own, so the offset stays compact while the address
-    // jumps, and -Ttext=0x500000 costs kilobytes rather than megabytes. Bald
-    // now splits the segment the same way; an earlier attempt that simply
-    // advanced the cursor would have written the gap out.
+    // Like GNU ld, an explicitly placed section gets a LOAD segment of its
+    // own instead of the gap being written to the file.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -475,8 +380,7 @@ fn section_start_places_a_section_without_padding_the_file() {
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 
-    // An address behind what the layout already assigned is refused, as GNU
-    // ld refuses it, rather than silently overlapping.
+    // An address behind what the layout already assigned is refused.
     let low = with_bald("gcc", &t)
         .args(["-O1", "-o"])
         .arg(t.path("low.out"))
@@ -496,11 +400,6 @@ fn spare_dynamic_tags_reserves_room_past_the_terminator() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // GNU ld reserves five spare DT_NULL slots by default so a post-link tool
-    // can add tags without moving .dynamic; --spare-dynamic-tags sets how
-    // many. Sizing the section for them without writing them made every link
-    // fail an internal size check, so the padding is emitted after the
-    // terminator and the section grows by exactly 16 bytes per slot.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -523,8 +422,7 @@ fn spare_dynamic_tags_reserves_room_past_the_terminator() {
             Some(0),
             "a padded .dynamic must still load"
         );
-        let sections = readelf_stdout(&["-SW"], &exe);
-        sections
+        readelf_stdout(&["-SW"], &exe)
             .lines()
             .find_map(|line| {
                 let f: Vec<&str> = line.split_whitespace().collect();
@@ -548,18 +446,13 @@ fn unresolved_symbols_modes_match_gnu() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // --unresolved-symbols was rejected outright. Two of its four modes are
-    // not what the names suggest, and both were measured against GNU ld:
-    // report-all overrides the allowance a shared library normally has for
-    // undefined symbols, and ignore-in-shared-libs does too — it ignores
-    // references *from* shared libraries, so an object file's reference is
-    // still an error, in an executable and in a library alike.
+    // As in GNU ld, report-all and ignore-in-shared-libs both reject an
+    // object's undefined reference even when linking a shared library.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let src = t.path("undef.c");
     std::fs::write(
         &src,
@@ -567,20 +460,17 @@ fn unresolved_symbols_modes_match_gnu() {
     )
     .unwrap();
     let obj = t.path("undef.o");
-    assert!(
+    output_ok(
         Command::new("gcc")
             .args(["-O1", "-fpic", "-c", "-o"])
             .arg(&obj)
-            .arg(&src)
-            .output()
-            .unwrap()
-            .status
-            .success()
+            .arg(&src),
+        "gcc",
     );
     let links = |mode: &str, shared: bool| -> bool {
         let out = t.path(if shared { "u.so" } else { "u.out" });
-        let mut cmd = Command::new("gcc");
-        cmd.arg(format!("-B{}", bdir.display())).args(["-O1"]);
+        let mut cmd = with_bald("gcc", &t);
+        cmd.arg("-O1");
         if shared {
             cmd.arg("-shared");
         }
@@ -610,13 +500,8 @@ fn gc_sections_keeps_the_personality_reference_alive() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // The personality routine is reached through a `DW.ref.*` pointer that
-    // lives in a section of its own, named by nothing but a CIE. Bald's
-    // collector walked .eh_frame records and handled only FDEs, so a CIE's
-    // relocations produced no edge, that section was collected, and the CIE
-    // that pointed at it survived — the first throw then walked into a dead
-    // address and the program died in _Unwind_RaiseException. Four lines of
-    // ordinary C++ with -ffunction-sections and --gc-sections reproduce it.
+    // The `DW.ref.*` personality pointer is referenced only from a CIE, and
+    // --gc-sections must still treat that as an edge.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -650,9 +535,8 @@ fn gc_sections_keeps_the_personality_reference_alive() {
         String::from_utf8_lossy(&syms.stdout).contains("DW.ref.__gxx_personality_v0"),
         "the collector took the personality reference the CIE points at"
     );
-    let run = run(&exe);
     assert_eq!(
-        run.status.code(),
+        run(&exe).status.code(),
         Some(0),
         "throwing through a collected image must still find its handler"
     );
@@ -664,12 +548,8 @@ fn tlsdesc_relaxes_from_any_register_and_defines_the_module_base() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // Two failures on GCC's -mtls-dialect=gnu2 output, both hard link errors
-    // on input GNU ld accepts. The descriptor call must reach %rax, but the
-    // `lea` that loads it may land in any register with a `mov` to %rax
-    // after it, which GCC emits under register pressure — requiring %rax
-    // rejected it. And a local-dynamic sequence names `_TLS_MODULE_BASE_`
-    // rather than a variable, which nothing defined.
+    // GCC's gnu2 dialect may load the descriptor into any register before
+    // moving it to %rax, and local-dynamic code names `_TLS_MODULE_BASE_`.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -695,17 +575,13 @@ fn tlsdesc_relaxes_from_any_register_and_defines_the_module_base() {
     )
     .unwrap();
     let exe = t.path("tlsdesc.out");
-    let out = with_bald("gcc", &t)
-        .args(["-O1", "-mtls-dialect=gnu2", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .arg("-lpthread")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "gnu2 TLS descriptors must link:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O1", "-mtls-dialect=gnu2", "-o"])
+            .arg(&exe)
+            .arg(&src)
+            .arg("-lpthread"),
+        "gnu2 TLS descriptor link",
     );
     assert_eq!(
         run(&exe).status.code(),
@@ -720,46 +596,27 @@ fn driver_run_relocatable_lto_link_survives_pass_through_libraries() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // GCC's `-flto -r` line carries -plugin-opt=-pass-through=-lgcc_s and
-    // friends, which exist so the plugin's libraries reach a *final* link.
-    // Materializing them in a relocatable link resolves -lgcc_s to a shared
-    // object, which -r rejects outright, so every driver-run relocatable LTO
-    // link failed while the same link invoked directly succeeded.
+    // GCC's `-flto -r` passes -plugin-opt=-pass-through=-lgcc_s, which a
+    // relocatable link must not materialize as a shared-object input.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let ir = |name: &str, src: &str| -> PathBuf {
-        let source = t.path(&format!("{name}.c"));
-        std::fs::write(&source, src).unwrap();
-        let object = t.path(&format!("{name}.o"));
-        output_ok(
-            Command::new("gcc")
-                .args(["-O2", "-flto", "-fno-fat-lto-objects", "-c", "-o"])
-                .arg(&object)
-                .arg(&source),
-            "gcc",
-        );
-        object
-    };
-    let a = ir("rel_a", "int part_a(void) { return 4; }\n");
-    let b = ir(
+    let a = lto_object(&t, "rel_a", "int part_a(void) { return 4; }\n");
+    let b = lto_object(
+        &t,
         "rel_b",
         "int part_a(void);\nint part_b(void) { return part_a() + 3; }\n",
     );
     let partial = t.path("partial.o");
-    let out = with_bald("gcc", &t)
-        .args(["-O2", "-flto", "-r", "-o"])
-        .arg(&partial)
-        .arg(&a)
-        .arg(&b)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "a driver-run relocatable LTO link must not choke on pass-through libraries:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-flto", "-r", "-o"])
+            .arg(&partial)
+            .arg(&a)
+            .arg(&b),
+        "driver-run relocatable LTO link",
     );
 
     let main = t.path("rel_main.c");
@@ -786,42 +643,19 @@ fn wrap_reaches_definitions_the_plugin_owns() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // --wrap renames an undefined reference, and that rename happens after
-    // the plugin has been told how every symbol resolves. Two failures follow
-    // from taking the pre-rename names as the whole story, and both were
-    // found by fuzzing LTO resolution:
-    //
-    //   * `__wrap_target` and the original behind `__real_target` are
-    //     referenced only under names nothing mentions, so an IR definition
-    //     of either is internalized and the link fails on a symbol the plugin
-    //     deleted, and
-    //   * an archive member defining one of them is probed under the wrong
-    //     name, so it is never extracted at all.
+    // --wrap renames after LTO resolution: `__wrap_X` and the real `X` must
+    // stay plugin roots, and an archive member defining `X` must be extracted.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let ir = |name: &str, src: &str| -> PathBuf {
-        let source = t.path(&format!("{name}.c"));
-        std::fs::write(&source, src).unwrap();
-        let object = t.path(&format!("{name}.o"));
-        output_ok(
-            Command::new("gcc")
-                .args(["-O2", "-flto", "-fno-fat-lto-objects", "-c", "-o"])
-                .arg(&object)
-                .arg(&source),
-            "gcc",
-        );
-        object
-    };
-    // The wrapper is IR, and so is the definition it wraps — which lives in
-    // an archive, so it has to be extracted before it can be kept.
-    let wrapper = ir(
+    let wrapper = lto_object(
+        &t,
         "wrapper",
         "int __real_wtarget(void);\nint __wrap_wtarget(void) { return __real_wtarget() + 10; }\n",
     );
-    let member = ir("member", "int wtarget(void) { return 5; }\n");
+    let member = lto_object(&t, "member", "int wtarget(void) { return 5; }\n");
     let archive = t.path("libwrapped.a");
     let out = Command::new("ar")
         .arg("rcs")
@@ -848,19 +682,15 @@ fn wrap_reaches_definitions_the_plugin_owns() {
     assert!(out.status.success());
 
     let exe = t.path("wrapped.out");
-    let out = with_bald("gcc", &t)
-        .args(["-O2", "-flto", "-o"])
-        .arg(&exe)
-        .arg(&main_object)
-        .arg(&wrapper)
-        .arg(&archive)
-        .arg("-Wl,--wrap=wtarget")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "the wrapped definition never survived the plugin:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-flto", "-o"])
+            .arg(&exe)
+            .arg(&main_object)
+            .arg(&wrapper)
+            .arg(&archive)
+            .arg("-Wl,--wrap=wtarget"),
+        "wrapped LTO link",
     );
     assert_eq!(
         run(&exe).status.code(),
@@ -875,12 +705,8 @@ fn lto_keeps_definitions_that_shadow_a_library_export() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // An executable definition that shadows a symbol a linked library exports
-    // is dynamic on its own, so the library's own reference reaches the
-    // executable's copy. Under LTO that definition is also, from the plugin's
-    // point of view, an unreferenced function: nothing in the executable calls
-    // it. Unless the linker claims it as a root the plugin deletes it, the
-    // export goes with it, and the library quietly keeps its own definition.
+    // An executable definition shadowing a library export is referenced only
+    // by the library, so it must be an LTO root and stay exported.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -905,38 +731,29 @@ fn lto_keeps_definitions_that_shadow_a_library_export() {
     let mainsrc = t.path("shadowmain.c");
     std::fs::write(
         &mainsrc,
-        // main() never calls shadowed(); only the library does, through the
-        // dynamic symbol table.
         "int shadowed(void) { return 7; }\n\
          extern int probe(void);\n\
          int main(void) { return probe(); }\n",
     )
     .unwrap();
     let exe = t.path("shadowmain.out");
-    let dir = t.dir.path().to_str().unwrap().to_string();
+    let dir = t.dir.path().to_str().unwrap();
     output_ok(
         with_bald("gcc", &t)
             .args(["-O2", "-flto", "-fno-fat-lto-objects", "-o"])
             .arg(&exe)
             .arg(&mainsrc)
-            .args(["-L", &dir, "-lshadow"]),
+            .args(["-L", dir, "-lshadow"]),
         "gcc",
     );
 
     let text = readelf_stdout(&["--dyn-syms", "-W"], &exe);
     assert!(
-        text.lines().any(|line| {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            f.len() >= 8 && f[7] == "shadowed" && f[6] != "UND"
-        }),
+        dynsym_defines(&text, "shadowed"),
         "the plugin deleted a definition the executable has to export:\n{text}"
     );
-    let res = Command::new(&exe)
-        .env("LD_LIBRARY_PATH", &dir)
-        .output()
-        .unwrap();
     assert_eq!(
-        res.status.code(),
+        run_with_library_path(&exe, dir).status.code(),
         Some(7),
         "the library's reference must reach the executable's definition"
     );
@@ -948,12 +765,8 @@ fn dynamic_list_symbols_survive_lto_internalization() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // A dynamic list names symbols nothing in the link calls — GDB publishes
-    // its libthread_db entry points exactly this way. Under LTO the plugin
-    // dead-strips or internalizes any prevailing definition the linker does
-    // not claim as a root, so the list has to be part of that claim. It was
-    // not, and GDB linked by Bald exported none of its nine ps_* symbols
-    // while running perfectly well otherwise.
+    // Symbols a dynamic list names must be LTO roots even when nothing in the
+    // link references them.
     if !glibc_static_available() {
         eprintln!("skipping: glibc static not installed");
         return;
@@ -990,18 +803,12 @@ fn dynamic_list_symbols_survive_lto_internalization() {
         "gcc",
     );
     let text = readelf_stdout(&["--dyn-syms", "-W"], &exe);
-    let defined = |name: &str| {
-        text.lines().any(|line| {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            f.len() >= 8 && f[7] == name && f[6] != "UND"
-        })
-    };
     assert!(
-        defined("ps_published"),
+        dynsym_defines(&text, "ps_published"),
         "the plugin internalized a listed symbol nothing references:\n{text}"
     );
     assert!(
-        !defined("not_published"),
+        !dynsym_defines(&text, "not_published"),
         "an unlisted symbol must not be exported:\n{text}"
     );
     assert_eq!(run(&exe).status.code(), Some(0));
@@ -1040,15 +847,14 @@ fn dynamic_list_selectively_exports_from_an_executable() {
                 .arg(format!("-Wl,{flag}")),
             "gcc",
         );
-        let syms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
-        let mut names: Vec<String> = syms
+        let mut names: Vec<String> = readelf_stdout(&["--dyn-syms", "-W"], &exe)
             .lines()
             .filter_map(|line| {
                 let f: Vec<&str> = line.split_whitespace().collect();
                 (f.len() >= 8
                     && f[6] != "UND"
-                    && (f[7] == "listed_fn" || f[7] == "unlisted_fn" || f[7] == "listed_data"))
-                    .then(|| f[7].to_string())
+                    && ["listed_fn", "unlisted_fn", "listed_data"].contains(&f[7]))
+                .then(|| f[7].to_string())
             })
             .collect();
         names.sort();
@@ -1078,38 +884,27 @@ fn canonical_plt_is_published_only_for_address_taken_imports() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // To the loader, an undefined symbol carrying a non-zero st_value is a
-    // definition — the canonical-PLT protocol. Two failures hide behind that
-    // one field, and semantic dynamic fuzzing found both:
-    //
-    //   * publishing it for a plain call (an import whose address nobody
-    //     takes) hands every other object in the process this executable's
-    //     stub as the symbol's address, and
-    //   * publishing it outside the hashed region of .gnu.hash leaves an
-    //     address the loader cannot look up, so the library silently keeps
-    //     its own definition and pointer equality breaks.
+    // A non-zero st_value on an undefined dynsym publishes a canonical PLT:
+    // only address-taken imports need one, and the loader must be able to
+    // find it through .gnu.hash.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     fn undefined_dynsym_value(exe: &Path, name: &str) -> Option<u64> {
-        let out = readelf_stdout(&["--dyn-syms", "-W"], exe);
-        for line in out.lines() {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            if f.len() >= 8 && f[7] == name && f[6] == "UND" {
-                return u64::from_str_radix(f[1], 16).ok();
-            }
-        }
-        None
+        readelf_stdout(&["--dyn-syms", "-W"], exe)
+            .lines()
+            .find_map(|line| {
+                let f: Vec<&str> = line.split_whitespace().collect();
+                (f.len() >= 8 && f[7] == name && f[6] == "UND").then(|| f[1])
+            })
+            .and_then(|value| u64::from_str_radix(value, 16).ok())
     }
 
     let t = TestDir::new();
     let libsrc = t.path("provider.c");
     std::fs::write(
         &libsrc,
-        // addr_of_taken() is the library reading its own reference: default
-        // visibility, so it must resolve to whatever the process agrees is
-        // the address of taken_fn.
         "int taken_fn(void) { return 7; }\n\
          int called_fn(void) { return 5; }\n\
          void *addr_of_taken(void) { return (void *)&taken_fn; }\n",
@@ -1140,13 +935,13 @@ int main(void) {
     )
     .unwrap();
     let exe = t.path("canon.out");
-    let dir = t.dir.path().to_str().unwrap().to_string();
+    let dir = t.dir.path().to_str().unwrap();
     output_ok(
         with_bald("gcc", &t)
             .args(["-no-pie", "-fno-pie", "-O1", "-o"])
             .arg(&exe)
             .arg(&mainsrc)
-            .args(["-L", &dir, "-lcanon"]),
+            .args(["-L", dir, "-lcanon"]),
         "gcc",
     );
 
@@ -1159,12 +954,8 @@ int main(void) {
         .expect("taken_fn must remain an undefined dynamic symbol");
     assert_ne!(taken, 0, "an address-taken import needs a canonical PLT");
 
-    let res = Command::new(&exe)
-        .env("LD_LIBRARY_PATH", &dir)
-        .output()
-        .unwrap();
     assert_eq!(
-        res.status.code(),
+        run_with_library_path(&exe, dir).status.code(),
         Some(42),
         "the library did not resolve &taken_fn to the executable's canonical PLT"
     );

@@ -4,6 +4,7 @@ use std::process::{Command, Output};
 
 use crate::elf_core::{TestDir, output_ok};
 use crate::elf_libc::bald_as_ld;
+use crate::elf_tools::readelf;
 
 /// Assert that `out` succeeded, showing its stderr otherwise; returns that
 /// stderr.
@@ -35,6 +36,24 @@ pub fn run_with_library_path(exe: &Path, dir: impl AsRef<OsStr>) -> Output {
         .env("LD_LIBRARY_PATH", dir)
         .output()
         .expect("run linked executable")
+}
+
+/// The standard output of `readelf <args> <image>`, asserting that readelf
+/// accepted the file.
+#[track_caller]
+pub fn readelf_ok(args: &[&str], image: &Path) -> String {
+    let out = Command::new(readelf())
+        .args(args)
+        .arg(image)
+        .output()
+        .expect("run readelf");
+    assert!(
+        out.status.success(),
+        "readelf {args:?} {} failed:\n{}",
+        image.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 /// Does `readelf --dyn-syms -W` output define (rather than import) `name`?

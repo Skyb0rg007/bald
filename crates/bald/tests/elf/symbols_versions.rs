@@ -2,9 +2,10 @@
 
 //! ELF end-to-end tests: symbols versions.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
+use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_dynamic::driver::*;
 use bald_test_support_elf::elf_debug::*;
 use bald_test_support_elf::elf_fixtures::*;
@@ -19,8 +20,6 @@ fn defsym_injects_absolute_symbol() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // --defsym name=value injects an absolute (SHN_ABS) symbol a program can
-    // reference at link time.
     if !glibc_static_available() {
         eprintln!("skipping: glibc/gcc not available");
         return;
@@ -41,21 +40,19 @@ fn defsym_injects_absolute_symbol() {
         "cc",
     );
     let exe = t.path("ds.out");
-    let out = with_bald("gcc", &t)
-        .args(["-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&obj)
-        // GNU resolves a forward multi-hop chain ending in an absolute
-        // assignment; the parser stores absolute and alias assignments
-        // separately, so resolution must still reach a fixed point.
-        .args([
-            "-Wl,--defsym=cfg=middle_cfg",
-            "-Wl,--defsym=middle_cfg=base_cfg",
-            "-Wl,--defsym=base_cfg=0x40000",
-        ])
-        .output()
-        .unwrap();
-    assert_success(&out);
+    // A forward multi-hop chain that ends in an absolute value.
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&obj)
+            .args([
+                "-Wl,--defsym=cfg=middle_cfg",
+                "-Wl,--defsym=middle_cfg=base_cfg",
+                "-Wl,--defsym=base_cfg=0x40000",
+            ]),
+        "gcc",
+    );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "v=0x40000\n");
     assert_eq!(res.status.code(), Some(66));
@@ -67,9 +64,7 @@ fn defsym_aliases_one_symbol_to_another() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // --defsym alias=target defines `alias` sharing `target`'s address, so a
-    // reference to `alias` reaches `target`'s definition (function or data).
-    // bald previously only accepted an absolute-integer RHS.
+    // --defsym alias=target makes `alias` reach `target`'s definition.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -84,40 +79,32 @@ fn defsym_aliases_one_symbol_to_another() {
         "extern int alias_func(void);\nextern int alias_data;\nint main(void){ return alias_func() + alias_data - 119; }\n").unwrap();
     let obj = |n: &str| -> PathBuf {
         let o = t.path(n).with_extension("o");
-        assert!(
+        output_ok(
             Command::new("gcc")
                 .args(["-O2", "-fno-pic", "-c"])
                 .arg(t.path(n))
                 .arg("-o")
-                .arg(&o)
-                .output()
-                .unwrap()
-                .status
-                .success()
+                .arg(&o),
+            "gcc",
         );
         o
     };
     let (ao, mo) = (obj("da.c"), obj("dm.c"));
     let exe = t.path("da.out");
-    let out = with_bald("gcc", &t)
-        .args(["-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&mo)
-        .arg(&ao)
-        // A multi-hop section-symbol alias chain, listed from its defined
-        // target outward (GNU's section-valued expression order).
-        .args([
-            "-Wl,--defsym,middle_data=real_data",
-            "-Wl,--defsym,middle_func=real_func",
-            "-Wl,--defsym,alias_func=middle_func",
-            "-Wl,--defsym,alias_data=middle_data",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "defsym alias link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    // A multi-hop alias chain, listed from its defined target outward.
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&mo)
+            .arg(&ao)
+            .args([
+                "-Wl,--defsym,middle_data=real_data",
+                "-Wl,--defsym,middle_func=real_func",
+                "-Wl,--defsym,alias_func=middle_func",
+                "-Wl,--defsym,alias_data=middle_data",
+            ]),
+        "defsym alias link",
     );
     assert_eq!(run(&exe).status.code(), Some(0)); // 77 + 42 - 119 == 0
 
@@ -146,8 +133,7 @@ fn allow_multiple_definition() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // --allow-multiple-definition turns the duplicate-symbol error into taking
-    // the first definition, matching ld.
+    // As in ld, the first definition wins.
     let mut t = TestDir::new();
     t.compile(
         "am1.s",
@@ -203,7 +189,7 @@ fn repeated_large_lazy_members_keep_cycles_but_whole_archive_stays_eager() {
         std::fs::create_dir(&route).unwrap();
         let exe = t.path(&format!("cycle-{workers}"));
         output_ok(
-            Command::new(bald_test_support_base::bald_executable())
+            Command::new(bald_executable())
                 .env("BALD_CACHE", "off")
                 .env("BALD_ROUTE_DIR", &route)
                 .arg("--no-fork")
@@ -228,7 +214,7 @@ fn repeated_large_lazy_members_keep_cycles_but_whole_archive_stays_eager() {
         }
         prior = Some(bytes);
     }
-    let duplicate = Command::new(bald_test_support_base::bald_executable())
+    let duplicate = Command::new(bald_executable())
         .env("BALD_CACHE", "off")
         .arg("--no-fork")
         .arg("-o")
@@ -250,9 +236,7 @@ fn wrap_redirects_undefined_references() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // --wrap=foo redirects undefined references to foo → __wrap_foo, and
-    // __real_foo → foo, without touching definitions. The wrapper calls the
-    // real target through __real_foo.
+    // --wrap=foo sends references to foo to __wrap_foo, and __real_foo to foo.
     if !glibc_static_available() {
         eprintln!("skipping: glibc/gcc not available");
         return;
@@ -397,10 +381,8 @@ fn version_script_filters_and_versions_exports() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // A --version-script should (1) hide symbols matched by `local:` from the
-    // dynamic symbol table, and (2) tag exported symbols with the named version
-    // (verdef), so a consumer records `sym@VER` and the two toolchains
-    // interoperate.
+    // `local:` symbols leave .dynsym, exports are versioned, and a consumer
+    // records the version it bound to.
     if !glibc_static_available() {
         eprintln!("skipping: glibc/gcc not available");
         return;
@@ -437,8 +419,6 @@ fn version_script_filters_and_versions_exports() {
         "gcc",
     );
 
-    // internal_helper must not appear in the dynamic symbol table; public_api
-    // must appear tagged with the version.
     let ds = readelf_stdout(&["--dyn-syms"], &libso);
     assert!(
         ds.contains("public_api@@LIBV_1.0"),
@@ -457,28 +437,20 @@ fn version_script_filters_and_versions_exports() {
     )
     .unwrap();
     let uexe = t.path("vu.out");
-    let out = with_bald("gcc", &t)
-        .args(["-o"])
-        .arg(&uexe)
-        .arg(&usrc)
-        .arg(&libso)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "consumer: {}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .arg("-o")
+            .arg(&uexe)
+            .arg(&usrc)
+            .arg(&libso),
+        "consumer link",
     );
     let need = readelf_stdout(&["-V"], &uexe);
     assert!(
         need.contains("LIBV_1.0"),
         "consumer did not record the version dependency"
     );
-    let dir = t.dir.path().to_str().unwrap();
-    let res = Command::new(&uexe)
-        .env("LD_LIBRARY_PATH", dir)
-        .output()
-        .unwrap();
+    let res = run_with_library_path(&uexe, t.dir.path());
     assert_eq!(String::from_utf8_lossy(&res.stdout), "r=42\n");
     assert_eq!(res.status.code(), Some(77));
 }
@@ -530,15 +502,12 @@ fn whole_archive_forces_unreferenced_members() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // --whole-archive pulls in every member of the bracketed archive even when
-    // nothing references it (so its constructors run), while --no-whole-archive
-    // returns following archives to on-demand extraction.
+    // An unreferenced --whole-archive member is linked, so its constructor runs.
     if !glibc_static_available() {
         eprintln!("skipping: glibc/gcc not available");
         return;
     }
     let mut t = TestDir::new();
-    // Member with a constructor and an otherwise-unreferenced function.
     let unused = t.obj(
         "wu.c",
         "#include <stdio.h>\n__attribute__((constructor)) static void c(void){puts(\"ctor\");}\nint unused_fn(void){return 7;}\n",
@@ -565,7 +534,6 @@ fn whole_archive_forces_unreferenced_members() {
         "gcc",
     );
     let res = run(&exe);
-    // The constructor from the unreferenced member must have run.
     assert_eq!(String::from_utf8_lossy(&res.stdout), "ctor\nu=10\n");
     assert_eq!(res.status.code(), Some(0));
 }
@@ -576,11 +544,8 @@ fn rpath_and_cross_dso_exceptions() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // Two things at once: (1) -rpath emits DT_RUNPATH so the loader finds a
-    // library by path with no LD_LIBRARY_PATH, and (2) a C++ exception thrown
-    // inside a bald-built shared library unwinds across the DSO boundary into a
-    // handler in the bald-linked executable (the unwinder walks the .so's
-    // PT_GNU_EH_FRAME that bald produced).
+    // -rpath emits a DT_RUNPATH the loader can use on its own, and an
+    // exception thrown in a bald-built library unwinds into the executable.
     if !glibc_static_available() {
         eprintln!("skipping: glibc/g++ not available");
         return;
@@ -598,17 +563,13 @@ __attribute__((visibility("default"))) void do_throw(int x) {
     )
     .unwrap();
     let libso = t.path("libx.so");
-    let out = with_bald("g++", &t)
-        .args(["-O2", "-fpic", "-shared", "-fvisibility=hidden", "-o"])
-        .arg(&libso)
-        .arg(&libsrc)
-        .args(["-Wl,-soname,libx.so"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "lib: {}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("g++", &t)
+            .args(["-O2", "-fpic", "-shared", "-fvisibility=hidden", "-o"])
+            .arg(&libso)
+            .arg(&libsrc)
+            .arg("-Wl,-soname,libx.so"),
+        "library link",
     );
 
     let appsrc = t.path("appx.cpp");
@@ -628,28 +589,22 @@ int main() {
     .unwrap();
     let exe = t.path("appx.out");
     let dir = t.dir.path().to_str().unwrap();
-    let out = with_bald("g++", &t)
-        .args(["-O2", "-o"])
-        .arg(&exe)
-        .arg(&appsrc)
-        .args(["-L", dir, "-lx", &format!("-Wl,-rpath,{dir}")])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "app: {}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("g++", &t)
+            .args(["-O2", "-o"])
+            .arg(&exe)
+            .arg(&appsrc)
+            .args(["-L", dir, "-lx", &format!("-Wl,-rpath,{dir}")]),
+        "application link",
     );
 
-    // DT_RUNPATH must be present and point at the library directory.
     let rd = readelf_stdout(&["-d"], &exe);
     assert!(
         rd.contains("RUNPATH") && rd.contains(dir),
         "no DT_RUNPATH:\n{rd}"
     );
 
-    // Run from an unrelated cwd with no LD_LIBRARY_PATH: only DT_RUNPATH can
-    // locate libx.so.
+    // From an unrelated cwd with no LD_LIBRARY_PATH, only DT_RUNPATH finds it.
     let res = Command::new(&exe)
         .current_dir("/")
         .env_remove("LD_LIBRARY_PATH")
@@ -665,13 +620,8 @@ fn merge_section_with_relocations_not_merged() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // Regression: at -O2 -no-pie, GCC emits the std::function invoker/manager
-    // thunk pointers into a SHF_MERGE `.rodata.cst8` section whose 8-byte
-    // entries are each filled by an R_X86_64_64 against .text. bald treated
-    // `.rodata.cst8` as content-mergeable and its merge path drops the
-    // section's relocations, so the invoker pointer was written as 0 and
-    // calling the std::function jumped to null. A mergeable section that
-    // carries relocations must be kept as an ordinary section.
+    // GCC puts std::function thunk pointers in a relocated `.rodata.cst8`; a
+    // mergeable section with relocations must not be content-merged.
     if !glibc_static_available() {
         eprintln!("skipping: glibc/g++ not available");
         return;
@@ -713,10 +663,7 @@ fn dynamic_link_against_own_shared_library() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // Build a .so with the system toolchain, link against it with bald via
-    // -L/-l, run with LD_LIBRARY_PATH: exercises soname/DT_NEEDED for a
-    // non-system library plus data imports both direct (COPY) and
-    // GOT-mediated (GLOB_DAT).
+    // DT_NEEDED for a -l library, with COPY and GLOB_DAT data imports.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -729,13 +676,13 @@ fn dynamic_link_against_own_shared_library() {
     )
     .unwrap();
     let so = t.path("libown.so");
-    let out = Command::new("gcc")
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&so)
+            .arg(&libsrc),
+        "gcc",
+    );
 
     let mainsrc = t.path("main.c");
     std::fs::write(
@@ -753,19 +700,16 @@ int main(void) {
     )
     .unwrap();
     let exe = t.path("main.out");
-    let dir = t.dir.path().to_str().unwrap().to_string();
+    let dir = t.dir.path().to_str().unwrap();
     output_ok(
         with_bald("gcc", &t)
             .args(["-no-pie", "-o"])
             .arg(&exe)
             .arg(&mainsrc)
-            .args(["-L", &dir, "-lown"]),
+            .args(["-L", dir, "-lown"]),
         "gcc",
     );
-    let res = Command::new(&exe)
-        .env("LD_LIBRARY_PATH", &dir)
-        .output()
-        .unwrap();
+    let res = run_with_library_path(&exe, dir);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "lib_data = 40\n");
     assert_eq!(res.status.code(), Some(40));
 }
@@ -780,10 +724,8 @@ fn versioned_copy_relocation_keeps_provider_version() {
         eprintln!("skipping: glibc/gcc not available");
         return;
     }
-
-    // A COPY relocation is an executable definition, but it still inherits
-    // the provider DSO's symbol version. The synthetic `name@version` lookup
-    // key must not leak out as a second, unversioned dynsym alias.
+    // A COPY definition keeps its provider's version, and the internal
+    // `name@version` lookup key never becomes a second dynsym entry.
     let t = TestDir::new();
     std::fs::write(
         t.path("versioned-copy.c"),
@@ -834,28 +776,26 @@ int main(void) {
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 
-    let dynsyms = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(dynsyms.status.success());
-    let dynsyms = String::from_utf8_lossy(&dynsyms.stdout);
-    let feature_rows: Vec<_> = dynsyms
-        .lines()
-        .filter(|line| {
-            line.split_whitespace()
-                .nth(7)
-                .is_some_and(|name| name.split('@').next() == Some("feature_data"))
-        })
-        .collect();
+    let feature_rows = |dynsyms: &str| -> Vec<String> {
+        dynsyms
+            .lines()
+            .filter(|line| {
+                line.split_whitespace()
+                    .nth(7)
+                    .is_some_and(|name| name.split('@').next() == Some("feature_data"))
+            })
+            .map(str::to_owned)
+            .collect()
+    };
+    let dynsyms = readelf_ok(&["--dyn-syms", "-W"], &exe);
+    let rows = feature_rows(&dynsyms);
     assert_eq!(
-        feature_rows.len(),
+        rows.len(),
         1,
         "COPY symbol emitted more than once:\n{dynsyms}"
     );
     assert_eq!(
-        feature_rows[0].split_whitespace().nth(7),
+        rows[0].split_whitespace().nth(7),
         Some("feature_data@PROBE_1"),
         "COPY symbol lost its provider version:\n{dynsyms}"
     );
@@ -866,23 +806,15 @@ int main(void) {
         "missing versioned COPY relocation:\n{relocs}"
     );
 
-    let versions = Command::new(readelf())
-        .arg("-V")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(versions.status.success());
-    let versions = String::from_utf8_lossy(&versions.stdout);
+    let versions = readelf_ok(&["-V"], &exe);
     assert!(versions.contains("PROBE_1"), "missing verneed:\n{versions}");
     assert!(
         versions.contains("libversioned-copy.so"),
         "wrong verneed provider:\n{versions}"
     );
 
-    // Requesting the same default version explicitly reverses the two DSO
-    // lookup keys: `feature_data@PROBE_1` is now the resolved key and
-    // `feature_data` is its base-name index. The latter still must not be
-    // mistaken for a real same-address alias.
+    // Requesting the default version explicitly swaps the two lookup keys;
+    // the base name still must not become an alias.
     std::fs::write(
         t.path("versioned-copy-explicit.c"),
         r#"
@@ -909,14 +841,7 @@ int main(void) {
     );
     assert_eq!(run(&explicit).status.code(), Some(0));
     let explicit_dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &explicit);
-    let explicit_feature_rows: Vec<_> = explicit_dynsyms
-        .lines()
-        .filter(|line| {
-            line.split_whitespace()
-                .nth(7)
-                .is_some_and(|name| name.split('@').next() == Some("feature_data"))
-        })
-        .collect();
+    let explicit_feature_rows = feature_rows(&explicit_dynsyms);
     assert_eq!(
         explicit_feature_rows.len(),
         1,
@@ -945,8 +870,7 @@ fn copy_assignment_at_bulk_boundary() {
         let mut t = TestDir::new();
         let mut library = String::from(".data\n");
         let mut main = String::from(".text\n.globl _start\n_start:\nmov $1,%edi\n");
-        // Reverse references relative to provider order: COPY records need not
-        // be sorted by global ID. Check every value, rather than a checksum.
+        // Reference in reverse provider order and check every value.
         for i in 0..count {
             writeln!(library, ".globl data_{i}, alias_{i}\n.type data_{i},@object\n.type alias_{i},@object\n.size data_{i},4\n.size alias_{i},4\ndata_{i}:\nalias_{i}:\n.long {i}").unwrap();
             let j = count - i - 1;
@@ -976,12 +900,13 @@ fn copy_assignment_at_bulk_boundary() {
             &["--incremental"][..],
         ] {
             let exe = t.path("copy.out");
-            for _ in 0..if flags.contains(&"--incremental") {
+            let links = if flags.contains(&"--incremental") {
                 2
             } else {
                 1
-            } {
-                let linked = Command::new(bald_test_support_base::bald_executable())
+            };
+            for _ in 0..links {
+                let linked = Command::new(bald_executable())
                     .args(["--no-fork", "-dynamic-linker"])
                     .arg(interpreter)
                     .args(flags)
@@ -997,16 +922,8 @@ fn copy_assignment_at_bulk_boundary() {
                     String::from_utf8_lossy(&linked.stderr)
                 );
                 assert_eq!(run(&exe).status.code(), Some(0), "{count} {flags:?}");
-                let relocs = Command::new(readelf())
-                    .arg("-rW")
-                    .arg(&exe)
-                    .output()
-                    .unwrap();
-                assert!(relocs.status.success());
                 assert_eq!(
-                    String::from_utf8_lossy(&relocs.stdout)
-                        .matches("R_X86_64_COPY")
-                        .count(),
+                    readelf_ok(&["-rW"], &exe).matches("R_X86_64_COPY").count(),
                     count,
                     "{flags:?}"
                 );
@@ -1027,8 +944,7 @@ fn dso_without_soname_keeps_exact_input_path() {
         return;
     }
 
-    // Without DT_SONAME, ELF specifies that DT_NEEDED contains the input name
-    // verbatim. This includes both a leading `./` and directory components.
+    // Without DT_SONAME, DT_NEEDED is the input name verbatim, `./` and all.
     let mut t = TestDir::new();
     std::fs::write(t.path("naked.c"), "int probe(void) { return 7; }\n").unwrap();
     let so = t.path("libnaked.so");
@@ -1039,14 +955,8 @@ fn dso_without_soname_keeps_exact_input_path() {
             .arg(t.path("naked.c")),
         "gcc",
     );
-    let dso_dynamic = Command::new(readelf())
-        .args(["-dW"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    assert!(dso_dynamic.status.success());
     assert!(
-        !String::from_utf8_lossy(&dso_dynamic.stdout).contains("(SONAME)"),
+        !readelf_ok(&["-dW"], &so).contains("(SONAME)"),
         "test DSO unexpectedly has a SONAME"
     );
 
@@ -1120,11 +1030,9 @@ fn dynamic_list_and_export_dynamic_symbol_are_different_options() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // Both families name symbols that must stay interposable. Only
-    // --dynamic-list* also binds everything *unlisted* locally, and an
-    // explicit list of either family replaces the implicit "data is exempt"
-    // rule -Bsymbolic-functions carries — even a list matching nothing.
-    // Every expectation here was measured against GNU ld.
+    // Only --dynamic-list* binds unlisted symbols locally, and an explicit
+    // list of either kind replaces -Bsymbolic-functions' data exemption.
+    // The expected codes match GNU ld.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -1170,8 +1078,7 @@ fn dynamic_list_and_export_dynamic_symbol_are_different_options() {
         "--dynamic-list-data is symbolic binding whose exception is data"
     );
 
-    // DF_SYMBOLIC is all-or-nothing at the loader, so a library carrying
-    // exceptions must not advertise it: the loader would bind those locally too.
+    // DF_SYMBOLIC cannot carry exceptions, so a dynamic list suppresses it.
     dynamic_list_probe(&t, &["-Bsymbolic"]);
     assert!(
         readelf_dynamic(&t.path("libdl_probe.so")).contains("SYMBOLIC"),
@@ -1190,13 +1097,8 @@ fn lto_keeps_defsym_targets_and_excluded_archive_symbols() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
     }
-    // Two things the plugin's view cannot see on its own. A --defsym alias
-    // names a definition nothing else references, and the alias is resolved
-    // long after resolutions are reported, so an IR target left IR-only is
-    // gone before the alias can be built. And --exclude-libs is decided from
-    // the defining file's `archive.a(member.o)` name, which the plugin's
-    // regenerated objects do not carry, so the exclusion silently stopped
-    // applying to IR members.
+    // A --defsym target must stay an LTO root, and --exclude-libs must still
+    // apply to members the plugin regenerates.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
@@ -1209,48 +1111,38 @@ fn lto_keeps_defsym_targets_and_excluded_archive_symbols() {
     )
     .unwrap();
     let object = t.path("dsx.o");
-    let out = Command::new("gcc")
-        .args(["-O2", "-flto", "-fno-fat-lto-objects", "-c", "-o"])
-        .arg(&object)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
+    output_ok(
+        Command::new("gcc")
+            .args(["-O2", "-flto", "-fno-fat-lto-objects", "-c", "-o"])
+            .arg(&object)
+            .arg(&src),
+        "gcc",
+    );
     let exe = t.path("dsx.out");
-    let out = with_bald("gcc", &t)
-        .args(["-O2", "-flto", "-o"])
-        .arg(&exe)
-        .arg(&object)
-        .arg("-Wl,--defsym=alias_for_aliased=aliased")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "the plugin deleted a --defsym target:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        with_bald("gcc", &t)
+            .args(["-O2", "-flto", "-o"])
+            .arg(&exe)
+            .arg(&object)
+            .arg("-Wl,--defsym=alias_for_aliased=aliased"),
+        "LTO link keeping a --defsym target",
     );
 
     // --exclude-libs over an archive of IR.
     let libsrc = t.path("exlib.c");
     std::fs::write(&libsrc, "int archive_api(void) { return 3; }\n").unwrap();
     let libobj = t.path("exlib.o");
-    let out = Command::new("gcc")
-        .args(["-O2", "-flto", "-fno-fat-lto-objects", "-fpic", "-c", "-o"])
-        .arg(&libobj)
-        .arg(&libsrc)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    let archive = t.path("libexcluded.a");
-    assert!(
-        Command::new("ar")
-            .arg("rcs")
-            .arg(&archive)
+    output_ok(
+        Command::new("gcc")
+            .args(["-O2", "-flto", "-fno-fat-lto-objects", "-fpic", "-c", "-o"])
             .arg(&libobj)
-            .output()
-            .unwrap()
-            .status
-            .success()
+            .arg(&libsrc),
+        "gcc",
+    );
+    let archive = t.path("libexcluded.a");
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&archive).arg(&libobj),
+        "ar",
     );
     let mainsrc = t.path("exmain.c");
     std::fs::write(
@@ -1270,18 +1162,12 @@ fn lto_keeps_defsym_targets_and_excluded_archive_symbols() {
         "gcc",
     );
     let text = readelf_stdout(&["--dyn-syms", "-W"], &exe);
-    let exported = |name: &str| {
-        text.lines().any(|line| {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            f.len() >= 8 && f[7] == name && f[6] != "UND"
-        })
-    };
     assert!(
-        exported("own_api"),
+        dynsym_defines(&text, "own_api"),
         "--export-dynamic must still export the executable's own symbols:\n{text}"
     );
     assert!(
-        !exported("archive_api"),
+        !dynsym_defines(&text, "archive_api"),
         "--exclude-libs must survive the plugin regenerating the member:\n{text}"
     );
     assert_eq!(run(&exe).status.code(), Some(0));
@@ -1293,12 +1179,8 @@ fn referenced_weak_undefined_symbols_stay_bindable() {
         eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
         return;
     }
-    // `__gmon_start__` and the `_ITM_*` hooks are weak undefined references
-    // in crtbegin: nothing defines them at link time, and the program checks
-    // at RUNTIME whether anything did. Resolving them to zero and dropping
-    // them from .dynsym made that check permanently false — a preloaded
-    // definition was ignored where GNU ld's output called it. Each now gets a
-    // WEAK/UND dynsym entry and a GLOB_DAT slot for the loader to fill.
+    // crtbegin's weak `__gmon_start__` reference needs a dynsym entry and a
+    // GLOB_DAT slot so a preloaded definition can bind it at run time.
     let t = TestDir::new();
     std::fs::write(
         t.path("hook.c"),
@@ -1311,41 +1193,24 @@ fn referenced_weak_undefined_symbols_stay_bindable() {
     )
     .unwrap();
     let gcc = |args: &[&str]| {
-        output_ok(
-            with_bald("gcc", &t)
-                .args(["-O1"])
-                .args(args)
-                .current_dir(t.path("")),
-            "gcc",
-        );
+        with_bald_in_dir(&t, "gcc", &[&["-O1"], args].concat());
     };
     gcc(&["-fPIC", "-shared", "-o", "hook.so", "hook.c"]);
     gcc(&["-o", "prog.out", "main.c"]);
 
-    let dyn_syms = Command::new(readelf())
-        .args(["--dyn-syms", "-W", "prog.out"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    let dyn_syms = String::from_utf8_lossy(&dyn_syms.stdout);
+    let dyn_syms = readelf_stdout(&["--dyn-syms", "-W"], &t.path("prog.out"));
     assert!(
         dyn_syms.contains("__gmon_start__"),
         "the hook is not in .dynsym, so nothing can ever bind it:\n{dyn_syms}"
     );
-    let relocs = Command::new(readelf())
-        .args(["-rW", "prog.out"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
     assert!(
-        String::from_utf8_lossy(&relocs.stdout).contains("__gmon_start__"),
+        readelf_stdout(&["-rW"], &t.path("prog.out")).contains("__gmon_start__"),
         "no dynamic relocation fills the hook's slot"
     );
 
-    // The behaviour those two facts exist for.
     let preloaded = Command::new(t.path("prog.out"))
         .env("LD_PRELOAD", t.path("hook.so"))
-        .current_dir(t.path(""))
+        .current_dir(t.dir.path())
         .output()
         .unwrap();
     assert!(
@@ -1354,9 +1219,7 @@ fn referenced_weak_undefined_symbols_stay_bindable() {
     );
     assert_eq!(preloaded.status.code(), Some(0));
 
-    // The undefined declaration's ELF type is loader-facing metadata too.
-    // A weak function reference used through a relocation must remain FUNC;
-    // NOTYPE differs observably from GNU and from the input symbol table.
+    // A weak function import keeps its FUNC type, as in GNU ld's output.
     std::fs::write(
         t.path("typed-weak.s"),
         ".weak typed_weak\n\
@@ -1375,13 +1238,8 @@ fn referenced_weak_undefined_symbols_stay_bindable() {
         "typed-weak.so",
         "typed-weak.s",
     ]);
-    let typed_weak = Command::new(readelf())
-        .args(["--dyn-syms", "-W", "typed-weak.so"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    let typed_weak = String::from_utf8_lossy(&typed_weak.stdout);
-    let typed_weak = typed_weak
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &t.path("typed-weak.so"));
+    let typed_weak = dynsyms
         .lines()
         .find(|line| line.ends_with(" typed_weak"))
         .expect("typed weak import missing from .dynsym");
@@ -1400,12 +1258,8 @@ fn dynamic_tags_match_gnu_for_relacount_flags_and_debug() {
         eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
         return;
     }
-    // Three loader-facing tags Bald was not emitting the way GNU ld does.
-    // DT_RELACOUNT lets the loader run the leading relative relocations in a
-    // tight loop, and it can only be published if those entries come FIRST.
-    // DF_1_NOW repeats BIND_NOW in the word hardening scanners read. DT_DEBUG
-    // is the loader's r_debug slot in a main program and does not belong in a
-    // shared library.
+    // DT_RELACOUNT counts a leading run of relative relocations, DF_1_NOW
+    // mirrors -z now, and DT_DEBUG belongs only in a main program.
     let t = TestDir::new();
     let mut source = String::from("#include <stdio.h>\n");
     for i in 0..64 {
@@ -1424,25 +1278,12 @@ fn dynamic_tags_match_gnu_for_relacount_flags_and_debug() {
     .unwrap();
 
     let gcc = |args: &[&str]| {
-        output_ok(
-            with_bald("gcc", &t)
-                .args(["-O1"])
-                .args(args)
-                .current_dir(t.path("")),
-            "gcc",
-        );
+        with_bald_in_dir(&t, "gcc", &[&["-O1"], args].concat());
     };
     gcc(&["-fPIC", "-shared", "-o", "libx.so", "lib.c"]);
     gcc(&["-o", "prog.out", "main.c", "-Wl,-z,now"]);
 
-    let dynamic = |file: &str| -> String {
-        let out = Command::new(readelf())
-            .args(["-dW", file])
-            .current_dir(t.path(""))
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
+    let dynamic = |file: &str| readelf_stdout(&["-dW"], &t.path(file));
     let prog = dynamic("prog.out");
     let relacount: usize = prog
         .lines()
@@ -1458,14 +1299,8 @@ fn dynamic_tags_match_gnu_for_relacount_flags_and_debug() {
         "DF_1_NOW missing from DT_FLAGS_1:\n{prog}"
     );
 
-    // The count is a promise about ORDER: the loader runs that many entries
-    // without checking their type.
-    let relocs = Command::new(readelf())
-        .args(["-rW", "prog.out"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    let relocs = String::from_utf8_lossy(&relocs.stdout);
+    // The loader runs that many entries without checking their type.
+    let relocs = readelf_stdout(&["-rW"], &t.path("prog.out"));
     let leading: Vec<&str> = relocs
         .lines()
         .skip_while(|l| !l.contains(".rela.dyn"))
@@ -1491,14 +1326,8 @@ fn relocatable_debug_info_follows_the_surviving_comdat_copy() {
         eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
         return;
     }
-    // Two units including the same inline function each carry debug info
-    // describing their own COMDAT copy. One copy loses the election, and its
-    // debug references have to follow the winner: neutralizing them is a
-    // FINAL link's rule, and applying it in a partial spent the addresses —
-    // `.debug_addr` came out of the final link with zero entries where an
-    // inline function's address belonged. `.eh_frame` is the opposite case
-    // and must still be neutralized, or the next link sees two FDEs for one
-    // function and refuses the image.
+    // In a -r link, debug references to a discarded COMDAT copy follow the
+    // surviving copy instead of being neutralized.
     let t = TestDir::new();
     std::fs::write(
         t.path("inl.hpp"),
@@ -1518,27 +1347,14 @@ fn relocatable_debug_info_follows_the_surviving_comdat_copy() {
     )
     .unwrap();
     let gxx = |args: &[&str]| {
-        output_ok(
-            with_bald("g++", &t)
-                .args(["-O2", "-g"])
-                .args(args)
-                .current_dir(t.path("")),
-            "g++",
-        );
+        with_bald_in_dir(&t, "g++", &[&["-O2", "-g"], args].concat());
     };
     gxx(&["-c", "-o", "d1.o", "d1.cc"]);
     gxx(&["-c", "-o", "d2.o", "d2.cc"]);
     gxx(&["-r", "-nostdlib", "-o", "stage.o", "d1.o", "d2.o"]);
 
-    // No debug relocation may be neutralized: the winning copy is there to
-    // point at. (.eh_frame legitimately still has one, so this looks only at
-    // the debug tables.)
-    let relocs = Command::new(readelf())
-        .args(["-rW", "stage.o"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    let relocs = String::from_utf8_lossy(&relocs.stdout);
+    // Only the debug tables: .eh_frame still neutralizes its duplicate FDE.
+    let relocs = readelf_stdout(&["-rW"], &t.path("stage.o"));
     let mut in_debug_table = false;
     for line in relocs.lines() {
         if line.starts_with("Relocation section") {
@@ -1552,14 +1368,8 @@ fn relocatable_debug_info_follows_the_surviving_comdat_copy() {
         }
     }
 
-    // And the addresses survive into the executable.
     gxx(&["-no-pie", "-o", "staged.out", "main.cc", "stage.o"]);
-    let dump = Command::new(readelf())
-        .args(["--debug-dump=addr", "staged.out"])
-        .current_dir(t.path(""))
-        .output()
-        .unwrap();
-    let dump = String::from_utf8_lossy(&dump.stdout);
+    let dump = readelf_stdout(&["--debug-dump=addr"], &t.path("staged.out"));
     let zeros = dump
         .lines()
         .filter(|l| l.trim_end().ends_with("0000000000000000"))
@@ -1610,14 +1420,7 @@ fn copy_aliases_stay_with_their_provider_across_many_imports() {
                 .arg(format!("-Wl,-soname,lib{prefix}.so")),
             "gcc",
         );
-        let symbols = Command::new(readelf())
-            .args(["--dyn-syms", "-W"])
-            .arg(&so)
-            .output()
-            .unwrap();
-        assert!(symbols.status.success());
-        let text = String::from_utf8_lossy(&symbols.stdout);
-        let address = text
+        let address = readelf_ok(&["--dyn-syms", "-W"], &so)
             .lines()
             .find_map(|line| {
                 let fields: Vec<_> = line.split_whitespace().collect();
