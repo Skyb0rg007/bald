@@ -29,6 +29,9 @@ def arguments(text: str) -> list[str]:
     parse.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int)]
     parse.restype = ctypes.POINTER(ctypes.c_wchar_p)
     count = ctypes.c_int()
+    # Response files additionally delimit arguments with newlines; the Win32
+    # command-line API only recognizes spaces/tabs. Windows paths cannot
+    # contain CR/LF, so normalize them before applying its quoting rules.
     pointer = parse('response ' + text.replace('\r', ' ').replace('\n', ' '), ctypes.byref(count))
     if not pointer:
         raise ctypes.WinError()

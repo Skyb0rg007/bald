@@ -26,31 +26,7 @@ from datetime import UTC, datetime
 
 import bench_stats
 from script_support import sha256_file as sha256
-
-
-def read_text(path: Path) -> str:
-    data = path.read_bytes()
-    return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
-
-
-def windows_arguments(text: str) -> list[str]:
-    parse = ctypes.windll.shell32.CommandLineToArgvW
-    parse.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int)]
-    parse.restype = ctypes.POINTER(ctypes.c_wchar_p)
-    count = ctypes.c_int()
-    # Response files additionally delimit arguments with newlines; the Win32
-    # command-line API only recognizes spaces/tabs. Windows paths cannot
-    # contain CR/LF, so normalize them before applying its quoting rules.
-    pointer = parse('response ' + text.replace('\r', ' ').replace('\n', ' '), ctypes.byref(count))
-    if not pointer:
-        raise ctypes.WinError()
-    try:
-        return [pointer[i] for i in range(1, count.value)]
-    finally:
-        free = ctypes.windll.kernel32.LocalFree
-        free.argtypes = [ctypes.c_void_p]
-        free.restype = ctypes.c_void_p
-        free(pointer)
+from windows_app_common import arguments as windows_arguments, read_text
 
 
 def replace_once(text: str, old: str, new: str) -> str:
