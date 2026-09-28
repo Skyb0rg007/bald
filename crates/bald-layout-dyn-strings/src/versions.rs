@@ -5,11 +5,11 @@ use bald_elf::{VER_FLG_BASE, VER_NDX_GLOBAL, VER_NDX_LOCAL, VERSYM_HIDDEN};
 use bald_elf_hash::elf_hash;
 use bald_input_types::{DsoId, GlobalId};
 use bald_layout_dyn_select::EffectiveDynamic;
-use bald_layout_types::{DynStringOffset, VerDef, VerNeed, VersionRequirement};
+use bald_layout_types::{VerDef, VerNeed, VersionRequirement};
 use bald_resolve_types::Resolution;
 use bald_version_script::VersionScript;
 
-use crate::base::dynamic_metadata;
+use crate::base::{append_string, dynamic_metadata};
 
 pub struct Definitions {
     pub exports: Vec<GlobalId>,
@@ -147,23 +147,21 @@ pub fn build_requirements<'link>(
 ) -> Result<Requirements> {
     const RELR_VERSION: &[u8] = b"GLIBC_ABI_DT_RELR";
 
-    let mut unique_requirements: FxHashSet<(DsoId, &'link [u8])> = FxHashSet::default();
-    for &global_index in inputs.dynsyms {
-        let global = &resolution.globals[global_index.index()];
-        let Some((dso, version)) =
-            dynamic_metadata(global_index, resolution, effective).and_then(|metadata| {
-                let dso = metadata.source.dso()?;
-                dsos[dso.index()]
-                    .defs
-                    .get(global.name)
-                    .and_then(|symbol| symbol.version)
-                    .map(|version| (dso, version))
-            })
-        else {
-            continue;
-        };
-        unique_requirements.insert((dso, version));
-    }
+    // The version a dynamic symbol's providing DSO defines it under.
+    let provider_version = |global_index: GlobalId| {
+        let metadata = dynamic_metadata(global_index, resolution, effective)?;
+        let dso = metadata.source.dso()?;
+        dsos[dso.index()]
+            .defs
+            .get(resolution.globals[global_index.index()].name)
+            .and_then(|symbol| symbol.version)
+            .map(|version| (dso, version))
+    };
+    let mut unique_requirements: FxHashSet<(DsoId, &'link [u8])> = inputs
+        .dynsyms
+        .iter()
+        .filter_map(|&global_index| provider_version(global_index))
+        .collect();
     unique_requirements.extend(inputs.alias_versions.iter().flatten().copied());
     if let Some(dso) = inputs.relr_provider {
         unique_requirements.insert((dso, RELR_VERSION));
@@ -199,23 +197,9 @@ pub fn build_requirements<'link>(
     let mut seen = FxHashMap::default();
     // Verdef and verneed share one index space. Named definitions occupy the
     // first indices after the base version.
-    let mut next_version = 2 + inputs
-        .verdefs
-        .iter()
-        .filter(|definition| definition.flags & VER_FLG_BASE == 0)
-        .count() as u16;
+    let mut next_version = 2 + named_definition_count as u16;
     for &global_index in inputs.dynsyms {
-        let global = &resolution.globals[global_index.index()];
-        let provider_version =
-            dynamic_metadata(global_index, resolution, effective).and_then(|metadata| {
-                let dso = metadata.source.dso()?;
-                dsos[dso.index()]
-                    .defs
-                    .get(global.name)
-                    .and_then(|symbol| symbol.version)
-                    .map(|version| (dso, version))
-            });
-        let version = provider_version.map_or_else(
+        let version = provider_version(global_index).map_or_else(
             || {
                 inputs
                     .export_versions
@@ -297,11 +281,4 @@ fn intern_requirement<'link>(
         });
         index
     })
-}
-
-fn append_string(table: &mut Vec<u8>, text: &[u8]) -> DynStringOffset {
-    let offset = DynStringOffset::from_usize_unchecked(table.len());
-    table.extend_from_slice(text);
-    table.push(0);
-    offset
 }

@@ -6,8 +6,7 @@ use rustc_hash::FxHashMap;
 use bald_elf::{Arch, SHF_INFO_LINK, SHT_REL, SHT_RELA};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::Deletions;
-use bald_layout_placement::Placement;
+use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::OutputRelocationPlan;
 
 pub fn plan_sections(

@@ -1,10 +1,9 @@
 mod aliases;
-use bald_layout_dyn_strings::base;
 mod copies;
 mod dynsym;
 mod imports;
-use bald_layout_dyn_strings::strings;
-use bald_layout_dyn_strings::versions;
+
+use bald_layout_dyn_strings::{base, strings, versions};
 
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;

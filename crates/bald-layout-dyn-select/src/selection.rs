@@ -4,9 +4,11 @@ use std::collections::{BinaryHeap, VecDeque};
 use anyhow::{Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use bald_args_elf::Unresolved;
+use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::{NameFilter, mark_available_dsos};
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::{Definition, PositionalHistory, Resolution, StrongReference};
 
 use crate::{InputOrder, RefFlags, SelectionOptions, UnresolvedPolicy};
 
@@ -55,7 +57,7 @@ struct RegularSchedule<'link> {
 
 pub(super) fn select_needed<'link>(
     files: &[FileRef<'link>],
-    dsos: &[bald_dynamic::SharedObject<'link>],
+    dsos: &[SharedObject<'link>],
     resolution: &Resolution<'link>,
     options: SelectionOptions<'_>,
     import_flags: &FxHashMap<GlobalId, RefFlags>,
@@ -96,7 +98,7 @@ pub(super) fn select_needed<'link>(
     Ok((state.used_dsos, identities))
 }
 
-fn dso_identities(dsos: &[bald_dynamic::SharedObject]) -> Vec<DsoId> {
+fn dso_identities(dsos: &[SharedObject]) -> Vec<DsoId> {
     // Repeated occurrences with one SONAME are one dependency identity. A
     // later occurrence can activate an earlier one, but DT_NEEDED appears at
     // most once.
@@ -131,10 +133,10 @@ fn collect_initial_demands<'link>(
         {
             if order.positional {
                 let position = match global.strong_reference() {
-                    Some(bald_resolve_types::StrongReference::File(file)) => {
+                    Some(StrongReference::File(file)) => {
                         order.file_positions.get(file.index()).copied().unwrap_or(0)
                     }
-                    Some(bald_resolve_types::StrongReference::Forced) | None => {
+                    Some(StrongReference::Forced) | None => {
                         let demand = state.unresolved.entry(global.name).or_default();
                         demand.regular = true;
                         demand.regular_diagnostic = true;
@@ -161,8 +163,7 @@ fn collect_initial_demands<'link>(
             continue;
         }
         if order.positional {
-            let Some(bald_resolve_types::StrongReference::File(file)) = global.strong_reference()
-            else {
+            let Some(StrongReference::File(file)) = global.strong_reference() else {
                 continue;
             };
             schedule.events.push((
@@ -177,7 +178,7 @@ fn collect_initial_demands<'link>(
 
 fn collect_history_events<'link>(
     files: &[FileRef<'link>],
-    dsos: &[bald_dynamic::SharedObject<'link>],
+    dsos: &[SharedObject<'link>],
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
     schedule: &mut RegularSchedule<'link>,
@@ -189,13 +190,13 @@ fn collect_history_events<'link>(
     let mut after_reference = Vec::new();
     for &history in &resolution.positional_history {
         match history {
-            bald_resolve_types::PositionalHistory::Demand { global, file } => {
+            PositionalHistory::Demand { global, file } => {
                 after_reference.push((global, file));
             }
-            bald_resolve_types::PositionalHistory::WeakDefinition { global, .. } => {
+            PositionalHistory::WeakDefinition { global, .. } => {
                 historical_globals.insert(global);
             }
-            bald_resolve_types::PositionalHistory::CommonDefinition { global } => {
+            PositionalHistory::CommonDefinition { global } => {
                 historical_globals.insert(global);
                 prior_common_globals.insert(global);
             }
@@ -235,7 +236,7 @@ fn collect_history_events<'link>(
         };
         for dso in dsos {
             for reference in &dso.refs {
-                if reference.kind == bald_dynamic::DsoRefKind::Strong {
+                if reference.kind == DsoRefKind::Strong {
                     consider(reference.name);
                 }
             }
@@ -256,7 +257,7 @@ fn collect_history_events<'link>(
         ));
     }
     for &history in &resolution.positional_history {
-        if let bald_resolve_types::PositionalHistory::WeakDefinition { global, file } = history
+        if let PositionalHistory::WeakDefinition { global, file } = history
             && relevant_globals.contains(&global)
         {
             schedule.events.push((
@@ -292,7 +293,7 @@ fn collect_history_events<'link>(
 }
 
 fn mark_referenced_dso_definitions(
-    dsos: &[bald_dynamic::SharedObject],
+    dsos: &[SharedObject],
     resolution: &Resolution,
     after_reference: &[(GlobalId, FileId)],
     relevant: &mut FxHashSet<GlobalId>,
@@ -355,7 +356,7 @@ fn collect_common_positions<'link>(
 }
 
 fn collect_nonpositional_common<'link>(
-    dsos: &[bald_dynamic::SharedObject<'link>],
+    dsos: &[SharedObject<'link>],
     resolution: &Resolution,
     state: &mut DemandState<'link>,
 ) {
@@ -373,7 +374,7 @@ fn collect_nonpositional_common<'link>(
 }
 
 fn walk_occurrences<'link>(
-    dsos: &[bald_dynamic::SharedObject<'link>],
+    dsos: &[SharedObject<'link>],
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
     identities: &[DsoId],
@@ -408,7 +409,7 @@ fn walk_occurrences<'link>(
 
 fn apply_regular_before<'link>(
     before: InputBoundary,
-    dsos: &[bald_dynamic::SharedObject],
+    dsos: &[SharedObject],
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
@@ -422,16 +423,12 @@ fn apply_regular_before<'link>(
 
 fn apply_regular_event<'link>(
     event: RegularEvent<'link>,
-    dsos: &[bald_dynamic::SharedObject],
+    dsos: &[SharedObject],
     state: &mut DemandState<'link>,
 ) {
     match event {
         RegularEvent::Demand(name, diagnostic) => {
-            let already_direct = state
-                .used_dsos
-                .iter()
-                .any(|provider| dsos[provider.index()].defs.contains_key(name));
-            if !already_direct {
+            if !defined_by(dsos, &state.used_dsos, name) {
                 let demand = state.unresolved.entry(name).or_default();
                 demand.regular = true;
                 demand.regular_diagnostic |= diagnostic;
@@ -439,20 +436,11 @@ fn apply_regular_event<'link>(
         }
         RegularEvent::Definition(name) => {
             state.available_regular_defs.insert(name);
-            if let Some(demand) = state.unresolved.get_mut(name) {
-                demand.regular = false;
-                demand.regular_diagnostic = false;
-                demand.dso = false;
-                demand.common = false;
-                state.unresolved.remove(name);
-            }
+            state.unresolved.remove(name);
         }
         RegularEvent::CommonDefinition(name) => {
             state.available_regular_defs.insert(name);
-            let already_direct = state
-                .used_dsos
-                .iter()
-                .any(|provider| dsos[provider.index()].defs.contains_key(name));
+            let already_direct = defined_by(dsos, &state.used_dsos, name);
             let demand = state.unresolved.entry(name).or_default();
             demand.regular = false;
             demand.regular_diagnostic = false;
@@ -467,7 +455,7 @@ fn apply_regular_event<'link>(
 
 fn apply_definitions_before<'link>(
     before: InputBoundary,
-    dsos: &[bald_dynamic::SharedObject],
+    dsos: &[SharedObject],
     resolution: &Resolution<'link>,
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule,
@@ -493,16 +481,13 @@ fn apply_definitions_before<'link>(
 
 fn activate_indirect_dependencies(
     index: usize,
-    dsos: &[bald_dynamic::SharedObject],
+    dsos: &[SharedObject],
     identities: &[DsoId],
     state: &mut DemandState,
 ) {
     let added = mark_available_dsos(dsos, identities, index, &mut state.available_dsos);
     state.unresolved.retain(|name, demand| {
-        if added
-            .iter()
-            .any(|provider| dsos[provider.index()].defs.contains_key(*name))
-        {
+        if defined_by(dsos, &added, name) {
             demand.dso = false;
         }
         demand.regular || demand.dso || demand.common
@@ -511,7 +496,7 @@ fn activate_indirect_dependencies(
 
 fn retain_direct_dso(
     index: usize,
-    dsos: &[bald_dynamic::SharedObject],
+    dsos: &[SharedObject],
     identities: &[DsoId],
     state: &mut DemandState,
 ) {
@@ -521,10 +506,7 @@ fn retain_direct_dso(
         if dsos[index].defs.contains_key(*name) {
             return false;
         }
-        if added
-            .iter()
-            .any(|provider| dsos[provider.index()].defs.contains_key(*name))
-        {
+        if defined_by(dsos, &added, name) {
             demand.dso = false;
         }
         demand.regular || demand.dso || demand.common
@@ -534,7 +516,7 @@ fn retain_direct_dso(
 fn record_strong_references<'link>(
     dso_index: usize,
     dso_position: InputBoundary,
-    dsos: &[bald_dynamic::SharedObject<'link>],
+    dsos: &[SharedObject<'link>],
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
     state: &mut DemandState<'link>,
@@ -542,13 +524,13 @@ fn record_strong_references<'link>(
 ) {
     let dso = &dsos[dso_index];
     let has_unseen_dependency = dso.refs.iter().any(|candidate| {
-        candidate.kind == bald_dynamic::DsoRefKind::Needed
+        candidate.kind == DsoRefKind::Needed
             && !dsos
                 .iter()
                 .any(|provider| provider.soname.as_bytes() == candidate.name)
     });
     for reference in &dso.refs {
-        if reference.kind != bald_dynamic::DsoRefKind::Strong {
+        if reference.kind != DsoRefKind::Strong {
             continue;
         }
         let regular = regular_definition_available(
@@ -559,10 +541,7 @@ fn record_strong_references<'link>(
             state,
             schedule,
         );
-        let available_dso = state
-            .available_dsos
-            .iter()
-            .any(|provider| dsos[provider.index()].defs.contains_key(reference.name));
+        let available_dso = defined_by(dsos, &state.available_dsos, reference.name);
         if !regular && !available_dso && !has_unseen_dependency {
             state.unresolved.entry(reference.name).or_default().dso = true;
         }
@@ -619,7 +598,7 @@ fn regular_definition_available<'link>(
 }
 
 fn finish_regular_events<'link>(
-    dsos: &[bald_dynamic::SharedObject],
+    dsos: &[SharedObject],
     resolution: &Resolution<'link>,
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
@@ -642,32 +621,23 @@ fn forgive_naked_dso_demands(
 }
 
 fn check_unresolved(
-    dsos: &[bald_dynamic::SharedObject],
+    dsos: &[SharedObject],
     policy: UnresolvedPolicy,
     state: &DemandState,
 ) -> Result<()> {
     let report_regular = policy.no_undefined
         || match policy.unresolved {
-            bald_args_elf::Unresolved::Default => !policy.shared,
-            bald_args_elf::Unresolved::IgnoreAll
-            | bald_args_elf::Unresolved::IgnoreInObjectFiles => false,
-            bald_args_elf::Unresolved::ReportAll
-            | bald_args_elf::Unresolved::IgnoreInSharedLibs => true,
+            Unresolved::Default => !policy.shared,
+            Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles => false,
+            Unresolved::ReportAll | Unresolved::IgnoreInSharedLibs => true,
         };
     let report_dso = !policy.allow_shlib_undefined
         && match policy.unresolved {
-            bald_args_elf::Unresolved::Default => !policy.shared,
-            bald_args_elf::Unresolved::IgnoreAll
-            | bald_args_elf::Unresolved::IgnoreInSharedLibs => false,
-            bald_args_elf::Unresolved::ReportAll
-            | bald_args_elf::Unresolved::IgnoreInObjectFiles => true,
+            Unresolved::Default => !policy.shared,
+            Unresolved::IgnoreAll | Unresolved::IgnoreInSharedLibs => false,
+            Unresolved::ReportAll | Unresolved::IgnoreInObjectFiles => true,
         };
-    let bound_indirectly = |name| {
-        state
-            .available_dsos
-            .iter()
-            .any(|provider| dsos[provider.index()].defs.contains_key(name))
-    };
+    let bound_indirectly = |name| defined_by(dsos, &state.available_dsos, name);
     let mut missing: Vec<_> = state
         .unresolved
         .iter()
@@ -693,8 +663,19 @@ fn check_unresolved(
     )
 }
 
+/// Some DSO in `providers` defines `name`.
+fn defined_by<'a>(
+    dsos: &[SharedObject],
+    providers: impl IntoIterator<Item = &'a DsoId>,
+    name: &[u8],
+) -> bool {
+    providers
+        .into_iter()
+        .any(|provider| dsos[provider.index()].defs.contains_key(name))
+}
+
 pub(super) fn retained_direct(
-    dsos: &[bald_dynamic::SharedObject],
+    dsos: &[SharedObject],
     used_dsos: &FxHashSet<DsoId>,
     identities: &[DsoId],
 ) -> Vec<DsoId> {
@@ -714,7 +695,7 @@ pub(super) fn retained_direct(
 }
 
 pub(super) fn loaded_closure(
-    dsos: &[bald_dynamic::SharedObject],
+    dsos: &[SharedObject],
     retained: &[DsoId],
     identities: &[DsoId],
 ) -> Vec<DsoId> {
@@ -728,7 +709,7 @@ pub(super) fn loaded_closure(
         }
         loaded.push(index);
         for reference in &dsos[index.index()].refs {
-            if reference.kind != bald_dynamic::DsoRefKind::Needed {
+            if reference.kind != DsoRefKind::Needed {
                 continue;
             }
             if let Some(provider) = dsos

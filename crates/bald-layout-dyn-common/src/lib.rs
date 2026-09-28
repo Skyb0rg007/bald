@@ -1,3 +1,4 @@
+use bald_args_elf::HashStyle;
 use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_input_types::DsoId;
 use rustc_hash::FxHashSet;
@@ -57,11 +58,11 @@ pub fn is_version_lookup_key(name: &[u8], version: Option<&[u8]>) -> bool {
 
 /// Compute the requested loader-visible name hashes while `name` is hot.
 #[inline]
-pub fn dynamic_symbol_hashes(name: &[u8], style: bald_args_elf::HashStyle) -> (u32, u32) {
+pub fn dynamic_symbol_hashes(name: &[u8], style: HashStyle) -> (u32, u32) {
     match style {
-        bald_args_elf::HashStyle::Sysv => (elf_hash(name), 0),
-        bald_args_elf::HashStyle::Gnu => (0, gnu_hash(name)),
-        bald_args_elf::HashStyle::Both => {
+        HashStyle::Sysv => (elf_hash(name), 0),
+        HashStyle::Gnu => (0, gnu_hash(name)),
+        HashStyle::Both => {
             let mut elf: u32 = 0;
             let mut gnu: u32 = 5381;
             for &b in name {
@@ -129,13 +130,18 @@ impl NameFilter {
         }
     }
 
+    #[inline]
+    fn bit(&self, name: &[u8]) -> usize {
+        (quick_tag(name) >> 32) as usize & self.mask
+    }
+
     pub fn insert(&mut self, name: &[u8]) {
-        let bit = (quick_tag(name) >> 32) as usize & self.mask;
+        let bit = self.bit(name);
         self.words[bit / 64] |= 1 << (bit % 64);
     }
 
     pub fn may_contain(&self, name: &[u8]) -> bool {
-        let bit = (quick_tag(name) >> 32) as usize & self.mask;
+        let bit = self.bit(name);
         self.words[bit / 64] & (1 << (bit % 64)) != 0
     }
 }

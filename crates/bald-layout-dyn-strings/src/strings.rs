@@ -4,6 +4,8 @@ use rustc_hash::FxHashSet;
 use bald_input_types::DsoId;
 use bald_layout_types::DynStringOffset;
 
+use crate::base::append_string as append;
+
 #[derive(Clone, Copy)]
 pub struct LoaderStrings<'a> {
     pub soname: Option<&'a str>,
@@ -90,11 +92,4 @@ pub fn append_loader_strings(
         filters,
         auxiliaries,
     })
-}
-
-fn append(table: &mut Vec<u8>, text: &[u8]) -> DynStringOffset {
-    let offset = DynStringOffset::from_usize_unchecked(table.len());
-    table.extend_from_slice(text);
-    table.push(0);
-    offset
 }

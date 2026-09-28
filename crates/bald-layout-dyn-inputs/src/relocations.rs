@@ -3,13 +3,13 @@ use rayon::prelude::*;
 
 use bald_elf::SHF_WRITE;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileRef, GlobalId, InputSymbolId, SectionRelocationId};
+use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolId};
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
-use bald_reloc::BaseRelativeDynamic;
-use bald_reloc::{base_relative_target_cached, interposable_gidx};
+use bald_reloc::{BaseRelativeDynamic, base_relative_target_cached, interposable_gidx};
+use bald_reloc_scan::GF_BASE_REL;
 use bald_resolve_types::{Definition, Resolution};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct DynamicRelocCounts {
     pub relative: u64,
     pub symbolic: u64,
@@ -17,6 +17,7 @@ pub struct DynamicRelocCounts {
     /// the output needs DT_TEXTREL, or `-z text` rejects it.
     pub first_textrel: Option<(usize, SectionRelocationId)>,
 }
+
 pub fn finalize_global_flags(
     _files: &[FileRef],
     resolution: &Resolution,
@@ -32,21 +33,21 @@ pub fn finalize_global_flags(
                 resolution.globals[gidx.index()].def,
                 Definition::Dynamic { .. }
             ) {
-                global_flags[gidx.index()] |= bald_reloc_scan::GF_BASE_REL;
+                global_flags[gidx.index()] |= GF_BASE_REL;
             }
         }
         for copy in info.copies {
-            global_flags[copy.global.index()] |= bald_reloc_scan::GF_BASE_REL;
+            global_flags[copy.global.index()] |= GF_BASE_REL;
         }
     }
     for gidx in preemptible.iter() {
-        global_flags[gidx.index()] &= !bald_reloc_scan::GF_BASE_REL;
+        global_flags[gidx.index()] &= !GF_BASE_REL;
     }
 
     #[cfg(debug_assertions)]
     for gidx in (0..resolution.globals.len()).map(GlobalId::from_usize_unchecked) {
         debug_assert_eq!(
-            global_flags[gidx.index()] & bald_reloc_scan::GF_BASE_REL != 0,
+            global_flags[gidx.index()] & GF_BASE_REL != 0,
             bald_reloc::base_relative_global(_files, resolution, dynamic, gidx),
             "cached base-relative classification differs for global {}",
             gidx.get()
@@ -64,11 +65,7 @@ pub fn count_abs64_dynamic_relocations(
     pic: bool,
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
-        return Ok(DynamicRelocCounts {
-            relative: 0,
-            symbolic: 0,
-            first_textrel: None,
-        });
+        return Ok(DynamicRelocCounts::default());
     }
 
     // The scan already collected precisely the placed, allocated abs64 sites.
@@ -81,8 +78,8 @@ pub fn count_abs64_dynamic_relocations(
                     let rela =
                         &object.relas_for(site.section().index())?[site.relocation().index()];
                     let target = InputSymbolId::new(
-                        bald_input_types::FileId::from_usize_unchecked(file_idx),
-                        bald_input_types::SymbolId::from_u32(rela.sym()),
+                        FileId::from_usize_unchecked(file_idx),
+                        SymbolId::from_u32(rela.sym()),
                     );
                     let base_relative =
                         base_relative_target_cached(object, resolution, global_flags, target);
@@ -109,11 +106,7 @@ pub fn count_abs64_dynamic_relocations(
             },
         ))?;
 
-    let mut counts = DynamicRelocCounts {
-        relative: 0,
-        symbolic: 0,
-        first_textrel: None,
-    };
+    let mut counts = DynamicRelocCounts::default();
     for (file_idx, (relative, symbolic, textrel)) in per_file.into_iter().enumerate() {
         counts.relative += relative;
         counts.symbolic += symbolic;
@@ -173,8 +166,7 @@ pub fn count_got_relative_relocations(
             match target {
                 GotTarget::Global(gidx) => {
                     let loader_fills_slot = loader_slots.contains(&gidx);
-                    !loader_fills_slot
-                        && global_flags[gidx.index()] & bald_reloc_scan::GF_BASE_REL != 0
+                    !loader_fills_slot && global_flags[gidx.index()] & GF_BASE_REL != 0
                 }
                 GotTarget::Local(file, symbol) => {
                     let symbol = &files[file.index()].symbols[symbol.index()];

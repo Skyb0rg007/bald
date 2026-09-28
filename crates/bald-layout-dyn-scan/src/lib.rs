@@ -11,7 +11,7 @@ use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
 use bald_reloc::scan_file;
 use bald_reloc_scan::{ScanCommonInputs, ScanContext, ScanInputs, ScanResult, X86ScanOptions};
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::{Definition, Global, Resolution};
 
 pub struct ScanPre {
     pub exports: Vec<GlobalId>,
@@ -95,7 +95,7 @@ pub fn scan_prepare(
         // indexed parallel collect preserves resolution order, which is also
         // dynsym order. Keep ordinary export tables serial to avoid paying a
         // pool dispatch for a sub-millisecond scan.
-        let exported_vis = |g: &bald_resolve_types::Global| {
+        let exported_vis = |g: &Global| {
             // A dynamic list on an executable is an export filter, not an
             // export switch: only the named symbols join .dynsym. In a shared
             // library, or beside --export-dynamic, it filters nothing — there
@@ -156,15 +156,13 @@ pub fn scan_prepare(
             }
         };
         if version_script.is_none() {
-            // The overwhelmingly common path needs only the global index.
-            // Keeping `Option<node>` and `Option<(Vec, bool)>` beside every
-            // one made the temporary classified table roughly ten times
-            // wider than its final export vector on giant generated DSOs.
-            // Detect the rare `.symver` spelling during the same parallel
-            // pass, and only build its owned side table when one exists.
+            // The overwhelmingly common path needs only the global index, so
+            // keep the classified table narrow: detect the rare `.symver`
+            // spelling during the same pass, and only then build its owned
+            // side table.
             use std::sync::atomic::{AtomicBool, Ordering};
             let has_symver = AtomicBool::new(false);
-            let classify = |(gidx, g): (usize, &bald_resolve_types::Global)| {
+            let classify = |(gidx, g): (usize, &Global)| {
                 if !exported_vis(g) {
                     return None;
                 }
@@ -205,7 +203,7 @@ pub fn scan_prepare(
                 }
             }
         } else if let Some(vs) = version_script {
-            let classify = |(gidx, g): (usize, &bald_resolve_types::Global)| {
+            let classify = |(gidx, g): (usize, &Global)| {
                 if !exported_vis(g) {
                     return None;
                 }
@@ -270,16 +268,15 @@ pub fn scan_prepare(
         }
     }
 
-    // --- Auto-exports for executables. A regular definition (section or
+    // Auto-exports for executables. A regular definition (section or
     // common) whose name a participating shared library also DEFINES or
     // REFERENCES must appear in the executable's dynsym even without
     // --export-dynamic: the runtime linker resolves the library's
     // references through the global scope, and the executable's copy —
     // which every internal reference already binds to — has to be findable
     // there or the library binds its own interposable copy and the two
-    // halves of the program silently disagree (found by differential
-    // fuzzing: a common split across the boundary read as zero on one
-    // side). GNU ld and mold both export exactly this set. Internal
+    // halves of the program silently disagree. GNU ld and mold both export
+    // exactly this set. Internal
     // binding is unaffected — these names never enter `preemptible`.
     if !shared && !export_dynamic && !dsos.is_empty() {
         let mut seen: FxHashSet<GlobalId> = exports.iter().copied().collect();
@@ -304,50 +301,25 @@ pub fn scan_prepare(
                 exports.push(gidx);
             }
         };
-        // Virtually every DSO name misses the regular-definition table
-        // (62 of ~11k on the mold link), and each miss still pays a
-        // full-name hash inside lookup_idx. When the walk is big enough
-        // to matter, a Bloom bitmap over the global names — probed with
-        // the O(1) quick_tag — screens out guaranteed misses first.
-        // False positives just fall through to the exact lookup; false
-        // negatives are impossible (identical tag on both sides), so
-        // the export set is byte-for-byte what the plain walk produces.
+        // Virtually every DSO name misses the regular-definition table, and
+        // each miss still pays a full-name hash inside lookup_idx. When the
+        // walk is big enough to matter, a Bloom bitmap over the global names,
+        // probed with the O(1) quick_tag, screens out guaranteed misses
+        // first. False positives fall through to the exact lookup; false
+        // negatives are impossible, so the export set is unchanged.
         //
-        // The walk below stays serial on purpose. Splitting it per DSO is
-        // sound — everything a name costs is a pure function of that name,
-        // leaving only `seen` and the push to merge in DSO order — and it was
-        // written and verified byte-identical, but it bought 0.395 -> 0.352 ms
-        // on the mold self-link. Two reasons, both structural: the Bloom above
-        // has already reduced the walk to ~0.4 ms, and a link has few DSOs
-        // with wildly uneven name counts (W6 has ~10, dominated by libstdc++
-        // and libc), so per-DSO tasks cap out at 2-3x no matter how many cores
-        // are free. Splitting WITHIN a DSO would need the names collected and
-        // chunked first, which costs more than the 0.35 ms left to win.
+        // The walk stays serial: a link has few DSOs with very uneven name
+        // counts, so splitting it per DSO gains little.
         let candidates: usize = dsos.iter().map(|d| d.defs.len() + d.refs.len()).sum();
         if candidates > 512 && candidates * 4 >= resolution.globals.len() {
             let bits = (resolution.globals.len() * 16)
                 .next_power_of_two()
                 .clamp(1 << 17, 1 << 21);
             let mask = bits - 1;
-            // Built in parallel with relaxed atomic ORs. Setting a bit is
-            // idempotent and order-free, so the bitmap is bit-identical to the
-            // serial fold — and the walk is two dependent cache misses per
-            // global (the globals array, then the name bytes), which is
-            // latency the pool can overlap. It was 1.8-2.1 ms serial on the
-            // mold self-link, the single largest item left in that link.
-            //
-            // Round 163 read this sub-phase as scaling NEGATIVELY (0.371 ms in
-            // a --no-threads run against 0.512 ms at 12 threads) and suspected
-            // cache-line contention: the bitmap is 64 KB, i.e. 1024 lines, and
-            // 25k globals put ~50 atomic ORs on each. A controlled A/B --
-            // serial fold against parallel fold at the SAME thread count --
-            // says the opposite: 0.682 ms serial against 0.469 ms parallel.
-            // The apparent regression was clock, not contention. A one-thread
-            // run holds single-core turbo (5.7 GHz here) where a twelve-thread
-            // run sits at all-core turbo, so every per-thread number in a
-            // 1-vs-N comparison is inflated. 1-vs-N is a valid measure of
-            // SCALING; it is not evidence that a parallel construct is losing
-            // to its serial form. Only a fixed-thread-count A/B shows that.
+            // Built in parallel with relaxed atomic ORs: setting a bit is
+            // idempotent and order-free, so the bitmap matches a serial fold,
+            // and the pool overlaps the two dependent cache misses per
+            // global (the globals array, then the name bytes).
             use std::sync::atomic::{AtomicU64, Ordering};
             let bloom: Vec<AtomicU64> = (0..bits / 64).map(|_| AtomicU64::new(0)).collect();
             resolution.globals.par_iter().for_each(|g| {
@@ -388,7 +360,7 @@ pub fn scan_prepare(
         }
     }
 
-    // --- Preemptibility. An exported definition in a shared library can be
+    // Preemptibility. An exported definition in a shared library can be
     // interposed at load time (LD_PRELOAD, link order), so references to it
     // must stay loader-mediated: calls through a PLT, GOT slots as GLOB_DAT,
     // 64-bit data references as symbolic dynamic relocations. -Bsymbolic

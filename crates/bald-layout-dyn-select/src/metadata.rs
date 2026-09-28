@@ -2,7 +2,7 @@ use rustc_hash::FxHashMap;
 
 use bald_elf::STT_NOTYPE;
 use bald_input_types::{DsoId, GlobalId};
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::{Definition, DynamicSource, Global, Resolution};
 
 use crate::EffectiveDynamic;
 
@@ -34,7 +34,7 @@ pub(super) fn effective_dynamic(
     effective
 }
 
-fn original_metadata(global: &bald_resolve_types::Global) -> EffectiveDynamic {
+fn original_metadata(global: &Global) -> EffectiveDynamic {
     match global.def {
         Definition::Dynamic {
             source,
@@ -47,7 +47,7 @@ fn original_metadata(global: &bald_resolve_types::Global) -> EffectiveDynamic {
             size,
         },
         Definition::WeakUndef | Definition::DeferredUndef => EffectiveDynamic {
-            source: bald_resolve_types::DynamicSource::UNRESOLVED,
+            source: DynamicSource::UNRESOLVED,
             sym_type: global.unresolved_type(),
             size: 0,
         },
@@ -57,7 +57,7 @@ fn original_metadata(global: &bald_resolve_types::Global) -> EffectiveDynamic {
 
 fn selected_metadata(
     dsos: &[bald_dynamic::SharedObject],
-    global: &bald_resolve_types::Global,
+    global: &Global,
     retained_dsos: &[DsoId],
 ) -> EffectiveDynamic {
     let definition = retained_dsos.iter().find_map(|&index| {
@@ -68,7 +68,7 @@ fn selected_metadata(
     });
     if let Some((dso, symbol)) = definition {
         return EffectiveDynamic {
-            source: bald_resolve_types::DynamicSource::provider(dso),
+            source: DynamicSource::provider(dso),
             sym_type: symbol.import_type(),
             size: symbol.size,
         };
@@ -85,7 +85,7 @@ fn selected_metadata(
         })
         .unwrap_or_else(|| global.unresolved_type());
     EffectiveDynamic {
-        source: bald_resolve_types::DynamicSource::UNRESOLVED,
+        source: DynamicSource::UNRESOLVED,
         sym_type,
         size: 0,
     }

@@ -3,7 +3,8 @@ use rustc_hash::FxHashMap;
 
 use bald_input_types::GlobalId;
 use bald_layout_dyn_select::EffectiveDynamic;
-use bald_resolve_types::{Definition, Resolution};
+use bald_layout_types::DynStringOffset;
+use bald_resolve_types::{Definition, DynamicSource, Resolution};
 
 /// Prove a dynamic-string subphase's final table length once. Callers then
 /// construct compact offsets without repeating this branch for every append.
@@ -18,6 +19,14 @@ pub fn validate_dynstr_growth(
     let final_size = final_size.with_context(|| format!("{phase} string table overflows usize"))?;
     u32::try_from(final_size).with_context(|| format!("{phase} string table exceeds 4 GiB"))?;
     Ok(())
+}
+
+/// Append `text` and its terminator to a string table.
+pub(crate) fn append_string(table: &mut Vec<u8>, text: &[u8]) -> DynStringOffset {
+    let offset = DynStringOffset::from_usize_unchecked(table.len());
+    table.extend_from_slice(text);
+    table.push(0);
+    offset
 }
 
 pub fn dynamic_metadata(
@@ -39,7 +48,7 @@ pub fn dynamic_metadata(
                 size,
             }),
             Definition::WeakUndef | Definition::DeferredUndef => Some(EffectiveDynamic {
-                source: bald_resolve_types::DynamicSource::UNRESOLVED,
+                source: DynamicSource::UNRESOLVED,
                 sym_type: global.unresolved_type(),
                 size: 0,
             }),

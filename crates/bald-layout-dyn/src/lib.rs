@@ -1,9 +1,9 @@
 //! Layout phase 2: dynamic symbol selection, relocation demand, and synthetic
 //! section sizing.
 
-use bald_layout_dyn_inputs::inputs;
-use bald_layout_dyn_inputs::relocations;
 mod sections;
+
+use bald_layout_dyn_inputs::{inputs, relocations};
 
 use anyhow::Result;
 
@@ -18,11 +18,7 @@ use bald_layout_dyn_select::SelectionOptions;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::Placement;
 use bald_layout_script_types::{EhFrames, OutSecs};
-use bald_layout_types::DynInfo;
-use bald_layout_types::GlobalSet;
-use bald_layout_types::GotTable;
-use bald_layout_types::IfuncSections;
-use bald_layout_types::IpltTable;
+use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, GotTable, IfuncSections, IpltTable};
 use bald_resolve_types::Resolution;
 
 use bald_layout_dyn_got::{IfuncRouting, configure_got_section, configure_ifunc_sections};
@@ -122,11 +118,11 @@ impl RelrPolicy {
 )]
 enum DynamicMetadataState {
     Disabled(GlobalSet),
-    Enabled(bald_layout_types::DynamicMetadata),
+    Enabled(DynamicMetadata),
 }
 
 impl DynamicMetadataState {
-    fn metadata(&self) -> Option<&bald_layout_types::DynamicMetadata> {
+    fn metadata(&self) -> Option<&DynamicMetadata> {
         match self {
             Self::Disabled(_) => None,
             Self::Enabled(metadata) => Some(metadata),
@@ -140,7 +136,7 @@ impl DynamicMetadataState {
         }
     }
 
-    fn into_metadata(self) -> Option<bald_layout_types::DynamicMetadata> {
+    fn into_metadata(self) -> Option<DynamicMetadata> {
         match self {
             Self::Disabled(_) => None,
             Self::Enabled(metadata) => Some(metadata),

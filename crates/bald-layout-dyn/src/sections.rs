@@ -3,24 +3,18 @@ use bald_elf::{
     SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH,
     SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
 };
+use bald_layout_dyn_got::IfuncRouting;
+use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::sym_size;
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::DynInfo;
-use bald_layout_types::DynamicLayout;
-use bald_layout_types::DynamicMetadata;
-use bald_layout_types::GlobalSet;
-use bald_layout_types::GotEntry;
-use bald_layout_types::GotTable;
-use bald_layout_types::GotTarget;
-use bald_layout_types::IpltTable;
-use bald_layout_types::PltSections;
+use bald_layout_types::{
+    DynInfo, DynamicLayout, DynamicMetadata, GlobalSet, GotEntry, GotTable, GotTarget, IpltTable,
+    PltSections,
+};
 use bald_resolve_types::{Definition, Resolution};
 
-use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini};
-
 use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
-use bald_layout_dyn_got::IfuncRouting;
 
 pub(super) struct DynamicSectionPlan {
     pub counts: DynamicRelocCounts,
@@ -94,12 +88,12 @@ pub(super) fn configure_dynamic_sections(
     } else {
         0
     };
+    let relacount = plan.counts.relative - relr_relative;
     let dynamic_reloc_count = (metadata.glob_dat.len() + metadata.copies.len()) as u64
         + tls_reloc_count
-        + (plan.counts.relative - relr_relative)
+        + relacount
         + irelative_count
         + plan.counts.symbolic;
-    let relacount = plan.counts.relative - relr_relative;
 
     let relocations = configure_dynamic_relocations(
         outsecs,
