@@ -2,12 +2,14 @@ use anyhow::Result;
 use bald_binary_read::{FixedRecord, read_u32_le};
 use bald_error::InternalErrorExt as _;
 use bald_macho::{
-    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_UNSIGNED, LC_UUID, S_THREAD_LOCAL_VARIABLES,
+    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_UNSIGNED, LC_UUID, RelocationInfo,
+    S_THREAD_LOCAL_VARIABLES,
 };
+use bald_macho_chain_encoding::Auth;
 use bald_macho_core::{MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase};
 use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, ObjectId, OutputSegmentId, SymbolId};
-use bald_macho_input::MachoObject;
+use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_loh::import_ord;
 use bald_macho_names::{NameId, ObjectNames};
 use rayon::prelude::*;
@@ -31,6 +33,52 @@ fn data_segment(
         OutputSegmentId::from_usize_unchecked(text_segment_index.index() + 1 + k),
         segment.vmaddr,
     ))
+}
+
+/// Where placed section `si` of object `oi` lands, when dyld fixes up
+/// pointers in it at all. Zero-fill holds none. Debug data is not slid at
+/// runtime: a debugger applies the slide itself, and ld64 emits no fixups
+/// for it. Fixing it up would also corrupt chained fixups, whose `next`
+/// counts 4-byte strides that DWARF's unaligned address fields cannot meet.
+#[inline]
+fn fixup_section_addr(
+    out_sections: &[OutSec],
+    placements: &MachoPlacements,
+    oi: usize,
+    si: usize,
+) -> Option<u64> {
+    let pl = placements.get(AtomId::from_indices_unchecked(oi, si))?;
+    let out = &out_sections[pl.out_sec.index()];
+    if out.zerofill || matches!(out.segname.as_str(), "__DWARF" | "__LLVM") {
+        return None;
+    }
+    Some(out.addr + pl.offset)
+}
+
+/// An 8-byte data pointer. An authenticated pointer is one too; what differs
+/// is that dyld signs it.
+#[inline]
+fn is_data_pointer(r: &RelocationInfo) -> bool {
+    matches!(
+        r.r_type(),
+        ARM64_RELOC_UNSIGNED | ARM64_RELOC_AUTHENTICATED_POINTER
+    ) && r.field_width() == 8
+}
+
+/// An authenticated pointer's signing scheme and addend, lifted from the
+/// INPUT's field: relocation has already replaced the output slot with the
+/// resolved address.
+#[inline]
+fn auth_and_addend(
+    obj: &MachoObject<'_>,
+    sec: &MachoSection,
+    r: &RelocationInfo,
+) -> Result<Option<(Auth, i64)>> {
+    if r.r_type() != ARM64_RELOC_AUTHENTICATED_POINTER {
+        return Ok(None);
+    }
+    let field = relocation_field(obj.section_bytes(sec), r.r_address as usize)?.u64_le::<0>();
+    Ok(Some(bald_macho_chain_encoding::decode_auth(field)))
 }
 
 /// Byte offset of the 16-byte payload of the LC_UUID load command.
@@ -90,12 +138,6 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                 let mut rebases = Vec::new();
                 let object_id = ObjectId::from_usize_unchecked(oi);
                 for (si, sec) in obj.sections.iter().enumerate() {
-                    let Some(pl) = placements.get(AtomId::from_indices_unchecked(oi, si)) else {
-                        continue;
-                    };
-                    if out_sections[pl.out_sec.index()].zerofill {
-                        continue;
-                    }
                     // A thread-local descriptor holds { thunk, key, offset }: the thunk
                     // is BOUND (to __tlv_bootstrap) and the offset is rewritten to a
                     // region-relative value after relocation — neither is a pointer
@@ -103,34 +145,15 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                     if sec.sect_type() == S_THREAD_LOCAL_VARIABLES {
                         continue;
                     }
-                    // Debug data is not slid at runtime: a debugger applies the
-                    // slide itself, and ld64 emits no fixups for it. Rebasing it
-                    // would also corrupt chained fixups, whose `next` counts 4-byte
-                    // strides that DWARF's unaligned address fields cannot meet.
-                    if matches!(
-                        out_sections[pl.out_sec.index()].segname.as_str(),
-                        "__DWARF" | "__LLVM"
-                    ) {
+                    let Some(out_addr) = fixup_section_addr(out_sections, placements, oi, si)
+                    else {
                         continue;
-                    }
-                    let out_addr = out_sections[pl.out_sec.index()].addr + pl.offset;
+                    };
                     for r in &sec.relocs {
-                        // An authenticated pointer is an 8-byte data pointer too;
-                        // what differs is that dyld signs it.
-                        let authed = r.r_type() == ARM64_RELOC_AUTHENTICATED_POINTER;
-                        if (r.r_type() != ARM64_RELOC_UNSIGNED && !authed) || r.field_width() != 8 {
+                        if !is_data_pointer(r) {
                             continue;
                         }
-                        // Lifted from the INPUT's field: relocation has already
-                        // replaced the output slot with the resolved address.
-                        let auth = if authed {
-                            let b = obj.section_bytes(sec);
-                            let at = r.r_address as usize;
-                            let f = relocation_field(b, at)?.u64_le::<0>();
-                            Some(bald_macho_chain_encoding::decode_auth(f).0)
-                        } else {
-                            None
-                        };
+                        let auth = auth_and_addend(obj, sec, r)?.map(|(auth, _)| auth);
                         if r.is_extern() {
                             let symbol_id = SymbolId::from_raw(r.symbolnum());
                             let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
@@ -202,41 +225,16 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                 let mut binds = Vec::new();
                 let object_id = ObjectId::from_usize_unchecked(oi);
                 for (si, sec) in obj.sections.iter().enumerate() {
-                    let Some(pl) = placements.get(AtomId::from_indices_unchecked(oi, si)) else {
+                    // Debug data is never fixed up at load time, though its
+                    // accelerator tables reach undefined symbols.
+                    let Some(out_addr) = fixup_section_addr(out_secs, placements, oi, si) else {
                         continue;
                     };
-                    if out_secs[pl.out_sec.index()].zerofill {
-                        continue;
-                    }
-                    // Debug data is never fixed up at load time; see
-                    // collect_rebases. Accelerator tables reach undefined symbols.
-                    if matches!(
-                        out_secs[pl.out_sec.index()].segname.as_str(),
-                        "__DWARF" | "__LLVM"
-                    ) {
-                        continue;
-                    }
-                    let out_addr = out_secs[pl.out_sec.index()].addr + pl.offset;
                     for r in &sec.relocs {
-                        // An authenticated pointer is an 8-byte data pointer too;
-                        // what differs is that dyld signs it.
-                        let authed = r.r_type() == ARM64_RELOC_AUTHENTICATED_POINTER;
-                        if (r.r_type() != ARM64_RELOC_UNSIGNED && !authed) || r.field_width() != 8 {
+                        if !is_data_pointer(r) || !r.is_extern() {
                             continue;
                         }
-                        if !r.is_extern() {
-                            continue;
-                        }
-                        // Lifted from the INPUT's field: relocation has already
-                        // replaced the output slot with the resolved address.
-                        let auth_and_addend = if authed {
-                            let b = obj.section_bytes(sec);
-                            let at = r.r_address as usize;
-                            let f = relocation_field(b, at)?.u64_le::<0>();
-                            Some(bald_macho_chain_encoding::decode_auth(f))
-                        } else {
-                            None
-                        };
+                        let auth_and_addend = auth_and_addend(obj, sec, r)?;
                         let symbol_id = SymbolId::from_raw(r.symbolnum());
                         let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
                         let Some(ord) = import_ord(obj, *r, name, imports) else {

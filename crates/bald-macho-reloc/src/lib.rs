@@ -8,15 +8,15 @@ use bald_macho::{
     ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12, ARM64_RELOC_PAGE21,
     ARM64_RELOC_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_SUBTRACTOR,
     ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, ARM64_RELOC_UNSIGNED,
-    X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED,
-    X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR,
-    X86_64_RELOC_TLV, X86_64_RELOC_UNSIGNED,
+    RelocationInfo, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD,
+    X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
+    X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_TLV, X86_64_RELOC_UNSIGNED,
 };
 use bald_macho_core::{
     Arch, Def, Imports, MachoPlacements, OutSec, Placement, check_i32, is_tlvp_reloc,
 };
 use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
-use bald_macho_input::MachoObject;
+use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_loh::{relocation_field, relocation_field32};
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{
@@ -36,6 +36,55 @@ pub struct RelocContext<'a> {
     pub sections: &'a bald_macho_reloc_target::SectionIndex<'a>,
 }
 
+impl<'a> RelocContext<'a> {
+    #[inline]
+    fn target_context(&self) -> RelocTargetContext<'a> {
+        RelocTargetContext {
+            out_secs: self.out_secs,
+            placements: self.placements,
+            objects: self.objects,
+            object_names: self.object_names,
+            globals: self.globals,
+            demangle: self.demangle,
+        }
+    }
+
+    #[inline]
+    fn symbol_name(&self, oi: ObjectId, symbol: SymbolId) -> NameId {
+        self.object_names.get(InputSymbolId::new(oi, symbol))
+    }
+
+    /// The name an external symbol binds to when it is undefined here and
+    /// one of the image's dylib imports.
+    #[inline]
+    fn import_name(&self, oi: ObjectId, symbol: SymbolId) -> Option<NameId> {
+        let sym = &self.objects[oi.index()].symbols[symbol.index()];
+        (!sym.is_defined_sect())
+            .then(|| self.symbol_name(oi, symbol))
+            .filter(|name| self.imports.names.contains(name))
+    }
+}
+
+/// The `(from, to)` addresses of a SUBTRACTOR pair. In `__eh_frame` the `to`
+/// end names the copy defined in its own object: an FDE describes the code
+/// beside it (see `own_reloc_target`).
+#[inline]
+fn subtractor_ends(
+    target_context: &RelocTargetContext<'_>,
+    oi: ObjectId,
+    sec: &MachoSection,
+    from: RelocationInfo,
+    to: RelocationInfo,
+) -> Result<(u64, u64)> {
+    let from = reloc_target(target_context, oi, from)?;
+    let to = if sec.sectname == "__eh_frame" {
+        own_reloc_target(target_context, oi, to)?
+    } else {
+        reloc_target(target_context, oi, to)?
+    };
+    Ok((from, to))
+}
+
 pub fn apply_relocs_arm64(
     out: &mut [u8],
     context: &RelocContext<'_>,
@@ -44,19 +93,9 @@ pub fn apply_relocs_arm64(
     pl: Placement,
 ) -> Result<()> {
     let out_secs = context.out_secs;
-    let placements = context.placements;
     let objects = context.objects;
-    let object_names = context.object_names;
-    let globals = context.globals;
     let imports = context.imports;
-    let target_context = RelocTargetContext {
-        out_secs,
-        placements,
-        objects,
-        object_names,
-        globals,
-        demangle: context.demangle,
-    };
+    let target_context = context.target_context();
     let obj = &objects[oi.index()];
     let sec = &obj.sections[si.index()];
     let out_base = out_secs[pl.out_sec.index()].offset as u64 + pl.offset;
@@ -84,12 +123,7 @@ pub fn apply_relocs_arm64(
             let r2 = *relocs
                 .get(idx + 1)
                 .context("ARM64_RELOC_SUBTRACTOR without its paired relocation")?;
-            let from = reloc_target(&target_context, oi, r)?;
-            let to = if sec.sectname == "__eh_frame" {
-                own_reloc_target(&target_context, oi, r2)?
-            } else {
-                reloc_target(&target_context, oi, r2)?
-            };
+            let (from, to) = subtractor_ends(&target_context, oi, sec, r, r2)?;
             let field = (out_base as i64 + r.r_address as i64) as usize;
             // The pair's addend lives IN the field. An FDE's pc_begin, for
             // one, is `func - .` against the section-start label, the field
@@ -112,14 +146,7 @@ pub fn apply_relocs_arm64(
         // through its GOT slot, and a bare 64-bit pointer is bound by dyld at
         // load time (leave the field holding just the addend).
         let external_symbol_id = r.is_extern().then(|| SymbolId::from_raw(r.symbolnum()));
-        let import_name = if let Some(symbol_id) = external_symbol_id {
-            let sym = &obj.symbols[symbol_id.index()];
-            (!sym.is_defined_sect())
-                .then(|| object_names.get(InputSymbolId::new(oi, symbol_id)))
-                .filter(|name| imports.names.contains(name))
-        } else {
-            None
-        };
+        let import_name = external_symbol_id.and_then(|symbol| context.import_name(oi, symbol));
         let import_target = match (import_name, rtype) {
             (Some(n), ARM64_RELOC_BRANCH26) => Some(imports.stub[&n]),
             (
@@ -141,7 +168,7 @@ pub fn apply_relocs_arm64(
         {
             imports
                 .objc_stub
-                .get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
+                .get(&context.symbol_name(oi, symbol_id))
                 .copied()
         } else {
             None
@@ -156,7 +183,7 @@ pub fn apply_relocs_arm64(
                 | ARM64_RELOC_GOT_LOAD_PAGEOFF12
                 | ARM64_RELOC_POINTER_TO_GOT => imports
                     .local_got
-                    .get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
+                    .get(&context.symbol_name(oi, symbol_id))
                     .copied(),
                 _ => None,
             }
@@ -170,7 +197,7 @@ pub fn apply_relocs_arm64(
         {
             imports
                 .tlv
-                .get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
+                .get(&context.symbol_name(oi, symbol_id))
                 .copied()
         } else {
             None
@@ -200,7 +227,7 @@ pub fn apply_relocs_arm64(
             }
             (context.sections).addr_in_object(
                 out_secs,
-                placements,
+                context.placements,
                 oi,
                 sym.n_value.wrapping_add(addend),
             )
@@ -329,19 +356,9 @@ pub fn apply_relocs_x86_64(
     pl: Placement,
 ) -> Result<()> {
     let out_secs = context.out_secs;
-    let placements = context.placements;
     let objects = context.objects;
-    let object_names = context.object_names;
-    let globals = context.globals;
     let imports = context.imports;
-    let target_context = RelocTargetContext {
-        out_secs,
-        placements,
-        objects,
-        object_names,
-        globals,
-        demangle: context.demangle,
-    };
+    let target_context = context.target_context();
     let obj = &objects[oi.index()];
     let sec = &obj.sections[si.index()];
     let out_base = out_secs[pl.out_sec.index()].offset as u64 + pl.offset;
@@ -360,12 +377,7 @@ pub fn apply_relocs_x86_64(
             let r2 = *relocs
                 .get(idx + 1)
                 .context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
-            let from = reloc_target(&target_context, oi, r)?;
-            let to = if sec.sectname == "__eh_frame" {
-                own_reloc_target(&target_context, oi, r2)?
-            } else {
-                reloc_target(&target_context, oi, r2)?
-            };
+            let (from, to) = subtractor_ends(&target_context, oi, sec, r, r2)?;
             let w = r.field_width();
             let mut output = relocation_field(out, field, w, &obj.name)?;
             let addend = output.read_signed();
@@ -378,14 +390,7 @@ pub fn apply_relocs_x86_64(
         // Imports: a call goes through a stub, a GOT load through a GOT slot,
         // a bare pointer is bound by dyld (left for the bind).
         let external_symbol_id = r.is_extern().then(|| SymbolId::from_raw(r.symbolnum()));
-        let import_name = if let Some(symbol_id) = external_symbol_id {
-            let sym = &obj.symbols[symbol_id.index()];
-            (!sym.is_defined_sect())
-                .then(|| object_names.get(InputSymbolId::new(oi, symbol_id)))
-                .filter(|name| imports.names.contains(name))
-        } else {
-            None
-        };
+        let import_name = external_symbol_id.and_then(|symbol| context.import_name(oi, symbol));
         let mut import_target = match (import_name, rtype) {
             (Some(n), X86_64_RELOC_BRANCH) => Some(imports.stub[&n]),
             (Some(n), X86_64_RELOC_GOT_LOAD | X86_64_RELOC_GOT) => Some(imports.got[&n]),
@@ -404,7 +409,7 @@ pub fn apply_relocs_x86_64(
         {
             import_target = imports
                 .local_got
-                .get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
+                .get(&context.symbol_name(oi, symbol_id))
                 .copied();
         }
         // TLV reference resolves to the descriptor's __thread_ptrs slot.
@@ -413,7 +418,7 @@ pub fn apply_relocs_x86_64(
         {
             import_target = imports
                 .tlv
-                .get(&object_names.get(InputSymbolId::new(oi, symbol_id)))
+                .get(&context.symbol_name(oi, symbol_id))
                 .copied();
         }
 
