@@ -277,8 +277,8 @@ impl Islands {
         (offsets, slots as usize)
     }
 
-    /// Open each thunk group before the input section at its boundary. A
-    /// binary search replaces the old per-placement walk over every island.
+    /// Open each thunk group before the input section at its boundary, found
+    /// by binary search rather than by walking every placement.
     pub fn apply(&self, bin: &mut Bin) {
         for section in &self.sections {
             let mut prefix = Vec::with_capacity(section.counts.len() + 1);

@@ -322,8 +322,8 @@ fn prepass_file<'link>(
             continue;
         }
         if comdat_mask.is_some_and(|m| m[shndx]) {
-            // Preserve the old ordering's executable-stack side effect even
-            // for the pathological case where the marker is a COMDAT loser.
+            // Record an executable-stack marker even in the pathological
+            // case where it is a COMDAT loser.
             // The flags gate makes real COMDAT data skip even this O(1)
             // cached-name lookup.
             if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {

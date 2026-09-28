@@ -58,8 +58,8 @@ pub(super) fn read<const GLOBAL: bool>(
                 let start = reader.pos;
                 let heap = if GLOBAL {
                     let heap = reader.i33()?;
-                    // Preserve the old scanner's five-byte negative s33
-                    // classification and its subsequent type-index checks.
+                    // A negative s33 spelled in five bytes is read as its low
+                    // 32 bits, a type index, so the type-index checks apply.
                     if reader.pos - start == 5 && heap < 0 {
                         i64::from(heap as u32)
                     } else {

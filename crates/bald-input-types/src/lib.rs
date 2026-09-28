@@ -211,8 +211,7 @@ pub struct GroupContent<'link> {
 }
 
 /// A relocation within one input file. The outer per-file table carries the
-/// file identity, keeping this hot scan result at the same two-word size as
-/// the old `(section, relocation)` tuple.
+/// file identity, keeping this hot scan result at two words.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SectionRelocationId {
@@ -254,7 +253,7 @@ const _: [(); std::mem::size_of::<(u32, u32)>()] = [(); std::mem::size_of::<Sect
 /// references are redirected to `representative`.
 ///
 /// A named record makes the direction impossible to reverse accidentally at
-/// the layout boundary while retaining the old four-word representation.
+/// the layout boundary; it is still four words.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SectionFold {

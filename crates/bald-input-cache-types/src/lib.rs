@@ -5,7 +5,7 @@ use bald_input_types::{DynamicSymbolId, SectionId, SymbolId, SymbolTableId};
 /// Per-file mapping from an input symbol to an output symbol-table entry.
 ///
 /// The output ID is generic because `.symtab` and `.dynsym` have distinct
-/// index spaces. Both instantiations retain the old two-word representation.
+/// index spaces. Both instantiations are two words.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SymbolSlot<OutputId> {
