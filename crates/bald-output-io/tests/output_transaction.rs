@@ -1,12 +1,14 @@
 use bald_output_io::{
     OutputMode, OutputTransaction, open_regular_output, write_artifact, write_file,
 };
+use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
-struct TestDirectory(std::path::PathBuf);
+struct TestDirectory(PathBuf);
 
 impl TestDirectory {
     fn new() -> Self {
@@ -15,18 +17,18 @@ impl TestDirectory {
             "bald-output-transaction-{}-{serial}",
             std::process::id()
         ));
-        std::fs::create_dir(&path).unwrap();
+        fs::create_dir(&path).unwrap();
         Self(path)
     }
 
-    fn path(&self, name: &str) -> std::path::PathBuf {
+    fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 }
 
 impl Drop for TestDirectory {
     fn drop(&mut self) {
-        let _cleanup_result = std::fs::remove_dir_all(&self.0);
+        let _cleanup_result = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -61,13 +63,13 @@ fn rollback_never_removes_a_replacement_inode() {
     let detached = directory.path("detached");
     let transaction = OutputTransaction::default();
     write_file(&output, b"partial", &transaction, OutputMode::Regular).unwrap();
-    std::fs::rename(&output, &detached).unwrap();
-    std::fs::write(&output, b"someone else's file").unwrap();
+    fs::rename(&output, &detached).unwrap();
+    fs::write(&output, b"someone else's file").unwrap();
 
     let error = transaction.rollback().unwrap_err().to_string();
     assert!(error.contains("different file"), "{error}");
-    assert_eq!(std::fs::read(&output).unwrap(), b"someone else's file");
-    assert_eq!(std::fs::read(&detached).unwrap(), b"partial");
+    assert_eq!(fs::read(&output).unwrap(), b"someone else's file");
+    assert_eq!(fs::read(&detached).unwrap(), b"partial");
 }
 
 #[test]
@@ -79,26 +81,26 @@ fn commit_keeps_the_finished_output() {
 
     transaction.commit();
     assert!(transaction.take_superseded().is_empty());
-    assert_eq!(std::fs::read(output).unwrap(), b"finished");
+    assert_eq!(fs::read(output).unwrap(), b"finished");
 }
 
 #[test]
 fn artifact_rollback_restores_an_existing_regular_file() {
     let directory = TestDirectory::new();
     let artifact = directory.path("report");
-    std::fs::write(&artifact, b"previous report").unwrap();
+    fs::write(&artifact, b"previous report").unwrap();
     let transaction = OutputTransaction::default();
     write_artifact(&artifact, b"new report", &transaction).unwrap();
 
     transaction.rollback().unwrap();
-    assert_eq!(std::fs::read(artifact).unwrap(), b"previous report");
+    assert_eq!(fs::read(artifact).unwrap(), b"previous report");
 }
 
 #[test]
 fn one_transaction_rejects_duplicate_artifact_paths_before_mutation() {
     let directory = TestDirectory::new();
     let artifact = directory.path("report");
-    std::fs::write(&artifact, b"previous report").unwrap();
+    fs::write(&artifact, b"previous report").unwrap();
     let transaction = OutputTransaction::default();
     write_artifact(&artifact, b"first report", &transaction).unwrap();
 
@@ -107,10 +109,23 @@ fn one_transaction_rejects_duplicate_artifact_paths_before_mutation() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("used more than once"), "{error}");
-    assert_eq!(std::fs::read(&artifact).unwrap(), b"first report");
+    assert_eq!(fs::read(&artifact).unwrap(), b"first report");
 
     transaction.rollback().unwrap();
-    assert_eq!(std::fs::read(artifact).unwrap(), b"previous report");
+    assert_eq!(fs::read(artifact).unwrap(), b"previous report");
+}
+
+/// Replaces an existing `mode` file at `output` with an executable
+/// `replacement` inside a fresh transaction.
+#[cfg(unix)]
+fn replace_existing(output: &Path, mode: u32, replacement: &[u8]) -> OutputTransaction {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::write(output, b"previous").unwrap();
+    fs::set_permissions(output, fs::Permissions::from_mode(mode)).unwrap();
+    let transaction = OutputTransaction::default();
+    write_file(output, replacement, &transaction, OutputMode::Executable).unwrap();
+    transaction
 }
 
 #[cfg(unix)]
@@ -120,21 +135,12 @@ fn rollback_restores_an_output_renamed_aside() {
 
     let directory = TestDirectory::new();
     let output = directory.path("output");
-    std::fs::write(&output, b"previous").unwrap();
-    std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let transaction = OutputTransaction::default();
-    write_file(
-        &output,
-        b"replacement",
-        &transaction,
-        OutputMode::Executable,
-    )
-    .unwrap();
+    let transaction = replace_existing(&output, 0o644, b"replacement");
 
     transaction.rollback().unwrap();
-    assert_eq!(std::fs::read(&output).unwrap(), b"previous");
+    assert_eq!(fs::read(&output).unwrap(), b"previous");
     assert_eq!(
-        std::fs::metadata(output).unwrap().permissions().mode() & 0o777,
+        fs::metadata(output).unwrap().permissions().mode() & 0o777,
         0o644
     );
 }
@@ -142,20 +148,9 @@ fn rollback_restores_an_output_renamed_aside() {
 #[cfg(unix)]
 #[test]
 fn rollback_removes_a_reused_output_inode() {
-    use std::os::unix::fs::PermissionsExt;
-
     let directory = TestDirectory::new();
     let output = directory.path("output");
-    std::fs::write(&output, b"previous").unwrap();
-    std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let transaction = OutputTransaction::default();
-    write_file(
-        &output,
-        b"partial replacement",
-        &transaction,
-        OutputMode::Executable,
-    )
-    .unwrap();
+    let transaction = replace_existing(&output, 0o755, b"partial replacement");
 
     transaction.rollback().unwrap();
     assert!(!output.exists());
@@ -164,25 +159,14 @@ fn rollback_removes_a_reused_output_inode() {
 #[cfg(unix)]
 #[test]
 fn commit_exposes_the_superseded_output_for_deferred_cleanup() {
-    use std::os::unix::fs::PermissionsExt;
-
     let directory = TestDirectory::new();
     let output = directory.path("output");
-    std::fs::write(&output, b"previous").unwrap();
-    std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let transaction = OutputTransaction::default();
-    write_file(
-        &output,
-        b"replacement",
-        &transaction,
-        OutputMode::Executable,
-    )
-    .unwrap();
+    let transaction = replace_existing(&output, 0o644, b"replacement");
 
     transaction.commit();
     let superseded = transaction.take_superseded();
     assert_eq!(superseded.len(), 1);
-    assert_eq!(std::fs::read(&output).unwrap(), b"replacement");
-    assert_eq!(std::fs::read(&superseded[0]).unwrap(), b"previous");
-    std::fs::remove_file(&superseded[0]).unwrap();
+    assert_eq!(fs::read(&output).unwrap(), b"replacement");
+    assert_eq!(fs::read(&superseded[0]).unwrap(), b"previous");
+    fs::remove_file(&superseded[0]).unwrap();
 }
