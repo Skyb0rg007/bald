@@ -1,5 +1,4 @@
-//! Mach-O relocation application for arm64 and x86-64, plus the
-//! address-resolution helpers the unwind and link crates share.
+//! Mach-O relocation application for arm64 and x86-64.
 
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
@@ -18,6 +17,7 @@ use bald_macho_core::{
 };
 use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
+use bald_macho_loh::{relocation_field, relocation_field32};
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{
     RelocTargetContext, own_reloc_target, reloc_target, section_in_addr,
@@ -35,8 +35,6 @@ pub struct RelocContext<'a> {
     pub demangle: bool,
     pub sections: &'a bald_macho_reloc_target::SectionIndex<'a>,
 }
-
-use bald_macho_loh::*;
 
 pub fn apply_relocs_arm64(
     out: &mut [u8],
@@ -61,28 +59,14 @@ pub fn apply_relocs_arm64(
     };
     let obj = &objects[oi.index()];
     let sec = &obj.sections[si.index()];
-    let in_addr = sec.addr;
     let out_base = out_secs[pl.out_sec.index()].offset as u64 + pl.offset;
     let out_addr = out_secs[pl.out_sec.index()].addr + pl.offset;
 
     // ARM64_RELOC_ADDEND carries an explicit addend for the *next* relocation.
     let mut pending_addend: i64 = 0;
 
-    // Process in FILE order — do not reverse.
-    //
-    // The array is emitted descending by address, and an earlier version
-    // reversed it to walk addresses upward. That silently broke every PAIRED
-    // relocation, because a pair's pseudo-entry comes first *in array order*,
-    // not at a lower address. A real rustc object has
-    //
-    //     [136] addr=0xe14c ADDEND(1560)
-    //     [137] addr=0xe14c PAGEOFF12     <- the entry the addend belongs to
-    //
-    // and after reversing, the PAGEOFF12 is seen before its ADDEND: the addend
-    // lands on whatever relocation follows, or is dropped. SUBTRACTOR/UNSIGNED
-    // pairs break the same way, which is how this surfaced — "SUBTRACTOR
-    // without its paired relocation" when such a pair sat at the end. Nothing
-    // else depends on address order: each relocation patches its own site.
+    // Process in FILE order: a pair's pseudo-entry (ADDEND, SUBTRACTOR)
+    // precedes its partner in array order, not by address.
     let relocs = &sec.relocs;
     let mut idx = 0;
     while idx < relocs.len() {
@@ -107,18 +91,9 @@ pub fn apply_relocs_arm64(
                 reloc_target(&target_context, oi, r2)?
             };
             let field = (out_base as i64 + r.r_address as i64) as usize;
-            // The pair's addend lives IN the field, and dropping it is not a
-            // rounding error — it is usually the whole distance. An FDE's
-            // pc_begin is `func - .`, which the assembler emits against the
-            // section-start label with the field holding -(offset of the field
-            // within the section):
-            //
-            //   SUBTRACTOR ltmp6 (0x3c8)  UNSIGNED ___rust_try (0x1a0)  field -0x168
-            //   value = (0x1a0 - 0x3c8) + (-0x168) = -0x390 = 0x1a0 - (0x3c8+0x168)
-            //
-            // Ignoring it left every FDE pointing at some other address: only
-            // 20 of 1406 pc_begin values in a Rust link landed on a function,
-            // against 1406 of 1406 for ld64.
+            // The pair's addend lives IN the field. An FDE's pc_begin, for
+            // one, is `func - .` against the section-start label, the field
+            // holding -(offset of the field within the section).
             let width = r.field_width();
             match width {
                 4 | 8 => {}
@@ -173,9 +148,6 @@ pub fn apply_relocs_arm64(
         };
         // A GOT-kind relocation against a symbol DEFINED in this image gets a
         // local GOT slot holding that symbol's address (see Imports::local_got).
-        // Without this the relocation resolved to the symbol itself, which is a
-        // different thing entirely: the consumer indirects through what it is
-        // given, so it read the symbol's first word instead of its address.
         let local_got_target = if import_target.is_none()
             && let Some(symbol_id) = external_symbol_id
         {
@@ -217,26 +189,27 @@ pub fn apply_relocs_arm64(
         let field = (out_base as i64 + r.r_address as i64) as usize;
         let p = out_addr + r.r_address as u64; // address of the field being patched
         // `symbol + addend` is resolved through the atom that actually holds
-        // the target, not by offsetting the symbol's own address. With
-        // sections cut into atoms those are different answers whenever the
-        // addend reaches past the symbol's piece — see `addr_in_object`. This
-        // has to cover EVERY relocation kind: an `adrp`/`add` pair carries its
-        // addend in ARM64_RELOC_ADDEND, so handling only UNSIGNED leaves the
-        // common case wrong.
+        // the target, not by offsetting the symbol's own address: with
+        // sections cut into atoms those differ whenever the addend reaches
+        // past the symbol's piece. This covers every relocation kind, whether
+        // the addend came from ARM64_RELOC_ADDEND or an UNSIGNED field.
+        let symbol_plus = |addend: u64| -> Option<u64> {
+            let sym = obj.symbols.get(external_symbol_id?.index())?;
+            if !sym.is_defined_sect() || (sym.is_weak_def() && sym.is_ext()) {
+                return None;
+            }
+            (context.sections).addr_in_object(
+                out_secs,
+                placements,
+                oi,
+                sym.n_value.wrapping_add(addend),
+            )
+        };
         let mut s = (target as i64 + addend) as u64;
         if addend != 0
-            && let Some(symbol_id) = external_symbol_id
-            && let Some(sym) = obj.symbols.get(symbol_id.index())
-            && sym.is_defined_sect()
-            && !(sym.is_weak_def() && sym.is_ext())
+            && let Some(a) = symbol_plus(addend as u64)
         {
-            let want = (sym.n_value as i64 + addend) as u64;
-            if let Some(a) = context
-                .sections
-                .addr_in_object(out_secs, placements, oi, want)
-            {
-                s = a;
-            }
+            s = a;
         }
 
         match rtype {
@@ -250,29 +223,11 @@ pub fn apply_relocs_arm64(
                 output.write(s.wrapping_add(addend as u64));
             }
             ARM64_RELOC_UNSIGNED => {
-                // The addend is IMPLICIT — Mach-O keeps it in the field, not
-                // in the relocation — and that is true of extern relocations
-                // too, which this used to treat as always zero.
-                //
-                // The assembler wrote `target's in-object address + addend`.
-                // Subtracting what the target was in the object leaves the
-                // addend, which is then added to the linked address. For a
-                // section-based relocation that baseline is the section's
-                // address; for a symbol it is the symbol's value.
-                //
-                // Losing it is not a rounding error. Swift class metadata
-                // stores its rodata pointer as `rodata + 2`, the low bit being
-                // SWIFT_CLASS_IS_SWIFT_MASK — the flag that tells the runtime
-                // this is a Swift class at all. Dropping the +2 left every
-                // Swift class looking like a plain Objective-C one:
-                // `type(of:)` reported the mangled ObjC name (`_TtC1r6Widget`
-                // instead of `Widget`) and every dynamic cast to a protocol
-                // returned nil, with no diagnostic anywhere.
-                // The two relocation kinds store it differently. A SECTION
-                // based one holds the target's in-object ADDRESS, so the
-                // section's own address has to come off to leave the addend.
-                // An EXTERN one names a symbol and holds the addend on its
-                // own, with nothing to subtract.
+                // The addend is IMPLICIT, in the field (e.g. Swift class
+                // metadata's `rodata + 2` flag bit). An extern relocation's
+                // field holds just the addend; a section-based one holds the
+                // target's in-object ADDRESS, so the section's address comes
+                // off to leave the addend.
                 let baseline = if r.is_extern() {
                     0
                 } else {
@@ -280,22 +235,11 @@ pub fn apply_relocs_arm64(
                 };
                 let mut output = relocation_field(out, field, r.field_width(), &obj.name)?;
                 let implicit = output.read().wrapping_sub(baseline);
-                // Same rule as above, for the addend UNSIGNED keeps in its
-                // field rather than in a companion relocation.
                 let mut v = s.wrapping_add(implicit);
                 if implicit != 0
-                    && let Some(symbol_id) = external_symbol_id
-                    && let Some(sym) = obj.symbols.get(symbol_id.index())
-                    && sym.is_defined_sect()
-                    && !(sym.is_weak_def() && sym.is_ext())
+                    && let Some(a) = symbol_plus(implicit)
                 {
-                    let want = sym.n_value.wrapping_add(implicit);
-                    if let Some(a) = context
-                        .sections
-                        .addr_in_object(out_secs, placements, oi, want)
-                    {
-                        v = a;
-                    }
+                    v = a;
                 }
                 output.write(v);
             }
@@ -334,18 +278,8 @@ pub fn apply_relocs_arm64(
                 // access size. An ADD immediate counts bytes and is left alone.
                 //
                 // For the integer forms the shift is the size field alone. The
-                // SIMD&FP forms (V, bit 26) extend it with opc<1> (bit 23):
-                // a 128-bit `ldr q` encodes size = 00 with opc<1> = 1, so
-                // reading the size field on its own yields a shift of 0 and the
-                // byte offset is written unscaled — the hardware then multiplies
-                // it by 16. That put a 16-byte-aligned constant load 15/16ths of
-                // the way past its target, landing in whatever follows:
-                //
-                //   ldr q0, [x8, #0x5d00]   for a literal at page + 0x5d0
-                //
-                // which read a hole between __unwind_info and __DATA as if it
-                // were a vector constant, so `(0..5).map(|x| x * x)` collected
-                // [0, 0, 0, 0, 16].
+                // SIMD&FP forms (V, bit 26) extend it with opc<1> (bit 23): a
+                // 128-bit `ldr q` encodes size = 00 with opc<1> = 1.
                 let is_ldst = (insn & 0x3b00_0000) == 0x3900_0000;
                 let scaled = if is_ldst {
                     let size = (insn >> 30) & 3;
@@ -382,7 +316,6 @@ pub fn apply_relocs_arm64(
                 )));
             }
         }
-        let _ = in_addr;
         idx += 1;
     }
     Ok(())
@@ -547,44 +480,4 @@ pub fn apply_relocs_x86_64(
         idx += 1;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn far_direct_address_uses_adrp_add() {
-        let pc = 0x1_0000_0400;
-        let target = 0x1_0030_0abc;
-        assert!(encode_adr(pc, target, 8).is_none());
-        let (adrp, add) = encode_adrp_add(pc, target, 8).unwrap();
-        assert_eq!(
-            adrp_page(adrp, pc).unwrap() + u64::from((add >> 10) & 0xfff),
-            target
-        );
-        assert_eq!(adrp & 31, 8);
-        assert_eq!((add >> 5) & 31, 8);
-        assert_eq!(add & 31, 8);
-    }
-
-    #[test]
-    fn mismatched_adrp_add_registers_are_not_relaxed() {
-        let adrp_x10 = 0x9000_000a;
-        let add_x8_x10 = 0x9100_0000 | (10 << 5) | 8;
-        assert!(adrp_add_target(adrp_x10, 0x1_0000_0000, add_x8_x10).is_none());
-
-        let store_w0_x8 = 0xb900_0100;
-        let folded = fold_pageoff_into_memory(store_w0_x8, 0x1_0000_0004, false).unwrap();
-        assert_eq!((folded >> 10) & 0xfff, 1);
-    }
-
-    #[test]
-    fn relocation_fields_reject_truncated_output() {
-        let mut output = [0u8; 7];
-        let error = relocation_field(&mut output, 2, 8, "sample.o")
-            .err()
-            .unwrap();
-        assert!(error.to_string().contains("outside the output"), "{error}");
-    }
 }

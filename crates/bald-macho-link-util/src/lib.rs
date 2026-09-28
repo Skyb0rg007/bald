@@ -8,7 +8,7 @@ use bald_macho_core::{MachoPlacements, OutSec, SegOut};
 use bald_macho_dyld::{Bind, Rebase};
 use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, ObjectId, OutputSegmentId, SymbolId};
 use bald_macho_input::MachoObject;
-use bald_macho_loh::{import_ord, reloc_is_import};
+use bald_macho_loh::import_ord;
 use bald_macho_names::{NameId, ObjectNames};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -134,7 +134,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
                         if r.is_extern() {
                             let symbol_id = SymbolId::from_raw(r.symbolnum());
                             let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
-                            if reloc_is_import(obj, *r, name, imports) {
+                            if import_ord(obj, *r, name, imports).is_some() {
                                 continue; // bound, not rebased
                             }
                         }

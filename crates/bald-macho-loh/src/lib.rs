@@ -1,5 +1,5 @@
-//! Mach-O relocation application for arm64 and x86-64, plus the
-//! address-resolution helpers the unwind and link crates share.
+//! ARM64 linker-optimization-hint relaxation, plus the relocation-field and
+//! instruction helpers the relocation and link crates share.
 
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
@@ -43,22 +43,10 @@ pub fn relocation_field32<'a>(
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct HintLocation {
-    pub field: usize,
-    pub pc: u64,
-    pub section: InputSectionId,
-}
-
-const _: [(); std::mem::size_of::<(usize, u64, InputSectionId)>()] =
-    [(); std::mem::size_of::<HintLocation>()];
-
-pub fn reloc_is_import(
-    obj: &MachoObject,
-    r: RelocationInfo,
-    name: NameId,
-    imports: &FxHashMap<NameId, DylibOrdinal>,
-) -> bool {
-    import_ord(obj, r, name, imports).is_some()
+struct HintLocation {
+    field: usize,
+    pc: u64,
+    section: InputSectionId,
 }
 
 /// The dylib ordinal for an extern relocation targeting an import, if any.
@@ -82,7 +70,7 @@ pub fn import_ord(
 /// An object's code sections as `(start, end, index)`, by start address.
 /// Code sections never overlap, and dead stripping splits an object into a
 /// section per function, so hints find theirs by binary search.
-pub fn code_ranges(object: &MachoObject) -> Vec<(u64, u64, usize)> {
+fn code_ranges(object: &MachoObject) -> Vec<(u64, u64, usize)> {
     let mut ranges: Vec<_> = (object.sections.iter().enumerate())
         .filter(|(_, sec)| sec.is_code())
         .filter_map(|(si, sec)| Some((sec.addr, sec.addr.checked_add(sec.size)?, si)))
@@ -91,7 +79,7 @@ pub fn code_ranges(object: &MachoObject) -> Vec<(u64, u64, usize)> {
     ranges
 }
 
-pub fn loh_location(
+fn loh_location(
     out_len: usize,
     out_secs: &[OutSec],
     placements: &MachoPlacements,
@@ -137,7 +125,7 @@ pub fn loh_location(
     })
 }
 
-pub fn adrp_page(instruction: u32, pc: u64) -> Option<u64> {
+fn adrp_page(instruction: u32, pc: u64) -> Option<u64> {
     if instruction & 0x9f00_0000 != 0x9000_0000 {
         return None;
     }
@@ -145,7 +133,7 @@ pub fn adrp_page(instruction: u32, pc: u64) -> Option<u64> {
     Some(((pc & !0xfff) as i64).wrapping_add(pages << 12) as u64)
 }
 
-pub fn encode_adr(pc: u64, target: u64, register: u32) -> Option<u32> {
+fn encode_adr(pc: u64, target: u64, register: u32) -> Option<u32> {
     if register == 31 {
         return None;
     }
@@ -159,7 +147,7 @@ pub fn encode_adr(pc: u64, target: u64, register: u32) -> Option<u32> {
     ))
 }
 
-pub fn encode_adrp_add(pc: u64, target: u64, register: u32) -> Option<(u32, u32)> {
+fn encode_adrp_add(pc: u64, target: u64, register: u32) -> Option<(u32, u32)> {
     if register == 31 {
         return None;
     }
@@ -172,7 +160,7 @@ pub fn encode_adrp_add(pc: u64, target: u64, register: u32) -> Option<(u32, u32)
     Some((adrp, add))
 }
 
-pub fn output_location(
+fn output_location(
     out_len: usize,
     out_secs: &[OutSec],
     address: u64,
@@ -195,7 +183,7 @@ pub fn output_location(
     Some((field, section))
 }
 
-pub fn adrp_add_target(adrp: u32, adrp_pc: u64, add: u32) -> Option<(u32, u64)> {
+fn adrp_add_target(adrp: u32, adrp_pc: u64, add: u32) -> Option<(u32, u64)> {
     if add & 0xffc0_0000 != 0x9100_0000 {
         return None;
     }
@@ -207,7 +195,7 @@ pub fn adrp_add_target(adrp: u32, adrp_pc: u64, add: u32) -> Option<(u32, u64)> 
     Some((register, target))
 }
 
-pub fn relax_adrp_add(out: &mut [u8], adrp_field: usize, adrp_pc: u64, add_field: usize) -> bool {
+fn relax_adrp_add(out: &mut [u8], adrp_field: usize, adrp_pc: u64, add_field: usize) -> bool {
     let adrp = read32(out, adrp_field);
     let add = read32(out, add_field);
     let Some((register, target)) = adrp_add_target(adrp, adrp_pc, add) else {
@@ -221,7 +209,7 @@ pub fn relax_adrp_add(out: &mut [u8], adrp_field: usize, adrp_pc: u64, add_field
     true
 }
 
-pub fn relax_adrp_adrp(
+fn relax_adrp_adrp(
     out: &mut [u8],
     first_field: usize,
     first_pc: u64,
@@ -248,7 +236,7 @@ pub fn relax_adrp_adrp(
     true
 }
 
-pub fn literal_load(instruction: u32, pc: u64, target: u64) -> Option<u32> {
+fn literal_load(instruction: u32, pc: u64, target: u64) -> Option<u32> {
     let (scale, literal_opcode) = match instruction & 0xffc0_0000 {
         0xb940_0000 => (2, 0x1800_0000),
         0xf940_0000 => (3, 0x5800_0000),
@@ -265,7 +253,7 @@ pub fn literal_load(instruction: u32, pc: u64, target: u64) -> Option<u32> {
     Some(literal_opcode | (immediate << 5) | (instruction & 31))
 }
 
-pub fn fold_pageoff_into_memory(instruction: u32, target: u64, is_load: bool) -> Option<u32> {
+fn fold_pageoff_into_memory(instruction: u32, target: u64, is_load: bool) -> Option<u32> {
     let (scale, instruction_is_load) = match instruction & 0xffc0_0000 {
         0x3900_0000 => (0, false),
         0x3940_0000 | 0x3980_0000 | 0x39c0_0000 => (0, true),
@@ -299,7 +287,7 @@ pub fn fold_pageoff_into_memory(instruction: u32, target: u64, is_load: bool) ->
     Some((instruction & !(0xfff << 10)) | ((offset as u32 >> scale) << 10))
 }
 
-pub fn relax_adrp_ldr(
+fn relax_adrp_ldr(
     out: &mut [u8],
     adrp_field: usize,
     adrp_pc: u64,
@@ -322,7 +310,7 @@ pub fn relax_adrp_ldr(
     true
 }
 
-pub fn relax_adrp_add_memory(
+fn relax_adrp_add_memory(
     out: &mut [u8],
     adrp_field: usize,
     adrp_pc: u64,
@@ -354,7 +342,7 @@ pub fn relax_adrp_add_memory(
     true
 }
 
-pub fn got_target(
+fn got_target(
     out: &[u8],
     out_secs: &[OutSec],
     adrp: u32,
@@ -380,7 +368,7 @@ pub fn got_target(
     (target != 0).then_some((target_register, target))
 }
 
-pub fn relax_adrp_ldr_got(
+fn relax_adrp_ldr_got(
     out: &mut [u8],
     out_secs: &[OutSec],
     adrp_field: usize,
@@ -425,16 +413,14 @@ pub fn relax_adrp_ldr_got(
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct GotTail {
-    pub field: usize,
-    pub pc: u64,
-    pub is_load: bool,
+struct GotTail {
+    field: usize,
+    pc: u64,
+    is_load: bool,
 }
 
-const _: [(); std::mem::size_of::<(usize, u64, bool)>()] = [(); std::mem::size_of::<GotTail>()];
-
-/// Apply safe ARM64 linker optimization hints after ordinary relocations.
-/// Apply every object's hints. `parallel` requires that no folded atom be
+/// Apply every object's safe ARM64 linker optimization hints, after
+/// ordinary relocations. `parallel` requires that no folded atom be
 /// code: then each object's hints write only its own atoms' instructions
 /// (reading the finished GOT), so objects need no ordering between them.
 pub fn apply_optimization_hints_arm64(
@@ -489,6 +475,10 @@ fn apply_object(
         if first.section != second.section || second.pc <= first.pc {
             continue;
         }
+        let third = || {
+            loh_location(out.len(), out_secs, placements, &code, oi, hint.args[2])
+                .filter(|third| third.section == first.section && third.pc > second.pc)
+        };
         let changed = match hint.kind {
             LOH_ARM64_ADRP_ADRP => {
                 relax_adrp_adrp(out, first.field, first.pc, second.field, second.pc)
@@ -498,14 +488,9 @@ fn apply_object(
                 relax_adrp_ldr(out, first.field, first.pc, second.field, second.pc)
             }
             LOH_ARM64_ADRP_ADD_LDR | LOH_ARM64_ADRP_ADD_STR => {
-                let Some(third) =
-                    loh_location(out.len(), out_secs, placements, &code, oi, hint.args[2])
-                else {
+                let Some(third) = third() else {
                     continue;
                 };
-                if third.section != first.section || third.pc <= second.pc {
-                    continue;
-                }
                 relax_adrp_add_memory(
                     out,
                     first.field,
@@ -520,14 +505,10 @@ fn apply_object(
                 relax_adrp_ldr_got(out, out_secs, first.field, first.pc, second.field, None)
             }
             LOH_ARM64_ADRP_LDR_GOT_LDR | LOH_ARM64_ADRP_LDR_GOT_STR => {
-                let Some(third) =
-                    loh_location(out.len(), out_secs, placements, &code, oi, hint.args[2])
-                else {
+                let Some(third) = third() else {
                     continue;
                 };
-                if third.section != first.section || third.pc <= second.pc {
-                    continue;
-                }
+
                 relax_adrp_ldr_got(
                     out,
                     out_secs,
@@ -546,4 +527,44 @@ fn apply_object(
         applied += usize::from(changed);
     }
     applied
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn far_direct_address_uses_adrp_add() {
+        let pc = 0x1_0000_0400;
+        let target = 0x1_0030_0abc;
+        assert!(encode_adr(pc, target, 8).is_none());
+        let (adrp, add) = encode_adrp_add(pc, target, 8).unwrap();
+        assert_eq!(
+            adrp_page(adrp, pc).unwrap() + u64::from((add >> 10) & 0xfff),
+            target
+        );
+        assert_eq!(adrp & 31, 8);
+        assert_eq!((add >> 5) & 31, 8);
+        assert_eq!(add & 31, 8);
+    }
+
+    #[test]
+    fn mismatched_adrp_add_registers_are_not_relaxed() {
+        let adrp_x10 = 0x9000_000a;
+        let add_x8_x10 = 0x9100_0000 | (10 << 5) | 8;
+        assert!(adrp_add_target(adrp_x10, 0x1_0000_0000, add_x8_x10).is_none());
+
+        let store_w0_x8 = 0xb900_0100;
+        let folded = fold_pageoff_into_memory(store_w0_x8, 0x1_0000_0004, false).unwrap();
+        assert_eq!((folded >> 10) & 0xfff, 1);
+    }
+
+    #[test]
+    fn relocation_fields_reject_truncated_output() {
+        let mut output = [0u8; 7];
+        let error = relocation_field(&mut output, 2, 8, "sample.o")
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("outside the output"), "{error}");
+    }
 }

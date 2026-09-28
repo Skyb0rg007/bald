@@ -53,7 +53,8 @@ impl<'a> SectionIndex<'a> {
         }
     }
 
-    /// `addr_in_object`, by binary search.
+    /// Where `value`, an address in object `oi`'s own address space, lands in
+    /// the output, through the atom that holds it.
     pub fn addr_in_object(
         &self,
         out_secs: &[OutSec],
@@ -80,23 +81,6 @@ impl<'a> SectionIndex<'a> {
         let pl = placements.get(AtomId::new(oi, InputSectionId::from_usize_unchecked(si)))?;
         Some(out_secs[pl.out_sec.index()].addr + pl.offset + (value - start))
     }
-}
-
-pub fn addr_in_object(
-    out_secs: &[OutSec],
-    placements: &MachoPlacements,
-    objects: &[MachoObject],
-    oi: ObjectId,
-    value: u64,
-) -> Option<u64> {
-    let obj = objects.get(oi.index())?;
-    for (si, sec) in obj.sections.iter().enumerate() {
-        if sec.size > 0 && value >= sec.addr && value < sec.addr + sec.size {
-            let pl = placements.get(AtomId::new(oi, InputSectionId::from_usize_unchecked(si)))?;
-            return Some(out_secs[pl.out_sec.index()].addr + pl.offset + (value - sec.addr));
-        }
-    }
-    None
 }
 
 pub fn section_in_addr(objects: &[MachoObject], oi: ObjectId, r: RelocationInfo) -> u64 {
