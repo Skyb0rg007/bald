@@ -3,7 +3,6 @@
 use bald_test_support_base::elf_tools::readelf;
 use bald_test_support_base::elf_tools::sym_addr;
 use bald_test_support_base::fs::make_file_link;
-use bald_test_support_dynamic::elf_cross_dynamic::cross_link_command;
 use bald_test_support_elf::aarch64::*;
 use std::process::Command;
 
@@ -255,7 +254,7 @@ fn got_page_relative_loads_are_supported() {
     std::fs::create_dir_all(&driver).unwrap();
     make_file_link(env!("CARGO_BIN_EXE_bald"), driver.join("ld")).unwrap();
     let exe = t.path("gotpage.elf");
-    let out = cross_link_command(cc)
+    let out = Command::new(cc)
         .arg(format!("-B{}", driver.display()))
         .args(["-O1", "-fpie", "-pie", "-o"])
         .arg(&exe)

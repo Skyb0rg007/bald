@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::elf_core::run;
-use crate::elf_tools::readelf;
+use crate::elf_tools::readelf_stdout;
 
 /// The source for every RELR test: a program dense in R_*_RELATIVE relocs —
 /// an array of function pointers plus a parallel array of string-literal
@@ -30,12 +30,7 @@ pub fn relr_prereqs() -> bool {
 }
 
 pub fn readelf_dynamic(exe: &Path) -> String {
-    let out = Command::new(readelf())
-        .args(["-d", "-W"])
-        .arg(exe)
-        .output()
-        .expect("readelf -d");
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    readelf_stdout(&["-d", "-W"], exe)
 }
 
 /// Run under ASLR `n` times; every run must return `code`. A stray RELR bit
@@ -72,12 +67,7 @@ int main() {
 "#;
 
 pub fn readelf_sections(exe: &Path) -> String {
-    let o = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(exe)
-        .output()
-        .expect("readelf -S");
-    String::from_utf8_lossy(&o.stdout).into_owned()
+    readelf_stdout(&["-S", "-W"], exe)
 }
 
 /// The section-header line for `name` (readelf -SW), or "".

@@ -1,16 +1,10 @@
 use std::path::Path;
-use std::process::Command;
 
-use crate::elf_tools::readelf;
+use crate::elf_tools::readelf_stdout;
 
 /// The (address, size) of every PT_NOTE.
 pub fn note_segments(exe: &Path) -> Vec<(u64, u64)> {
-    let out = Command::new(readelf())
-        .args(["-lW"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout)
+    readelf_stdout(&["-lW"], exe)
         .lines()
         .filter_map(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
@@ -26,14 +20,9 @@ pub fn note_segments(exe: &Path) -> Vec<(u64, u64)> {
 
 /// The names in `.symtab` (not `.dynsym`), section symbols excluded.
 pub fn static_symbol_names(exe: &Path) -> Vec<String> {
-    let out = Command::new(readelf())
-        .args(["-sW"])
-        .arg(exe)
-        .output()
-        .unwrap();
     let mut names = Vec::new();
     let mut in_symtab = false;
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    for line in readelf_stdout(&["-sW"], exe).lines() {
         if line.contains("Symbol table '.symtab'") {
             in_symtab = true;
             continue;
@@ -65,12 +54,7 @@ pub fn crc32(data: &[u8]) -> u32 {
 
 /// The addresses in `__patchable_function_entries`, in file order.
 pub fn link_order_table(exe: &Path) -> Vec<u64> {
-    let out = Command::new(readelf())
-        .args(["-SW"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = readelf_stdout(&["-SW"], exe);
     let row = text
         .lines()
         .find(|l| l.contains("__patchable_function_entries"))

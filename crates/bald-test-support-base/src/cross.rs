@@ -1,17 +1,13 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use crate::elf_tools::available;
+
 /// Find a GNU cross compiler and one of the matching QEMU user emulators.
 pub fn gnu_and_qemu(
     gcc: &'static str,
     qemu_candidates: &[&'static str],
 ) -> Option<(&'static str, &'static str)> {
-    let available = |program: &str| {
-        Command::new(program)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
-    };
     let qemu = qemu_candidates
         .iter()
         .copied()

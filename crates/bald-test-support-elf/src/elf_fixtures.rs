@@ -1,7 +1,6 @@
 use std::path::Path;
-use std::process::Command;
 
-use crate::elf_tools::readelf;
+use crate::elf_tools::readelf_stdout;
 
 /// Freestanding flags: no libc, no PIC, no unwind tables.
 pub const PLAIN: &[&str] = &[
@@ -86,12 +85,7 @@ template <typename T> T tmax(T a, T b) { return a > b ? a : b; }
 "#;
 
 pub fn text_size(exe: &Path) -> u64 {
-    let out = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = readelf_stdout(&["-S", "-W"], exe);
     for line in text.lines() {
         if line.contains(" .text ") {
             let fields: Vec<&str> = line.split_whitespace().collect();

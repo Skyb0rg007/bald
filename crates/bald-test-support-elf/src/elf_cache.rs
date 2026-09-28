@@ -1,7 +1,7 @@
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
-use crate::elf_tools::readelf;
+use crate::elf_tools::readelf_stdout;
 
 pub fn relink_verdict(out: &Output) -> &'static str {
     let err = String::from_utf8_lossy(&out.stderr);
@@ -57,12 +57,7 @@ const char unused_blob[4096] = { 1 };";
 
 /// Addresses of the named symbols in the output, via readelf.
 pub fn sym_addrs(exe: &Path, names: &[&str]) -> Vec<u64> {
-    let out = Command::new(readelf())
-        .args(["-sW"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = readelf_stdout(&["-sW"], exe);
     names
         .iter()
         .map(|n| {

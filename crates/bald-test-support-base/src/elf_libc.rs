@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::elf_core::TestDir;
-use crate::elf_tools::readelf;
+use crate::elf_core::{TestDir, output_ok};
+use crate::elf_tools::readelf_stdout;
 use crate::fs::make_file_link;
 
 /// Real-libc tests: link against genuine musl libc.a (crt1/crti/libc/crtn).
@@ -24,12 +24,7 @@ pub fn link_with_musl(t: &TestDir, objs: &[&Path]) -> PathBuf {
     cmd.args(objs);
     cmd.args(["-L", MUSL_DIR, "-lc"]);
     cmd.arg(format!("{MUSL_DIR}/crtn.o"));
-    let out = cmd.output().expect("run bald");
-    assert!(
-        out.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    output_ok(&mut cmd, "bald");
     exe
 }
 
@@ -37,28 +32,19 @@ pub fn compile_musl(t: &TestDir, name: &str, source: &str) -> PathBuf {
     let src = t.path(name);
     std::fs::write(&src, source).unwrap();
     let obj = src.with_extension("o");
-    let out = Command::new("musl-gcc")
-        .args(["-c", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .expect("run musl-gcc");
-    assert!(
-        out.status.success(),
-        "musl-gcc failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("musl-gcc")
+            .args(["-c", "-o"])
+            .arg(&obj)
+            .arg(&src),
+        "musl-gcc",
     );
     obj
 }
 
 /// Number of FDEs in the output, read from .eh_frame_hdr's fde_count field.
 pub fn fde_count(exe: &Path) -> u32 {
-    let out = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = readelf_stdout(&["-S", "-W"], exe);
     for line in text.lines() {
         if line.contains(" .eh_frame_hdr ") {
             let fields: Vec<&str> = line.split_whitespace().collect();
@@ -94,12 +80,7 @@ pub fn link_glibc_static(t: &TestDir, obj: &Path, cxx: bool) -> PathBuf {
     cmd.args(["-lgcc", "-lgcc_eh", "-lc", "-lgcc", "-lgcc_eh"]);
     cmd.arg(format!("{GCC_DIR}/crtend.o"));
     cmd.arg(format!("{GLIBC_DIR}/crtn.o"));
-    let out = cmd.output().expect("run bald");
-    assert!(
-        out.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    output_ok(&mut cmd, "bald");
     exe
 }
 
@@ -129,18 +110,14 @@ pub fn dynamic_list_probe(t: &TestDir, library_flags: &[&str]) -> Option<i32> {
     .unwrap();
     let so = t.path("libdl_probe.so");
     let bdir = bald_as_ld(t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-fpic", "-O1", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .args(library_flags.iter().map(|f| format!("-Wl,{f}")))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .arg(format!("-B{}", bdir.display()))
+            .args(["-shared", "-fpic", "-O1", "-o"])
+            .arg(&so)
+            .arg(&libsrc)
+            .args(library_flags.iter().map(|f| format!("-Wl,{f}"))),
+        "gcc -shared",
     );
 
     let mainsrc = t.path("dlmain.c");
@@ -155,17 +132,13 @@ pub fn dynamic_list_probe(t: &TestDir, library_flags: &[&str]) -> Option<i32> {
     .unwrap();
     let exe = t.path("dlmain.out");
     let dir = t.dir.path().to_str().unwrap().to_string();
-    let out = Command::new("gcc")
-        .args(["-O1", "-Wl,--export-dynamic", "-o"])
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-ldl_probe"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-O1", "-Wl,--export-dynamic", "-o"])
+            .arg(&exe)
+            .arg(&mainsrc)
+            .args(["-L", &dir, "-ldl_probe"]),
+        "gcc",
     );
     Command::new(&exe)
         .env("LD_LIBRARY_PATH", &dir)
@@ -193,26 +166,21 @@ pub fn link_via_gcc(t: &TestDir, src_name: &str, source: &str, flags: &[&str]) -
     std::fs::write(&src, source).unwrap();
     let exe = t.path("out");
     let bdir = bald_as_ld(t);
-    let mut cmd = Command::new("gcc");
-    cmd.arg(format!("-B{}", bdir.display()));
-    cmd.args(flags).arg("-o").arg(&exe).arg(&src);
-    let out = cmd.output().unwrap();
-    assert!(
-        out.status.success(),
-        "gcc/bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .arg(format!("-B{}", bdir.display()))
+            .args(flags)
+            .arg("-o")
+            .arg(&exe)
+            .arg(&src),
+        "gcc/bald",
     );
     exe
 }
 
 pub fn gnu_stack_flags(exe: &Path) -> String {
-    let out = Command::new(readelf())
-        .args(["-l", "-W"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines()
+    readelf_stdout(&["-l", "-W"], exe)
+        .lines()
         .find(|l| l.contains("GNU_STACK"))
         .and_then(|l| {
             l.split_whitespace()
@@ -223,8 +191,7 @@ pub fn gnu_stack_flags(exe: &Path) -> String {
 }
 
 pub fn build_id_of(exe: &Path) -> Option<String> {
-    let out = Command::new(readelf()).arg("-n").arg(exe).output().unwrap();
-    String::from_utf8_lossy(&out.stdout)
+    readelf_stdout(&["-n"], exe)
         .lines()
         .find(|l| l.trim_start().starts_with("Build ID:"))
         .map(|l| l.split(':').nth(1).unwrap().trim().to_string())

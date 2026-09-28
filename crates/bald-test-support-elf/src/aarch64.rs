@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::elf_core::output_ok;
 use crate::elf_tools::readelf;
 
 pub fn tools() -> bool {
@@ -37,25 +38,21 @@ impl A {
         let s = self.path(name);
         std::fs::write(&s, src).unwrap();
         let o = s.with_extension("o");
-        let out = Command::new("clang")
-            .args([
-                "-target",
-                "aarch64-linux-gnu",
-                "-O1",
-                "-fno-pic",
-                "-ffreestanding",
-                "-fno-asynchronous-unwind-tables",
-                "-c",
-            ])
-            .arg(&s)
-            .arg("-o")
-            .arg(&o)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "clang: {}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("clang")
+                .args([
+                    "-target",
+                    "aarch64-linux-gnu",
+                    "-O1",
+                    "-fno-pic",
+                    "-ffreestanding",
+                    "-fno-asynchronous-unwind-tables",
+                    "-c",
+                ])
+                .arg(&s)
+                .arg("-o")
+                .arg(&o),
+            "clang",
         );
         o
     }

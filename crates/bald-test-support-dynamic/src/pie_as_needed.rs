@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::elf_core::{TestDir, elf_x86_64_host, run};
+use crate::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use crate::elf_libc::{bald_as_ld, glibc_static_available};
-use crate::elf_tools::readelf;
+use crate::elf_tools::readelf_stdout;
 
 pub struct AsNeeded {
     pub t: TestDir,
@@ -29,21 +29,17 @@ impl AsNeeded {
         let src = self.t.path(&format!("{name}.c"));
         let output = self.t.path(&format!("lib{name}.so"));
         std::fs::write(&src, source).unwrap();
-        let result = Command::new("gcc")
-            .args(["-shared", "-fpic", "-Wl,-soname"])
-            .arg(format!("lib{name}.so"))
-            .arg("-o")
-            .arg(&output)
-            .arg(&src)
-            .arg("-Wl,--no-as-needed")
-            .args(dependencies)
-            .arg("-Wl,-rpath,$ORIGIN")
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "building lib{name}.so failed:\n{}",
-            String::from_utf8_lossy(&result.stderr)
+        output_ok(
+            Command::new("gcc")
+                .args(["-shared", "-fpic", "-Wl,-soname"])
+                .arg(format!("lib{name}.so"))
+                .arg("-o")
+                .arg(&output)
+                .arg(&src)
+                .arg("-Wl,--no-as-needed")
+                .args(dependencies)
+                .arg("-Wl,-rpath,$ORIGIN"),
+            &format!("building lib{name}.so"),
         );
         output
     }
@@ -77,11 +73,9 @@ impl AsNeeded {
         for &(flag, input) in inputs {
             command.arg(format!("-Wl,{flag}")).arg(input);
         }
-        let result = command.arg("-Wl,-rpath,$ORIGIN").output().unwrap();
-        assert!(
-            result.status.success(),
-            "linking {name} failed:\n{}",
-            String::from_utf8_lossy(&result.stderr)
+        output_ok(
+            command.arg("-Wl,-rpath,$ORIGIN"),
+            &format!("linking {name}"),
         );
         output
     }
@@ -90,29 +84,20 @@ impl AsNeeded {
         let src = self.t.path(name);
         let object = src.with_extension("o");
         std::fs::write(&src, source).unwrap();
-        let result = Command::new("gcc")
-            .arg("-c")
-            .args(flags)
-            .arg("-o")
-            .arg(&object)
-            .arg(&src)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "building {name} failed:\n{}",
-            String::from_utf8_lossy(&result.stderr)
+        output_ok(
+            Command::new("gcc")
+                .arg("-c")
+                .args(flags)
+                .arg("-o")
+                .arg(&object)
+                .arg(&src),
+            &format!("building {name}"),
         );
         object
     }
 
     pub fn dynamic(&self, image: &Path) -> String {
-        let output = Command::new(readelf())
-            .args(["-dW", "--dyn-syms"])
-            .arg(image)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&output.stdout).into_owned()
+        readelf_stdout(&["-dW", "--dyn-syms"], image)
     }
 
     pub fn naked_reference(&self) -> PathBuf {

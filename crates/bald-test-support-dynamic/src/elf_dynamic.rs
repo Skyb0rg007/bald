@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::elf_core::TestDir;
+use crate::elf_core::{TestDir, output_ok};
 use crate::elf_libc::bald_as_ld;
+use crate::elf_tools::available;
 
 /// Build a shared library with bald (via gcc -B), returning its path.
 pub fn bald_shared_lib(
@@ -16,15 +17,14 @@ pub fn bald_shared_lib(
     std::fs::write(&libsrc, source).unwrap();
     let so = t.path(name);
     let bdir = bald_as_ld(t);
-    let mut cmd = Command::new("gcc");
-    cmd.arg(format!("-B{}", bdir.display()));
-    cmd.args(["-shared", "-fpic", "-o"]).arg(&so).arg(&libsrc);
-    cmd.args(extra);
-    let out = cmd.output().unwrap();
-    assert!(
-        out.status.success(),
-        "bald -shared failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .arg(format!("-B{}", bdir.display()))
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&so)
+            .arg(&libsrc)
+            .args(extra),
+        "bald -shared",
     );
     so
 }
@@ -50,13 +50,13 @@ int read_tunable(void) { return tunable; }      /* intra-library data ref */
     let presrc = t.path("pre.c");
     std::fs::write(&presrc, "int hook(void) { return 5; }\nint tunable = 20;\n").unwrap();
     let pre = t.path("libpre.so");
-    let out = Command::new("gcc")
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&pre)
-        .arg(&presrc)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&pre)
+            .arg(&presrc),
+        "gcc -shared",
+    );
 
     let mainsrc = t.path("main.c");
     std::fs::write(
@@ -66,17 +66,13 @@ int read_tunable(void) { return tunable; }      /* intra-library data ref */
     .unwrap();
     let dir = t.dir.path().to_str().unwrap().to_string();
     let exe = t.path("m.out");
-    let out = Command::new("gcc")
-        .arg("-o")
-        .arg(&exe)
-        .arg(&mainsrc)
-        .args(["-L", &dir, "-lhooked"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&mainsrc)
+            .args(["-L", &dir, "-lhooked"]),
+        "gcc",
     );
 
     let plain = Command::new(&exe)
@@ -97,11 +93,7 @@ int read_tunable(void) { return tunable; }      /* intra-library data ref */
 /// Is clang installed and is its gold LTO plugin (LLVMgold.so) present? Only
 /// then can we exercise the raw-bitcode LTO path.
 pub fn clang_llvmgold_available() -> bool {
-    let clang = Command::new("clang").arg("--version").output();
-    if !clang.map(|o| o.status.success()).unwrap_or(false) {
-        return false;
-    }
-    glob_first("/usr/lib/llvm-*/lib/LLVMgold.so").is_some()
+    available("clang") && glob_first("/usr/lib/llvm-*/lib/LLVMgold.so").is_some()
 }
 
 /// First path matching a single `*` glob in the parent directory, if any.

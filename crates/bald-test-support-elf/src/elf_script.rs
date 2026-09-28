@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::elf_tools::readelf;
+use crate::elf_tools::{readelf, readelf_stdout};
 
 /// The freestanding fixture the script tests link: a program with its own
 /// syscall stubs (no libc), several function and data sections, a table
@@ -92,17 +92,10 @@ pub fn section_table(exe: &Path) -> Vec<(String, u64, u64)> {
 }
 
 pub fn symbol_value(exe: &Path, want: &str) -> Option<u64> {
-    let out = Command::new(readelf())
-        .args(["-sW"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .find_map(|line| {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            (f.len() >= 8 && f.last() == Some(&want)).then(|| u64::from_str_radix(f[1], 16).ok())?
-        })
+    readelf_stdout(&["-sW"], exe).lines().find_map(|line| {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        (f.len() >= 8 && f.last() == Some(&want)).then(|| u64::from_str_radix(f[1], 16).ok())?
+    })
 }
 
 /// GNU ld (or any `ld` that reads the same scripts), for the differential
@@ -121,12 +114,7 @@ pub fn system_ld() -> Option<&'static str> {
 
 /// The LOAD segments of an image: (vaddr, paddr, filesz, memsz).
 pub fn load_segments(exe: &Path) -> Vec<(u64, u64, u64, u64)> {
-    let out = Command::new(readelf())
-        .args(["-lW"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout)
+    readelf_stdout(&["-lW"], exe)
         .lines()
         .filter_map(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
@@ -186,12 +174,7 @@ pub fn verify_emitted_relocs(exe: &Path) -> (usize, Vec<String>) {
     let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap_or(0);
     // Allocated sections, to map an address back to a file offset.
     let secs: Vec<(u64, u64, u64)> = {
-        let out = Command::new(readelf())
-            .args(["-SW"])
-            .arg(exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout)
+        readelf_stdout(&["-SW"], exe)
             .lines()
             .filter_map(|l| {
                 let l = l.trim_start().strip_prefix('[')?;
@@ -217,12 +200,7 @@ pub fn verify_emitted_relocs(exe: &Path) -> (usize, Vec<String>) {
         // Sign-extend a 4-byte field.
         Some(if n == 4 { x as i32 as i64 } else { x })
     };
-    let out = Command::new(readelf())
-        .args(["-rW"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = readelf_stdout(&["-rW"], exe);
     let (mut checked, mut bad) = (0usize, Vec::new());
     for line in text.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();

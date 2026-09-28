@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
-
 use std::process::Command;
+
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::available;
 
 pub fn llvm_tool(name: &str) -> Command {
     if cfg!(target_os = "macos") {
@@ -13,12 +15,8 @@ pub fn llvm_tool(name: &str) -> Command {
 }
 
 pub fn have_arm64_clang() -> bool {
-    // The `-` is the input (empty stdin); it must appear exactly ONCE. An
-    // earlier version passed it twice, so clang saw two inputs and failed
-    // with "cannot specify -o when generating multiple output files" — on
-    // every host, toolchain or not. That made this predicate constant-false
-    // and every Mach-O test below an unconditional skip-pass, which read in
-    // the test census as a missing cross toolchain.
+    // The `-` is the input (empty stdin); it must appear exactly once, or
+    // clang refuses `-o` with multiple inputs and every Mach-O test skips.
     let clang = Command::new("clang")
         .args([
             "-target",
@@ -32,8 +30,7 @@ pub fn have_arm64_clang() -> bool {
         ])
         .stdin(std::process::Stdio::null())
         .output();
-    // `.output()` is Ok as long as the process SPAWNED — for a tool that is
-    // present but failing, that is still a lie. Demand a successful exit.
+    // `.output()` is Ok as long as the process spawned; demand success.
     matches!(clang, Ok(o) if o.status.success())
 }
 
@@ -136,15 +133,7 @@ impl Md {
         o
     }
     pub fn link(&self, objs: &[&Path], extra: &[&str]) -> (PathBuf, std::process::Output) {
-        let exe = self.path("out.exe");
-        let out = Command::new(crate::bald_executable())
-            .arg("-o")
-            .arg(&exe)
-            .args(extra)
-            .args(objs)
-            .output()
-            .unwrap();
-        (exe, out)
+        self.link_to("out.exe", objs, extra)
     }
     /// Link a named output (e.g. a .dylib) with extra flags.
     pub fn link_to(
@@ -188,7 +177,7 @@ pub fn sdk_path() -> Option<String> {
 /// End of the highest-addressed segment: where a well-formed image stops.
 /// Anything past this is bytes no load command accounts for.
 pub fn last_segment_end(data: &[u8]) -> u64 {
-    let le32 = |o: usize| u32::from_le_bytes(data[o..o + 4].try_into().unwrap());
+    let le32 = |o: usize| le32(data, o);
     let le64 = |o: usize| u64::from_le_bytes(data[o..o + 8].try_into().unwrap());
     let ncmds = le32(16);
     let mut off = 32usize;
@@ -221,13 +210,9 @@ pub fn fixups_text(exe: &Path) -> String {
     {
         return String::from_utf8_lossy(&o.stdout).to_string();
     }
-    // No dyld_info (i.e. not a macOS host): fall back to llvm-objdump. The
-    // classic --bind/--rebase dumps read the LC_DYLD_INFO opcode streams and
-    // print NOTHING for a chained-fixups image — and chained fixups have been
-    // the default since a1ea974, so on Linux these dumps went silently empty
-    // and every fixup assertion failed for want of a decoder, not a fixup.
-    // --chained-fixups is the decoder for the current default; keep the
-    // classic pair for -no_fixup_chains images.
+    // No dyld_info (not a macOS host): fall back to llvm-objdump.
+    // --chained-fixups decodes the default encoding; the classic
+    // --bind/--rebase dumps cover -no_fixup_chains images.
     let mut t = String::new();
     for flag in ["--chained-fixups", "--dyld-info", "--bind", "--rebase"] {
         let o = llvm_tool("llvm-objdump")
@@ -259,40 +244,23 @@ pub fn exports_text(exe: &Path) -> String {
 }
 
 pub fn have_ld64() -> bool {
-    Command::new("ld64.lld-18")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-        || Command::new("ld64.lld")
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+    available("ld64.lld-18") || available("ld64.lld")
 }
 
 pub fn ld64() -> &'static str {
-    if Command::new("ld64.lld-18")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-    {
+    if available("ld64.lld-18") {
         "ld64.lld-18"
     } else {
         "ld64.lld"
     }
 }
 
-/// Disassembly with RAW operands.
+/// Disassembly with raw operands.
 ///
-/// `--no-symbolic-operands` matters: objdump prints a symbol NAME wherever the
-/// image has one, so once local symbols are emitted a resolved branch reads
-/// `bl _sq` instead of `bl 0x1000003a0`. These tests ask whether the
-/// relocation was applied, which is a question about the address; letting the
-/// answer depend on the symbol table made them fail the moment the symbol
-/// table got better. (scripts/difftest-macho.py passes the same flag, for the
-/// same reason.)
+/// `--no-symbolic-operands` matters: objdump prints a symbol name wherever the
+/// image has one, so a resolved branch would read `bl _sq` instead of
+/// `bl 0x1000003a0`. These tests ask whether the relocation was applied,
+/// which is a question about the address, not the symbol table.
 pub fn objdump_d(exe: &Path) -> String {
     let out = llvm_tool("llvm-objdump")
         .args(["--macho", "-d", "--no-symbolic-operands"])
@@ -335,17 +303,7 @@ pub fn be32(d: &[u8], off: usize) -> u32 {
 pub fn make_archive(t: &Md, archive: &str, members: &[(&str, &str)]) -> PathBuf {
     let objs: Vec<PathBuf> = members.iter().map(|(n, src)| t.cc(n, src)).collect();
     let path = t.path(archive);
-    let out = Command::new("ar")
-        .arg("rcs")
-        .arg(&path)
-        .args(&objs)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "ar: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    output_ok(Command::new("ar").arg("rcs").arg(&path).args(&objs), "ar");
     path
 }
 

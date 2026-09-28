@@ -1,12 +1,74 @@
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
-use crate::elf_core::TestDir;
+use crate::elf_core::{TestDir, output_ok};
 use crate::elf_libc::bald_as_ld;
+use crate::elf_tools::available;
 
-/// A cross-compiler command with the driver's own defaults. Ubuntu's AArch64
-/// GCC passes `--fix-cortex-a53-843419` to the linker, which Bald implements.
-pub fn cross_link_command(compiler: &str) -> Command {
-    Command::new(compiler)
+/// `<prefix>g++`, when it and the emulator (if one is named) are installed.
+fn cross_gxx(prefix: &str, qemu: &str) -> Option<String> {
+    let gxx = format!("{prefix}g++");
+    if !available(&gxx) {
+        eprintln!("skipping: {gxx} not available");
+        return None;
+    }
+    if !qemu.is_empty() && !available(qemu) {
+        eprintln!("skipping: {qemu} not available");
+        return None;
+    }
+    Some(gxx)
+}
+
+/// Write `source` to `src_name` and build it into `output` with `gxx`, bald
+/// standing in as `ld`: `gxx -B<bdir> <flags> -o <output> <source> <libs>`.
+fn cross_build(
+    t: &TestDir,
+    gxx: &str,
+    bdir: &Path,
+    (src_name, source): (&str, &str),
+    output: &str,
+    flags: &[&str],
+    libs: &[&str],
+) -> PathBuf {
+    let src = t.path(src_name);
+    std::fs::write(&src, source).unwrap();
+    let out = t.path(output);
+    output_ok(
+        Command::new(gxx)
+            .arg(format!("-B{}", bdir.display()))
+            .args(flags)
+            .arg("-o")
+            .arg(&out)
+            .arg(&src)
+            .args(libs),
+        &format!("{gxx} {output}"),
+    );
+    out
+}
+
+/// `-L<dir> -l<name> -Wl,-rpath,<dir>`
+fn lib_args(dir: &Path, name: &str) -> [String; 3] {
+    [
+        format!("-L{}", dir.display()),
+        format!("-l{name}"),
+        format!("-Wl,-rpath,{}", dir.display()),
+    ]
+}
+
+/// Run `exe` natively, or under `qemu` with the guest sysroot, with
+/// `LD_LIBRARY_PATH` set to `lib_dir`.
+fn run_emulated(qemu: &str, sysroot: &str, exe: &Path, lib_dir: &Path) -> Output {
+    let mut command = if qemu.is_empty() {
+        Command::new(exe)
+    } else {
+        let mut command = Command::new(qemu);
+        command.env("QEMU_LD_PREFIX", sysroot).arg(exe);
+        command
+    };
+    command
+        .env("LD_LIBRARY_PATH", lib_dir)
+        .output()
+        .expect("run linked program")
 }
 
 /// A C++ program that throws across a recursive call and catches by reference —
@@ -39,45 +101,21 @@ int main(){
 /// `DW.ref.*` exception slots, and (riscv64) the `R_RISCV_SET_ULEB128` /
 /// `R_RISCV_SUB_ULEB128` label differences in `.gcc_except_table`.
 pub fn cross_cxx_exceptions(prefix: &str, qemu: &str, sysroot: &str) {
-    let gxx = format!("{prefix}g++");
-    if Command::new(&gxx)
-        .arg("--version")
-        .output()
-        .map_or(true, |o| !o.status.success())
-    {
-        eprintln!("skipping: {gxx} not available");
+    let Some(gxx) = cross_gxx(prefix, qemu) else {
         return;
-    }
-    if Command::new(qemu)
-        .arg("--version")
-        .output()
-        .map_or(true, |o| !o.status.success())
-    {
-        eprintln!("skipping: {qemu} not available");
-        return;
-    }
+    };
     let t = TestDir::new();
-    let src = t.path("exc.cpp");
-    std::fs::write(&src, EXC_CPP).unwrap();
-    let exe = t.path("exc.out");
     let bdir = bald_as_ld(&t);
-    let out = cross_link_command(&gxx)
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{gxx} -> bald link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    let exe = cross_build(
+        &t,
+        &gxx,
+        &bdir,
+        ("exc.cpp", EXC_CPP),
+        "exc.out",
+        &["-O2"],
+        &[],
     );
-    let res = Command::new(qemu)
-        .env("QEMU_LD_PREFIX", sysroot)
-        .arg(&exe)
-        .output()
-        .expect("run under qemu");
+    let res = run_emulated(qemu, sysroot, &exe, t.dir.path());
     assert_eq!(
         String::from_utf8_lossy(&res.stdout),
         "score=3\n",
@@ -128,73 +166,31 @@ int main(){
 /// across the DSO boundary, both linked by bald, then run under an emulator
 /// (native when `prefix`/`qemu` are empty). Skips when tools are missing.
 pub fn cross_dso_polymorphism(prefix: &str, qemu: &str, sysroot: &str) {
-    let gxx = format!("{prefix}g++");
-    if Command::new(&gxx)
-        .arg("--version")
-        .output()
-        .map_or(true, |o| !o.status.success())
-    {
-        eprintln!("skipping: {gxx} not available");
+    let Some(gxx) = cross_gxx(prefix, qemu) else {
         return;
-    }
-    if !qemu.is_empty()
-        && Command::new(qemu)
-            .arg("--version")
-            .output()
-            .map_or(true, |o| !o.status.success())
-    {
-        eprintln!("skipping: {qemu} not available");
-        return;
-    }
+    };
     let t = TestDir::new();
     let bdir = bald_as_ld(&t);
-    let lib_src = t.path("dsolib.cpp");
-    std::fs::write(&lib_src, DSO_LIB_CPP).unwrap();
-    let so = t.path("libdso.so");
-    let out = cross_link_command(&gxx)
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-fPIC", "-shared", "-o"])
-        .arg(&so)
-        .arg(&lib_src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{gxx} shared-lib link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    let dir = t.dir.path();
+    cross_build(
+        &t,
+        &gxx,
+        &bdir,
+        ("dsolib.cpp", DSO_LIB_CPP),
+        "libdso.so",
+        &["-O2", "-fPIC", "-shared"],
+        &[],
     );
-
-    let main_src = t.path("dsomain.cpp");
-    std::fs::write(&main_src, DSO_MAIN_CPP).unwrap();
-    let exe = t.path("dso.out");
-    let out = cross_link_command(&gxx)
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-o"])
-        .arg(&exe)
-        .arg(&main_src)
-        .args(["-L", t.dir.path().to_str().unwrap(), "-ldso"])
-        .arg(format!("-Wl,-rpath,{}", t.dir.path().display()))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{gxx} executable link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    let exe = cross_build(
+        &t,
+        &gxx,
+        &bdir,
+        ("dsomain.cpp", DSO_MAIN_CPP),
+        "dso.out",
+        &["-O2"],
+        &lib_args(dir, "dso").each_ref().map(String::as_str),
     );
-
-    let res = if qemu.is_empty() {
-        Command::new(&exe)
-            .env("LD_LIBRARY_PATH", t.dir.path())
-            .output()
-            .expect("run native")
-    } else {
-        Command::new(qemu)
-            .env("QEMU_LD_PREFIX", sysroot)
-            .env("LD_LIBRARY_PATH", t.dir.path())
-            .arg(&exe)
-            .output()
-            .expect("run under qemu")
-    };
+    let res = run_emulated(qemu, sysroot, &exe, dir);
     assert_eq!(
         String::from_utf8_lossy(&res.stdout),
         "score=3\n",
@@ -211,78 +207,50 @@ pub fn cross_dso_polymorphism(prefix: &str, qemu: &str, sysroot: &str) {
 /// This is what verifies the CALL26 / CALL_PLT scan+apply keyed on
 /// interposable_gidx (a preemptible export, not just a cross-DSO import).
 pub fn interpose_intra_dso_call(prefix: &str, qemu: &str, sysroot: &str) {
-    let gxx = format!("{prefix}g++");
-    if Command::new(&gxx)
-        .arg("--version")
-        .output()
-        .map_or(true, |o| !o.status.success())
-    {
-        eprintln!("skipping: {gxx} not available");
+    let Some(gxx) = cross_gxx(prefix, qemu) else {
         return;
-    }
-    if !qemu.is_empty()
-        && Command::new(qemu)
-            .arg("--version")
-            .output()
-            .map_or(true, |o| !o.status.success())
-    {
-        eprintln!("skipping: {qemu} not available");
-        return;
-    }
+    };
     let t = TestDir::new();
     let bdir = bald_as_ld(&t);
     let dir = t.dir.path();
-    let build_so = |src_name: &str, src: &str, out: &str| {
-        let s = t.path(src_name);
-        std::fs::write(&s, src).unwrap();
-        let o = t.path(out);
-        let r = cross_link_command(&gxx)
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-O2", "-fPIC", "-shared", "-o"])
-            .arg(&o)
-            .arg(&s)
-            .output()
-            .unwrap();
-        assert!(
-            r.status.success(),
-            "{gxx} {out} failed:\n{}",
-            String::from_utf8_lossy(&r.stderr)
-        );
-        o
-    };
-    build_so(
-        "ilib.cpp",
-        "extern \"C\" int helper(int x){ return x + 1; }\n\
-         extern \"C\" int compute(int x){ return helper(x) * 10; }\n",
+    let shared = ["-O2", "-fPIC", "-shared"];
+    cross_build(
+        &t,
+        &gxx,
+        &bdir,
+        (
+            "ilib.cpp",
+            "extern \"C\" int helper(int x){ return x + 1; }\n\
+             extern \"C\" int compute(int x){ return helper(x) * 10; }\n",
+        ),
         "libimain.so",
+        &shared,
+        &[],
     );
-    let pre = build_so(
-        "ipre.cpp",
-        "extern \"C\" int helper(int x){ return x + 1000; }\n",
+    let pre = cross_build(
+        &t,
+        &gxx,
+        &bdir,
+        (
+            "ipre.cpp",
+            "extern \"C\" int helper(int x){ return x + 1000; }\n",
+        ),
         "libipre.so",
+        &shared,
+        &[],
     );
-
-    let main_src = t.path("imain.cpp");
-    std::fs::write(
-        &main_src,
-        "#include <cstdio>\nextern \"C\" int compute(int);\n\
-         int main(){ printf(\"r=%d\\n\", compute(5)); return 0; }\n",
-    )
-    .unwrap();
-    let exe = t.path("imain.out");
-    let r = cross_link_command(&gxx)
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-o"])
-        .arg(&exe)
-        .arg(&main_src)
-        .args(["-L", dir.to_str().unwrap(), "-limain"])
-        .arg(format!("-Wl,-rpath,{}", dir.display()))
-        .output()
-        .unwrap();
-    assert!(
-        r.status.success(),
-        "{gxx} exe failed:\n{}",
-        String::from_utf8_lossy(&r.stderr)
+    let exe = cross_build(
+        &t,
+        &gxx,
+        &bdir,
+        (
+            "imain.cpp",
+            "#include <cstdio>\nextern \"C\" int compute(int);\n\
+             int main(){ printf(\"r=%d\\n\", compute(5)); return 0; }\n",
+        ),
+        "imain.out",
+        &["-O2"],
+        &lib_args(dir, "imain").each_ref().map(String::as_str),
     );
 
     let run = |preload: bool| -> String {
@@ -321,83 +289,38 @@ pub fn interpose_intra_dso_call(prefix: &str, qemu: &str, sysroot: &str) {
 /// which happens if a stray RELRO section (`.preinit_array`) is ordered after
 /// `.got.plt`, stretching RELRO across it.
 pub fn nopie_dynamic_lazy_binding(prefix: &str, qemu: &str, sysroot: &str) {
-    let gxx = format!("{prefix}g++");
-    if Command::new(&gxx)
-        .arg("--version")
-        .output()
-        .map_or(true, |o| !o.status.success())
-    {
-        eprintln!("skipping: {gxx} not available");
+    let Some(gxx) = cross_gxx(prefix, qemu) else {
         return;
-    }
-    if !qemu.is_empty()
-        && Command::new(qemu)
-            .arg("--version")
-            .output()
-            .map_or(true, |o| !o.status.success())
-    {
-        eprintln!("skipping: {qemu} not available");
-        return;
-    }
+    };
     let t = TestDir::new();
     let bdir = bald_as_ld(&t);
     let dir = t.dir.path();
-    let lib_src = t.path("nplib.cpp");
-    std::fs::write(
-        &lib_src,
-        "extern \"C\" { int shared_val = 42; int add(int a,int b){ return a+b; } }\n",
-    )
-    .unwrap();
-    let so = t.path("libnp.so");
-    let r = cross_link_command(&gxx)
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-fPIC", "-shared", "-o"])
-        .arg(&so)
-        .arg(&lib_src)
-        .output()
-        .unwrap();
-    assert!(
-        r.status.success(),
-        "{gxx} shared-lib failed:\n{}",
-        String::from_utf8_lossy(&r.stderr)
+    cross_build(
+        &t,
+        &gxx,
+        &bdir,
+        (
+            "nplib.cpp",
+            "extern \"C\" { int shared_val = 42; int add(int a,int b){ return a+b; } }\n",
+        ),
+        "libnp.so",
+        &["-O2", "-fPIC", "-shared"],
+        &[],
     );
-
-    let main_src = t.path("npmain.cpp");
-    std::fs::write(
-        &main_src,
-        "#include <cstdio>\nextern \"C\" { extern int shared_val; int add(int,int); }\n\
-         int main(){ int r = add(shared_val, 58); printf(\"r=%d\\n\", r); return r==100?0:1; }\n",
-    )
-    .unwrap();
-    let exe = t.path("np.out");
-    let r = cross_link_command(&gxx)
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O2", "-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&main_src)
-        .args(["-L", dir.to_str().unwrap(), "-lnp"])
-        .arg(format!("-Wl,-rpath,{}", dir.display()))
-        .output()
-        .unwrap();
-    assert!(
-        r.status.success(),
-        "{gxx} -no-pie exe failed:\n{}",
-        String::from_utf8_lossy(&r.stderr)
+    let exe = cross_build(
+        &t,
+        &gxx,
+        &bdir,
+        (
+            "npmain.cpp",
+            "#include <cstdio>\nextern \"C\" { extern int shared_val; int add(int,int); }\n\
+             int main(){ int r = add(shared_val, 58); printf(\"r=%d\\n\", r); return r==100?0:1; }\n",
+        ),
+        "np.out",
+        &["-O2", "-no-pie"],
+        &lib_args(dir, "np").each_ref().map(String::as_str),
     );
-
-    let res = if qemu.is_empty() {
-        Command::new(&exe)
-            .env("LD_LIBRARY_PATH", dir)
-            .output()
-            .expect("run native")
-    } else {
-        Command::new(qemu)
-            .env("QEMU_LD_PREFIX", sysroot)
-            .env("LD_LIBRARY_PATH", dir)
-            .arg(&exe)
-            .output()
-            .expect("run under qemu")
-    };
+    let res = run_emulated(qemu, sysroot, &exe, dir);
     assert_eq!(
         String::from_utf8_lossy(&res.stdout),
         "r=100\n",

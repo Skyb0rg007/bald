@@ -1,22 +1,34 @@
 use std::path::Path;
 use std::process::Command;
 
+/// Does `program --version` run and succeed?
+pub fn available(program: &str) -> bool {
+    Command::new(program)
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
 /// GNU `readelf`, or LLVM's drop-in when GNU binutils are absent.
 pub fn readelf() -> &'static str {
     static PICK: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     PICK.get_or_init(|| {
-        let available = |program: &str| {
-            Command::new(program)
-                .arg("--version")
-                .output()
-                .is_ok_and(|output| output.status.success())
-        };
         if available("readelf") {
             "readelf"
         } else {
             "llvm-readelf"
         }
     })
+}
+
+/// The standard output of `readelf <args> <image>`.
+pub fn readelf_stdout(args: &[&str], image: &Path) -> String {
+    let output = Command::new(readelf())
+        .args(args)
+        .arg(image)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 /// Symbol address reported by `llvm-nm`.
@@ -32,12 +44,7 @@ pub fn sym_addr(exe: &Path, name: &str) -> u64 {
 /// Read bytes at a virtual address, mapping through the containing ELF
 /// `PROGBITS` section.
 pub fn read_at_va(exe: &Path, va: u64, len: usize) -> Vec<u8> {
-    let output = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
+    let text = readelf_stdout(&["-S", "-W"], exe);
     for line in text.lines() {
         let columns: Vec<&str> = line.split_whitespace().collect();
         if let Some(kind) = columns

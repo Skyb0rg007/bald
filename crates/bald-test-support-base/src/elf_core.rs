@@ -1,6 +1,18 @@
 use std::path::{Path, PathBuf};
-
 use std::process::{Command, Output};
+
+/// Run `command`, panicking with its stderr unless it succeeds.
+pub fn output_ok(command: &mut Command, what: &str) -> Output {
+    let output = command
+        .output()
+        .unwrap_or_else(|error| panic!("cannot run {what}: {error}"));
+    assert!(
+        output.status.success(),
+        "{what} failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
 
 /// Can this host assemble the x86-64 Linux ELF these tests are built from?
 ///
@@ -31,8 +43,7 @@ pub fn elf_x86_64_host() -> bool {
             .arg(d.path().join("probe.o"))
             .arg(&s)
             .output()
-            .map(|r| r.status.success())
-            .unwrap_or(false)
+            .is_ok_and(|r| r.status.success())
     })
 }
 
@@ -64,18 +75,14 @@ impl TestDir {
         let src = self.path(name);
         std::fs::write(&src, source).expect("write source");
         let obj = src.with_extension("o");
-        let out = Command::new("cc")
-            .arg("-c")
-            .args(extra_flags)
-            .arg("-o")
-            .arg(&obj)
-            .arg(&src)
-            .output()
-            .expect("run cc");
-        assert!(
-            out.status.success(),
-            "cc failed for {name}:\n{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("cc")
+                .arg("-c")
+                .args(extra_flags)
+                .arg("-o")
+                .arg(&obj)
+                .arg(&src),
+            &format!("cc for {name}"),
         );
         self.objects.push(obj.clone());
         obj
@@ -87,26 +94,22 @@ impl TestDir {
         let src = self.path(name);
         std::fs::write(&src, source).expect("write source");
         let obj = src.with_extension("o");
-        let out = Command::new("c++")
-            .args([
-                "-c",
-                "-ffreestanding",
-                "-fno-pic",
-                "-fno-exceptions",
-                "-fno-rtti",
-                "-fno-asynchronous-unwind-tables",
-                "-fno-threadsafe-statics",
-            ])
-            .args(extra_flags)
-            .arg("-o")
-            .arg(&obj)
-            .arg(&src)
-            .output()
-            .expect("run c++");
-        assert!(
-            out.status.success(),
-            "c++ failed for {name}:\n{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("c++")
+                .args([
+                    "-c",
+                    "-ffreestanding",
+                    "-fno-pic",
+                    "-fno-exceptions",
+                    "-fno-rtti",
+                    "-fno-asynchronous-unwind-tables",
+                    "-fno-threadsafe-statics",
+                ])
+                .args(extra_flags)
+                .arg("-o")
+                .arg(&obj)
+                .arg(&src),
+            &format!("c++ for {name}"),
         );
         self.objects.push(obj.clone());
         obj
@@ -123,16 +126,9 @@ impl TestDir {
     /// Create an archive from member objects and add it to the link line.
     pub fn archive(&mut self, name: &str, members: &[&Path], ar_flags: &str) -> PathBuf {
         let path = self.path(name);
-        let out = Command::new("ar")
-            .arg(ar_flags)
-            .arg(&path)
-            .args(members)
-            .output()
-            .expect("run ar");
-        assert!(
-            out.status.success(),
-            "ar failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
+        output_ok(
+            Command::new("ar").arg(ar_flags).arg(&path).args(members),
+            "ar",
         );
         self.objects.push(path.clone());
         path
