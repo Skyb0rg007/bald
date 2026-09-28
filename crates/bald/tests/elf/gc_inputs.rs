@@ -4,32 +4,97 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{available, readelf_stdout};
+use bald_test_support_elf::elf_cache::GC_FODDER;
 use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_elf::elf_harness::*;
-use std::{path::Path, process::Command};
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// bald must have exited normally, and not through a panic.
+#[track_caller]
+fn assert_no_crash(out: &Output, what: &str) {
+    let code = out.status.code();
+    assert!(
+        code.is_some() && code != Some(101),
+        "bald crashed on {what}: status={:?}\nstderr={}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Copies of `good` with each section header's `fields` (offset, width)
+/// overwritten with 0xff.
+fn smashed_section_headers(good: &[u8], fields: &[(usize, usize)]) -> Vec<Vec<u8>> {
+    let shoff = u64_at(good, 0x28) as usize;
+    let shentsize = u16_at(good, 0x3a) as usize;
+    let shnum = u16_at(good, 0x3c) as usize;
+    let mut variants = Vec::new();
+    for si in 0..shnum {
+        for &(field, width) in fields {
+            let at = shoff + si * shentsize + field;
+            if at + width <= good.len() {
+                let mut m = good.to_vec();
+                m[at..at + width].fill(0xff);
+                variants.push(m);
+            }
+        }
+    }
+    variants
+}
+
+fn u16_at(data: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes(data[at..at + 2].try_into().unwrap())
+}
+
+fn u32_at(data: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+}
+
+fn u64_at(data: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(data[at..at + 8].try_into().unwrap())
+}
+
+fn put_u16(data: &mut [u8], at: usize, value: u16) {
+    data[at..at + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+fn put_u32(data: &mut [u8], at: usize, value: u32) {
+    data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn put_u64(data: &mut [u8], at: usize, value: u64) {
+    data[at..at + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Link `inputs` into `out_name`: bald must refuse cleanly, saying `diagnostic`.
+#[track_caller]
+fn assert_rejected(t: &TestDir, label: &str, out_name: &str, inputs: &[&Path], diagnostic: &str) {
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-o"])
+        .arg(t.path(out_name))
+        .args(inputs)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && out.status.code() != Some(101) && stderr.contains(diagnostic),
+        "{label} was not cleanly rejected: status={:?}\nstderr={stderr}",
+        out.status
+    );
+}
 
 #[test]
 fn gc_sections_drops_unused_code() {
     if !x86_64_host() {
         return;
     }
-    let flags: Vec<&str> = PLAIN
-        .iter()
-        .copied()
-        .chain(["-ffunction-sections", "-fdata-sections"])
-        .collect();
-    let src = format!(
-        "{EXIT_HELPERS}
-int used(int x) {{ return x + 1; }}
-int unused_fn(int x) {{
-    volatile int big[512];
-    for (int i = 0; i < 512; i++) big[i] = x * i;
-    return big[7];
-}}
-const char unused_blob[4096] = {{ 1 }};
-void _start(void) {{ exit(used(41)); }}"
-    );
+    let flags = plain_with(&["-ffunction-sections", "-fdata-sections"]);
+    let src = format!("{EXIT_HELPERS}{GC_FODDER}\nvoid _start(void) {{ exit(used(41)); }}");
 
     let mut t1 = TestDir::new();
     t1.compile("m.c", &src, &flags);
@@ -78,9 +143,8 @@ _start:
     lea .Ldead_unique(%rip), %rax
     ret
 "#;
-    // Every fragment in a name whose contributors are all non-allocated
-    // (`.debug_str`) must survive GC even while the allocated merge group
-    // above is filtered.
+    // Non-allocated merge fragments all survive while the allocated ones
+    // are filtered.
     const NONALLOC: &str = r#"
 .section .debug_str,"MS",@progbits,1
     .asciz "DEBUG_MERGE_ONE_MUST_LIVE"
@@ -91,12 +155,10 @@ _start:
     kept.compile("merge.s", SOURCE, &[]);
     kept.compile("nonalloc.s", NONALLOC, &[]);
     let kept_exe = kept.link_ok(&[]);
-    let kept_bytes = std::fs::read(kept_exe).unwrap();
-    assert!(
-        kept_bytes
-            .windows(b"MERGE_UNIQUE_MUST_DIE".len())
-            .any(|w| w == b"MERGE_UNIQUE_MUST_DIE")
-    );
+    assert!(contains(
+        &std::fs::read(kept_exe).unwrap(),
+        b"MERGE_UNIQUE_MUST_DIE"
+    ));
 
     let mut gcd = TestDir::new();
     gcd.compile("merge.s", SOURCE, &[]);
@@ -104,22 +166,14 @@ _start:
     let gcd_exe = gcd.link_ok(&["--gc-sections"]);
     assert_eq!(run(&gcd_exe).status.code(), Some(b'M' as i32));
     let gcd_bytes = std::fs::read(gcd_exe).unwrap();
-    assert!(
-        gcd_bytes
-            .windows(b"MERGE_DUPLICATE_LIVES".len())
-            .any(|w| w == b"MERGE_DUPLICATE_LIVES")
-    );
-    assert!(
-        !gcd_bytes
-            .windows(b"MERGE_UNIQUE_MUST_DIE".len())
-            .any(|w| w == b"MERGE_UNIQUE_MUST_DIE")
-    );
+    assert!(contains(&gcd_bytes, b"MERGE_DUPLICATE_LIVES"));
+    assert!(!contains(&gcd_bytes, b"MERGE_UNIQUE_MUST_DIE"));
     for expected in [
         b"DEBUG_MERGE_ONE_MUST_LIVE".as_slice(),
         b"DEBUG_MERGE_TWO_MUST_LIVE".as_slice(),
     ] {
         assert!(
-            gcd_bytes.windows(expected.len()).any(|w| w == expected),
+            contains(&gcd_bytes, expected),
             "GC dropped non-allocated merge fragment {}",
             String::from_utf8_lossy(expected)
         );
@@ -155,12 +209,8 @@ _start:
     let exe = t.link_ok(&["--gc-sections"]);
     assert_eq!(run(&exe).status.code(), Some(42));
     let bytes = std::fs::read(exe).unwrap();
-    assert!(bytes.windows(8).any(|w| w == 42u64.to_le_bytes()));
-    assert!(
-        !bytes
-            .windows(8)
-            .any(|w| w == 0x1122_3344_5566_7788u64.to_le_bytes())
-    );
+    assert!(contains(&bytes, &42u64.to_le_bytes()));
+    assert!(!contains(&bytes, &0x1122_3344_5566_7788u64.to_le_bytes()));
 }
 
 #[test]
@@ -173,25 +223,18 @@ fn gc_sections_glibc_static_still_runs() {
         return;
     }
     let t = TestDir::new();
-    let src = t.path("g.c");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "g.c",
         "#include <stdio.h>\nint main(void){puts(\"gc ok\");return 4;}\n",
-    )
-    .unwrap();
+    );
     let exe = t.path("g.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-static", "-Wl,--gc-sections", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-static", "-Wl,--gc-sections", "-o"])
+            .arg(&exe)
+            .arg(&src),
+        "gcc/bald",
     );
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "gc ok\n");
@@ -203,46 +246,29 @@ fn rodata_gets_its_own_readonly_segment_after_text() {
     if !x86_64_host() {
         return;
     }
-    // .rodata must land in a dedicated read-only PT_LOAD placed *after* the
-    // executable segment — the conventional layout every production linker
-    // emits. Merging it into the leading metadata segment (before .text) is
-    // legal but makes valgrind/gdb reject the section mapping ("Can't make
-    // sense of .rodata section mapping"), breaking tools and test suites.
+    // .rodata in the leading metadata segment is legal, but valgrind and gdb
+    // reject that mapping; it gets its own read-only PT_LOAD after .text.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let src = t.path("ro.c");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "ro.c",
         "#include <stdio.h>\nconst char m[]=\"in-rodata\";\nint main(void){puts(m);return 0;}\n",
-    )
-    .unwrap();
+    );
     let exe = t.path("ro.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&src),
+        "gcc/bald",
     );
     assert_eq!(run(&exe).status.code(), Some(0));
 
-    // Parse readelf -l: which LOAD segment (by index) holds .rodata and .text,
-    // and each LOAD's flags.
-    let l = Command::new(readelf())
-        .args(["-lW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let txt = String::from_utf8_lossy(&l.stdout);
+    let txt = readelf_stdout(&["-lW"], &exe);
     // Segment index of a section, from the "Section to Segment mapping" block.
     let seg_of = |sec: &str| -> Option<usize> {
         let map = txt.split("Section to Segment mapping:").nth(1)?;
@@ -259,10 +285,7 @@ fn rodata_gets_its_own_readonly_segment_after_text() {
         rodata_seg > text_seg,
         ".rodata segment ({rodata_seg}) must come after .text ({text_seg})"
     );
-    // The .rodata segment must be read-only (no W, no E). Read its flags from
-    // the program-header table: LOAD lines in order; the Nth LOAD is segment
-    // whose "Section to Segment" index equals its position. Simpler: assert the
-    // .rodata segment carries neither .text (exec) nor .data (writable).
+    // Nor does it share one with writable data or the dynamic metadata.
     assert_ne!(
         seg_of(".data"),
         Some(rodata_seg),
@@ -275,12 +298,7 @@ fn rodata_gets_its_own_readonly_segment_after_text() {
     );
 
     // If valgrind is present, it must accept the section mapping cleanly.
-    if Command::new("valgrind")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-    {
+    if available("valgrind") {
         let v = Command::new("valgrind")
             .args(["--quiet"])
             .arg(&exe)
@@ -299,18 +317,16 @@ fn dynamic_link_against_libc_so() {
     if !x86_64_host() {
         return;
     }
-    // gcc -no-pie with bald as ld: PT_INTERP, DT_NEEDED, lazy PLT into the
-    // real libc.so.6, COPY relocations (stdin/stderr/environ — including the
-    // glibc alias set: __environ writes must land in our copy), GLOB_DAT,
-    // and canonical PLT pointer identity.
+    // PT_INTERP, DT_NEEDED, lazy PLT, COPY relocations (with glibc's
+    // environ/__environ aliases), GLOB_DAT and canonical PLT identity.
     if !glibc_static_available() {
         eprintln!("skipping: glibc not installed");
         return;
     }
     let t = TestDir::new();
-    let src = t.path("dyn.c");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "dyn.c",
         r#"
 #include <stdio.h>
 #include <stdlib.h>
@@ -328,21 +344,14 @@ int main(void) {
     return 33;
 }
 "#,
-    )
-    .unwrap();
+    );
     let exe = t.path("dyn.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-no-pie", "-o"])
+            .arg(&exe)
+            .arg(&src),
+        "gcc/bald",
     );
     let res = run(&exe);
     assert_eq!(
@@ -358,24 +367,16 @@ fn dynamic_nopie_cxx_exceptions() {
     if !x86_64_host() {
         return;
     }
-    // Regression: a -no-pie C++ link against the shared libstdc++. Here the
-    // CIE references the personality routine (`__gxx_personality_v0`) with a
-    // *direct* absolute relocation living inside .eh_frame — often the only
-    // reference to it in the whole link. bald's relocation scanner skipped
-    // .eh_frame wholesale, so the personality was never imported, got no
-    // canonical PLT, and the field was written as 0. A null personality makes
-    // the runtime unwinder run no landing pad, so every `catch` is silently
-    // missed and the program std::terminate()s. The static and PIE paths hid
-    // this (static resolves the personality directly; PIE routes it through a
-    // local DW.ref stub whose reloc lives in an ordinary data section).
+    // In a -no-pie link the CIE's absolute relocation in .eh_frame may be the
+    // only reference to the personality routine, which must still be imported.
     if !glibc_static_available() {
         eprintln!("skipping: glibc/g++ not available");
         return;
     }
     let t = TestDir::new();
-    let src = t.path("dexc.cpp");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "dexc.cpp",
         r#"
 #include <cstdio>
 #include <stdexcept>
@@ -387,21 +388,14 @@ int main() {
     return caught ? 44 : 1;
 }
 "#,
-    )
-    .unwrap();
+    );
     let exe = t.path("dexc.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-fno-pic", "-o"])
-        .arg(&exe)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "g++")
+            .args(["-no-pie", "-fno-pic", "-o"])
+            .arg(&exe)
+            .arg(&src),
+        "g++/bald",
     );
     let res = run(&exe);
     assert_eq!(
@@ -416,20 +410,16 @@ fn export_dynamic_dlopen_callback() {
     if !x86_64_host() {
         return;
     }
-    // -E / --export-dynamic: a plugin loaded with dlopen resolves an undefined
-    // symbol back into the main executable. That only works if bald put the
-    // executable's defined globals into .dynsym and hashed them into .gnu.hash
-    // (which programs like lua and python rely on for their C-module systems).
-    // The plugin .so is linked by the system toolchain so this isolates the
-    // test to bald's exported-symbol tables in the host executable.
+    // With -E a dlopened plugin (built by the system linker) resolves an
+    // undefined symbol against the executable's .dynsym and .gnu.hash.
     if !glibc_static_available() {
         eprintln!("skipping: glibc/gcc not available");
         return;
     }
     let t = TestDir::new();
-    let plugin_src = t.path("plugin.c");
-    std::fs::write(
-        &plugin_src,
+    let plugin_src = write_file(
+        &t,
+        "plugin.c",
         r#"
 #include <stdio.h>
 extern int host_value(int x);   /* defined in the executable, found via -E */
@@ -439,24 +429,19 @@ int plugin_run(void) {
     return r;
 }
 "#,
-    )
-    .unwrap();
+    );
     let plugin_so = t.path("plugin.so");
-    let out = Command::new("gcc")
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&plugin_so)
-        .arg(&plugin_src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&plugin_so)
+            .arg(&plugin_src),
+        "gcc",
     );
 
-    let host_src = t.path("host.c");
-    std::fs::write(
-        &host_src,
+    let host_src = write_file(
+        &t,
+        "host.c",
         format!(
             r#"
 #include <stdio.h>
@@ -475,22 +460,15 @@ int main(void) {{
 "#,
             plugin_so.display()
         ),
-    )
-    .unwrap();
+    );
     let exe = t.path("host.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-Wl,-E", "-o"])
-        .arg(&exe)
-        .arg(&host_src)
-        .arg("-ldl")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-Wl,-E", "-o"])
+            .arg(&exe)
+            .arg(&host_src)
+            .arg("-ldl"),
+        "gcc/bald",
     );
     let res = run(&exe);
     assert_eq!(
@@ -632,14 +610,9 @@ fn malformed_objects_are_rejected_without_crashing() {
     if !x86_64_host() {
         return;
     }
-    // A linker must reject corrupt input with a clean error, never a panic
-    // (exit 101), a signal (SIGSEGV/SIGABRT — including an abort from a
-    // multi-terabyte allocation driven by a bogus size field), or a hang.
-    // These mutations target the fields a fuzzer found could drive bald out of
-    // bounds: the symtab's first-global index (sh_info), a symbol's section
-    // index, a relocation's symbol index, and section/symtab sizes.
+    // Truncations and smashed section-header fields (sizes, offsets, links,
+    // sh_info) must be rejected without a panic or a signal.
     let mut t = TestDir::new();
-    // A real object with symbols and relocations to corrupt.
     let obj = t.compile(
         "victim.c",
         "extern int ext(int);\nint data[4];\nint f(int x){ return ext(x) + data[x&3]; }\n",
@@ -648,7 +621,6 @@ fn malformed_objects_are_rejected_without_crashing() {
     let good = std::fs::read(&obj).unwrap();
     assert_eq!(&good[..4], b"\x7fELF");
 
-    // Deterministic set of single-field corruptions plus generic truncations.
     let mut variants: Vec<Vec<u8>> = Vec::new();
     for cut in [
         64usize,
@@ -661,41 +633,16 @@ fn malformed_objects_are_rejected_without_crashing() {
             variants.push(good[..cut].to_vec());
         }
     }
-    // Walk the section headers and blow up size/link/info/offset fields with
-    // huge values — the ones that feed allocation and indexing.
-    let e_shoff = u64::from_le_bytes(good[0x28..0x30].try_into().unwrap()) as usize;
-    let e_shentsize = u16::from_le_bytes(good[0x3a..0x3c].try_into().unwrap()) as usize;
-    let e_shnum = u16::from_le_bytes(good[0x3c..0x3e].try_into().unwrap()) as usize;
-    for si in 0..e_shnum {
-        for (field, width) in [
-            (0x18usize, 8usize),
-            (0x20, 8),
-            (0x28, 4),
-            (0x2c, 4),
-            (0x38, 8),
-        ] {
-            let mut m = good.clone();
-            let at = e_shoff + si * e_shentsize + field;
-            if at + width <= m.len() {
-                for k in 0..width {
-                    m[at + k] = 0xff;
-                }
-                variants.push(m);
-            }
-        }
-    }
+    variants.extend(smashed_section_headers(
+        &good,
+        &[(0x18, 8), (0x20, 8), (0x28, 4), (0x2c, 4), (0x38, 8)],
+    ));
 
-    let bdir = bald_as_ld(&t); // reuse the temp dir for outputs
-    let _ = bdir;
     for (i, v) in variants.iter().enumerate() {
         let p = t.path(&format!("m{i}.o"));
         std::fs::write(&p, v).unwrap();
-        // Exercise both a plain link and a `-shared` link. `-shared` tolerates
-        // undefined symbols, so it carries a corrupt object past resolution and
-        // into layout/write — the path where a bogus section size (e.g. an
-        // sh_size of 0xffff_ffff_ffff_ffff) once overran the output image and
-        // panicked in the slice split. A plain link stops earlier at the
-        // undefined-symbol error, so it alone never reaches that code.
+        // -shared tolerates the undefined symbols, carrying the corruption on
+        // into layout and write.
         for extra in [&[][..], &["-shared"][..]] {
             let out = Command::new(env!("CARGO_BIN_EXE_bald"))
                 .arg("-o")
@@ -704,15 +651,10 @@ fn malformed_objects_are_rejected_without_crashing() {
                 .arg(&p)
                 .output()
                 .expect("run bald");
-            // Must have exited normally (Some(code)) — not killed by a signal —
-            // and not via a Rust panic (101). A clean rejection is a nonzero
-            // error code; a valid-enough variant may also link successfully.
-            let code = out.status.code();
-            assert!(
-                code.is_some() && code != Some(101),
-                "bald crashed on malformed input variant {i} (args {extra:?}): status={:?}\nstderr={}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr)
+            // A valid-enough variant may also link.
+            assert_no_crash(
+                &out,
+                &format!("malformed input variant {i} (args {extra:?})"),
             );
         }
     }
@@ -723,13 +665,7 @@ fn huge_section_size_is_rejected_without_crashing() {
     if !x86_64_host() {
         return;
     }
-    // Regression: a fuzzer found an object with a PROGBITS section whose
-    // sh_size is 0xffff_ffff_ffff_ffff. Under `-shared` (which tolerates the
-    // object's undefined symbols) that size flowed through layout — where the
-    // output-image total wrapped back to a finite value — and then drove the
-    // write-phase slice split with a job larger than the buffer, panicking in
-    // `split_at_mut`. Parsing now rejects any content-bearing section that
-    // extends past the file. This is the exact captured reproducer.
+    // A fuzzer's object with a PROGBITS sh_size of 0xffff_ffff_ffff_ffff.
     let obj = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/malformed_huge_section.o"
@@ -743,13 +679,7 @@ fn huge_section_size_is_rejected_without_crashing() {
             .arg(obj)
             .output()
             .expect("run bald");
-        let code = out.status.code();
-        assert!(
-            code.is_some() && code != Some(101),
-            "bald crashed on huge-section object (args {extra:?}): status={:?}\nstderr={}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_no_crash(&out, &format!("huge-section object (args {extra:?})"));
     }
 }
 
@@ -758,46 +688,38 @@ fn malformed_shared_object_is_rejected_without_crashing() {
     if !x86_64_host() {
         return;
     }
-    // A corrupt shared object on the link line must be rejected cleanly, not
-    // crash the DSO reader (its .dynamic/.dynsym/.gnu.version_d parsers index
-    // string tables and version records by fields a malformed file controls).
+    // The DSO reader indexes string tables and version records by fields a
+    // corrupt file controls.
     if !glibc_static_available() {
         eprintln!("skipping: glibc/gcc not available");
         return;
     }
     let t = TestDir::new();
-    let libsrc = t.path("vd.c");
-    std::fs::write(
-        &libsrc,
+    let libsrc = write_file(
+        &t,
+        "vd.c",
         "int pub(int x){return x+1;}\nint priv(int x){return x*2;}\n",
-    )
-    .unwrap();
-    let script = t.path("vd.map");
-    std::fs::write(&script, "V_1 {\n global: pub;\n local: *;\n};\n").unwrap();
+    );
+    let script = write_file(&t, "vd.map", "V_1 {\n global: pub;\n local: *;\n};\n");
     let so = t.path("libvd.so");
     // Build a versioned DSO (verdef / .gnu.version_d) with the system linker.
-    let out = Command::new("gcc")
-        .args(["-shared", "-fpic", "-o"])
-        .arg(&so)
-        .arg(&libsrc)
-        .arg(format!("-Wl,--version-script={}", script.display()))
-        .args(["-Wl,-soname,libvd.so"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fpic", "-o"])
+            .arg(&so)
+            .arg(&libsrc)
+            .arg(format!("-Wl,--version-script={}", script.display()))
+            .args(["-Wl,-soname,libvd.so"]),
+        "gcc -shared",
     );
     let good = std::fs::read(&so).unwrap();
 
     // A user object that references the DSO, so the DSO is actually parsed.
-    let usrc = t.path("u.c");
-    std::fs::write(
-        &usrc,
+    let usrc = write_file(
+        &t,
+        "u.c",
         "extern int pub(int);\nint main(void){return pub(1);}\n",
-    )
-    .unwrap();
+    );
     let uobj = t.path("u.o");
     Command::new("cc")
         .args(["-c", "-fpic", "-o"])
@@ -806,25 +728,11 @@ fn malformed_shared_object_is_rejected_without_crashing() {
         .output()
         .unwrap();
 
-    // Corrupt each section header's offset/size/link fields with huge values.
-    let e_shoff = u64::from_le_bytes(good[0x28..0x30].try_into().unwrap()) as usize;
-    let e_shentsize = u16::from_le_bytes(good[0x3a..0x3c].try_into().unwrap()) as usize;
-    let e_shnum = u16::from_le_bytes(good[0x3c..0x3e].try_into().unwrap()) as usize;
-    let mut variants: Vec<Vec<u8>> = vec![good[..good.len() / 2].to_vec()];
-    for si in 0..e_shnum {
-        for (field, width) in [(0x18usize, 8usize), (0x20, 8), (0x28, 4)] {
-            let mut m = good.clone();
-            let at = e_shoff + si * e_shentsize + field;
-            if at + width <= m.len() {
-                for k in 0..width {
-                    m[at + k] = 0xff;
-                }
-                variants.push(m);
-            }
-        }
-    }
-    let bdir = bald_as_ld(&t);
-    let _ = bdir;
+    let mut variants = vec![good[..good.len() / 2].to_vec()];
+    variants.extend(smashed_section_headers(
+        &good,
+        &[(0x18, 8), (0x20, 8), (0x28, 4)],
+    ));
     for (i, v) in variants.iter().enumerate() {
         let p = t.path(&format!("bad{i}.so"));
         std::fs::write(&p, v).unwrap();
@@ -835,13 +743,7 @@ fn malformed_shared_object_is_rejected_without_crashing() {
             .arg(&p)
             .output()
             .expect("run bald");
-        let code = out.status.code();
-        assert!(
-            code.is_some() && code != Some(101),
-            "bald crashed on malformed DSO variant {i}: status={:?}\nstderr={}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_no_crash(&out, &format!("malformed DSO variant {i}"));
     }
 }
 
@@ -857,36 +759,23 @@ fn elf_table_contract_violations_are_rejected() {
         ".text\n.globl _start\n_start:\n call probe@PLT\n mov %eax,%edi\n mov $60,%eax\n syscall\n",
         &[],
     );
-    let source = t.path("table-contract-provider.c");
-    std::fs::write(&source, "int probe(void) { return 7; }\n").unwrap();
+    let source = write_file(
+        &t,
+        "table-contract-provider.c",
+        "int probe(void) { return 7; }\n",
+    );
     let shared = t.path("libtable-contract.so");
-    let built = Command::new("cc")
-        .args(["-shared", "-fPIC", "-nostdlib", "-o"])
-        .arg(&shared)
-        .arg(&source)
-        .arg("-Wl,-soname,libtable-contract.so")
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "cc failed:\n{}",
-        String::from_utf8_lossy(&built.stderr)
+    output_ok(
+        Command::new("cc")
+            .args(["-shared", "-fPIC", "-nostdlib", "-o"])
+            .arg(&shared)
+            .arg(&source)
+            .arg("-Wl,-soname,libtable-contract.so"),
+        "cc",
     );
 
     let good = std::fs::read(&shared).unwrap();
     assert_eq!(&good[..4], b"\x7fELF");
-    let u16_at = |data: &[u8], at: usize| u16::from_le_bytes(data[at..at + 2].try_into().unwrap());
-    let u32_at = |data: &[u8], at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
-    let u64_at = |data: &[u8], at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
-    let put_u16 = |data: &mut [u8], at: usize, value: u16| {
-        data[at..at + 2].copy_from_slice(&value.to_le_bytes());
-    };
-    let put_u32 = |data: &mut [u8], at: usize, value: u32| {
-        data[at..at + 4].copy_from_slice(&value.to_le_bytes());
-    };
-    let put_u64 = |data: &mut [u8], at: usize, value: u64| {
-        data[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    };
 
     let shoff = u64_at(&good, 0x28) as usize;
     let shentsize = u16_at(&good, 0x3a) as usize;
@@ -963,38 +852,23 @@ fn elf_table_contract_violations_are_rejected() {
     );
     variants.push(("dynsym name offset", bad, "dynsym name offset"));
 
-    let good_link = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-o"])
-        .arg(t.path("table-contract-good.out"))
-        .arg(&consumer)
-        .arg(&shared)
-        .output()
-        .unwrap();
-    assert!(
-        good_link.status.success(),
-        "valid control link failed:\n{}",
-        String::from_utf8_lossy(&good_link.stderr)
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"])
+            .arg(t.path("table-contract-good.out"))
+            .arg(&consumer)
+            .arg(&shared),
+        "valid control link",
     );
 
     for (index, (label, bytes, diagnostic)) in variants.iter().enumerate() {
-        let path = t.path(&format!("table-contract-{index}.so"));
-        std::fs::write(&path, bytes).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-o"])
-            .arg(t.path(&format!("table-contract-{index}.out")))
-            .arg(&consumer)
-            .arg(&path)
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && out.status.code() != Some(101),
-            "{label} was not cleanly rejected: status={:?}\nstderr={stderr}",
-            out.status
-        );
-        assert!(
-            stderr.contains(diagnostic),
-            "{label} reported the wrong diagnostic:\n{stderr}"
+        let path = write_file(&t, &format!("table-contract-{index}.so"), bytes);
+        assert_rejected(
+            &t,
+            label,
+            &format!("table-contract-{index}.out"),
+            &[&consumer, &path],
+            diagnostic,
         );
     }
 
@@ -1004,18 +878,13 @@ fn elf_table_contract_violations_are_rejected() {
     for value in [0u16, 65] {
         let mut bad = object_good.clone();
         put_u16(&mut bad, 0x3a, value);
-        let path = t.path(&format!("bad-object-shentsize-{value}.o"));
-        std::fs::write(&path, bad).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-o"])
-            .arg(t.path(&format!("bad-object-shentsize-{value}.out")))
-            .arg(&path)
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && stderr.contains("section header entry size"),
-            "object e_shentsize={value} was not rejected correctly:\n{stderr}"
+        let path = write_file(&t, &format!("bad-object-shentsize-{value}.o"), bad);
+        assert_rejected(
+            &t,
+            &format!("object e_shentsize={value}"),
+            &format!("bad-object-shentsize-{value}.out"),
+            &[&path],
+            "section header entry size",
         );
     }
 
@@ -1071,19 +940,13 @@ fn elf_table_contract_violations_are_rejected() {
     ));
 
     for (index, (label, bytes, diagnostic)) in object_variants.iter().enumerate() {
-        let path = t.path(&format!("bad-object-string-{index}.o"));
-        std::fs::write(&path, bytes).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-o"])
-            .arg(t.path(&format!("bad-object-string-{index}.out")))
-            .arg(&path)
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && out.status.code() != Some(101) && stderr.contains(diagnostic),
-            "{label} was not cleanly rejected: status={:?}\nstderr={stderr}",
-            out.status
+        let path = write_file(&t, &format!("bad-object-string-{index}.o"), bytes);
+        assert_rejected(
+            &t,
+            label,
+            &format!("bad-object-string-{index}.out"),
+            &[&path],
+            diagnostic,
         );
     }
 
@@ -1106,22 +969,13 @@ fn elf_table_contract_violations_are_rejected() {
         .position(|bytes| bytes == b"\x7fELF")
         .expect("ELF archive member");
     put_u16(&mut archive_bytes, member_start + 0x3a, 0);
-    let bad_archive = t.path("libtable-contract-bad.a");
-    std::fs::write(&bad_archive, archive_bytes).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-o"])
-        .arg(t.path("bad-archive-shentsize.out"))
-        .arg(&archive_caller)
-        .arg(&bad_archive)
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success()
-            && out.status.code() != Some(101)
-            && stderr.contains("section header entry size"),
-        "archive-member e_shentsize was not rejected correctly: status={:?}\nstderr={stderr}",
-        out.status
+    let bad_archive = write_file(&t, "libtable-contract-bad.a", archive_bytes);
+    assert_rejected(
+        &t,
+        "archive-member e_shentsize",
+        "bad-archive-shentsize.out",
+        &[&archive_caller, &bad_archive],
+        "section header entry size",
     );
 }
 
@@ -1137,47 +991,28 @@ fn elf_version_graph_contract_violations_are_rejected() {
         ".text\n.globl _start\n_start:\n call version_probe@PLT\n mov %eax,%edi\n mov $60,%eax\n syscall\n",
         &[],
     );
-    std::fs::write(
-        t.path("version-graph-provider.c"),
+    let provider = write_file(
+        &t,
+        "version-graph-provider.c",
         "int version_probe(void) { return 11; }\n",
-    )
-    .unwrap();
-    std::fs::write(
-        t.path("version-graph.map"),
+    );
+    let map = write_file(
+        &t,
+        "version-graph.map",
         "VERSION_1 { global: version_probe; local: *; };\n",
-    )
-    .unwrap();
+    );
     let shared = t.path("libversion-graph.so");
-    let built = Command::new("cc")
-        .args(["-shared", "-fPIC", "-nostdlib", "-o"])
-        .arg(&shared)
-        .arg(t.path("version-graph-provider.c"))
-        .arg(format!(
-            "-Wl,--version-script={}",
-            t.path("version-graph.map").display()
-        ))
-        .arg("-Wl,-soname,libversion-graph.so")
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "cc failed:\n{}",
-        String::from_utf8_lossy(&built.stderr)
+    output_ok(
+        Command::new("cc")
+            .args(["-shared", "-fPIC", "-nostdlib", "-o"])
+            .arg(&shared)
+            .arg(&provider)
+            .arg(format!("-Wl,--version-script={}", map.display()))
+            .arg("-Wl,-soname,libversion-graph.so"),
+        "cc",
     );
 
     let good = std::fs::read(&shared).unwrap();
-    let u16_at = |data: &[u8], at: usize| u16::from_le_bytes(data[at..at + 2].try_into().unwrap());
-    let u32_at = |data: &[u8], at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
-    let u64_at = |data: &[u8], at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
-    let put_u16 = |data: &mut [u8], at: usize, value: u16| {
-        data[at..at + 2].copy_from_slice(&value.to_le_bytes());
-    };
-    let put_u32 = |data: &mut [u8], at: usize, value: u32| {
-        data[at..at + 4].copy_from_slice(&value.to_le_bytes());
-    };
-    let put_u64 = |data: &mut [u8], at: usize, value: u64| {
-        data[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    };
 
     let shoff = u64_at(&good, 0x28) as usize;
     let shentsize = u16_at(&good, 0x3a) as usize;
@@ -1241,34 +1076,23 @@ fn elf_version_graph_contract_violations_are_rejected() {
     );
     variants.push(("out-of-range version name", bad, "verdef name offset"));
 
-    let good_link = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-o"])
-        .arg(t.path("version-graph-good.out"))
-        .arg(&consumer)
-        .arg(&shared)
-        .output()
-        .unwrap();
-    assert!(
-        good_link.status.success(),
-        "valid versioned control failed:\n{}",
-        String::from_utf8_lossy(&good_link.stderr)
+    output_ok(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"])
+            .arg(t.path("version-graph-good.out"))
+            .arg(&consumer)
+            .arg(&shared),
+        "valid versioned control",
     );
 
     for (index, (label, bytes, diagnostic)) in variants.iter().enumerate() {
-        let path = t.path(&format!("version-graph-{index}.so"));
-        std::fs::write(&path, bytes).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-o"])
-            .arg(t.path(&format!("version-graph-{index}.out")))
-            .arg(&consumer)
-            .arg(&path)
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && out.status.code() != Some(101) && stderr.contains(diagnostic),
-            "{label} was not cleanly rejected: status={:?}\nstderr={stderr}",
-            out.status
+        let path = write_file(&t, &format!("version-graph-{index}.so"), bytes);
+        assert_rejected(
+            &t,
+            label,
+            &format!("version-graph-{index}.out"),
+            &[&consumer, &path],
+            diagnostic,
         );
     }
 }
