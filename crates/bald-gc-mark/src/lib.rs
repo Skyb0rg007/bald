@@ -1,15 +1,11 @@
 //! Staged ELF section-liveness marking and sweeping.
 
 use rayon::prelude::*;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bald_elf::SHF_ALLOC;
-use bald_gc_edges::GcEdge;
-use bald_gc_edges::GcEdgeTarget;
-use bald_gc_edges::GcFileEdges;
-use bald_gc_pre::GcPre;
-use bald_gc_pre::dense_idx;
-use bald_gc_pre::script_keep_roots;
+use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
+use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
 use bald_layout_merge_types::MergeRoot;
@@ -26,7 +22,7 @@ use bald_resolve_types::{Definition, Resolution};
 /// bytes (cache-hostile) but ~60KB of bits (L2-resident).
 struct Live {
     base: Vec<u32>,
-    bits: Vec<std::sync::atomic::AtomicU64>,
+    bits: Vec<AtomicU64>,
 }
 
 impl Live {
@@ -39,13 +35,11 @@ impl Live {
         }
         base.push(acc);
         let mut bits = Vec::with_capacity(acc as usize / 64 + 1);
-        bits.resize_with(acc as usize / 64 + 1, || {
-            std::sync::atomic::AtomicU64::new(0)
-        });
+        bits.resize_with(acc as usize / 64 + 1, || AtomicU64::new(0));
         Live { base, bits }
     }
     #[inline]
-    fn word_and_bit(&self, section: InputSectionId) -> (&std::sync::atomic::AtomicU64, u64) {
+    fn word_and_bit(&self, section: InputSectionId) -> (&AtomicU64, u64) {
         let f = section.file().index();
         let s = section.section().get();
         debug_assert!(f + 1 < self.base.len());
@@ -70,7 +64,7 @@ impl Live {
     /// cleared, so a load that sees the bit is conclusive — and in a
     /// reachability closure most edges point at a section that is already
     /// live, where the plain load leaves the cache line shared instead of
-    /// taking it exclusive on every one of ~800k edges across 12 workers.
+    /// taking it exclusive on every edge.
     #[inline]
     fn mark(&self, section: InputSectionId) -> bool {
         let (word, bit) = self.word_and_bit(section);
@@ -81,10 +75,8 @@ impl Live {
     }
 }
 
-/// Apply a precomputed sweep bitmap. The old tail revisited every section's
-/// flags and usually its name after the parallel precompute had already made
-/// the exact same eligibility decision. Keeping only eligibility bits turns
-/// the required serial-after-mark work into liveness probes and bit sets.
+/// Apply the precompute's sweep-eligibility bitmap: the work after the mark
+/// is only liveness probes and bit sets, with no section flags or names.
 fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [Option<Vec<bool>>]) {
     discarded
         .par_iter_mut()
@@ -116,7 +108,8 @@ fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [Optio
 /// Binning later filters the source section against final placements, after
 /// ICF has added its own discard decisions.
 fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
-    // Per file in parallel (Chrome: 2.8M roots), flattened in file order.
+    // Per file in parallel (a large link has millions), flattened in file
+    // order.
     let per_file: Vec<Vec<MergeRoot>> = pre
         .merge_refs
         .par_iter()
@@ -381,9 +374,9 @@ fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSection
 /// (object-file section definitions are final there), then mark the entry.
 /// Callers must gate on no options that can alter definitions during
 /// `resolve_finish`; those links initialize the same engine from the final
-/// resolution in [`collect_after_resolve`]. `__start_/__stop_` roots and an entry re-check
-/// are applied in `gc_finish`; marking is monotone, so late roots reach the
-/// same fixpoint as early ones.
+/// resolution in [`collect_after_resolve`]. `__start_/__stop_` roots and an
+/// entry re-check are applied in `gc_finish`; marking is monotone, so late
+/// roots reach the same fixpoint as early ones.
 pub fn gc_early<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -419,10 +412,11 @@ fn expand_pre(
     for &edge in edges {
         let t = match edge.target() {
             GcEdgeTarget::Global(index) => {
-                match file_targets.get(index).and_then(|target| target.section()) {
-                    Some(section) => section,
-                    _ => continue,
-                }
+                let Some(section) = file_targets.get(index).and_then(|target| target.section())
+                else {
+                    continue;
+                };
+                section
             }
             // Direct edges are section indices in the file being walked.
             GcEdgeTarget::Local(section) => InputSectionId::new(file, section),
@@ -433,20 +427,12 @@ fn expand_pre(
     }
 }
 
-/// Drain a worklist to its fixpoint over the compact edges — the same
-/// hybrid serial-chase / parallel-round shape as the monolith.
+/// Drain a worklist to its fixpoint over the compact edges.
 fn drain_pre(graph: GcGraphView<'_, '_>, live: &Live, worklist: &mut Vec<InputSectionId>) {
-    // Work-stealing traversal, no global rounds.
-    //
-    // This was level-synchronous: expand the whole frontier in parallel,
-    // barrier, repeat. Instrumented on a debug Rust link that is 40,461 nodes
-    // in 30 rounds averaging ~1350 — so 30 barriers, and each round chunked
-    // at a fixed 256 used five of sixteen workers. Chunking finer only took
-    // the phase 4.4 -> 4.17 ms, because the rounds are bound by the barrier
-    // and by edge-chasing latency rather than by core count.
-    //
-    // Here each task expands a batch and spawns its successors, so a worker
-    // that finds new nodes keeps going instead of waiting for the round.
+    // Work-stealing traversal, no global rounds: level-synchronous rounds
+    // are bound by their barriers and by edge-chasing latency, not by core
+    // count. Each task expands a batch and spawns its successors, so a worker
+    // that finds new nodes keeps going instead of waiting for a round.
     // `live.mark` is an atomic test-and-set and `expand_pre` pushes only what
     // it newly marked, so no node is ever expanded twice and the scope ends
     // exactly at the fixpoint. The live set is a reachability closure, so
@@ -496,7 +482,7 @@ fn fde_fixpoint(
     worklist: &mut Vec<InputSectionId>,
 ) {
     loop {
-        // Millions of FDEs (Chrome: 2.4M) are rescanned each round. Marking
+        // Millions of FDEs may be rescanned each round. Marking
         // is an atomic test-and-set and the live set is a closure, so the
         // scan order cannot change the result.
         let found: Vec<InputSectionId> = fdes
@@ -692,16 +678,10 @@ pub fn gc_finish<'link>(
     }
     // The entry may have been defined by the finish tail (e.g. a --defsym
     // alias copying a section definition) — cheap to re-check.
-    if let Some(g) = resolution.lookup(entry.as_bytes())
-        && let Definition::Section(r) = g.def
-        && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
-    {
-        late_roots.push(InputSectionId::new(r.file, x));
-    }
     // -u/--undefined/--require-defined is both an archive-extraction request
     // and a GC root. Extraction happens before this phase; retain the selected
     // definition and everything reachable from it just like the entry point.
-    for name in undefined {
+    for name in std::iter::once(entry).chain(undefined.iter().map(String::as_str)) {
         if let Some(g) = resolution.lookup(name.as_bytes())
             && let Definition::Section(r) = g.def
             && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
