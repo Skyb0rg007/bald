@@ -19,6 +19,33 @@ enum Inspected {
     Patch(PatchFile),
 }
 
+impl Inspection {
+    fn push(&mut self, item: Inspected) {
+        match item {
+            Inspected::Repair(repair) => self.repairs.push(repair),
+            Inspected::Patch(patch_file) => self.patch_files.push(patch_file),
+        }
+    }
+}
+
+/// Read a candidate's bytes, through a stable file-handle read (which also
+/// proves its timestamp) when the sweep observed its identity.
+fn read_candidate(
+    check: &FileCheck<'_>,
+    observed: Option<MetadataIdentity>,
+) -> Option<(Vec<u8>, Option<u64>)> {
+    if let Some(observed) = observed {
+        let (data, mtime_ns) = read_stable_patch_candidate(
+            check.path,
+            observed,
+            FAST_RELINK_POLICY.max_rehash_bytes(),
+        )?;
+        Some((data, Some(mtime_ns)))
+    } else {
+        Some((std::fs::read(check.path).ok()?, None))
+    }
+}
+
 pub(crate) fn inspect(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
@@ -50,20 +77,7 @@ fn inspect_candidate(
     observed: Option<MetadataIdentity>,
 ) -> Option<Inspected> {
     let check = candidate.check;
-    let (data, verified_mtime_ns) = if let Some(observed) = observed {
-        let (data, mtime_ns) = read_stable_patch_candidate(
-            check.path,
-            observed,
-            FAST_RELINK_POLICY.max_rehash_bytes(),
-        )?;
-        (data, Some(mtime_ns))
-    } else {
-        let data = match std::fs::read(check.path) {
-            Ok(data) => data,
-            Err(_) => return None,
-        };
-        (data, None)
-    };
+    let (data, verified_mtime_ns) = read_candidate(check, observed)?;
     let new_content_hash = probe_hash(&data);
     if candidate.kind == CandidateKind::SameSize {
         if data.len() as u64 != check.size {
@@ -91,10 +105,7 @@ fn inspect_serial(loaded: &Loaded<'_>, candidates: &[Candidate<'_, '_>]) -> Opti
         // inspect at most eight actual edits before falling back. Timestamp-
         // only rebuilds do not count against that early sample.
         let can_patch = FAST_RELINK_POLICY.can_patch(candidates.len(), result.patch_files.len());
-        match inspect_candidate(loaded, candidate, can_patch, None)? {
-            Inspected::Repair(repair) => result.repairs.push(repair),
-            Inspected::Patch(patch_file) => result.patch_files.push(patch_file),
-        }
+        result.push(inspect_candidate(loaded, candidate, can_patch, None)?);
     }
     Some(result)
 }
@@ -115,8 +126,11 @@ fn inspect_parallel(loaded: &Loaded<'_>, candidates: &[Candidate<'_, '_>]) -> Op
             )
         })
         .collect();
-    let inspected = inspected?;
-    Some(collect(inspected))
+    let mut result = Inspection::default();
+    for item in inspected? {
+        result.push(item);
+    }
+    Some(result)
 }
 
 fn inspect_bulk_rename(
@@ -137,16 +151,7 @@ fn inspect_bulk_rename(
         .enumerate()
         .map(|(index, candidate)| {
             let check = candidate.check;
-            let (data, verified_mtime_ns) = if let Some(observed) = candidate.observed {
-                let (data, mtime_ns) = read_stable_patch_candidate(
-                    check.path,
-                    observed,
-                    FAST_RELINK_POLICY.max_rehash_bytes(),
-                )?;
-                (data, Some(mtime_ns))
-            } else {
-                (std::fs::read(check.path).ok()?, None)
-            };
+            let (data, verified_mtime_ns) = read_candidate(check, candidate.observed)?;
             let content_hash = probe_hash(&data);
             if candidate.kind == CandidateKind::SameSize
                 && data.len() as u64 == check.size
@@ -187,20 +192,8 @@ fn inspect_bulk_rename(
             build_patch_file(loaded, candidates[index].check, data, hash, mtime)
         })
         .collect();
-    let built = built?;
-    result.patch_files = built;
+    result.patch_files = built?;
     Some(result)
-}
-
-fn collect(inspected: Vec<Inspected>) -> Inspection {
-    let mut result = Inspection::default();
-    for item in inspected {
-        match item {
-            Inspected::Repair(repair) => result.repairs.push(repair),
-            Inspected::Patch(patch_file) => result.patch_files.push(patch_file),
-        }
-    }
-    result
 }
 
 fn cache_repair(

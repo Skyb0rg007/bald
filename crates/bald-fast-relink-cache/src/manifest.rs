@@ -57,8 +57,8 @@ pub(crate) fn decode<'arg: 'link, 'link>(
         misses.push(cursor.next_path()?.path);
     }
 
-    let rename = prove_rename.then(|| {
-        decode_rename(
+    let rename = if prove_rename {
+        Some(decode_rename(
             loaded,
             &mut files,
             &mut cursor,
@@ -66,12 +66,9 @@ pub(crate) fn decode<'arg: 'link, 'link>(
             args_hash,
             rename_args_hash,
             current_direct_inputs,
-        )
-    });
-    let rename = match rename {
-        Some(Some(plan)) => Some(plan),
-        Some(None) => return None,
-        None => None,
+        )?)
+    } else {
+        None
     };
     Some(InputManifest {
         files,

@@ -4,6 +4,7 @@ use bald_args_common::{Input, InputKind};
 use bald_fast_relink_cache::fast_relink;
 use bald_fast_relink_plan::FastVerdict;
 use bald_input_cache_state::CacheRead;
+use std::borrow::Cow;
 
 pub fn direct_input_paths<'view, 'arg: 'view>(
     inputs: &'view [Input<'arg>],
@@ -11,8 +12,7 @@ pub fn direct_input_paths<'view, 'arg: 'view>(
     inputs
         .iter()
         .filter_map(|input| match (&input.kind, input.direct) {
-            (InputKind::File(std::borrow::Cow::Borrowed(path)), true) => Some(*path),
-            (InputKind::File(std::borrow::Cow::Owned(_)), true) => None,
+            (InputKind::File(Cow::Borrowed(path)), true) => Some(*path),
             _ => None,
         })
 }

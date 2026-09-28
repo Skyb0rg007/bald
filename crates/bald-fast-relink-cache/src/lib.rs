@@ -104,10 +104,7 @@ fn output_is_current(loaded: &Loaded<'_>, output: &std::path::Path) -> bool {
         inode: loaded.out_ino,
         device: loaded.out_dev,
     };
-    if !metadata.is_file() || identity != expected {
-        return false;
-    }
-    true
+    metadata.is_file() && identity == expected
 }
 
 /// Whether the previous invocation completed a null or patch relink.
