@@ -60,6 +60,14 @@ def find_tool(name):
 
 OBJDUMP = find_tool("llvm-objdump")
 
+
+def system_libs():
+    """`-lSystem` plus the SDK lib dir: bald, like ld64, refuses an executable
+    that does not link libSystem, so both linkers get the same explicit libs."""
+    sdk = subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True)
+    root = sdk.stdout.strip() if sdk.returncode == 0 else ""
+    return ["-lSystem", "-L", f"{root}/usr/lib"]
+
 LC_SEGMENT_64 = 0x19
 MH_MAGIC_64 = 0xFEEDFACF
 
@@ -247,11 +255,12 @@ def main():
             skipped += 1
             continue
         be, le = os.path.join(d, "bald.out"), os.path.join(d, "lld.out")
-        rl = subprocess.run(LLD + ["-o", le] + objs, capture_output=True)
+        libs = system_libs()
+        rl = subprocess.run(LLD + ["-o", le] + objs + libs, capture_output=True)
         if rl.returncode != 0:
             skipped += 1
             continue  # reference declined this shape
-        rb = subprocess.run([bald, "--no-fork", "-ignore_optimization_hints", "-o", be] + objs,
+        rb = subprocess.run([bald, "--no-fork", "-ignore_optimization_hints", "-o", be] + objs + libs,
                             capture_output=True)
         if rb.returncode != 0:
             print(f"[{it}] bald FAILED where ld64.lld succeeded ({opt})\n"
