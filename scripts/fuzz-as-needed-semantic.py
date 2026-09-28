@@ -517,9 +517,9 @@ def checksum(plan):
     return total & 255
 
 
-def loaded_dso_mentions_root(plan, target):
-    """Whether the runtime DSO closure has a dynamic symbol named root_TARGET."""
-    for index in plan["loaded"]:
+def dso_mentions_root(plan, indices, target):
+    """Whether any of the DSOs at ``indices`` has a dynamic symbol for root_TARGET."""
+    for index in indices:
         dso = plan["dsos"][index]
         if dso["index"] == target:
             return True
@@ -528,19 +528,16 @@ def loaded_dso_mentions_root(plan, target):
         if any(edge["target"] == target for edge in dso["edges"]):
             return True
     return False
+
+
+def loaded_dso_mentions_root(plan, target):
+    """Whether the runtime DSO closure has a dynamic symbol named root_TARGET."""
+    return dso_mentions_root(plan, plan["loaded"], target)
 
 
 def direct_dso_mentions_root(plan, target):
     """Whether a direct DT_NEEDED DSO has a dynamic symbol for root_TARGET."""
-    for index in plan["retained"]:
-        dso = plan["dsos"][index]
-        if dso["index"] == target:
-            return True
-        if any(alias["target"] == target for alias in dso["aliases"]):
-            return True
-        if any(edge["target"] == target for edge in dso["edges"]):
-            return True
-    return False
+    return dso_mentions_root(plan, plan["retained"], target)
 
 
 def generate(case, rng):
