@@ -42,6 +42,46 @@ MEMORY64_INITIAL = '4n' if run(NODE, *MEMORY64_NODE_FLAGS, '-e',
     "new WebAssembly.Memory({initial:4n,address:'i64'})", ok=False).returncode == 0 else '4'
 
 
+def uleb(value):
+    out = bytearray()
+    while value >= 128:
+        out.append((value & 127) | 128)
+        value >>= 7
+    return bytes(out) + bytes([value])
+
+
+def blob(data):
+    return uleb(len(data)) + data
+
+
+def section(kind, payload):
+    return bytes([kind]) + blob(payload)
+
+
+def read_leb(data, pos, signed=False):
+    """Decode the LEB128 value at ``pos``; return it and the following position."""
+    value = shift = 0
+    while True:
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 127) << shift
+        shift += 7
+        if byte < 128:
+            if signed and byte & 64:
+                value -= 1 << shift
+            return value, pos
+
+
+def wasm_sections(data):
+    """Yield ``(id, payload)`` for each section of a binary module."""
+    pos = 8
+    while pos < len(data):
+        kind = data[pos]
+        size, pos = read_leb(data, pos + 1)
+        yield kind, data[pos:pos + size]
+        pos += size
+
+
 class WasmTests(unittest.TestCase):
     def setUp(self):
         self.node_flags = []
@@ -740,46 +780,36 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
     def test_element_segment_object_forms(self):
         obj=self.obj('element_forms','int twice(int x){return x*2;} int (*pointer)(int)=twice; int result(void){return pointer(21);}', '-mreference-types')
         original=obj.read_bytes()
-        def leb(n):
-            b=[]
-            while n>=128:b.append((n&127)|128);n>>=7
-            return bytes(b+[n])
-        def read(b,p):
-            n=shift=0
-            while True:
-                v=b[p];p+=1;n|=(v&127)<<shift
-                if v<128:return n,p
-                shift+=7
         p=8
         while p<len(original):
-            start=p;kind=original[p];p+=1;size,p=read(original,p);end=p+size
+            start=p;kind=original[p];p+=1;size,p=read_leb(original,p);end=p+size
             if kind==9:break
             p=end
         else:raise AssertionError('missing element section')
-        count,q=read(original,p);self.assertEqual(count,1)
-        mode,q=read(original,q);self.assertEqual(mode,0)
+        count,q=read_leb(original,p);self.assertEqual(count,1)
+        mode,q=read_leb(original,q);self.assertEqual(mode,0)
         self.assertEqual(original[q],0x41);q+=1
-        offset,q=read(original,q);self.assertEqual(original[q],0x0b);q+=1
-        count,q=read(original,q);functions=[]
+        offset,q=read_leb(original,q);self.assertEqual(original[q],0x0b);q+=1
+        count,q=read_leb(original,q);functions=[]
         for _ in range(count):
-            index,q=read(original,q);functions.append(index)
+            index,q=read_leb(original,q);functions.append(index)
         for flags in range(8):
-            body=leb(1)+leb(flags)
-            if flags in [2,6]:body+=leb(0)
-            if flags&1==0:body+=b'\x41'+leb(offset)+b'\x0b'
+            body=uleb(1)+uleb(flags)
+            if flags in [2,6]:body+=uleb(0)
+            if flags&1==0:body+=b'\x41'+uleb(offset)+b'\x0b'
             if flags&3:body+=bytes([0x70 if flags&4 else 0])
             header=body
-            body+=leb(len(functions))
-            for index in functions:body+=(b'\xd2'+leb(index)+b'\x0b') if flags&4 else leb(index)
+            body+=uleb(len(functions))
+            for index in functions:body+=(b'\xd2'+uleb(index)+b'\x0b') if flags&4 else uleb(index)
             altered=self.dir/('elements'+str(flags)+'.o')
-            altered.write_bytes(original[:start]+b'\x09'+leb(len(body))+body+original[end:])
+            altered.write_bytes(original[:start]+b'\x09'+uleb(len(body))+body+original[end:])
             for inputs in [[altered],[self.partial([altered])]]:
                 linkers=[BINARY] if flags>=3 and inputs==[altered] and 'LLD 18.' in run(LLD,'--version').stdout else [BINARY,LLD]
                 self.compare(inputs,['--export=result'],'e.result()',42,linkers=linkers)
             if flags in [0,2,3]:
                 # Even discarded pointer metadata must check its final index.
-                bad=header+leb(2)+leb(functions[0])+leb(0xffffffff)
-                altered.write_bytes(original[:start]+b'\x09'+leb(len(bad))+bad+original[end:])
+                bad=header+uleb(2)+uleb(functions[0])+uleb(0xffffffff)
+                altered.write_bytes(original[:start]+b'\x09'+uleb(len(bad))+bad+original[end:])
                 output=self.dir/'bad-elements.wasm'
                 output.write_bytes(b'previous output')
                 result=run(BINARY,'--no-entry','--export=result',altered,'-o',output,ok=False)
@@ -2642,30 +2672,20 @@ counter:
             self.assertEqual(out.read_bytes(),b'previous')
 
     def test_passive_and_explicit_memory_data_objects(self):
-        def read(b,p):
-            v=0;shift=0
-            while True:
-                x=b[p];p+=1;v|=(x&127)<<shift
-                if x<128:return v,p
-                shift+=7
-        def leb(n):
-            b=bytearray()
-            while n>127:b.append((n&127)|128);n>>=7
-            b.append(n);return b
         for wide in [False,True]:
             obj=self.obj('data_forms','int data=42; int result(void){return data;}',*(['--target=wasm64'] if wide else []))
             original=obj.read_bytes()
             for flag in [1,2]:
                 rewritten=bytearray(original[:8]);p=8
                 while p<len(original):
-                    kind=original[p];size,start=read(original,p+1);end=start+size
+                    kind=original[p];size,start=read_leb(original,p+1);end=start+size
                     payload=original[start:end]
                     if kind==11:
-                        count,q=read(payload,0);self.assertEqual(count,1)
-                        old,q=read(payload,q);self.assertEqual(old,0)
-                        begin=q;q+=1;_,q=read(payload,q);self.assertEqual(payload[q],11);q+=1
-                        payload=leb(1)+leb(flag)+(leb(0)+payload[begin:q] if flag==2 else b'')+payload[q:]
-                    rewritten+=bytes([kind])+leb(len(payload))+payload;p=end
+                        count,q=read_leb(payload,0);self.assertEqual(count,1)
+                        old,q=read_leb(payload,q);self.assertEqual(old,0)
+                        begin=q;q+=1;_,q=read_leb(payload,q);self.assertEqual(payload[q],11);q+=1
+                        payload=uleb(1)+uleb(flag)+(uleb(0)+payload[begin:q] if flag==2 else b'')+payload[q:]
+                    rewritten+=bytes([kind])+uleb(len(payload))+payload;p=end
                 changed=self.dir/('data-form-'+str(flag)+'.o');changed.write_bytes(rewritten)
                 flags=['--export=result',*(['-mwasm64'] if wide else [])]
                 self.node_flags=MEMORY64_NODE_FLAGS if wide else []
@@ -2907,22 +2927,16 @@ counter:
         self.assertEqual(self.execute(self.link([a], '--export=result'), 'e.result()'), 42)
 
     def test_common_and_absolute_symbols(self):
-        def leb(n):
-            result = bytearray()
-            while n >= 128:
-                result.append((n & 127)|128)
-                n >>= 7
-            return bytes(result)+bytes([n])
         def symbol_object(filename, flags, payload):
-            symbol = bytes([1])+leb(flags)+bytes([6])+b'shared'+payload
+            symbol = bytes([1])+uleb(flags)+bytes([6])+b'shared'+payload
             symbols = bytes([1])+symbol
-            linking = bytes([7])+b'linking'+bytes([2,8])+leb(len(symbols))+symbols
+            linking = bytes([7])+b'linking'+bytes([2,8])+uleb(len(symbols))+symbols
             path = self.dir/filename
-            path.write_bytes(b'\0asm\1\0\0\0'+bytes([0])+leb(len(linking))+linking)
+            path.write_bytes(b'\0asm\1\0\0\0'+bytes([0])+uleb(len(linking))+linking)
             return path
         a = self.obj('a', 'extern int shared[16]; int result(void) { shared[15]=42; return shared[15]+((unsigned long)shared%64); }')
-        b = symbol_object('small.o', 3, leb(4)+bytes([2]))
-        c = symbol_object('large.o', 3, leb(64)+bytes([6]))
+        b = symbol_object('small.o', 3, uleb(4)+bytes([2]))
+        c = symbol_object('large.o', 3, uleb(64)+bytes([6]))
         archive = self.dir/'common.a'
         # The current system LLVM predates common-symbol metadata; no LLVM index is needed.
         payload = c.read_bytes()
@@ -2933,7 +2947,7 @@ counter:
             self.assertEqual(self.execute(out, '[e.result(),e.shared.value%64]'), [42,0])
         out = self.link([a,archive], '--export=result')
         self.assertEqual(self.execute(out, 'e.result()'), 42)
-        d = symbol_object('absolute.o', 0x200, leb(0xffffffff)+leb(42)+bytes([0]))
+        d = symbol_object('absolute.o', 0x200, uleb(0xffffffff)+uleb(42)+bytes([0]))
         a = self.obj('address', 'extern char shared; int result(void) { return (unsigned long)&shared; }')
         for inputs in [[a,d], [self.partial([a,d])]]:
             self.assertEqual(self.execute(self.link(inputs, '--export=result'), 'e.result()'), 42)
@@ -3143,13 +3157,6 @@ delta:
         self.assertIn('compile input with -fPIC',failed.stderr)
 
     def test_explicit_export_resolves_first_function_alias(self):
-        def leb(n):
-            out = bytearray()
-            while n >= 128:
-                out.append((n & 127) | 128); n >>= 7
-            return bytes(out) + bytes([n])
-        def blob(b): return leb(len(b)) + b
-        def section(k, b): return bytes([k]) + blob(b)
         # Both aliases name function zero. The first is weak and resolves to a
         # strong definition elsewhere; the second keeps this object's body.
         symbols = (bytes([2, 0, 1, 0]) + blob(b'first_alias') +
@@ -3166,29 +3173,12 @@ delta:
         self.assertEqual(self.execute(out, '[e.result(),e.explicit_alias()]'), [42,77])
 
     def test_local_no_strip_retention_policy(self):
-        def leb(n):
-            out=bytearray()
-            while n>=128:out.append((n&127)|128);n>>=7
-            return bytes(out)+bytes([n])
-        def blob(b):return leb(len(b))+b
-        def section(k,b):return bytes([k])+blob(b)
         def functions(path):
-            data=path.read_bytes();pos=8
-            def uint():
-                nonlocal pos
-                n=shift=0
-                while True:
-                    c=data[pos];pos+=1;n|=(c&127)<<shift
-                    if c<128:return n
-                    shift+=7
-            while pos<len(data):
-                kind=data[pos];pos+=1;size=uint();end=pos+size
-                if kind==10:return uint()
-                pos=end
-            return 0
+            return next((read_leb(payload,0)[0] for kind,payload in wasm_sections(path.read_bytes())
+                         if kind==10),0)
         for flags in (2,0x80,0x82,0xa2):
             symbols=bytes([3,0,0,0])+blob(b'result')
-            symbols+=bytes([0])+leb(flags)+bytes([1])+blob(b'keep')
+            symbols+=bytes([0])+uleb(flags)+bytes([1])+blob(b'keep')
             symbols+=bytes([0,2,2])+blob(b'dead')
             obj=self.dir/'retain.o'
             obj.write_bytes(b'\0asm\1\0\0\0'+section(1,bytes([1,0x60,0,1,0x7f]))+
@@ -3209,13 +3199,6 @@ delta:
             self.assertEqual(functions(out),2 if flags==0x80 else 1)
 
     def test_function_names_preserve_first_alias_and_debug_override(self):
-        def leb(n):
-            out = bytearray()
-            while n >= 128:
-                out.append((n & 127) | 128); n >>= 7
-            return bytes(out) + bytes([n])
-        def blob(b): return leb(len(b)) + b
-        def section(k, b): return bytes([k]) + blob(b)
         symbols = (bytes([3, 0, 0, 0]) + blob(b'first_alias') +
                    bytes([0, 0, 0]) + blob(b'result') + bytes([0, 0, 1]) + blob(b'dead'))
         base = (b'\0asm\1\0\0\0' + section(1, bytes([1, 0x60, 0, 1, 0x7f])) +
@@ -3241,29 +3224,11 @@ delta:
             self.assertEqual(actual, {'0': 'debug_result' if debug else 'first_alias'})
 
     def test_compressed_function_offset_metadata(self):
-        def leb(n):
-            out=bytearray()
-            while n>=128: out.append((n&127)|128); n>>=7
-            return bytes(out)+bytes([n])
-        def blob(b): return leb(len(b))+b
-        def section(k,b): return bytes([k])+blob(b)
-        def read(b,p):
-            value=0; shift=0
-            while True:
-                byte=b[p]; p+=1; value|=(byte&127)<<shift
-                if byte<128:return value,p
-                shift+=7
-        def sections(b):
-            p=8
-            while p<len(b):
-                k=b[p]; size,p=read(b,p+1)
-                yield k,b[p:p+size]
-                p+=size
         body=bytes([0])+bytes([0x10,0x81,0x80,0x80,0x80,0,0x1a])*25+bytes([0x41,42,0x0b])
         code=bytes([2])+blob(body)+blob(bytes([0,0x41,0,0x0b]))
         symbols=bytes([2,0,0,0])+blob(b'result')+bytes([0,0,1])+blob(b'helper')
         metadata=blob(b'linking')+bytes([2])+section(8,symbols)
-        reloc=bytes([2,25])+b''.join(bytes([0])+leb(5+i*7)+bytes([1]) for i in range(25))
+        reloc=bytes([2,25])+b''.join(bytes([0])+uleb(5+i*7)+bytes([1]) for i in range(25))
         # 179 as signed LEB128; points one past the original first function body.
         anchor=bytes([3,1,8,0,0,0xb3,1])
         obj=self.dir/'offsets.o'
@@ -3277,28 +3242,13 @@ delta:
             if compress: flags.append('--compress-relocations')
             out=self.link([obj],*flags,linker=linker)
             self.assertEqual(self.execute(out,'e.result()'),42)
-            parsed=list(sections(out.read_bytes()))
+            parsed=list(wasm_sections(out.read_bytes()))
             code=next(b for k,b in parsed if k==10)
-            count,p=read(code,0); size,p=read(code,p)
+            count,p=read_leb(code,0); size,p=read_leb(code,p)
             anchors=next(b for k,b in parsed if k==0 and b.startswith(blob(b'anchors')))
             self.assertEqual(int.from_bytes(anchors[-4:],'little'),p+size,linker)
 
     def test_retained_function_offset_signed_addends(self):
-        def u(n):
-            out=bytearray()
-            while n>=128:out.append((n&127)|128);n>>=7
-            return bytes(out)+bytes([n])
-        def blob(b):return u(len(b))+b
-        def section(k,b):return bytes([k])+blob(b)
-        def read(b,p,signed=False):
-            n=shift=0
-            while True:
-                v=b[p];p+=1;n|=(v&127)<<shift;shift+=7
-                if v<128:return (n-(1<<shift) if signed and v&64 else n),p
-        def sections(b):
-            p=8
-            while p<len(b):
-                k=b[p];size,p=read(b,p+1);yield k,b[p:p+size];p+=size
         for wide in [False,True]:
             self.node_flags=MEMORY64_NODE_FLAGS if wide else []
             width,kind=(8,22) if wide else (4,8)
@@ -3322,26 +3272,20 @@ delta:
                             *(['--compress-relocations'] if compressed else []),
                             *(['-mwasm64'] if wide else []),linker=linker)
                         self.assertEqual(self.execute(out,'e.result()'),42)
-                        parsed=list(sections(out.read_bytes()))
+                        parsed=list(wasm_sections(out.read_bytes()))
                         code=next(b for k,b in parsed if k==10)
-                        _,start=read(code,0);_,start=read(code,start)
+                        _,start=read_leb(code,0);_,start=read_leb(code,start)
                         anchors=next(b[len(blob(b'anchors')):] for k,b in parsed if k==0 and b.startswith(blob(b'anchors')))
                         self.assertEqual([int.from_bytes(anchors[i:i+width],'little') for i in range(0,len(anchors),width)],
                             [start-1,start+(3 if compressed else 7)])
                         relocs=next(b[len(blob(b'reloc.anchors')):] for k,b in parsed if k==0 and b.startswith(blob(b'reloc.anchors')))
-                        _,p=read(relocs,0);count,p=read(relocs,p);self.assertEqual(count,2)
+                        _,p=read_leb(relocs,0);count,p=read_leb(relocs,p);self.assertEqual(count,2)
                         addends=[]
                         for _ in range(count):
-                            p+=1;_,p=read(relocs,p);_,p=read(relocs,p);addend,p=read(relocs,p,True);addends.append(addend)
+                            p+=1;_,p=read_leb(relocs,p);_,p=read_leb(relocs,p);addend,p=read_leb(relocs,p,True);addends.append(addend)
                         self.assertEqual(addends,[-1,3 if compressed else 7])
 
     def test_retained_section_offset_negative_addend(self):
-        def u(n):
-            out=bytearray()
-            while n>=128:out.append((n&127)|128);n>>=7
-            return bytes(out)+bytes([n])
-        def blob(b):return u(len(b))+b
-        def section(k,b):return bytes([k])+blob(b)
         for wide in [False,True]:
             self.node_flags=MEMORY64_NODE_FLAGS if wide else []
             main=self.obj('section_main','int result(void){return 42;}',*(['--target=wasm64'] if wide else []))
@@ -3517,14 +3461,6 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
     def test_memory64_addresses_above_four_gib(self):
         self.node_flags = MEMORY64_NODE_FLAGS
         obj = self.obj('high', 'long data = 42; long *ptr = &data; long *address(void) { return ptr; } long *direct(void) { return &data; }', '--target=wasm64')
-        def leb(data, pos, signed=False):
-            value = shift = 0
-            while True:
-                byte = data[pos]; pos += 1
-                value |= (byte & 127) << shift; shift += 7
-                if byte < 128:
-                    if signed and byte & 64: value -= 1 << shift
-                    return value, pos
         for linker in [BINARY, LLD]:
             out = self.link([obj], '-mwasm64', '--global-base=4294967552', '--export=address', '--export=direct', linker=linker)
             # Validate without allocating a >4-GiB linear memory on the host.
@@ -3532,16 +3468,16 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
             self.assertEqual(run(NODE, *self.node_flags, '-e', js, out).stdout.strip(), 'true')
             data = out.read_bytes(); pos = 8; found = False
             while pos < len(data):
-                kind = data[pos]; size, start = leb(data, pos+1); pos = start+size
+                kind = data[pos]; size, start = read_leb(data, pos+1); pos = start+size
                 if kind != 11: continue
-                count, cursor = leb(data, start)
+                count, cursor = read_leb(data, start)
                 for _ in range(count):
-                    flags, cursor = leb(data, cursor); self.assertEqual(flags, 0)
+                    flags, cursor = read_leb(data, cursor); self.assertEqual(flags, 0)
                     self.assertEqual(data[cursor], 0x42)
-                    address, cursor = leb(data, cursor+1, True)
+                    address, cursor = read_leb(data, cursor+1, True)
                     self.assertGreaterEqual(address, 4294967552)
                     self.assertEqual(data[cursor], 0x0b)
-                    length, cursor = leb(data, cursor+1)
+                    length, cursor = read_leb(data, cursor+1)
                     payload = data[cursor:cursor+length]; cursor += length
                     found |= (4294967552).to_bytes(8, 'little') in payload
             self.assertTrue(found, '64-bit pointer relocation must retain high address bits')
