@@ -4,13 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
 bald-output-apply-ppc32 = { path = "../bald-output-apply-ppc32" }
-bald-elf-m68k = { path = "../bald-elf-m68k" }
 bald-output-apply-m68k = { path = "../bald-output-apply-m68k" }
-bald-elf-s390x = { path = "../bald-elf-s390x" }
 bald-output-apply-s390x = { path = "../bald-output-apply-s390x" }
-bald-elf-i386 = { path = "../bald-elf-i386" }
 bald-output-apply-merge = { path = "../bald-output-apply-merge" }
 bald-output-apply-loongarch64 = { path = "../bald-output-apply-loongarch64" }
 bald-output-apply-sparc64 = { path = "../bald-output-apply-sparc64" }
@@ -22,6 +18,7 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-elf = { path = "../bald-elf" }
+bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
@@ -29,7 +26,6 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
 bald-output-apply-i386 = { path = "../bald-output-apply-i386" }
 bald-output-apply-sh4 = { path = "../bald-output-apply-sh4" }
-bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-output-apply-ppc64 = { path = "../bald-output-apply-ppc64" }
 bald-output-apply-riscv64 = { path = "../bald-output-apply-riscv64" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }

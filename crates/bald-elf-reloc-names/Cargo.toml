@@ -1,0 +1,20 @@
+[package]
+name = "bald-elf-reloc-names"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-elf-arm = { path = "../bald-elf-arm" }
+bald-elf-i386 = { path = "../bald-elf-i386" }
+bald-elf-loongarch = { path = "../bald-elf-loongarch" }
+bald-elf-m68k = { path = "../bald-elf-m68k" }
+bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
+bald-elf-s390x = { path = "../bald-elf-s390x" }
+bald-elf-sh4 = { path = "../bald-elf-sh4" }
+bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
+bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
+
+[lints]
+workspace = true

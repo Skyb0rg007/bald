@@ -7,8 +7,7 @@ mod arch;
 
 use anyhow::{Result, bail};
 
-use bald_elf::{Arch, EM_386, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
-use bald_elf_x86_64::rtype_name;
+use bald_elf::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
 use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_riscv64 as riscv64;
@@ -24,20 +23,9 @@ use bald_output_apply_merge::{self as merge, MergeState};
 #[cold]
 #[inline(never)]
 pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
-    // The two x86 targets share their relocation NUMBERS and share none of
-    // their meanings, so the name comes from the object's own machine.
-    let name = if obj.e_machine == EM_386 {
-        bald_elf_i386::rtype_name(rtype)
-    } else if obj.e_machine == bald_elf::EM_ARM {
-        bald_elf_arm::rtype_name(rtype)
-    } else if obj.e_machine == Arch::Sh4.e_machine() {
-        bald_elf_sh4::rtype_name(rtype)
-    } else if obj.e_machine == bald_elf::EM_S390 {
-        bald_elf_s390x::rtype_name(rtype)
-    } else if obj.e_machine == Arch::M68k.e_machine() {
-        bald_elf_m68k::rtype_name(rtype)
-    } else {
-        rtype_name(rtype)
+    let name = match Arch::from_machine(obj.e_machine) {
+        Some(arch) => bald_elf_reloc_names::rtype_name(arch, rtype),
+        None => format!("type {rtype}"),
     };
     anyhow::anyhow!(
         "{}: relocation {} against `{}` {}",

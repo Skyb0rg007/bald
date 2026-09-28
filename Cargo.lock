@@ -1017,6 +1017,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-reloc-names"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-elf-arm",
+ "bald-elf-i386",
+ "bald-elf-loongarch",
+ "bald-elf-m68k",
+ "bald-elf-ppc32",
+ "bald-elf-ppc64",
+ "bald-elf-s390x",
+ "bald-elf-sh4",
+ "bald-elf-sparc64",
+ "bald-elf-x86-64",
+]
+
+[[package]]
 name = "bald-elf-relr"
 version = "0.1.0"
 
@@ -3639,11 +3656,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-arm",
- "bald-elf-i386",
- "bald-elf-m68k",
- "bald-elf-s390x",
- "bald-elf-sh4",
- "bald-elf-x86-64",
+ "bald-elf-reloc-names",
  "bald-i386-tls",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -3705,10 +3718,10 @@ dependencies = [
  "bald-elf-m68k",
  "bald-elf-ppc32",
  "bald-elf-ppc64",
+ "bald-elf-reloc-names",
  "bald-elf-s390x",
  "bald-elf-sh4",
  "bald-elf-sparc64",
- "bald-elf-x86-64",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-types",
@@ -4184,7 +4197,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-abi",
  "bald-elf-loongarch",
- "bald-elf-x86-64",
+ "bald-elf-reloc-names",
  "bald-input-types",
  "bald-layout-bin-names",
  "rayon",

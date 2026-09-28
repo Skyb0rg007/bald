@@ -8,7 +8,6 @@ use bald_elf::{
     R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_X86_64_32,
     R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
-use bald_elf_x86_64::rtype_name;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::FdeOutputSlot;
 use bald_input_types::{FileRef, SymbolValue};
@@ -256,15 +255,7 @@ fn write_run<const BE: bool>(
                 return Err(bald_error::unsupported(format!(
                     "{}: unsupported relocation {} in .eh_frame",
                     obj.name,
-                    if layout.arch == Arch::S390x {
-                        bald_elf_s390x::rtype_name(rela.rtype())
-                    } else if layout.arch == Arch::Sparc64 {
-                        bald_elf_sparc64::rtype_name(rela.rtype())
-                    } else if layout.arch == Arch::M68k {
-                        bald_elf_m68k::rtype_name(rela.rtype())
-                    } else {
-                        rtype_name(rela.rtype())
-                    }
+                    bald_elf_reloc_names::rtype_name(layout.arch, rela.rtype())
                 )));
             };
             // A malformed object can present relocations whose r_offset falls

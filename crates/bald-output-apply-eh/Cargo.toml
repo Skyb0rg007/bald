@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
 bald-elf-m68k = { path = "../bald-elf-m68k" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-bucket-sort = { path = "../bald-bucket-sort" }
@@ -14,6 +13,7 @@ rayon.workspace = true
 bald-error = { path = "../bald-error" }
 bald-eh-frame = { path = "../bald-eh-frame" }
 bald-elf = { path = "../bald-elf" }
+bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 bald-elf-s390x = { path = "../bald-elf-s390x" }
 bald-elf-sparc64 = { path = "../bald-elf-sparc64" }

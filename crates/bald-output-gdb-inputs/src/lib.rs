@@ -195,7 +195,7 @@ fn relocated(
         bail!(
             "{}: unsupported relocation {} for a .debug_gnu_pubnames unit offset",
             obj.name,
-            bald_elf_x86_64::rtype_name(rela.rtype())
+            bald_elf_reloc_names::rtype_name(arch, rela.rtype())
         );
     }
     let symbol = SymbolId::from_u32(rela.sym()).index();
