@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tarfile
 import urllib.request
+
 from script_support import sha256_file as digest
 
 VERSION = '0.13.4'

@@ -28,7 +28,6 @@ incremental state that the other linkers cannot consume.
 """
 import os
 import statistics
-import subprocess
 import sys
 import time
 

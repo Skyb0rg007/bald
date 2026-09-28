@@ -513,7 +513,7 @@ def main():
         src = os.path.join(rd, "p.rs")
         open(src, "w").write(RUST_SRC)
         res = {}
-        for label, extra in (("ref", []), ("bald", ["-C", "linker=cc", f"-C", f"link-arg=-B{stage}"])):
+        for label, extra in (("ref", []), ("bald", ["-C", "linker=cc", "-C", f"link-arg=-B{stage}"])):
             out = os.path.join(rd, label)
             r = subprocess.run(["rustc", "-O", *extra, "-o", out, src],
                                capture_output=True, text=True, cwd=rd)

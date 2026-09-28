@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
+from script_support import load_script
 
-SCRIPT = Path(__file__).with_name("pgo_retain_unchanged.py")
-SPEC = importlib.util.spec_from_file_location("pgo_retain_unchanged", SCRIPT)
-assert SPEC is not None and SPEC.loader is not None
-MODULE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MODULE)
+
+MODULE = load_script("pgo_retain_unchanged.py")
 
 
 def profile(records: list[tuple[str, int, int]]) -> str:

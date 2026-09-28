@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
 from pathlib import Path
+from types import ModuleType
 
 
 def positive_int(text: str) -> int:
@@ -45,6 +47,15 @@ def sha256_file(path: str | os.PathLike[str]) -> str:
         for block in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def load_script(filename: str, name: str | None = None) -> ModuleType:
+    """Import a sibling script whose hyphenated filename is not a module name."""
+    path = Path(__file__).with_name(filename)
+    spec = importlib.util.spec_from_file_location(name or path.stem.replace("-", "_"), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def load_json(path: Path):

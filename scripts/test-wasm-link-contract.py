@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Linker checks versus external program validation; requires Node and Cargo-built bald-wasm."""
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,10 +8,10 @@ import sys
 import tempfile
 import unittest
 
+from script_support import load_script
+
 BINARY = str(Path(sys.argv.pop(1) if len(sys.argv) > 1 else 'target/debug/bald-wasm').absolute())
-spec = importlib.util.spec_from_file_location('malformed', Path(__file__).with_name('test-wasm-malformed.py'))
-f = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(f)
+f = load_script('test-wasm-malformed.py', 'malformed')
 
 
 def object_bytes(body):

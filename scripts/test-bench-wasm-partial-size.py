@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Unit checks for isolated partial-link size/performance measurements."""
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -8,9 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location('bench', Path(__file__).with_name('bench-wasm-partial-size.py'))
-bench = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(bench)
+from script_support import load_script
+
+bench = load_script('bench-wasm-partial-size.py', 'bench')
 
 
 class Tests(unittest.TestCase):

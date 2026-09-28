@@ -82,7 +82,7 @@ def balanced_arm_orders(
     return orders
 
 
-def _percentile(sorted_values: Sequence[float], probability: float) -> float:
+def percentile(sorted_values: Sequence[float], probability: float) -> float:
     """Linearly interpolated percentile over an already sorted sample."""
     if not sorted_values:
         raise ValueError("cannot take a percentile of an empty sample")
@@ -118,7 +118,7 @@ def paired_ratio(
         math.exp(statistics.median(logs[rng.randrange(n)] for _ in range(n)))
         for _ in range(bootstraps)
     )
-    return point, _percentile(boots, 0.025), _percentile(boots, 0.975)
+    return point, percentile(boots, 0.025), percentile(boots, 0.975)
 
 
 def aggregate_paired_ratio(
@@ -162,4 +162,4 @@ def aggregate_paired_ratio(
             )
         boots.append(math.exp(statistics.mean(row_estimates)))
     boots.sort()
-    return point, _percentile(boots, 0.025), _percentile(boots, 0.975)
+    return point, percentile(boots, 0.025), percentile(boots, 0.975)

@@ -15,7 +15,6 @@ import concurrent.futures
 import ctypes
 import hashlib
 import json
-import math
 import os
 import platform
 import shutil
@@ -235,17 +234,6 @@ def wait_for_quiet(allow_busy: bool) -> list[float]:
         raise RuntimeError(message + "; use -AllowBusyHost only for a diagnostic run")
     print(f"warning: {message}", file=sys.stderr)
     return samples
-
-
-def percentile(values: list[float], probability: float) -> float:
-    ordered = sorted(values)
-    position = (len(ordered) - 1) * probability
-    lower = math.floor(position)
-    upper = math.ceil(position)
-    if lower == upper:
-        return ordered[lower]
-    weight = position - lower
-    return ordered[lower] * (1 - weight) + ordered[upper] * weight
 
 
 def host_record() -> dict[str, Any]:
@@ -741,7 +729,7 @@ def main() -> int:
             arm.name: {
                 "best_ms": min(samples[arm.name]),
                 "median_ms": statistics.median(samples[arm.name]),
-                "p90_ms": percentile(samples[arm.name], 0.9),
+                "p90_ms": bench_stats.percentile(sorted(samples[arm.name]), 0.9),
             }
             for arm in arms
         }

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Guard target/runtime validation and the two-pass win criterion."""
-import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
 
-SPEC=importlib.util.spec_from_file_location('riscv_bench',Path(__file__).with_name('bench-riscv.py'))
-MODULE=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(MODULE)
-PREP_SPEC=importlib.util.spec_from_file_location('riscv_prepare',Path(__file__).with_name('prepare-riscv-benchmarks.py'))
-PREP=importlib.util.module_from_spec(PREP_SPEC);PREP_SPEC.loader.exec_module(PREP)
+from script_support import load_script
+
+MODULE = load_script('bench-riscv.py', 'riscv_bench')
+PREP = load_script('prepare-riscv-benchmarks.py', 'riscv_prepare')
 
 class ScorecardTests(unittest.TestCase):
     def test_prepared_corpus_retains_endpoints_and_controls(self):

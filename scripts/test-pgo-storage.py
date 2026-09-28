@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Check profile storage without changing or retraining production counters."""
-import importlib.util
 import os
 import shutil
 import subprocess
@@ -8,9 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-spec = importlib.util.spec_from_file_location('storage', Path(__file__).with_name('pgo-storage.py'))
-storage = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(storage)
+from script_support import load_script
+
+storage = load_script('pgo-storage.py', 'storage')
 
 
 class StorageTests(unittest.TestCase):

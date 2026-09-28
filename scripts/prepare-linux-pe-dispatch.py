@@ -4,11 +4,10 @@ import argparse
 import json
 from pathlib import Path
 
-import importlib.util
+from script_support import load_script
 
-spec = importlib.util.spec_from_file_location('host_policy', Path(__file__).with_name('bench-linux-pe-host-policy.py'))
-host = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(host)
+
+host = load_script('bench-linux-pe-host-policy.py', 'host_policy')
 
 
 def main():

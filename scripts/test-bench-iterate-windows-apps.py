@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Regression checks for the fast application's build/input cache and retention."""
-import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -8,9 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location('iteration', Path(__file__).with_name('bench-iterate-windows-apps.py'))
-iteration = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(iteration)
+from script_support import load_script
+
+iteration = load_script('bench-iterate-windows-apps.py', 'iteration')
 common = iteration.common
 
 

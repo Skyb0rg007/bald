@@ -3,7 +3,6 @@
 
 import contextlib
 import gzip
-import importlib.util
 import io
 import json
 from pathlib import Path
@@ -19,15 +18,11 @@ from large_cpp_corpus import (
     PINNED_MANIFEST as ARTICLE_MANIFEST, MOLD_MANIFEST as PINNED_MANIFEST,
 )
 from large_cpp_validate import elf_identity, smoke, optional_reference_exports, validate_reused_bytes
+from script_support import load_script
 
 
 def load_runner():
-    spec = importlib.util.spec_from_file_location(
-        "large_cpp_runner", Path(__file__).with_name("bench-large-cpp.py")
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script("bench-large-cpp.py", "large_cpp_runner")
 
 
 def elf(machine=62):

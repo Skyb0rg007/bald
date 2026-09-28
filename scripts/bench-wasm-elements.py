@@ -2,7 +2,6 @@
 """Synthetic element, instruction or recursive-type pipeline benchmark; reuses the GC object fixtures."""
 import argparse
 import hashlib
-import importlib.util
 import json
 import random
 import statistics
@@ -10,6 +9,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+from script_support import load_script
 
 
 def objects(gc, fixture, count, workload):
@@ -68,9 +69,7 @@ def main():
     # This fixture module takes its linker argument from argv on import.
     argv = sys.argv
     sys.argv = [argv[0], str(args.after)]
-    spec = importlib.util.spec_from_file_location('gc_fixtures', Path(__file__).with_name('test-wasm-gc.py'))
-    gc = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(gc)
+    gc = load_script('test-wasm-gc.py', 'gc_fixtures')
     sys.argv = argv
     fixture = gc.GcTests()
     fixture.dir = args.directory

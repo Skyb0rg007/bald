@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Test topology, complete coverage and evidence validation without counters."""
-import importlib.util
 import copy
 import json
 import tempfile
 from pathlib import Path
 import unittest
 
-spec = importlib.util.spec_from_file_location('scaling', Path(__file__).with_name('bench-many-core.py'))
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+from script_support import load_script
+
+m = load_script('bench-many-core.py', 'scaling')
 
 
 class ScalingTests(unittest.TestCase):

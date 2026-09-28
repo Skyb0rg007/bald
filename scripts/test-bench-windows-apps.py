@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Regression checks for corpus identity, replay safety and comparison eligibility."""
 from collections import Counter
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -11,18 +10,12 @@ import unittest
 from unittest.mock import patch
 
 import windows_app_common as common
+from script_support import load_script
 
 
-def load(name, path):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(path))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-bench = load('bench_apps', 'bench-windows-apps.py')
-probe = load('probe_apps', 'probe-windows-app.py')
-capture = load('capture_apps', 'capture-windows-link.py')
+bench = load_script('bench-windows-apps.py', 'bench_apps')
+probe = load_script('probe-windows-app.py', 'probe_apps')
+capture = load_script('capture-windows-link.py', 'capture_apps')
 
 
 class CorpusTests(unittest.TestCase):

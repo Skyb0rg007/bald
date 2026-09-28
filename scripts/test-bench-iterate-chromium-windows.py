@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Protect diagnostic validation reuse and source provenance."""
 import copy
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -10,10 +9,9 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-spec = importlib.util.spec_from_file_location(
-    "iteration", Path(__file__).with_name("bench-iterate-chromium-windows.py"))
-iteration = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(iteration)
+from script_support import load_script
+
+iteration = load_script("bench-iterate-chromium-windows.py", "iteration")
 
 
 class IterationTests(unittest.TestCase):

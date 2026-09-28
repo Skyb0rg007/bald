@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Output/measurement eligibility checks; no performance counters required."""
-import importlib.util
 from pathlib import Path
 import tempfile
 import subprocess
 import unittest
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location('bench', Path(__file__).with_name('bench-wasm-linkers.py'))
-bench = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(bench)
+from script_support import load_script
+
+bench = load_script('bench-wasm-linkers.py', 'bench')
 
 
 class LinkerBench(unittest.TestCase):

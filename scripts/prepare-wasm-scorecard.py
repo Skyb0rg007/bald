@@ -7,22 +7,19 @@ the suite. Compilation and SDK post-link checks never enter measurement.
 """
 import argparse
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
 import sys
 
 import wasm_benchmark_suite as suite
+from script_support import load_script
 
 ROOT = Path(__file__).resolve().parent
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT/(name+'.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(name + '.py', name)
 
 
 def validate_config(config):

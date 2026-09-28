@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import collections
 import csv
-import importlib.util
 import json
 import math
 import os
@@ -23,15 +22,13 @@ import sys
 import bench_manifest
 import bench_stats
 import wasm_benchmark_suite
+from script_support import load_script
 
 SCRIPTS = Path(__file__).resolve().parent
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / (name + '.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(name + '.py', name)
 
 
 def write_json(path, value):

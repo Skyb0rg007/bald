@@ -7,13 +7,13 @@ compiler/reference linker. Captured inputs and build caches stay on Windows.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
 
 import windows_app_common as common
+from script_support import load_script
 
 TAG = 'llvmorg-22.1.8'
 REVISION = 'ca7933e47d3a3451d81e72ac174dcb5aa28b59d1'
@@ -30,9 +30,7 @@ def main():
     args = parser.parse_args()
     if os.name != 'nt':
         parser.error('Prepare on native Windows after loading windows-env.ps1')
-    spec = importlib.util.spec_from_file_location('prepare_apps', Path(__file__).with_name('prepare-windows-apps.py'))
-    prepare = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(prepare)
+    prepare = load_script('prepare-windows-apps.py', 'prepare_apps')
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     python = root / 'python/Scripts/python.exe'

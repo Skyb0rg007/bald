@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+
 from script_support import sha256_file as sha256
 
 SCHEMA = "bald.windows-application-link"

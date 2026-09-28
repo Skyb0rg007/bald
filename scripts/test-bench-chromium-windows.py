@@ -2,18 +2,15 @@
 """Ensure a comparison cannot certify overwritten or unvalidated outputs."""
 
 import copy
-import importlib.util
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location(
-    "benchmark", Path(__file__).with_name("bench-chromium-windows.py")
-)
-benchmark = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(benchmark)
+from script_support import load_script
+
+benchmark = load_script("bench-chromium-windows.py", "benchmark")
 
 
 class ArtifactValidationTests(unittest.TestCase):

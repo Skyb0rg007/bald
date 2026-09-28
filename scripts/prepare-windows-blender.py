@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
 
 import windows_app_common as common
+from script_support import load_script
 
 URL = 'https://projects.blender.org/blender/blender.git'
 REVISION = '67807e1800cc48cc7bff3c793525e1179a4d64ca'
@@ -24,9 +24,7 @@ def main():
     args = parser.parse_args()
     if os.name != 'nt':
         parser.error('Prepare on native Windows after loading windows-env.ps1')
-    spec = importlib.util.spec_from_file_location('prepare_apps', Path(__file__).with_name('prepare-windows-apps.py'))
-    prepare = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(prepare)
+    prepare = load_script('prepare-windows-apps.py', 'prepare_apps')
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     python = root / 'python/Scripts/python.exe'

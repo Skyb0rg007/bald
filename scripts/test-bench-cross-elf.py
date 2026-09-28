@@ -1,19 +1,12 @@
 #!/usr/bin/env python3
 """Guard the cross-target corpus generator and link harness without toolchains."""
-import importlib.util
-from pathlib import Path
 import unittest
 
-
-def load(name, file):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(file))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from script_support import load_script
 
 
-GEN = load('cross_corpus', 'generate-cross-elf-corpus.py')
-BENCH = load('cross_bench', 'bench-cross-elf.py')
+GEN = load_script('generate-cross-elf-corpus.py', 'cross_corpus')
+BENCH = load_script('bench-cross-elf.py', 'cross_bench')
 
 
 class GeneratorTests(unittest.TestCase):

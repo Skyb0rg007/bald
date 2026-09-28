@@ -4,21 +4,15 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import tempfile
 from pathlib import Path
 from route_contract import MEASUREMENT
+from script_support import load_script
 
 
 def load(name: str, filename: str):
-    path = Path(__file__).with_name(filename)
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(filename, name)
 
 
 REPLAY = load("route_prevalence_replay", "route-prevalence-replay.py")

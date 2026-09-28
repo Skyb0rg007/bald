@@ -41,6 +41,7 @@ Caveats, so nobody reads more into this than it holds:
 import os, re, subprocess, sys, glob, statistics, tempfile
 
 import bench_env
+import bench_exec
 
 BENCH = os.environ.get("BENCH", "/home/user/reference/bench")
 MOLDB = os.environ.get("MOLD_BUILD", "/home/user/reference/mold/build")
@@ -64,16 +65,7 @@ def controlled_env(threads):
 
 
 def verify_output(output, wl, environment):
-    expected = EXPECTED[wl]
-    command = [output, "--version"] if expected == "version" else [output]
-    completed = subprocess.run(
-        command,
-        env=environment,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    if completed.returncode != (0 if expected == "version" else expected):
+    if not bench_exec.verify_output(output, EXPECTED[wl], environment):
         sys.exit(f"bench-det: {wl} produced an invalid executable")
 
 

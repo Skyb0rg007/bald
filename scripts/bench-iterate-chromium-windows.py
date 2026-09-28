@@ -11,7 +11,6 @@ import argparse
 from datetime import UTC, datetime
 import fnmatch
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -19,10 +18,9 @@ import shutil
 import subprocess
 import time
 
-spec = importlib.util.spec_from_file_location(
-    "benchmark", Path(__file__).with_name("bench-chromium-windows.py"))
-benchmark = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(benchmark)
+from script_support import load_script
+
+benchmark = load_script("bench-chromium-windows.py", "benchmark")
 
 
 def digest(value) -> str:

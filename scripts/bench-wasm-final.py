@@ -5,17 +5,15 @@ Uses a report from bench-wasm-partial-size.py, including its retained scratch
 inputs. Partial links and compiler drivers are excluded from measurements.
 """
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
 import platform
 import subprocess
 
-spec = importlib.util.spec_from_file_location(
-    'partial_bench', Path(__file__).with_name('bench-wasm-partial-size.py'))
-bench = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(bench)
+from script_support import load_script
+
+bench = load_script('bench-wasm-partial-size.py', 'partial_bench')
 
 
 def main():

@@ -11,7 +11,6 @@ import argparse
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -20,10 +19,9 @@ import subprocess
 import time
 
 import windows_app_common as common
+from script_support import load_script
 
-spec = importlib.util.spec_from_file_location('applications', Path(__file__).with_name('bench-windows-apps.py'))
-applications = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(applications)
+applications = load_script('bench-windows-apps.py', 'applications')
 
 
 def digest(value):

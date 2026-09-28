@@ -3,23 +3,16 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-
-def load():
-    path = Path(__file__).with_name("bench-cold-inputs.py")
-    spec = importlib.util.spec_from_file_location("bench_cold_inputs", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from script_support import load_script
 
 
-cold = load()
+cold = load_script("bench-cold-inputs.py")
 
 
 class ColdInputs(unittest.TestCase):

@@ -4,7 +4,6 @@
 import os
 import contextlib
 import hashlib
-import importlib.util
 import io
 import sys
 import tarfile
@@ -16,6 +15,7 @@ from unittest.mock import patch
 import large_cpp_corpus as corpus
 import bench_host
 import bench_manifest
+from script_support import load_script
 
 
 class CorpusIntegrityTests(unittest.TestCase):
@@ -33,9 +33,7 @@ class CorpusIntegrityTests(unittest.TestCase):
             self.assertEqual(bench_manifest.parse_strace_inputs(trace, [source]), [])
 
     def test_combined_win_gate_rejects_errors_ties_and_missing_results(self):
-        spec = importlib.util.spec_from_file_location("combined_corpus", Path(__file__).with_name("bench-corpus.py"))
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_script("bench-corpus.py", "combined_corpus")
         win = {"errors": [], "paired_b_over_a_ci95": [1.01, 1.05]}
         self.assertTrue(module.captured_all_wins([win]))
         for rows in ([], [{}], [dict(win, errors=["failed"])],
@@ -81,11 +79,7 @@ class CorpusIntegrityTests(unittest.TestCase):
                 self.check_preparer(suite)
 
     def check_preparer(self, suite):
-        spec = importlib.util.spec_from_file_location(
-            "prepare_large_cpp", Path(__file__).with_name("prepare-large-cpp-corpus.py")
-        )
-        prepare = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(prepare)
+        prepare = load_script("prepare-large-cpp-corpus.py", "prepare_large_cpp")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source"

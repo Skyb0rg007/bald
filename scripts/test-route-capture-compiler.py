@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import shutil
@@ -11,13 +10,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from script_support import load_script
+
 
 SCRIPT = Path(__file__).with_name("route-capture-compiler.py")
-SPEC = importlib.util.spec_from_file_location("route_capture_compiler", SCRIPT)
-if SPEC is None or SPEC.loader is None:
-    raise RuntimeError(f"cannot load {SCRIPT}")
-MODULE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MODULE)
+MODULE = load_script(SCRIPT.name)
 
 
 def main() -> None:

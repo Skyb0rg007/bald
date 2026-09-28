@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 from datetime import datetime, timezone
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -17,6 +16,7 @@ import subprocess
 import time
 
 import windows_app_common as common
+from script_support import load_script
 
 ARMS = ('bald', 'rad', 'rad-large-pages', 'lld')
 
@@ -37,13 +37,6 @@ def comparison_orders(rounds: int) -> list[list[str]]:
     return [list(ARMS[1:] + ARMS[:1])] + [
         [ARMS[i] for i in ORDER_BLOCK[r % 8]] for r in range(rounds)
     ]
-
-
-def module(name, filename):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(filename))
-    loaded = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(loaded)
-    return loaded
 
 
 def summarize(samples: list[dict], rounds: int) -> dict:
@@ -182,8 +175,8 @@ def main():
               'worker_environment': {'RAYON_NUM_THREADS': os.environ.get('RAYON_NUM_THREADS')}}
     common.save(report_path, report)
     try:
-        chromium = module('chromium_bench', 'bench-chromium-windows.py')
-        probe = module('application_probe', 'probe-windows-app.py')
+        chromium = load_script('bench-chromium-windows.py', 'chromium_bench')
+        probe = load_script('probe-windows-app.py', 'application_probe')
         with ExitStack() as locks:
             # Serialize with other application runs and the established Chromium corpus.
             locks.enter_context(chromium.exclusive_build(args.root))

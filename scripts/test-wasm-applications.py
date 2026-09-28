@@ -12,6 +12,7 @@ import subprocess
 import shutil
 import tarfile
 import urllib.request
+
 from script_support import sha256_file as digest
 
 SOURCES = {

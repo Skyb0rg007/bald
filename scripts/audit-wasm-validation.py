@@ -6,16 +6,15 @@ programs. The directory must be new. Requires Linux, Cargo, Node and supplied li
 """
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
 
+from script_support import load_script
+
 ROOT = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location('malformed', ROOT / 'scripts/test-wasm-malformed.py')
-fixtures = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(fixtures)
+fixtures = load_script('test-wasm-malformed.py', 'malformed')
 
 
 def run(command, env):

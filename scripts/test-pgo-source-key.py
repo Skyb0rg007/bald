@@ -1,16 +1,13 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 
-import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
+from script_support import load_script
 
-SCRIPT = Path(__file__).with_name("pgo-source-key.py")
-SPEC = importlib.util.spec_from_file_location("pgo_source_key", SCRIPT)
-assert SPEC is not None and SPEC.loader is not None
-MODULE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MODULE)
+
+MODULE = load_script("pgo-source-key.py")
 
 
 class SourceKeyTests(unittest.TestCase):

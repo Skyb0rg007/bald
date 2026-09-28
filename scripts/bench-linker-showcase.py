@@ -437,12 +437,12 @@ def prepare_archive(base: Path, jobs: int) -> dict:
             commands.append(("cc", "-c", "-O2", "-fno-asynchronous-unwind-tables",
                              str(source), "-o", str(obj)))
     start = directory / "start.c"
-    start_text = f"""unsigned archive_service_00000(unsigned);
-void _start(void) {{
+    start_text = """unsigned archive_service_00000(unsigned);
+void _start(void) {
   (void)archive_service_00000(7u);
   __asm__ volatile("mov $60, %%rax; xor %%rdi, %%rdi; syscall" ::: "rax", "rdi");
   __builtin_unreachable();
-}}
+}
 """
     write_if_changed(start, start_text)
     start_obj = directory / "start.o"
