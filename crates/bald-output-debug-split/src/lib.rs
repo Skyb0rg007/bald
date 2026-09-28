@@ -16,7 +16,9 @@
 
 use anyhow::{Context, Result, bail};
 use bald_binary_read::{array_end, read_u16_le, read_u32_le, read_u64_le, slice_u64};
-use bald_elf::{SHF_ALLOC, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_PROGBITS, SHT_RELA, SHT_STRTAB};
+use bald_elf::{
+    SHF_ALLOC, SHT_NOBITS, SHT_NOTE, SHT_NULL, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB,
+};
 
 const EHDR_SIZE: usize = 64;
 const PHDR_SIZE: usize = 56;
@@ -150,7 +152,7 @@ fn parse(data: &[u8]) -> Result<Image> {
         {
             bail!("--separate-debug-file: invalid linked-section index");
         }
-        if matches!(shdr.sh_type, SHT_RELA | 9 /* SHT_REL */)
+        if matches!(shdr.sh_type, SHT_RELA | SHT_REL)
             && shdr.sh_info != 0
             && usize::try_from(shdr.sh_info)
                 .ok()
@@ -169,6 +171,33 @@ fn parse(data: &[u8]) -> Result<Image> {
         phdrs,
         shdrs,
     })
+}
+
+/// Append one little-endian `Elf64_Shdr`.
+#[allow(clippy::too_many_arguments)]
+fn write_shdr(
+    out: &mut Vec<u8>,
+    name: u32,
+    sh_type: u32,
+    flags: u64,
+    addr: u64,
+    offset: u64,
+    size: u64,
+    link: u32,
+    info: u32,
+    align: u64,
+    entsize: u64,
+) {
+    out.extend_from_slice(&name.to_le_bytes());
+    out.extend_from_slice(&sh_type.to_le_bytes());
+    out.extend_from_slice(&flags.to_le_bytes());
+    out.extend_from_slice(&addr.to_le_bytes());
+    out.extend_from_slice(&offset.to_le_bytes());
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&link.to_le_bytes());
+    out.extend_from_slice(&info.to_le_bytes());
+    out.extend_from_slice(&align.to_le_bytes());
+    out.extend_from_slice(&entsize.to_le_bytes());
 }
 
 /// Rebuild an ELF from `data`, keeping each section as `verdict` says and
@@ -323,28 +352,6 @@ fn rewrite(
     align_to(&mut out, 8)?;
     let shoff = u64::try_from(out.len()).context("ELF section-header offset exceeds u64")?;
 
-    let write_shdr = |out: &mut Vec<u8>,
-                      name: u32,
-                      sh_type: u32,
-                      flags: u64,
-                      addr: u64,
-                      offset: u64,
-                      size: u64,
-                      link: u32,
-                      info: u32,
-                      align: u64,
-                      entsize: u64| {
-        out.extend_from_slice(&name.to_le_bytes());
-        out.extend_from_slice(&sh_type.to_le_bytes());
-        out.extend_from_slice(&flags.to_le_bytes());
-        out.extend_from_slice(&addr.to_le_bytes());
-        out.extend_from_slice(&offset.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&link.to_le_bytes());
-        out.extend_from_slice(&info.to_le_bytes());
-        out.extend_from_slice(&align.to_le_bytes());
-        out.extend_from_slice(&entsize.to_le_bytes());
-    };
     let section_header_bytes = shnum
         .checked_mul(SHDR_SIZE)
         .context("rewritten ELF section-header table size overflows usize")?;
@@ -380,7 +387,7 @@ fn rewrite(
             0
         };
         // sh_info is a section index only for the relocation section types.
-        let info = if matches!(sh.sh_type, SHT_RELA | 9 /* SHT_REL */) && sh.sh_info != 0 {
+        let info = if matches!(sh.sh_type, SHT_RELA | SHT_REL) && sh.sh_info != 0 {
             new_index[usize::try_from(sh.sh_info)
                 .context("ELF relocation target-section index exceeds usize")?]
         } else {
@@ -515,26 +522,20 @@ fn debuglink_body(name: &[u8], crc: u32) -> Result<Vec<u8>> {
 /// which is also the one `objcopy --add-gnu-debuglink` computes.
 pub fn crc32(data: &[u8]) -> u32 {
     let mut table = [0u32; 256];
-    let mut i = 0;
-    while i < 256 {
-        let mut c = u32::try_from(i).expect("CRC table index fits u32");
-        let mut k = 0;
-        while k < 8 {
+    for (i, entry) in table.iter_mut().enumerate() {
+        let mut c = i as u32;
+        for _ in 0..8 {
             c = if c & 1 != 0 {
                 0xEDB8_8320 ^ (c >> 1)
             } else {
                 c >> 1
             };
-            k += 1;
         }
-        table[i] = c;
-        i += 1;
+        *entry = c;
     }
     let mut crc = 0xFFFF_FFFFu32;
     for &b in data {
-        crc = table
-            [usize::try_from((crc ^ u32::from(b)) & 0xff).expect("CRC table index fits usize")]
-            ^ (crc >> 8);
+        crc = table[((crc ^ u32::from(b)) & 0xff) as usize] ^ (crc >> 8);
     }
     crc ^ 0xFFFF_FFFF
 }
@@ -686,29 +687,6 @@ pub fn add_section_tail(
         .checked_add(u64::try_from(bytes.len()).context("ELF tail size exceeds u64")?)
         .context("ELF section-header offset overflows u64")?;
 
-    let write_shdr = |out: &mut Vec<u8>,
-                      name: u32,
-                      sh_type: u32,
-                      flags: u64,
-                      addr: u64,
-                      offset: u64,
-                      size: u64,
-                      link: u32,
-                      info: u32,
-                      align: u64,
-                      entsize: u64| {
-        out.extend_from_slice(&name.to_le_bytes());
-        out.extend_from_slice(&sh_type.to_le_bytes());
-        out.extend_from_slice(&flags.to_le_bytes());
-        out.extend_from_slice(&addr.to_le_bytes());
-        out.extend_from_slice(&offset.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&link.to_le_bytes());
-        out.extend_from_slice(&info.to_le_bytes());
-        out.extend_from_slice(&align.to_le_bytes());
-        out.extend_from_slice(&entsize.to_le_bytes());
-    };
-
     for (index, section) in image.shdrs.iter().enumerate() {
         if index == 0 || dropped[index] {
             write_shdr(&mut bytes, 0, SHT_NULL, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -722,7 +700,7 @@ pub fn add_section_tail(
         } else {
             section.sh_link
         };
-        let info = if matches!(section.sh_type, SHT_RELA | 9 /* SHT_REL */)
+        let info = if matches!(section.sh_type, SHT_RELA | SHT_REL)
             && section.sh_info != 0
             && dropped[usize::try_from(section.sh_info)
                 .context("ELF relocation target-section index exceeds usize")?]
@@ -805,11 +783,8 @@ pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         None,
     )?;
     let crc = crc32(&debug);
-    // A relocation section for a dropped section goes with it. Leaving it
-    // behind produces exactly what a partial link with `--separate-debug-file`
-    // used to produce here: a `.rela.debug_info` whose `sh_info` points at
-    // nothing, which readelf reports and a further link would have to guess
-    // about.
+    // A relocation section for a dropped section goes with it: left behind
+    // (as in a partial link), its `sh_info` would point at nothing.
     let mut dropped: Vec<bool> = image
         .shdrs
         .iter()
@@ -817,7 +792,7 @@ pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         .collect();
     for i in 0..image.shdrs.len() {
         let sh = &image.shdrs[i];
-        if matches!(sh.sh_type, SHT_RELA | 9 /* SHT_REL */)
+        if matches!(sh.sh_type, SHT_RELA | SHT_REL)
             && dropped.get(
                 usize::try_from(sh.sh_info)
                     .context("ELF relocation target-section index exceeds usize")?,

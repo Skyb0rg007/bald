@@ -122,13 +122,13 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
             .and_then(|size| nexp_usize.checked_mul(4).and_then(|n| size.checked_add(n)))
             .context("GNU hash-table size overflows usize")?;
         let g0 = section_start(out, layout.outsecs, gh_sec, required, ".gnu.hash")?;
-        const BLOOM_SHIFT: u32 = 6;
+        // The shift the loader applies for the second bloom bit: log2 of the
+        // word's bit count, so 5 at 32 bits and 6 at 64.
+        let shift = if class32 { 5 } else { 6 };
         write32(out, g0, 1); // nbuckets
         write32(out, g0 + 4, symoffset); // symbol offset
         write32(out, g0 + 8, 1); // bloom_size (words)
-        // The shift the loader applies for the second bloom bit: log2 of the
-        // word's bit count, so 5 at 32 bits and 6 at 64.
-        write32(out, g0 + 12, if class32 { 5 } else { BLOOM_SHIFT });
+        write32(out, g0 + 12, shift);
         let bloom_off = g0 + 16;
         // One bloom WORD: eight bytes at 64 bits, four at 32, which is the
         // width the loader reads and the width the header just declared.
@@ -137,7 +137,6 @@ pub fn write_hash_tables(out: &mut [u8], layout: HashLayout<'_>, dynsyms: &[Sym]
         let mut bloom: u64 = 0;
         let bits = u64::try_from(word.checked_mul(8).context("ELF bloom width overflows")?)
             .context("ELF bloom width exceeds u64")?;
-        let shift = if class32 { 5 } else { BLOOM_SHIFT };
         for k in 0..nexp_usize {
             let h = if layout.dynsym_hashes.is_empty() {
                 let sym = &dynsyms[symoffset_usize + k];

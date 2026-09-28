@@ -39,30 +39,23 @@ pub fn write(
         symbols: layout.symbols,
         dynsym_map: layout.dynsym_map,
     };
+    let dynamic_addr = outsecs[layout.dynamic_sec.index()].addr;
+    let ppc64_sections = bald_output_plt_ppc64::PltSections {
+        plt,
+        got_plt,
+        rela_plt,
+        header_size: sections.header_size,
+        got_addr: layout.got_addr,
+    };
     match arch {
-        Arch::Ppc64 => bald_output_plt_ppc64::write_plt(
-            out,
-            layout.symbols,
-            layout.dynsym_map,
-            bald_output_plt_ppc64::PltSections {
-                plt,
-                got_plt,
-                rela_plt,
-                header_size: sections.header_size,
-                got_addr: layout.got_addr,
-            },
-        ),
+        Arch::Ppc64 => {
+            bald_output_plt_ppc64::write_plt(out, layout.symbols, layout.dynsym_map, ppc64_sections)
+        }
         Arch::Ppc64V1 => bald_output_plt_ppc64::v1::write_plt(
             out,
             layout.symbols,
             layout.dynsym_map,
-            bald_output_plt_ppc64::PltSections {
-                plt,
-                got_plt,
-                rela_plt,
-                header_size: sections.header_size,
-                got_addr: layout.got_addr,
-            },
+            ppc64_sections,
         ),
         Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => {
             // riscv .got.plt[0]/[1] are loader-filled (resolver, link_map),
@@ -74,22 +67,13 @@ pub fn write(
         }
         Arch::Aarch64 | Arch::Aarch64Be => {
             // .got.plt[0] = &.dynamic (loader convention); [1], [2] filled.
-            write64(
-                out,
-                got_plt.offset as usize,
-                outsecs[layout.dynamic_sec.index()].addr,
-            );
+            write64(out, got_plt.offset as usize, dynamic_addr);
             write_plt_aarch64(out, symbols, plt, got_plt, rela_plt);
         }
         Arch::X86 => {
             // .got.plt[0] = &.dynamic, as on x86-64; [1] and [2] are the
             // loader's.
-            write_word(
-                out,
-                Arch::X86,
-                got_plt.offset as usize,
-                outsecs[layout.dynamic_sec.index()].addr,
-            );
+            write_word(out, Arch::X86, got_plt.offset as usize, dynamic_addr);
             write_plt_i386(
                 out,
                 symbols,
@@ -101,72 +85,32 @@ pub fn write(
                 sections.ibt,
             )?;
         }
-        Arch::Ppc32 => write_plt_ppc32(
-            out,
-            symbols,
-            plt,
-            got_plt,
-            rela_plt,
-            outsecs[layout.dynamic_sec.index()].addr,
-        )?,
+        Arch::Ppc32 => write_plt_ppc32(out, symbols, plt, got_plt, rela_plt, dynamic_addr)?,
         Arch::S390x => {
             // .got.plt[0] = &.dynamic, as mold and GNU ld write it.
-            write64(
-                out,
-                got_plt.offset as usize,
-                outsecs[layout.dynamic_sec.index()].addr,
-            );
+            write64(out, got_plt.offset as usize, dynamic_addr);
             write_plt_s390x(out, symbols, plt, got_plt, rela_plt);
         }
         // No `.got.plt`: `got_plt` is `.plt` itself.
         Arch::Sparc64 => write_plt_sparc64(out, symbols, plt, rela_plt),
         Arch::Sh4 | Arch::Sh4Be => {
-            write_word(
-                out,
-                arch,
-                got_plt.offset as usize,
-                outsecs[layout.dynamic_sec.index()].addr,
-            );
+            write_word(out, arch, got_plt.offset as usize, dynamic_addr);
             let sections = [plt, got_plt, rela_plt];
             let big = arch.big_endian();
             write_plt_sh4(out, symbols, sections, layout.got_addr, pic, big)?;
         }
         Arch::M68k => {
             // .got.plt[0] = &.dynamic, as mold and GNU ld write it.
-            write_word(
-                out,
-                Arch::M68k,
-                got_plt.offset as usize,
-                outsecs[layout.dynamic_sec.index()].addr,
-            );
+            write_word(out, Arch::M68k, got_plt.offset as usize, dynamic_addr);
             write_plt_m68k(out, symbols, plt, got_plt, rela_plt)?;
         }
         Arch::Arm | Arch::ArmBe => {
-            write_word(
-                out,
-                arch,
-                got_plt.offset as usize,
-                outsecs[layout.dynamic_sec.index()].addr,
-            );
+            write_word(out, arch, got_plt.offset as usize, dynamic_addr);
             let big = arch.big_endian();
             write_plt_arm(out, symbols, plt, got_plt, rela_plt, outsecs, big)?;
         }
-        _ if sections.ibt => write_x86_64_ibt(
-            out,
-            symbols,
-            plt,
-            got_plt,
-            rela_plt,
-            outsecs[layout.dynamic_sec.index()].addr,
-        ),
-        _ => write_x86_64(
-            out,
-            symbols,
-            plt,
-            got_plt,
-            rela_plt,
-            outsecs[layout.dynamic_sec.index()].addr,
-        ),
+        _ if sections.ibt => write_x86_64_ibt(out, symbols, plt, got_plt, rela_plt, dynamic_addr),
+        _ => write_x86_64(out, symbols, plt, got_plt, rela_plt, dynamic_addr),
     }
     Ok(())
 }

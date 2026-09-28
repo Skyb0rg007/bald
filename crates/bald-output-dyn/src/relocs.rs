@@ -5,7 +5,8 @@ use rayon::prelude::*;
 use bald_elf::{Arch, STT_SECTION};
 use bald_elf_abi::Rela;
 use bald_input_types::{
-    DynamicSymbolId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolValue,
+    DynamicSymbolId, FileId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolId,
+    SymbolValue,
 };
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::MERGE_SEC;
@@ -38,6 +39,21 @@ pub(super) struct RelocationLayout<'view, 'link> {
     pub shared: bool,
 }
 
+impl RelocationLayout<'_, '_> {
+    fn put(&self, out: &mut [u8], offset: &mut usize, relocation: Rela) -> Result<()> {
+        Ok(put_reloc(out, self.arch, self.outsecs, offset, relocation)?)
+    }
+}
+
+/// Whether IFUNC IRELATIVE records go in `.rela.dyn` rather than after the
+/// JUMP_SLOTs in `.rela.plt`: ARM's and LoongArch's loaders cannot apply
+/// them from JMPREL, and ppc64's never reads JMPREL for them.
+fn irelative_in_rela_dyn(arch: Arch) -> bool {
+    matches!(arch, Arch::Arm | Arch::ArmBe | Arch::Sparc64 | Arch::Ppc32)
+        || arch.is_ppc64()
+        || arch.is_loongarch()
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct RelocationInfo<'a> {
     pub rela_dyn_sec: Option<OutputSectionId>,
@@ -60,21 +76,11 @@ pub(super) fn write_iplt(
     dynamic: RelocationInfo<'_>,
 ) -> Result<()> {
     // IFUNC IRELATIVE records follow the JUMP_SLOTs so the loader reads them
-    // last and a resolver can call through an already-resolved PLT — except
-    // on LoongArch, whose loader refuses them there (see IfuncRouting).
+    // last and a resolver can call through an already-resolved PLT.
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
         return Ok(());
     };
-    // ARM, LoongArch and PowerPC keep them in .rela.dyn (see the layout's
-    // IFUNC routing).
-    if layout.iplt_resolvers.is_empty()
-        || matches!(
-            layout.arch,
-            Arch::Arm | Arch::ArmBe | Arch::Sparc64 | Arch::Ppc32
-        )
-        || layout.arch.is_ppc64()
-        || layout.arch.is_loongarch()
-    {
+    if layout.iplt_resolvers.is_empty() || irelative_in_rela_dyn(layout.arch) {
         return Ok(());
     }
     let Some(ifunc_sections) = layout.ifunc_sections else {
@@ -91,7 +97,7 @@ pub(super) fn write_iplt(
             r_info: layout.arch.r_irelative() as u64,
             r_addend: resolver as i64,
         };
-        put_reloc(out, layout.arch, layout.outsecs, &mut offset, relocation)?;
+        layout.put(out, &mut offset, relocation)?;
     }
     Ok(())
 }
@@ -137,13 +143,7 @@ pub(super) fn write_dynamic(
                 | layout.arch.r_abs64() as u64,
             r_addend: addend,
         };
-        put_reloc(
-            out,
-            layout.arch,
-            layout.outsecs,
-            &mut symbolic_offset,
-            relocation,
-        )?;
+        layout.put(out, &mut symbolic_offset, relocation)?;
     }
     if layout.arch == Arch::Ppc64V1 {
         write_ifunc_records(out, layout, dynamic, &mut symbolic_offset)?;
@@ -166,10 +166,8 @@ fn write_imports_and_ifuncs(
                 String::from_utf8_lossy(resolution.globals[global_index.index()].name)
             )
         })?;
-        put_reloc(
+        layout.put(
             out,
-            layout.arch,
-            layout.outsecs,
             offset,
             Rela {
                 r_offset: layout.got_addr + slot,
@@ -180,10 +178,8 @@ fn write_imports_and_ifuncs(
         )?;
     }
     for copy in dynamic.copies {
-        put_reloc(
+        layout.put(
             out,
-            layout.arch,
-            layout.outsecs,
             offset,
             Rela {
                 r_offset: copy.address,
@@ -210,15 +206,7 @@ fn write_ifunc_records(
 ) -> Result<()> {
     // A static PIE has no loader or JMPREL reader, so its IFUNC records ride
     // in `.rela.dyn`, where startup's own relocation loop finds them.
-    // So do ARM's and LoongArch's, whose loaders cannot apply IRELATIVE
-    // from JMPREL, and ppc64's, whose loader never reads JMPREL for them.
-    if (dynamic.rela_plt_sec.is_none()
-        || matches!(
-            layout.arch,
-            Arch::Arm | Arch::ArmBe | Arch::Sparc64 | Arch::Ppc32
-        )
-        || layout.arch.is_ppc64()
-        || layout.arch.is_loongarch())
+    if (dynamic.rela_plt_sec.is_none() || irelative_in_rela_dyn(layout.arch))
         && !layout.iplt_resolvers.is_empty()
     {
         let Some(ifunc_sections) = layout.ifunc_sections else {
@@ -231,10 +219,8 @@ fn write_ifunc_records(
             _ => layout.arch.word_size(),
         };
         for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
-            put_reloc(
+            layout.put(
                 out,
-                layout.arch,
-                layout.outsecs,
                 offset,
                 Rela {
                     r_offset: igot.addr + index as u64 * word_size,
@@ -288,10 +274,8 @@ fn write_tls(
                 if let Some(symbol) =
                     dynamic_symbol(target, resolution, dynamic.preemptible, dynamic.dynsym_map)
                 {
-                    put_reloc(
+                    layout.put(
                         out,
-                        layout.arch,
-                        layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -300,10 +284,8 @@ fn write_tls(
                         },
                     )?;
                 } else if layout.shared {
-                    put_reloc(
+                    layout.put(
                         out,
-                        layout.arch,
-                        layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -320,10 +302,8 @@ fn write_tls(
                 if let Some(symbol) =
                     dynamic_symbol(target, resolution, dynamic.preemptible, dynamic.dynsym_map)
                 {
-                    put_reloc(
+                    layout.put(
                         out,
-                        layout.arch,
-                        layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -331,10 +311,8 @@ fn write_tls(
                             r_addend: 0,
                         },
                     )?;
-                    put_reloc(
+                    layout.put(
                         out,
-                        layout.arch,
-                        layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address + layout.arch.word_size(),
@@ -345,10 +323,8 @@ fn write_tls(
                 } else if dynamic.loader {
                     // The offset half is a link-time constant; only the module
                     // id needs the loader.
-                    put_reloc(
+                    layout.put(
                         out,
-                        layout.arch,
-                        layout.outsecs,
                         offset,
                         Rela {
                             r_offset: address,
@@ -359,10 +335,8 @@ fn write_tls(
                 }
             }
             GotEntry::TlsLdIndex if !dynamic.loader => {}
-            GotEntry::TlsLdIndex => put_reloc(
+            GotEntry::TlsLdIndex => layout.put(
                 out,
-                layout.arch,
-                layout.outsecs,
                 offset,
                 Rela {
                     r_offset: address,
@@ -384,10 +358,8 @@ fn write_tls(
                             as i64,
                     ),
                 };
-                put_reloc(
+                layout.put(
                     out,
-                    layout.arch,
-                    layout.outsecs,
                     offset,
                     Rela {
                         r_offset: address,
@@ -427,12 +399,12 @@ fn pie_file_relocations(
         let relocation = &object.relas_for(section_index)?[site.relocation().index()];
         let address = output_section.addr + placement.offset + relocation.r_offset;
         let target = InputSymbolId::new(
-            bald_input_types::FileId::from_usize_unchecked(file_index),
-            bald_input_types::SymbolId::from_u32(relocation.sym()),
+            FileId::from_usize_unchecked(file_index),
+            SymbolId::from_u32(relocation.sym()),
         );
         if bald_reloc::base_relative_target_cached(object, resolution, layout.global_flags, target)
         {
-            let symbol_id = bald_input_types::SymbolId::from_u32(relocation.sym());
+            let symbol_id = target.sym;
             let symbol = &object.symbols[symbol_id.index()];
             let effective_section = object.sym_real_section(symbol_id.index());
             let value = match effective_section {
@@ -483,7 +455,7 @@ fn put_relocation_runs(
 ) -> Result<()> {
     if layout.arch.is_32bit() {
         for relocation in runs.iter().flat_map(|run| &run.relative) {
-            put_reloc(out, layout.arch, layout.outsecs, offset, *relocation)?;
+            layout.put(out, offset, *relocation)?;
         }
         return Ok(());
     }
@@ -556,10 +528,8 @@ fn write_pie_relative(
             }
         };
         if !relr_active {
-            put_reloc(
+            layout.put(
                 out,
-                layout.arch,
-                layout.outsecs,
                 relative_offset,
                 Rela {
                     r_offset: address,
@@ -586,8 +556,8 @@ fn non_pie_file_symbolic(
         let output_section = &layout.outsecs[placement.out_sec.output_index()];
         let relocation = &object.relas_for(section_index)?[site.relocation().index()];
         let target = InputSymbolId::new(
-            bald_input_types::FileId::from_usize_unchecked(file_index),
-            bald_input_types::SymbolId::from_u32(relocation.sym()),
+            FileId::from_usize_unchecked(file_index),
+            SymbolId::from_u32(relocation.sym()),
         );
         let Some(global_index) =
             bald_reloc::interposable_gidx(object, resolution, dynamic.preemptible, target)

@@ -18,10 +18,8 @@ use rayon::prelude::*;
 use crate::digest::{hash_and_discard_chunks, hash_missing_chunks};
 use crate::{CopyRequest, EarlyDigest};
 
-/// Capability produced after the copy preflight has proved that every
-/// layout-derived range fits the mapped output. It is used only to construct
-/// native ranges for fresh jobs and merge writes that are intentionally not
-/// materialized in the retained copy plan.
+/// Proof from the copy preflight that the layout's content fits the mapped
+/// output, for the fresh jobs and merge writes the retained plan omits.
 #[derive(Clone, Copy)]
 pub(super) struct ValidatedOutput {
     pub(super) len: usize,
@@ -272,11 +270,10 @@ impl OrderedCopy<'_, '_, '_> {
         end: usize,
         pieces_left: &[std::sync::atomic::AtomicUsize],
     ) {
+        let output_section = &self.merge.outsecs[self.spans[span_index].output_section.index()];
         // Executable padding is filled concurrently with these copy jobs.
         // Hash executable chunks only after both writers have completed.
-        if self.merge.outsecs[self.spans[span_index].output_section.index()].flags & SHF_EXECINSTR
-            != 0
-        {
+        if output_section.flags & SHF_EXECINSTR != 0 {
             return;
         }
         let first_byte = self.jobs[start].output.start();
@@ -289,12 +286,11 @@ impl OrderedCopy<'_, '_, '_> {
             end_chunk,
             digest.early_partials,
         );
-        if self.merge.outsecs[self.spans[span_index].output_section.index()].flags & SHF_ALLOC != 0
+        if output_section.flags & SHF_ALLOC != 0
             || pieces_left[span_index].fetch_sub(1, std::sync::atomic::Ordering::AcqRel) != 1
         {
             return;
         }
-        let output_section = &self.merge.outsecs[self.spans[span_index].output_section.index()];
         let first_chunk = self
             .writer
             .validated
@@ -380,7 +376,7 @@ pub(super) fn run(
     if request.mode.reused {
         // Jobs pad their own gaps, so executable sections need no separate
         // code-fill pass over bytes the jobs just wrote.
-        let arch = layout.code_fill().arch;
+        let arch = layout.relocation.arch;
         request.plan.spans.par_iter().for_each(|span| {
             let section = &layout.relocation.outsecs[span.output_section.index()];
             let code = (section.flags & SHF_EXECINSTR != 0).then_some(arch);
@@ -633,15 +629,10 @@ fn run_fresh<'link>(
                 let Some(output_id) = placement.out_sec.output_section() else {
                     continue;
                 };
+                let section_id = InputSectionId::from_usize_unchecked(file_index, section_index);
                 if section.sh_type == SHT_NOBITS
                     || section.sh_size == 0
-                    || (!writer.icf_folded.is_empty()
-                        && writer
-                            .icf_folded
-                            .contains(&InputSectionId::from_usize_unchecked(
-                                file_index,
-                                section_index,
-                            )))
+                    || (!writer.icf_folded.is_empty() && writer.icf_folded.contains(&section_id))
                 {
                     continue;
                 }
@@ -655,7 +646,6 @@ fn run_fresh<'link>(
                 if output_section.is_nobits() || output_section.flags & SHF_COMPRESSED != 0 {
                     continue;
                 }
-                let section_id = InputSectionId::from_usize_unchecked(file_index, section_index);
                 let source = object.section_bytes(section_index)?;
                 let size = (source.len() as u64)
                     .checked_sub(writer.layout.deletions.total(section_id))

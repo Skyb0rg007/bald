@@ -130,8 +130,6 @@ pub fn write_code_fill(
                 }
                 current = Some((s, 0));
             }
-            // `get_or_insert` makes the active-section state explicit even if
-            // this loop's grouping logic changes later.
             let (_, at) = current.get_or_insert((s, 0));
             if off > *at {
                 fills.push((s, *at, off - *at));

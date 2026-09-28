@@ -11,7 +11,7 @@ use bald_elf_abi::{Sym, Sym32};
 use bald_error::InternalErrorExt as _;
 use bald_input_cache_state as cache;
 use bald_input_cache_types::SymbolSlot;
-use bald_input_types::{DynamicSymbolId, FileRef, GlobalId};
+use bald_input_types::{DynamicSymbolId, FileRef, GlobalId, InputSymbolId, ObjectFile};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::DROPPED;
 use bald_layout_placement::EH_FRAME_SEC;
@@ -22,7 +22,7 @@ use bald_layout_types::CopyRelocation;
 use bald_layout_types::DynStringOffset;
 use bald_layout_types::GlobalSet;
 use bald_layout_types::PltSlotId;
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
 
 /// The finalized layout facts used while emitting dynamic symbols.
@@ -55,8 +55,8 @@ pub struct DynamicSymbols<'a> {
 /// Where an IFUNC's resolver is: its definition's address in the output.
 fn ifunc_resolver(
     layout: &SymbolLayout<'_, '_>,
-    obj: &bald_input_types::ObjectFile,
-    r: bald_input_types::InputSymbolId,
+    obj: &ObjectFile,
+    r: InputSymbolId,
     sym: &Sym,
 ) -> u64 {
     layout
@@ -80,10 +80,6 @@ pub fn write_symbols<'link>(
     interp_path: &str,
 ) -> Result<Vec<Sym>> {
     let output_ranges = validate_output_ranges(out.len(), &layout, &dynamic, interp_path.len())?;
-    // The null entry shifts every real dynamic-symbol ID by one. Validate the
-    // final maximum once so recording below can narrow the current length
-    // without a branch for every emitted symbol.
-    u32::try_from(dynamic.dynsyms.len()).context("too many dynamic symbols")?;
 
     // Output section index (in the section header table) per outsec.
     let mut sec_shndx = vec![0u16; layout.outsecs.len()];
@@ -138,7 +134,7 @@ pub fn write_symbols<'link>(
             .get(gidx.index())
             .internal_context("internal error: dynamic symbol references missing global")?;
         let (st_info, shndx, size, value) = match g.def {
-            bald_resolve_types::Definition::Dynamic {
+            Definition::Dynamic {
                 sym_type: resolved_type,
                 size,
                 weak,
@@ -163,7 +159,7 @@ pub fn write_symbols<'link>(
                 let bind = if weak { STB_WEAK } else { STB_GLOBAL };
                 ((bind << 4) | sym_type, shndx, size, value)
             }
-            bald_resolve_types::Definition::Section(r) => {
+            Definition::Section(r) => {
                 let file_index = r.file.index();
                 let obj = files.get(file_index).internal_context(
                     "internal error: dynamic symbol references missing input file",
@@ -224,13 +220,13 @@ pub fn write_symbols<'link>(
                 }
                 (info, shndx, sym.st_size, value)
             }
-            bald_resolve_types::Definition::Common { size, .. } => (
+            Definition::Common { size, .. } => (
                 (STB_GLOBAL << 4) | STT_OBJECT,
                 bss_shndx,
                 size,
                 g.value.resolved_value(),
             ),
-            bald_resolve_types::Definition::LinkerDefined => (
+            Definition::LinkerDefined => (
                 (STB_GLOBAL << 4) | STT_NOTYPE,
                 bald_resolve_types::start_stop_suffix(g.name)
                     .and_then(|suffix| {
@@ -244,11 +240,8 @@ pub fn write_symbols<'link>(
                 0,
                 g.value.resolved_value(),
             ),
-            bald_resolve_types::Definition::Absolute(v) => {
-                ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v)
-            }
-            bald_resolve_types::Definition::WeakUndef
-            | bald_resolve_types::Definition::DeferredUndef => {
+            Definition::Absolute(v) => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v),
+            Definition::WeakUndef | Definition::DeferredUndef => {
                 // Preserve the original GLOBAL binding for a naked strong
                 // undefined symbol; genuine weak imports remain WEAK.
                 let bind = if g.strong_reference().is_some() {
@@ -268,11 +261,11 @@ pub fn write_symbols<'link>(
         // ppc64 also publishes where the definition's local entry point is.
         let mut st_other = g.visibility();
         if layout.arch == Arch::Ppc64
-            && let bald_resolve_types::Definition::Section(r) = g.def
+            && let Definition::Section(r) = g.def
         {
             st_other |= files[r.file.index()].symbols[r.sym.index()].st_other & 0xe0;
         }
-        if recording && let bald_resolve_types::Definition::Section(r) = g.def {
+        if recording && let Definition::Section(r) = g.def {
             dynsym_slots
                 .get_mut(r.file.index())
                 .internal_context(

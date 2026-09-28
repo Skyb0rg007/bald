@@ -147,9 +147,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         .unapplied
         .map(|unapplied| GlobalSet::from_slice(unapplied.glob_dat, resolution.globals.len()));
     for &(entry, got_offset) in &layout.got.entries {
-        // The preflight above proved that every emitted offset and its
-        // complete write fit this output section. A direct cast keeps the
-        // emission loop branch-free on both ELF classes.
+        // The preflight above proved every write fits the section.
         let output_offset = || section_start + got_offset as usize;
         match entry {
             GotEntry::Addr(target)
