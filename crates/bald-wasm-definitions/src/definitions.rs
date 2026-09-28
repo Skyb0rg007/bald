@@ -1,5 +1,7 @@
 //! Name lookup with either one table or independently populated hash buckets.
 use bald_wasm_binary::Ref;
+use bald_wasm_names::names::Names;
+use hashbrown::hash_map::{Entry, RawEntryMut};
 use hashbrown::{DefaultHashBuilder, HashMap};
 use std::hash::BuildHasher;
 
@@ -14,7 +16,7 @@ pub enum Definitions<'a> {
     // table and attach selected definitions to its dense IDs. The slot key is
     // the first selected spelling, which can differ from an unselected provider.
     Interned {
-        names: crate::names::Names<'a>,
+        names: Names<'a>,
         slots: Vec<Option<(&'a str, Ref)>>,
     },
 }
@@ -41,10 +43,7 @@ impl<'a> Definitions<'a> {
             Self::Interned { slots, .. } => slots.reserve(count),
         }
     }
-    pub fn entry(
-        &mut self,
-        key: &'a str,
-    ) -> hashbrown::hash_map::Entry<'_, &'a str, Ref, DefaultHashBuilder> {
+    pub fn entry(&mut self, key: &'a str) -> Entry<'_, &'a str, Ref, DefaultHashBuilder> {
         // Ordered diagnostic selection starts with a serial table. Retain the
         // entry API for callers that subsequently modify a retained table.
         if matches!(self, Self::Interned { .. }) {
@@ -92,10 +91,8 @@ impl<'a> Definitions<'a> {
                     .raw_entry_mut()
                     .from_key_hashed_nocheck(hash, key)
                 {
-                    hashbrown::hash_map::RawEntryMut::Occupied(mut entry) => {
-                        Some(entry.insert(value))
-                    }
-                    hashbrown::hash_map::RawEntryMut::Vacant(entry) => {
+                    RawEntryMut::Occupied(mut entry) => Some(entry.insert(value)),
+                    RawEntryMut::Vacant(entry) => {
                         entry.insert_hashed_nocheck(hash, key, value);
                         None
                     }
@@ -155,11 +152,8 @@ mod tests {
                 .num_threads(threads)
                 .build()
                 .unwrap();
-            let (names, _) = crate::names::Names::parallel_inputs(
-                ["unselected", provider.as_str(), "referenced"],
-                3,
-                &pool,
-            );
+            let (names, _) =
+                Names::parallel_inputs(["unselected", provider.as_str(), "referenced"], 3, &pool);
             let mut defs = Definitions::Interned {
                 names,
                 slots: vec![],

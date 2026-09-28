@@ -45,8 +45,8 @@ pub(crate) fn memory(r: &mut Reader<'_>) -> Result<bool> {
     Ok(flags & 4 != 0)
 }
 fn limits(r: &mut Reader<'_>, flags: u8) -> Result<()> {
-    // The previous reader accepts u64 limits for both widths. The runtime
-    // checks representability and minimum/maximum relationships.
+    // Accept u64 limits for both widths; the runtime checks representability
+    // and minimum/maximum relationships.
     r.u64()?;
     if flags & 1 != 0 {
         r.u64()?;

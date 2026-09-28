@@ -1,9 +1,9 @@
 //! Rewrite indexed operands and relocation padding in original coordinates.
 pub mod locations;
 
-use crate::object::Reloc;
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::binary::{Reader, sint, uint_bytes};
+use bald_wasm_object::object::Reloc;
 
 #[derive(Default)]
 pub struct Location {

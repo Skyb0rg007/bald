@@ -15,6 +15,7 @@ struct Reference {
     signed: bool,
 }
 
+#[derive(Default)]
 struct Decoded {
     // Binding changes recorded indices; emission copies the immutable literals.
     bytes: Vec<u8>,
@@ -65,12 +66,15 @@ impl Expression {
     }
 
     pub fn validate_indices(&self, types: usize, functions: usize, globals: usize) -> Result<()> {
-        let Body::Decoded(decoded) = &self.body else {
-            ensure!(
-                (self.function_symbol().unwrap() as usize) < functions,
-                "invalid element function index"
-            );
-            return Ok(());
+        let decoded = match &self.body {
+            Body::Function(index) => {
+                ensure!(
+                    (*index as usize) < functions,
+                    "invalid element function index"
+                );
+                return Ok(());
+            }
+            Body::Decoded(decoded) => decoded,
         };
         for reference in &decoded.references {
             let index = reference.index as usize;
@@ -91,16 +95,16 @@ impl Expression {
         symbols: &hashbrown::HashMap<(u8, u32), u32>,
         type_count: usize,
     ) -> Result<()> {
-        if let Body::Function(index) = &mut self.body {
-            let bound = *symbols
-                .get(&(0, *index))
-                .context("passive element reference has no linking symbol")?;
-            *index = bound;
-            self.symbols = vec![(0, bound)];
-            return Ok(());
-        }
-        let Body::Decoded(decoded) = &mut self.body else {
-            unreachable!()
+        let decoded = match &mut self.body {
+            Body::Function(index) => {
+                let bound = *symbols
+                    .get(&(0, *index))
+                    .context("passive element reference has no linking symbol")?;
+                *index = bound;
+                self.symbols = vec![(0, bound)];
+                return Ok(());
+            }
+            Body::Decoded(decoded) => decoded,
         };
         // Resolve everything before mutating, preserving the expression on error.
         let mut bound = Vec::new();
@@ -133,11 +137,14 @@ impl Expression {
         types: &[u32],
         symbol: &mut impl FnMut(u32) -> Result<u32>,
     ) -> Result<()> {
-        let Body::Decoded(decoded) = &self.body else {
-            out.push(0xd2);
-            uint(out, symbol(self.function_symbol().unwrap())?);
-            out.push(0x0b);
-            return Ok(());
+        let decoded = match &self.body {
+            Body::Function(index) => {
+                out.push(0xd2);
+                uint(out, symbol(*index)?);
+                out.push(0x0b);
+                return Ok(());
+            }
+            Body::Decoded(decoded) => decoded,
         };
         let mut copied = 0;
         for reference in &decoded.references {

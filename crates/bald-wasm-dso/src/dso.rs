@@ -1,12 +1,12 @@
 //! Read the public interface of a shared module without treating its code/data
 //! as linkable object chunks. The runtime loader owns those definitions.
-use crate::interface::ExternalKind;
-use crate::interface::{self, Import};
+use crate::interface::{self, ExternalKind, Import};
 use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_binary::binary::Reader;
 use bald_wasm_instructions::skip_expression;
 use bald_wasm_sections::Sections;
-use std::collections::BTreeMap;
+use bald_wasm_types::types::InputTypes;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Export {
     pub kind: ExternalKind,
@@ -18,7 +18,7 @@ pub struct Library {
     pub name: String,
     pub memory64: bool,
     pub exports: BTreeMap<String, Export>,
-    pub types: crate::types::InputTypes,
+    pub types: InputTypes,
 }
 impl Library {
     pub fn parse(path: &std::path::Path, bytes: &[u8]) -> Result<Option<Self>> {
@@ -38,7 +38,7 @@ impl Library {
             .and_then(|n| n.to_str())
             .context("invalid shared-library filename")?
             .to_owned();
-        let mut types = crate::types::InputTypes::default();
+        let mut types = InputTypes::default();
         let mut functions = vec![];
         let mut globals = vec![];
         let mut tags = vec![];
@@ -114,7 +114,7 @@ impl Library {
                     ensure!(!found, "duplicate dylink.0 section");
                     found = true;
                     let mut r = Reader::new(section.custom.unwrap().data);
-                    let mut seen = std::collections::BTreeSet::new();
+                    let mut seen = BTreeSet::new();
                     while !r.done() {
                         let kind = r.byte()?;
                         ensure!(seen.insert(kind), "duplicate dylink.0 subsection {kind}");
@@ -181,7 +181,7 @@ impl Library {
             bald_wasm_value_types::validate_value(ty, types.len())
                 .context("invalid shared-library global type")?;
         }
-        let mut export_names = std::collections::BTreeSet::new();
+        let mut export_names = BTreeSet::new();
         let mut result = Self {
             name,
             memory64,

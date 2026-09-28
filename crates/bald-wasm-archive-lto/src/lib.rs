@@ -136,11 +136,10 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
             return Ok(Action::SelectMore);
         }
     }
-    runtime.candidates.clear();
     // These were extraction hints, not user roots. Once closure is
     // reached, let LLVM discard unused helpers and do not use stale
     // hints to pull alternate providers after generated-object changes.
-    runtime.needed.clear();
+    runtime.candidates.clear();
     for index in lto.generated.drain(..) {
         active[index] = false;
     }

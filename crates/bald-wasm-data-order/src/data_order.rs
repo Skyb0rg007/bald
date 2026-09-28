@@ -1,6 +1,7 @@
 //! Preserve the data-name total order while caching its common byte prefix.
 
 use bald_wasm_binary::Ref;
+use std::cmp::Ordering;
 
 fn prefix(name: &str) -> u128 {
     if let Some(bytes) = name.as_bytes().first_chunk::<16>() {
@@ -22,19 +23,32 @@ pub fn by_name<'a>(
         return;
     }
     let pool = pool.filter(|pool| pool.current_num_threads() > 1 && data.len() >= 32 * 1024);
-    let decorate = |&r: &Ref| (prefix(name(r)), r);
-    let compare =
-        |a: &(u128, Ref), b: &(u128, Ref)| a.0.cmp(&b.0).then_with(|| key(&a.1).cmp(&key(&b.1)));
+    sort_decorated(
+        data,
+        pool,
+        |&r| (prefix(name(r)), r),
+        |a, b| a.0.cmp(&b.0).then_with(|| key(&a.1).cmp(&key(&b.1))),
+    );
+}
+
+/// Sort `data` through a cached `(prefix, ref)` decoration, on `pool` when
+/// given.
+fn sort_decorated(
+    data: &mut [Ref],
+    pool: Option<&rayon::ThreadPool>,
+    decorate: impl Fn(&Ref) -> (u128, Ref) + Sync,
+    compare: impl Fn(&(u128, Ref), &(u128, Ref)) -> Ordering + Sync,
+) {
     let sorted = if let Some(pool) = pool {
         use rayon::prelude::*;
         pool.install(|| {
-            let mut sorted: Vec<_> = data.par_iter().map(decorate).collect();
-            sorted.par_sort_unstable_by(compare);
+            let mut sorted: Vec<_> = data.par_iter().map(&decorate).collect();
+            sorted.par_sort_unstable_by(&compare);
             sorted
         })
     } else {
-        let mut sorted: Vec<_> = data.iter().map(decorate).collect();
-        sorted.sort_unstable_by(compare);
+        let mut sorted: Vec<_> = data.iter().map(&decorate).collect();
+        sorted.sort_unstable_by(&compare);
         sorted
     };
     for (r, (_, sorted)) in data.iter_mut().zip(sorted) {
@@ -199,32 +213,20 @@ pub fn by_class_and_name<'a>(
         }
         return;
     }
-    let decorate = |&r: &Ref| {
-        let (first, second) = class(&r);
-        let class = (u128::from(first) << 1) | u128::from(second);
-        ((class << 126) | (prefix(name(r)) >> 2), r)
-    };
-    let compare = |a: &(u128, Ref), b: &(u128, Ref)| {
-        a.0.cmp(&b.0)
-            .then_with(|| (name(a.1), a.1).cmp(&(name(b.1), b.1)))
-    };
-    let sorted = if let Some(pool) =
-        pool.filter(|pool| pool.current_num_threads() > 1 && data.len() >= 8192)
-    {
-        use rayon::prelude::*;
-        pool.install(|| {
-            let mut sorted: Vec<_> = data.par_iter().map(decorate).collect();
-            sorted.par_sort_unstable_by(compare);
-            sorted
-        })
-    } else {
-        let mut sorted: Vec<_> = data.iter().map(decorate).collect();
-        sorted.sort_unstable_by(compare);
-        sorted
-    };
-    for (r, (_, sorted)) in data.iter_mut().zip(sorted) {
-        *r = sorted;
-    }
+    let pool = pool.filter(|pool| pool.current_num_threads() > 1 && data.len() >= 8192);
+    sort_decorated(
+        data,
+        pool,
+        |&r| {
+            let (first, second) = class(&r);
+            let class = (u128::from(first) << 1) | u128::from(second);
+            ((class << 126) | (prefix(name(r)) >> 2), r)
+        },
+        |a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| (name(a.1), a.1).cmp(&(name(b.1), b.1)))
+        },
+    );
 }
 
 #[cfg(test)]

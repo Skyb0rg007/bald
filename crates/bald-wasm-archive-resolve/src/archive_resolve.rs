@@ -1,30 +1,30 @@
-use crate::Options;
 use anyhow::{Context, Result};
+use bald_wasm_archive::archive::Lazy;
+use bald_wasm_archive::archive::pending::{Pending, scoped};
+use bald_wasm_definitions::definitions::Definitions;
+use bald_wasm_inputs::inputs::{ArchivePool, PARSE_MIN_BYTES};
+use bald_wasm_object::object::Object;
+use bald_wasm_options::Options;
+use bald_wasm_parse::parse;
+use bald_wasm_reports::reports;
+use bald_wasm_select::select::{definitions, record_definition, select_comdats};
+use bald_wasm_wrap::wrap;
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
 
-// Input bytes and generated spellings are retained for the entire link.
-// The selection table and symbol records share those immutable names.
-use crate::definitions::Definitions;
-
-use bald_wasm_inputs::inputs::ArchivePool;
-use bald_wasm_inputs::inputs::PARSE_MIN_BYTES;
-use bald_wasm_select::select::definitions;
-use bald_wasm_select::select::record_definition;
-use bald_wasm_select::select::select_comdats;
 pub struct ResolvedInputs<'ctx, 'a> {
     pub archive_pool: Option<ArchivePool>,
     pub diagnostics: &'ctx bald_args_diagnostics::Diagnostics,
     pub environment: bald_env::WorkerConfig,
     pub extraction_rows: Vec<(String, String, String)>,
     pub input_names: Vec<std::borrow::Cow<'ctx, str>>,
-    pub lazy: Vec<bald_wasm_archive::archive::Lazy<'a>>,
+    pub lazy: Vec<Lazy<'a>>,
     pub lto: bald_wasm_lto::lto::Lto<'a>,
-    pub objects: Vec<bald_wasm_object::object::Object<'a>>,
+    pub objects: Vec<Object<'a>>,
     pub opts: &'ctx Options,
-    pub shared_definitions: hashbrown::HashMap<String, usize>,
+    pub shared_definitions: HashMap<String, usize>,
     pub storage: &'a bald_input_storage::LinkStorage,
-    pub stubs: hashbrown::HashMap<String, Vec<String>>,
+    pub stubs: HashMap<String, Vec<String>>,
     pub timer: &'ctx mut bald_timing::Timer,
 }
 pub struct Resolved<'a> {
@@ -34,10 +34,10 @@ pub struct Resolved<'a> {
     pub defs: Definitions<'a>,
     pub duplicate_warnings: Vec<String>,
     pub extraction_rows: Vec<(String, String, String)>,
-    pub lazy: Vec<bald_wasm_archive::archive::Lazy<'a>>,
-    pub objects: Vec<bald_wasm_object::object::Object<'a>>,
+    pub lazy: Vec<Lazy<'a>>,
+    pub objects: Vec<Object<'a>>,
     pub roots: Vec<String>,
-    pub shared_definitions: hashbrown::HashMap<String, usize>,
+    pub shared_definitions: HashMap<String, usize>,
     pub variants: BTreeMap<String, bald_wasm_variants::variants::Resolution>,
 }
 
@@ -83,15 +83,15 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         bald_wasm_archive_index::order(&names, provider_names, &lazy, &member_definitions)?;
     // Original input order is immutable across generated-object replacement.
     // Native/COMDAT winners are not: those must still be rebuilt on retirement.
-    let input_order: hashbrown::HashMap<String, usize> =
+    let input_order: HashMap<String, usize> =
         if lto.dirty || lazy.iter().any(|m| bald_llvm_lto::is_bitcode(m.bytes)) {
-            let mut order = hashbrown::HashMap::new();
+            let mut order = HashMap::new();
             for (index, name) in input_names.iter().enumerate() {
                 order.entry(name.to_string()).or_insert(index);
             }
             order
         } else {
-            hashbrown::HashMap::new()
+            HashMap::new()
         };
     timer.phase("wasm-inputs");
     let mut roots = opts.exports.clone();
@@ -151,12 +151,11 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 .saturating_mul(pool.current_num_threads().saturating_mul(2))
                 >= PARSE_MIN_BYTES
     });
-    let mut parsed_members = crate::archive::pending::Pending::new(
-        parse_pool.map_or(0, |pool| pool.current_num_threads().saturating_mul(2)),
-    );
+    let mut parsed_members =
+        Pending::new(parse_pool.map_or(0, |pool| pool.current_num_threads().saturating_mul(2)));
     let mut frontier_seen = Vec::new();
 
-    let resolved = crate::archive::pending::scoped(parse_pool.map(|pool| &**pool), |scope| {
+    let resolved = scoped(parse_pool.map(|pool| &**pool), |scope| {
         // Keep resolution on the caller while scoped jobs fill ordered slots.
         // Scope completion joins unused speculative work on every return path.
         let resolved = loop {
@@ -237,7 +236,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             needed.extend(runtime.needed.iter().copied());
             lto.extend_needed(&mut names, &mut needed, !incremental_needed)?;
             if !incremental_needed {
-                crate::wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
+                wrap::needed(opts, &objects, &active, &lto, &mut names, &mut needed);
             }
             if shared_definitions.is_empty() {
                 needed.retain(|n| !native.is_defined(*n));
@@ -320,10 +319,10 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     let object = parsed_members
                         .remove(&index)
                         .unwrap_or_else(|| {
-                            crate::parse::parse_for_link(opts, member.name.to_owned(), member.bytes)
+                            parse::parse_for_link(opts, member.name.to_owned(), member.bytes)
                         })
                         .with_context(|| member.name.to_owned())?;
-                    crate::reports::parsed(opts, &object);
+                    reports::parsed(opts, &object);
                     if object.comdats.is_empty() && opts.wrap.is_empty() {
                         // The provider scan already interned these exact native
                         // definitions. Full parsing has now validated the member;
@@ -402,10 +401,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let Some((defs, variants, duplicate_warnings)) = resolved else {
         return Ok(None);
     };
-    drop(member_definitions);
-    drop(member_ids);
-    drop(parsed_members);
-
     Ok(Some(Resolved {
         stubs,
         active,

@@ -1,7 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use bald_wasm_instructions::{Kind, Operand};
+use bald_wasm_object::object::{Chunk, Object};
 use hashbrown::HashMap;
-pub fn check_code_relocations(object: &mut crate::object::Object<'_>) -> Result<()> {
+
+pub fn check_code_relocations(object: &mut Object<'_>) -> Result<()> {
     let mut code_data_refs = Vec::new();
     let mut code_element_refs = Vec::new();
     for chunk in &object.code {
@@ -62,8 +64,8 @@ pub fn check_code_relocations(object: &mut crate::object::Object<'_>) -> Result<
 }
 
 fn check_segment_index(
-    object: &crate::object::Object<'_>,
-    chunk: &crate::object::Chunk<'_>,
+    object: &Object<'_>,
+    chunk: &Chunk<'_>,
     operand: Operand,
     refs: &mut Vec<(usize, usize)>,
     element: bool,

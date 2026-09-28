@@ -1,5 +1,13 @@
 use anyhow::Result;
+use bald_wasm_features::features;
 use bald_wasm_options::Options;
+use bald_wasm_output::output::Linked;
+use bald_wasm_partial::partial;
+use bald_wasm_reports::reports;
+use bald_wasm_select::select::{
+    make_signature_stub, normalize_import_signatures, recover_signature_mismatches,
+};
+use bald_wasm_wrap::wrap;
 use hashbrown::HashSet;
 
 // Input bytes and generated spellings are retained for the entire link.
@@ -130,7 +138,7 @@ fn link_impl<'a>(
         });
         &effective_opts
     };
-    crate::reports::extracted(opts, &extraction_rows)?;
+    reports::extracted(opts, &extraction_rows)?;
     timer.phase("wasm-resolution");
     // Archive closure is complete; release metadata for unused bitcode members.
     drop(lazy);
@@ -152,8 +160,8 @@ fn link_impl<'a>(
         }
     }
     roots.retain(|name| !suppressed_exports.contains(name));
-    let features = crate::features::collect(opts, &objects, &active)?;
-    crate::wrap::apply(opts, &mut objects, &mut active, &mut defs, storage)?;
+    let features = features::collect(opts, &objects, &active)?;
+    wrap::apply(opts, &mut objects, &mut active, &mut defs, storage)?;
     normalize_import_signatures(&mut objects, &active, &defs)?;
     if opts.relocatable {
         recover_signature_mismatches(
@@ -166,7 +174,7 @@ fn link_impl<'a>(
             None,
         )?;
         timer.phase("wasm-partial-prepare");
-        let result = crate::partial::link(opts, &objects, &active, &defs, &roots);
+        let result = partial::link(opts, &objects, &active, &defs, &roots);
         timer.phase("wasm-partial-link");
         return result.map(Linked::new);
     }
@@ -213,7 +221,6 @@ fn link_impl<'a>(
         suppressed_exports,
         timer,
     })?;
-    let _resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(&objects, &defs, r));
     let bald_wasm_imports::imports::Imports {
         active,
         defs,
@@ -259,7 +266,6 @@ fn link_impl<'a>(
         stubs,
         linker_names,
     })?;
-    let _resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(&objects, &defs, r));
     let bald_wasm_memory_types::Memory {
         active,
         address_limit,
@@ -322,7 +328,6 @@ fn link_impl<'a>(
         values,
         weak_functions,
     })?;
-    let _resolve = |r| resolution_cache.resolve(r, || crate::link::resolve(&objects, &defs, r));
     bald_wasm_image::image::image(bald_wasm_image_layout::layout::Image {
         active,
         address_limit,
@@ -383,10 +388,3 @@ fn link_impl<'a>(
         weak_start,
     })
 }
-
-use bald_wasm_resolution::link::resolve;
-
-use bald_wasm_output::output::Linked;
-use bald_wasm_select::select::make_signature_stub;
-use bald_wasm_select::select::normalize_import_signatures;
-use bald_wasm_select::select::recover_signature_mismatches;

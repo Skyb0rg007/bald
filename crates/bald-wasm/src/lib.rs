@@ -2,6 +2,11 @@
 #![forbid(unsafe_code)]
 mod link;
 
+use anyhow::{Context, Result, ensure};
+
+#[cfg(feature = "fuzzing")]
+use bald_wasm_parse::parse;
+
 /// Parser entry points used by the separate cargo-fuzz workspace.
 #[cfg(feature = "fuzzing")]
 pub fn fuzz_input(bytes: &[u8]) {
@@ -18,17 +23,10 @@ pub fn fuzz_input(bytes: &[u8]) {
     let _ = bald_wasm_dso::dso::Library::parse(std::path::Path::new("fuzz.so"), bytes);
 }
 
-use anyhow::{Context, Result, ensure};
-
 /// Link once in a command-line process that will exit after this call.
 /// Completed LLVM graphs and caller-participating worker pools may be reclaimed
-/// by process exit. Reusable hosts
-/// should call `run`, which retains normal per-call cleanup.
+/// by process exit.
 pub fn run_one_shot(args: &[&str]) -> Result<()> {
-    run_with_lifetime(args, true)
-}
-
-fn run_with_lifetime(args: &[&str], process_lifetime: bool) -> Result<()> {
     use std::io::IsTerminal;
     let color = args
         .iter()
@@ -42,7 +40,7 @@ fn run_with_lifetime(args: &[&str], process_lifetime: bool) -> Result<()> {
             "-color-diagnostics=auto" => std::io::stderr().is_terminal(),
             _ => color,
         });
-    run_impl(args, process_lifetime).map_err(|error| {
+    run_impl(args).map_err(|error| {
         if color {
             anyhow::anyhow!("\x1b[1;31merror:\x1b[0m {error:#}")
         } else {
@@ -51,8 +49,8 @@ fn run_with_lifetime(args: &[&str], process_lifetime: bool) -> Result<()> {
     })
 }
 
-fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
-    let Some((opts, diagnostics)) = bald_wasm_args::parse(args, process_lifetime)? else {
+fn run_impl(args: &[&str]) -> Result<()> {
+    let Some((opts, diagnostics)) = bald_wasm_args::parse(args, true)? else {
         return Ok(());
     };
     let bald_wasm_output::output::Linked { mut bytes, staged } = link::link(&opts, &diagnostics)?;
@@ -88,14 +86,3 @@ fn run_impl(args: &[&str], process_lifetime: bool) -> Result<()> {
         .with_context(|| format!("writing {}", opts.output.display()))?;
     Ok(())
 }
-
-use bald_wasm_features::features;
-
-#[cfg(feature = "fuzzing")]
-use bald_wasm_parse::parse;
-
-use bald_wasm_partial::partial;
-
-use bald_wasm_reports::reports;
-
-use bald_wasm_wrap::wrap;

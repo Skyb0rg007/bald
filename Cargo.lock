@@ -5920,7 +5920,6 @@ dependencies = [
  "bald-wasm-parse",
  "bald-wasm-partial",
  "bald-wasm-reports",
- "bald-wasm-resolution",
  "bald-wasm-select",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",

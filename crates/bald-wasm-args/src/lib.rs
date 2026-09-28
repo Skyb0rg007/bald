@@ -83,6 +83,27 @@ fn option_key(key: &str) -> &str {
     }
 }
 
+fn lto_level(text: &str) -> Result<u8> {
+    let level = text
+        .parse::<u8>()
+        .context("invalid LTO optimization level")?;
+    ensure!(level <= 3, "LTO optimization level must be 0 through 3");
+    Ok(level)
+}
+
+fn codegen_level(text: &str) -> Result<u8> {
+    let level = text.parse()?;
+    ensure!(level <= 3, "LTO code-generation level must be 0 through 3");
+    Ok(level)
+}
+
+fn feature_list(text: &str) -> std::collections::BTreeSet<String> {
+    text.split(',')
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 fn library(name: &str, search: &[PathBuf], shared: bool) -> Result<PathBuf> {
     let filenames = if let Some(exact) = name.strip_prefix(':') {
         vec![exact.to_owned()]
@@ -205,22 +226,8 @@ pub fn parse(
             "--experimental-pic" => {}
             "--check-features" => opts.check_features = true,
             "--no-check-features" => opts.check_features = false,
-            "--features" => {
-                opts.features = Some(
-                    value()?
-                        .split(',')
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                        .collect(),
-                )
-            }
-            "--extra-features" => {
-                opts.extra_features = value()?
-                    .split(',')
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            }
+            "--features" => opts.features = Some(feature_list(value()?)),
+            "--extra-features" => opts.extra_features = feature_list(value()?),
             "--merge-data-segments" => explicit_merge_data_segments = Some(true),
             "--no-merge-data-segments" => explicit_merge_data_segments = Some(false),
             "--shared-memory" => opts.shared_memory = true,
@@ -234,19 +241,9 @@ pub fn parse(
             "--noinhibit-exec" => opts.no_inhibit_exec = true,
             "--allow-multiple-definition" => opts.allow_multiple_definition = true,
             "--no-allow-multiple-definition" => opts.allow_multiple_definition = false,
-            "--lto-O" => {
-                let level = value()?
-                    .parse::<u8>()
-                    .context("invalid LTO optimization level")?;
-                ensure!(level <= 3, "LTO optimization level must be 0 through 3");
-                opts.lto_optimization = Some(level);
-            }
+            "--lto-O" => opts.lto_optimization = Some(lto_level(value()?)?),
             "--lto-adapter" => opts.lto_adapter.helper = Some(value()?.into()),
-            "--lto-CGO" => {
-                let n = value()?.parse()?;
-                ensure!(n <= 3, "LTO code-generation level must be 0 through 3");
-                opts.lto_adapter.codegen_level = Some(n);
-            }
+            "--lto-CGO" => opts.lto_adapter.codegen_level = Some(codegen_level(value()?)?),
             "--lto-partitions" => {
                 let n = value()?.parse()?;
                 ensure!(n > 0, "LTO partitions must be positive");
@@ -458,17 +455,9 @@ pub fn parse(
                 break;
             }
             _ if arg.starts_with("--lto-CGO") => {
-                let n = arg[9..].parse()?;
-                ensure!(n <= 3, "LTO code-generation level must be 0 through 3");
-                opts.lto_adapter.codegen_level = Some(n);
+                opts.lto_adapter.codegen_level = Some(codegen_level(&arg[9..])?)
             }
-            _ if arg.starts_with("--lto-O") => {
-                let level = arg[7..]
-                    .parse::<u8>()
-                    .context("invalid LTO optimization level")?;
-                ensure!(level <= 3, "LTO optimization level must be 0 through 3");
-                opts.lto_optimization = Some(level);
-            }
+            _ if arg.starts_with("--lto-O") => opts.lto_optimization = Some(lto_level(&arg[7..])?),
             _ if arg.starts_with("-y") => {
                 opts.trace_symbols.insert(arg[2..].to_owned());
             }

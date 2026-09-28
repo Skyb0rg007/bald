@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 use anyhow::Result;
+use bald_archive_providers::IdMemberOrder;
 use bald_wasm_archive::archive::Lazy;
 use bald_wasm_inputs::inputs::{ArchivePool, PARSE_MIN_BYTES};
 use bald_wasm_names::names::Names;
@@ -10,7 +11,7 @@ pub struct Providers<'a> {
     pub count: usize,
 }
 pub fn intern<'a>(lazy: &[Lazy<'a>], archive_pool: Option<&ArchivePool>) -> Providers<'a> {
-    let mut names = bald_wasm_names::names::Names::default();
+    let mut names = Names::default();
     // Native provider metadata already supplies a checked upper bound. Avoid
     // growing and copying both interner arrays repeatedly on large archives.
     let provider_names: usize = lazy.iter().map(|member| member.definitions.len()).sum();
@@ -29,8 +30,7 @@ pub fn intern<'a>(lazy: &[Lazy<'a>], archive_pool: Option<&ArchivePool>) -> Prov
         let inputs = lazy
             .iter()
             .flat_map(|member| member.definitions.iter().copied());
-        let (built, ids) =
-            bald_wasm_names::names::Names::parallel_inputs(inputs, provider_names, pool);
+        let (built, ids) = Names::parallel_inputs(inputs, provider_names, pool);
         names = built;
         member_lengths.extend(lazy.iter().map(|member| member.definitions.len()));
         ids
@@ -67,13 +67,12 @@ pub fn order(
     provider_names: usize,
     lazy: &[Lazy<'_>],
     member_definitions: &[&[usize]],
-) -> Result<bald_archive_providers::IdMemberOrder> {
-    let extraction = if provider_names == names.symbol_count()
+) -> Result<IdMemberOrder> {
+    if provider_names == names.symbol_count()
         && lazy.iter().all(|member| member.bitcode_metadata.is_none())
     {
-        bald_archive_providers::IdMemberOrder::new_unique(names.symbol_count(), member_definitions)?
+        IdMemberOrder::new_unique(names.symbol_count(), member_definitions)
     } else {
-        bald_archive_providers::IdMemberOrder::new(names.symbol_count(), member_definitions)?
-    };
-    Ok(extraction)
+        IdMemberOrder::new(names.symbol_count(), member_definitions)
+    }
 }

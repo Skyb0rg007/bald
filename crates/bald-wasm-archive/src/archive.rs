@@ -1,5 +1,5 @@
 //! Read only linking symbols until archive reachability selects a member.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_binary::binary::Reader;
 pub mod pending;
 use bald_wasm_sections::Sections;
@@ -86,7 +86,7 @@ impl<'a> Lazy<'a> {
                                 sub.u32()?;
                                 None
                             }
-                            _ => anyhow::bail!("unsupported archive symbol kind {kind}"),
+                            _ => bail!("unsupported archive symbol kind {kind}"),
                         };
                         if !undefined && flags & 3 != 2 && kind != 3 {
                             definitions.push(name.context("defined archive symbol without name")?);

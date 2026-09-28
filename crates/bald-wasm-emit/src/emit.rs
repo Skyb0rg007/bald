@@ -1,12 +1,15 @@
 //! Emit prelaid-out code and retained relocations. Final layout and runtime
 //! code remain in the linker; partial links share the relocation encoder.
 
-use crate::Options;
-use crate::object::Object;
-use crate::object::Reloc;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_binary::Ref;
 use bald_wasm_binary::binary::{Reader, blob, name, section, sint, uint, uint_bytes};
+use bald_wasm_object::object::{Object, Reloc};
+use bald_wasm_options::Options;
+use bald_wasm_segments::segments;
+use bald_wasm_strings::strings::Strings;
+use bald_wasm_values::values;
+use bald_wasm_wrap::wrap;
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
 
@@ -120,7 +123,7 @@ pub struct Final<'a, 'b> {
     pub active: &'a [bool],
     pub resolve: &'a dyn Fn(Ref) -> Ref,
     pub symbols: &'a [Ref],
-    pub values: &'a crate::values::SymbolValues,
+    pub values: &'a values::SymbolValues,
     pub functions: &'a [(usize, usize)],
     pub data: &'a [(usize, usize)],
     pub passive_data: &'a [(usize, usize)],
@@ -128,9 +131,9 @@ pub struct Final<'a, 'b> {
     pub code_offsets: &'a bald_wasm_compress::compress::locations::Locations,
     pub type_maps: &'a [Vec<u32>],
     pub custom_offsets: &'a HashMap<(usize, usize), u32>,
-    pub custom_strings: &'a crate::strings::Strings,
-    pub strings: &'a crate::strings::Strings,
-    pub segments: &'a [crate::segments::Output<'a>],
+    pub custom_strings: &'a Strings,
+    pub strings: &'a Strings,
+    pub segments: &'a [segments::Output<'a>],
     pub imported: [usize; 6],
 }
 impl Final<'_, '_> {
@@ -166,7 +169,7 @@ impl Final<'_, '_> {
                             0x23 => {
                                 body.u32()?;
                             }
-                            _ => anyhow::bail!("unsupported data offset in retained relocations"),
+                            _ => bail!("unsupported data offset in retained relocations"),
                         }
                         ensure!(body.byte()? == 0x0b, "invalid data offset");
                     }
@@ -177,7 +180,7 @@ impl Final<'_, '_> {
             index += 1;
         }
         let combined = self.opts.pic() && !self.opts.shared_memory;
-        let segment_index = crate::segments::AddressIndex::new(self.segments);
+        let segment_index = segments::AddressIndex::new(self.segments);
         let data_location = |value: u64| -> Option<(u32, u64)> {
             if combined {
                 return (data_offsets.len() > self.passive_data.len())
@@ -189,7 +192,7 @@ impl Final<'_, '_> {
                 .and_then(|s| s.runtime.index.map(|i| (i, value - s.runtime.address)))
         };
         let mut symbol_ids =
-            crate::values::IndexedValues::new(self.objects.iter().map(|o| o.symbols.len()));
+            values::IndexedValues::new(self.objects.iter().map(|o| o.symbols.len()));
         let mut symtab = vec![];
         uint(
             &mut symtab,
@@ -226,10 +229,10 @@ impl Final<'_, '_> {
             match s.kind {
                 0 | 2 | 4 | 5 => {
                     uint(&mut symtab, value.try_into()?);
-                    name(&mut symtab, crate::wrap::output_name(self.opts, s.name));
+                    name(&mut symtab, wrap::output_name(self.opts, s.name));
                 }
                 1 => {
-                    name(&mut symtab, crate::wrap::output_name(self.opts, s.name));
+                    name(&mut symtab, wrap::output_name(self.opts, s.name));
                     if !s.undefined() {
                         let (segment, offset) = location.unwrap_or((0, value));
                         uint(&mut symtab, segment);
@@ -237,7 +240,7 @@ impl Final<'_, '_> {
                         bald_binary_write::write_uleb128(&mut symtab, s.size);
                     }
                 }
-                _ => anyhow::bail!("unsupported retained symbol kind {}", s.kind),
+                _ => bail!("unsupported retained symbol kind {}", s.kind),
             }
         }
         let mut section_symbols = HashMap::new();

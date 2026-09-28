@@ -39,10 +39,7 @@ impl Sink for Decoded {
 }
 
 pub(super) fn read(reader: &mut Reader<'_>, passive: bool) -> Result<Decoded> {
-    let mut expression = Decoded {
-        bytes: Vec::new(),
-        references: Vec::new(),
-    };
+    let mut expression = Decoded::default();
     instruction::read::<false>(reader, passive, &mut expression)?;
     Ok(expression)
 }
