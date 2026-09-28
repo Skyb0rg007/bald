@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-m68k = { path = "../bald-elf-m68k" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true

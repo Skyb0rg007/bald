@@ -16,7 +16,6 @@ use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId};
 use bald_macho_names::NameId;
 
 pub const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
-pub const TEXT_BASE: u64 = 0x1_0000_0000;
 pub const SYMTAB_CMD_SIZE: u32 = 24;
 pub const DYSYMTAB_CMD_SIZE: u32 = 80;
 pub const BUILD_VERSION_CMD_SIZE: u32 = 24;
@@ -143,11 +142,6 @@ impl OutputMode {
     #[inline]
     pub const fn has_dyld(self) -> bool {
         !matches!(self, Self::StaticExecutable)
-    }
-
-    #[inline]
-    pub const fn base(self) -> u64 {
-        if self.is_dylib_like() { 0 } else { TEXT_BASE }
     }
 }
 

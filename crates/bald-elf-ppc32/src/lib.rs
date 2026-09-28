@@ -15,10 +15,10 @@ pub const EM_PPC: u16 = 20;
 /// `.got.plt`'s address, where glibc's loader installs its resolver and link
 /// map for lazy binding (the secure-PLT ABI's `_GLOBAL_OFFSET_TABLE_`).
 pub const DT_PPC_GOT: i64 = 0x7000_0000;
-/// Variant-1 TLS with PowerPC's biases: r2 (the thread pointer) sits 0x7000
-/// past the start of the TLS block and DTP-relative offsets count from
-/// 0x8000 past it, so a 16-bit signed displacement reaches more of it.
-pub const TP_OFFSET: u64 = 0x7000;
+/// Variant-1 TLS with PowerPC's biases: DTP-relative offsets count from
+/// 0x8000 past the block's start (the thread pointer, r2, sits at 0x7000; see
+/// `bald_elf_ppc64::TP_OFFSET`), so a 16-bit signed displacement reaches more
+/// of it.
 pub const DTP_OFFSET: u64 = 0x8000;
 
 pub const R_PPC_NONE: u32 = 0;
@@ -105,9 +105,8 @@ pub const R_PPC_REL16_HA: u32 = 252;
 /// entry. An IFUNC stub is an entry's size too.
 pub const PLT_HEADER_SIZE: u64 = 64;
 pub const PLT_ENTRY_SIZE: u64 = 36;
-/// `nop` (`ori 0,0,0`) and `trap`, the code fill between functions.
+/// `nop` (`ori 0,0,0`), the code fill between functions.
 pub const NOP: u32 = 0x6000_0000;
-pub const TRAP: u32 = 0x7fe0_0008;
 /// How far `bl` reaches: a signed 26-bit byte offset.
 pub const BRANCH_RANGE: i64 = 1 << 25;
 

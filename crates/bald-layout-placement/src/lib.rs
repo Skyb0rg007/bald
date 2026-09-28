@@ -117,6 +117,13 @@ impl Placement {
 /// prefix sum `cum` where `cum[k]` is the total bytes deleted by `dels[..k]`.
 /// The prefix sum lets `remap` binary-search instead of scanning every deletion
 /// on every relocation (a large relaxed section has thousands of both).
+/// Deletion ranges are immutable so the cached prefix sums stay in sync.
+///
+/// ```compile_fail
+/// use bald_layout_placement::SectionDels;
+/// let mut deletions = SectionDels::new(vec![(0, 2)]);
+/// deletions.dels.clear();
+/// ```
 #[derive(Clone, PartialEq, Eq)]
 pub struct SectionDels {
     dels: Vec<(u32, u32)>,
@@ -129,17 +136,6 @@ pub struct SectionDels {
 }
 
 impl SectionDels {
-    /// Deletion ranges are immutable so the cached prefix sums stay in sync.
-    ///
-    /// ```compile_fail
-    /// use bald_layout_placement::SectionDels;
-    /// let mut deletions = SectionDels::new(vec![(0, 2)]);
-    /// deletions.dels.clear();
-    /// ```
-    pub fn ranges(&self) -> &[(u32, u32)] {
-        &self.dels
-    }
-
     /// Remap a relocation stream without searching the same deletion ranges
     /// repeatedly. Backward offsets retain the random-access mapping semantics.
     pub fn remapper(&self) -> SectionRemapper<'_> {

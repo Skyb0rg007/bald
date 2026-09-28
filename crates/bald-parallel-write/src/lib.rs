@@ -145,19 +145,6 @@ impl<'a, T> SharedMut<'a, T> {
         unsafe { self.ptr.add(index).write(value) };
     }
 
-    /// Volatile-write one in-bounds slot owned by the current writer.
-    ///
-    /// # Safety
-    ///
-    /// `index` must be in bounds and its slot must not overlap any concurrent
-    /// Rust access. The destination must be suitable for a volatile write.
-    #[inline(always)]
-    pub unsafe fn write_volatile(&self, index: usize, value: T) {
-        debug_assert!(index < self.len);
-        // SAFETY: bounds and disjointness are the caller's contract.
-        unsafe { self.ptr.add(index).write_volatile(value) };
-    }
-
     /// Copy values into an in-bounds range owned by the current writer.
     ///
     /// # Safety

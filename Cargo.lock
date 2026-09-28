@@ -2600,6 +2600,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-elf",
  "bald-elf-m68k",
+ "bald-elf-ppc64",
  "bald-error",
  "bald-layout-merge-types",
  "bald-layout-placement",

@@ -108,12 +108,6 @@ pub fn pcrel_marker(relas: &[Rela], at: usize) -> bool {
             .any(|rela| rela.rtype() == R_PPC64_REL24_NOTOC)
 }
 
-/// Is this relocation a direct `bl` whose target may need a stub?
-#[inline]
-pub fn is_call(rtype: u32) -> bool {
-    matches!(rtype, R_PPC64_REL24 | R_PPC64_REL24_NOTOC)
-}
-
 /// Absolute or PC-relative forms that materialize a symbol's address in the
 /// instruction stream or in data narrower than a pointer. Against a symbol
 /// in a shared library, an executable needs a copy of the data in its own

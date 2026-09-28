@@ -142,11 +142,6 @@ pub struct PendingSignature {
 }
 
 impl PendingSignature {
-    /// The signed prefix of the image, whose page hashes signing takes.
-    pub fn signed<'a>(&self, image: &'a [u8]) -> &'a [u8] {
-        &image[..self.code_signature]
-    }
-
     /// The bytes `complete_signature` writes: whole hashing pages holding the
     /// UUID field, and the signature. Every other byte is final already.
     pub fn deferred(&self, image: &[u8]) -> [std::ops::Range<usize>; 2] {
