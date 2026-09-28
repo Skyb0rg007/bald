@@ -3,10 +3,15 @@ use serde_json::{Value, json};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Output},
     time::{Duration, Instant},
 };
+
+fn write_executable(path: &Path, content: impl AsRef<[u8]>) {
+    fs::write(path, content).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -19,7 +24,7 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let linker = root.join("linker");
-        fs::write(
+        write_executable(
             &linker,
             r#"#!/bin/sh
 mode=good
@@ -45,9 +50,7 @@ case "$mode" in
     if [ "$n" -eq 7 ]; then printf '# changed\n' >> "$output"; fi ;;
 esac
 "#,
-        )
-        .unwrap();
-        fs::set_permissions(&linker, fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let plan = root.join("plan.json");
         fs::write(&plan,serde_json::to_vec(&json!({"binaries":{"base":linker,"cand":linker,"sham":linker},
             "seed":"fixture","blocks":32,"validation":"reference","timeout":1,
@@ -59,6 +62,9 @@ esac
             linker,
             _dir: dir,
         }
+    }
+    fn dir(&self) -> &Path {
+        self.plan.parent().unwrap()
     }
     fn read(&self) -> Value {
         serde_json::from_slice(&fs::read(&self.report).unwrap()).unwrap()
@@ -112,8 +118,7 @@ fn failed_checks_and_different_or_late_corrupted_outputs_invalidate() {
     for mode in ["--bad", "--vary", "--corrupt-later"] {
         let f = Fixture::new(&[mode]);
         f.change(|p| {
-            p["workloads"][0]["args"] =
-                json!([mode, "--counter", f.plan.parent().unwrap().join("counter")])
+            p["workloads"][0]["args"] = json!([mode, "--counter", f.dir().join("counter")])
         });
         let output = f.run(true, &["--blocks", "1"]);
         assert_eq!(output.status.code(), Some(2), "{mode}: {output:?}");
@@ -126,15 +131,14 @@ fn failed_checks_and_different_or_late_corrupted_outputs_invalidate() {
 fn external_checker_is_fingerprinted_and_cannot_mutate_output_or_itself() {
     for mode in ["good", "bad", "output", "self"] {
         let f = Fixture::new(&[]);
-        let checker = f.plan.parent().unwrap().join("checker");
+        let checker = f.dir().join("checker");
         let script = match mode {
             "bad" => "#!/bin/sh\nexit 9\n",
             "output" => "#!/bin/sh\necho changed >> \"$1\"\n",
             "self" => "#!/bin/sh\necho '# changed' >> \"$0\"\n",
             _ => "#!/bin/sh\ntest -s \"$1\"\n",
         };
-        fs::write(&checker, script).unwrap();
-        fs::set_permissions(&checker, fs::Permissions::from_mode(0o700)).unwrap();
+        write_executable(&checker, script);
         f.change(|p| p["workloads"][0]["check_command"] = json!([checker, "{output}"]));
         assert_eq!(
             f.run(true, &["--blocks", "1"]).status.code(),
@@ -167,17 +171,15 @@ fn time_cap_is_incomplete_not_an_acceptance_look() {
 fn validation_modes_keep_their_check_frequency() {
     for (mode, checks) in [("reference", 2), ("bytes", 6), ("execute", 14)] {
         let f = Fixture::new(&[]);
-        let counter = f.plan.parent().unwrap().join("checks");
-        let checker = f.plan.parent().unwrap().join("checker");
-        fs::write(
+        let counter = f.dir().join("checks");
+        let checker = f.dir().join("checker");
+        write_executable(
             &checker,
             format!(
                 "#!/bin/sh\nprintf 'checked\\n' >> '{}'\n",
                 counter.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&checker, fs::Permissions::from_mode(0o700)).unwrap();
+        );
         f.change(|p| {
             p["validation"] = json!(mode);
             p["workloads"][0]["check_command"] = json!([checker, "{output}"]);
@@ -191,7 +193,7 @@ fn validation_modes_keep_their_check_frequency() {
 #[test]
 fn nonidentical_control_is_rejected() {
     let f = Fixture::new(&[]);
-    let other = f.plan.parent().unwrap().join("other");
+    let other = f.dir().join("other");
     fs::copy(&f.linker, &other).unwrap();
     let mut content = fs::read(&other).unwrap();
     content.extend(b"# different\n");
