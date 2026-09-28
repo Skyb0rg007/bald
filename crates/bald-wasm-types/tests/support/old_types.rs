@@ -54,10 +54,6 @@ pub struct InputTypes {
     pub modern: bool,
 }
 impl InputTypes {
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     pub fn len(&self) -> usize {
         self.positions.len()
     }
@@ -215,21 +211,6 @@ pub struct Types {
     count: u32,
 }
 impl Types {
-    pub fn intern(&mut self, signature: &[u8]) -> Result<u32> {
-        // Linker-generated types are flat signatures. Use exactly the same
-        // key as a dependency-free input group without parsing a tiny module.
-        let mut key = Vec::new();
-        crate::binary::blob(&mut key, signature);
-        if let Some(&index) = self.table.get(&key) {
-            return Ok(index);
-        }
-        ensure!(self.count < 1_000_000, "too many WebAssembly types");
-        let index = self.count;
-        self.count += 1;
-        self.values.push(signature.to_vec());
-        self.table.insert(key, index);
-        Ok(index)
-    }
     pub fn intern_input(&mut self, input: &InputTypes) -> Result<Vec<u32>> {
         let mut map = Vec::with_capacity(input.positions.len());
         for group in &input.groups {
@@ -267,23 +248,5 @@ impl Types {
             }
         }
         Ok(map)
-    }
-}
-
-use bald_wasm_value_types::concrete;
-use bald_wasm_value_types::read_global;
-use bald_wasm_value_types::read_value;
-use bald_wasm_value_types::remap_value;
-use bald_wasm_value_types::validate_value;
-use bald_wasm_value_types::write_global;
-use bald_wasm_value_types::write_value;
-
-pub fn same_value(a: u32, at: &InputTypes, b: u32, bt: &InputTypes) -> bool {
-    match (concrete(a), concrete(b)) {
-        (Some(a_index), Some(b_index)) => {
-            a & 0x1ff == b & 0x1ff && at.equivalent(a_index, bt, b_index)
-        }
-        (None, None) => a == b,
-        _ => false,
     }
 }
