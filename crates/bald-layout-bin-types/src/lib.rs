@@ -6,8 +6,7 @@ use bald_layout_bin_merge_dedup::{PreDedup, Prescanned};
 use bald_layout_merge_types::{FragMap, LinkOrderTarget, MergeWritePlan, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_types::{OutSecs, ScriptDataSite, ScriptDot, ScriptSecPlan, ScriptWrite};
-use bald_layout_types::LinkWarning;
-use bald_layout_types::MetadataLayout;
+use bald_layout_types::{LinkWarning, MetadataLayout};
 
 /// Everything phase 1 decides.
 pub struct Bin<'link> {
@@ -88,9 +87,7 @@ impl<'link> Bin<'link> {
             has_eh_frame: self.has_eh_frame,
         }
     }
-}
 
-impl<'link> Bin<'link> {
     /// Move the code placements of `core`, a re-binning of the same inputs
     /// under other deletions, into this binning, with the sizes of the code
     /// output sections. Relaxation deletes code bytes only, so nothing else
@@ -154,8 +151,7 @@ pub enum PreLayout<'link> {
 }
 
 /// Resolution-independent work prepared for a link that must finish binning
-/// after GC or ICF. The merge prescan is mandatory in this state; representing
-/// it as an `Option` admitted a phase combination the producer never creates.
+/// after GC or ICF.
 pub struct PreLayoutPrescan<'link> {
     pub class: PreClass<'link>,
     pub merge: Prescanned<'link>,

@@ -8,6 +8,7 @@ use hashbrown::HashTable;
 use rayon::prelude::*;
 use rustc_hash::FxHasher;
 
+use bald_binary_read::nul_strings::NulStrings as MergeStringData;
 use bald_elf::{SHF_MERGE, SHF_STRINGS, SHF_TLS, SHF_WRITE};
 use bald_elf_abi::Shdr;
 use bald_input_cache_state::CacheRead;
@@ -116,12 +117,9 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
         offsets[sh + 1] = offsets[sh] + counts[sh];
     }
     // The scatter below writes in shard order, so letting it make the first
-    // touch on virgin pages faults them in random order (measured 4.8% slower
-    // on a debug Rust link, with +5.6k minor faults). Prefault one byte per
-    // 4 KiB allocation span sequentially, but do not memset all 20 bytes of
-    // every record merely to overwrite them below. At most one unaligned
-    // trailing page remains for the scatter to touch. Volatile keeps these
-    // deliberately dead byte stores from being removed before the scatter.
+    // touch on virgin pages would fault them in random order. Prefault the
+    // allocation sequentially instead, without memsetting records that are
+    // overwritten below.
     let sorted = storage.with_arena(|arena| arena.slice_sparse_prefault::<FragScan>(v.len()));
     let mut cursor = offsets;
     let mut in_off = 0u32;
@@ -151,14 +149,6 @@ fn bucket_by_shard<'link, const SHARDS: usize, const OFFSETS: usize>(
     (sorted, storage.with_arena(|arena| &*arena.boxed(offsets)))
 }
 
-/// Phase 1 of SHF_MERGE dedup (parallel): split each mergeable section into
-/// fragments (NUL-terminated strings or fixed-size records), hash each, and
-/// counting-sort the section's fragments by shard — stable, so within a
-/// shard the original order (and hence first-occurrence dedup order) is
-/// preserved. This is the heavy half — SIMD NUL search plus hashing over
-/// ~12MB of .debug_str on a ripgrep link — and reads only `files` and the
-/// merge-input list, so the parallel binning path runs it CONCURRENTLY with
-/// the serial chunk fold.
 /// Serve one merge section's scan from the warm-relink cache: walk the
 /// file's blob for a record with this section index, and check the shard
 /// count still matches. The tables are Pod slices into the cache mmap.
@@ -230,12 +220,10 @@ fn cached_merge_scan<'link, const OFFSETS: usize>(
     None
 }
 
-// rustc-hash 2.1's 64-bit byte hash. The merge scanner used to find a NUL
-// with memchr and then make a second pass through the same string here. Keep
-// the exact hash (and therefore output order) while folding its 16-byte bulk
-// rounds into the boundary scan. The test below pins this copy to FxHasher so
-// a dependency update cannot silently make the small and large scan paths
-// disagree about equal strings.
+// rustc-hash 2.1's 64-bit byte hash, with its 16-byte bulk rounds folded
+// into the NUL scan so each string is read once. The test below pins this
+// copy to FxHasher so a dependency update cannot make the small and large
+// scan paths disagree about equal strings.
 #[cfg(target_pointer_width = "64")]
 const FX_MERGE_K: u64 = 0xf135_7aea_2e62_a9c5;
 #[cfg(target_pointer_width = "64")]
@@ -244,8 +232,6 @@ const FX_MERGE_SEED1: u64 = 0x243f_6a88_85a3_08d3;
 const FX_MERGE_SEED2: u64 = 0x1319_8a2e_0370_7344;
 #[cfg(target_pointer_width = "64")]
 const FX_MERGE_ZERO_GUARD: u64 = 0xa409_3822_299f_31d0;
-
-use bald_binary_read::nul_strings::NulStrings as MergeStringData;
 
 #[cfg(target_pointer_width = "64")]
 #[inline]
@@ -342,7 +328,6 @@ fn finish_merge_string_hash(data: &[u8], len: usize, mut s0: u64, mut s1: u64) -
 }
 
 /// Length (including the first NUL) and FxHash of that exact string.
-///
 #[cfg(target_pointer_width = "64")]
 #[inline(always)]
 fn scan_merge_string_hash(strings: MergeStringData<'_>) -> (usize, u64) {
@@ -438,8 +423,6 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
         h.write(b);
         h.finish()
     };
-    // Arena-backed, counted up front (a SIMD NUL count for strings,
-    // arithmetic otherwise): no Vec per merge section.
     if shdr.sh_flags & SHF_STRINGS != 0 {
         let Some(strings) = MergeStringData::new(data) else {
             bail!(
@@ -448,17 +431,11 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
             );
         };
         debug_assert!(std::ptr::eq(strings.bytes(), data));
-        // is_mergeable validated the trailing NUL. Tiny sections (every
-        // object's `.comment`) use a plain byte loop: setting up the fused
-        // word scanner costs more than the whole section. Larger ones
-        // (`.debug_str`, rodata string pools) find each terminator while
-        // computing its FxHash, avoiding separate memchr and hash passes.
-        // Unlike the persistent shard-sorted table below, this scan-order
-        // staging buffer dies after bucketing. Growing a Vec avoids a full
-        // NUL-count pass and lets the allocator recycle the storage on this
-        // worker. One slot per 32 input bytes is deliberately generous for
-        // debug strings; the bump allocator extends the rare underestimate
-        // in place.
+        // Tiny sections (every object's `.comment`) use a plain byte loop:
+        // setting up the fused word scanner costs more than the whole
+        // section. Larger ones find each terminator while computing its
+        // FxHash. This staging buffer dies after bucketing, so a Vec (sized
+        // generously at one slot per 32 bytes) avoids a NUL-count pass.
         let mut v = Vec::with_capacity((data.len() / 32).max(4));
         let mut counts = [0u32; SHARDS];
         let mut start = 0usize;
@@ -504,16 +481,12 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
     }
 }
 
-/// Scan every SHF_MERGE input section into fragments.
+/// Split each mergeable section into fragments (NUL-terminated strings or
+/// fixed-size records), hash each, and counting-sort the section's fragments
+/// by shard, stably, so first-occurrence dedup order is preserved.
 ///
-/// Cache recording is NOT done here. It used to be: one
-/// `record_mergescan` per section, each taking the record-index mutex AND
-/// the records mutex, from every worker at once. On the mold self-link
-/// that is 9391 sections x 2 contended locks, and it cost 2-5 ms of the
-/// link — invisible to every profile taken with BALD_CACHE=0, and paid in
-/// full by the default configuration. The scan now returns whether each
-/// section came from the cache, and the caller records the whole batch
-/// under one pair of locks.
+/// Cache recording is left to the caller, which records the whole batch
+/// under one pair of locks; each result says whether it came from the cache.
 fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     storage: &'link LinkStorage,
     cache_session: CacheRead<'link>,
@@ -558,13 +531,8 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     // fragment grammar are checked before an alias is accepted.
     let enough_sections =
         bald_performance_policy::merge::PRODUCTION.whole_dedup_candidate(merge_inputs.len());
-    let total_bytes: u64 = if enough_sections {
-        merge_inputs
-            .iter()
-            .map(|&section| {
-                files[section.file().index()].sections[section.section().index()].sh_size
-            })
-            .sum()
+    let total_bytes = if enough_sections {
+        merge_input_bytes(files, merge_inputs)
     } else {
         0
     };
@@ -687,10 +655,7 @@ fn scan_merge_sections_large_pipelined<'link>(
     // Preserve the existing whole-section shortcut for its deliberately
     // narrow small-byte regime. Large debug links exceed this budget and use
     // the per-member scans below.
-    let total_bytes: u64 = merge_inputs
-        .iter()
-        .map(|&section| files[section.file().index()].sections[section.section().index()].sh_size)
-        .sum();
+    let total_bytes = merge_input_bytes(files, merge_inputs);
     if bald_performance_policy::merge::PRODUCTION.whole_dedup(merge_inputs.len(), total_bytes) {
         return scan_merge_sections::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
             storage,
@@ -722,13 +687,16 @@ fn scan_merge_sections_large_pipelined<'link>(
     })
 }
 
-#[inline]
-fn use_large_merge_shards(files: &[FileRef], merge_inputs: &[InputSectionId]) -> bool {
-    let bytes = merge_inputs
+fn merge_input_bytes(files: &[FileRef], merge_inputs: &[InputSectionId]) -> u64 {
+    merge_inputs
         .iter()
         .map(|&section| files[section.file().index()].sections[section.section().index()].sh_size)
-        .sum::<u64>();
-    bald_performance_policy::merge::PRODUCTION.large_shards(bytes)
+        .sum()
+}
+
+#[inline]
+fn use_large_merge_shards(files: &[FileRef], merge_inputs: &[InputSectionId]) -> bool {
+    bald_performance_policy::merge::PRODUCTION.large_shards(merge_input_bytes(files, merge_inputs))
 }
 
 pub fn scan_merge_sections_dispatch<'link>(
@@ -870,7 +838,6 @@ mod tests {
             data.push(0);
 
             let validated = MergeStringData::new(&data).unwrap();
-            // SAFETY: the checked wrapper proves the scanner's sentinel.
             let (got_len, got_hash) = scan_merge_string_hash(validated);
             let mut expected = FxHasher::default();
             expected.write(&data[..len]);

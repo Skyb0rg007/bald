@@ -2,17 +2,16 @@ use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_arithmetic::align_up_pow2 as align_up;
 use bald_call_graph_sort as cgsort;
 use bald_call_graph_types::NamedCallGraphEdge;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_names::{InitPriority, init_priority};
-use bald_layout_bin_order::{collect_call_graph, place_first, write_symbol_order};
+use bald_layout_bin_order::{collect_call_graph, lay_out, place_first, write_symbol_order};
 use bald_layout_bin_script::splitmix64;
 use bald_layout_merge_types::{LinkOrderTarget, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::OutSecs;
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 
 pub fn sort_init_priority(
     files: &[FileRef],
@@ -26,19 +25,11 @@ pub fn sort_init_priority(
     // Constructor/destructor priority (GNU ld's SORT_BY_INIT_PRIORITY). Input
     // sections `.init_array.<N>` / `.fini_array.<N>` must be laid out by their
     // numeric suffix ascending, with the unsuffixed `.init_array`/`.fini_array`
-    // (default priority) last. The main loop concatenated them in input order;
-    // re-sort those two output sections here so a constructor(101) in a later
-    // object still runs before a constructor(200) in an earlier one.
-    // At most two output sections are priority-sorted, and most links have
-    // neither. Classification records their few contributors while it already
-    // has each input name hot; do not rediscover them here by walking all 245k
-    // placements in a mold self-link.
-    // Not in a relocatable link: there the priority sections keep their own
-    // names for the final link to sort, so nothing was recorded here — and
-    // this pass ends by ASSIGNING the section size from what it recorded, so
-    // running it with an empty contribution list zeroed a `.init_array` whose
-    // relocations were still emitted, and the runtime called a destructor
-    // where a constructor belonged.
+    // (default priority) last, so a constructor(101) in a later object still
+    // runs before a constructor(200) in an earlier one. Classification
+    // recorded the few contributors. Not in a relocatable link: there the
+    // priority sections keep their own names for the final link to sort, and
+    // this pass assigns the section size from what was recorded.
     let targets: Vec<OutputSectionId> = (0..outsecs.secs.len())
         .map(OutputSectionId::from_usize_unchecked)
         .filter(|&section| {
@@ -54,15 +45,10 @@ pub fn sort_init_priority(
         .collect();
     if !targets.is_empty() {
         // There is at most one `.init_array` and one `.fini_array` output
-        // section (get_sec interns by name), so the per-placement test is two
-        // scalar compares held in registers. A `targets.iter().position()`
-        // here cost +0.7% instructions on the mold self-link — more than the
-        // second scan it removed — because the iterator and its bounds check
-        // run 245k times while the compare it replaced was one instruction.
+        // section (get_sec interns by name).
         let mut per_target: Vec<Vec<(InputSectionId, InitPriority)>> =
             vec![Vec::new(); targets.len()];
-        // With one target both slots hold it, keeping the hot placement test
-        // to two direct typed-ID comparisons without an Option branch.
+        // With one target both slots hold it.
         let t0 = targets[0];
         let t1 = targets.get(1).copied().unwrap_or(t0);
         debug_assert!(
@@ -91,16 +77,12 @@ pub fn sort_init_priority(
             // Stable by construction: ties (same priority) keep command-line /
             // section order via the (prio, file, shndx) key.
             contribs.sort_by_key(|&(section, prio)| (prio, section));
-            let mut size = 0u64;
-            for &(section, _) in &contribs {
-                let (sec_size, a) =
-                    files[section.file().index()].section_geometry(section.section().index());
-                let sec_size = sec_size - deletions.total(section);
-                size = align_up(size, a);
-                placements[section.file().index()][section.section().index()].offset = size;
-                size += sec_size;
-            }
-            outsecs.secs[output_section.index()].size = size;
+            outsecs.secs[output_section.index()].size = lay_out(
+                files,
+                deletions,
+                placements,
+                contribs.iter().map(|&(section, _)| section),
+            );
         }
     }
 }
@@ -121,18 +103,15 @@ pub fn apply_symbol_order(
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
 ) {
-    // --- `--symbol-ordering-file`: the sections defining the named symbols
-    // go first in their output section, in the order the file lists them.
-    // That is how a profile-driven build puts the hot functions next to each
-    // other; everything else keeps the order it had, behind them. A link
-    // without the flag tests one `is_empty` and moves on.
+    // `--symbol-ordering-file`: the sections defining the named symbols go
+    // first in their output section, in the order the file lists them;
+    // everything else keeps the order it had, behind them.
     if !symbol_order.is_empty() && !relocatable && !scripted {
         // Symbol -> the section that defines it, in the file's order.
         let mut wanted: Vec<InputSectionId> = Vec::with_capacity(symbol_order.len());
-        let mut missing = 0usize;
         for name in symbol_order {
             let placed = resolution.lookup(name).and_then(|g| match g.def {
-                bald_resolve_types::Definition::Section(r) => {
+                Definition::Section(r) => {
                     let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
                     Some(InputSectionId::new(r.file, shndx))
                 }
@@ -141,18 +120,15 @@ pub fn apply_symbol_order(
             match placed {
                 Some(p) if !wanted.contains(&p) => wanted.push(p),
                 Some(_) => {}
-                None => {
-                    missing += 1;
-                    if warn_missing {
-                        diagnostics.warn(format_args!(
-                            "symbol ordering file: no section defines `{}`",
-                            String::from_utf8_lossy(name)
-                        ));
-                    }
+                None if warn_missing => {
+                    diagnostics.warn(format_args!(
+                        "symbol ordering file: no section defines `{}`",
+                        String::from_utf8_lossy(name)
+                    ));
                 }
+                None => {}
             }
         }
-        let _ = missing;
         place_first(
             &wanted,
             files,
@@ -181,7 +157,7 @@ pub fn apply_call_graph_order(
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
 ) -> Result<()> {
-    // --- Call-graph ordering. The objects of a profiled build carry the
+    // Call-graph ordering. The objects of a profiled build carry the
     // measured call counts in `.llvm.call-graph-profile`; a build without a
     // profile can supply the same graph as text. Either way the hot chains
     // are clustered and placed first, by the same pass the symbol ordering
@@ -264,7 +240,7 @@ pub fn apply_section_order(
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
 ) {
-    // --- `--reverse-sections` / `--shuffle-sections`: deliberately disturb
+    // `--reverse-sections` / `--shuffle-sections`: deliberately disturb
     // the order of input sections inside their output section, which is how
     // a build finds code that depends on an order nothing promised. Runs
     // before the link-order pass, whose sections have an order that IS
@@ -330,17 +306,12 @@ pub fn apply_section_order(
                     }
                     bald_args_elf::SectionOrder::Input => {}
                 }
-                let mut size = 0u64;
-                for &(_, input_section) in &list {
-                    let file = input_section.file();
-                    let section = input_section.section();
-                    let (sec_size, a) = files[file.index()].section_geometry(section.index());
-                    let sec_size = sec_size - deletions.total(input_section);
-                    size = align_up(size, a);
-                    placements[file.index()][section.index()].offset = size;
-                    size += sec_size;
-                }
-                outsecs.secs[output_section.index()].size = size;
+                outsecs.secs[output_section.index()].size = lay_out(
+                    files,
+                    deletions,
+                    placements,
+                    list.iter().map(|&(_, section)| section),
+                );
             }
         }
     }
@@ -355,7 +326,7 @@ pub fn apply_link_order(
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
 ) -> Vec<LinkOrderTarget> {
-    // --- SHF_LINK_ORDER: the flag says this section's place in the output
+    // SHF_LINK_ORDER: the flag says this section's place in the output
     // must follow the place of the section its sh_link names. That is how
     // `-fpatchable-function-entry` keeps its table parallel to the functions
     // it describes: entry i of the table belongs to function i of the text,
@@ -393,7 +364,7 @@ pub fn apply_link_order(
         let mut outs: Vec<OutputSectionId> = by_out.keys().copied().collect();
         outs.sort_unstable();
         for out_idx in outs {
-            let mut contribs = by_out.remove(&out_idx).unwrap();
+            let contribs = by_out.remove(&out_idx).unwrap();
             let name = String::from_utf8_lossy(&outsecs.secs[out_idx.index()].name).into_owned();
             if total[&out_idx] != contribs.len() {
                 diagnostics.warn(format_args!(
@@ -450,17 +421,12 @@ pub fn apply_link_order(
                 })
                 .collect();
             keyed.par_sort_unstable();
-            contribs = keyed.into_iter().map(|(_, _, section)| section).collect();
-            let mut size = 0u64;
-            for &section in &contribs {
-                let (sec_size, a) =
-                    files[section.file().index()].section_geometry(section.section().index());
-                let sec_size = sec_size - deletions.total(section);
-                size = align_up(size, a);
-                placements[section.file().index()][section.section().index()].offset = size;
-                size += sec_size;
-            }
-            outsecs.secs[out_idx.index()].size = size;
+            outsecs.secs[out_idx.index()].size = lay_out(
+                files,
+                deletions,
+                placements,
+                keyed.into_iter().map(|(_, _, section)| section),
+            );
         }
     }
     link_order_targets

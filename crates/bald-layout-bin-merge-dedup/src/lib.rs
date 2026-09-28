@@ -179,10 +179,9 @@ pub fn record_and_dedup<'link>(
 /// offsets local to (canonical output name, shard). Resolution-independent
 /// and gc-invariant, so it runs inside resolve's window (non-gc links) or
 /// the gc mark (gc links); binning's serial tail only interns the output
-/// sections and rebases the shard-local offsets. Keying the dedup groups
-/// by canonical output NAME is exactly the old by-output-section keying:
-/// `get_sec` interns purely by name, so name and outsec partition the
-/// fragments identically — offsets come out bit-identical.
+/// sections and rebases the shard-local offsets. Keying the dedup groups by
+/// canonical output name matches keying by output section, because
+/// `get_sec` interns purely by name.
 pub struct PreDedupN<'link, const OFFSETS: usize> {
     pub scanned: Vec<ScanSec<'link, OFFSETS>>,
     /// Canonical output names in first-occurrence (command-line) order —
@@ -248,9 +247,7 @@ pub enum PreDedup<'link> {
 /// sharded by hash — each shard walks its pre-bucketed slice of every
 /// section in global (section, fragment) order and assigns SHARD-LOCAL
 /// offsets in first-occurrence order, so ownership and layout are
-/// functions of the input alone, not of scheduling. (A serial dedup here
-/// measured ~8M instructions on a 300-object -g C++ link — .debug_str
-/// duplicates the same mangled names in every object.)
+/// functions of the input alone, not of scheduling.
 fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -293,9 +290,8 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         sec_ni.push(MergeNameId::from_usize_unchecked(ni));
         sec_align.push(align);
     }
-    // The fragment tables don't depend on interning order — allocate them in
-    // parallel; content shards fill them below. The old zero-fill of ~1MB of
-    // MergeFrag slots was most of the old serial phase's time.
+    // The fragment tables don't depend on interning order, so allocate them
+    // in parallel; content shards fill them below.
     let mut frag_table_of = Vec::with_capacity(nsec);
     let mut frag_table_sections = Vec::new();
     for (si, &representative) in representatives.iter().enumerate() {
@@ -334,16 +330,13 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
     }
     let representative_frags: usize = representative_frags_by_name.iter().sum();
-    // Debug-heavy links are usually about 20-30% distinct fragments. A second
-    // shape also exists: long Rust names can be mostly unique (Mise: 71%),
-    // and starting those tables at 30% forces hashbrown to re-read the name
-    // bytes while growing. Average fragment length separates the shapes in
-    // the expanded corpus (unique-heavy > 110 B; duplicate-heavy < 80 B), so
-    // reserve 75% only beyond a conservative 96-byte boundary. Both forms
-    // select close to the bucket count they would eventually grow to, without
-    // the old worst-case reservation for every fragment.
+    // Debug-heavy links are usually about 20-30% distinct fragments, but long
+    // Rust names can be mostly unique, and starting those tables at 30%
+    // forces hashbrown to re-read the name bytes while growing. Average
+    // fragment length separates the shapes (unique-heavy > 110 B;
+    // duplicate-heavy < 80 B), so reserve 75% only beyond 96 bytes.
     let many_merge_frags = representative_frags >= 65_536;
-    let unique_heavy = representative_frags >= 65_536 && {
+    let unique_heavy = many_merge_frags && {
         let representative_bytes: u64 = merge_inputs
             .iter()
             .enumerate()
@@ -376,11 +369,8 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
             }
         })
         .collect();
-    // Every content shard walks the same merge-input list. Resolve each
-    // section's immutable byte view once here instead of making as many as
-    // SHARDS calls through `section_bytes` for a section whose fragments are
-    // distributed across every shard. Phase 1 already validated every merge
-    // input and the mappings live for the whole link.
+    // Every content shard walks the same merge-input list, so resolve each
+    // section's bytes once here rather than once per shard.
     let merge_data: Vec<&'link [u8]> = merge_inputs
         .iter()
         .map(|&section| files[section.file().index()].section_bytes(section.section().index()))

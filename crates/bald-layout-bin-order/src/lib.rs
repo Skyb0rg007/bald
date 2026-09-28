@@ -9,8 +9,8 @@ use bald_call_graph_types::NamedCallGraphEdge;
 use bald_elf::{SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::Deletions;
-use bald_layout_placement::Placement;
+use bald_layout_placement::{Deletions, Placement};
+use bald_resolve_types::{Definition, Resolution};
 
 /// Move the sections in `wanted` to the front of their output sections, in
 /// the order given, leaving everything else where it was. Both
@@ -64,18 +64,32 @@ pub fn place_first(
                 section,
             )
         });
-        let mut size = 0u64;
-        for &(_, section) in &list {
-            let file = section.file();
-            let input = section.section();
-            let (sec_size, a) = files[file.index()].section_geometry(input.index());
-            let sec_size = sec_size - deletions.total(InputSectionId::new(file, input));
-            size = align_up(size, a);
-            placements[file.index()][input.index()].offset = size;
-            size += sec_size;
-        }
-        outsecs[out_idx.index()].size = size;
+        outsecs[out_idx.index()].size = lay_out(
+            files,
+            deletions,
+            placements,
+            list.iter().map(|&(_, section)| section),
+        );
     }
+}
+
+/// Lay `sections` out back to back in this order, returning the total size.
+pub fn lay_out(
+    files: &[FileRef],
+    deletions: &Deletions,
+    placements: &mut [&mut [Placement]],
+    sections: impl IntoIterator<Item = InputSectionId>,
+) -> u64 {
+    let mut size = 0u64;
+    for section in sections {
+        let (sec_size, a) =
+            files[section.file().index()].section_geometry(section.section().index());
+        let sec_size = sec_size - deletions.total(section);
+        size = align_up(size, a);
+        placements[section.file().index()][section.section().index()].offset = size;
+        size += sec_size;
+    }
+    size
 }
 
 #[repr(C)]
@@ -99,7 +113,7 @@ const _: [(); std::mem::size_of::<(InputSectionId, InputSectionId, u64)>()] =
 pub fn collect_call_graph(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
-    resolution: &bald_resolve_types::Resolution,
+    resolution: &Resolution,
     profile_sort: bool,
     text_edges: &[NamedCallGraphEdge],
     placements: &[&mut [Placement]],
@@ -113,7 +127,7 @@ pub fn collect_call_graph(
             let slot = sym - obj.first_global;
             let gidx = *resolution.file_globals.get(file)?.get(slot)?;
             match resolution.globals.get(gidx.index())?.def {
-                bald_resolve_types::Definition::Section(r) => r,
+                Definition::Section(r) => r,
                 _ => return None,
             }
         } else {
@@ -205,7 +219,7 @@ pub fn collect_call_graph(
     for edge in text_edges {
         let lookup = |name: &str| -> Option<InputSectionId> {
             match resolution.lookup(name.as_bytes())?.def {
-                bald_resolve_types::Definition::Section(r) => {
+                Definition::Section(r) => {
                     let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
                     Some(InputSectionId::new(r.file, shndx))
                 }
@@ -240,12 +254,12 @@ pub fn write_symbol_order(
     output_transaction: &bald_output_io::OutputTransaction,
     order: &[InputSectionId],
     files: &[FileRef],
-    resolution: &bald_resolve_types::Resolution,
+    resolution: &Resolution,
 ) -> Result<()> {
     use std::io::Write as _;
     let mut by_section: FxHashMap<InputSectionId, Vec<&[u8]>> = FxHashMap::default();
     for global in &resolution.globals {
-        if let bald_resolve_types::Definition::Section(r) = global.def
+        if let Definition::Section(r) = global.def
             && let Some(shndx) = files[r.file.index()].sym_real_section(r.sym.index())
         {
             by_section

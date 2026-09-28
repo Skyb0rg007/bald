@@ -194,11 +194,6 @@ pub fn replay_script_section(
     Ok(out)
 }
 
-/// Order the script-named output sections: every input section the first
-/// `*(...)` spec matched, then the second's, and so on, with the body's
-/// padding, data commands and symbol assignments between them. Ties inside
-/// one spec keep input order — or sort by name, alignment or constructor
-/// priority, as the spec asked.
 /// One round of splitmix64: a mixing function good enough to shuffle with
 /// and stateless, so each swap is a pure function of the seed and the index.
 pub fn splitmix64(x: u64) -> u64 {
@@ -210,8 +205,8 @@ pub fn splitmix64(x: u64) -> u64 {
 
 /// Complete bucket assignment for one immutable contribution set.
 ///
-/// Construction visits every orphan contribution before lookup is exposed,
-/// so callers cannot observe a partially populated orphan table.
+/// Construction validates every contribution's spec and gives every orphan
+/// output section a bucket, so `bucket` cannot fail for that set.
 struct ScriptBuckets {
     spec_count: usize,
     orphan: Vec<Option<NonZeroUsize>>,
@@ -250,28 +245,15 @@ impl ScriptBuckets {
         })
     }
 
+    /// `contribution` must be one of the set the buckets were built from.
     #[inline]
-    fn bucket(&self, contribution: &Contrib<'_>) -> Result<usize> {
+    fn bucket(&self, contribution: &Contrib<'_>) -> usize {
         match contribution.rank.spec() {
-            Some(spec) if spec.index() < self.spec_count => Ok(spec.index()),
-            Some(spec) => Err(bald_error::internal(format!(
-                "internal error: contribution names script spec {}, but only {} exist",
-                spec.get(),
-                self.spec_count
-            ))),
+            Some(spec) => spec.index(),
             None => {
-                let output = contribution.out_sec.index();
-                let slot = self
-                    .orphan
-                    .get(output)
-                    .copied()
-                    .flatten()
-                    .ok_or_else(|| {
-                        bald_error::internal(format!(
-                            "internal error: orphan contribution for output section {output} has no bucket"
-                        ))
-                    })?;
-                Ok(self.spec_count + slot.get() - 1)
+                let slot = self.orphan[contribution.out_sec.index()]
+                    .expect("every orphan output section has a bucket");
+                self.spec_count + slot.get() - 1
             }
         }
     }
@@ -335,6 +317,11 @@ fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
     Ok(())
 }
 
+/// Order the script-named output sections: every input section the first
+/// `*(...)` spec matched, then the second's, and so on, with the body's
+/// padding, data commands and symbol assignments between them. Ties inside
+/// one spec keep input order — or sort by name, alignment or constructor
+/// priority, as the spec asked.
 pub fn apply_script_order(
     sc: &bald_script_sections::Sections,
     outsecs: &mut OutSecs,
@@ -343,7 +330,7 @@ pub fn apply_script_order(
     files: &[FileRef],
     link_order_inputs: &[InputSectionId],
 ) -> Result<Vec<ScriptSecPlan>> {
-    use bald_script_sections::SecCommand;
+    use bald_script_sections::{Command, SecCommand, SortKind};
     let cenv = bald_script_expr::ConstEnv {
         max_page_size: page_size,
         common_page_size: sc.common_page_size(),
@@ -359,14 +346,13 @@ pub fn apply_script_order(
     // Group the contributions by the spec that claimed them. Every spec is
     // one bucket and every output section one more for the sections no spec
     // named, so this is a counting sort over a few hundred buckets rather
-    // than a comparison sort over every input section in the link — which on
-    // a 27k-section link with ld's own script was the whole cost of binning.
+    // than a comparison sort over every input section in the link.
     let nspecs = sc.spec_count();
     let buckets = ScriptBuckets::new(nspecs, outsecs.secs.len(), contribs)?;
     let nbuckets = buckets.count();
     let mut at = vec![0u32; nbuckets + 1];
     for c in contribs {
-        at[buckets.bucket(c)? + 1] += 1;
+        at[buckets.bucket(c) + 1] += 1;
     }
     for i in 0..nbuckets {
         at[i + 1] += at[i];
@@ -379,29 +365,27 @@ pub fn apply_script_order(
     // Input order within a bucket: the walk visited files in command-line
     // order and sections in index order, and the scatter preserves it.
     for c in contribs {
-        let b = buckets.bucket(c)?;
+        let b = buckets.bucket(c);
         sorted[at[b] as usize] = *c;
         at[b] += 1;
     }
     // Only a spec that asked for an order pays for one.
     for rank in 0..nspecs {
         let kind = sc.sort_kind(InputSpecId::from_usize_unchecked(rank));
-        if kind == bald_script_sections::SortKind::None {
+        if kind == SortKind::None {
             continue;
         }
         let range = ends[rank] as usize..ends[rank + 1] as usize;
         sorted[range].sort_by(|a, b| {
             match kind {
-                bald_script_sections::SortKind::ByName => a.name.cmp(b.name),
+                SortKind::ByName => a.name.cmp(b.name),
                 // Strictest alignment first, which is what packs the section.
-                bald_script_sections::SortKind::ByAlignment => b.align.cmp(&a.align),
+                SortKind::ByAlignment => b.align.cmp(&a.align),
                 // `.init_array.5` runs before `.init_array.10`: the suffix is
                 // a number, and comparing it as text is only right while the
                 // compiler zero-pads it.
-                bald_script_sections::SortKind::ByInitPriority => {
-                    init_priority_of(a.name).cmp(&init_priority_of(b.name))
-                }
-                bald_script_sections::SortKind::None => std::cmp::Ordering::Equal,
+                SortKind::ByInitPriority => init_priority_of(a.name).cmp(&init_priority_of(b.name)),
+                SortKind::None => std::cmp::Ordering::Equal,
             }
             .then_with(|| a.section.cmp(&b.section))
         });
@@ -422,7 +406,7 @@ pub fn apply_script_order(
     };
     let mut plans: Vec<ScriptSecPlan> = Vec::new();
     for cmd in sc.commands.iter() {
-        let bald_script_sections::Command::Output(os) = cmd else {
+        let Command::Output(os) = cmd else {
             continue;
         };
         let writes_bytes = os.body.iter().any(|c| matches!(c, SecCommand::Data(_)));
@@ -518,7 +502,7 @@ pub fn apply_script_order(
                             advance: c.advance,
                         });
                     }
-                    if sc.sort_kind(spec.rank) == bald_script_sections::SortKind::None {
+                    if sc.sort_kind(spec.rank) == SortKind::None {
                         order_groups.push(begin..items.len());
                     }
                 }
@@ -599,30 +583,22 @@ fn order_link_order_items(
         }
     }
     for plan in plans {
-        let slots: Vec<usize> = plan
+        let slots: Vec<(usize, InputSectionId)> = plan
             .items
             .iter()
             .enumerate()
-            .filter(|(_, item)| {
-                matches!(item, ScriptItem::Input { section, .. } if marked.contains(section))
+            .filter_map(|(ii, item)| match item {
+                ScriptItem::Input { section, .. } if marked.contains(section) => {
+                    Some((ii, *section))
+                }
+                _ => None,
             })
-            .map(|(ii, _)| ii)
             .collect();
         if slots.len() < 2 {
             continue;
         }
         let mut moved = Vec::with_capacity(slots.len());
-        for &item_index in &slots {
-            let item = plan.items.get(item_index).ok_or_else(|| {
-                bald_error::internal(format!(
-                    "internal error: script link-order slot {item_index} disappeared"
-                ))
-            })?;
-            let ScriptItem::Input { section, .. } = item else {
-                return Err(bald_error::internal(format!(
-                    "internal error: script link-order slot {item_index} is not an input section"
-                )));
-            };
+        for &(item_index, section) in &slots {
             let file = section.file().index();
             let section_index = section.section().index();
             let obj = files.get(file).ok_or_else(|| {
@@ -644,12 +620,12 @@ fn order_link_order_items(
             let key = (
                 target_position.is_none(),
                 target_position.unwrap_or_default(),
-                *section,
+                section,
             );
-            moved.push((item.clone(), key));
+            moved.push((plan.items[item_index].clone(), key));
         }
         moved.sort_by_key(|(_, key)| *key);
-        for (&ii, (item, _)) in slots.iter().zip(moved) {
+        for (&(ii, _), (item, _)) in slots.iter().zip(moved) {
             plan.items[ii] = item;
         }
     }

@@ -47,7 +47,6 @@ pub fn is_eh_frame_section(name: &[u8]) -> bool {
     name == b".eh_frame" || (name.starts_with(b".eh_frame") && name.get(9) == Some(&b'.'))
 }
 
-/// Map an input section name to its output section name (mold-style binning).
 /// --incremental: the padded slot a section of `size` bytes occupies, so a
 /// size-drifting edit can be patched in place. QUANTIZED on purpose: the
 /// rule is a pure function of size, so the patcher recomputes it — and a
@@ -71,6 +70,13 @@ pub fn incremental_pad_eligible(sh_type: u32, sh_flags: u64, out_name: &[u8]) ->
     sh_type == SHT_PROGBITS && sh_flags & SHF_EXECINSTR != 0 && out_name.starts_with(b".text")
 }
 
+/// `name` is `prefix` or `prefix.<suffix>`.
+#[inline(always)]
+fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
+    name == prefix
+        || (name.len() > prefix.len() && name.starts_with(prefix) && name[prefix.len()] == b'.')
+}
+
 /// Where a section goes, given the file it came from.
 ///
 /// Only `.ctors`/`.dtors` need to know: they fold into `.init_array` and
@@ -79,12 +85,6 @@ pub fn incremental_pad_eligible(sh_type: u32, sh_flags: u64, out_name: &[u8]) ->
 /// are in ld's own script: their `.ctors` holds the terminators of the old
 /// list, and folding those in would put a 0 and a -1 among the function
 /// pointers.
-#[inline(always)]
-fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
-    name == prefix
-        || (name.len() > prefix.len() && name.starts_with(prefix) && name[prefix.len()] == b'.')
-}
-
 pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8] {
     // Almost every section starts with '.', so route the two legacy names on
     // their distinguishing second byte instead of comparing both prefixes on
@@ -173,7 +173,6 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         b".rodata1",
         b".sframe",
         b".shstrtab",
-        b".sframe",
         b".stab",
         b".stabstr",
         b".strtab",
@@ -182,9 +181,8 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
         b".tdata",
         b".text",
     ];
-    PREFIXES.iter().any(|p| {
-        name == *p || (name.len() > p.len() && name.starts_with(p) && name[p.len()] == b'.')
-    }) || name.starts_with(b".debug_")
+    PREFIXES.iter().any(|p| section_prefix(name, p))
+        || name.starts_with(b".debug_")
         || name.starts_with(b".gnu.linkonce.")
         || name.starts_with(b".gnu.lto_")
 }
@@ -217,10 +215,10 @@ pub fn orphan_output_name<'link>(
     }
 }
 
+/// Map an input section name to its output section name (mold-style binning).
 pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
-    // Dispatch on the first byte after '.', then preserve the old order
-    // within each bucket. In particular `.data.rel.ro` must precede `.data`
-    // because both prefixes match `.data.rel.ro.*`.
+    // Dispatch on the first byte after '.'. Within a bucket order matters:
+    // `.data.rel.ro` must precede `.data` because both match `.data.rel.ro.*`.
     let canonical: Option<&'link [u8]> = match name.get(1) {
         Some(b't') => {
             if section_prefix(name, b".text") {
@@ -401,8 +399,7 @@ pub fn section_disposition<'link>(
     // Non-alloc: marker and intermediate-representation sections carry
     // linker-input metadata, not output content. `.llvmbc`/`.llvmcmd` are
     // LLVM's embedded bitcode and command line (rustc emits them into every
-    // rlib for potential LTO); a final link drops them, as lld/mold/wild do —
-    // otherwise they bloat the output by megabytes (e.g. ~7 MiB on ripgrep).
+    // rlib for potential LTO); a final link drops them, as lld/mold/wild do.
     if name == b".note.GNU-stack" || is_linker_ir_section(name) {
         return SectionDisposition::Dropped;
     }
@@ -445,20 +442,16 @@ pub fn is_placed(shdr: &Shdr, name: &[u8], debug: DebugOutput) -> bool {
 pub fn name_irrelevant_type(sh_type: u32) -> bool {
     matches!(
         sh_type,
-        // SHT_SYMTAB_SHNDX belongs to the symbol table it extends: an object
-        // with more than ~65k sections carries one, and copying it forward as
-        // content left a stale table sitting in front of the one the writer
-        // regenerates — which Bald's own reader then picked up and rejected.
+        // SHT_SYMTAB_SHNDX belongs to the symbol table it extends; the writer
+        // regenerates its own.
         SHT_NULL
             | SHT_SYMTAB
             | SHT_STRTAB
             | SHT_RELA
             | SHT_CREL
             // SHT_REL: bald's architectures all use RELA, so the only REL
-            // tables in their objects belong to something else — LLVM's
-            // call-graph profile names its symbols with one. Copying it
-            // forward left a relocation section in a final link with an
-            // sh_link of zero, which nm refuses to read at all.
+            // tables in their objects belong to something else, such as
+            // LLVM's call-graph profile.
             | SHT_REL
             | SHT_GROUP
             | SHT_SYMTAB_SHNDX

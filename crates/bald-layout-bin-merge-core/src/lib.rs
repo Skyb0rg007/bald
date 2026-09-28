@@ -14,20 +14,17 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_layout_merge_types::{MergeFrag, MergeWrite};
 use bald_parallel_write::SharedInit;
 
-/// Dedup shard count and selector: fragments partition by content, so the
-/// merge layout that falls out is deterministic. Use middle hash bits: the
-/// low bits select hashbrown's initial bucket and its SIMD tag uses the top
-/// seven. Keeping the shard selector independent preserves both sources of
-/// entropy inside each shard.
-// Small links run with about twelve workers; sixteen shards measured faster
-// than eight there (Godot release 3%), since hot names skew shards.
+/// Dedup shard counts. Fragments partition by content, so the merge layout
+/// that falls out is deterministic. With about twelve workers, sixteen shards
+/// beat eight because hot names skew shards.
 pub const SMALL_MERGE_SHARDS: usize = 16;
 pub const SMALL_MERGE_OFFSETS: usize = SMALL_MERGE_SHARDS + 1;
-// Large debug links run this phase with twelve workers. Sixteen shards leave
-// an imbalanced 12+4 wave; 32 make the last wave half-sized while retaining
-// power-of-two hash partitioning. Smaller links avoid the extra scan setup.
+/// Large debug links: sixteen shards on twelve workers leave an imbalanced
+/// 12+4 wave; 32 make the last wave half-sized. Smaller links avoid the
+/// extra scan setup.
 pub const LARGE_MERGE_SHARDS: usize = 32;
 pub const LARGE_MERGE_OFFSETS: usize = LARGE_MERGE_SHARDS + 1;
+
 /// Index of one fragment within an input merge section.
 #[repr(transparent)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -76,6 +73,9 @@ impl MergeInputId {
 const _: [(); 4] = [(); size_of::<MergeInputId>()];
 const _: [(); 4] = [(); size_of::<Option<MergeInputId>>()];
 
+/// Middle hash bits: the low bits select hashbrown's initial bucket and its
+/// SIMD tag uses the top seven, so an independent selector preserves both
+/// sources of entropy inside each shard.
 #[inline]
 pub fn shard_of<const SHARDS: usize>(h: u64) -> usize {
     (h >> 32) as usize & (SHARDS - 1)
@@ -223,8 +223,8 @@ pub fn dedup_fragment_slice<'link, const CHECK_ALIGN: bool>(
     // validated `data` mapping, whereas two unrelated mappings may happen to
     // be adjacent in the virtual address space.
     let first_write = writes.as_ref().map_or(0, |writes| writes.len());
-    // Empty C strings are by far the most repeated fragment (Godot: 150k of
-    // one shard's 185k), and they all route to one shard. Remember the
+    // Empty C strings are by far the most repeated fragment, and they all
+    // route to one shard. Remember the
     // one-byte fragment this call last resolved so repeats skip the probe.
     let mut last_byte: Option<(u8, u32)> = None;
     for &FragScan { h, fi, in_off, len } in own {

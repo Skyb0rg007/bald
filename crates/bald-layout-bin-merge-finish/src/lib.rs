@@ -8,15 +8,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile};
+use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_bin_merge_core::MergeInputId;
 use bald_layout_bin_merge_dedup::{MergeNameId, PreDedupN};
 use bald_layout_merge_types::{
     FragMap, MergeFrag, MergeMapId, MergeRoot, MergeWrite, MergeWritePlan, MergeWritePlanBuilder,
     OutputSectionId,
 };
-use bald_layout_placement::DROPPED;
-use bald_layout_placement::Placement;
+use bald_layout_placement::{DROPPED, Placement};
 use bald_layout_script_types::OutSecs;
 use bald_ragged_table::RaggedTable;
 use bald_resolve_types::{Definition, Resolution};
@@ -106,8 +105,7 @@ impl ShardLiveness {
     }
 }
 
-/// The shared tail of binning: init/fini priority ordering, SHF_MERGE dedup,
-/// common allocation, property-note merging and the build-id reservation.
+/// Mark the fragment containing `in_off` live; false when none covers it.
 fn mark_merge_fragment(frags: &[MergeFrag], live: &[AtomicBool], in_off: u64) -> bool {
     let i = frags.partition_point(|f| f.in_off as u64 <= in_off);
     let Some(i) = i.checked_sub(1) else {
@@ -216,9 +214,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 let Some(si) = merge_index[fi][shndx.index()] else {
                     continue;
                 };
-                // A name is relevant only after the symbol has proved to belong
-                // to one of the few merge inputs. Decoding every ordinary symbol
-                // here made fragment GC rescan the complete symbol-name corpus.
+                // Decode the name only for symbols in a merge input.
                 let name = obj.sym_name(sym);
                 if sym.binding() == STB_LOCAL && (name.is_empty() || name.starts_with(b".L")) {
                     continue;
@@ -237,11 +233,9 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
     });
     // Relocations in discarded allocated sections do not keep their target;
-    // every other allocated site does. Section GC has already streamed these
-    // relocations into a compact root list; consume that list when available
-    // instead of resolving and reparsing the whole link here. The GC
-    // precompute carries `.eh_frame` roots alongside its FDE skeleton too, so
-    // the raw scan remains only as a fallback for callers without a precompute.
+    // every other allocated site does. Section GC normally already streamed
+    // these relocations (`.eh_frame`'s included) into a compact root list;
+    // the raw scan is the fallback for callers without one.
     let mark_root = |source_obj: &ObjectFile, target: InputSectionId, in_off: i128| {
         if !(0..=u64::MAX as i128).contains(&in_off) {
             return Ok(());
@@ -293,7 +287,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     }
     let scan_source = |fi: usize, obj: &ObjectFile, source: usize| -> Result<()> {
         for rela in obj.relas_for(source)? {
-            let input_sym = bald_input_types::SymbolId::from_u32(rela.sym()).index();
+            let input_sym = SymbolId::from_u32(rela.sym()).index();
             let target = if input_sym < obj.first_global {
                 Some(InputSymbolId::from_usize_unchecked(fi, input_sym))
             } else {
@@ -615,7 +609,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     } = pd;
 
     // Intern the canonical output names in first-occurrence (command-line)
-    // order — the same get_sec sequence the old per-input loop made.
+    // order.
     let mut osec_of: Vec<OutputSectionId> = Vec::with_capacity(names.len());
     for (ni, &nm) in names.iter().enumerate() {
         let (fl, ty) = name_meta[ni];
@@ -626,9 +620,8 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     let sec_out: Vec<OutputSectionId> = sec_ni.iter().map(|&name| osec_of[name.index()]).collect();
     let noutsec = outsecs.secs.len();
 
-    // Lay the shard regions end to end within each output section. Keeping
-    // this array monomorphized is important: the previous adaptive design's
-    // per-section allocation erased the large-link parallel win.
+    // Lay the shard regions end to end within each output section. The
+    // fixed-size per-section array avoids a per-section allocation.
     let mut name_of_output: Vec<Option<MergeNameId>> = vec![None; noutsec];
     for (ni, &os) in osec_of.iter().enumerate() {
         name_of_output[os.index()] = Some(MergeNameId::from_usize_unchecked(ni));

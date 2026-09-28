@@ -58,7 +58,7 @@ pub fn bin_finish_options<'opts>(
     }
 }
 
-pub fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOptions<'opts> {
+fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOptions<'opts> {
     bald_layout_assign::AssignOptions {
         sections: bald_layout_assign_sections::SectionOptions {
             arch: opts.target.arch,
@@ -99,7 +99,7 @@ pub fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::Assig
     }
 }
 
-pub fn dynamic_options<'a, 'opts>(
+fn dynamic_options<'a, 'opts>(
     opts: &'a Options<'opts>,
     scan: bald_layout_dyn_scan::ScanOptions<'a>,
 ) -> bald_layout_dyn::DynamicOptions<'a>
