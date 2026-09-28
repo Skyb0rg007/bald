@@ -119,7 +119,7 @@ fn magazine_size(size: usize) -> bool {
 
 /// Reuse large heap allocations for a one-shot linker process. Keep this at
 /// executable entry points: an embedded linker must not change its host's
-/// allocator policy. This is the policy historically used by `bald`.
+/// allocator policy.
 #[inline]
 pub fn configure_one_shot_process() {
     // glibc can mmap large allocations and trim freed heap pages. Retaining
@@ -404,7 +404,7 @@ fn in_region(ptr: *mut u8) -> bool {
 }
 
 /// Carve a fresh block of `n` bytes (a bucket size, always a multiple of
-/// 16) from this thread's chunk; `extra` requests over-alignment padding.
+/// 16) from this thread's chunk, aligned to `align` (at most `PAGE`).
 /// Returns 0 when the region is unavailable/exhausted.
 fn carve_block(n: usize, align: usize) -> usize {
     let cur = CUR.get();
@@ -417,12 +417,11 @@ fn carve_block(n: usize, align: usize) -> usize {
         CUR.set(start + n);
         return start;
     }
-    carve_block_slow(n, align)
+    carve_block_slow(n)
 }
 
 #[cold]
-fn carve_block_slow(n: usize, align: usize) -> usize {
-    let extra = if align > 16 { align } else { 0 };
+fn carve_block_slow(n: usize) -> usize {
     // Buckets above CHUNK are powers of two and claim an exclusive run of
     // chunks. Small allocations retain the ordinary per-thread carve size.
     let reserved = n.max(CHUNK);
@@ -434,16 +433,11 @@ fn carve_block_slow(n: usize, align: usize) -> usize {
     if !commit_chunk(c) {
         return 0;
     }
-    // Chunk starts are page-aligned (page-aligned base, 2 MiB steps).
-    let start = if extra > PAGE {
-        // Shouldn't happen (align > PAGE routes to System), but stay safe.
-        (c + extra - 1) & !(extra - 1)
-    } else {
-        c
-    };
-    CUR.set(start + n);
+    // Chunk starts are page-aligned (page-aligned base, CHUNK-multiple
+    // steps), which satisfies every alignment the magazines serve.
+    CUR.set(c + n);
     LIM.set(c + reserved);
-    start
+    c
 }
 
 unsafe impl GlobalAlloc for Bump {
