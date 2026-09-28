@@ -368,10 +368,8 @@ fn end_of_options_and_group_flag() {
     );
 }
 
-/// The lld-side flags: `--print-icf-sections` says what folded,
-/// `--keep-unique` keeps a section out of it, `--no-rosegment` drops the
-/// read-only segment, and `--spare-program-headers` leaves room in the
-/// table.
+/// lld's `--print-icf-sections`, `--keep-unique`, `--no-rosegment` and
+/// `--spare-program-headers`.
 #[test]
 fn icf_reporting_keep_unique_and_segment_shaping() {
     if !elf_x86_64_host() {
@@ -447,10 +445,8 @@ fn excessive_spare_program_headers_are_rejected() {
     }
 }
 
-/// SHF_LINK_ORDER: the table that describes the functions must be in the
-/// order the functions ended up in — the contract
-/// `-fpatchable-function-entry` relies on, and the flag and `sh_link` say so
-/// in the output.
+/// A SHF_LINK_ORDER table (`-fpatchable-function-entry`) follows the order
+/// of the functions it describes, and keeps its flag and `sh_link`.
 #[test]
 fn link_order_sections_follow_what_they_describe() {
     if !elf_x86_64_host() {

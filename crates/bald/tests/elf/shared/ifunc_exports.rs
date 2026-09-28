@@ -1,10 +1,7 @@
 use super::*;
 
-/// A library that exports an IFUNC and calls it itself binds the IFUNC
-/// inside (its `.iplt` stub is the address its own code uses), so that stub
-/// is what it exports — as a plain function. Exported as an IFUNC, another
-/// module's reference would call the stub as a resolver and jump to
-/// whatever the implementation returned.
+/// A library that calls its own exported IFUNC exports the `.iplt` stub its
+/// code uses, as a plain function rather than as another IFUNC.
 #[test]
 fn an_ifunc_a_library_calls_is_exported_as_its_stub() {
     if !elf_x86_64_host() {
