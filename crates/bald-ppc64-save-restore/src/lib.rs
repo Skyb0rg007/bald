@@ -13,9 +13,10 @@
 //! form every big-endian input takes.
 
 use anyhow::Result;
-use bald_elf::{EI_TRANSCODED_MSB, SHF_ALLOC, SHF_EXECINSTR};
-use bald_elf::{ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, ET_REL, EV_CURRENT};
-use bald_elf::{SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL, STT_FUNC};
+use bald_elf::{
+    EI_TRANSCODED_MSB, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, ET_REL, EV_CURRENT,
+    SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL, STT_FUNC,
+};
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{MemberUnit, RawInput};

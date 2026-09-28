@@ -6,7 +6,7 @@
 //! first finds the code the descriptor points at: the value of the
 //! descriptor's own `R_PPC64_ADDR64`, in whichever file defines it.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use bald_elf::{STT_GNU_IFUNC, STT_SECTION};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
@@ -19,8 +19,7 @@ use bald_layout_types::{PLT_ENTRY_SIZE, PltSlotId};
 use bald_reloc_scan::{GF_IFUNC, GF_INTERPOSABLE};
 use bald_reloc_scan_ppc64::calls::{CallPlan, CallSite, plan_call};
 use bald_reloc_scan_ppc64::{TlsForm, gd_form, ld_form, marker_insn, section_has_tls_markers};
-use bald_resolve_types::Definition;
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
 
 /// The PLT's call stubs.
@@ -59,9 +58,10 @@ impl<'a, 'link> Calls<'a, 'link> {
     ) -> Self {
         let find = |name: &[u8]| outsecs.iter().find(|section| &*section.name == name);
         let iplt = find(b".iplt").map(|section| {
-            let count = match v1 {
-                true => bald_elf_ppc64::v1_iplt_count(section.size),
-                false => iplt_count(section.size),
+            let count = if v1 {
+                bald_elf_ppc64::v1_iplt_count(section.size)
+            } else {
+                iplt_count(section.size)
             };
             (section.addr, count)
         });
@@ -99,17 +99,15 @@ impl<'a, 'link> Calls<'a, 'link> {
         let Some((files, _)) = self.v1 else {
             return Ok(None);
         };
-        let (def_file, def_obj, def_sym) = if sym >= obj.first_global {
-            let global = self.global(file, obj, sym);
-            match global.map(|g| self.resolution.globals[g.index()].def) {
-                Some(Definition::Section(r)) => match files.get(r.file.index()) {
+        let (def_file, def_obj, def_sym) = match self.global(file, obj, sym) {
+            Some(global) => match self.resolution.globals[global.index()].def {
+                Definition::Section(r) => match files.get(r.file.index()) {
                     Some(def) => (r.file.index(), *def, r.sym.index()),
                     None => return Ok(None),
                 },
                 _ => return Ok(None),
-            }
-        } else {
-            (file, obj, sym)
+            },
+            None => (file, obj, sym),
         };
         let symbol = &def_obj.symbols[def_sym];
         if symbol.sym_type() == STT_GNU_IFUNC {
@@ -134,7 +132,7 @@ impl<'a, 'link> Calls<'a, 'link> {
             .chain(relas)
             .find(|r| r.r_offset == at && r.rtype() == R_PPC64_ADDR64)
         else {
-            anyhow::bail!(
+            bail!(
                 "{}: a call names `{}`, which is no function descriptor in {}'s .opd",
                 obj.name,
                 String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym])),

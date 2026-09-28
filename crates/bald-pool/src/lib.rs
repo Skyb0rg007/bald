@@ -7,12 +7,17 @@
 //! Input expansion can refine the estimate before later phases begin.
 
 use bald_pool_policy::{
-    AutomaticRoute, ExpandedWorkload, PRODUCTION, SinglePoolWorkload, Workload,
+    AutomaticRoute, ExpandedWorkload, PRODUCTION, PeRoute, SinglePoolWorkload, Workload,
 };
 use bald_pool_topology::TopologySnapshot;
 use bald_process_lifetime::ProcessLifetime;
 
-use bald_pool_policy::PeRoute;
+fn workload(inputs: usize, bytes: Option<u64>) -> Workload {
+    Workload {
+        command_inputs: inputs,
+        estimated_bytes: bytes,
+    }
+}
 
 pub fn pe_route(
     environment: bald_env::WorkerConfig,
@@ -47,19 +52,13 @@ pub fn pe_small_route(
 /// Bound an explicitly very wide pool on moderate and large fan-in links.
 ///
 /// Opening and faulting hundreds of independent files saturates well before
-/// the later compute-heavy phases do. At 96 requested workers W8 expands in
-/// roughly 18 ms versus 11 ms at 24, while resolution and layout still repay
-/// the wider pool once the inputs are resident. The same cliff is steeper on
-/// moderate commands: at 96 requested workers a 301-input C++ release link
-/// expands in 20.6 ms versus 1.8 ms at four. A two-stage route lets large links
-/// honor the explicit width later without making expansion pay that
-/// kernel-contention cliff. Moderate links finish sooner without restoring
-/// the oversized pool: an 81-input Rust release link's post-expand
-/// work measures 23.1 ms at twelve workers versus 38.8 ms at 96. Large fan-in
-/// links retain the requested width because their later phases do repay it.
-/// Command fan-in, rather than the direct-byte estimate, admits the lower
-/// band: archive-heavy links can estimate only 2--9 MiB before expanding to
-/// 94--308 MiB, and the captured corpus still consistently prefers 8 -> 12.
+/// the later compute-heavy phases do, so a wide pool makes expansion pay a
+/// kernel-contention cliff (W8: 18 ms at 96 workers versus 11 ms at 24). A
+/// two-stage route expands narrow; large fan-in links then restore the
+/// requested width, which their later phases repay, while moderate links
+/// finish at twelve workers. Command fan-in rather than the direct-byte
+/// estimate admits the lower band, since archive-heavy links can estimate only
+/// a few MiB before expanding to hundreds.
 pub fn explicit_wide_route(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,
@@ -67,20 +66,11 @@ pub fn explicit_wide_route(
     bytes: Option<u64>,
 ) -> Option<AutomaticRoute> {
     let requested_workers = requested.or_else(|| environment.threads());
-    PRODUCTION.explicit_wide_route(
-        requested_workers,
-        Workload {
-            command_inputs: inputs,
-            estimated_bytes: bytes,
-        },
-    )
+    PRODUCTION.explicit_wide_route(requested_workers, workload(inputs, bytes))
 }
 
 pub fn automatic_post_workers(inputs: usize, bytes: Option<u64>) -> Option<usize> {
-    PRODUCTION.automatic_post_workers(Workload {
-        command_inputs: inputs,
-        estimated_bytes: bytes,
-    })
+    PRODUCTION.automatic_post_workers(workload(inputs, bytes))
 }
 
 fn automatic_route_for_capacity(
@@ -88,13 +78,7 @@ fn automatic_route_for_capacity(
     bytes: Option<u64>,
     capacity: usize,
 ) -> Option<AutomaticRoute> {
-    PRODUCTION.automatic_route(
-        Workload {
-            command_inputs: inputs,
-            estimated_bytes: bytes,
-        },
-        capacity,
-    )
+    PRODUCTION.automatic_route(workload(inputs, bytes), capacity)
 }
 
 /// Select the normal automatic ELF route when no explicit width overrides it.
@@ -260,26 +244,6 @@ pub fn expanded_refinement_workers(
     units: usize,
     bytes: u64,
 ) -> Option<usize> {
-    expanded_refinement_workers_for_capacity(
-        environment,
-        requested,
-        current,
-        command_inputs,
-        units,
-        bytes,
-        TopologySnapshot::current().worker_capacity(),
-    )
-}
-
-fn expanded_refinement_workers_for_capacity(
-    environment: bald_env::WorkerConfig,
-    requested: Option<usize>,
-    current: usize,
-    command_inputs: usize,
-    units: usize,
-    bytes: u64,
-    capacity: usize,
-) -> Option<usize> {
     if !allows_automatic_route(environment, requested) {
         return None;
     }
@@ -290,7 +254,7 @@ fn expanded_refinement_workers_for_capacity(
             units,
             bytes,
         },
-        capacity,
+        TopologySnapshot::current().worker_capacity(),
     )
 }
 
@@ -364,10 +328,7 @@ pub fn sized_builder(
     // The density gate deliberately excludes W1's 2000 ultra-tiny objects
     // (1.5 KiB each), where extra workers only amplify open/fault contention,
     // while admitting W6/W8's 715 relocation-heavy objects (~6 KiB each).
-    let workload = Workload {
-        command_inputs: inputs,
-        estimated_bytes: bytes,
-    };
+    let workload = workload(inputs, bytes);
     let smt_worthy = PRODUCTION.smt_worthy(workload);
     if let Some(topology) = topology {
         if smt_worthy && topology.logical_per_core() > 1 {
@@ -375,17 +336,18 @@ pub fn sized_builder(
         }
         full = PRODUCTION.cap_default_workers(full, topology.logical_per_core());
     }
-    let mut n = full;
-    if !explicit {
-        n = PRODUCTION.single_workers(
+    let n = if explicit {
+        full
+    } else {
+        PRODUCTION.single_workers(
             SinglePoolWorkload {
                 workload,
                 two_direct_files,
                 small_dynamic_link,
             },
             full,
-        );
-    }
+        )
+    };
     rayon::ThreadPoolBuilder::new().num_threads(n)
 }
 
@@ -393,15 +355,11 @@ pub fn build(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
-    let n = if requested.is_none() && !environment.configured() {
+    let n = if allows_automatic_route(environment, requested) {
         automatic_threads(TopologySnapshot::place_on_performance_cores())
     } else {
         threads(environment, requested)
     };
-    build_n(n)
-}
-
-fn build_n(n: usize) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
     rayon::ThreadPoolBuilder::new().num_threads(n).build()
 }
 

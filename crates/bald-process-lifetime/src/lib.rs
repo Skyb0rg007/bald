@@ -7,8 +7,7 @@ use std::mem::ManuallyDrop;
 /// Bald's CLI is a one-shot process, and tearing down worker pools or walking
 /// a completed link graph can be measurable after the caller-visible work is
 /// finished. Wrapping those values here keeps that policy explicit and
-/// searchable without scattering raw ownership escapes or restoring any
-/// destructor work.
+/// searchable.
 #[repr(transparent)]
 pub struct ProcessLifetime<T> {
     value: ManuallyDrop<T>,

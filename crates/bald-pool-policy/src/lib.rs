@@ -244,14 +244,18 @@ impl RoutingPolicy {
         (self.pre.moderate_min_inputs..self.pre.moderate_max_inputs).contains(&inputs)
     }
 
+    /// Bytes at which `inputs` objects are dense enough to repay SMT.
+    #[inline]
+    fn dense_bytes(self, inputs: usize) -> u64 {
+        (inputs as u64).saturating_mul(self.pre.smt_min_bytes_per_input)
+    }
+
     #[inline]
     fn dense_fan_in(self, workload: Workload) -> bool {
         workload.command_inputs >= self.pre.smt_min_inputs
-            && workload.estimated_bytes.is_some_and(|bytes| {
-                bytes
-                    >= (workload.command_inputs as u64)
-                        .saturating_mul(self.pre.smt_min_bytes_per_input)
-            })
+            && workload
+                .estimated_bytes
+                .is_some_and(|bytes| bytes >= self.dense_bytes(workload.command_inputs))
     }
 
     /// Bound an explicitly very wide pool during input expansion.
@@ -287,11 +291,9 @@ impl RoutingPolicy {
                 self.widths.bootstrap
             }
         } else {
-            let byte_light = workload.estimated_bytes.is_some_and(|bytes| {
-                bytes
-                    < (workload.command_inputs as u64)
-                        .saturating_mul(self.pre.smt_min_bytes_per_input)
-            });
+            let byte_light = workload
+                .estimated_bytes
+                .is_some_and(|bytes| bytes < self.dense_bytes(workload.command_inputs));
             if byte_light {
                 self.widths.narrow
             } else {
@@ -309,20 +311,15 @@ impl RoutingPolicy {
     /// Select the post-expand width for a pre-expansion workload shape.
     #[inline]
     pub fn automatic_post_workers(self, workload: Workload) -> Option<usize> {
-        if self.dense_fan_in(workload) {
-            return None;
-        }
-        if self.byte_large(workload) && self.moderate(workload.command_inputs) {
-            return None;
-        }
+        let byte_large = self.byte_large(workload);
         let moderate = self.moderate(workload.command_inputs);
-        if !moderate
-            && !(self.byte_large(workload)
-                && workload.command_inputs >= self.pre.min_byte_route_inputs)
-        {
+        if self.dense_fan_in(workload) || (byte_large && moderate) {
             return None;
         }
-        Some(if self.byte_large(workload) {
+        if !moderate && !(byte_large && workload.command_inputs >= self.pre.min_byte_route_inputs) {
+            return None;
+        }
+        Some(if byte_large {
             self.widths.wide
         } else {
             self.widths.narrow
@@ -431,9 +428,7 @@ impl RoutingPolicy {
         workload.estimated_bytes.is_some_and(|bytes| {
             bytes >= self.pre.smt_link_bytes
                 || (workload.command_inputs >= self.pre.smt_min_inputs
-                    && bytes
-                        >= (workload.command_inputs as u64)
-                            .saturating_mul(self.pre.smt_min_bytes_per_input))
+                    && bytes >= self.dense_bytes(workload.command_inputs))
         })
     }
 
@@ -463,9 +458,6 @@ impl RoutingPolicy {
         if shape.small_dynamic_link {
             return self.widths.minimum.min(full);
         }
-        let mut workers = (inputs / self.pre.inputs_per_worker)
-            .max(self.widths.minimum)
-            .min(full);
         if self.dense_fan_in(shape.workload) {
             return self.widths.dense_fan_in.min(full);
         }
@@ -480,12 +472,13 @@ impl RoutingPolicy {
         {
             return self.widths.minimum.min(full);
         }
+        let workers = (inputs / self.pre.inputs_per_worker)
+            .max(self.widths.minimum)
+            .min(full);
         if inputs >= self.pre.smt_min_inputs
-            && bytes.is_some_and(|value| {
-                value < (inputs as u64).saturating_mul(self.pre.smt_min_bytes_per_input)
-            })
+            && bytes.is_some_and(|value| value < self.dense_bytes(inputs))
         {
-            workers = workers.min(self.widths.narrow);
+            return workers.min(self.widths.narrow);
         }
         workers
     }

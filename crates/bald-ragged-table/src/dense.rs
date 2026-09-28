@@ -22,26 +22,25 @@ impl<T> DenseRange<T> {
     }
 
     #[inline]
+    fn index(&self, key: u64) -> Option<usize> {
+        usize::try_from(key.checked_sub(self.base)?).ok()
+    }
+
+    #[inline]
     pub fn get(&self, key: u64) -> Option<&T> {
-        self.entries
-            .get(usize::try_from(key.checked_sub(self.base)?).ok()?)?
-            .as_ref()
+        self.entries.get(self.index(key)?)?.as_ref()
     }
 
     #[inline]
     pub fn insert(&mut self, key: u64, value: T) -> Option<T> {
-        let index = key
-            .checked_sub(self.base)
-            .and_then(|index| usize::try_from(index).ok())
-            .expect("key precedes dense range");
+        let index = self.index(key).expect("key precedes dense range");
         self.entries[index].replace(value)
     }
 
     #[inline]
     pub fn remove(&mut self, key: u64) -> Option<T> {
-        self.entries
-            .get_mut(usize::try_from(key.checked_sub(self.base)?).ok()?)?
-            .take()
+        let index = self.index(key)?;
+        self.entries.get_mut(index)?.take()
     }
 }
 

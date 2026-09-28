@@ -56,11 +56,8 @@ impl TopologySnapshot {
             if logical_per_core(&current) <= 1 {
                 return;
             }
-            let Some(desired) = distinct_core_mask(&current, cores.clamp(16, 32), |cpu| {
-                let path =
-                    format!("/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list");
-                parse_cpu_list(&std::fs::read_to_string(path).ok()?)
-            }) else {
+            let Some(desired) = distinct_core_mask(&current, cores.clamp(16, 32), thread_siblings)
+            else {
                 return;
             };
             if desired.count() >= 16 && desired.count() < current.count() {
@@ -303,18 +300,16 @@ fn performance_cpu_mask() -> Option<CpuMask> {
 }
 
 #[cfg(target_os = "linux")]
+fn thread_siblings(cpu: usize) -> Option<CpuMask> {
+    let path = format!("/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list");
+    parse_cpu_list(&std::fs::read_to_string(path).ok()?)
+}
+
+#[cfg(target_os = "linux")]
 fn logical_per_core(mask: &CpuMask) -> usize {
-    let Some(first_cpu) = mask.first() else {
-        return 1;
-    };
-    let path = format!("/sys/devices/system/cpu/cpu{first_cpu}/topology/thread_siblings_list");
-    let Some(siblings) = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|contents| parse_cpu_list(&contents))
-    else {
-        return 1;
-    };
-    siblings.intersection(mask).count().max(1)
+    mask.first()
+        .and_then(thread_siblings)
+        .map_or(1, |siblings| siblings.intersection(mask).count().max(1))
 }
 
 #[cfg(target_os = "linux")]
