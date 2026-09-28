@@ -21,34 +21,32 @@ pub fn add_lsda_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomI
 }
 
 fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut [Vec<AtomId>]) {
+    for section in object
+        .sections
+        .iter()
+        .filter(|section| section.sectname == "__compact_unwind")
     {
-        for section in object
-            .sections
-            .iter()
-            .filter(|section| section.sectname == "__compact_unwind")
+        let record_count = section.size / 32;
+        // A section without LSDA relocations cannot add any edges here.
+        // Detect that once instead of searching its full relocation list
+        // twice per record. Leave single-record sections on the small path.
+        if record_count > 1
+            && !section
+                .relocs
+                .iter()
+                .any(|reloc| reloc.r_address as u64 % 32 == 24)
         {
-            let record_count = section.size / 32;
-            // A section without LSDA relocations cannot add any edges here.
-            // Detect that once instead of searching its full relocation list
-            // twice per record. Leave single-record sections on the small path.
-            if record_count > 1
-                && !section
-                    .relocs
-                    .iter()
-                    .any(|reloc| reloc.r_address as u64 % 32 == 24)
-            {
-                continue;
-            }
-            let ordered = ordered_relocations(&section.relocs);
-            let mut remaining = ordered.as_ref();
-            for record in 0..record_count {
-                let offset = record * 32;
-                let relocs = take_before(&mut remaining, offset + 32);
-                let function = relocation_at(relocs, offset).and_then(|reloc| atom(object, reloc));
-                let lsda = relocation_at(relocs, offset + 24).and_then(|reloc| atom(object, reloc));
-                if let (Some(function), Some(lsda)) = (function, lsda) {
-                    row[function.index()].push(AtomId::new(object_id, lsda));
-                }
+            continue;
+        }
+        let ordered = ordered_relocations(&section.relocs);
+        let mut remaining = ordered.as_ref();
+        for record in 0..record_count {
+            let offset = record * 32;
+            let relocs = take_before(&mut remaining, offset + 32);
+            let function = relocation_at(relocs, offset).and_then(|reloc| atom(object, reloc));
+            let lsda = relocation_at(relocs, offset + 24).and_then(|reloc| atom(object, reloc));
+            if let (Some(function), Some(lsda)) = (function, lsda) {
+                row[function.index()].push(AtomId::new(object_id, lsda));
             }
         }
     }

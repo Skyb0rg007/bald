@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::ops::Index;
 
 use bald_macho_ids::{InputSymbolId, ObjectId};
+use bald_name_table::hash_bytes as name_hash;
 
 /// Render a Mach-O symbol for a linker diagnostic.
 ///
@@ -42,8 +43,6 @@ impl NameId {
         self.0 as usize
     }
 }
-
-const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<NameId>()];
 
 /// Owns each distinct Mach-O symbol name exactly once for the duration of a link.
 ///
@@ -98,8 +97,7 @@ impl bald_name_table::NameEntry<NameStorage> for NameId {
 /// Flat object-symbol matrix used to resolve input symbol names without hashing.
 ///
 /// `starts` has one entry per object plus a final end offset; all symbol IDs are
-/// contiguous. This replaces both repeated symbol-name hashing and one allocation
-/// per object's inner vector.
+/// contiguous.
 #[derive(Default)]
 pub struct ObjectNames {
     starts: Vec<usize>,
@@ -160,8 +158,7 @@ impl NameTable {
 
     #[inline]
     pub fn intern_unchecked(&mut self, name: &[u8]) -> NameId {
-        let hash = name_hash(name);
-        self.intern_hashed_unchecked(name, hash)
+        self.intern_hashed_unchecked(name, name_hash(name))
     }
 
     /// `hash` must be the result of `name_hash(name)`.
@@ -239,8 +236,6 @@ impl Index<NameId> for NameTable {
         self.get(id)
     }
 }
-
-use bald_name_table::hash_bytes as name_hash;
 
 #[cfg(test)]
 mod tests {

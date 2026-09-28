@@ -78,10 +78,10 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
                 continue;
             }
             let name = obj.sym_name(sym);
-            // Assembler temporaries (`ltmp0`, `L_.str`) are not places anyone
-            // reads a map to find, and because they sit at the same address
-            // as the real symbol they would take its SIZE — leaving every
-            // function in the map reading 0. ld64 leaves them out too.
+            // Assembler temporaries (`ltmp0`, `L_.str`) are left out, as ld64
+            // does: at the same address as a real symbol they would take its
+            // size.
+
             if name.is_empty() || name.starts_with(b"l") || name.starts_with(b"L") {
                 continue;
             }
@@ -97,14 +97,10 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
             syms.push((addr, pl.out_sec, oi + 1, name));
         }
     }
-    for (name, addr, _) in common_syms {
-        if let Some(si) = out_secs.iter().position(|s| s.sectname == "__common") {
-            syms.push((
-                *addr,
-                OutputSectionId::from_usize_unchecked(si),
-                0,
-                &names[*name],
-            ));
+    if let Some(si) = out_secs.iter().position(|s| s.sectname == "__common") {
+        let common = OutputSectionId::from_usize_unchecked(si);
+        for (name, addr, _) in common_syms {
+            syms.push((*addr, common, 0, &names[*name]));
         }
     }
     syms.sort_unstable();

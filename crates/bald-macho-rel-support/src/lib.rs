@@ -122,28 +122,27 @@ pub fn indr_target<'a>(obj: &'a MachoObject, sym: &Nlist64) -> &'a [u8] {
     &rest[..stop]
 }
 
+fn stab(n_type: u8, n_strx: u32, n_sect: u8, n_desc: u16, n_value: u64) -> Nlist64 {
+    Nlist64 {
+        n_strx,
+        n_type,
+        n_sect,
+        n_desc,
+        n_value,
+    }
+}
+
+/// Append a debug map, as ld64 does: the `__DWARF` sections are dropped, so
+/// stabs name each ORIGINAL object (`N_OSO`) and its source (`N_SO`), with an
+/// `N_FUN` pair per function giving where it landed HERE, for `dsymutil` to
+/// follow back to the objects' DWARF. They go first in the table, where ld64
+/// puts them, since stabs count as local symbols.
 pub fn append_debug_map(
     objects: &[MachoObject],
     strtab: &mut Strtab,
     syms: &mut Vec<Nlist64>,
     located: impl Fn(usize, usize, &Nlist64) -> Option<(u8, u64)>,
 ) -> Result<()> {
-    // --- The debug map, first of all. --------------------------------------
-    //
-    // Dropping the `__DWARF` sections above is only half of what ld64 does,
-    // and on its own it destroys debuggability rather than relocating it. The
-    // other half is this: stabs naming each ORIGINAL object (`N_OSO`) and the
-    // source it was built from (`N_SO`), with an `N_FUN` pair per function
-    // giving the address it landed at HERE. `dsymutil` follows those back to
-    // the .o files, which still hold the DWARF.
-    //
-    // Measured, the difference is total. A program linked through a partial
-    // object that carried this reports two entries under
-    // `dsymutil -dump-debug-map` and yields full line tables; through one that
-    // did not, zero entries and no debug info at all.
-    //
-    // First in the table because that is where ld64 puts them, and because
-    // stabs count as local symbols to anything reading the grouping.
     let mut oso_paths = bald_macho_debug::OsoPathResolver::default();
     for (oi, obj) in objects.iter().enumerate() {
         if !obj.sections.iter().any(|s| s.segname == "__DWARF") {
@@ -155,49 +154,22 @@ pub fn append_debug_map(
         // Three N_SO entries open a unit, as ld64 writes them: an empty one,
         // then the directory (trailing slash included), then the base name.
         let src = bald_macho_debug::dwarf_source_path(obj).unwrap_or_else(|| obj.name.clone());
-        syms.push(Nlist64 {
-            n_strx: 0,
-            n_type: N_SO,
-            n_sect: 1,
-            n_desc: 0,
-            n_value: 0,
-        });
+        syms.push(stab(N_SO, 0, 1, 0, 0));
         let (dir, base) = match src.rfind('/') {
             Some(k) => (&src[..k + 1], &src[k + 1..]),
             None => ("", src.as_str()),
         };
         if !dir.is_empty() {
-            let strx = strtab.intern(dir.as_bytes())?;
-            syms.push(Nlist64 {
-                n_strx: strx,
-                n_type: N_SO,
-                n_sect: 0,
-                n_desc: 0,
-                n_value: 0,
-            });
+            syms.push(stab(N_SO, strtab.intern(dir.as_bytes())?, 0, 0, 0));
         }
-        let strx = strtab.intern(base.as_bytes())?;
-        syms.push(Nlist64 {
-            n_strx: strx,
-            n_type: N_SO,
-            n_sect: 0,
-            n_desc: 0,
-            n_value: 0,
-        });
+        syms.push(stab(N_SO, strtab.intern(base.as_bytes())?, 0, 0, 0));
         // N_OSO names the object to read DWARF from. Its value is a timestamp
         // ld64 uses to detect a stale object; 0 disables that check, which is
         // what keeps the output reproducible.
         let oso = oso_paths
             .resolve(&obj.name)
             .with_context(|| format!("cannot resolve debug object path {}", obj.name))?;
-        let strx = strtab.intern(oso.as_bytes())?;
-        syms.push(Nlist64 {
-            n_strx: strx,
-            n_type: N_OSO,
-            n_sect: 0,
-            n_desc: 1,
-            n_value: 0,
-        });
+        syms.push(stab(N_OSO, strtab.intern(oso.as_bytes())?, 0, 1, 0));
 
         // One entry per defined symbol, mapping it to where it landed. A
         // function needs its SIZE too, as a second N_FUN with an empty name.
@@ -241,57 +213,19 @@ pub fn append_debug_map(
                         .context("Mach-O -r debug-map section end exceeds u64")?;
                     let end = group.get(k + 1).map(|&(v, _)| v).unwrap_or(section_end);
                     // N_BNSYM/N_ENSYM bracket the pair, both carrying the
-                    // function's ADDRESS (not its end — that is what ld64
-                    // writes). They are not decoration: ld64's own reader
-                    // segfaulted on a debug map that had the N_FUN entries
-                    // without them.
-                    syms.push(Nlist64 {
-                        n_strx: 0,
-                        n_type: N_BNSYM,
-                        n_sect,
-                        n_desc: 0,
-                        n_value: addr,
-                    });
-                    syms.push(Nlist64 {
-                        n_strx: name,
-                        n_type: N_FUN,
-                        n_sect,
-                        n_desc: 0,
-                        n_value: addr,
-                    });
-                    syms.push(Nlist64 {
-                        n_strx: 0,
-                        n_type: N_FUN,
-                        n_sect: 0,
-                        n_desc: 0,
-                        n_value: end.saturating_sub(value),
-                    });
-                    syms.push(Nlist64 {
-                        n_strx: 0,
-                        n_type: N_ENSYM,
-                        n_sect,
-                        n_desc: 0,
-                        n_value: addr,
-                    });
+                    // function's ADDRESS, as ld64 writes them; ld64's own
+                    // reader requires them.
+                    syms.push(stab(N_BNSYM, 0, n_sect, 0, addr));
+                    syms.push(stab(N_FUN, name, n_sect, 0, addr));
+                    syms.push(stab(N_FUN, 0, 0, 0, end.saturating_sub(value)));
+                    syms.push(stab(N_ENSYM, 0, n_sect, 0, addr));
                 } else if sym.is_ext() {
-                    syms.push(Nlist64 {
-                        n_strx: name,
-                        n_type: N_GSYM,
-                        n_sect,
-                        n_desc: 0,
-                        n_value: addr,
-                    });
+                    syms.push(stab(N_GSYM, name, n_sect, 0, addr));
                 }
             }
         }
         // Closes the compile unit.
-        syms.push(Nlist64 {
-            n_strx: 0,
-            n_type: N_SO,
-            n_sect: 1,
-            n_desc: 0,
-            n_value: 0,
-        });
+        syms.push(stab(N_SO, 0, 1, 0, 0));
     }
     Ok(())
 }
@@ -312,6 +246,11 @@ pub struct OutputSpec<'a> {
 fn checked_align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
     bald_arithmetic::checked_align_up_pow2(value, alignment)
         .with_context(|| format!("Mach-O -r {what} overflows while aligning"))
+}
+
+fn file_offset(offset: u64) -> Result<u32> {
+    u32::try_from(offset)
+        .map_err(|_| anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets"))
 }
 
 fn linker_option_size(option: &[String]) -> Result<u32> {
@@ -344,12 +283,8 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         syms,
         strtab,
     } = spec;
-    // --- Load commands. ----------------------------------------------------
-    //
     // LC_LINKER_OPTION is the one input command worth carrying forward: it is
-    // how `swiftc` names the runtime libraries a link needs, and a partial
-    // object that dropped them would leave the final link with undefined
-    // `__swift_FORCE_LOAD_$_*` symbols and no way to know why.
+    // how `swiftc` names the runtime libraries a link needs.
     let mut linker_options: Vec<Vec<String>> = Vec::new();
     {
         let mut seen: rustc_hash::FxHashSet<Vec<String>> = Default::default();
@@ -407,9 +342,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
             let offset = data_start
                 .checked_add(section.addr)
                 .context("Mach-O -r section file offset exceeds u64")?;
-            section.offset = u32::try_from(offset).map_err(|_| {
-                anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets")
-            })?;
+            section.offset = file_offset(offset)?;
         }
     }
     let mut cursor = data_start
@@ -428,9 +361,7 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         if section.relocs.is_empty() {
             continue;
         }
-        reloff[i.index()] = u32::try_from(cursor).map_err(|_| {
-            anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets")
-        })?;
+        reloff[i.index()] = file_offset(cursor)?;
         let count = u32::try_from(section.relocs.len())
             .context("Mach-O -r section relocation count exceeds u32")?;
         reloc_counts[i.index()] = count;
@@ -455,10 +386,8 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     let total = stroff
         .checked_add(u64::from(string_size))
         .context("Mach-O -r output size exceeds u64")?;
-    let symoff = u32::try_from(symoff)
-        .map_err(|_| anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets"))?;
-    let stroff = u32::try_from(stroff)
-        .map_err(|_| anyhow::anyhow!("-r output is too large for 32-bit Mach-O file offsets"))?;
+    let symoff = file_offset(symoff)?;
+    let stroff = file_offset(stroff)?;
 
     let total = usize::try_from(total).context("Mach-O -r output exceeds addressable memory")?;
     let mut buf = vec![0u8; total];

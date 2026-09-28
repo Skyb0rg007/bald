@@ -5,6 +5,7 @@ use bald_macho_ids::{DylibOrdinal, InputSymbolId, ObjectId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames, diagnostic_symbol};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::hash_map::Entry;
 
 pub struct Plan {
     pub globals: FxHashMap<NameId, Def>,
@@ -117,21 +118,19 @@ fn defined_symbols(
     for (object, list) in objects.iter().zip(&per_object) {
         for &(name, definition, weak, symbol_index) in list {
             match globals.entry(name) {
-                std::collections::hash_map::Entry::Occupied(_) if weak.is_some() => {
+                Entry::Occupied(_) if weak.is_some() => {
                     if let (Some(hidden), Some(merged)) = (weak, weak_defs.get_mut(&name)) {
                         *merged &= hidden;
                     }
                 }
-                std::collections::hash_map::Entry::Occupied(mut entry)
-                    if weak_defs.remove(&name).is_some() =>
-                {
+                Entry::Occupied(mut entry) if weak_defs.remove(&name).is_some() => {
                     entry.insert(definition);
                 }
-                std::collections::hash_map::Entry::Occupied(_) => bail!(
+                Entry::Occupied(_) => bail!(
                     "duplicate symbol: {}",
                     diagnostic_symbol(object.sym_name(&object.symbols[symbol_index]), demangle)
                 ),
-                std::collections::hash_map::Entry::Vacant(entry) => {
+                Entry::Vacant(entry) => {
                     if let Some(hidden) = weak {
                         weak_defs.insert(name, hidden);
                     }

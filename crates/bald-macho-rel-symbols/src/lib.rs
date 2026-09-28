@@ -34,7 +34,6 @@ impl MergedGlobals<'_> {
 }
 
 pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlobals<'a>> {
-    // --- Merge external symbols. -------------------------------------------
     let mut globals: Vec<Global> = Vec::new();
     let mut global_of: FxHashMap<&[u8], GlobalId> = FxHashMap::default();
     // Weak definitions that LOST the merge — every reference now goes to the
@@ -153,12 +152,8 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         let before = rm[..rec.min(rm.len())].iter().filter(|&&x| x).count() as u64;
         Some(off - before * CU_RECORD)
     };
-    // --- Build the output symbol table. ------------------------------------
-    //
-    // Locals first, then externals, which is the order every assembler emits
-    // and the only one an LC_DYSYMTAB could describe. (ld64's own `-r` output
-    // carries no LC_DYSYMTAB, and neither does this one — there is nothing
-    // indirect in an object to describe — but the grouping costs nothing.)
+    // Locals first, then externals, the order every assembler emits.
+
     let mut strtab = Strtab::new();
     let mut syms: Vec<Nlist64> = Vec::new();
     // Each surviving input symbol maps to its output symbol identity.

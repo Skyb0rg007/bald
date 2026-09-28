@@ -1,9 +1,4 @@
-//! Parsing of Mach-O 64-bit relocatable object files (arm64 / x86-64).
-//!
-//! We read the whole object into memory and index its segments' sections,
-//! symbol table (nlist_64 + string table) and per-section relocation arrays.
-//! Mach-O objects carry a single anonymous `LC_SEGMENT_64` holding every
-//! section; we flatten that into one section list.
+//! Bounds-checked reads shared by the Mach-O input parsers.
 
 use anyhow::{Context, Result, bail};
 
@@ -33,11 +28,9 @@ pub fn array_bounds(
 }
 
 pub fn validate_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
-    // Mach-O defines n_strx == 0 to mean the empty name; it does not require
-    // byte zero of the table itself to be NUL. In particular, current
-    // Homebrew libz3 dylibs put padding there and are accepted by both
-    // Apple's and LLVM's Mach-O readers. The final NUL is still required so
-    // every in-range nonzero index has a bounded terminator.
+    // n_strx == 0 means the empty name, so byte zero need not be NUL (Homebrew
+    // libz3 puts padding there). The final NUL is required so every in-range
+    // nonzero index has a bounded terminator.
     if table.last() != Some(&0) {
         bail!("{name}: {what} must end with a NUL byte");
     }
@@ -49,27 +42,13 @@ pub fn is_macho(data: &[u8]) -> bool {
     bald_binary_read::read_u32_le(data, 0) == Some(MH_MAGIC_64)
 }
 
-// --- universal ("fat") files ------------------------------------------------
-//
-// Apple ships SDK libraries as universal files: a header indexing one slice
-// per architecture, each slice a complete Mach-O image OR a complete ar
-// archive at a byte offset. `libclang_rt.osx.a` is five slices (i386,
-// x86_64, x86_64h, arm64, arm64e) of ar archive, and a macOS C++ link pulls
-// it in through the driver — so without this a driver-run link fails on a
-// file the real linker takes.
-//
-// The index is BIG-endian whatever the slices are, which is the one thing
-// that makes it easy to misread on a little-endian host.
-
 /// The Mach-O filetype of a byte slice (0 if not a 64-bit Mach-O).
 pub fn filetype(data: &[u8]) -> u32 {
     if !is_macho(data) || data.len() < 32 {
         return 0;
     }
-    // pod_read_unaligned, not from_bytes: a slice of a universal file
-    // starts wherever that file's index says, so `data` is no longer
-    // guaranteed to be the head of a page-aligned mapping — and
-    // from_bytes PANICS on a slice not aligned to the header's 4 bytes.
+    // Unaligned: a universal file's slice may start at any offset.
+
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
     hdr.filetype
 }

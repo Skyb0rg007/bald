@@ -3,19 +3,19 @@ use bald_macho::{
     X86_64_RELOC_SUBTRACTOR,
 };
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
-use bald_macho_input::MachoObject;
+use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
+
 use bald_ragged_table::RaggedTable;
 
 use crate::unwind;
 
 /// Each external name's definition as resolution will choose it: the first
 /// strong one, else the first weak one. Every reference resolves to that
-/// one, so reaching the name keeps only it alive: retaining every weak copy
-/// kept 11 MB of duplicate inline functions in libLLVM. Local names are
-/// left out; they are reached only from their own object, which adds the
-/// atom directly. rustc refers to section-start labels such as `ltmp4` by
-/// name, and one such reference kept every object's `ltmp4` alive.
+/// one, so reaching the name keeps only it alive, not every weak copy.
+/// Local names are left out: they are reached only from their own object,
+/// which adds the atom directly, and names such as rustc's `ltmp4` labels
+/// recur in every object.
 pub struct Definitions {
     targets: Vec<Option<(AtomId, bool)>>,
 }
@@ -145,7 +145,7 @@ fn add_eh_frame_dependencies(
     object_id: ObjectId,
     definitions: &Taken<'_>,
     object_names: &ObjectNames,
-    section: &bald_macho_input::MachoSection,
+    section: &MachoSection,
     dependencies: &mut Vec<AtomId>,
 ) {
     let subtractor = subtractor_type(object);
@@ -173,7 +173,7 @@ fn add_compact_unwind_dependencies(
     object_id: ObjectId,
     definitions: &Taken<'_>,
     object_names: &ObjectNames,
-    section: &bald_macho_input::MachoSection,
+    section: &MachoSection,
     dependencies: &mut Vec<AtomId>,
 ) {
     for reloc in &section.relocs {
@@ -201,8 +201,7 @@ fn add_section_dependencies(
     let arm64 = object.cputype != CPU_TYPE_X86_64;
     // ARM64_RELOC_ADDEND is no relocation of its own: it carries the next
     // entry's addend in the field a section-based relocation uses for its
-    // section. Read as one, an addend of 35 kept atom 34 alive, and through
-    // it hundreds of functions ld64 strips.
+    // section, and must not be read as a section ordinal.
     let mut addend = 0;
     for reloc in relocations {
         if arm64 && reloc.r_type() == ARM64_RELOC_ADDEND {

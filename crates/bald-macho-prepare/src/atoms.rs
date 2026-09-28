@@ -41,13 +41,6 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
             unwind_edges: None,
         };
     }
-    let want_atoms = opts.icf.folds_code() || opts.dead_strip || opts.ordered;
-    if !want_atoms {
-        return Split {
-            literal_folds: Folds::default(),
-            unwind_edges: None,
-        };
-    }
     bald_macho_atoms::split_atoms(objects);
     Split {
         literal_folds: bald_macho_literal_fold::fold_literals(objects),
@@ -104,15 +97,13 @@ pub fn plan(
             None => None,
         },
     );
-    if let Some(live) = &live
-        && !opts.why_live.is_empty()
-    {
-        eprint!(
-            "{}",
-            bald_macho_why_live::report(objects, live, opts.why_live)
-        );
-    }
     if let Some(live) = &live {
+        if !opts.why_live.is_empty() {
+            eprint!(
+                "{}",
+                bald_macho_why_live::report(objects, live, opts.why_live)
+            );
+        }
         bald_macho_eh_prune::prune_eh_frame(objects, |atom| live.get(atom).unwrap_or(true));
         rehome_folds(&mut folds, live);
     }
