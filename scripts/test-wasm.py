@@ -2414,11 +2414,11 @@ counter:
                         self.assertEqual(self.execute(out, 'e.result()'), 64 if reverse else 62)
                         if mode == 'thin':
                             previous = out.read_bytes()
-                            objects = {p:(p.read_bytes(),p.stat().st_mtime_ns) for p in cache.glob('llvmcache-*')}
+                            objects = {p:(p.read_bytes(),p.stat().st_mtime_ns) for p in cache.rglob('llvmcache-*')}
                             self.assertTrue(objects)
                             out = self.link([caller,archive], *options, linker=linker)
                             self.assertEqual(out.read_bytes(), previous)
-                            self.assertEqual({p:(p.read_bytes(),p.stat().st_mtime_ns) for p in cache.glob('llvmcache-*')}, objects)
+                            self.assertEqual({p:(p.read_bytes(),p.stat().st_mtime_ns) for p in cache.rglob('llvmcache-*')}, objects)
 
     def test_lto_intrinsic_runtime_hint_closure(self):
         for width in (32, 64):
@@ -2776,7 +2776,7 @@ counter:
                 out=self.link([a,b],'--export=result','--thinlto-emit-index-files','--thinlto-emit-imports-files',
                     '--thinlto-cache-dir='+str(cache),'--thinlto-cache-policy=prune_interval=0s:cache_size_files=1',linker=linker)
                 self.assertEqual(self.execute(out,'e.result(20)'),42)
-                self.assertLessEqual(len(list(cache.glob('llvmcache-*'))),1)
+                self.assertLessEqual(len(list(cache.rglob('llvmcache-*'))),1)
                 for obj in [a,b]:
                     run('llvm-bcanalyzer',str(obj)+'.thinlto.bc')
                     self.assertTrue(Path(str(obj)+'.imports').exists())
