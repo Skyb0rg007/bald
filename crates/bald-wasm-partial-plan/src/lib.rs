@@ -345,22 +345,13 @@ pub fn plan<'view, 'a>(
     }
     let mut code_locations = HashMap::new();
     for &(oi, ci) in &functions {
-        let (body, location) = bald_wasm_segments::segments::rewrite_code(
+        let (_, location) = bald_wasm_segments::segments::rewrite_code_keeping_dwarf(
             &objects[oi],
             ci,
-            objects[oi].code[ci].bytes,
+            retained_dwarf[oi],
             |di| data_ids[&(oi, di)],
             |ei| element_ids[&(oi, ei)],
-            false,
         )?;
-        ensure!(
-            body.len() == objects[oi].code[ci].bytes.len() || !retained_dwarf[oi],
-            "{}: function {}: segment index growth ({} -> {} bytes) with retained DWARF is unsupported; use --strip-debug",
-            objects[oi].name,
-            objects[oi].imports.len() + ci,
-            objects[oi].code[ci].bytes.len(),
-            body.len(),
-        );
         code_locations.insert((oi, ci), location);
     }
     Ok(Plan {

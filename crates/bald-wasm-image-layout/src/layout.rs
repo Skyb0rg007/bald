@@ -317,22 +317,13 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             continue;
         }
         for &(oi, ci) in group {
-            let (body, mut location) = crate::segments::rewrite_code(
+            let (body, mut location) = crate::segments::rewrite_code_keeping_dwarf(
                 &objects[oi],
                 ci,
-                objects[oi].code[ci].bytes,
+                retained_dwarf[oi],
                 |di| passive_ids[&(oi, di)],
                 |ei| element_ids[&(oi, ei)],
-                false,
             )?;
-            ensure!(
-                body.len() == objects[oi].code[ci].bytes.len() || !retained_dwarf[oi],
-                "{}: function {}: segment index growth ({} -> {} bytes) with retained DWARF is unsupported; use --strip-debug",
-                objects[oi].name,
-                objects[oi].imports.len() + ci,
-                objects[oi].code[ci].bytes.len(),
-                body.len(),
-            );
             let body_len: u32 = body.len().try_into()?;
             code_offset += uint_len(body_len) as u32;
             location.start = code_offset;

@@ -349,6 +349,29 @@ impl Partial {
     }
 }
 
+/// [`rewrite_code`] over function `ci`'s own, uncompressed body. Retained
+/// DWARF addresses that body's bytes, so while it is kept the rewrite must
+/// not change the body's size.
+pub fn rewrite_code_keeping_dwarf<'b>(
+    object: &crate::object::Object<'b>,
+    ci: usize,
+    retained_dwarf: bool,
+    data_index: impl FnMut(usize) -> u32,
+    element_index: impl FnMut(usize) -> u32,
+) -> Result<(Cow<'b, [u8]>, crate::compress::Location)> {
+    let original = object.code[ci].bytes;
+    let (body, location) = rewrite_code(object, ci, original, data_index, element_index, false)?;
+    anyhow::ensure!(
+        body.len() == original.len() || !retained_dwarf,
+        "{}: function {}: segment index growth ({} -> {} bytes) with retained DWARF is unsupported; use --strip-debug",
+        object.name,
+        object.imports.len() + ci,
+        original.len(),
+        body.len(),
+    );
+    Ok((body, location))
+}
+
 /// Rewrite segment indices in their original coordinates. Accept every valid
 /// ULEB width; preserve padding when possible and track growth when necessary.
 pub fn rewrite_code<'b>(
