@@ -177,22 +177,10 @@ fn map_compact_arena(
     bytes: usize,
     workers: usize,
 ) -> Option<(usize, &[DropHead])> {
-    unsafe {
-        let raw = libc::mmap(
-            std::ptr::null_mut(),
-            bytes,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-            -1,
-            0,
-        );
-        if raw == libc::MAP_FAILED {
-            None
-        } else {
-            let mapping = storage.retain_mapping(Mapping::new(raw.cast(), bytes, workers));
-            Some((mapping.address() as usize, mapping.drop_heads()))
-        }
-    }
+    let raw = bald_arena_core::map_anonymous(bytes)?;
+    // SAFETY: the mapping is new, of `bytes`, and owned by nothing else.
+    let mapping = storage.retain_mapping(unsafe { Mapping::new(raw, bytes, workers) });
+    Some((mapping.address() as usize, mapping.drop_heads()))
 }
 
 #[cfg(windows)]

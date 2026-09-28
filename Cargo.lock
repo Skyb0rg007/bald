@@ -342,10 +342,10 @@ name = "bald-arm-attributes"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-binary-read",
  "bald-binary-write",
  "bald-elf-arm",
  "bald-input-types",
+ "bald-layout-bin-attrs",
 ]
 
 [[package]]
@@ -1622,6 +1622,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf64-view",
@@ -1677,6 +1678,7 @@ name = "bald-input-scan"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic",
  "bald-elf",
  "bald-elf-abi",
  "bald-elf64-view",
@@ -1696,7 +1698,6 @@ dependencies = [
  "anyhow",
  "bald-arena-core",
  "bytemuck",
- "libc",
  "rayon",
  "windows-sys",
 ]
@@ -1973,6 +1974,7 @@ dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-elf",
+ "bald-elf-abi",
  "bald-error",
  "bald-input-storage",
  "bald-input-types",
@@ -5301,9 +5303,8 @@ name = "bald-ppc32-attributes"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-binary-read",
- "bald-binary-write",
  "bald-input-types",
+ "bald-layout-bin-attrs",
 ]
 
 [[package]]

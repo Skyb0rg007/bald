@@ -7,7 +7,6 @@ edition.workspace = true
 bald-arena-core = { path = "../bald-arena-core" }
 anyhow.workspace = true
 bytemuck.workspace = true
-libc.workspace = true
 rayon.workspace = true
 allocator-api2.workspace = true
 

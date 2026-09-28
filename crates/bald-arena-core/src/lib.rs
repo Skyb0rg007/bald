@@ -488,17 +488,9 @@ impl AlignArena {
         // Sub-huge requests (the staging buffer) skip the alignment dance:
         // they cannot be THP-backed anyway, and the trims cost two syscalls.
         if bytes < HUGE {
-            unsafe {
-                let raw = libc::mmap(
-                    std::ptr::null_mut(),
-                    bytes,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                    -1,
-                    0,
-                );
-                if raw != libc::MAP_FAILED {
-                    let mapping = storage.retain_mapping(Mapping::new(raw.cast(), bytes, 1));
+            if let Some(raw) = map_anonymous(bytes) {
+                unsafe {
+                    let mapping = storage.retain_mapping(Mapping::new(raw, bytes, 1));
                     return ArenaBlock {
                         bytes: std::slice::from_raw_parts_mut(mapping.address(), mapping.size),
                         drops: &mapping.drop_heads[0],
@@ -518,15 +510,7 @@ impl AlignArena {
             .unwrap_or_else(|| arena_capacity_overflow());
         let mapping_size = checked_arena_add(size, HUGE);
         unsafe {
-            let raw = libc::mmap(
-                std::ptr::null_mut(),
-                mapping_size,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                -1,
-                0,
-            );
-            if raw == libc::MAP_FAILED {
+            let Some(raw) = map_anonymous(mapping_size) else {
                 // Fall back to the allocator; 8-byte alignment still holds.
                 let mut block = storage.retain_ptr(HeapBlock::new(size));
                 // SAFETY: retain_ptr returned a new node not exposed elsewhere.
@@ -535,7 +519,7 @@ impl AlignArena {
                     bytes: bytemuck::cast_slice_mut(&mut block.words),
                     drops: &block.drop_head,
                 };
-            }
+            };
             let raw_addr = raw as usize;
             let trimmed = raw_addr.checked_next_multiple_of(HUGE).and_then(|addr| {
                 let tail = raw_addr
@@ -544,11 +528,11 @@ impl AlignArena {
                 Some((addr, tail))
             });
             let Some((addr, tail)) = trimmed else {
-                libc::munmap(raw, mapping_size);
+                libc::munmap(raw.cast(), mapping_size);
                 arena_capacity_overflow();
             };
             if addr > raw_addr {
-                libc::munmap(raw, addr - raw_addr);
+                libc::munmap(raw.cast(), addr - raw_addr);
             }
             if tail > 0 {
                 libc::munmap((addr + size) as *mut libc::c_void, tail);
@@ -660,6 +644,24 @@ impl Drop for HeapBlock {
     fn drop(&mut self) {
         unsafe { self.drop_head.drain() };
     }
+}
+
+/// A fresh private, demand-zero, read-write anonymous mapping of `bytes`, or
+/// None when the kernel refuses one.
+#[cfg(unix)]
+pub fn map_anonymous(bytes: usize) -> Option<*mut u8> {
+    // SAFETY: a new anonymous mapping aliases no existing memory.
+    let raw = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            bytes,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    (raw != libc::MAP_FAILED).then(|| raw.cast())
 }
 
 pub struct Mapping {
