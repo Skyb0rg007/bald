@@ -1,5 +1,5 @@
 use super::{
-    CommonState, DebugCompress, DefsymRhs, ElfDynamicState, ElfLayoutState, ElfLinkState, Input,
+    CommonState, DebugCompress, DefsymRhs, ElfDynamicState, ElfLayoutState, ElfLinkState,
     InputKind, InputState, LinkerScriptState, MachoArgs, PathBuf, PeArgs, Result, ScriptInputMode,
     ScriptState, apply_linker_script, bail, load_dynamic_list, load_version_script, parse_build_id,
     parse_defsym, parse_hash_style, parse_pe_subsystem, parse_u64,
@@ -19,7 +19,7 @@ pub(super) struct State<'state, 'arg> {
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
-    state: State<'_, 'arg>,
+    mut state: State<'_, 'arg>,
 ) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
@@ -172,33 +172,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // an error naming the construct, never a silent partial apply.
         // -dT/--default-script differs only in precedence against the
         // built-in script, and bald has no built-in script to lose to.
-        "-T" | "--script" | "-dT" | "--default-script" => {
-            let path = next(arg)?;
-            apply_linker_script(
-                path,
-                LinkerScriptState {
-                    sections: &mut state.script.script_sections,
-                    entry: &mut state.script.script_entry,
-                    lib_dirs: &mut state.input.lib_dirs,
-                    aux_hash: &mut state.common.aux_hash,
-                    aux_files: &mut state.common.aux_files,
-                    targets: &mut state.script.script_targets,
-                    output: &mut state.script.output_from_script,
-                    startup: &mut state.script.startup_file,
-                    externs: &mut state.elf_dynamic.undefined,
-                    force_common: &mut state.elf_link.force_common,
-                    inhibit_common: &mut state.elf_link.inhibit_common,
-                    version_text: &mut state.elf_dynamic.version_text,
-                    no_cross_refs: &mut state.elf_link.no_cross_refs,
-                    inputs: &mut state.input.inputs,
-                },
-                ScriptInputMode {
-                    as_needed: state.input.as_needed,
-                    whole_archive: state.input.whole_archive,
-                    link_static: state.input.link_static,
-                },
-            )?;
-        }
+        "-T" | "--script" | "-dT" | "--default-script" => apply_script(&mut state, next(arg)?)?,
         s if s.starts_with("--script=")
             || s.starts_with("--default-script=")
             || (s.starts_with("-T") && s.len() > 2) =>
@@ -207,92 +181,71 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 Some((_, p)) => p,
                 None => &s["-T".len()..],
             };
-            apply_linker_script(
-                path,
-                LinkerScriptState {
-                    sections: &mut state.script.script_sections,
-                    entry: &mut state.script.script_entry,
-                    lib_dirs: &mut state.input.lib_dirs,
-                    aux_hash: &mut state.common.aux_hash,
-                    aux_files: &mut state.common.aux_files,
-                    targets: &mut state.script.script_targets,
-                    output: &mut state.script.output_from_script,
-                    startup: &mut state.script.startup_file,
-                    externs: &mut state.elf_dynamic.undefined,
-                    force_common: &mut state.elf_link.force_common,
-                    inhibit_common: &mut state.elf_link.inhibit_common,
-                    version_text: &mut state.elf_dynamic.version_text,
-                    no_cross_refs: &mut state.elf_link.no_cross_refs,
-                    inputs: &mut state.input.inputs,
-                },
-                ScriptInputMode {
-                    as_needed: state.input.as_needed,
-                    whole_archive: state.input.whole_archive,
-                    link_static: state.input.link_static,
-                },
-            )?;
+            apply_script(&mut state, path)?;
         }
-        // --subsystem <name>[:major[.minor]]> selects the Windows PE
-        // subsystem and can set its optional-header version in one form.
-        "--subsystem" => {
-            let (name, version) = parse_pe_subsystem(next("--subsystem")?)?;
-            state.pe.subsystem = Some(name);
-            if let Some(version) = version {
-                state.pe.subsystem_version = version;
-            }
-        }
-        s if s.starts_with("--subsystem=") => {
-            let (name, version) = parse_pe_subsystem(&s["--subsystem=".len()..])?;
-            state.pe.subsystem = Some(name);
-            if let Some(version) = version {
-                state.pe.subsystem_version = version;
-            }
-        }
+        "--subsystem" => set_subsystem(state.pe, next("--subsystem")?)?,
+        s if s.starts_with("--subsystem=") => set_subsystem(state.pe, &s["--subsystem=".len()..])?,
         s if s.starts_with("--soname=") => {
             state.common.soname = Some(s["--soname=".len()..].to_string())
         }
         s if s.starts_with("-h") && s.len() > 2 => state.common.soname = Some(s[2..].to_string()),
         s if s.starts_with("-F") => state.macho.framework_dirs.push(PathBuf::from(&s[2..])),
         s if s.starts_with("-L") => state.input.lib_dirs.push(PathBuf::from(&s[2..])),
-        s if s.starts_with("-l") => state.input.inputs.push(Input {
-            kind: InputKind::Lib(s[2..].to_string()),
-            direct: false,
-            as_needed: state.input.as_needed,
-            weak: false,
-            whole_archive: state.input.whole_archive,
-            link_static: state.input.link_static,
-            binary: state.input.binary_format,
-            lazy: state.input.lazy_objects,
-        }),
+        s if s.starts_with("-l") => state.input.push(InputKind::Lib(s[2..].to_string())),
         // POSIX end of options: everything after it is a file, whatever
         // it looks like.
         "--" => {
             for rest in argv.by_ref() {
-                state.input.inputs.push(Input {
-                    kind: InputKind::File(rest.into()),
-                    direct: true,
-                    as_needed: state.input.as_needed,
-                    weak: false,
-                    whole_archive: state.input.whole_archive,
-                    link_static: state.input.link_static,
-                    binary: state.input.binary_format,
-                    lazy: state.input.lazy_objects,
-                });
+                state.input.push_file(rest);
             }
         }
         s if s.starts_with('-') => bail!("unknown flag: {s}"),
-        _ => state.input.inputs.push(Input {
-            kind: InputKind::File(arg.to_owned().into()),
-            direct: true,
-            as_needed: state.input.as_needed,
-            weak: false,
-            whole_archive: state.input.whole_archive,
-            link_static: state.input.link_static,
-            binary: state.input.binary_format,
-            lazy: state.input.lazy_objects,
-        }),
+        _ => {
+            let input = state
+                .input
+                .input(InputKind::File(arg.to_owned().into()), true);
+            state.input.inputs.push(input);
+        }
     }
     Ok(true)
+}
+
+/// --subsystem <name>[:major[.minor]] selects the Windows PE subsystem and
+/// can set its optional-header version in one form.
+fn set_subsystem(pe: &mut PeArgs, value: &str) -> Result<()> {
+    let (name, version) = parse_pe_subsystem(value)?;
+    pe.subsystem = Some(name);
+    if let Some(version) = version {
+        pe.subsystem_version = version;
+    }
+    Ok(())
+}
+
+fn apply_script(state: &mut State<'_, '_>, path: &str) -> Result<()> {
+    apply_linker_script(
+        path,
+        LinkerScriptState {
+            sections: &mut state.script.script_sections,
+            entry: &mut state.script.script_entry,
+            lib_dirs: &mut state.input.lib_dirs,
+            aux_hash: &mut state.common.aux_hash,
+            aux_files: &mut state.common.aux_files,
+            targets: &mut state.script.script_targets,
+            output: &mut state.script.output_from_script,
+            startup: &mut state.script.startup_file,
+            externs: &mut state.elf_dynamic.undefined,
+            force_common: &mut state.elf_link.force_common,
+            inhibit_common: &mut state.elf_link.inhibit_common,
+            version_text: &mut state.elf_dynamic.version_text,
+            no_cross_refs: &mut state.elf_link.no_cross_refs,
+            inputs: &mut state.input.inputs,
+        },
+        ScriptInputMode {
+            as_needed: state.input.as_needed,
+            whole_archive: state.input.whole_archive,
+            link_static: state.input.link_static,
+        },
+    )
 }
 
 fn segment_address(layout: &mut ElfLayoutState, option: &str, addr: u64) {

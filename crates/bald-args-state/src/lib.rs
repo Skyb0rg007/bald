@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use bald_args_common::{IcfArg, Input};
+use bald_args_common::{IcfArg, Input, InputKind};
 use bald_args_elf::{
     Bsymbolic, BuildId, ContentOptions, DebugCompress, HashStyle, Magic, MemtagMode,
     OrphanHandling, SectionOrder, UndefAction, Unresolved, ZFlags,
@@ -103,20 +103,31 @@ pub struct InputState<'arg> {
 }
 
 impl<'arg> InputState<'arg> {
-    /// A positional input file, with the input switches in force where it
-    /// appears.
+    /// An input with the input switches in force where it appears.
     #[inline]
-    pub fn push_file(&mut self, path: &'arg str) {
-        self.inputs.push(Input {
-            kind: bald_args_common::InputKind::File(path.into()),
-            direct: true,
+    pub fn input(&self, kind: InputKind<'arg>, direct: bool) -> Input<'arg> {
+        Input {
+            kind,
+            direct,
             as_needed: self.as_needed,
             weak: false,
             whole_archive: self.whole_archive,
             link_static: self.link_static,
             binary: self.binary_format,
             lazy: self.lazy_objects,
-        });
+        }
+    }
+
+    /// A positional input file token.
+    #[inline]
+    pub fn push_file(&mut self, path: &'arg str) {
+        self.inputs
+            .push(self.input(InputKind::File(path.into()), true));
+    }
+
+    /// An input named by an option rather than a positional file token.
+    pub fn push(&mut self, kind: InputKind<'arg>) {
+        self.inputs.push(self.input(kind, false));
     }
 }
 

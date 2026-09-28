@@ -100,7 +100,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--time-trace-file" => {
             state.common.time_trace_on = true;
-            state.common.time_trace = Some(PathBuf::from(next(arg)?.to_string()));
+            state.common.time_trace = Some(PathBuf::from(next(arg)?));
         }
         s if s.starts_with("--time-trace-file=") => {
             state.common.time_trace_on = true;
@@ -116,7 +116,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                     .map_err(|e| anyhow::anyhow!("--time-trace-granularity: {e}"))?;
         }
         "--print-archive-stats" => {
-            state.diagnostics.print_archive_stats = Some(PathBuf::from(next(arg)?.to_string()))
+            state.diagnostics.print_archive_stats = Some(PathBuf::from(next(arg)?))
         }
         s if s.starts_with("--print-archive-stats=") => {
             state.diagnostics.print_archive_stats =
@@ -125,14 +125,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--print-dependencies" | "-print-dependencies" => {
             state.diagnostics.print_dependencies = true
         }
-        "--why-extract" => {
-            state.diagnostics.why_extract = Some(PathBuf::from(next(arg)?.to_string()))
-        }
+        "--why-extract" => state.diagnostics.why_extract = Some(PathBuf::from(next(arg)?)),
         s if s.starts_with("--why-extract=") => {
             state.diagnostics.why_extract = Some(PathBuf::from(&s["--why-extract=".len()..]))
         }
         "--print-symbol-counts" => {
-            state.diagnostics.print_symbol_counts = Some(PathBuf::from(next(arg)?.to_string()))
+            state.diagnostics.print_symbol_counts = Some(PathBuf::from(next(arg)?))
         }
         s if s.starts_with("--print-symbol-counts=") => {
             state.diagnostics.print_symbol_counts =
@@ -154,7 +152,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // all a detach could move is its write, whose failure could then no
         // longer be reported. Both spellings describe the same output.
         "--detach" | "-detach" | "--no-detach" | "-no-detach" => {}
-        "--reproduce" => state.common.reproduce = Some(PathBuf::from(next(arg)?.to_string())),
+        "--reproduce" => state.common.reproduce = Some(PathBuf::from(next(arg)?)),
         s if s.starts_with("--reproduce=") => {
             state.common.reproduce = Some(PathBuf::from(&s["--reproduce=".len()..]))
         }

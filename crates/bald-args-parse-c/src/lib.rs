@@ -6,13 +6,13 @@ pub mod optimization;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use bald_args_common::{IcfArg, Input, InputKind};
+use bald_args_common::{IcfArg, InputKind};
 use bald_args_elf::DebugCompress;
 use bald_args_macho::MachoArgs;
 use bald_args_pe::PeArgs;
 use bald_args_script::{
     LinkerScriptState, ScriptInputMode, apply_linker_script, load_dynamic_list,
-    load_version_script, note_aux_file, read_remap_file,
+    load_version_script, read_remap_file,
 };
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,

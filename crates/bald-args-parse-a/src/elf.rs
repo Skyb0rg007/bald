@@ -155,9 +155,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--dependency-file=") => {
             state.common.dependency_file = Some(PathBuf::from(&s["--dependency-file=".len()..]))
         }
-        "--dependency-file" => {
-            state.common.dependency_file = Some(PathBuf::from(next(arg)?.to_string()))
-        }
+        "--dependency-file" => state.common.dependency_file = Some(PathBuf::from(next(arg)?)),
         // Audit and filter libraries: names the loader acts on, carried
         // into .dynamic and nothing more.
         "--audit" | "-P" => state.elf_dynamic.audit.push(next(arg)?.to_string()),

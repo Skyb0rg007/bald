@@ -28,16 +28,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // -weak_framework differs only in how dyld treats a missing
         // symbol at runtime; the search is the same, and bald does not
         // yet distinguish weak imports here.
-        "-framework" | "-weak_framework" => state.input.inputs.push(Input {
-            kind: InputKind::Framework(next(arg)?.to_string()),
-            direct: false,
-            as_needed: state.input.as_needed,
-            weak: arg == "-weak_framework",
-            whole_archive: state.input.whole_archive,
-            link_static: state.input.link_static,
-            binary: state.input.binary_format,
-            lazy: state.input.lazy_objects,
-        }),
+        "-framework" | "-weak_framework" => {
+            let kind = InputKind::Framework(next(arg)?.to_string());
+            state.input.inputs.push(Input {
+                weak: arg == "-weak_framework",
+                ..state.input.input(kind, false)
+            });
+        }
         // -b/--format: how the inputs that follow are read. `binary`
         // embeds the file; every other name is the ELF this linker
         // reads anyway, and a name for another target is refused rather
@@ -55,16 +52,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-b") && s.len() > 2 => {
             state.input.binary_format = check_input_format(&s[2..])?
         }
-        "-l" | "--library" => state.input.inputs.push(Input {
-            kind: InputKind::Lib(next("-l")?.to_string()),
-            direct: false,
-            as_needed: state.input.as_needed,
-            weak: false,
-            whole_archive: state.input.whole_archive,
-            link_static: state.input.link_static,
-            binary: state.input.binary_format,
-            lazy: state.input.lazy_objects,
-        }),
+        "-l" | "--library" => state.input.push(InputKind::Lib(next("-l")?.to_string())),
         "--stats" => state.common.stats = true,
         "-s" | "--strip-all" => state.common.strip_all = true,
         "-S" | "--strip-debug" => state.common.strip_debug = true,
@@ -103,43 +91,27 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // steer subsequent -l between lib<name>.a and lib<name>.so.
         "-Bstatic" | "-dn" | "-non_shared" => state.input.link_static = true,
         "-Bdynamic" | "-dy" | "-call_shared" => state.input.link_static = false,
-        // --start-group/--end-group are no-ops: archive extraction is a
-        // reachability fixpoint, so circular archive dependencies resolve
-        // without grouping. The other flags are accepted so compiler
-        // drivers can invoke us.
         "-pie" | "--pic-executable" => state.elf_layout.pie = true,
         "-no-pie" | "--no-pie" | "-nopie" | "--nopie" => state.elf_layout.pie = false,
         "-shared" | "--shared" | "-Bshareable" | "--dll" => state.common.shared = true,
-        // Mach-O spellings: -dylib builds a shared library; -install_name
-        // is its recorded id (the DT_SONAME analogue).
-        // Mach-O whole-archive spellings. GNU ld's --whole-archive is a
-        // positional toggle; ld64's -all_load is global and -force_load
-        // names ONE archive, so the flag has to attach to that input
-        // rather than to a region of the command line.
         // Not positional: ld64 loads every archive in full, wherever the
-        // flag appears; after the archives it was ignored.
+        // flag appears.
         "-all_load" => state.macho.all_load = true,
         // A library whose absence at runtime is tolerated.
-        "-weak_library" => state.input.inputs.push(Input {
-            kind: InputKind::File(next("-weak_library")?.into()),
-            direct: false,
-            as_needed: state.input.as_needed,
-            weak: true,
-            whole_archive: state.input.whole_archive,
-            link_static: state.input.link_static,
-            binary: state.input.binary_format,
-            lazy: state.input.lazy_objects,
-        }),
-        s2 if s2.starts_with("-weak-l") => state.input.inputs.push(Input {
-            kind: InputKind::Lib(s2["-weak-l".len()..].to_string()),
-            direct: false,
-            as_needed: state.input.as_needed,
-            weak: true,
-            whole_archive: state.input.whole_archive,
-            link_static: state.input.link_static,
-            binary: state.input.binary_format,
-            lazy: state.input.lazy_objects,
-        }),
+        "-weak_library" => {
+            let kind = InputKind::File(next("-weak_library")?.into());
+            state.input.inputs.push(Input {
+                weak: true,
+                ..state.input.input(kind, false)
+            });
+        }
+        s if s.starts_with("-weak-l") => {
+            let kind = InputKind::Lib(s["-weak-l".len()..].to_string());
+            state.input.inputs.push(Input {
+                weak: true,
+                ..state.input.input(kind, false)
+            });
+        }
         // Libraries the output keeps whatever -dead_strip_dylibs finds, or
         // re-exports: each an input like -l, -framework or a path, whose
         // index says which.
@@ -165,16 +137,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 _ => return Ok(ParseAction::Unrecognized),
             };
             list.push(state.input.inputs.len());
-            state.input.inputs.push(Input {
-                kind,
-                direct: false,
-                as_needed: state.input.as_needed,
-                weak: false,
-                whole_archive: state.input.whole_archive,
-                link_static: state.input.link_static,
-                binary: state.input.binary_format,
-                lazy: state.input.lazy_objects,
-            });
+            state.input.push(kind);
         }
         // ld64's -ObjC: pull every archive member that defines an
         // Objective-C class or category, even if nothing references it.
@@ -188,29 +151,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let paths = bald_args_macho::read_filelist(spec)
                 .map_err(|error| anyhow::anyhow!("-filelist {spec}: {error}"))?;
             for path in paths {
-                state.input.inputs.push(Input {
-                    kind: InputKind::File(path.into()),
-                    direct: false,
-                    as_needed: state.input.as_needed,
-                    weak: false,
-                    whole_archive: state.input.whole_archive,
-                    link_static: state.input.link_static,
-                    binary: state.input.binary_format,
-                    lazy: state.input.lazy_objects,
-                });
+                state.input.push(InputKind::File(path.into()));
             }
         }
         "-force_load" => {
-            let p = next("-force_load")?;
+            let kind = InputKind::File(next("-force_load")?.into());
             state.input.inputs.push(Input {
-                kind: InputKind::File(p.into()),
-                direct: false,
-                as_needed: state.input.as_needed,
-                weak: false,
                 whole_archive: true,
-                link_static: state.input.link_static,
-                binary: state.input.binary_format,
-                lazy: state.input.lazy_objects,
+                ..state.input.input(kind, false)
             });
         }
         _ => return Ok(ParseAction::Unrecognized),
