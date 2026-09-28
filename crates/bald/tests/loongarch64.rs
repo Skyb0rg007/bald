@@ -14,21 +14,17 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use bald_test_support_base::cross::mold;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_libc::bald_as_ld;
+use bald_test_support_base::elf_tools::{available, objdump_mnemonics};
+use bald_test_support_base::fs::make_file_link;
 
 const GCC: &str = "loongarch64-linux-gnu-gcc-14";
 const QEMU: &str = "qemu-loongarch64-static";
 const SYSROOT: &str = "/usr/loongarch64-linux-gnu";
 const OBJDUMP: &str = "loongarch64-linux-gnu-objdump";
 const READELF: &str = "loongarch64-linux-gnu-readelf";
-
-fn available(tool: &str) -> bool {
-    Command::new(tool)
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
 
 fn tools() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -61,6 +57,23 @@ impl La {
         let p = self.path(name);
         std::fs::write(&p, text).unwrap();
         p
+    }
+
+    /// Compile `src` to the object `out` without linking.
+    fn object(&self, src: &Path, out: &Path, flags: &[&str]) {
+        let output = Command::new(GCC)
+            .args(flags)
+            .arg("-c")
+            .arg(src)
+            .arg("-o")
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     /// Run the cross gcc driver; `ld` selects the linker ("bald", "gnu",
@@ -122,17 +135,12 @@ impl La {
 
 /// A directory whose `ld` is mold, when the reference mold binary exists.
 fn mold_dir(t: &TestDir) -> Option<PathBuf> {
-    let mold = std::env::var_os("BALD_MOLD")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/dev/shm/bald-mold-attribution-build/release/mold"));
-    if !mold.exists() {
-        return None;
-    }
+    let mold = mold()?;
     let dir = t.path("molddir");
     std::fs::create_dir_all(&dir).unwrap();
     let ld = dir.join("ld");
     if !ld.exists() {
-        bald_test_support_base::fs::make_file_link(&mold, &ld).unwrap();
+        make_file_link(&mold, &ld).unwrap();
     }
     Some(dir)
 }
@@ -168,18 +176,8 @@ fn segment_types(file: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The instruction mnemonics of one function, in order.
 fn mnemonics(p: &Path, function: &str) -> Vec<String> {
-    let out = Command::new(OBJDUMP).arg("-d").arg(p).output().unwrap();
-    String::from_utf8_lossy(&out.stdout)
-        .split(&format!("<{function}>:"))
-        .nth(1)
-        .unwrap_or("")
-        .lines()
-        .skip(1)
-        .take_while(|l| !l.trim().is_empty())
-        .filter_map(|l| l.split('\t').nth(2).map(|m| m.trim().to_string()))
-        .collect()
+    objdump_mnemonics(OBJDUMP, p, function)
 }
 
 /// A shared object's dynamic relocations as sorted (type, symbol) pairs —
@@ -790,18 +788,7 @@ fn call36_and_got_loads_relax_like_mold() {
     let asm = la.write("relax.s", RELAX_S);
     let main = la.write("relaxmain.c", RELAX_MAIN_C);
     let obj = la.path("relax.o");
-    let out = Command::new(GCC)
-        .args(["-c", "-Wa,-mrelax"])
-        .arg(&asm)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    la.object(&asm, &obj, &["-Wa,-mrelax"]);
     for (name, flags) in [("rx", &["-O2"][..]), ("rx_pie", &["-O2", "-pie"])] {
         let exe = la.gcc("bald", name, flags, &[&main, &obj]);
         la.check(&exe, "relax=211 far=1");
@@ -970,18 +957,7 @@ fn every_addressing_form_computes_its_value() {
     let asm = la.write("forms.s", FORMS_S);
     let main = la.write("formsmain.c", FORMS_MAIN_C);
     let obj = la.path("forms.o");
-    let out = Command::new(GCC)
-        .arg("-c")
-        .arg(&asm)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    la.object(&asm, &obj, &[]);
     for (ld, name, flags) in [
         ("bald", "forms", &["-no-pie", "-O2"][..]),
         ("bald", "forms_static", &["-static", "-O2"]),
@@ -1007,14 +983,7 @@ fn relocatable_emit_relocs_gc_and_icf() {
         .iter()
         .map(|src| {
             let o = src.with_extension("o");
-            let out = Command::new(GCC)
-                .args(["-O2", "-ffunction-sections", "-fdata-sections", "-c"])
-                .arg(src)
-                .arg("-o")
-                .arg(&o)
-                .output()
-                .unwrap();
-            assert!(out.status.success());
+            la.object(src, &o, &["-O2", "-ffunction-sections", "-fdata-sections"]);
             o
         })
         .collect();
@@ -1066,14 +1035,7 @@ fn refusals_are_named() {
     let soft = la.path("soft.o");
     let hard = la.path("hard.o");
     for (o, abi) in [(&soft, "-mabi=lp64s"), (&hard, "-mabi=lp64d")] {
-        let out = Command::new(GCC)
-            .args(["-O2", "-c", abi])
-            .arg(&f)
-            .arg("-o")
-            .arg(o)
-            .output()
-            .unwrap();
-        assert!(out.status.success());
+        la.object(&f, o, &["-O2", abi]);
     }
     let bald = bald_test_support_base::bald_executable();
     let link = |args: &[&str], inputs: &[&Path]| {
@@ -1091,14 +1053,7 @@ fn refusals_are_named() {
 
     let le = la.write("le.c", "__thread int v; int get(void) { return v; }\n");
     let le_o = la.path("le.o");
-    let out = Command::new(GCC)
-        .args(["-O2", "-c", "-ftls-model=local-exec"])
-        .arg(&le)
-        .arg("-o")
-        .arg(&le_o)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
+    la.object(&le, &le_o, &["-O2", "-ftls-model=local-exec"]);
     let out = link(&["-shared"], &[&le_o]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);

@@ -31,6 +31,21 @@ pub fn readelf_stdout(args: &[&str], image: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// The instruction mnemonics of `function`, in order, as a GNU `objdump -d`
+/// prints them.
+pub fn objdump_mnemonics(objdump: &str, file: &Path, function: &str) -> Vec<String> {
+    let output = Command::new(objdump).arg("-d").arg(file).output().unwrap();
+    String::from_utf8_lossy(&output.stdout)
+        .split(&format!("<{function}>:"))
+        .nth(1)
+        .unwrap_or("")
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.trim().is_empty())
+        .filter_map(|line| line.split('\t').nth(2).map(|m| m.trim().to_string()))
+        .collect()
+}
+
 /// Symbol address reported by `llvm-nm`.
 pub fn sym_addr(exe: &Path, name: &str) -> u64 {
     let output = Command::new("llvm-nm").arg(exe).output().unwrap();

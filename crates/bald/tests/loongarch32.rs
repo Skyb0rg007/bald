@@ -15,18 +15,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use bald_test_support_base::cross::mold;
+use bald_test_support_base::elf_tools::{available, objdump_mnemonics};
+
 const CLANG_TARGET: &str = "--target=loongarch32-unknown-linux-gnu";
 const AS: &str = "loongarch64-linux-gnu-as";
 const QEMU: &str = "qemu-loongarch64-static";
 const READELF: &str = "loongarch64-linux-gnu-readelf";
 const OBJDUMP: &str = "loongarch64-linux-gnu-objdump";
-
-fn available(tool: &str, arg: &str) -> bool {
-    Command::new(tool)
-        .arg(arg)
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
 
 /// Clang with the LoongArch backend and GNU as for LoongArch.
 fn tools() -> bool {
@@ -43,8 +39,8 @@ fn tools() -> bool {
                 .arg(&src)
                 .output()
                 .is_ok_and(|o| o.status.success())
-            && available(AS, "--version")
-            && available(READELF, "--version");
+            && available(AS)
+            && available(READELF);
         if !ok {
             eprintln!("skipping: no clang LoongArch32 backend or LoongArch binutils");
         }
@@ -54,13 +50,6 @@ fn tools() -> bool {
 
 fn bald() -> PathBuf {
     bald_test_support_base::bald_executable()
-}
-
-fn mold() -> Option<PathBuf> {
-    let mold = std::env::var_os("BALD_MOLD")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/dev/shm/bald-mold-attribution-build/release/mold"));
-    mold.exists().then_some(mold)
 }
 
 struct T {
@@ -237,16 +226,7 @@ fn readelf(args: &[&str], file: &Path) -> String {
 }
 
 fn mnemonics(file: &Path, function: &str) -> Vec<String> {
-    let out = Command::new(OBJDUMP).arg("-d").arg(file).output().unwrap();
-    String::from_utf8_lossy(&out.stdout)
-        .split(&format!("<{function}>:"))
-        .nth(1)
-        .unwrap_or("")
-        .lines()
-        .skip(1)
-        .take_while(|l| !l.trim().is_empty())
-        .filter_map(|l| l.split('\t').nth(2).map(|m| m.trim().to_string()))
-        .collect()
+    objdump_mnemonics(OBJDUMP, file, function)
 }
 
 /// A shared object's dynamic relocations as sorted (type, symbol) pairs.
@@ -616,7 +596,7 @@ fn section(file: &Path, name: &str) -> Option<(u64, usize, usize)> {
 /// --emit-relocs, --gc-sections and --icf: every check passes when run.
 #[test]
 fn static_programs_run_on_la64_qemu() {
-    if !tools() || !available(QEMU, "--version") {
+    if !tools() || !available(QEMU) {
         return;
     }
     let t = T::new();
@@ -662,7 +642,7 @@ fn static_programs_run_on_la64_qemu() {
 /// the same program (minus the TLS sequences it predates) and it passes.
 #[test]
 fn lld_output_passes_the_same_checks() {
-    if !tools() || !available(QEMU, "--version") || !available("ld.lld", "--version") {
+    if !tools() || !available(QEMU) || !available("ld.lld") {
         return;
     }
     let t = T::new();
@@ -678,7 +658,7 @@ fn lld_output_passes_the_same_checks() {
 /// its relaxations only take in their `.d` forms.
 #[test]
 fn relaxation_matches_mold() {
-    if !tools() || !available(OBJDUMP, "--version") {
+    if !tools() || !available(OBJDUMP) {
         return;
     }
     let Some(mold) = mold() else {
@@ -694,7 +674,7 @@ fn relaxation_matches_mold() {
     assert!(!ours_asm.iter().any(|m| m == "pcaddu18i"), "{ours_asm:?}");
     assert_eq!(ours_asm, mnemonics(&theirs, "asm_checks"));
     assert_eq!(mnemonics(&ours, "callee"), mnemonics(&theirs, "callee"));
-    if available(QEMU, "--version") {
+    if available(QEMU) {
         run_ok(&ours, false);
         run_ok(&theirs, false);
     }
@@ -706,7 +686,7 @@ fn relaxation_matches_mold() {
 /// load exactly the .got.plt slot their JUMP_SLOT fills.
 #[test]
 fn shared_library_matches_lld() {
-    if !tools() || !available("ld.lld", "--version") {
+    if !tools() || !available("ld.lld") {
         return;
     }
     let t = T::new();
@@ -787,7 +767,7 @@ fn relocatable_output_links_again() {
     assert!(header.contains("ELF32") && header.contains("REL (Relocatable file)"));
     assert!(header.contains("R_LARCH_RELAX") && header.contains("R_LARCH_ALIGN"));
     let image = t.link(&bald(), &["-static"], &[exe[0].clone(), combined], "again");
-    if available(QEMU, "--version") {
+    if available(QEMU) {
         run_ok(&image, false);
     }
 }
@@ -800,16 +780,21 @@ fn refusals_are_named() {
         return;
     }
     let t = T::new();
+    // bald's diagnostics for a link it must refuse.
+    let refused = |args: &[&str], inputs: &[&Path], out: &str| {
+        let r = Command::new(bald())
+            .args(args)
+            .args(inputs)
+            .arg("-o")
+            .arg(t.path(out))
+            .output()
+            .unwrap();
+        assert!(!r.status.success());
+        String::from_utf8_lossy(&r.stderr).into_owned()
+    };
     let dword = t.asm("dword", "\t.data\n\t.globl d\nd:\t.dword d\n", &[]);
-    let r = Command::new(bald())
-        .args(["-m", "elf32loongarch", "-static", "-e", "0"])
-        .arg(&dword)
-        .arg("-o")
-        .arg(t.path("x"))
-        .output()
-        .unwrap();
-    assert!(!r.status.success());
-    assert!(String::from_utf8_lossy(&r.stderr).contains("R_LARCH_64"));
+    let args = ["-m", "elf32loongarch", "-static", "-e", "0"];
+    assert!(refused(&args, &[&dword], "x").contains("R_LARCH_64"));
 
     let la32 = t.cc("w32", "int f(void) { return 1; }\n", &[]);
     let la64 = t.path("w64.o");
@@ -827,16 +812,8 @@ fn refusals_are_named() {
         .output()
         .unwrap();
     if out.status.success() {
-        let r = Command::new(bald())
-            .args(["-shared"])
-            .arg(&la32)
-            .arg(&la64)
-            .arg("-o")
-            .arg(t.path("mixed.so"))
-            .output()
-            .unwrap();
-        assert!(!r.status.success());
-        assert!(String::from_utf8_lossy(&r.stderr).contains("ELFCLASS64"));
+        let err = refused(&["-shared"], &[&la32, &la64], "mixed.so");
+        assert!(err.contains("ELFCLASS64"));
     }
 
     let le = t.cc(
@@ -844,13 +821,6 @@ fn refusals_are_named() {
         "__thread int v; int g(void) { return v; }\n",
         &["-ftls-model=local-exec"],
     );
-    let r = Command::new(bald())
-        .args(["-m", "elf32loongarch", "-shared"])
-        .arg(&le)
-        .arg("-o")
-        .arg(t.path("le.so"))
-        .output()
-        .unwrap();
-    assert!(!r.status.success());
-    assert!(String::from_utf8_lossy(&r.stderr).contains("-fPIC"));
+    let err = refused(&["-m", "elf32loongarch", "-shared"], &[&le], "le.so");
+    assert!(err.contains("-fPIC"));
 }
