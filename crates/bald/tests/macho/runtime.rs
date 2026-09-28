@@ -2,13 +2,65 @@
 
 use bald_test_support_macho::image::*;
 use bald_test_support_macho::macho::*;
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
+/// The linker-optimization hints clang recorded in `object`.
+fn link_opt_hints(object: &Path) -> String {
+    let hints = llvm_tool("llvm-objdump")
+        .args(["--macho", "--link-opt-hints"])
+        .arg(object)
+        .output()
+        .unwrap();
+    assert!(hints.status.success(), "llvm-objdump could not read LOHs");
+    String::from_utf8_lossy(&hints.stdout).into_owned()
+}
+
+/// Link `objects` with and without `-ignore_optimization_hints`, and check
+/// both programs return 42. Returns (optimized, unoptimized).
+fn link_with_and_without_hints(
+    t: &Md,
+    sdk: &Sdk,
+    prefix: &str,
+    objects: &[&Path],
+) -> (PathBuf, PathBuf) {
+    let optimized = t.link_to_ok(&format!("{prefix}optimized"), objects, &sdk.libs());
+    let unoptimized = t.link_to_ok(
+        &format!("{prefix}unoptimized"),
+        objects,
+        &sdk.with(&["-ignore_optimization_hints"]),
+    );
+    for executable in [&optimized, &unoptimized] {
+        assert_eq!(exit_code(executable), Some(42));
+    }
+    (optimized, unoptimized)
+}
+
+/// Compile C++ for arm64 at -O1, or print a skip notice when clang++ cannot.
+fn cxx_or_skip(t: &Md, name: &str, src: &str) -> Option<PathBuf> {
+    let source = t.path(name);
+    std::fs::write(&source, src).unwrap();
+    let object = source.with_extension("o");
+    let cc = Command::new("clang++")
+        .args(["-target", ARM64, "-O1", "-c"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    if !cc.status.success() {
+        eprintln!("skipping: clang++ unavailable");
+        return None;
+    }
+    Some(object)
+}
+
+/// Linking against a .tbd text stub records its install name in
+/// LC_LOAD_DYLIB and binds the imports through it.
 #[test]
 fn executable_links_against_tbd_text_stub() {
-    // macOS SDKs ship .tbd text stubs instead of dylib binaries; linking
-    // against one must record its install-name in LC_LOAD_DYLIB and bind
-    // the imported symbols through it.
     if !have_tools() {
         eprintln!("skipping: clang/llvm tools not available");
         return;
@@ -37,19 +89,9 @@ int main(void) { return give_answer() + fake_state; }
 "#,
     );
     let dir = t.dir.path().to_str().unwrap().to_string();
-    let (exe, out) = t.link(&[&main_o], &["-L", &dir, "-lfake"]);
-    assert!(
-        out.status.success(),
-        "link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let exe = t.link_ok(&[&main_o], &["-L", &dir, "-lfake"]);
 
-    let hdrs = llvm_tool("llvm-objdump")
-        .args(["--macho", "--all-headers"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&hdrs.stdout);
+    let text = objdump(&["--macho", "--all-headers"], &exe);
     assert!(
         text.contains("/usr/lib/libfake.dylib"),
         "LC_LOAD_DYLIB must carry the stub's install-name:\n{text}"
@@ -59,23 +101,14 @@ int main(void) { return give_answer() + fake_state; }
     assert!(btext.contains("_fake_state"), "missing bind:\n{btext}");
 }
 
-/// Link a C program against libSystem and run it. The exit code is the
-/// oracle: it can only be right if symbol resolution, relocation, the stubs
-/// and the entry point are all right at once.
+/// A C program linked against libSystem runs and returns its exit code.
 #[test]
 fn arm64_executable_links_runs_and_returns_its_exit_code() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
-    // Declared rather than #included: `-target arm64-apple-macos11` without an
-    // -isysroot does not find the SDK headers, and the point here is the LINK,
-    // not the headers. These still go through real libSystem stubs.
+    // Declared rather than #included: `cc` passes no -isysroot.
     let o = t.cc(
         "prog.c",
         r#"
@@ -89,18 +122,9 @@ int main(void){
 }
 "#,
     );
-    let (exe, out) = t.link(&[&o], &["-lSystem", "-L", &format!("{sdk}/usr/lib")]);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
-    let run = Command::new(&exe)
-        .output()
-        .expect("the linked binary must be runnable");
+    let exe = t.link_ok(&[&o], &sdk.libs());
     assert_eq!(
-        run.status.code(),
+        exit_code(&exe),
         Some(6),
         "linked program returned the wrong value"
     );
@@ -112,78 +136,28 @@ fn arm64_linker_optimization_hints_relax_and_can_be_disabled() {
         eprintln!("skipping: not a macOS arm64 host with LLVM tools");
         return;
     }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = Sdk::find() else {
         return;
     };
     let t = Md::new();
-    let source = t.path("loh.c");
-    let object = t.path("loh.o");
-    std::fs::write(
-        &source,
+    let object = t.cc_with(
+        "loh.c",
         r#"
 static int local_data = 41;
 __attribute__((noinline)) int *addr(void) { return &local_data; }
 __attribute__((noinline)) int load(void) { return local_data; }
 int main(void) { return *addr() + load() - 40; }
 "#,
-    )
-    .unwrap();
-    let compile = Command::new("clang")
-        .args(["-target", "arm64-apple-macos11", "-O2", "-c"])
-        .arg(&source)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        compile.status.success(),
-        "clang: {}",
-        String::from_utf8_lossy(&compile.stderr)
+        &["-O2"],
     );
 
-    let hints = llvm_tool("llvm-objdump")
-        .args(["--macho", "--link-opt-hints"])
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(hints.status.success(), "llvm-objdump could not read LOHs");
-    let hints = String::from_utf8_lossy(&hints.stdout);
+    let hints = link_opt_hints(&object);
     if !hints.contains("AdrpAdd") || !hints.contains("AdrpLdr") {
         eprintln!("skipping: clang did not emit the expected ARM64 LOHs\n{hints}");
         return;
     }
 
-    let library_dir = format!("{sdk}/usr/lib");
-    let link_args = ["-lSystem", "-L", library_dir.as_str()];
-    let (optimized, link) = t.link_to("optimized", &[&object], &link_args);
-    assert!(
-        link.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&link.stderr)
-    );
-    let (unoptimized, link) = t.link_to(
-        "unoptimized",
-        &[&object],
-        &[
-            "-ignore_optimization_hints",
-            "-lSystem",
-            "-L",
-            library_dir.as_str(),
-        ],
-    );
-    assert!(
-        link.status.success(),
-        "bald -ignore_optimization_hints: {}",
-        String::from_utf8_lossy(&link.stderr)
-    );
-
-    for executable in [&optimized, &unoptimized] {
-        let run = Command::new(executable)
-            .output()
-            .expect("the linked binary must be runnable");
-        assert_eq!(run.status.code(), Some(42));
-    }
+    let (optimized, unoptimized) = link_with_and_without_hints(&t, &sdk, "", &[&object]);
 
     let optimized_disasm = objdump_d(&optimized);
     assert!(
@@ -217,15 +191,12 @@ fn arm64_local_got_hints_remove_indirection() {
         eprintln!("skipping: not a macOS arm64 host with LLVM tools");
         return;
     }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = Sdk::find() else {
         return;
     };
     let t = Md::new();
-    let uses_source = t.path("got-uses.c");
-    let uses_object = t.path("got-uses.o");
-    std::fs::write(
-        &uses_source,
+    let uses_object = t.cc_with(
+        "got-uses.c",
         r#"
 int global_array[100];
 extern int external_data;
@@ -235,12 +206,10 @@ __attribute__((noinline)) int external_load(void) { return external_data; }
 __attribute__((noinline)) void external_store(int x) { external_data = x; }
 __attribute__((noinline)) int *external_address(void) { return &external_data; }
 "#,
-    )
-    .unwrap();
-    let main_source = t.path("got-main.c");
-    let main_object = t.path("got-main.o");
-    std::fs::write(
-        &main_source,
+        &["-O2"],
+    );
+    let main_object = t.cc_with(
+        "got-main.c",
         r#"
 extern int local_index_load(int);
 extern void local_index_store(int, int);
@@ -254,30 +223,10 @@ int main(void) {
     return local_index_load(2) + external_load() + *external_address() + 11;
 }
 "#,
-    )
-    .unwrap();
-    for (source, object) in [(&uses_source, &uses_object), (&main_source, &main_object)] {
-        let compile = Command::new("clang")
-            .args(["-target", "arm64-apple-macos11", "-O2", "-c"])
-            .arg(source)
-            .arg("-o")
-            .arg(object)
-            .output()
-            .unwrap();
-        assert!(
-            compile.status.success(),
-            "clang: {}",
-            String::from_utf8_lossy(&compile.stderr)
-        );
-    }
+        &["-O2"],
+    );
 
-    let hints = llvm_tool("llvm-objdump")
-        .args(["--macho", "--link-opt-hints"])
-        .arg(&uses_object)
-        .output()
-        .unwrap();
-    assert!(hints.status.success(), "llvm-objdump could not read LOHs");
-    let hints = String::from_utf8_lossy(&hints.stdout);
+    let hints = link_opt_hints(&uses_object);
     if !hints.contains("AdrpLdrGotLdr")
         || !hints.contains("AdrpLdrGotStr")
         || !hints.contains("AdrpLdrGot")
@@ -286,40 +235,8 @@ int main(void) {
         return;
     }
 
-    let library_dir = format!("{sdk}/usr/lib");
-    let objects = [uses_object.as_path(), main_object.as_path()];
-    let (optimized, link) = t.link_to(
-        "got-optimized",
-        &objects,
-        &["-lSystem", "-L", library_dir.as_str()],
-    );
-    assert!(
-        link.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&link.stderr)
-    );
-    let (unoptimized, link) = t.link_to(
-        "got-unoptimized",
-        &objects,
-        &[
-            "-ignore_optimization_hints",
-            "-lSystem",
-            "-L",
-            library_dir.as_str(),
-        ],
-    );
-    assert!(
-        link.status.success(),
-        "bald -ignore_optimization_hints: {}",
-        String::from_utf8_lossy(&link.stderr)
-    );
-
-    for executable in [&optimized, &unoptimized] {
-        let run = Command::new(executable)
-            .output()
-            .expect("the linked binary must be runnable");
-        assert_eq!(run.status.code(), Some(42));
-    }
+    let (optimized, unoptimized) =
+        link_with_and_without_hints(&t, &sdk, "got-", &[&uses_object, &main_object]);
 
     let optimized_disasm = objdump_d(&optimized);
     assert_eq!(
@@ -349,15 +266,12 @@ fn arm64_remaining_linker_hints_relax() {
         eprintln!("skipping: not a macOS arm64 host with LLVM tools");
         return;
     }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+    let Some(sdk) = Sdk::find() else {
         return;
     };
     let t = Md::new();
-    let assembly = t.path("remaining.s");
-    let object = t.path("remaining.o");
-    std::fs::write(
-        &assembly,
+    let object = t.cc_with(
+        "remaining.s",
         r#"
 .text
 .globl _load_add
@@ -408,12 +322,10 @@ _first_value: .long 7
 _second_value: .long 9
 .subsections_via_symbols
 "#,
-    )
-    .unwrap();
-    let main_source = t.path("remaining-main.c");
-    let main_object = t.path("remaining-main.o");
-    std::fs::write(
-        &main_source,
+        &[],
+    );
+    let main_object = t.cc_with(
+        "remaining-main.c",
         r#"
 extern int load_add(void);
 extern void store_add(int);
@@ -423,72 +335,16 @@ int main(void) {
     return load_add() + two_pages() + 13;
 }
 "#,
-    )
-    .unwrap();
-    for (source, object, extra) in [
-        (&assembly, &object, &[][..]),
-        (&main_source, &main_object, &["-O2"][..]),
-    ] {
-        let compile = Command::new("clang")
-            .args(["-target", "arm64-apple-macos11"])
-            .args(extra)
-            .arg("-c")
-            .arg(source)
-            .arg("-o")
-            .arg(object)
-            .output()
-            .unwrap();
-        assert!(
-            compile.status.success(),
-            "clang: {}",
-            String::from_utf8_lossy(&compile.stderr)
-        );
-    }
+        &["-O2"],
+    );
 
-    let hints = llvm_tool("llvm-objdump")
-        .args(["--macho", "--link-opt-hints"])
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(hints.status.success(), "llvm-objdump could not read LOHs");
-    let hints = String::from_utf8_lossy(&hints.stdout);
+    let hints = link_opt_hints(&object);
     for name in ["AdrpAddLdr", "AdrpAddStr", "AdrpAdrp"] {
         assert!(hints.contains(name), "missing {name} hint:\n{hints}");
     }
 
-    let library_dir = format!("{sdk}/usr/lib");
-    let objects = [object.as_path(), main_object.as_path()];
-    let (optimized, link) = t.link_to(
-        "remaining-optimized",
-        &objects,
-        &["-lSystem", "-L", library_dir.as_str()],
-    );
-    assert!(
-        link.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&link.stderr)
-    );
-    let (unoptimized, link) = t.link_to(
-        "remaining-unoptimized",
-        &objects,
-        &[
-            "-ignore_optimization_hints",
-            "-lSystem",
-            "-L",
-            library_dir.as_str(),
-        ],
-    );
-    assert!(
-        link.status.success(),
-        "bald -ignore_optimization_hints: {}",
-        String::from_utf8_lossy(&link.stderr)
-    );
-    for executable in [&optimized, &unoptimized] {
-        let run = Command::new(executable)
-            .output()
-            .expect("the linked binary must be runnable");
-        assert_eq!(run.status.code(), Some(42));
-    }
+    let (optimized, unoptimized) =
+        link_with_and_without_hints(&t, &sdk, "remaining-", &[&object, &main_object]);
 
     let optimized_disasm = objdump_d(&optimized);
     assert_eq!(
@@ -517,83 +373,48 @@ int main(void) {
     );
 }
 
-/// Regression: the output must be executable as written.
-///
-/// bald wrote the image with fs::write, i.e. 0644, so every Mach-O binary it
-/// produced failed with "permission denied". No structural test could see it.
-/// Relinking over an existing output is checked too: OpenOptions::mode applies
-/// only on CREATE, so a second link could otherwise inherit a stale mode.
+/// The output is executable as written, including when relinked over an
+/// existing non-executable file.
 #[test]
 #[cfg(unix)]
 fn macho_output_is_executable_without_chmod() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
     use std::os::unix::fs::PermissionsExt;
-    let t = Md::new();
-    let o = t.cc("x.c", "int main(void){ return 3; }");
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
-    let libs = ["-lSystem", "-L", &format!("{sdk}/usr/lib")];
+    let t = Md::new();
+    let o = t.cc("x.c", "int main(void){ return 3; }");
 
-    let (exe, out) = t.link(&[&o], &libs);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let exe = t.link_ok(&[&o], &sdk.libs());
     let mode = std::fs::metadata(&exe).unwrap().permissions().mode();
     assert_eq!(
         mode & 0o111,
         0o111,
         "output is not executable (mode {mode:o})"
     );
-    assert_eq!(Command::new(&exe).status().unwrap().code(), Some(3));
+    assert_eq!(exit_code(&exe), Some(3));
 
-    // Second link over the same path, starting from a non-executable file.
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let (exe2, out2) = t.link(&[&o], &libs);
-    assert!(
-        out2.status.success(),
-        "relink: {}",
-        String::from_utf8_lossy(&out2.stderr)
-    );
+    let exe2 = t.link_ok(&[&o], &sdk.libs());
     let mode2 = std::fs::metadata(&exe2).unwrap().permissions().mode();
     assert_eq!(
         mode2 & 0o111,
         0o111,
         "relink left it non-executable (mode {mode2:o})"
     );
-    assert_eq!(Command::new(&exe2).status().unwrap().code(), Some(3));
+    assert_eq!(exit_code(&exe2), Some(3));
 }
 
-/// Regression: the image ends exactly where the code signature does.
-///
-/// bald padded the file to the next 16K page, leaving ~16KB past the last
-/// segment that no load command accounts for. `codesign -v` rejects that with
-/// "main executable failed strict validation" — and codesign is the oracle
-/// that matters, because it is the same check the kernel applies.
+/// The image ends exactly where the code signature does; trailing bytes
+/// fail `codesign -v` strict validation.
 #[test]
 fn macho_image_ends_at_the_signature_and_codesign_validates() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
     let o = t.cc("s.c", "int main(void){ return 0; }");
-    let (exe, out) = t.link(&[&o], &["-lSystem", "-L", &format!("{sdk}/usr/lib")]);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let exe = t.link_ok(&[&o], &sdk.libs());
 
     let data = std::fs::read(&exe).unwrap();
     let end = last_segment_end(&data);
@@ -610,46 +431,20 @@ fn macho_image_ends_at_the_signature_and_codesign_validates() {
         .arg(&exe)
         .output()
         .unwrap();
-    assert!(
-        cs.status.success(),
-        "codesign rejected the image:\n{}",
-        String::from_utf8_lossy(&cs.stderr)
-    );
+    assert_success(&cs, "codesign rejected the image");
 }
 
-/// C++ exceptions actually unwind at RUNTIME.
-///
-/// `__unwind_info` was only ever checked structurally — that the table exists
-/// and the personality routine is bound — and those checks were RIGHT: bald's
-/// tables decode byte-for-byte equivalent to ld64's. What was wrong was a
-/// relocation *into* the table, which only a real throw could expose.
-///
-/// The LSDA's type table uses the DWARF `indirect|pcrel|sdata4` encoding, so
-/// its entry must point at a GOT slot *holding* the typeinfo's address, and
-/// the object asks for exactly that with `ARM64_RELOC_POINTER_TO_GOT` against
-/// the locally-defined `__ZTI1B`. bald created GOT slots only for imports, so
-/// it resolved the relocation to the typeinfo itself; the personality routine
-/// then dereferenced it, read the vtable pointer AS the typeinfo, and called a
-/// virtual function on garbage. `throw 7` worked; `throw Boom{}` segfaulted at
-/// the same address every run.
-///
-/// Local GOT slots (Imports::local_got) fixed it. This test throws a class
-/// across four frames; `throw int` would not exercise the type table the same
-/// way, so the class type is load-bearing.
+/// A C++ class exception unwinds at runtime: the LSDA type table reaches the
+/// locally defined typeinfo through a GOT slot (`POINTER_TO_GOT`).
 #[test]
 fn cxx_exception_unwinds_through_a_bald_linked_binary() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
-    let src = t.path("e.cpp");
-    std::fs::write(
-        &src,
+    let Some(obj) = cxx_or_skip(
+        &t,
+        "e.cpp",
         r#"
 struct Boom { int v; };
 __attribute__((noinline)) static void deep(int n){ if (n == 0) throw Boom{7}; deep(n - 1); }
@@ -658,49 +453,21 @@ int main(){
     return 99;
 }
 "#,
-    )
-    .unwrap();
-    let obj = src.with_extension("o");
-    let cc = Command::new("clang++")
-        .args(["-target", "arm64-apple-macos11", "-O1", "-c"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    if !cc.status.success() {
-        eprintln!("skipping: clang++ unavailable");
+    ) else {
         return;
-    }
-    let (exe, out) = t.link(
-        &[&obj],
-        &["-lSystem", "-lc++", "-L", &format!("{sdk}/usr/lib")],
-    );
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let run = Command::new(&exe).output().unwrap();
+    };
+    let exe = t.link_ok(&[&obj], &["-lSystem", "-lc++", "-L", sdk.lib_dir()]);
     assert_eq!(
-        run.status.code(),
+        exit_code(&exe),
         Some(8),
         "exception did not unwind correctly (99 = not caught, signal = bad tables)"
     );
 }
 
-/// A bald-linked dylib is loadable by the real dynamic loader.
-///
-/// dlopen/dlsym is dyld's own verdict on the export trie, the bind opcodes
-/// and the segment layout — stricter than reading the tables back ourselves.
+/// A bald-linked dylib is loadable by dyld, and its symbols call.
 #[test]
 fn dylib_is_dlopenable_and_its_symbols_call() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
@@ -708,25 +475,13 @@ fn dylib_is_dlopenable_and_its_symbols_call() {
         "lib.c",
         "int twice(int x){ return x * 2; }\nint base = 20;\n",
     );
-    let (dylib, out) = t.link_to(
+    let dylib = t.link_to_ok(
         "libtwice.dylib",
         &[&libo],
-        &[
-            "-dylib",
-            "-install_name",
-            "@rpath/libtwice.dylib",
-            "-lSystem",
-            "-L",
-            &format!("{sdk}/usr/lib"),
-        ],
-    );
-    assert!(
-        out.status.success(),
-        "bald -dylib: {}",
-        String::from_utf8_lossy(&out.stderr)
+        &sdk.with(&["-dylib", "-install_name", "@rpath/libtwice.dylib"]),
     );
 
-    // Declared, not #included — see the note on the executable test above.
+    // Declared, not #included: `cc` passes no -isysroot.
     let host = t.cc(
         "host.c",
         r#"
@@ -743,12 +498,7 @@ int main(int argc, char** argv){
 }
 "#,
     );
-    let (exe, out) = t.link(&[&host], &["-lSystem", "-L", &format!("{sdk}/usr/lib")]);
-    assert!(
-        out.status.success(),
-        "bald host: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let exe = t.link_ok(&[&host], &sdk.libs());
 
     let run = Command::new(&exe).arg(&dylib).output().unwrap();
     assert_eq!(
@@ -759,33 +509,18 @@ int main(int argc, char** argv){
     );
 }
 
-/// C++ with vtables, inheritance and catch-by-base — the shape that needs GOT
-/// slots for LOCAL definitions in two different ways at once.
-///
-/// The single-class fixture above only exercises `POINTER_TO_GOT` (the LSDA
-/// type table). This one adds `GOT_LOAD_PAGE21/PAGEOFF12` against
-/// `__ZTV7Derived` and the destructor — both defined in the very same object —
-/// because C++ reaches vtables through the GOT so they stay interposable.
-/// Narrowing the local-GOT fix to POINTER_TO_GOT alone passed every other test
-/// and broke exactly this, which is why it is here.
-///
-/// Catch-by-base is load-bearing too: matching `Derived` against `catch (const
-/// Base&)` makes libc++abi walk the class hierarchy through the typeinfo's
-/// vtable, so a wrong vptr cannot pass by luck.
+/// Vtables and catch-by-base need local GOT slots via `GOT_LOAD_PAGE21/
+/// PAGEOFF12` as well as `POINTER_TO_GOT`; matching a derived class against
+/// a base walks the hierarchy through the typeinfo's vtable.
 #[test]
 fn cxx_vtables_and_catch_by_base_unwind() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
-    let src = t.path("v.cpp");
-    std::fs::write(
-        &src,
+    let Some(obj) = cxx_or_skip(
+        &t,
+        "v.cpp",
         r#"
 struct Base { virtual ~Base() {} int a = 1; };
 struct Derived : Base { int b = 2; };
@@ -804,106 +539,45 @@ int main(){
     return score;                                                    // 51
 }
 "#,
-    )
-    .unwrap();
-    let obj = src.with_extension("o");
-    let cc = Command::new("clang++")
-        .args(["-target", "arm64-apple-macos11", "-O1", "-c"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    if !cc.status.success() {
-        eprintln!("skipping: clang++ unavailable");
+    ) else {
         return;
-    }
-    let (exe, out) = t.link(
+    };
+    let exe = t.link_ok(
         &[&obj],
-        &[
-            "-lSystem",
-            "-lc++",
-            "-lc++abi",
-            "-L",
-            &format!("{sdk}/usr/lib"),
-        ],
+        &["-lSystem", "-lc++", "-lc++abi", "-L", sdk.lib_dir()],
     );
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let run = Command::new(&exe).output().unwrap();
     assert_eq!(
-        run.status.code(),
+        exit_code(&exe),
         Some(51),
         "wrong result: a local vtable or typeinfo did not go through its GOT slot"
     );
 }
 
-/// Every local GOT slot must be structurally accounted for: inside __got, the
-/// indirect symbol table entry marked INDIRECT_SYMBOL_LOCAL, and a rebase for
-/// it (the slot holds an in-image pointer, so a slid image needs it fixed up).
-/// The runtime tests above would still pass at a zero slide if the rebase were
-/// missing.
+/// Every local GOT slot is marked INDIRECT_SYMBOL_LOCAL and rebased; the
+/// runtime tests would pass at a zero slide without the rebase.
 #[test]
 fn local_got_slots_are_marked_local_and_rebased() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
-    let src = t.path("g.cpp");
-    std::fs::write(
-        &src,
+    let Some(obj) = cxx_or_skip(
+        &t,
+        "g.cpp",
         "struct B{int v;};\nint main(){ try { throw B{7}; } catch (const B& b) { return b.v; } }\n",
-    )
-    .unwrap();
-    let obj = src.with_extension("o");
-    let cc = Command::new("clang++")
-        .args(["-target", "arm64-apple-macos11", "-O1", "-c"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    if !cc.status.success() {
-        eprintln!("skipping: clang++ unavailable");
+    ) else {
         return;
-    }
-    let (exe, out) = t.link(
+    };
+    let exe = t.link_ok(
         &[&obj],
-        &[
-            "-lSystem",
-            "-lc++",
-            "-lc++abi",
-            "-L",
-            &format!("{sdk}/usr/lib"),
-        ],
-    );
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
+        &["-lSystem", "-lc++", "-lc++abi", "-L", sdk.lib_dir()],
     );
 
-    let ind = llvm_tool("llvm-objdump")
-        .args(["--macho", "--indirect-symbols"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let ind = String::from_utf8_lossy(&ind.stdout);
+    let ind = objdump(&["--macho", "--indirect-symbols"], &exe);
     let locals: Vec<&str> = ind.lines().filter(|l| l.contains("LOCAL")).collect();
     assert!(!locals.is_empty(), "no INDIRECT_SYMBOL_LOCAL entry:\n{ind}");
 
-    // Each local slot's address must also appear in the rebase table. Compare
-    // NUMERICALLY: the two dumps pad differently ("0x0000000100004038" in the
-    // indirect table, "0x100004038" in the rebase table), so a substring test
-    // reports a missing rebase that is right there.
+    // The two dumps pad addresses differently, so compare numerically.
     let hex = |s: &str| u64::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok();
     let rebases = fixups_text(&exe);
     let rebased: Vec<u64> = rebases
@@ -923,34 +597,17 @@ fn local_got_slots_are_marked_local_and_rebased() {
     }
 }
 
-/// Thread-local variables actually work at RUNTIME, per-thread.
-///
-/// The structural test above checks the descriptor table, the __tlv_bootstrap
-/// bind and the access sequence — and all of that was already right while the
-/// program still aborted. Two things only a running thread can catch:
-///
-///   * `MH_HAS_TLV_DESCRIPTORS` in the header. dyld installs the real accessor
-///     only for images that advertise descriptors; without the flag every
-///     descriptor kept the placeholder and the first access died in
-///     `_tlv_bootstrap_error`.
-///   * the descriptor's third word is an OFFSET into the thread-local region,
-///     not the variable's address. Relocated normally it held the linked
-///     address, and dyld refused the image outright: "malformed thread-local,
-///     offset=… is larger than total size=4".
-///
-/// Three variables, so the offsets must be distinct (0, 8, 16) rather than
-/// accidentally all zero, and a second thread, so per-thread copies are real.
+/// Thread-locals work per thread at runtime: the header advertises
+/// MH_HAS_TLV_DESCRIPTORS and each descriptor holds an offset, not an
+/// address.
 #[test]
 fn thread_locals_are_per_thread_at_runtime() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
     let t = Md::new();
+    // Three variables so the offsets must differ; a second thread so the
+    // copies are real.
     let o = t.cc(
         "tls.c",
         r#"
@@ -970,23 +627,16 @@ int main(void){
 }
 "#,
     );
-    let (exe, out) = t.link(&[&o], &["-lSystem", "-L", &format!("{sdk}/usr/lib")]);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let run = Command::new(&exe).output().unwrap();
+    let exe = t.link_ok(&[&o], &sdk.libs());
+    let result = run(&exe);
     assert_eq!(
-        run.status.code(),
+        result.status.code(),
         Some(4),
         "thread-locals wrong: {}",
-        String::from_utf8_lossy(&run.stderr)
+        String::from_utf8_lossy(&result.stderr)
     );
 
-    // The header must advertise descriptors, or dyld silently skips them.
-    let data = std::fs::read(&exe).unwrap();
-    let flags = u32::from_le_bytes(data[24..28].try_into().unwrap());
+    let flags = le32(&std::fs::read(&exe).unwrap(), 24);
     assert_ne!(
         flags & 0x0080_0000,
         0,
@@ -994,23 +644,12 @@ int main(void){
     );
 }
 
-/// The x86-64 Mach-O backend produces binaries that RUN.
-///
-/// Every x86-64 test was structural, on a host that could not execute the
-/// result. This one can, through Rosetta, and skips cleanly where that is
-/// unavailable — the arm64 backend had two runtime-only bugs, so "it parses"
-/// is not evidence for this one either.
+/// The x86-64 backend's output runs, under Rosetta.
 #[test]
 fn x86_64_executable_runs() {
-    if !can_execute_macho() {
-        eprintln!("skipping: not a macOS arm64 host");
-        return;
-    }
-    let Some(sdk) = sdk_path() else {
-        eprintln!("skipping: no SDK");
+    let Some(sdk) = native_sdk() else {
         return;
     };
-    // Rosetta is what runs the result; without it there is no oracle.
     let rosetta = Command::new("arch")
         .args(["-x86_64", "/usr/bin/true"])
         .status()
@@ -1031,29 +670,16 @@ fn x86_64_executable_runs() {
         "m.c",
         "extern int helper(int); int main(void){ return helper(6); }",
     );
-    let (exe, out) = t.link(&[&m, &h], &["-lSystem", "-L", &format!("{sdk}/usr/lib")]);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let run = Command::new(&exe)
-        .output()
-        .expect("x86-64 binary must run under Rosetta");
+    let exe = t.link_ok(&[&m, &h], &sdk.libs());
     assert_eq!(
-        run.status.code(),
+        exit_code(&exe),
         Some(42),
         "x86-64 output computed the wrong value"
     );
 }
 
-/// Linking the same inputs twice produces the same bytes.
-///
-/// Determinism is load-bearing for every byte-identity claim made about this
-/// backend — a hash-ordered table leaking into output would invalidate them
-/// all at once, and nothing else here would notice. The two outputs use the
-/// SAME file name in different directories, because the ad-hoc signature takes
-/// its CodeDirectory identifier from that name.
+/// Linking the same inputs twice produces the same bytes. Same file name in
+/// different directories, since the signature's identifier is the name.
 #[test]
 fn macho_links_are_deterministic() {
     if !have_tools() {
@@ -1069,28 +695,16 @@ fn macho_links_are_deterministic() {
         "db.c",
         "int q(int x){ return x * 3; } const char s[] = \"payload\";",
     );
-    let (d1, d2) = (t.path("d1"), t.path("d2"));
-    std::fs::create_dir_all(&d1).unwrap();
-    std::fs::create_dir_all(&d2).unwrap();
+    std::fs::create_dir_all(t.path("d1")).unwrap();
+    std::fs::create_dir_all(t.path("d2")).unwrap();
 
-    let link = |dir: &Path| {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .arg("-o")
-            .arg(dir.join("out"))
-            .args(["-e", "p", "-static"])
-            .args([&a, &b])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "bald: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        std::fs::read(dir.join("out")).unwrap()
+    let link = |name: &str| {
+        let out = t.link_to_ok(name, &[&a, &b], &["-e", "p", "-static"]);
+        std::fs::read(out).unwrap()
     };
     assert_eq!(
-        link(&d1),
-        link(&d2),
+        link("d1/out"),
+        link("d2/out"),
         "two identical links produced different bytes"
     );
 }
