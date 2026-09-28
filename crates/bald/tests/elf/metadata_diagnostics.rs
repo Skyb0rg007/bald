@@ -4,7 +4,7 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_fixtures::*;
 use bald_test_support_elf::elf_harness::*;
 use bald_test_support_elf::elf_metadata::*;
@@ -13,6 +13,21 @@ use std::{
     path::Path,
     process::{Command, Output},
 };
+
+/// gcc linking with bald (`bald`) or with its default, the system ld.
+fn gcc(t: &TestDir, bald: bool) -> Command {
+    if bald {
+        driver(t, "gcc")
+    } else {
+        Command::new("gcc")
+    }
+}
+
+#[track_caller]
+fn assert_stderr_has(out: &Output, needle: &str) {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains(needle), "{stderr}");
+}
 
 /// `--package-metadata` writes the note a distribution's crash handler reads,
 /// byte for byte as ld writes it, and refuses a payload that is not JSON.
@@ -26,20 +41,12 @@ fn package_metadata_note_matches_gnu_ld() {
         return;
     }
     let t = TestDir::new();
-    let src = t.path("p.c");
-    std::fs::write(&src, "int main(void){return 0;}\n").unwrap();
+    let src = write_file(&t, "p.c", "int main(void){return 0;}\n");
     let json = r#"{"type":"deb","name":"bald","version":"1.0-1"}"#;
-    let bdir = bald_as_ld(&t);
     let mut built = Vec::new();
-    for (tag, driver) in [("bald", Some(bdir.as_path())), ("gnu", None)] {
+    for (tag, bald) in [("bald", true), ("gnu", false)] {
         let exe = t.path(&format!("p-{tag}.out"));
-        let mut cmd = Command::new("gcc");
-        // The driver's default linker is the system ld the probe found, so
-        // the reference half just leaves it alone.
-        if let Some(dir) = driver {
-            cmd.arg(format!("-B{}", dir.display()));
-        }
-        let out = cmd
+        let out = gcc(&t, bald)
             .arg("-o")
             .arg(&exe)
             .arg(&src)
@@ -47,20 +54,10 @@ fn package_metadata_note_matches_gnu_ld() {
             .arg(format!("--package-metadata={json}"))
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        // The note's bytes, without the addresses readelf prefixes them with.
-        let dump = Command::new(readelf())
-            .args(["-x", ".note.package"])
-            .arg(&exe)
-            .output()
-            .unwrap();
-        // Everything but the address column, which is where the two images
+        assert_success(&out);
+        // The note's bytes, without the address column where the two images
         // legitimately differ.
-        let body: String = String::from_utf8_lossy(&dump.stdout)
+        let body: String = readelf_stdout(&["-x", ".note.package"], &exe)
             .lines()
             .filter(|l| l.trim_start().starts_with("0x"))
             .map(|l| l.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
@@ -81,11 +78,7 @@ fn package_metadata_note_matches_gnu_ld() {
     t2.compile("q.c", "int main(void){return 0;}\n", &[]);
     let (_, out) = t2.link(&["--package-metadata={\"type\":"]);
     assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("not valid JSON"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_stderr_has(&out, "not valid JSON");
 }
 
 /// `--retain-symbols-file` keeps the listed names and nothing else, matching
@@ -100,29 +93,20 @@ fn retain_symbols_file_trims_the_symbol_table_like_gnu_ld() {
         return;
     }
     let t = TestDir::new();
-    let src = t.path("r.c");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "r.c",
         "#include <stdio.h>\n\
          static int helper(int x){return x+1;}\n\
          int keep_me = 7;\n\
          int drop_me = 9;\n\
          int main(void){ printf(\"%d\\n\", helper(keep_me)+drop_me); return 0; }\n",
-    )
-    .unwrap();
-    let list = t.path("keep.txt");
-    std::fs::write(&list, "main\nkeep_me\n").unwrap();
-    let bdir = bald_as_ld(&t);
+    );
+    let list = write_file(&t, "keep.txt", "main\nkeep_me\n");
     let mut names = Vec::new();
-    for (tag, driver) in [("bald", Some(bdir.as_path())), ("gnu", None)] {
+    for (tag, bald) in [("bald", true), ("gnu", false)] {
         let exe = t.path(&format!("r-{tag}.out"));
-        let mut cmd = Command::new("gcc");
-        // The driver's default linker is the system ld the probe found, so
-        // the reference half just leaves it alone.
-        if let Some(dir) = driver {
-            cmd.arg(format!("-B{}", dir.display()));
-        }
-        let out = cmd
+        let out = gcc(&t, bald)
             .arg("-o")
             .arg(&exe)
             .arg(&src)
@@ -130,11 +114,7 @@ fn retain_symbols_file_trims_the_symbol_table_like_gnu_ld() {
             .arg(format!("--retain-symbols-file={}", list.display()))
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_success(&out);
         assert_eq!(run(&exe).status.code(), Some(0));
         let mut got = static_symbol_names(&exe);
         got.sort();
@@ -153,36 +133,24 @@ fn no_section_header_still_produces_a_running_program() {
         return;
     }
     let t = TestDir::new();
-    let src = t.path("s.c");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "s.c",
         "#include <stdio.h>\nint main(void){puts(\"headerless\");return 0;}\n",
-    )
-    .unwrap();
+    );
     let exe = t.path("s.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .arg("-o")
-        .arg(&exe)
-        .arg(&src)
-        .args(["-Wl,-z,nosectionheader"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&src)
+            .args(["-Wl,-z,nosectionheader"]),
+        "gcc/bald",
     );
     let r = run(&exe);
     assert_eq!(String::from_utf8_lossy(&r.stdout), "headerless\n");
 
-    let head = Command::new(readelf())
-        .args(["-hW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&head.stdout);
+    let text = readelf_stdout(&["-hW"], &exe);
     for field in [
         "Start of section headers:          0",
         "Size of section headers:           0",
@@ -219,16 +187,8 @@ fn unresolved_reference_reporting_follows_the_flags() {
     assert!(!exe.exists(), "a failed link must not leave an output");
 
     let (exe, out) = t.link(&["--warn-unresolved-symbols"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("warning: undefined symbol: missing"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
+    assert_stderr_has(&out, "warning: undefined symbol: missing");
     assert!(exe.exists());
 
     let (exe, out) = t.link(&["--warn-unresolved-symbols", "--fatal-warnings"]);
@@ -236,16 +196,8 @@ fn unresolved_reference_reporting_follows_the_flags() {
     assert!(!exe.exists(), "--fatal-warnings must not leave an output");
 
     let (exe, out) = t.link(&["--noinhibit-exec"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("error: undefined symbol: missing"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
+    assert_stderr_has(&out, "error: undefined symbol: missing");
     assert!(exe.exists(), "--noinhibit-exec keeps the output");
 }
 
@@ -260,38 +212,30 @@ fn shared_library_undefined_references_are_checked() {
     let t = TestDir::new();
     let dir = t.path("libs");
     std::fs::create_dir_all(&dir).unwrap();
-    let bdir = bald_as_ld(&t);
 
     // liborphan.so references a name that exists nowhere.
-    let orphan_src = t.path("orphan.c");
-    std::fs::write(
-        &orphan_src,
+    let orphan_src = write_file(
+        &t,
+        "orphan.c",
         "extern int nowhere(void);\nint libfn(void){return nowhere();}\n",
-    )
-    .unwrap();
+    );
     let orphan = dir.join("liborphan.so");
-    let out = Command::new("gcc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&orphan)
-        .arg(&orphan_src)
-        .arg("-Wl,--allow-shlib-undefined")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&orphan)
+            .arg(&orphan_src)
+            .arg("-Wl,--allow-shlib-undefined"),
+        "gcc -shared",
     );
 
-    let main_src = t.path("m.c");
-    std::fs::write(
-        &main_src,
+    let main_src = write_file(
+        &t,
+        "m.c",
         "extern int libfn(void);\nint main(void){return libfn();}\n",
-    )
-    .unwrap();
+    );
     let link = |args: &[&str], name: &str| {
-        Command::new("gcc")
-            .arg(format!("-B{}", bdir.display()))
+        driver(&t, "gcc")
             .arg("-o")
             .arg(t.path(name))
             .arg(&main_src)
@@ -306,69 +250,49 @@ fn shared_library_undefined_references_are_checked() {
         !out.status.success(),
         "an unsatisfiable library must fail the link"
     );
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("undefined reference to `nowhere'"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_stderr_has(&out, "undefined reference to `nowhere'");
     let out = link(&["-Wl,--allow-shlib-undefined"], "m2.out");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
 
     // A library that names its dependency and says where to find it is fine:
     // the check follows DT_NEEDED, with $ORIGIN expanded as the loader does.
     let dep_dir = dir.join("deps");
     std::fs::create_dir_all(&dep_dir).unwrap();
-    let a_src = t.path("a.c");
-    std::fs::write(&a_src, "int fa(void){return 42;}\n").unwrap();
-    let out = Command::new("gcc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(dep_dir.join("liba.so"))
-        .arg(&a_src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    let a_src = write_file(&t, "a.c", "int fa(void){return 42;}\n");
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(dep_dir.join("liba.so"))
+            .arg(&a_src),
+        "gcc -shared",
     );
-    let b_src = t.path("b.c");
-    std::fs::write(&b_src, "extern int fa(void);\nint fb(void){return fa();}\n").unwrap();
-    let out = Command::new("gcc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(dir.join("libb.so"))
-        .arg(&b_src)
-        .arg(format!("-L{}", dep_dir.display()))
-        .args(["-la", "-Wl,-rpath,$ORIGIN/deps"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    let b_src = write_file(
+        &t,
+        "b.c",
+        "extern int fa(void);\nint fb(void){return fa();}\n",
     );
-    let mb_src = t.path("mb.c");
-    std::fs::write(
-        &mb_src,
+    output_ok(
+        Command::new("gcc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(dir.join("libb.so"))
+            .arg(&b_src)
+            .arg(format!("-L{}", dep_dir.display()))
+            .args(["-la", "-Wl,-rpath,$ORIGIN/deps"]),
+        "gcc -shared",
+    );
+    let mb_src = write_file(
+        &t,
+        "mb.c",
         "extern int fb(void);\nint main(void){return fb()-42;}\n",
-    )
-    .unwrap();
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .arg("-o")
-        .arg(t.path("mb.out"))
-        .arg(&mb_src)
-        .arg(format!("-L{}", dir.display()))
-        .args(["-lb", "-Wl,-rpath,", "-Wl,--no-allow-shlib-undefined"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "a resolvable DT_NEEDED chain must not be reported:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+    );
+    output_ok(
+        driver(&t, "gcc")
+            .arg("-o")
+            .arg(t.path("mb.out"))
+            .arg(&mb_src)
+            .arg(format!("-L{}", dir.display()))
+            .args(["-lb", "-Wl,-rpath,", "-Wl,--no-allow-shlib-undefined"]),
+        "a resolvable DT_NEEDED chain",
     );
 }
 
@@ -381,47 +305,35 @@ fn just_symbols_borrows_another_programs_addresses() {
         return;
     }
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
-    let other_src = t.path("other.c");
-    std::fs::write(
-        &other_src,
+    let other_src = write_file(
+        &t,
+        "other.c",
         "int other_data = 5;\nint other_func(void){return other_data;}\nint main(void){return other_func();}\n",
-    )
-    .unwrap();
+    );
     let other = t.path("other.out");
-    let out = Command::new("gcc")
-        .args(["-no-pie", "-o"])
-        .arg(&other)
-        .arg(&other_src)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        Command::new("gcc")
+            .args(["-no-pie", "-o"])
+            .arg(&other)
+            .arg(&other_src),
+        "gcc",
     );
 
-    let user_src = t.path("user.c");
-    std::fs::write(
-        &user_src,
+    let user_src = write_file(
+        &t,
+        "user.c",
         "#include <stdio.h>\nextern char other_func[];\n\
          int main(void){ printf(\"%p\\n\", (void*)other_func); return 0; }\n",
-    )
-    .unwrap();
+    );
     let exe = t.path("user.out");
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-no-pie", "-Wl,--gc-sections", "-o"])
-        .arg(&exe)
-        .arg(&user_src)
-        .arg("-Xlinker")
-        .arg(format!("--just-symbols={}", other.display()))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-no-pie", "-Wl,--gc-sections", "-o"])
+            .arg(&exe)
+            .arg(&user_src)
+            .arg("-Xlinker")
+            .arg(format!("--just-symbols={}", other.display())),
+        "gcc/bald",
     );
     // The borrowed address is the one the other program gave it...
     let want = symbol_value(&other, "other_func").expect("other_func in the other program");
@@ -461,25 +373,16 @@ fn print_gc_sections_reports_what_was_removed() {
         &["-ffunction-sections", "-fdata-sections"],
     );
     let obj = t.objects[0].clone();
-    let bdir = bald_as_ld(&t);
     let mut removed = Vec::new();
-    for (tag, driver) in [("bald", Some(bdir.as_path())), ("gnu", None)] {
-        let mut cmd = Command::new("gcc");
-        if let Some(dir) = driver {
-            cmd.arg(format!("-B{}", dir.display()));
-        }
-        let out = cmd
+    for (tag, bald) in [("bald", true), ("gnu", false)] {
+        let out = gcc(&t, bald)
             .arg("-o")
             .arg(t.path(&format!("g-{tag}.out")))
             .arg(&obj)
             .args(["-Wl,--gc-sections,--print-gc-sections"])
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_success(&out);
         // Both linkers write it as `<tool>: removing unused section '<name>'
         // in file '<file>'`; the name is what has to agree.
         let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout)
@@ -492,10 +395,8 @@ fn print_gc_sections_reports_what_was_removed() {
         assert!(!names.is_empty(), "{tag} reported nothing removed");
         removed.push(names);
     }
-    // The dead function and its data, in both. The lists are not compared
-    // whole: the two linkers drop a different set of *empty* crt sections,
-    // and bald folds mergeable constants somewhere gc never sees, so each
-    // truthfully reports a slightly different set of nothing-in-particular.
+    // The dead function and its data, in both; the lists differ in which
+    // empty crt sections and merged constants they mention.
     for want in [".text.unused_fn", ".data.unused_data"] {
         for (tag, list) in [("bald", &removed[0]), ("gnu", &removed[1])] {
             assert!(
@@ -521,29 +422,17 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
         return;
     }
     let t = TestDir::new();
-    let src = t.path("z.c");
-    std::fs::write(&src, "int zfn(void){return 1;}\n").unwrap();
+    let src = write_file(&t, "z.c", "int zfn(void){return 1;}\n");
     let so = t.path("z.so");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&so)
-        .arg(&src)
-        .args(["-Wl,-z,nodelete,-z,interpose,-z,origin,-z,nodlopen"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    output_ok(
+        driver(&t, "gcc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&so)
+            .arg(&src)
+            .args(["-Wl,-z,nodelete,-z,interpose,-z,origin,-z,nodlopen"]),
+        "gcc/bald",
     );
-    let dyn_out = Command::new(readelf())
-        .args(["-dW"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&dyn_out.stdout);
+    let text = readelf_stdout(&["-dW"], &so);
     for want in ["NODELETE", "NOOPEN", "ORIGIN", "INTERPOSE"] {
         assert!(text.contains(want), "DT_FLAGS_1 is missing {want}:\n{text}");
     }
@@ -556,27 +445,16 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     );
 
     let exe = t.path("z.out");
-    let msrc = t.path("zm.c");
-    std::fs::write(&msrc, "int main(void){return 0;}\n").unwrap();
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
-        .arg("-o")
-        .arg(&exe)
-        .arg(&msrc)
-        .args(["-Wl,-z,stack-size=0x800000"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    let msrc = write_file(&t, "zm.c", "int main(void){return 0;}\n");
+    output_ok(
+        driver(&t, "gcc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&msrc)
+            .args(["-Wl,-z,stack-size=0x800000"]),
+        "gcc/bald",
     );
-    let hdrs = Command::new(readelf())
-        .args(["-lW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let stack = String::from_utf8_lossy(&hdrs.stdout)
+    let stack = readelf_stdout(&["-lW"], &exe)
         .lines()
         .find(|l| l.contains("GNU_STACK"))
         .expect("no PT_GNU_STACK")
@@ -592,11 +470,7 @@ fn z_keywords_reach_the_dynamic_flags_and_the_stack() {
     t2.compile("zz.s", ".globl _start\n_start:\n ret\n", &[]);
     let (_, out) = t2.link(&["-z", "bogus-keyword"]);
     assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("unknown -z option: bogus-keyword"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_stderr_has(&out, "unknown -z option: bogus-keyword");
 }
 
 /// `--orphan-handling` reports a section the script never named — the check
@@ -613,39 +487,25 @@ fn orphan_handling_reports_sections_the_script_did_not_name() {
          void _start(void){ __asm__ volatile(\"mov $60,%eax; xor %edi,%edi; syscall\"); }\n",
         &["-fno-pic", "-fno-asynchronous-unwind-tables"],
     );
-    let script = t.path("o.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "o.ld",
         "SECTIONS {\n  . = 0x400000;\n  .text : { *(.text*) }\n  .data : { *(.data*) }\n}\n",
-    )
-    .unwrap();
+    );
     let sc = script.to_str().unwrap().to_string();
 
     let (_, out) = t.link(&["-T", &sc, "--orphan-handling=warn"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    assert!(stderr.contains("orphan section `.weird'"), "{stderr}");
+    assert_success(&out);
+    assert_stderr_has(&out, "orphan section `.weird'");
 
     let (_, out) = t.link(&["-T", &sc, "--orphan-handling=error"]);
     assert!(!out.status.success(), "error mode must fail the link");
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("error[invalid-invocation]"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("orphan section `.weird'"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_stderr_has(&out, "error[invalid-invocation]");
+    assert_stderr_has(&out, "orphan section `.weird'");
 
     // Silent by default, which is what every ordinary link expects.
     let (_, out) = t.link(&["-T", &sc]);
-    assert!(out.status.success());
+    assert_success(&out);
     assert!(
         !String::from_utf8_lossy(&out.stderr).contains("orphan"),
         "{}",
@@ -746,11 +606,7 @@ void _start(void) {
         .args(&t.objects)
         .output()
         .expect("run bald");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     let report = String::from_utf8_lossy(&out.stdout);
     assert!(report.contains("live symbol: middle"), "{report}");
     assert!(report.contains("referenced by"), "{report}");
@@ -771,12 +627,11 @@ fn dependent_libraries_are_added_to_the_link() {
         return;
     }
     let t = TestDir::new();
-    let src = t.path("dep.c");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "dep.c",
         "#pragma comment(lib, \"m\")\n#include <math.h>\n#include <stdio.h>\n         int main(void){ double v = sqrt(16.0); printf(\"%.0f\\n\", v);\n         return v == 4.0 ? 0 : 1; }\n",
-    )
-    .expect("write");
+    );
     let obj = t.path("dep.o");
     let cc = Command::new("clang")
         .args(["-c", "-o"])
@@ -784,14 +639,7 @@ fn dependent_libraries_are_added_to_the_link() {
         .arg(&src)
         .output();
     let has_section = match &cc {
-        Ok(out) if out.status.success() => {
-            let sections = Command::new(readelf())
-                .args(["-S", "-W"])
-                .arg(&obj)
-                .output()
-                .expect("readelf");
-            String::from_utf8_lossy(&sections.stdout).contains(".deplibs")
-        }
+        Ok(out) if out.status.success() => readelf_stdout(&["-S", "-W"], &obj).contains(".deplibs"),
         _ => false,
     };
     if !has_section {
@@ -822,27 +670,15 @@ fn dependent_libraries_are_added_to_the_link() {
             .expect("run bald")
     };
     let out = link(&[], "with-deplibs");
-    assert!(
-        out.status.success(),
-        "bald failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     let exe = t.path("with-deplibs");
     let ran = run(&exe);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "4\n");
     assert_eq!(ran.status.code(), Some(0));
     // The library the object asked for is in the output's dependencies, and
     // nothing on the command line put it there.
-    let dynamic = Command::new(readelf())
-        .args(["-d", "-W"])
-        .arg(&exe)
-        .output()
-        .expect("readelf");
-    assert!(
-        String::from_utf8_lossy(&dynamic.stdout).contains("libm.so"),
-        "{}",
-        String::from_utf8_lossy(&dynamic.stdout)
-    );
+    let dynamic = readelf_stdout(&["-d", "-W"], &exe);
+    assert!(dynamic.contains("libm.so"), "{dynamic}");
     // Nothing is said about it: obeying a request is not a warning.
     assert!(
         !String::from_utf8_lossy(&out.stderr).contains("deplibs"),
@@ -855,21 +691,11 @@ fn dependent_libraries_are_added_to_the_link() {
     // the option is what added it.
     let out = link(&["--no-dependent-libraries"], "without-deplibs");
     assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("sqrt"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_stderr_has(&out, "sqrt");
 }
 
-/// The claim this project makes about its command line: no option any of the
-/// three reference linkers documents is met with "unknown flag". Every
-/// option in their `--help` output is either implemented, accepted because it
-/// describes what bald already does, or refused BY NAME with a reason.
-///
-/// The test walks their help text, so it guards the one-dash/two-dash tables
-/// too: moving a name into the wrong list turns a working option into an
-/// unknown one, which is exactly what this catches.
+/// No option in the `--help` of ld, gold or lld is an "unknown flag" to bald:
+/// each is implemented, accepted as a no-op, or refused by name.
 #[test]
 fn no_documented_option_of_another_linker_is_an_unknown_flag() {
     let mut checked = 0;
@@ -922,12 +748,11 @@ fn no_gnu_unique_writes_plain_globals() {
         return;
     }
     let mut t = TestDir::new();
-    let src = t.path("uniq.cc");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "uniq.cc",
         "template <typename T> struct S { static int counter; };\n         template <typename T> int S<T>::counter = 7;\n         int get(){ return S<int>::counter; }\n",
-    )
-    .expect("write");
+    );
     let obj = t.path("uniq.o");
     let cc = Command::new("c++")
         .args(["-fPIC", "-c", "-o"])
@@ -940,12 +765,7 @@ fn no_gnu_unique_writes_plain_globals() {
         return;
     }
     let unique_count = |path: &Path| -> usize {
-        let out = Command::new(readelf())
-            .args(["-s", "-W"])
-            .arg(path)
-            .output()
-            .expect("readelf");
-        String::from_utf8_lossy(&out.stdout)
+        readelf_stdout(&["-s", "-W"], path)
             .lines()
             .filter(|l| l.contains("UNIQUE"))
             .count()
@@ -958,11 +778,7 @@ fn no_gnu_unique_writes_plain_globals() {
     t.objects.push(obj);
     let kept = t.path("kept.so");
     let (_, out) = t.link(&["-shared", "-o", kept.to_str().unwrap()]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert!(unique_count(&kept) > 0, "the default must keep them");
     let dropped = t.path("dropped.so");
     let (_, out) = t.link(&[
@@ -971,11 +787,7 @@ fn no_gnu_unique_writes_plain_globals() {
         "-o",
         dropped.to_str().unwrap(),
     ]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     assert_eq!(unique_count(&dropped), 0);
 }
 
@@ -1069,22 +881,8 @@ fn android_relr_tags_are_androids_numbers() {
     source.push_str("int *table[] = {&a,&b,&c,&d,&e,&f,&g,&h};\n");
     source.push_str("int *table2[] = {&a,&b,&c,&d,&e,&f,&g,&h};\n");
     t.compile("relr.c", &source, &["-fPIC"]);
-    let dynamic = |path: &Path| -> String {
-        let out = Command::new(readelf())
-            .args(["-d", "-W"])
-            .arg(path)
-            .output()
-            .expect("readelf");
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
-    let sections = |path: &Path| -> String {
-        let out = Command::new(readelf())
-            .args(["-S", "-W"])
-            .arg(path)
-            .output()
-            .expect("readelf");
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
+    let dynamic = |path: &Path| readelf_stdout(&["-d", "-W"], path);
+    let sections = |path: &Path| readelf_stdout(&["-S", "-W"], path);
     // RELR needs a loader that supports it, which bald checks for by looking
     // for glibc's marker version; link against the system libc so the
     // ordinary path is taken.
@@ -1102,11 +900,7 @@ fn android_relr_tags_are_androids_numbers() {
         "-o",
         generic.to_str().unwrap(),
     ]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     if !sections(&generic).contains(".relr.dyn") {
         eprintln!("note: this libc does not advertise RELR support, skipping");
         return;
@@ -1126,11 +920,7 @@ fn android_relr_tags_are_androids_numbers() {
         "-o",
         android.to_str().unwrap(),
     ]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     let dyn_text = dynamic(&android);
     assert!(!dyn_text.contains("(RELR)"), "{dyn_text}");
     for tag in ["6fffe000", "6fffe001", "6fffe003"] {
