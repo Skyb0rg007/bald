@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{available, readelf};
 
 const RT_H: &str = r#"
 typedef unsigned int u32;
@@ -487,14 +487,7 @@ const MOLD: &str = "/dev/shm/bald-mold-attribution-build/release/mold";
 const ARM_GCC: &str = "arm-linux-gnueabihf-gcc";
 
 fn arm_gcc() -> bool {
-    available(ARM_GCC, "--version")
-}
-
-fn available(tool: &str, arg: &str) -> bool {
-    Command::new(tool)
-        .arg(arg)
-        .output()
-        .is_ok_and(|output| output.status.success())
+    available(ARM_GCC)
 }
 
 impl Variant {
@@ -504,10 +497,10 @@ impl Variant {
     /// Both compilers, the objdump that reads the target, and the
     /// little-endian twin's qemu: what every test here needs.
     fn usable(&self) -> bool {
-        let ok = available(self.cc[0], "--version")
-            && available(self.objdump, "--version")
-            && available(self.qemu_le, "--version")
-            && available(readelf(), "--version");
+        let ok = available(self.cc[0])
+            && available(self.objdump)
+            && available(self.qemu_le)
+            && available(readelf());
         if !ok {
             eprintln!("skipping {}: compiler, objdump or qemu missing", self.name);
         }
@@ -515,7 +508,7 @@ impl Variant {
     }
     /// The emulator that runs the big-endian image, if the host has it.
     fn qemu(&self) -> Option<&'static str> {
-        self.qemu.filter(|qemu| available(qemu, "--version"))
+        self.qemu.filter(|qemu| available(qemu))
     }
 }
 
@@ -1039,7 +1032,7 @@ fn relocatable_output_links_again() {
         assert_twins(v, &combined[0].1, &combined[1].1);
         // GNU ld reads bald's big-endian relocatable output too.
         if let (Some(ld), Some(qemu)) = (v.gnu_ld, v.qemu())
-            && available(ld[0], "--version")
+            && available(ld[0])
         {
             let exe = t.path("gnu-again");
             let out = Command::new(ld[0])
@@ -1197,7 +1190,7 @@ fn shared_libraries_and_their_users_match_mold() {
         assert_twins(v, &be.2, &le.2);
         // GNU ld's view of the same library, where it links this target.
         if let Some(ld) = v.gnu_ld
-            && available(ld[0], "--version")
+            && available(ld[0])
         {
             let lib = t.path("lib-be.o");
             let gnu = t.path("gnu.so");

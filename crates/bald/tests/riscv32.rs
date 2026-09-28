@@ -17,7 +17,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::{available, readelf};
 
 const RT_H: &str = r#"
 typedef unsigned int u32;
@@ -175,13 +175,6 @@ const TLS_DESC_C: &str = "extern __thread int tls_desc_var;\n\
                           int get_desc(void) { return tls_desc_var; }\n\
                           int *addr_desc(void) { return &tls_desc_var; }\n";
 
-fn available(tool: &str, arg: &str) -> bool {
-    Command::new(tool)
-        .arg(arg)
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
 /// Can this host compile RV32 (clang's RISC-V backend, including TLS
 /// descriptors)? Running the output additionally needs qemu.
 fn compiler() -> bool {
@@ -205,16 +198,16 @@ fn compiler() -> bool {
                 .arg(&src)
                 .output()
                 .is_ok_and(|output| output.status.success())
-            && available(readelf(), "--version")
+            && available(readelf())
     })
 }
 
 fn qemu() -> bool {
-    available("qemu-riscv32-static", "--version")
+    available("qemu-riscv32-static")
 }
 
 fn lld() -> bool {
-    available("ld.lld", "--version")
+    available("ld.lld")
 }
 
 struct T {
@@ -303,6 +296,16 @@ impl T {
             String::from_utf8_lossy(&o.stderr)
         );
         self.path(out)
+    }
+    /// A stand-in C library, linked by ld.lld, that provides `__tls_get_addr`.
+    fn tls_libc(&self, target: (&str, &str)) -> PathBuf {
+        let libc = self.cc(
+            "libc",
+            "void *__tls_get_addr(void *ti) { return ti; }",
+            target,
+            &["-fPIC"],
+        );
+        self.lld_ok(&["-shared", "-soname", "libc.so"], &[libc], "libc.so")
     }
     fn lld_ok(&self, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
         let o = Command::new("ld.lld")
@@ -590,13 +593,7 @@ fn shared_library_matches_lld() {
             &["-fPIC"]
         };
         let lib = vec![t.cc("lib", LIB_C, target, dialect)];
-        let libc = t.cc(
-            "libc",
-            "void *__tls_get_addr(void *ti) { return ti; }",
-            target,
-            &["-fPIC"],
-        );
-        let libc = t.lld_ok(&["-shared", "-soname", "libc.so"], &[libc], "libc.so");
+        let libc = t.tls_libc(target);
         let inputs = [lib, vec![libc]].concat();
         let ours = t.bald_ok(&["-shared", "-soname", "libt.so"], &inputs, "bald.so");
         let theirs = t.lld_ok(&["-shared", "-soname", "libt.so"], &inputs, "lld.so");
@@ -640,13 +637,7 @@ fn dynamic_executable_plt_and_tls() {
     let t = T::new();
     let target = ("rv32gc", "ilp32d");
     let lib = t.cc("lib", LIB_C, target, &["-fPIC"]);
-    let libc = t.cc(
-        "libc",
-        "void *__tls_get_addr(void *ti) { return ti; }",
-        target,
-        &["-fPIC"],
-    );
-    let libc = t.lld_ok(&["-shared", "-soname", "libc.so"], &[libc], "libc.so");
+    let libc = t.tls_libc(target);
     let so = t.bald_ok(&["-shared", "-soname", "libt.so"], &[lib, libc], "libt.so");
     let interp = ["-dynamic-linker", "/lib/ld-linux-riscv32-ilp32d.so.1"];
     let app = t.cc("app", APP_C, target, &["-fno-pic"]);
