@@ -1,7 +1,18 @@
 //! Mach-O backend tests: core.
 
+use bald_test_support_macho::image::*;
 use bald_test_support_macho::macho::*;
-use std::{path::Path, process::Command};
+use std::process::Command;
+
+const STATIC_PROGRAM: &str =
+    "int g=5; static int sq(int x){return x*x;} int _start(void){return sq(6)+g;}";
+
+/// The address llvm-objdump annotates at the end of a disassembly line.
+fn trailing_address(line: &str) -> Option<u64> {
+    line.rsplit("0x")
+        .next()
+        .and_then(|s| u64::from_str_radix(s.trim(), 16).ok())
+}
 
 #[test]
 fn arm64_static_headers_and_symbols() {
@@ -10,35 +21,13 @@ fn arm64_static_headers_and_symbols() {
         return;
     }
     let t = Md::new();
-    let o = t.cc(
-        "p.c",
-        "int g=5; static int sq(int x){return x*x;} int _start(void){return sq(6)+g;}",
-    );
-    let (exe, out) = t.link(&[&o], &["-static"]);
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let o = t.cc("p.c", STATIC_PROGRAM);
+    let exe = t.link_ok(&[&o], &["-static"]);
 
-    // Header parses as an arm64 PIE executable.
-    // `-h` prints the SECTION table, whose names are unqualified (`__text`);
-    // segment names live in the load commands, so `__TEXT` is asserted on
-    // --all-headers below. Checking for `__TEXT` here matched no llvm-objdump
-    // this test was ever run against.
-    let hdr = llvm_tool("llvm-objdump")
-        .args(["--macho", "-h"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let h = String::from_utf8_lossy(&hdr.stdout);
+    // `-h` lists sections; segment names are in the load commands.
+    let h = objdump(&["--macho", "-h"], &exe);
     assert!(h.contains("__text"), "no __text section:\n{h}");
-    let all = llvm_tool("llvm-objdump")
-        .args(["--macho", "--all-headers"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let a = String::from_utf8_lossy(&all.stdout);
+    let a = objdump(&["--macho", "--all-headers"], &exe);
     assert!(a.contains("__TEXT"), "no __TEXT segment:\n{a}");
     assert!(a.contains("EXECUTE"), "not MH_EXECUTE:\n{a}");
     assert!(
@@ -50,7 +39,6 @@ fn arm64_static_headers_and_symbols() {
         "objdump reported errors:\n{a}"
     );
 
-    // Symbols present with sane addresses.
     let n = nm(&exe);
     assert!(n.contains("__start"), "no _start:\n{n}");
     assert!(n.contains("_g"), "no _g:\n{n}");
@@ -63,30 +51,16 @@ fn arm64_branch_and_page_relocations_resolve() {
         return;
     }
     let t = Md::new();
-    let o = t.cc(
-        "p.c",
-        "int g=5; static int sq(int x){return x*x;} int _start(void){return sq(6)+g;}",
-    );
-    let (exe, out) = t.link(&[&o], &["-static"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let o = t.cc("p.c", STATIC_PROGRAM);
+    let exe = t.link_ok(&[&o], &["-static"]);
 
+    // A resolved BRANCH26 targets a 4-aligned address inside __text.
     let disasm = objdump_d(&exe);
-
-    // The BL must target a 4-aligned address inside __text (the `sq` helper):
-    // a resolved BRANCH26, not the unrelocated zero displacement.
     let bl = disasm
         .lines()
         .find(|l| l.contains("\tbl\t"))
         .expect("no bl instruction");
-    let target = bl
-        .rsplit("0x")
-        .next()
-        .and_then(|s| u64::from_str_radix(s.trim(), 16).ok())
-        .expect("bl target parse");
+    let target = trailing_address(bl).expect("bl target parse");
     assert!(target >= 0x1_0000_0000, "bl target not relocated: {bl}");
     assert_eq!(target & 3, 0, "bl target not instruction-aligned: {bl}");
 }
@@ -99,26 +73,15 @@ fn arm64_adrp_targets_data_page() {
     }
     let t = Md::new();
     let o = t.cc("p.c", "int g=5; int _start(void){return g;}");
-    let (exe, out) = t.link(&[&o], &["-static"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let exe = t.link_ok(&[&o], &["-static"]);
 
     let disasm = objdump_d(&exe);
     let g_addr = sym_addr(&exe, "_g");
-    // llvm-objdump annotates the resolved adrp target as "; 0x...."; it must be
-    // the page containing _g.
     let adrp = disasm
         .lines()
         .find(|l| l.contains("\tadrp\t"))
         .expect("no adrp");
-    let annotated = adrp
-        .rsplit("0x")
-        .next()
-        .and_then(|s| u64::from_str_radix(s.trim(), 16).ok())
-        .expect("adrp annotation");
+    let annotated = trailing_address(adrp).expect("adrp annotation");
     assert_eq!(
         annotated,
         g_addr & !0xfff,
@@ -138,62 +101,39 @@ fn dylib_exports_and_rebase() {
         "int libglobal=42; long *selfptr=(long*)&libglobal; \
          int libfunc(int x){return x+libglobal;} int libfunc2(int x){return libfunc(x)*2;}",
     );
-    let (dylib, out) = t.link_to(
-        "libfoo.dylib",
-        &[&o],
-        &["-dylib", "-install_name", "/usr/lib/libfoo.dylib"],
-    );
-    assert!(
-        out.status.success(),
-        "bald -dylib: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let dylib = t.dylib_ok("libfoo.dylib", &[&o]);
 
-    // Parses as a dynamic library.
     let headers = file_headers(&dylib);
     assert!(
         headers.contains("DynamicLibrary") || headers.contains("DYLIB"),
         "not a dylib:\n{headers}"
     );
 
-    // Every defined external symbol appears in the export trie.
     let e = exports_text(&dylib);
     for sym in ["_libglobal", "_libfunc", "_libfunc2", "_selfptr"] {
         assert!(e.contains(sym), "export {sym} missing:\n{e}");
     }
 
-    // The internal pointer `selfptr` must appear as a rebase.
+    // The internal pointer `selfptr` is rebased; dyld_info says "rebase", the
+    // classic dump "pointer".
     let r = fixups_text(&dylib);
-    // "pointer" is how the classic dump spells a rebase row; dyld_info says
-    // "rebase". Accept either, since the fact under test is that the internal
-    // pointer is fixed up at all, not which encoder recorded it.
     assert!(
         r.contains("__DATA") && (r.contains("rebase") || r.contains("pointer")),
         "no rebase for selfptr:\n{r}"
     );
 }
 
+/// ld64.lld must resolve an import from bald's dylib and record its install
+/// name as a dependency.
 #[test]
 fn dylib_is_consumable_by_ld64() {
-    // The strongest check available without a macOS host: the real Apple
-    // linker (ld64.lld) must accept bald's dylib — read its export trie to
-    // resolve an imported symbol and record its install name as a dependency.
     if !have_tools() || !have_ld64() {
         eprintln!("skipping: arm64 toolchain or ld64.lld unavailable");
         return;
     }
     let t = Md::new();
     let lib = t.cc("lib.c", "int libfunc(int x){return x+1;}");
-    let (dylib, out) = t.link_to(
-        "libfoo.dylib",
-        &[&lib],
-        &["-dylib", "-install_name", "/usr/lib/libfoo.dylib"],
-    );
-    assert!(
-        out.status.success(),
-        "bald -dylib: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let dylib = t.dylib_ok("libfoo.dylib", &[&lib]);
 
     let client = t.cc(
         "client.c",
@@ -223,69 +163,41 @@ fn dylib_is_consumable_by_ld64() {
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
-    // ld64 must not report our exported symbol as undefined.
     assert!(
         !err.contains("undefined symbol: _libfunc"),
         "ld64 could not resolve _libfunc from bald's dylib:\n{err}"
     );
     assert!(client_dylib.exists(), "ld64 produced no output:\n{err}");
 
-    // And it must have recorded bald's install name as a load dependency.
-    let p = llvm_tool("llvm-objdump")
-        .args(["--macho", "-p"])
-        .arg(&client_dylib)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&p.stdout);
+    let text = objdump(&["--macho", "-p"], &client_dylib);
     assert!(
         text.contains("/usr/lib/libfoo.dylib"),
         "bald's install_name not recorded by ld64:\n{text}"
     );
 }
 
+/// A call (stub, GOT slot, bind) and a data read (GOT load, bind) from a
+/// bald-built dylib.
 #[test]
 fn dynamic_executable_imports_from_dylib() {
-    // Build a dylib with bald, then link an executable against it that both
-    // calls a function (→ stub → GOT slot → bind) and reads a data symbol
-    // (→ GOT load → bind). Verify the whole import machinery structurally.
     if !have_tools() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
     }
     let t = Md::new();
     let lib = t.cc("lib.c", "int libfunc(int x){return x+10;} int libdata=77;");
-    let (dylib, out) = t.link_to(
-        "libfoo.dylib",
-        &[&lib],
-        &["-dylib", "-install_name", "/usr/lib/libfoo.dylib"],
-    );
-    assert!(
-        out.status.success(),
-        "bald -dylib: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let dylib = t.dylib_ok("libfoo.dylib", &[&lib]);
 
     let main = t.cc(
         "main.c",
         "extern int libfunc(int); extern int libdata; int main(void){return libfunc(5)+libdata;}",
     );
-    let (exe, out) = t.link(&[&main, &dylib], &[]);
-    assert!(
-        out.status.success(),
-        "bald exe: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let exe = t.link_ok(&[&main, &dylib], &[]);
 
     // An LLVM Mach-O header reader must parse it cleanly.
-    let _headers = file_headers(&exe);
+    file_headers(&exe);
 
-    // Load commands: dyld, LC_MAIN, and the dylib dependency.
-    let p = llvm_tool("llvm-objdump")
-        .args(["--macho", "-p"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let pt = String::from_utf8_lossy(&p.stdout);
+    let pt = objdump(&["--macho", "-p"], &exe);
     assert!(pt.contains("LC_MAIN"), "no LC_MAIN:\n{pt}");
     assert!(pt.contains("/usr/lib/dyld"), "no LC_LOAD_DYLINKER:\n{pt}");
     assert!(
@@ -293,7 +205,6 @@ fn dynamic_executable_imports_from_dylib() {
         "no LC_LOAD_DYLIB:\n{pt}"
     );
 
-    // Bind table: both imports bound from libfoo.
     let bt = fixups_text(&exe);
     assert!(
         bt.contains("_libfunc") && bt.contains("_libdata"),
@@ -304,25 +215,14 @@ fn dynamic_executable_imports_from_dylib() {
         "bind not attributed to libfoo:\n{bt}"
     );
 
-    // The call must be routed through a stub (llvm-objdump annotates it).
-    let d = llvm_tool("llvm-objdump")
-        .args(["--macho", "-d"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let dt = String::from_utf8_lossy(&d.stdout);
+    let dt = objdump(&["--macho", "-d"], &exe);
     assert!(
         dt.contains("symbol stub for: _libfunc"),
         "call not routed via stub:\n{dt}"
     );
 
-    // The stub itself: adrp/ldr/br through the GOT (llvm-objdump resolves it).
-    let ds = llvm_tool("llvm-objdump")
-        .args(["--macho", "-d", "--section", "__TEXT,__stubs"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let dst = String::from_utf8_lossy(&ds.stdout);
+    // The stub itself: adrp/ldr/br through the GOT.
+    let dst = objdump(&["--macho", "-d", "--section", "__TEXT,__stubs"], &exe);
     assert!(
         dst.contains("adrp") && dst.contains("br\tx16"),
         "stub body wrong:\n{dst}"
@@ -331,8 +231,6 @@ fn dynamic_executable_imports_from_dylib() {
 
 #[test]
 fn unwind_info_generated_from_compact_unwind() {
-    // The linker consumes __compact_unwind and emits __unwind_info; llvm's
-    // unwind-info dumper validates the format.
     if !have_tools() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
@@ -342,23 +240,9 @@ fn unwind_info_generated_from_compact_unwind() {
         "u.c",
         "int a(int x){return x+1;} int b(int x){int s=0;for(int i=0;i<x;i++)s+=i;return s;} int c(int x){return x*x;}",
     );
-    let (dylib, out) = t.link_to(
-        "libu.dylib",
-        &[&o],
-        &["-dylib", "-install_name", "/usr/lib/libu.dylib"],
-    );
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let dylib = t.dylib_ok("libu.dylib", &[&o]);
 
-    let ui = llvm_tool("llvm-objdump")
-        .args(["--macho", "--unwind-info"])
-        .arg(&dylib)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&ui.stdout);
+    let text = objdump(&["--macho", "--unwind-info"], &dylib);
     assert!(
         text.contains("Contents of __unwind_info section"),
         "no __unwind_info:\n{text}"
@@ -367,7 +251,6 @@ fn unwind_info_generated_from_compact_unwind() {
         text.contains("Version:") && text.contains("Second level index"),
         "malformed:\n{text}"
     );
-    // Three functions ⇒ at least three second-level entries.
     let entries = text.matches("function offset=").count();
     assert!(
         entries >= 3,
@@ -385,47 +268,31 @@ fn platform_version_reaches_final_and_relocatable_load_commands() {
     let object = t.cc("platform.c", "int platform_symbol(void) { return 7; }");
     let requested = ["-platform_version", "ios-simulator", "17.2", "18.1.3"];
 
-    let read_build_version = |path: &Path| -> Option<(u32, u32, u32)> {
-        let data = std::fs::read(path).unwrap();
-        let ncmds = u32::from_le_bytes(data[16..20].try_into().unwrap()) as usize;
-        let mut at = 32usize;
-        for _ in 0..ncmds {
-            let cmd = u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
-            let size = u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
-            if cmd == 0x32 {
-                return Some((
-                    u32::from_le_bytes(data[at + 8..at + 12].try_into().unwrap()),
-                    u32::from_le_bytes(data[at + 12..at + 16].try_into().unwrap()),
-                    u32::from_le_bytes(data[at + 16..at + 20].try_into().unwrap()),
-                ));
-            }
-            at += size;
-        }
-        None
-    };
-
-    for (name, mode) in [
-        ("platform.dylib", vec!["-dylib"]),
-        ("platform.partial.o", vec!["-r"]),
-    ] {
-        let flags: Vec<&str> = mode.into_iter().chain(requested).collect();
-        let (output, result) = t.link_to(name, &[&object], &flags);
-        assert!(
-            result.status.success(),
-            "bald: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+    for (name, mode) in [("platform.dylib", "-dylib"), ("platform.partial.o", "-r")] {
+        let flags: Vec<&str> = std::iter::once(mode).chain(requested).collect();
+        let output = t.link_to_ok(name, &[&object], &flags);
+        let data = std::fs::read(&output).unwrap();
+        let build_version = load_commands(&data)
+            .into_iter()
+            .find(|c| c.cmd == LC_BUILD_VERSION)
+            .map(|c| {
+                (
+                    le32(&data, c.offset + 8),
+                    le32(&data, c.offset + 12),
+                    le32(&data, c.offset + 16),
+                )
+            });
         assert_eq!(
-            read_build_version(&output),
+            build_version,
             Some((7, (17 << 16) | (2 << 8), (18 << 16) | (1 << 8) | 3))
         );
     }
 }
 
+/// The import machinery on x86-64: a jmpq-*GOT(%rip) stub and a RIP-relative
+/// GOT load.
 #[test]
 fn x86_64_dynamic_executable_imports_from_dylib() {
-    // The same import machinery on x86-64: a call routes through a
-    // jmpq-*GOT(%rip) stub and a data symbol through a RIP-relative GOT load.
     if !have_tools() {
         eprintln!("skipping: cross toolchain unavailable");
         return;
@@ -436,48 +303,27 @@ fn x86_64_dynamic_executable_imports_from_dylib() {
         "impl.c",
         "int lib_add(int a,int b){return a+b;} int lib_val=30;",
     );
-    let (dylib, out) = t.link_to(
-        "libimpl.dylib",
-        &[&lib],
-        &["-dylib", "-install_name", "/usr/lib/libimpl.dylib"],
-    );
-    assert!(
-        out.status.success(),
-        "bald x86_64 -dylib: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let dylib = t.dylib_ok("libimpl.dylib", &[&lib]);
 
     let main = t.cc_for(
         "x86_64-apple-macos11",
         "main.c",
         "extern int lib_add(int,int); extern int lib_val; int main(void){return lib_add(2,3)+lib_val;}",
     );
-    let (exe, out) = t.link(&[&main, &dylib], &[]);
-    assert!(
-        out.status.success(),
-        "bald x86_64 exe: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let exe = t.link_ok(&[&main, &dylib], &[]);
 
-    // It is an x86-64 Mach-O.
     let headers = file_headers(&exe);
     assert!(
         headers.contains("x86-64") || headers.contains("X86_64"),
         "not x86-64:\n{headers}",
     );
 
-    // Binds attributed to the dylib; the call routes through a stub.
     let bt = fixups_text(&exe);
     assert!(
         bt.contains("_lib_add") && bt.contains("_lib_val") && bt.contains("libimpl"),
         "binds:\n{bt}"
     );
-    let d = llvm_tool("llvm-objdump")
-        .args(["--macho", "-d"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let dt = String::from_utf8_lossy(&d.stdout);
+    let dt = objdump(&["--macho", "-d"], &exe);
     assert!(
         dt.contains("symbol stub for: _lib_add"),
         "call not via stub:\n{dt}"
@@ -487,8 +333,6 @@ fn x86_64_dynamic_executable_imports_from_dylib() {
 
 #[test]
 fn dylib_imports_from_another_dylib() {
-    // A dylib may reference symbols defined in another dylib: bald must emit
-    // the LC_LOAD_DYLIB dependency and a bind for the imported symbol.
     if !have_tools() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
@@ -498,41 +342,17 @@ fn dylib_imports_from_another_dylib() {
         "base.c",
         "int base_fn(int x){return x+100;} int base_val=7;",
     );
-    let (basedylib, out) = t.link_to(
-        "libbase.dylib",
-        &[&base],
-        &["-dylib", "-install_name", "/usr/lib/libbase.dylib"],
-    );
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let basedylib = t.dylib_ok("libbase.dylib", &[&base]);
 
     let mid = t.cc(
         "mid.c",
         "extern int base_fn(int); extern int base_val; \
          int mid_fn(int x){return base_fn(x)+base_val;}",
     );
-    let (middylib, out) = t.link_to(
-        "libmid.dylib",
-        &[&mid, &basedylib],
-        &["-dylib", "-install_name", "/usr/lib/libmid.dylib"],
-    );
-    assert!(
-        out.status.success(),
-        "dylib with imports: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let middylib = t.dylib_ok("libmid.dylib", &[&mid, &basedylib]);
 
-    // The dependency is recorded and the import is bound to it.
-    let p = llvm_tool("llvm-objdump")
-        .args(["--macho", "-p"])
-        .arg(&middylib)
-        .output()
-        .unwrap();
     assert!(
-        String::from_utf8_lossy(&p.stdout).contains("/usr/lib/libbase.dylib"),
+        objdump(&["--macho", "-p"], &middylib).contains("/usr/lib/libbase.dylib"),
         "no LC_LOAD_DYLIB"
     );
     let bt = fixups_text(&middylib);
@@ -542,19 +362,18 @@ fn dylib_imports_from_another_dylib() {
     );
 }
 
+/// The personality of a C++ dylib with try/catch is imported through the
+/// GOT and referenced by the unwind info.
 #[test]
 fn cxx_dylib_with_exceptions_binds_personality() {
-    // A C++ shared library with try/catch: the personality function must be
-    // imported through the GOT and referenced by the unwind info.
     if !have_tools() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
     }
     let t = Md::new();
     // A minimal C++ runtime stub dylib exporting the exact raw symbol names.
-    let rt_s = t.path("rt.s");
-    std::fs::write(
-        &rt_s,
+    let rt_o = t.cc_with(
+        "rt.s",
         ".text\n\
          .globl ___gxx_personality_v0\n___gxx_personality_v0:\n ret\n\
          .globl __Unwind_Resume\n__Unwind_Resume:\n ret\n\
@@ -564,72 +383,19 @@ fn cxx_dylib_with_exceptions_binds_personality() {
          .globl ___cxa_throw\n___cxa_throw:\n ret\n\
          .data\n.globl __ZTVN10__cxxabiv117__class_type_infoE\n\
          __ZTVN10__cxxabiv117__class_type_infoE:\n .quad 0\n",
-    )
-    .unwrap();
-    let rt_o = t.path("rt.o");
-    let ok = Command::new("clang")
-        .args(["-target", "arm64-apple-macos11", "-c"])
-        .arg(&rt_s)
-        .arg("-o")
-        .arg(&rt_o)
-        .output()
-        .unwrap();
-    assert!(
-        ok.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ok.stderr)
+        &[],
     );
-    let (rtdylib, out) = t.link_to(
-        "librt.dylib",
-        &[&rt_o],
-        &["-dylib", "-install_name", "/usr/lib/librt.dylib"],
-    );
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let rtdylib = t.dylib_ok("librt.dylib", &[&rt_o]);
 
-    // The C++ object with a try/catch.
-    let src = t.path("exc.cpp");
-    std::fs::write(
-        &src,
+    let obj = t.cxx_with(
+        "exc.cpp",
         "struct E{}; int risky(int x){if(x<0)throw E{};return x*2;} \
          int safe(int x){try{return risky(x);}catch(E&){return -1;}}",
-    )
-    .unwrap();
-    let obj = src.with_extension("o");
-    let ok = Command::new("clang++")
-        .args(["-target", "arm64-apple-macos11", "-O0", "-c"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        ok.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ok.stderr)
+        &["-O0"],
     );
+    let dylib = t.dylib_ok("libexc.dylib", &[&obj, &rtdylib]);
 
-    let (dylib, out) = t.link_to(
-        "libexc.dylib",
-        &[&obj, &rtdylib],
-        &["-dylib", "-install_name", "/usr/lib/libexc.dylib"],
-    );
-    assert!(
-        out.status.success(),
-        "C++ dylib: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
-    // Unwind info carries a personality; the bind ties it to the runtime.
-    let ui = llvm_tool("llvm-objdump")
-        .args(["--macho", "--unwind-info"])
-        .arg(&dylib)
-        .output()
-        .unwrap();
-    let uit = String::from_utf8_lossy(&ui.stdout);
+    let uit = objdump(&["--macho", "--unwind-info"], &dylib);
     assert!(
         uit.contains("Number of personality functions in array:  0x1"),
         "no personality:\n{uit}"
@@ -641,54 +407,24 @@ fn cxx_dylib_with_exceptions_binds_personality() {
     );
 }
 
+/// A tentative definition (-fcommon) is allocated in __common and exported,
+/// not mistaken for an import.
 #[test]
 fn common_symbols_allocated_in_common() {
-    // A tentative definition (-fcommon) must be allocated in __common and
-    // exported as a real definition — not mistaken for an undefined import.
     if !have_tools() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
     }
     let t = Md::new();
-    let s = t.path("com.c");
-    std::fs::write(
-        &s,
+    let o = t.cc_with(
+        "com.c",
         "int counter;\nint bump(void){return ++counter;}\nint read_c(void){return counter;}\n",
-    )
-    .unwrap();
-    let o = s.with_extension("o");
-    let ok = Command::new("clang")
-        .args(["-target", "arm64-apple-macos11", "-fcommon", "-O1", "-c"])
-        .arg(&s)
-        .arg("-o")
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        ok.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ok.stderr)
+        &["-fcommon", "-O1"],
     );
+    let dylib = t.dylib_ok("libcom.dylib", &[&o]);
 
-    let (dylib, out) = t.link_to(
-        "libcom.dylib",
-        &[&o],
-        &["-dylib", "-install_name", "/usr/lib/libcom.dylib"],
-    );
     assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
-    // Defined in __common and exported; never bound as an import.
-    let h = llvm_tool("llvm-objdump")
-        .args(["--macho", "-h"])
-        .arg(&dylib)
-        .output()
-        .unwrap();
-    assert!(
-        String::from_utf8_lossy(&h.stdout).contains("__common"),
+        objdump(&["--macho", "-h"], &dylib).contains("__common"),
         "no __common section"
     );
     let exports = exports_text(&dylib);
@@ -700,70 +436,31 @@ fn common_symbols_allocated_in_common() {
     );
 }
 
+/// A _Thread_local variable: __thread_data/_vars/_bss, a __thread_ptrs slot
+/// per TLV, a bind to __tlv_bootstrap, and TLVP relocations resolved.
 #[test]
 fn thread_local_variables() {
-    // A _Thread_local variable: the linker must lay out __thread_data/_vars/
-    // _bss, build a __thread_ptrs slot per TLV, bind __tlv_bootstrap, and
-    // resolve TLVP relocations to the pointer table.
     if !have_tools() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
     }
     let t = Md::new();
     // Stub dylib providing dyld's TLV bootstrap thunk.
-    let stub = t.path("tlvstub.s");
-    std::fs::write(
-        &stub,
+    let stub_o = t.cc_with(
+        "tlvstub.s",
         ".text\n.globl __tlv_bootstrap\n__tlv_bootstrap:\n ret\n",
-    )
-    .unwrap();
-    let stub_o = t.path("tlvstub.o");
-    let ok = Command::new("clang")
-        .args(["-target", "arm64-apple-macos11", "-c"])
-        .arg(&stub)
-        .arg("-o")
-        .arg(&stub_o)
-        .output()
-        .unwrap();
-    assert!(
-        ok.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ok.stderr)
+        &[],
     );
-    let (stubdylib, out) = t.link_to(
-        "libtlv.dylib",
-        &[&stub_o],
-        &["-dylib", "-install_name", "/usr/lib/libtlv.dylib"],
-    );
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let stubdylib = t.dylib_ok("libtlv.dylib", &[&stub_o]);
 
     let o = t.cc(
         "tls.c",
         "_Thread_local int tv = 5; _Thread_local int tb; \
          int get(void){return tv;} void set(int x){tv=x; tb=x*2;}",
     );
-    let (dylib, out) = t.link_to(
-        "libtls.dylib",
-        &[&o, &stubdylib],
-        &["-dylib", "-install_name", "/usr/lib/libtls.dylib"],
-    );
-    assert!(
-        out.status.success(),
-        "TLS dylib: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let dylib = t.dylib_ok("libtls.dylib", &[&o, &stubdylib]);
 
-    // The thread-local sections and the pointer table are present.
-    let h = llvm_tool("llvm-objdump")
-        .args(["--macho", "-h"])
-        .arg(&dylib)
-        .output()
-        .unwrap();
-    let ht = String::from_utf8_lossy(&h.stdout);
+    let ht = objdump(&["--macho", "-h"], &dylib);
     for s in [
         "__thread_data",
         "__thread_vars",
@@ -772,62 +469,37 @@ fn thread_local_variables() {
     ] {
         assert!(ht.contains(s), "missing {s}:\n{ht}");
     }
-    // The descriptor thunk binds __tlv_bootstrap.
     let binds = fixups_text(&dylib);
     assert!(binds.contains("__tlv_bootstrap"), "thunk not bound");
     // Access goes through the pointer table then the descriptor thunk.
-    let d = llvm_tool("llvm-objdump")
-        .args(["--macho", "-d"])
-        .arg(&dylib)
-        .output()
-        .unwrap();
-    let dt = String::from_utf8_lossy(&d.stdout);
+    let dt = objdump(&["--macho", "-d"], &dylib);
     assert!(dt.contains("blr"), "no thunk call in TLV access:\n{dt}");
 }
 
+/// The ad-hoc LC_CODE_SIGNATURE is a SuperBlob holding a CodeDirectory whose
+/// codeLimit and page-slot count are self-consistent.
 #[test]
 fn adhoc_code_signature_is_well_formed() {
-    // The arm64 kernel requires a signature; verify bald embeds a structurally
-    // valid ad-hoc LC_CODE_SIGNATURE (SuperBlob + CodeDirectory) whose
-    // codeLimit and page-slot count are self-consistent.
     if !have_tools() {
         eprintln!("skipping: arm64 cross toolchain unavailable");
         return;
     }
     let t = Md::new();
     let o = t.cc("p.c", "int g=5; int _start(void){return g;}");
-    let (exe, out) = t.link(&[&o], &["-static"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let exe = t.link_ok(&[&o], &["-static"]);
     let data = std::fs::read(&exe).unwrap();
 
-    // Walk load commands for LC_CODE_SIGNATURE (0x1d).
-    let ncmds = le32(&data, 16);
-    let mut off = 32usize;
-    let mut sig: Option<(usize, usize)> = None;
-    for _ in 0..ncmds {
-        let cmd = le32(&data, off);
-        let cmdsize = le32(&data, off + 4) as usize;
-        if cmd == 0x1d {
-            sig = Some((
-                le32(&data, off + 8) as usize,
-                le32(&data, off + 12) as usize,
-            ));
-        }
-        off += cmdsize;
-    }
-    let (soff, ssize) = sig.expect("no LC_CODE_SIGNATURE");
+    let sig = load_commands(&data)
+        .into_iter()
+        .rfind(|c| c.cmd == LC_CODE_SIGNATURE)
+        .expect("no LC_CODE_SIGNATURE");
+    let soff = le32(&data, sig.offset + 8) as usize;
+    let ssize = le32(&data, sig.offset + 12) as usize;
     let sb = &data[soff..soff + ssize];
     assert_eq!(be32(sb, 0), 0xfade_0cc0, "SuperBlob magic");
     assert_eq!(be32(sb, 8), 1, "one sub-blob");
-    // SuperBlob: magic(0) length(4) count(8), then count BlobIndex records of
-    // { type, offset } from byte 12 — so index[0].offset is at 16. Reading 20
-    // returned index[1]'s slot, which with one sub-blob is the CodeDirectory's
-    // own magic (0xfade0c02 = 4208856066), used as an offset.
-    let cd_off = be32(sb, 16) as usize; // blob index [0] offset
+    // magic, length, count, then {type, offset} records: index[0].offset.
+    let cd_off = be32(sb, 16) as usize;
     let cd = &sb[cd_off..];
     assert_eq!(be32(cd, 0), 0xfade_0c02, "CodeDirectory magic");
     let flags = be32(cd, 12);
@@ -855,14 +527,8 @@ fn arm64_unsigned_pointer_and_cross_object() {
         "extern long target; long *p=&target; extern int bf(int); int _start(void){return bf(3)+(int)*p;}",
     );
     let b = t.cc("b.c", "long target=99; int bf(int x){return x+1;}");
-    let (exe, out) = t.link(&[&a, &b], &["-static"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let exe = t.link_ok(&[&a, &b], &["-static"]);
 
-    // Cross-object symbols resolved.
     let n = nm(&exe);
     assert!(
         n.contains("_bf") && n.contains("_target") && n.contains("_p"),
@@ -872,17 +538,8 @@ fn arm64_unsigned_pointer_and_cross_object() {
     // The pointer word `p` must hold the linked address of `target`.
     let p_addr = sym_addr(&exe, "_p");
     let target_addr = sym_addr(&exe, "_target");
-    let dump = llvm_tool("llvm-objdump")
-        .args(["--macho", "-s", "--section", "__DATA,__data"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&dump.stdout);
-    // Find the row whose address is p_addr and read its first 8 bytes.
-    //
-    // Match the address NUMERICALLY: llvm-objdump zero-pads it to the
-    // pointer width ("0000000100004000"), so a `starts_with` on the
-    // unpadded "{p_addr:x}" never matched.
+    let text = objdump(&["--macho", "-s", "--section", "__DATA,__data"], &exe);
+    // Rows start with a zero-padded address; compare it numerically.
     let row = text
         .lines()
         .find(|l| {
@@ -892,10 +549,7 @@ fn arm64_unsigned_pointer_and_cross_object() {
                 == Some(p_addr)
         })
         .unwrap_or_else(|| panic!("no data row at {p_addr:x}:\n{text}"));
-    // `--macho -s` prints 32-bit WORDS (each group is a u32 read from the
-    // image and formatted), not a raw byte dump — so the groups are already
-    // host-order values and must NOT be byte-swapped. The earlier
-    // `.swap_bytes()` decoded the byte-dump format that plain `-s` uses.
+    // `--macho -s` prints host-order 32-bit words, not raw bytes.
     let words: Vec<u32> = row
         .split_whitespace()
         .skip(1)
@@ -906,14 +560,11 @@ fn arm64_unsigned_pointer_and_cross_object() {
     assert_eq!(stored, target_addr, "pointer p does not hold &target");
 }
 
+/// Corrupt objects get a clean error: never a panic (exit 101), a signal
+/// (including an abort from a huge allocation), or a hang. The mutations hit
+/// the header's ncmds/sizeofcmds and the load-command words.
 #[test]
 fn macho_malformed_objects_are_rejected_without_crashing() {
-    // The Mach-O parser must reject corrupt input with a clean error, never a
-    // panic (exit 101), a signal (SIGSEGV / SIGABRT — including an abort from a
-    // huge allocation driven by a bogus size), or a hang. Mutations target the
-    // fields a fuzzer found could drive it out of bounds: the header ncmds /
-    // sizeofcmds, load-command words, and section header size/offset/reloc/
-    // alignment fields.
     if !have_tools() {
         eprintln!("skipping: no arm64-apple cross toolchain");
         return;
@@ -938,14 +589,15 @@ fn macho_malformed_objects_are_rejected_without_crashing() {
             variants.push(good[..cut].to_vec());
         }
     }
-    // Blow up ncmds (off 16), sizeofcmds (off 20), and a sweep of 4-byte words
-    // through the load-command region with huge/edge values.
+    let patched = |at: usize, v: u32| {
+        let mut b = good.clone();
+        b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        b
+    };
     let edges: [u32; 6] = [0, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_fff0, 0xffff_ffff];
-    for &off in &[16usize, 20] {
-        for &v in &edges {
-            let mut b = good.clone();
-            b[off..off + 4].copy_from_slice(&v.to_le_bytes());
-            variants.push(b);
+    for off in [16usize, 20] {
+        for v in edges {
+            variants.push(patched(off, v));
         }
     }
     for word in 0..40usize {
@@ -953,10 +605,8 @@ fn macho_malformed_objects_are_rejected_without_crashing() {
         if at + 4 > good.len() {
             break;
         }
-        for &v in &[0xffff_ffffu32, 0x8000_0000, 1] {
-            let mut b = good.clone();
-            b[at..at + 4].copy_from_slice(&v.to_le_bytes());
-            variants.push(b);
+        for v in [0xffff_ffffu32, 0x8000_0000, 1] {
+            variants.push(patched(at, v));
         }
     }
 

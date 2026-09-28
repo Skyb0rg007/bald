@@ -1,5 +1,6 @@
 //! Mach-O backend tests: archives.
 
+use bald_test_support_macho::image::*;
 use bald_test_support_macho::macho::*;
 use std::{path::PathBuf, process::Command};
 

@@ -1,5 +1,6 @@
 //! Mach-O backend tests: runtime.
 
+use bald_test_support_macho::image::*;
 use bald_test_support_macho::macho::*;
 use std::{path::Path, process::Command};
 

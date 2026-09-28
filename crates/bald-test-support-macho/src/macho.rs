@@ -1,8 +1,12 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
+
+/// The target triple these tests compile for unless they say otherwise.
+pub const ARM64: &str = "arm64-apple-macos11";
 
 pub fn llvm_tool(name: &str) -> Command {
     if cfg!(target_os = "macos") {
@@ -18,19 +22,9 @@ pub fn have_arm64_clang() -> bool {
     // The `-` is the input (empty stdin); it must appear exactly once, or
     // clang refuses `-o` with multiple inputs and every Mach-O test skips.
     let clang = Command::new("clang")
-        .args([
-            "-target",
-            "arm64-apple-macos11",
-            "-x",
-            "c",
-            "-c",
-            "-",
-            "-o",
-            "/dev/null",
-        ])
+        .args(["-target", ARM64, "-x", "c", "-c", "-", "-o", "/dev/null"])
         .stdin(std::process::Stdio::null())
         .output();
-    // `.output()` is Ok as long as the process spawned; demand success.
     matches!(clang, Ok(o) if o.status.success())
 }
 
@@ -44,6 +38,19 @@ pub fn have_tools() -> bool {
                     .output()
                     .is_ok_and(|output| output.status.success())
             })
+}
+
+pub fn have_clangxx() -> bool {
+    available("clang++")
+}
+
+/// Panic with `what` and the child's stderr unless it exited successfully.
+pub fn assert_success(out: &Output, what: &str) {
+    assert!(
+        out.status.success(),
+        "{what}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 pub fn file_headers(path: &Path) -> String {
@@ -60,11 +67,7 @@ pub fn file_headers(path: &Path) -> String {
         .arg(path)
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "cannot read Mach-O header:\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_success(&output, "cannot read Mach-O header");
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
@@ -87,63 +90,83 @@ impl Md {
     pub fn path(&self, n: &str) -> PathBuf {
         self.dir.path().join(n)
     }
-    /// Compile C to an arm64 Mach-O object.
+    /// Compile C (or assembly) to an arm64 Mach-O object.
     pub fn cc(&self, name: &str, src: &str) -> PathBuf {
-        self.cc_for("arm64-apple-macos11", name, src)
+        self.cc_for(ARM64, name, src)
     }
     /// Compile C to a Mach-O object for a specific target triple.
-    ///
-    /// `name` MUST carry a source extension clang recognizes. Given a name
-    /// with none, clang classifies the file as a *linker* input, warns
-    /// ("'linker' input unused"), writes no object — and exits 0, so an
-    /// exit-status assertion alone passes while producing nothing. bald then
-    /// receives a path that does not exist, and since format dispatch reads
-    /// the first input's magic, an unopenable file silently routes a Mach-O
-    /// link to the ELF backend. The extension check and the exists check
-    /// below both exist to make that failure loud at its source.
     pub fn cc_for(&self, target: &str, name: &str, src: &str) -> PathBuf {
+        self.compile(&["clang", "-target", target], name, src, &["-O0"])
+    }
+    /// Compile for arm64 with `flags` instead of the default `-O0`.
+    pub fn cc_with(&self, name: &str, src: &str, flags: &[&str]) -> PathBuf {
+        self.compile(&["clang", "-target", ARM64], name, src, flags)
+    }
+    /// Compile C++ for arm64 with `flags`.
+    pub fn cxx_with(&self, name: &str, src: &str, flags: &[&str]) -> PathBuf {
+        self.compile(&["clang++", "-target", ARM64], name, src, flags)
+    }
+    /// Write `src` to `name` and run `compiler flags -c name -o <name>.o`.
+    ///
+    /// `name` must carry a source extension: clang treats anything else as a
+    /// linker input, writes nothing and still exits 0.
+    pub fn compile(&self, compiler: &[&str], name: &str, src: &str, flags: &[&str]) -> PathBuf {
         assert!(
             Path::new(name)
                 .extension()
-                .is_some_and(|e| e == "c" || e == "cpp" || e == "S"),
-            "cc_for({name:?}): source name needs a .c/.cpp/.S extension or clang \
-             treats it as a linker input and emits nothing",
+                .is_some_and(|e| ["c", "cpp", "S", "s", "m"].iter().any(|x| e == *x)),
+            "compile({name:?}): source name needs a source extension",
         );
         let s = self.path(name);
         std::fs::write(&s, src).unwrap();
         let o = s.with_extension("o");
-        let out = Command::new("clang")
-            .args(["-target", target, "-O0", "-c"])
+        let out = Command::new(compiler[0])
+            .args(&compiler[1..])
+            .args(flags)
+            .arg("-c")
             .arg(&s)
             .arg("-o")
             .arg(&o)
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "clang: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_success(&out, compiler[0]);
         assert!(
             o.exists(),
-            "clang exited 0 but wrote no {}: {}",
+            "{} exited 0 but wrote no {}: {}",
+            compiler[0],
             o.display(),
             String::from_utf8_lossy(&out.stderr)
         );
         o
     }
-    pub fn link(&self, objs: &[&Path], extra: &[&str]) -> (PathBuf, std::process::Output) {
+    /// Build a program with the host clang, as a test harness around a link.
+    pub fn host_exe(&self, name: &str, src: &str, flags: &[&str]) -> PathBuf {
+        let s = self.path(name);
+        std::fs::write(&s, src).unwrap();
+        let exe = s.with_extension("");
+        let out = Command::new("clang")
+            .args(flags)
+            .arg(&s)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert_success(&out, "clang");
+        exe
+    }
+    /// `ar rcs name members...`.
+    pub fn archive(&self, name: &str, members: &[&Path]) -> PathBuf {
+        let path = self.path(name);
+        output_ok(Command::new("ar").arg("rcs").arg(&path).args(members), "ar");
+        path
+    }
+    pub fn link(&self, objs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {
         self.link_to("out.exe", objs, extra)
     }
     /// Link a named output (e.g. a .dylib) with extra flags.
-    pub fn link_to(
-        &self,
-        out_name: &str,
-        objs: &[&Path],
-        extra: &[&str],
-    ) -> (PathBuf, std::process::Output) {
+    pub fn link_to(&self, out_name: &str, objs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {
         let out_path = self.path(out_name);
-        let out = Command::new(crate::bald_executable())
+        let out = Command::new(bald_executable())
             .arg("-o")
             .arg(&out_path)
             .args(extra)
@@ -152,14 +175,24 @@ impl Md {
             .unwrap();
         (out_path, out)
     }
+    /// [`Md::link`], asserting that it succeeds.
+    pub fn link_ok(&self, objs: &[&Path], extra: &[&str]) -> PathBuf {
+        self.link_to_ok("out.exe", objs, extra)
+    }
+    /// [`Md::link_to`], asserting that it succeeds.
+    pub fn link_to_ok(&self, out_name: &str, objs: &[&Path], extra: &[&str]) -> PathBuf {
+        let (path, out) = self.link_to(out_name, objs, extra);
+        assert_success(&out, &format!("bald -o {out_name} {extra:?}"));
+        path
+    }
+    /// A dylib installed as `/usr/lib/<name>`.
+    pub fn dylib_ok(&self, name: &str, objs: &[&Path]) -> PathBuf {
+        let install = format!("/usr/lib/{name}");
+        self.link_to_ok(name, objs, &["-dylib", "-install_name", &install])
+    }
 }
 
-/// Can this host actually RUN what we link?
-///
-/// Everything above establishes correctness structurally, because that is
-/// all a Linux host can do. A macOS host can do better: load the image
-/// through dyld and look at what it returns. These tests skip visibly
-/// elsewhere rather than pretending the oracle exists.
+/// Can this host run what we link?
 pub fn can_execute_macho() -> bool {
     cfg!(all(target_os = "macos", target_arch = "aarch64")) && have_arm64_clang()
 }
@@ -174,33 +207,67 @@ pub fn sdk_path() -> Option<String> {
     (o.status.success() && !p.is_empty()).then_some(p)
 }
 
-/// End of the highest-addressed segment: where a well-formed image stops.
-/// Anything past this is bytes no load command accounts for.
-pub fn last_segment_end(data: &[u8]) -> u64 {
-    let le32 = |o: usize| le32(data, o);
-    let le64 = |o: usize| u64::from_le_bytes(data[o..o + 8].try_into().unwrap());
-    let ncmds = le32(16);
-    let mut off = 32usize;
-    let mut end = 0u64;
-    for _ in 0..ncmds {
-        let (cmd, cmdsize) = (le32(off), le32(off + 4) as usize);
-        if cmd == 0x19 {
-            // LC_SEGMENT_64: fileoff at +40, filesize at +48
-            end = end.max(le64(off + 40) + le64(off + 48));
-        }
-        off += cmdsize;
+/// An SDK found through `xcrun`, with the flags that link against libSystem.
+pub struct Sdk {
+    pub path: String,
+    lib_dir: String,
+}
+
+impl Sdk {
+    /// The SDK, if there is one; says nothing when there is not.
+    pub fn probe() -> Option<Sdk> {
+        sdk_path().map(|path| Sdk {
+            lib_dir: format!("{path}/usr/lib"),
+            path,
+        })
     }
-    end
+    /// The SDK, or a skip notice.
+    pub fn find() -> Option<Sdk> {
+        let sdk = Sdk::probe();
+        if sdk.is_none() {
+            eprintln!("skipping: no SDK (xcrun --show-sdk-path)");
+        }
+        sdk
+    }
+    /// `<sdk>/usr/lib`.
+    pub fn lib_dir(&self) -> &str {
+        &self.lib_dir
+    }
+    /// `-lSystem -L <sdk>/usr/lib`.
+    pub fn libs(&self) -> [&str; 3] {
+        ["-lSystem", "-L", &self.lib_dir]
+    }
+    /// `flags` followed by [`Sdk::libs`].
+    pub fn with<'a>(&'a self, flags: &[&'a str]) -> Vec<&'a str> {
+        flags.iter().copied().chain(self.libs()).collect()
+    }
+}
+
+/// The SDK when this host can also run the result; a skip notice otherwise.
+pub fn native_sdk() -> Option<Sdk> {
+    if !can_execute_macho() {
+        eprintln!("skipping: not a macOS arm64 host");
+        return None;
+    }
+    Sdk::find()
+}
+
+/// Run a linked program, capturing its output.
+pub fn run(exe: &Path) -> Output {
+    Command::new(exe)
+        .output()
+        .unwrap_or_else(|e| panic!("cannot run {}: {e}", exe.display()))
+}
+
+/// The exit code of a linked program.
+pub fn exit_code(exe: &Path) -> Option<i32> {
+    run(exe).status.code()
 }
 
 /// Fixups as text, whichever encoding the image uses.
 ///
-/// `llvm-objdump --macho --bind` / `--rebase` only understand the classic
-/// LC_DYLD_INFO opcode streams. With chained fixups — bald's default, as in
-/// ld64 — that information lives in the data and those dumps come back empty.
-/// `dyld_info` reads both, so the assertions below stay true whichever encoder
-/// produced the image. That is the point: they are about what the image MEANS,
-/// not how it was spelled.
+/// `llvm-objdump --bind`/`--rebase` read only the classic opcode streams, so
+/// chained fixups need `dyld_info` or `--chained-fixups`.
 pub fn fixups_text(exe: &Path) -> String {
     if let Ok(o) = Command::new("dyld_info")
         .args(["-fixups"])
@@ -210,17 +277,9 @@ pub fn fixups_text(exe: &Path) -> String {
     {
         return String::from_utf8_lossy(&o.stdout).to_string();
     }
-    // No dyld_info (not a macOS host): fall back to llvm-objdump.
-    // --chained-fixups decodes the default encoding; the classic
-    // --bind/--rebase dumps cover -no_fixup_chains images.
     let mut t = String::new();
     for flag in ["--chained-fixups", "--dyld-info", "--bind", "--rebase"] {
-        let o = llvm_tool("llvm-objdump")
-            .args(["--macho", flag])
-            .arg(exe)
-            .output()
-            .unwrap();
-        t.push_str(&String::from_utf8_lossy(&o.stdout));
+        t.push_str(&objdump(&["--macho", flag], exe));
     }
     t
 }
@@ -235,12 +294,7 @@ pub fn exports_text(exe: &Path) -> String {
     {
         return String::from_utf8_lossy(&o.stdout).to_string();
     }
-    let o = llvm_tool("llvm-objdump")
-        .args(["--macho", "--exports-trie"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&o.stdout).to_string()
+    objdump(&["--macho", "--exports-trie"], exe)
 }
 
 pub fn have_ld64() -> bool {
@@ -255,24 +309,30 @@ pub fn ld64() -> &'static str {
     }
 }
 
-/// Disassembly with raw operands.
-///
-/// `--no-symbolic-operands` matters: objdump prints a symbol name wherever the
-/// image has one, so a resolved branch would read `bl _sq` instead of
-/// `bl 0x1000003a0`. These tests ask whether the relocation was applied,
-/// which is a question about the address, not the symbol table.
-pub fn objdump_d(exe: &Path) -> String {
+/// `llvm-objdump args path`, stdout as text.
+pub fn objdump(args: &[&str], path: &Path) -> String {
     let out = llvm_tool("llvm-objdump")
-        .args(["--macho", "-d", "--no-symbolic-operands"])
-        .arg(exe)
+        .args(args)
+        .arg(path)
         .output()
         .unwrap();
-    String::from_utf8_lossy(&out.stdout).to_string()
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Disassembly with raw operands, so a resolved branch shows its address
+/// rather than a symbol name.
+pub fn objdump_d(exe: &Path) -> String {
+    objdump(&["--macho", "-d", "--no-symbolic-operands"], exe)
+}
+
+/// `llvm-nm args path`, stdout as text.
+pub fn nm_with(args: &[&str], path: &Path) -> String {
+    let out = llvm_tool("llvm-nm").args(args).arg(path).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 pub fn nm(exe: &Path) -> String {
-    let out = llvm_tool("llvm-nm").arg(exe).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).to_string()
+    nm_with(&[], exe)
 }
 
 /// Address of a symbol from `llvm-nm` output.
@@ -288,87 +348,15 @@ pub fn sym_addr(exe: &Path, name: &str) -> u64 {
     panic!("symbol {name} not found in\n{}", nm(exe));
 }
 
-/// Read a little-endian value from `d` at `off`.
-pub fn le32(d: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes(d[off..off + 4].try_into().unwrap())
-}
-
-pub fn be32(d: &[u8], off: usize) -> u32 {
-    u32::from_be_bytes(d[off..off + 4].try_into().unwrap())
+/// Does `nm` list a symbol whose line ends with `suffix` (e.g. `" _main"`)?
+pub fn nm_has(exe: &Path, suffix: &str) -> bool {
+    nm(exe).lines().any(|l| l.trim_end().ends_with(suffix))
 }
 
 /// Build a `.a` from named (source, body) pairs using the host `ar`, which on
-/// macOS writes the BSD format: a `__.SYMDEF` armap and `#1/<len>` long names
-/// whose bytes live at the front of the member body and count toward its size.
+/// macOS writes the BSD format: a `__.SYMDEF` armap and `#1/<len>` long names.
 pub fn make_archive(t: &Md, archive: &str, members: &[(&str, &str)]) -> PathBuf {
     let objs: Vec<PathBuf> = members.iter().map(|(n, src)| t.cc(n, src)).collect();
-    let path = t.path(archive);
-    output_ok(Command::new("ar").arg("rcs").arg(&path).args(&objs), "ar");
-    path
-}
-
-/// Read `len` bytes at a virtual address, following the section table.
-pub fn read_at_vmaddr(d: &[u8], addr: u64, len: usize) -> Option<Vec<u8>> {
-    let ncmds = le32(d, 16) as usize;
-    let mut off = 32usize;
-    for _ in 0..ncmds {
-        let (cmd, sz) = (le32(d, off), le32(d, off + 4) as usize);
-        if cmd == 0x19 {
-            let nsects = le32(d, off + 64) as usize;
-            let mut p = off + 72;
-            for _ in 0..nsects {
-                let a = u64::from_le_bytes(d[p + 32..p + 40].try_into().unwrap());
-                let z = u64::from_le_bytes(d[p + 40..p + 48].try_into().unwrap());
-                let fo = le32(d, p + 48) as usize;
-                // fileoff 0 marks a zerofill section, which has no bytes.
-                if fo != 0 && a <= addr && addr + len as u64 <= a + z {
-                    let s = fo + (addr - a) as usize;
-                    return Some(d[s..s + len].to_vec());
-                }
-                p += 80;
-            }
-        }
-        off += sz;
-    }
-    None
-}
-
-#[derive(Debug)]
-pub struct MachoSection {
-    pub segment: String,
-    pub name: String,
-    pub address: u64,
-    pub size: u64,
-    pub file_offset: u32,
-}
-
-/// Parse an MH_OBJECT and return its file type and sections.
-pub fn macho_sections(data: &[u8]) -> (u32, Vec<MachoSection>) {
-    let name16 = |b: &[u8]| {
-        let end = b.iter().position(|&c| c == 0).unwrap_or(16);
-        String::from_utf8_lossy(&b[..end]).into_owned()
-    };
-    let le64 = |o: usize| u64::from_le_bytes(data[o..o + 8].try_into().unwrap());
-    let filetype = le32(data, 12);
-    let ncmds = le32(data, 16);
-    let mut secs = Vec::new();
-    let mut off = 32usize;
-    for _ in 0..ncmds {
-        let (cmd, cmdsize) = (le32(data, off), le32(data, off + 4) as usize);
-        if cmd == 0x19 {
-            let nsects = le32(data, off + 64) as usize;
-            for i in 0..nsects {
-                let s = off + 72 + i * 80;
-                secs.push(MachoSection {
-                    segment: name16(&data[s + 16..s + 32]),
-                    name: name16(&data[s..s + 16]),
-                    address: le64(s + 32),
-                    size: le64(s + 40),
-                    file_offset: le32(data, s + 48),
-                });
-            }
-        }
-        off += cmdsize;
-    }
-    (filetype, secs)
+    let refs: Vec<&Path> = objs.iter().map(PathBuf::as_path).collect();
+    t.archive(archive, &refs)
 }

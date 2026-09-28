@@ -5,6 +5,7 @@
 //! `-exported_symbol`'s argument as an input, `-macos_version_min` as an
 //! `-m` emulation.
 
+use bald_test_support_macho::image::*;
 use bald_test_support_macho::macho::*;
 
 const MAIN: &str = "int exported_fn(void) { return 42; }
