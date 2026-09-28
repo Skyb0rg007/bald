@@ -12,7 +12,7 @@ use bald_elf::{
 };
 use bald_elf_abi::Rela;
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_types::{GotEntry, GotTarget};
+use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
@@ -70,21 +70,19 @@ pub(super) fn apply_aarch64<const BE: bool>(
             offset.map(|offset| layout.got_addr + offset)
         }
         R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
-            let target = got_target(obj, resolution, target_id)?;
-            Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target)))
+            Some(layout.got_slot(obj, resolution, target_id, GotEntry::TpOff)?)
         }
         R_AARCH64_TLSDESC_ADR_PAGE21
         | R_AARCH64_TLSDESC_LD64_LO12
         | R_AARCH64_TLSDESC_ADD_LO12
         | R_AARCH64_TLSDESC_CALL => {
-            let target = got_target(obj, resolution, target_id)?;
             if layout.shared {
-                Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsDesc(target)))
+                Some(layout.got_slot(obj, resolution, target_id, GotEntry::TlsDesc)?)
             } else if layout.dynamic.as_ref().is_some_and(|dynamic| {
                 bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target_id)
                     .is_some()
             }) {
-                Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(target)))
+                Some(layout.got_slot(obj, resolution, target_id, GotEntry::TpOff)?)
             } else {
                 None
             }
@@ -102,9 +100,7 @@ pub(super) fn apply_aarch64<const BE: bool>(
     {
         let global =
             resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
-        if dynamic.preemptible.contains(&global)
-            && let Some(address) = dynamic.plt_addr(layout.outsecs, global)
-        {
+        if let Some(address) = dynamic.preemptible_plt(layout.outsecs, global) {
             branch_symbol = address as i64;
             branch_addend = 0;
         }
@@ -176,20 +172,16 @@ pub(super) fn apply_i386(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()
         input.job.section.file(),
         SymbolId::from_u32(input.rela.sym()),
     );
+    let slot_of = |entry| {
+        input
+            .layout
+            .got_slot(input.obj, input.resolution, target_id, entry)
+    };
     // The GOT-relative forms name a slot allocated during the scan.
     let got_slot = match input.rtype {
-        R_386_GOT32 | R_386_GOT32X => {
-            let target = got_target(input.obj, input.resolution, target_id)?;
-            Some(input.layout.got_addr + input.layout.got.offset_of(GotEntry::Addr(target)))
-        }
-        R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
-            let target = got_target(input.obj, input.resolution, target_id)?;
-            Some(input.layout.got_addr + input.layout.got.offset_of(GotEntry::TpOff(target)))
-        }
-        R_386_TLS_GD | R_386_TLS_GD_32 => {
-            let target = got_target(input.obj, input.resolution, target_id)?;
-            Some(input.layout.got_addr + input.layout.got.offset_of(GotEntry::TlsIndex(target)))
-        }
+        R_386_GOT32 | R_386_GOT32X => Some(slot_of(GotEntry::Addr)?),
+        R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => Some(slot_of(GotEntry::TpOff)?),
+        R_386_TLS_GD | R_386_TLS_GD_32 => Some(slot_of(GotEntry::TlsIndex)?),
         R_386_TLS_LDM | R_386_TLS_LDM_32 => {
             Some(input.layout.got_addr + input.layout.got.offset_of(GotEntry::TlsLdIndex))
         }
@@ -256,10 +248,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     } = input;
     let err_ctx = |what: &str| reloc_err(obj, rtype, sym_idx, what);
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
-    let slot_of = |entry: fn(GotTarget) -> GotEntry| -> Result<u64> {
-        let target = got_target(obj, resolution, target_id)?;
-        Ok(layout.got_addr + layout.got.offset_of(entry(target)))
-    };
+    let slot_of = |entry| layout.got_slot(obj, resolution, target_id, entry);
     let got_slot = match rtype {
         R_ARM_GOT_PREL | R_ARM_GOT_BREL | R_ARM_TARGET2 => Some(slot_of(GotEntry::Addr)?),
         R_ARM_TLS_GD32 => Some(slot_of(GotEntry::TlsIndex)?),
@@ -296,8 +285,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     if (branch || rtype == bald_elf_arm::R_ARM_PREL31)
         && let Some(dynamic) = shared_dyn
         && let Some(global) = global
-        && dynamic.preemptible.contains(&global)
-        && let Some(address) = dynamic.plt_addr(layout.outsecs, global)
+        && let Some(address) = dynamic.preemptible_plt(layout.outsecs, global)
     {
         s = address as i64;
     }
