@@ -1,11 +1,12 @@
-use bald_wasm_values::values::IndexedValues;
-
 use anyhow::{Result, ensure};
 use bald_wasm_binary::Ref;
+use bald_wasm_dwarf::dwarf;
 use bald_wasm_object::object::*;
 use bald_wasm_partial_types::{Plan, Resolution};
+use bald_wasm_values::values::IndexedValues;
 use hashbrown::HashMap;
 use std::collections::BTreeSet;
+
 fn global_type(object: &Object, symbol: &Symbol) -> u32 {
     if symbol.undefined() {
         let import = &object.globals[symbol.index as usize];
@@ -85,22 +86,16 @@ pub fn plan<'view, 'a>(
             }
         }
     }
-    let resolution_cache = bald_wasm_values::values::ResolutionCache::new(
-        objects
-            .iter()
-            .enumerate()
-            .map(|(i, o)| if active[i] { o.symbols.len() } else { 0 }),
-    );
-    let resolve = |r: Ref| {
-        resolution_cache.resolve(r, || {
-            let s = &objects[r.0].symbols[r.1];
-            if s.local() || s.kind == 3 {
-                r
-            } else {
-                canonical[s.name]
-            }
-        })
+    let resolution = Resolution {
+        canonical,
+        cache: bald_wasm_values::values::ResolutionCache::new(
+            objects
+                .iter()
+                .enumerate()
+                .map(|(i, o)| if active[i] { o.symbols.len() } else { 0 }),
+        ),
     };
+    let resolve = |r: Ref| resolution.resolve(objects, r);
     let mut refs = BTreeSet::new();
     let mut extra_flags = HashMap::<Ref, u32>::new();
     for &(oi, object) in &live {
@@ -255,7 +250,7 @@ pub fn plan<'view, 'a>(
                     continue;
                 }
                 let r = resolve((oi, rel.index()));
-                if matches!(rel.kind, 7 | 13) && matches!(objects[r.0].symbols[r.1].kind, 0 | 1) {
+                if matches!(objects[r.0].symbols[r.1].kind, 0 | 1) {
                     got.entry(r).or_insert_with(|| {
                         let index = counts[2];
                         counts[2] += 1;
@@ -298,16 +293,11 @@ pub fn plan<'view, 'a>(
             .enumerate()
             .map(|(i, &r)| (r, counts[4] + i as u32)),
     );
-    let retained_dwarf = bald_wasm_dwarf::dwarf::protected_objects(
-        opts,
-        objects,
-        live.iter().map(|&(oi, _)| oi),
-        resolve,
-    );
-    let segment_limits =
-        bald_wasm_dwarf::dwarf::SegmentLimits::new(objects, &functions, &retained_dwarf)?;
+    let retained_dwarf =
+        dwarf::protected_objects(opts, objects, live.iter().map(|&(oi, _)| oi), resolve);
+    let segment_limits = dwarf::SegmentLimits::new(objects, &functions, &retained_dwarf)?;
     let mut data_layout = bald_wasm_segments::segments::Partial::layout(opts, objects, &data)?;
-    bald_wasm_dwarf::dwarf::order_segments(&mut data_layout.groups, |group| {
+    dwarf::order_segments(&mut data_layout.groups, |group| {
         group
             .inputs
             .iter()
@@ -325,7 +315,7 @@ pub fn plan<'view, 'a>(
         .iter()
         .flat_map(|&(oi, o)| o.runtime_elements().map(move |(ei, e)| (oi, ei, e)))
         .collect();
-    bald_wasm_dwarf::dwarf::order_segments(&mut passive_elements, |&(oi, ei, _)| {
+    dwarf::order_segments(&mut passive_elements, |&(oi, ei, _)| {
         segment_limits.element(&(oi, ei))
     });
     let element_ids: HashMap<_, _> = passive_elements
@@ -399,9 +389,6 @@ pub fn plan<'view, 'a>(
         passive_elements,
         element_ids,
         code_locations,
-        resolution: Resolution {
-            canonical,
-            cache: resolution_cache,
-        },
+        resolution,
     })
 }

@@ -125,11 +125,10 @@ impl Patcher<'_, '_> {
                     }
                 }
                 rel.index = symbol_ids[&r];
-                relocs.push(rel);
             } else {
                 rel.index = type_maps[oi][rel.index()];
-                relocs.push(rel);
             }
+            relocs.push(rel);
         }
         bytes.extend_from_slice(&chunk.bytes[previous..]);
         Ok((bytes, relocs))

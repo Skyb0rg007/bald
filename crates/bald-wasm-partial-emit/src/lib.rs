@@ -3,8 +3,11 @@ use bald_wasm_binary::binary::{blob, name, pointer, section, uint};
 use bald_wasm_object::object::*;
 use bald_wasm_partial_patch::Patcher;
 use bald_wasm_partial_types::Plan;
+use bald_wasm_reports::reports::{self, Location, MapSymbol};
+use bald_wasm_wrap::wrap::{export_name, output_name};
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
+
 struct Output {
     bytes: Vec<u8>,
     sections: u32,
@@ -360,10 +363,11 @@ pub fn emit(
     for &r in &refs {
         let s = &objects[r.0].symbols[r.1];
         let mut flags = s.flags | extra_flags[&r];
-        if roots.iter().chain(&opts.export_if_defined).any(|n| {
-            bald_wasm_wrap::wrap::export_name(opts, n)
-                == bald_wasm_wrap::wrap::output_name(opts, s.name)
-        }) || opts.export_all
+        if roots
+            .iter()
+            .chain(&opts.export_if_defined)
+            .any(|n| export_name(opts, n) == output_name(opts, s.name))
+            || opts.export_all
             || (opts.export_dynamic && flags & 4 == 0)
         {
             flags |= 0x20;
@@ -377,11 +381,11 @@ pub fn emit(
             0 | 2 | 4 | 5 => {
                 uint(&mut p, values[&r]);
                 if !s.undefined() || flags & 0x40 != 0 {
-                    name(&mut p, bald_wasm_wrap::wrap::output_name(opts, s.name));
+                    name(&mut p, output_name(opts, s.name));
                 }
             }
             1 => {
-                name(&mut p, bald_wasm_wrap::wrap::output_name(opts, s.name));
+                name(&mut p, output_name(opts, s.name));
                 if !s.undefined() {
                     let mut size = s.size;
                     let mut alignment = s.alignment;
@@ -439,20 +443,13 @@ pub fn emit(
         let mut table_names = vec![None; tables.imports.len() + tables.definitions.len()];
         for &r in &refs {
             let s = &objects[r.0].symbols[r.1];
-            let map = match s.kind {
-                0 => &mut function_names,
-                2 => &mut global_names,
-                5 => &mut table_names,
+            let (map, kind) = match s.kind {
+                0 => (&mut function_names, 1),
+                2 => (&mut global_names, 7),
+                5 => (&mut table_names, 5),
                 _ => continue,
             };
             map[values[&r] as usize].get_or_insert(s.name);
-            let kind = if s.kind == 0 {
-                1
-            } else if s.kind == 2 {
-                7
-            } else {
-                5
-            };
             if let Some(debug) = objects[r.0].debug_names.get(&(kind, s.index)) {
                 map[values[&r] as usize] = Some(*debug);
                 if opts.demangle {
@@ -491,29 +488,23 @@ pub fn emit(
             .map(|&r| {
                 let s = &objects[r.0].symbols[r.1];
                 let location = if s.kind == 0 {
-                    bald_wasm_reports::reports::Location::Function(values[&r])
+                    Location::Function(values[&r])
                 } else if s.kind == 1 {
-                    bald_wasm_reports::reports::Location::Data {
+                    let offset = s.offset
+                        + data_layout
+                            .offsets
+                            .get(&(r.0, s.index as usize))
+                            .copied()
+                            .unwrap_or(0) as u64;
+                    Location::Data {
                         segment: values.get(&r).copied(),
-                        offset: s.offset
-                            + data_layout
-                                .offsets
-                                .get(&(r.0, s.index as usize))
-                                .copied()
-                                .unwrap_or(0) as u64,
-                        address: s.offset
-                            + data_layout
-                                .offsets
-                                .get(&(r.0, s.index as usize))
-                                .copied()
-                                .unwrap_or(0) as u64,
+                        offset,
+                        address: offset,
                     }
                 } else {
-                    bald_wasm_reports::reports::Location::Index(u64::from(
-                        values.get(&r).copied().unwrap_or(0),
-                    ))
+                    Location::Index(u64::from(values.get(&r).copied().unwrap_or(0)))
                 };
-                bald_wasm_reports::reports::MapSymbol {
+                MapSymbol {
                     location,
                     size: s.size,
                     name: s.name.to_owned(),
@@ -521,7 +512,7 @@ pub fn emit(
                 }
             })
             .collect();
-        bald_wasm_reports::reports::map(opts, &out.bytes, counts[0], rows)?;
+        reports::map(opts, &out.bytes, counts[0], rows)?;
     }
     Ok(out.bytes)
 }
