@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use rayon::prelude::*;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Convert a command-line path into a traversal-free tar member path without
 /// requiring the file to keep existing after the link consumed it.
@@ -24,14 +24,14 @@ fn stored_path(path: &Path, cwd: &Path) -> String {
     let mut normalized = PathBuf::new();
     for component in absolute.components() {
         match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
+            Component::CurDir => {}
+            Component::ParentDir => {
                 // Filesystem lookup clamps `..` at the root; do the same.
                 normalized.pop();
             }
-            std::path::Component::Prefix(_)
-            | std::path::Component::RootDir
-            | std::path::Component::Normal(_) => normalized.push(component.as_os_str()),
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                normalized.push(component.as_os_str())
+            }
         }
     }
     let text = normalized.to_string_lossy();
@@ -262,12 +262,12 @@ pub fn write(
         .join("\n")
         + "\n";
     let mut tar = Vec::new();
-    tar_append(&mut tar, &format!("{stem}/response.txt"), fixed.as_bytes())?;
+    tar_append(&mut tar, &format!("{stem}/response.txt"), fixed.as_bytes());
     tar_append(
         &mut tar,
         &format!("{stem}/version.txt"),
         format!("bald {version}\n").as_bytes(),
-    )?;
+    );
     // Read in parallel, then append in order into one allocation: a big
     // link's inputs are hundreds of megabytes.
     let contents: Vec<std::io::Result<Vec<u8>>> = files
@@ -290,7 +290,7 @@ pub fn write(
             &mut tar,
             &format!("{stem}/{}", stored_path(file, &cwd)),
             &data,
-        )?;
+        );
     }
     // Two zero blocks end a tar archive.
     tar.extend_from_slice(&[0u8; 1024]);
@@ -303,7 +303,7 @@ pub fn write(
 /// prefix split first and a GNU long-name record only when even that is not
 /// enough — a 155/100 split covers nearly every real path, and GNU's
 /// extension covers the rest without inventing a third convention.
-fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) -> Result<()> {
+fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) {
     fn header(tar: &mut Vec<u8>, name: &str, prefix: &str, size: usize, kind: u8) {
         let start = tar.len();
         tar.resize(start + 512, 0);
@@ -345,7 +345,6 @@ fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) -> Result<()> {
         header(tar, &name[..100], "", data.len(), b'0');
     }
     body(tar, data);
-    Ok(())
 }
 
 /// ustar splits a path at a `/` so that the tail fits in 100 bytes and the

@@ -41,10 +41,8 @@ pub fn dedup_comdats<'link>(
         .map(|sh| {
             // The occurrences routed to this shard bound the distinct
             // signatures it can hold, and parse already recorded each file's
-            // per-shard range, so the bound costs one subtraction per file.
-            // Sizing once removes the doubling ladder, whose every step
-            // rehashes and reinserts every entry that survived the previous
-            // one — the dominant `reserve_rehash` site on a C++ link.
+            // per-shard range. Sizing once avoids rehashing while the table
+            // grows, otherwise the dominant cost here on a C++ link.
             let cap: usize = files
                 .iter()
                 .map(|o| (o.comdat_offsets[sh + 1] - o.comdat_offsets[sh]) as usize)
@@ -80,9 +78,8 @@ pub fn dedup_comdats<'link>(
 
     // Phase B: fill each file's discard mask in parallel. Every shard's
     // losers are already in file order, so a file finds its own by binary
-    // search; regrouping them serially first took 75 ms of Chrome debug's
-    // 140 ms here (9.8M losing groups). Member indices are validated for
-    // losing groups only, as the serial scan did.
+    // search instead of a serial regrouping pass. Member indices are
+    // validated for losing groups only.
     par_collect_ok(
         files
             .par_iter()
@@ -131,22 +128,15 @@ struct FileLinkonceSections<'link> {
 /// One section per vague-linkage definition, named after it, and the rule is
 /// the same as a group's: the first one wins and every later section of that
 /// name is discarded, symbols and all. Without this a second copy is a
-/// duplicate-symbol error, which is how an object from an older toolchain
-/// stopped linking.
-///
-/// The gate is one substring search per object over its section-name table —
-/// a few hundred bytes, and negative for everything a current compiler
-/// emits — so a link with no such section pays that and nothing else.
+/// duplicate-symbol error.
 fn dedup_linkonce<'link>(
     files: &[FileRef<'link>],
     mut masks: Vec<Option<Vec<bool>>>,
 ) -> Result<Vec<Option<Vec<bool>>>> {
     const PREFIX: &[u8] = b".gnu.linkonce.";
     // Parse already looked at every section's name (it has to, for
-    // `.gnu.lto_`), and answered this there. Anything else — a substring
-    // search over each object's name table, or even one comparison per
-    // section here — is a measurable cost on a 245k-section link for a
-    // construction no current compiler emits.
+    // `.gnu.lto_`) and recorded the answer; rescanning here is measurable on
+    // large links for a construction no current compiler emits.
     if files.iter().all(|obj| !obj.has_linkonce) {
         return Ok(masks);
     }

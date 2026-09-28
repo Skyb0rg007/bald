@@ -11,10 +11,8 @@ use bald_resolve_lazy_table::{
 };
 use bald_resolve_types::{name_confirm, name_hash};
 
-use bald_resolve_extract_types::ExtractionInput;
-use bald_resolve_extract_types::ExtractionView;
-use bald_resolve_extract_types::WhyExtract;
-use bald_resolve_extract_types::WhyReferrer;
+use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
 
 use bald_resolve_extract_drain::{
     COMMON_DEF, Cause, DrainState, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF,
@@ -40,21 +38,12 @@ impl<'table> DefinitionSeed<'table> {
     }
 }
 
+#[derive(Default)]
 struct FileSeed<'link, 'table> {
     definitions: Vec<DefinitionSeed<'table>>,
     queue: Vec<QueueEntry<'table>>,
     /// Lockstep with `queue`, and populated only under --why-extract.
     names: Vec<&'link [u8]>,
-}
-
-impl FileSeed<'_, '_> {
-    fn new() -> Self {
-        Self {
-            definitions: Vec::new(),
-            queue: Vec::new(),
-            names: Vec::new(),
-        }
-    }
 }
 
 struct Worklist<'link, 'table> {
@@ -222,7 +211,7 @@ where
         .par_iter()
         .enumerate()
         .map(|(file_index, file)| {
-            let mut seed = FileSeed::new();
+            let mut seed = FileSeed::default();
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
                     collect_object_seed(
@@ -396,26 +385,17 @@ fn collect_summary_seed<'link, 'table, R>(
         let Some(target) = lazy.entry(meta.h, meta.c, name.len()) else {
             continue;
         };
-        match *symbol {
-            LazySym::StrongUndef(_) => {
-                seed.queue.push(QueueEntry::new(target, false));
-                if want_why {
-                    seed.names.push(name);
-                }
+        // A definition raises its state; a strong reference, and a common
+        // that a real definition may still upgrade, queues a lookup.
+        if state != NO_DEF {
+            seed.definitions
+                .push(DefinitionSeed::new(target.as_match(), state));
+        }
+        if state == NO_DEF || upgrade {
+            seed.queue.push(QueueEntry::new(target, upgrade));
+            if want_why {
+                seed.names.push(name);
             }
-            LazySym::Common(_) => {
-                seed.definitions
-                    .push(DefinitionSeed::new(target.as_match(), state));
-                seed.queue.push(QueueEntry::new(target, upgrade));
-                if want_why {
-                    seed.names.push(name);
-                }
-            }
-            LazySym::Def(_) | LazySym::StrongDef(_) => {
-                seed.definitions
-                    .push(DefinitionSeed::new(target.as_match(), state));
-            }
-            LazySym::WeakUndef(_) => unreachable!(),
         }
     }
 }
@@ -447,7 +427,7 @@ fn merge_file_seeds<'link, 'table>(
         .iter()
         .map(|file| file.definitions.len() + file.queue.len())
         .sum();
-    if !bald_performance_policy::extraction::PRODUCTION.parallel_seed_merge(seeds) {
+    if !EXTRACTION.parallel_seed_merge(seeds) {
         for file in &file_seeds {
             for definition in &file.definitions {
                 definition.apply();
@@ -585,7 +565,7 @@ fn resolve_lazy_members<'r, 'link, 'table, T: ExtractionInput<'link>>(
         .iter()
         .map(|(metadata, _)| metadata.len())
         .sum();
-    if bald_performance_policy::extraction::PRODUCTION.eager_member_resolution(total) {
+    if EXTRACTION.eager_member_resolution(total) {
         resolve_eagerly(files, resolver)
     } else {
         resolve_on_demand(files, resolver)
@@ -681,9 +661,7 @@ where
                 worklist,
                 |member, name, data| {
                     extracted_bytes += data.len();
-                    if bald_performance_policy::extraction::PRODUCTION
-                        .spawn_parsed_member(extracted_bytes, data.len())
-                    {
+                    if EXTRACTION.spawn_parsed_member(extracted_bytes, data.len()) {
                         scope.spawn(move |_| {
                             if let Some(object) = parsed.fill(storage, member, name, data)
                                 && let Some(analyze) = on_parsed
