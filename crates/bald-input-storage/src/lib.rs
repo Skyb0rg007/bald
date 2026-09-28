@@ -1,6 +1,8 @@
 use anyhow::Result;
 use bald_arena_core::*;
-use std::mem::{align_of, size_of};
+use std::mem::{MaybeUninit, align_of, size_of};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[repr(transparent)]
 #[derive(Clone, Default)]
@@ -15,10 +17,7 @@ impl LinkStorage {
         Self(StorageOwner::new_one_shot())
     }
 
-    pub fn with_arena_counter(
-        self,
-        counter: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    ) -> Self {
+    pub fn with_arena_counter(self, counter: Arc<AtomicUsize>) -> Self {
         Self(self.0.with_arena_counter(counter))
     }
 }
@@ -41,7 +40,7 @@ pub struct CompactArenaSeed {
     storage: LinkStorage,
     base: usize,
     block_bytes: usize,
-    slots: Vec<(std::sync::atomic::AtomicBool, usize)>,
+    slots: Vec<(AtomicBool, usize)>,
 }
 
 impl CompactArenaSeed {
@@ -63,12 +62,7 @@ impl CompactArenaSeed {
         // start handler without borrowing the caller's LinkStorage handle.
         let slots = heads
             .iter()
-            .map(|head| {
-                (
-                    std::sync::atomic::AtomicBool::new(false),
-                    head as *const DropHead as usize,
-                )
-            })
+            .map(|head| (AtomicBool::new(false), head as *const DropHead as usize))
             .collect();
         Some(Self {
             storage,
@@ -82,7 +76,7 @@ impl CompactArenaSeed {
         let Some((claimed, head)) = self.slots.get(index) else {
             return;
         };
-        if claimed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        if claimed.swap(true, Ordering::AcqRel) {
             return;
         }
         ALIGN_ARENA.with(|arena| {
@@ -399,7 +393,7 @@ impl<'link> LinkArena<'_, 'link> {
     /// and expose only that initialized prefix. Keeping the element type wrapped
     /// in `MaybeUninit` makes the allocation itself safe; the caller must prove
     /// initialization before casting any part to `T`.
-    pub fn slice_uninit<T>(&mut self, len: usize) -> &'link mut [std::mem::MaybeUninit<T>] {
+    pub fn slice_uninit<T>(&mut self, len: usize) -> &'link mut [MaybeUninit<T>] {
         const {
             assert!(
                 align_of::<T>() <= 8,
@@ -422,7 +416,7 @@ impl<'link> LinkArena<'_, 'link> {
     pub unsafe fn slice_uninit_trusted_len<T>(
         &mut self,
         len: usize,
-    ) -> &'link mut [std::mem::MaybeUninit<T>] {
+    ) -> &'link mut [MaybeUninit<T>] {
         const {
             assert!(
                 align_of::<T>() <= 8,
@@ -438,16 +432,11 @@ impl<'link> LinkArena<'_, 'link> {
         &mut self,
         len: usize,
         bytes: usize,
-    ) -> &'link mut [std::mem::MaybeUninit<T>] {
+    ) -> &'link mut [MaybeUninit<T>] {
         let bytes = self.state.alloc(self.storage, bytes);
         // SAFETY: the arena returned fresh, 8-byte-aligned storage of exactly
         // the requested size. `MaybeUninit<T>` permits arbitrary contents.
-        unsafe {
-            std::slice::from_raw_parts_mut(
-                bytes.as_mut_ptr().cast::<std::mem::MaybeUninit<T>>(),
-                len,
-            )
-        }
+        unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<MaybeUninit<T>>(), len) }
     }
 
     /// Bump-allocate uninitialized slots and touch one byte per 4 KiB span in
@@ -455,10 +444,7 @@ impl<'link> LinkArena<'_, 'link> {
     /// without paying either a full-value fill or random first-touch faults. At
     /// most one unaligned trailing page is left for the scatter to touch.
     #[inline]
-    pub fn slice_sparse_prefault<T>(
-        &mut self,
-        len: usize,
-    ) -> &'link mut [std::mem::MaybeUninit<T>] {
+    pub fn slice_sparse_prefault<T>(&mut self, len: usize) -> &'link mut [MaybeUninit<T>] {
         let slice = self.slice_uninit::<T>(len);
         let bytes = std::mem::size_of_val(slice);
         for off in (0..bytes).step_by(4096) {
@@ -518,12 +504,11 @@ unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
     unsafe fn deallocate(&self, _ptr: std::ptr::NonNull<u8>, _layout: std::alloc::Layout) {}
 }
 
-/// Bump-allocate a link-owned slice of `len` copies of `fill` from the arena.
-/// The malloc-free replacement for the per-file `vec![fill; n]` tables that
-/// live for the rest of the link anyway: a glibc malloc + eventual free pair
-/// per file was ~a third of the link's single-core instructions in aggregate.
-/// Thread-local under rayon, so parallel builders never contend.
 impl<'link> LinkArena<'_, 'link> {
+    /// Bump-allocate a link-owned slice of `len` copies of `fill`: the
+    /// malloc-free replacement for per-file `vec![fill; n]` tables that live
+    /// for the rest of the link anyway. Thread-local under rayon, so parallel
+    /// builders never contend.
     pub fn slice<T: Copy>(&mut self, len: usize, fill: T) -> &'link mut [T] {
         const {
             assert!(
@@ -548,7 +533,7 @@ impl<'link> LinkArena<'_, 'link> {
                 copy.as_mut_ptr().cast::<T>(),
                 source.len(),
             );
-            &mut *(copy as *mut [std::mem::MaybeUninit<T>] as *mut [T])
+            &mut *(copy as *mut [MaybeUninit<T>] as *mut [T])
         }
     }
 
@@ -593,10 +578,9 @@ impl<'link> LinkArena<'_, 'link> {
 
 /// Collect a fallible indexed parallel map without rayon's unindexed
 /// fallible path. `collect::<Result<Vec<_>>>` on a parallel iterator funnels
-/// every item through per-thread buffers and tree merges (measured ~1M
-/// instructions on a 2000-file phase); collecting the `Result`s positionally
-/// keeps the indexed write-each-slot-once path, and the serial unwrap pass
-/// is a linear scan.
+/// every item through per-thread buffers and tree merges; collecting the
+/// `Result`s positionally keeps the indexed write-each-slot-once path, and
+/// the serial unwrap pass is a linear scan.
 pub fn par_collect_ok<T, I>(iter: I) -> Result<Vec<T>>
 where
     I: rayon::iter::IndexedParallelIterator<Item = Result<T>>,
@@ -678,7 +662,7 @@ mod tests {
     fn compact_start_handler_seeds_all_workers_without_replacing_live_ranges() {
         for (workers, block_bytes) in [(8, 256 * 1024), (16, 512 * 1024)] {
             let storage = LinkStorage::new();
-            let seed = std::sync::Arc::new(
+            let seed = Arc::new(
                 CompactArenaSeed::reserve_with_block(storage.clone(), workers, block_bytes)
                     .unwrap(),
             );
@@ -752,36 +736,36 @@ mod tests {
 
     #[test]
     fn arena_accounting_is_opt_in_and_link_local() {
-        let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::new(AtomicUsize::new(0));
         let measured = LinkStorage::new().with_arena_counter(counter.clone());
         measured.with_arena(|arena| {
             let _ = arena.alloc(13);
             let _ = arena.alloc(7);
         });
-        assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), 20);
+        assert_eq!(counter.load(Ordering::Relaxed), 20);
 
         let ordinary = LinkStorage::new();
         ordinary.with_arena(|arena| {
             let _ = arena.alloc(64);
         });
-        assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), 20);
+        assert_eq!(counter.load(Ordering::Relaxed), 20);
     }
 
     #[test]
     fn arena_box_runs_nested_destructors_when_link_storage_drops() {
-        struct Probe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        struct Probe(Arc<AtomicUsize>);
         impl Drop for Probe {
             fn drop(&mut self) {
-                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                self.0.fetch_add(1, Ordering::Relaxed);
             }
         }
 
-        let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let drops = Arc::new(AtomicUsize::new(0));
         {
             let storage = LinkStorage::new();
             let _probe = storage.with_arena(|arena| arena.boxed(Probe(drops.clone())));
-            assert_eq!(drops.load(std::sync::atomic::Ordering::Relaxed), 0);
+            assert_eq!(drops.load(Ordering::Relaxed), 0);
         }
-        assert_eq!(drops.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(drops.load(Ordering::Relaxed), 1);
     }
 }

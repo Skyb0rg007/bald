@@ -1,8 +1,12 @@
 use anyhow::{Context, Result, bail};
 
-use bald_elf::{SHN_COMMON, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL, STB_WEAK};
+use bald_elf::{
+    Arch, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL, STB_WEAK,
+};
 use bald_elf_abi::{Rela, Shdr, Sym};
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
+use bald_input_relocations::lazy::{LazyRelocations, ScratchRelocations};
+use bald_input_storage::LinkStorage;
 
 // Keep these foundational IDs defined at their call site. Nearly every ELF
 // hot path inlines their accessors, and an exported macro gives those methods
@@ -293,16 +297,13 @@ const EF_RISCV_RV64ILP32: u32 = 0x0020;
 /// accumulate, while fields that select an incompatible calling convention
 /// must match. Unknown bits are deliberately treated as ABI selectors: until
 /// their merge rule is known, accepting a disagreement would be unsafe.
-pub fn merge_riscv_eflags(
-    arch: bald_elf::Arch,
-    flags: impl IntoIterator<Item = u32>,
-) -> Result<u32> {
+pub fn merge_riscv_eflags(arch: Arch, flags: impl IntoIterator<Item = u32>) -> Result<u32> {
     let union_mask = EF_RISCV_RVC | EF_RISCV_TSO;
-    let abi_mask = EF_RISCV_FLOAT_ABI | EF_RISCV_RVE | EF_RISCV_RV64ILP32;
+    let known = union_mask | EF_RISCV_FLOAT_ABI | EF_RISCV_RVE | EF_RISCV_RV64ILP32;
     let mut flags = flags.into_iter().peekable();
     // RV64ILP32 names 64-bit code with 32-bit pointers; on an ELFCLASS32
     // object it describes a machine the file is not for.
-    if matches!(arch, bald_elf::Arch::Riscv32 | bald_elf::Arch::Riscv32Be)
+    if matches!(arch, Arch::Riscv32 | Arch::Riscv32Be)
         && flags
             .peek()
             .is_some_and(|first| first & EF_RISCV_RV64ILP32 != 0)
@@ -323,7 +324,6 @@ pub fn merge_riscv_eflags(
         if (first ^ next) & EF_RISCV_RV64ILP32 != 0 {
             bail!("cannot link RISC-V LP64 and RV64ILP32 ABIs together");
         }
-        let known = union_mask | abi_mask;
         if (first ^ next) & !known != 0 {
             bail!("incompatible unknown RISC-V ELF header flags");
         }
@@ -358,10 +358,10 @@ pub fn incremental_slot_of(size: u64) -> u64 {
         v *= 2;
     }
 }
+
 /// Per-global parse product: name length + deterministic routing sample +
-/// keyed identity hash. `#[repr(C)]` + Pod so the
-/// warm-relink cache can serialize the table as raw bytes and serve it
-/// back zero-copy from its mmap.
+/// keyed identity hash. `#[repr(C)]` + Pod so the warm-relink cache can
+/// serialize the table as raw bytes and serve it back zero-copy from its mmap.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GsymMeta {
@@ -375,10 +375,8 @@ pub struct GsymMeta {
 pub const NAME_SHARDS: usize = 16;
 pub static COMDAT_OFFSETS_ZERO: [u32; NAME_SHARDS + 1] = [0; NAME_SHARDS + 1];
 
-/// Parse-time COMDAT descriptor. Dedup needs only the deterministic shard,
-/// keyed identity, signature length, and member list — retaining the full
-/// route hash plus a fat signature slice made every record 48 bytes for data
-/// that was never read again.
+/// Parse-time COMDAT descriptor: only what dedup reads — the deterministic
+/// shard, keyed identity, signature length, and member list.
 #[derive(Clone, Copy)]
 pub struct ComdatGroup<'link> {
     pub confirm: u64,
@@ -501,15 +499,12 @@ pub struct ObjectFile<'link> {
     pub e_flags: u32,
     /// This object claims the GNU ABI, which the assembler stamps whenever it
     /// emits a GNU extension. It has to travel to the output: a reader decodes
-    /// STB_GNU_UNIQUE and STT_GNU_IFUNC only for an object that claims it, so
-    /// an unstamped image showed `<OS specific>: 10` where GNU ld's said
-    /// `UNIQUE`, and reported no IFUNC symbols at all.
+    /// STB_GNU_UNIQUE and STT_GNU_IFUNC only for an object that claims it.
     pub gnu_osabi: bool,
     /// This object has at least one `.gnu.linkonce.*` section — vague
     /// linkage from before section groups. Answered while parse is already
-    /// looking at each section's name for `.gnu.lto_`, so the dedup pass
-    /// can skip every object (which is all of them, in practice) that has
-    /// none.
+    /// looking at each section's name, so the dedup pass can skip every
+    /// object that has none.
     pub has_linkonce: bool,
     /// Whether this object carries LLVM's `.llvm.call-graph-profile`. The
     /// call-graph sort is on by default, so a link with no profile anywhere
@@ -537,9 +532,9 @@ pub struct ObjectFile<'link> {
     pub relas: &'link [&'link [Rela]],
     /// Non-allocated sections' CREL tables, decoded on first use (sorted by
     /// target section; their `relas` slots are empty).
-    pub lazy_relas: &'link [bald_input_relocations::lazy::LazyRelocations<'link>],
+    pub lazy_relas: &'link [LazyRelocations<'link>],
     /// Storage that receives lazily decoded relocation tables.
-    pub storage: &'link bald_input_storage::LinkStorage,
+    pub storage: &'link LinkStorage,
     /// Number of relocations whose target has SHF_ALLOC. Accumulated while
     /// the parser installs the per-section relocation slices, so GC can size
     /// its edge builder without walking every section a second time.
@@ -554,29 +549,24 @@ pub struct ObjectFile<'link> {
     /// resolution does not need a separate two-pass permutation phase.
     pub comdat_order: &'link [ComdatGroupId],
     pub comdat_offsets: &'link [u32; NAME_SHARDS + 1],
-    /// (name length, deterministic route, keyed hash) per GLOBAL symbol
-    /// (`symbols[first_global..]`),
-    /// computed once at parse: extraction seeding, resolution phase 1, and
-    /// COMDAT dedup each need every global's name and hash, and re-scanning
-    /// the strtab in each phase measured as several percent of the link per
-    /// pass. Hashing here also touches the strtab while its pages are first
-    /// faulted for parsing. See `sym_name_hashed_at`.
+    /// (name length, deterministic route, keyed hash) per global symbol
+    /// (`symbols[first_global..]`), computed once at parse: extraction
+    /// seeding, resolution, and COMDAT dedup each need every global's name
+    /// and hash. Hashing here also touches the strtab while its pages are
+    /// first faulted for parsing. See `sym_name_hashed2_at`.
     pub gsym_meta: &'link [GsymMeta],
-    /// Section name LENGTH per section index, scanned ONCE at parse.
-    /// Function-sections links carry hundreds of thousands of long
-    /// `.text._Z...` names, and classification, gc precompute, and binning
-    /// each re-ran the NUL scan over them; `section_name` now rebuilds the
-    /// slice from `shstrtab + sh_name` and this length. Lengths, not fat
-    /// pointers: a mold-scale link has ~300k sections, and 4 bytes per
-    /// entry instead of 16 is ~3.6MB fewer fresh arena pages (each 4KB of
-    /// which is a page fault on THP-less machines).
+    /// Section name length per section index, scanned once at parse:
+    /// function-sections links carry hundreds of thousands of long
+    /// `.text._Z...` names that classification, gc precompute, and binning
+    /// would otherwise each re-scan. `section_name` rebuilds the slice from
+    /// `shstrtab + sh_name` and this length; lengths rather than fat pointers
+    /// keep the table at 4 bytes per section.
     pub sec_name_lens: &'link [SectionNameLength],
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.
     /// Arena-boxed and optional: almost no object has compressed sections,
-    /// and an inline FxHashMap made every ObjectFile move 48 bytes fatter
-    /// while the hot `section_bytes` path tested `is_empty` on it.
+    /// so the common case costs one pointer and one `None` test.
     pub decompressed: Option<&'link rustc_hash::FxHashMap<u32, (&'link [u8], u64)>>,
 }
 
@@ -585,13 +575,8 @@ fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
     strtab.get(offset as usize..).unwrap_or(&[])
 }
 
-#[inline]
-fn c_str_link(strtab: &[u8], offset: u32) -> &[u8] {
-    c_str(strtab, offset)
-}
-
 fn aligned_slice<'link, T: bytemuck::Pod>(
-    storage: &'link bald_input_storage::LinkStorage,
+    storage: &'link LinkStorage,
     data: &'link [u8],
     offset: u64,
     count: usize,
@@ -618,10 +603,6 @@ fn aligned_slice<'link, T: bytemuck::Pod>(
 }
 
 impl<'link> ObjectFile<'link> {
-    /// Section name, served from the parse-time per-section cache when
-    /// `shdr` is one of this file's headers (recovered by pointer offset —
-    /// every hot caller passes `&self.sections[i]`). A synthetic Shdr from
-    /// anywhere else falls back to the strtab scan, so the contract is
     /// Effective section index of symbol `i`: st_shndx, or its
     /// SHT_SYMTAB_SHNDX entry when st_shndx is SHN_XINDEX (>64k-section
     /// objects). Parse bounds-checked every XINDEX entry against the
@@ -654,7 +635,10 @@ impl<'link> ObjectFile<'link> {
         }
     }
 
-    /// unchanged.
+    /// Section name, served from the parse-time per-section cache when
+    /// `shdr` is one of this file's headers (recovered by pointer offset —
+    /// every hot caller passes `&self.sections[i]`). A synthetic Shdr from
+    /// anywhere else falls back to the strtab scan.
     #[inline]
     pub fn section_name(&self, shdr: &Shdr) -> &'link [u8] {
         let off = (shdr as *const Shdr as usize).wrapping_sub(self.sections.as_ptr() as usize);
@@ -672,12 +656,12 @@ impl<'link> ObjectFile<'link> {
                 return &self.shstrtab[start..start + len];
             }
         }
-        c_str_link(self.shstrtab, shdr.sh_name)
+        c_str(self.shstrtab, shdr.sh_name)
     }
 
     #[inline]
     pub fn sym_name(&self, sym: &Sym) -> &'link [u8] {
-        c_str_link(self.strtab, sym.st_name)
+        c_str(self.strtab, sym.st_name)
     }
 
     /// Visit the extraction-resolution summary already present in this parsed
@@ -759,13 +743,10 @@ impl<'link> ObjectFile<'link> {
         if matches!(shdr.sh_type, SHT_NOBITS | SHT_NULL) {
             return Ok(&[]);
         }
-        // No offset/size validation here: the fused walk in `parse_impl`
-        // already proved every non-NULL, non-NOBITS section's
-        // `sh_offset + sh_size` range lies within the file (it bails
-        // otherwise), so this slice cannot fail. This method runs ~10x per
-        // section over a link (binning, merging, gc, eh-frame, copy,
-        // relocation); re-checking on every call measured ~1.2M instructions
-        // per 2000-object link — pure re-validation of a parse-time fact.
+        // No offset/size validation here: the parser's section walk already
+        // proved every non-NULL, non-NOBITS section's `sh_offset + sh_size`
+        // range lies within the file, and this runs several times per section
+        // over a link.
         let start = shdr.sh_offset as usize;
         Ok(&self.data[start..start + shdr.sh_size as usize])
     }
@@ -785,7 +766,7 @@ impl<'link> ObjectFile<'link> {
     /// Validated contents of a `SHT_GROUP` section.
     pub fn group_content(
         &self,
-        storage: &'link bald_input_storage::LinkStorage,
+        storage: &'link LinkStorage,
         idx: usize,
     ) -> Result<GroupContent<'link>> {
         let shdr = &self.sections[idx];
@@ -827,18 +808,13 @@ impl<'link> ObjectFile<'link> {
 
     /// Relocations for one pass over section `idx`: a lazily decoded table
     /// uses this thread's scratch buffer instead of being retained.
-    pub fn relas_scratch(
-        &self,
-        idx: usize,
-    ) -> Result<bald_input_relocations::lazy::ScratchRelocations<'link>> {
+    pub fn relas_scratch(&self, idx: usize) -> Result<ScratchRelocations<'link>> {
         let relas = self.relas.get(idx).copied().unwrap_or(&[]);
         match self.lazy_relas_for(idx) {
             Some(lazy) if relas.is_empty() => lazy
                 .scratch()
                 .with_context(|| format!("{}: section {idx}", self.name)),
-            _ => Ok(bald_input_relocations::lazy::ScratchRelocations::Kept(
-                relas,
-            )),
+            _ => Ok(ScratchRelocations::Kept(relas)),
         }
     }
 
@@ -852,10 +828,7 @@ impl<'link> ObjectFile<'link> {
     }
 
     #[inline]
-    fn lazy_relas_for(
-        &self,
-        idx: usize,
-    ) -> Option<&'link bald_input_relocations::lazy::LazyRelocations<'link>> {
+    fn lazy_relas_for(&self, idx: usize) -> Option<&'link LazyRelocations<'link>> {
         if self.lazy_relas.is_empty() {
             return None;
         }
@@ -913,9 +886,7 @@ pub enum LoadedFile<'link> {
 pub enum RawInput<'link> {
     /// A regular relocatable object (or --whole-archive member), fully
     /// parsed. Arena-boxed so the enum stays pointer-sized through the
-    /// expansion collects — moving a ~200-byte ObjectFile by value through
-    /// every collect/flatten showed up as a few percent of the link's
-    /// instructions, and a heap Box would pay a malloc/free pair per file.
+    /// expansion collects without a malloc/free pair per file.
     Object(FileRef<'link>),
     /// Possible LTO input: raw bitcode, or an ELF object carrying
     /// `.gnu.lto_*` sections. Left unparsed for the plugin claim pass.
@@ -963,5 +934,3 @@ pub struct MemberUnit<'link> {
     pub syms: &'link [LazySym<'link>],
     pub meta: &'link [GsymMeta],
 }
-
-impl<'link> RawInput<'link> {}
