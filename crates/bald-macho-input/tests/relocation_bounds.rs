@@ -1,3 +1,5 @@
+use std::mem::size_of;
+
 use bald_macho::{
     ARM64_RELOC_BRANCH26, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_SUBTYPE_ARM64_ALL,
     CPU_TYPE_ARM64, LC_SEGMENT_64, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64,
@@ -68,15 +70,29 @@ fn object_with_relocation(address: i32, section_type: u32) -> Vec<u8> {
     bytes
 }
 
-fn object_with_symbol(symbol: Nlist64, strings: &[u8]) -> Vec<u8> {
-    const COMMAND_SIZE: u32 = std::mem::size_of::<SymtabCommand>() as u32;
+/// Rewrites the `r_info` word of the object's single relocation record.
+fn edit_relocation_info(bytes: &mut [u8], edit: impl FnOnce(u32) -> u32) {
+    let info = bytes.len() - 4;
+    let r_info = u32::from_le_bytes(bytes[info..].try_into().unwrap());
+    bytes[info..].copy_from_slice(&edit(r_info).to_le_bytes());
+}
+
+fn set_relocation_type(bytes: &mut [u8], kind: u8) {
+    edit_relocation_info(bytes, |r_info| {
+        (r_info & 0x0fff_ffff) | (u32::from(kind) << 28)
+    });
+}
+
+/// A one-symbol image of `filetype` with just a symbol table.
+fn image_with_symbol(filetype: u32, symbol: Nlist64, strings: &[u8]) -> Vec<u8> {
+    const COMMAND_SIZE: u32 = size_of::<SymtabCommand>() as u32;
     const SYMBOL_OFFSET: u32 = 32 + COMMAND_SIZE;
-    const STRING_OFFSET: u32 = SYMBOL_OFFSET + std::mem::size_of::<Nlist64>() as u32;
+    const STRING_OFFSET: u32 = SYMBOL_OFFSET + size_of::<Nlist64>() as u32;
     let header = MachHeader64 {
         magic: MH_MAGIC_64,
         cputype: CPU_TYPE_ARM64,
         cpusubtype: CPU_SUBTYPE_ARM64_ALL,
-        filetype: MH_OBJECT,
+        filetype,
         ncmds: 1,
         sizeofcmds: COMMAND_SIZE,
         flags: 0,
@@ -98,166 +114,117 @@ fn object_with_symbol(symbol: Nlist64, strings: &[u8]) -> Vec<u8> {
     bytes
 }
 
+fn object_with_symbol(symbol: Nlist64, strings: &[u8]) -> Vec<u8> {
+    image_with_symbol(MH_OBJECT, symbol, strings)
+}
+
+fn symbol(n_strx: u32, n_type: u8, n_sect: u8, n_value: u64) -> Nlist64 {
+    Nlist64 {
+        n_strx,
+        n_type,
+        n_sect,
+        n_desc: 0,
+        n_value,
+    }
+}
+
+/// The error parsing `bytes` as object `name` must produce.
+fn rejection(name: &str, bytes: &[u8], expectation: &str) -> impl std::fmt::Display {
+    parse_bytes(name.into(), bytes).err().expect(expectation)
+}
+
 #[test]
 fn complete_relocation_field_must_fit_in_section() {
     let valid = object_with_relocation(0, S_REGULAR);
     parse_bytes("valid.o".into(), &valid).unwrap();
 
     let truncated = object_with_relocation(1, S_REGULAR);
-    let error = parse_bytes("truncated.o".into(), &truncated)
-        .err()
-        .expect("truncated relocation must be rejected");
+    let error = rejection(
+        "truncated.o",
+        &truncated,
+        "truncated relocation must be rejected",
+    );
     assert!(error.to_string().contains("relocation field"));
 }
 
 #[test]
 fn zerofill_sections_cannot_carry_relocations() {
     let bytes = object_with_relocation(0, S_ZEROFILL);
-    let error = parse_bytes("zerofill.o".into(), &bytes)
-        .err()
-        .expect("zerofill relocation must be rejected");
+    let error = rejection("zerofill.o", &bytes, "zerofill relocation must be rejected");
     assert!(error.to_string().contains("zerofill section"));
 }
 
 #[test]
 fn local_relocation_section_ordinals_are_one_based() {
     let mut bytes = object_with_relocation(0, S_REGULAR);
-    let info = bytes.len() - 4;
-    let r_info = u32::from_le_bytes(bytes[info..].try_into().unwrap());
-    bytes[info..].copy_from_slice(&(r_info & !0x00ff_ffff).to_le_bytes());
-    let error = parse_bytes("section-zero.o".into(), &bytes)
-        .err()
-        .expect("section ordinal zero must be rejected");
+    edit_relocation_info(&mut bytes, |r_info| r_info & !0x00ff_ffff);
+    let error = rejection(
+        "section-zero.o",
+        &bytes,
+        "section ordinal zero must be rejected",
+    );
     assert!(error.to_string().contains("section index 0 out of range"));
 }
 
 #[test]
 fn instruction_relocation_width_is_validated() {
     let mut bytes = object_with_relocation(4, S_REGULAR);
-    let info = bytes.len() - 4;
-    let r_info = u32::from_le_bytes(bytes[info..].try_into().unwrap());
-    bytes[info..].copy_from_slice(
-        &((r_info & 0x0fff_ffff) | (u32::from(ARM64_RELOC_BRANCH26) << 28)).to_le_bytes(),
+    set_relocation_type(&mut bytes, ARM64_RELOC_BRANCH26);
+    let error = rejection(
+        "wide-branch.o",
+        &bytes,
+        "wrong instruction width must be rejected",
     );
-    let error = parse_bytes("wide-branch.o".into(), &bytes)
-        .err()
-        .expect("wrong instruction width must be rejected");
     assert!(format!("{error:#}").contains("requires 4 bytes"));
 }
 
 #[test]
 fn paired_relocation_must_have_its_second_record() {
     let mut bytes = object_with_relocation(0, S_REGULAR);
-    let info = bytes.len() - 4;
-    let r_info = u32::from_le_bytes(bytes[info..].try_into().unwrap());
-    bytes[info..].copy_from_slice(
-        &((r_info & 0x0fff_ffff) | (u32::from(ARM64_RELOC_SUBTRACTOR) << 28)).to_le_bytes(),
-    );
-    let error = parse_bytes("unpaired.o".into(), &bytes)
-        .err()
-        .expect("unpaired relocation must be rejected");
+    set_relocation_type(&mut bytes, ARM64_RELOC_SUBTRACTOR);
+    let error = rejection("unpaired.o", &bytes, "unpaired relocation must be rejected");
     assert!(error.to_string().contains("no following relocation"));
 }
 
 #[test]
 fn symbol_name_offsets_must_fit_the_string_table() {
-    let symbol = Nlist64 {
-        n_strx: 6,
-        n_type: N_EXT | N_ABS,
-        n_sect: 0,
-        n_desc: 0,
-        n_value: 0,
-    };
-    let bytes = object_with_symbol(symbol, b"\0name\0");
-    let error = parse_bytes("bad-name.o".into(), &bytes)
-        .err()
-        .expect("bad name offset must be rejected");
+    let bytes = object_with_symbol(symbol(6, N_EXT | N_ABS, 0, 0), b"\0name\0");
+    let error = rejection("bad-name.o", &bytes, "bad name offset must be rejected");
     assert!(error.to_string().contains("name offset 6"));
 }
 
 #[test]
 fn symbol_string_table_must_be_terminated() {
-    let symbol = Nlist64 {
-        n_strx: 1,
-        n_type: N_EXT | N_ABS,
-        n_sect: 0,
-        n_desc: 0,
-        n_value: 0,
-    };
-    let bytes = object_with_symbol(symbol, b"\0name");
-    let error = parse_bytes("unterminated.o".into(), &bytes)
-        .err()
-        .expect("unterminated string table must be rejected");
+    let bytes = object_with_symbol(symbol(1, N_EXT | N_ABS, 0, 0), b"\0name");
+    let error = rejection(
+        "unterminated.o",
+        &bytes,
+        "unterminated string table must be rejected",
+    );
     assert!(error.to_string().contains("must end with a NUL byte"));
 }
 
 #[test]
 fn symbol_string_table_byte_zero_need_not_be_nul() {
-    let symbol = Nlist64 {
-        n_strx: 2,
-        n_type: N_EXT | N_ABS,
-        n_sect: 0,
-        n_desc: 0,
-        n_value: 0,
-    };
-    let bytes = object_with_symbol(symbol, b" \0name\0");
+    let bytes = object_with_symbol(symbol(2, N_EXT | N_ABS, 0, 0), b" \0name\0");
     let object = parse_bytes("padded-first-byte.o".into(), &bytes).unwrap();
     assert_eq!(object.sym_name(&object.symbols[0]), b"name");
 }
 
 #[test]
 fn dylib_string_table_byte_zero_need_not_be_nul() {
-    const COMMAND_SIZE: u32 = std::mem::size_of::<SymtabCommand>() as u32;
-    const SYMBOL_OFFSET: u32 = 32 + COMMAND_SIZE;
-    const STRING_OFFSET: u32 = SYMBOL_OFFSET + std::mem::size_of::<Nlist64>() as u32;
-    let strings = b" \0_export\0";
-    let header = MachHeader64 {
-        magic: MH_MAGIC_64,
-        cputype: CPU_TYPE_ARM64,
-        cpusubtype: CPU_SUBTYPE_ARM64_ALL,
-        filetype: MH_DYLIB,
-        ncmds: 1,
-        sizeofcmds: COMMAND_SIZE,
-        flags: 0,
-        reserved: 0,
-    };
-    let command = SymtabCommand {
-        cmd: LC_SYMTAB,
-        cmdsize: COMMAND_SIZE,
-        symoff: SYMBOL_OFFSET,
-        nsyms: 1,
-        stroff: STRING_OFFSET,
-        strsize: strings.len() as u32,
-    };
-    let symbol = Nlist64 {
-        n_strx: 2,
-        n_type: N_EXT | N_SECT,
-        n_sect: 1,
-        n_desc: 0,
-        n_value: 0,
-    };
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(bytemuck::bytes_of(&header));
-    bytes.extend_from_slice(bytemuck::bytes_of(&command));
-    bytes.extend_from_slice(bytemuck::bytes_of(&symbol));
-    bytes.extend_from_slice(strings);
-
+    let bytes = image_with_symbol(MH_DYLIB, symbol(2, N_EXT | N_SECT, 1, 0), b" \0_export\0");
     let dylib = parse_dylib_bytes("padded-first-byte.dylib", &bytes, CPU_TYPE_ARM64).unwrap();
     assert_eq!(dylib.exports, vec![b"_export".to_vec()]);
 }
 
 #[test]
 fn indirect_symbol_targets_must_fit_the_string_table() {
-    let symbol = Nlist64 {
-        n_strx: 1,
-        n_type: N_EXT | N_INDR,
-        n_sect: 0,
-        n_desc: 0,
-        n_value: 14,
-    };
-    let bytes = object_with_symbol(symbol, b"\0alias\0target\0");
-    let error = parse_bytes("bad-indirect.o".into(), &bytes)
-        .err()
-        .expect("bad indirect target must be rejected");
+    let bytes = object_with_symbol(symbol(1, N_EXT | N_INDR, 0, 14), b"\0alias\0target\0");
+    let error = rejection(
+        "bad-indirect.o",
+        &bytes,
+        "bad indirect target must be rejected",
+    );
     assert!(error.to_string().contains("target offset 14"));
 }
