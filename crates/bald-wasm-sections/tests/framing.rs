@@ -2,6 +2,8 @@ use bald_wasm_binary::binary::{blob, section, uint};
 use bald_wasm_sections::Sections;
 use wasmparser::{Parser, Payload};
 
+const HEADER: &[u8] = b"\0asm\x01\0\0\0";
+
 fn reference(bytes: &[u8]) -> Result<Vec<(u8, Vec<u8>, usize)>, wasmparser::Error> {
     let mut sections = Vec::new();
     for item in Parser::new(0).parse_all(bytes) {
@@ -40,7 +42,7 @@ fn compare(bytes: &[u8]) {
     }
 }
 fn fixture(count: u32) -> Vec<u8> {
-    let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+    let mut bytes = HEADER.to_vec();
     section(&mut bytes, 0, &[1, b'x', 0xff]);
     section(&mut bytes, 1, &[1, 0x60, 0, 0]);
     let mut functions = Vec::new();
@@ -78,7 +80,7 @@ fn framing_matches_upstream_for_mutations_and_truncations() {
 fn section_order_counts_and_scalar_boundaries() {
     for first in 0..=127 {
         for second in 0..=127 {
-            let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+            let mut bytes = HEADER.to_vec();
             section(&mut bytes, first, &[0]);
             section(&mut bytes, second, &[0]);
             compare(&bytes);
@@ -87,7 +89,7 @@ fn section_order_counts_and_scalar_boundaries() {
     for functions in [0, 1, 127, u32::MAX] {
         for code in [0, 1, 127, u32::MAX] {
             for data in [0, 1, 127, u32::MAX] {
-                let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+                let mut bytes = HEADER.to_vec();
                 let mut payload = Vec::new();
                 uint(&mut payload, functions);
                 section(&mut bytes, 3, &payload);
@@ -111,7 +113,7 @@ fn section_order_counts_and_scalar_boundaries() {
         &[10, 2, 0, 0],
         &[10, 6, 0x80, 0x80, 0x80, 0x80, 0x10, 0],
     ] {
-        let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+        let mut bytes = HEADER.to_vec();
         bytes.extend(tail);
         compare(&bytes);
     }
