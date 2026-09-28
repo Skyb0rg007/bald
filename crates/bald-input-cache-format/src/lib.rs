@@ -75,10 +75,10 @@ const ENTRY_PATCH_LEN: usize = 144;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CacheOutputIdentity {
-    pub size: u64,
-    pub mtime_ns: u64,
-    pub inode: u64,
-    pub device: u64,
+    size: u64,
+    mtime_ns: u64,
+    inode: u64,
+    device: u64,
 }
 
 impl From<MetadataIdentity> for CacheOutputIdentity {
@@ -125,7 +125,7 @@ impl CacheHeader {
         ENTRIES_OFFSET.checked_add(entry_count.checked_mul(ENTRY_LEN)?)
     }
 
-    pub fn decode(data: &[u8]) -> Option<Self> {
+    fn decode(data: &[u8]) -> Option<Self> {
         if data.len() < ENTRIES_OFFSET || &data[..8] != MAGIC {
             return None;
         }
@@ -159,7 +159,7 @@ impl CacheHeader {
         (Self::data_offset(header.entry_count)? <= data.len()).then_some(header)
     }
 
-    pub fn decode_name_hash_keys(data: &[u8]) -> Option<[u64; NH_KEY_WORDS]> {
+    fn decode_name_hash_keys(data: &[u8]) -> Option<[u64; NH_KEY_WORDS]> {
         let keys = data.get(HEADER_LEN..ENTRIES_OFFSET)?;
         let mut decoded = [0u64; NH_KEY_WORDS];
         for (i, key) in decoded.iter_mut().enumerate() {
@@ -260,15 +260,15 @@ pub struct CacheEntryRecord {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodedCacheEntry {
-    pub wire_offset: usize,
-    pub record: CacheEntryRecord,
+    wire_offset: usize,
+    record: CacheEntryRecord,
 }
 
 const _: [(); std::mem::size_of::<(usize, CacheEntryRecord)>()] =
     [(); std::mem::size_of::<DecodedCacheEntry>()];
 
 impl CacheEntryRecord {
-    pub fn decode_at(data: &[u8], index: usize) -> Option<DecodedCacheEntry> {
+    fn decode_at(data: &[u8], index: usize) -> Option<DecodedCacheEntry> {
         let offset = entry_offset(index)?;
         let entry = data.get(offset..offset.checked_add(ENTRY_LEN)?)?;
         Some(DecodedCacheEntry {
@@ -662,7 +662,7 @@ pub struct MergeScanSec<'link> {
 /// Identity of the running bald binary: size and mtime of /proc/self/exe,
 /// mixed. The same stat-based standard the cache already applies to input
 /// files. 0 when unavailable, which simply never matches a stored id.
-pub fn exe_identity() -> u64 {
+fn exe_identity() -> u64 {
     static ID: OnceLock<u64> = OnceLock::new();
     *ID.get_or_init(|| {
         // `current_exe`, not /proc/self/exe, which macOS lacks.

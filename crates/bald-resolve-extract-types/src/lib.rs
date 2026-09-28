@@ -99,7 +99,7 @@ impl DefinitionRoutes {
         Self::new(syms, meta, shards)
     }
 
-    pub fn new(syms: &[LazySym<'_>], meta: &[GsymMeta], shards: usize) -> Self {
+    fn new(syms: &[LazySym<'_>], meta: &[GsymMeta], shards: usize) -> Self {
         assert!(shards.is_power_of_two());
         let mut counts = vec![0usize; shards];
         let is_definition = |sym: &LazySym<'_>| {

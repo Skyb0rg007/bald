@@ -10,9 +10,9 @@ use bald_pe_write_types::OutputSectionId;
 
 pub struct ImageLayout {
     pub headers_size: u64,
-    pub next_rva: u64,
+    next_rva: u64,
     pub next_file_offset: u64,
-    pub image_end: u64,
+    image_end: u64,
 }
 
 pub struct RelocLayout {

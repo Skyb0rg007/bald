@@ -520,7 +520,7 @@ fn debuglink_body(name: &[u8], crc: u32) -> Result<Vec<u8>> {
 
 /// The CRC-32 gdb checks a debug file against: the zlib/gzip polynomial,
 /// which is also the one `objcopy --add-gnu-debuglink` computes.
-pub fn crc32(data: &[u8]) -> u32 {
+fn crc32(data: &[u8]) -> u32 {
     let mut table = [0u32; 256];
     for (i, entry) in table.iter_mut().enumerate() {
         let mut c = i as u32;

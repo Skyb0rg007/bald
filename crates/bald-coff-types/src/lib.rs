@@ -159,7 +159,7 @@ pub struct RelocationRecord<'a>(FixedRecord<'a, RELOC_SIZE>);
 
 impl RelocationRecord<'_> {
     #[inline(always)]
-    pub fn decode(self) -> Reloc {
+    fn decode(self) -> Reloc {
         Reloc {
             virtual_address: self.0.u32_le::<0>(),
             symbol: SymbolId::from_u32(self.0.u32_le::<4>()),

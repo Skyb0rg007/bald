@@ -93,7 +93,7 @@ pub fn next_segment_start(
 
 /// The smallest file offset at or after `off` that is congruent to `vaddr`
 /// modulo the page size, as a LOAD segment requires.
-pub fn align_with_skew(off: u64, page: u64, vaddr: u64) -> u64 {
+pub(crate) fn align_with_skew(off: u64, page: u64, vaddr: u64) -> u64 {
     off + (vaddr.wrapping_sub(off) & (page - 1))
 }
 

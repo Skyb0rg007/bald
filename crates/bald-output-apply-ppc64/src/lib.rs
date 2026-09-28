@@ -36,7 +36,7 @@ use bald_resolve_types::Resolution;
 // halfword itself — the instruction's first in little-endian, its second in
 // big-endian — so a rewrite of the whole instruction starts at `insn(off)`.
 #[inline(always)]
-pub(crate) fn read16<A: Abi>(b: &[u8], o: usize) -> u16 {
+fn read16<A: Abi>(b: &[u8], o: usize) -> u16 {
     A::get16(&b[o..o + 2])
 }
 #[inline(always)]
@@ -103,7 +103,7 @@ pub(crate) struct Section<'a, 'link> {
 }
 
 impl Section<'_, '_> {
-    pub(crate) fn err(&self, rtype: u32, sym: usize, what: &str) -> anyhow::Error {
+    fn err(&self, rtype: u32, sym: usize, what: &str) -> anyhow::Error {
         let name = rtype_name(rtype).map_or_else(|| format!("type {rtype}"), str::to_owned);
         anyhow::anyhow!(
             "{}: relocation {name} against `{}` {what}",
@@ -124,13 +124,13 @@ impl Section<'_, '_> {
             .map_or(0, |g| self.layout.global_flags[g.index()])
     }
 
-    pub(crate) fn interposable(&self, sym: usize) -> bool {
+    fn interposable(&self, sym: usize) -> bool {
         self.flags(sym) & GF_INTERPOSABLE != 0
     }
 
     /// S + A, with a section symbol in a merged section mapped through the
     /// fragment its addend selects.
-    pub(crate) fn value_of(&self, rela: &Rela, sym: usize) -> Result<i64> {
+    fn value_of(&self, rela: &Rela, sym: usize) -> Result<i64> {
         let file = self.job.section.file().index();
         if self.layout.merge_sym[file]
             .get(sym)
@@ -160,7 +160,7 @@ impl Section<'_, '_> {
     }
 
     /// The address of this symbol's GOT slot of the given kind.
-    pub(crate) fn slot(&self, sym: usize, kind: fn(GotTarget) -> GotEntry) -> Result<i64> {
+    fn slot(&self, sym: usize, kind: fn(GotTarget) -> GotEntry) -> Result<i64> {
         let target = got_target(
             self.obj,
             self.resolution,
@@ -169,7 +169,7 @@ impl Section<'_, '_> {
         Ok((self.layout.got_addr + self.layout.got.offset_of(kind(target))) as i64)
     }
 
-    pub(crate) fn tld_slot(&self) -> i64 {
+    fn tld_slot(&self) -> i64 {
         (self.layout.got_addr + self.layout.got.offset_of(GotEntry::TlsLdIndex)) as i64
     }
 }

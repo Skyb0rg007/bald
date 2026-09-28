@@ -9,7 +9,7 @@ pub const MAX_ARENA_BYTES: usize = (isize::MAX as usize) & !7;
 
 #[cold]
 #[inline(never)]
-pub fn arena_capacity_overflow() -> ! {
+fn arena_capacity_overflow() -> ! {
     panic!("link arena allocation exceeds the addressable slice size")
 }
 
@@ -38,7 +38,7 @@ pub fn checked_arena_add(left: usize, right: usize) -> usize {
 }
 
 #[inline(always)]
-pub fn rounded_valid_arena_size(bytes: usize) -> usize {
+fn rounded_valid_arena_size(bytes: usize) -> usize {
     debug_assert!(bytes <= MAX_ARENA_BYTES);
     (bytes + 7) & !7
 }
@@ -50,7 +50,7 @@ pub struct OwnedHeader {
 }
 
 #[repr(C)]
-pub struct Owned<T> {
+struct Owned<T> {
     header: OwnedHeader,
     value: T,
 }
@@ -193,7 +193,7 @@ impl StorageOwner {
         unsafe { exit::discard_and_exit(&chunks, workers, heap, before_exit) }
     }
 
-    pub fn retain_ptr<'link, T: Send + 'link>(&'link self, value: T) -> std::ptr::NonNull<T> {
+    fn retain_ptr<'link, T: Send + 'link>(&'link self, value: T) -> std::ptr::NonNull<T> {
         unsafe fn drop_owned<T>(header: *mut OwnedHeader) {
             // SAFETY: `header` is the first field of the `Owned<T>` allocated
             // by `retain`, and each list node is removed and dropped once.
@@ -300,7 +300,7 @@ impl AlignArena {
     }
 
     #[inline]
-    pub fn select(&self, storage: &StorageOwner) {
+    fn select(&self, storage: &StorageOwner) {
         if self.owner.get() != storage.id {
             let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
             self.owner.set(storage.id);
@@ -483,7 +483,7 @@ impl AlignArena {
     /// mmap a zeroed block, 2 MiB-aligned (by over-mapping and trimming) so
     /// THP can back it. The block stays mapped until its owner is destroyed.
     #[cfg(unix)]
-    pub fn map_block<'link>(storage: &'link StorageOwner, bytes: usize) -> ArenaBlock<'link> {
+    fn map_block<'link>(storage: &'link StorageOwner, bytes: usize) -> ArenaBlock<'link> {
         const HUGE: usize = 2 * 1024 * 1024;
         // Sub-huge requests (the staging buffer) skip the alignment dance:
         // they cannot be THP-backed anyway, and the trims cost two syscalls.
@@ -567,7 +567,7 @@ impl AlignArena {
     /// the arena keeps the same one-pass behavior as Unix instead of paying
     /// for `vec![0; size]` before the parser writes into the block.
     #[cfg(windows)]
-    pub fn map_block<'link>(storage: &'link StorageOwner, bytes: usize) -> ArenaBlock<'link> {
+    fn map_block<'link>(storage: &'link StorageOwner, bytes: usize) -> ArenaBlock<'link> {
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
         };
@@ -602,9 +602,9 @@ impl AlignArena {
     }
 }
 
-pub struct ArenaBlock<'link> {
-    pub bytes: &'link mut [u8],
-    pub drops: *const DropHead,
+struct ArenaBlock<'link> {
+    bytes: &'link mut [u8],
+    drops: *const DropHead,
 }
 
 /// One worker's destructor chain. Publication is worker-local and relaxed;
@@ -619,7 +619,7 @@ impl DropHead {
 
     /// # Safety
     /// No worker may still access these records or their retained values.
-    pub unsafe fn drain(&self) {
+    unsafe fn drain(&self) {
         // SAFETY: StorageOwner is being destroyed, so no arena can still
         // publish records into this head.
         let mut record = self.0.swap(std::ptr::null_mut(), Ordering::Relaxed);
@@ -647,7 +647,7 @@ pub struct HeapBlock {
 }
 
 impl HeapBlock {
-    pub fn new(bytes: usize) -> Self {
+    fn new(bytes: usize) -> Self {
         debug_assert!(bytes <= MAX_ARENA_BYTES && bytes.is_multiple_of(8));
         Self {
             drop_head: DropHead::new(),
@@ -695,7 +695,7 @@ impl Mapping {
 
     /// # Safety
     /// All workers and borrows into this mapping must have finished.
-    pub unsafe fn drain_drops(&self) {
+    unsafe fn drain_drops(&self) {
         for head in &self.drop_heads {
             unsafe { head.drain() };
         }

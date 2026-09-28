@@ -144,7 +144,7 @@ pub fn start_layout_prepopulate(
 /// A small command can still hide a substantial output behind either Rust's
 /// many GC-able rlibs or a few enormous C++ archives. These shapes need much
 /// tighter reservations than the giant-output route's 512-MiB floor.
-pub fn compact_layout_prepopulate_mib(inputs: &[Input<'_>], gc_sections: bool) -> Option<usize> {
+fn compact_layout_prepopulate_mib(inputs: &[Input<'_>], gc_sections: bool) -> Option<usize> {
     match MEMORY_POLICY.compact_prepopulate(inputs.len(), gc_sections)? {
         CompactPrepopulateRoute::Gc => {
             let total_bytes = inputs.iter().fold(0u64, |bytes, input| {
@@ -181,7 +181,7 @@ pub fn compact_layout_prepopulate_mib(inputs: &[Input<'_>], gc_sections: bool) -
 /// predicts the output tightly, and their extraction and layout work is long
 /// enough to hide a bounded reservation. This is a fallback after both
 /// established routes decline, so it cannot resize an already-covered link.
-pub fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>]) -> Option<usize> {
+fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>]) -> Option<usize> {
     let input_count = inputs.len();
     let probe = MEMORY_POLICY.moderate_gc_probe(input_count)?;
     let (mut total_input_bytes, head_input_bytes) = match probe {

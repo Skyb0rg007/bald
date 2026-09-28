@@ -79,7 +79,7 @@ impl ImportRecordId {
         Self(index)
     }
 
-    pub fn raw(self) -> u32 {
+    fn raw(self) -> u32 {
         self.0
     }
 }
@@ -101,9 +101,9 @@ pub enum PreparedFixupKind {
 /// three; the linker only carries them from the relocation to the chain.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Auth {
-    pub key: u8,
-    pub diversity: u16,
-    pub addr_div: bool,
+    key: u8,
+    diversity: u16,
+    addr_div: bool,
 }
 
 /// A segment the fixups blob must describe, in load-command order.

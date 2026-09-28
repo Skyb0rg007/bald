@@ -55,7 +55,7 @@ impl ContribRank {
     }
 
     #[inline]
-    pub const fn spec(self) -> Option<InputSpecId> {
+    const fn spec(self) -> Option<InputSpecId> {
         match self.0 {
             Some(encoded) => Some(InputSpecId::from_u32(encoded.get() - 1)),
             None => None,

@@ -15,7 +15,7 @@ use bald_macho::{
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId};
 use bald_macho_names::NameId;
 
-pub const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
+const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
 pub const SYMTAB_CMD_SIZE: u32 = 24;
 pub const DYSYMTAB_CMD_SIZE: u32 = 80;
 pub const BUILD_VERSION_CMD_SIZE: u32 = 24;
@@ -566,7 +566,7 @@ pub fn write_objc_stub(
     write32(out, field + 28, 0xd420_0020);
 }
 
-pub fn align_u32(v: u32, a: u32) -> u32 {
+fn align_u32(v: u32, a: u32) -> u32 {
     (v + a - 1) & !(a - 1)
 }
 

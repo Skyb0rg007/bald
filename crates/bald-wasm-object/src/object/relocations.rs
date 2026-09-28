@@ -49,14 +49,14 @@ impl Relocations {
         self.len() == 0
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match &self.0 {
             Storage::Compact(v) => v.len(),
             Storage::Wide(v) => v.len(),
         }
     }
     #[cfg(test)]
-    pub fn push(&mut self, r: Reloc) {
+    fn push(&mut self, r: Reloc) {
         match &mut self.0 {
             Storage::Compact(v) => {
                 if let Some(compact) = Compact::encode(&r) {
@@ -72,7 +72,7 @@ impl Relocations {
         }
     }
     #[inline]
-    pub fn slice(&self, range: Range<usize>) -> Relocs<'_> {
+    pub(crate) fn slice(&self, range: Range<usize>) -> Relocs<'_> {
         match &self.0 {
             Storage::Compact(v) => Relocs(Slice::Compact(&v[range])),
             Storage::Wide(v) => Relocs(Slice::Wide(&v[range])),

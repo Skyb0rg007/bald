@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// MSVC appends `.lib` when the directive has no extension. Bald's PE path is
 /// normally driven by MinGW-style GNU arguments, so retain its established
 /// `lib<name>.a` fallback after the Windows spelling misses.
-pub fn find_pe_default_library(
+fn find_pe_default_library(
     name: &[u8],
     dirs: &[PathBuf],
     recorder: bald_input_cache_state::CacheRecorder<'_>,
@@ -113,7 +113,7 @@ mod input_tests {
     }
 }
 
-pub fn pe_library_key(path: &Path) -> String {
+fn pe_library_key(path: &Path) -> String {
     std::fs::canonicalize(path)
         .unwrap_or_else(|_| path.to_path_buf())
         .to_string_lossy()
@@ -124,9 +124,9 @@ pub fn pe_library_key(path: &Path) -> String {
 // identity across extraction restarts, while evaluating directive order afresh.
 #[derive(Default)]
 pub struct DefaultLibraryCache {
-    pub loaded: FxHashSet<String>,
-    pub loaded_names: FxHashSet<Vec<u8>>,
-    pub resolved: FxHashMap<Vec<u8>, (PathBuf, String)>,
+    loaded: FxHashSet<String>,
+    loaded_names: FxHashSet<Vec<u8>>,
+    resolved: FxHashMap<Vec<u8>, (PathBuf, String)>,
 }
 impl DefaultLibraryCache {
     pub fn mark_loaded(&mut self, path: &Path) {
@@ -136,7 +136,7 @@ impl DefaultLibraryCache {
                 .insert(name.to_ascii_lowercase().into_bytes());
         }
     }
-    pub fn resolve(
+    fn resolve(
         &mut self,
         name: &[u8],
         dirs: &[PathBuf],

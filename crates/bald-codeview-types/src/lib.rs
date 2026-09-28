@@ -108,10 +108,10 @@ pub fn record_iter(mut bytes: &[u8]) -> impl Iterator<Item = Result<&[u8]>> {
     })
 }
 
-pub fn intro_virtual(attrs: u16) -> bool {
+fn intro_virtual(attrs: u16) -> bool {
     matches!((attrs >> 2) & 7, 4 | 6)
 }
-pub fn add_refs(
+fn add_refs(
     b: &[u8],
     refs: &mut Vec<Reference>,
     at: usize,
@@ -624,7 +624,7 @@ fn pad_record(bytes: &mut Vec<u8>) {
     }
 }
 
-pub fn remap(map: &[Index], value: u32, space: Space) -> Result<u32> {
+fn remap(map: &[Index], value: u32, space: Space) -> Result<u32> {
     if value < FIRST {
         ensure!(
             space == Space::Type || value == 0,
@@ -665,7 +665,7 @@ pub fn record_crc(bytes: &[u8]) -> u32 {
     })
 }
 
-pub fn type_hash(bytes: &[u8]) -> Result<u32> {
+fn type_hash(bytes: &[u8]) -> Result<u32> {
     let kind = u16_at(bytes, 2)?;
     if matches!(kind, 0x1606 | 0x1607) {
         return Ok(hash_string_v1(

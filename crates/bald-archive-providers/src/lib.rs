@@ -75,7 +75,7 @@ impl<K: Eq + Hash, S: BuildHasher + Default> SymbolState<K, S> {
 /// are retained because an earlier claim can be discarded by format-specific
 /// rules (such as COMDAT selection) without satisfying the reference.
 pub struct MemberOrder<K, S = RandomState> {
-    pub by_name: HashMap<K, usize, S>,
+    by_name: HashMap<K, usize, S>,
     pub order: IdMemberOrder,
 }
 
@@ -144,7 +144,7 @@ pub enum IdProviders {
 /// domain have no providers; selection still survives live-symbol restarts.
 pub struct IdMemberOrder {
     pub providers: IdProviders,
-    pub selected: Vec<bool>,
+    selected: Vec<bool>,
 }
 
 impl IdMemberOrder {
@@ -220,7 +220,7 @@ impl IdMemberOrder {
         })
     }
 
-    pub fn from_claims(
+    fn from_claims(
         mut counts: Vec<usize>,
         claims: Vec<(usize, usize)>,
         selected: Vec<bool>,

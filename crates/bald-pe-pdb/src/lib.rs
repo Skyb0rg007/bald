@@ -52,7 +52,7 @@ pub struct BuildOptions<'a> {
 }
 
 /// Build a PDB in memory with default options.
-pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result<Vec<u8>> {
+fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module<'_>]) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     write_pdb_with_prepared_types_timed(
         guid,

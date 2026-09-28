@@ -23,8 +23,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub const SUBSYSTEM_CONSOLE: u16 = 3;
 pub const SUBSYSTEM_GUI: u16 = 2;
 
-pub const DEFAULT_FILE_ALIGN: u32 = 0x200;
-pub const DEFAULT_SECT_ALIGN: u32 = 0x1000;
+const DEFAULT_FILE_ALIGN: u32 = 0x200;
+const DEFAULT_SECT_ALIGN: u32 = 0x1000;
 
 // Base-relocation entry types (.reloc).
 pub const IMAGE_REL_BASED_ABSOLUTE: u16 = 0;

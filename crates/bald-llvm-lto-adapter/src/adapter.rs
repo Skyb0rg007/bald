@@ -16,7 +16,7 @@ pub struct Backend {
     pub library: PathBuf,
     pub helper: PathBuf,
     helper_sha256: String,
-    pub llvm_major: u32,
+    llvm_major: u32,
     pub manifest: PathBuf,
 }
 impl Backend {
@@ -209,7 +209,7 @@ impl Options {
 /// No helper, or only helpers built for another LLVM: a driver with another
 /// way to compile may use it.
 #[derive(Debug)]
-pub struct NoMatchingHelper(pub String);
+pub struct NoMatchingHelper(String);
 
 impl std::fmt::Display for NoMatchingHelper {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

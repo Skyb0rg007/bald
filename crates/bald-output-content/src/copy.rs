@@ -22,7 +22,7 @@ use crate::{CopyRequest, EarlyDigest};
 /// output, for the fresh jobs and merge writes the retained plan omits.
 #[derive(Clone, Copy)]
 pub(super) struct ValidatedOutput {
-    pub(super) len: usize,
+    len: usize,
 }
 
 impl ValidatedOutput {
@@ -56,7 +56,7 @@ impl ValidatedOutput {
     }
 
     #[inline]
-    pub(super) fn offset(self, offset: u64) -> usize {
+    fn offset(self, offset: u64) -> usize {
         debug_assert!(offset <= self.len as u64);
         offset as usize
     }

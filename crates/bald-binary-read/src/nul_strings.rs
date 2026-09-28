@@ -28,9 +28,11 @@ impl<'a> NulStrings<'a> {
                 .expect("validated NUL string suffix")
     }
     #[inline]
-    pub fn strings(self) -> impl Iterator<Item = &'a [u8]> {
+    #[cfg(test)]
+    fn strings(self) -> impl Iterator<Item = &'a [u8]> {
         self.strings_with(|bytes| bytes.iter().position(|&byte| byte == 0))
     }
+
     /// Iterate using the caller's NUL scanner, keeping runtime dispatch out of
     /// this no_std crate. The scanner receives only validated nonempty suffixes.
     #[inline]

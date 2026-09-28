@@ -51,8 +51,7 @@ pub struct SyntheticSections {
 /// The `__common` section, and each common symbol's offset in it.
 type CommonSection = (Option<OutputSectionId>, Vec<(NameId, u64)>);
 
-fn section(
-segname: &str, sectname: &str, flags: u32, align_pow2: u32, size: u64) -> OutSec {
+fn section(segname: &str, sectname: &str, flags: u32, align_pow2: u32, size: u64) -> OutSec {
     OutSec {
         segname: segname.into(),
         sectname: sectname.into(),

@@ -77,7 +77,7 @@ pub fn definitions<'a>(
 
 // Ordinary selection has no diagnostic side effects. Exceptional conflicts
 // retry the ordered variant/diagnostic pass after all workers finish.
-pub fn ordinary_winner(
+fn ordinary_winner(
     objects: &[Object<'_>],
     opts: &Options,
     bitcode: (&HashSet<String>, &[usize]),
@@ -149,7 +149,7 @@ pub fn record_definition<'a>(
     Some(())
 }
 
-pub fn parallel_definitions<'a>(
+fn parallel_definitions<'a>(
     objects: &[Object<'a>],
     active: &[bool],
     opts: &Options,
@@ -243,7 +243,7 @@ pub fn parallel_definitions<'a>(
     })
 }
 
-pub fn select_definitions<'a>(
+fn select_definitions<'a>(
     objects: &[Object<'a>],
     active: &[bool],
     opts: &Options,

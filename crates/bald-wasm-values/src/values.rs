@@ -95,7 +95,7 @@ impl TableIndices {
             )
         }
     }
-    pub fn get(&self, function: u64) -> Option<&u64> {
+    fn get(&self, function: u64) -> Option<&u64> {
         match self {
             Self::Dense(entries) => entries.get(function),
             Self::Sparse(entries) => entries.get(&function),
@@ -349,8 +349,8 @@ mod tests {
     #[test]
     fn packed_resolution_matches_wide_storage_and_shape_bounds() {
         use super::{ResolutionCache, ResolutionValue, compact_resolution_shape};
-        use std::cell::Cell;
         use bald_ragged_table::RaggedTable;
+        use std::cell::Cell;
         let max = u32::MAX as usize;
         assert!(compact_resolution_shape(max, max));
         if let Some(wide) = max.checked_add(1) {

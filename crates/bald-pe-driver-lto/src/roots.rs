@@ -11,7 +11,7 @@ pub struct Roots<'a> {
     pub filter: AutoExportFilter<'a>,
 }
 impl Roots<'_> {
-    pub fn collect(&self, objects: &[ParsedCoff<'_>]) -> Result<BTreeSet<String>> {
+    pub(crate) fn collect(&self, objects: &[ParsedCoff<'_>]) -> Result<BTreeSet<String>> {
         let mut roots = BTreeSet::from([
             self.entry.to_owned(),
             "_tls_used".into(),

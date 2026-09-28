@@ -633,20 +633,20 @@ fn write_code_signature(out: &mut [u8], offset: &mut usize, linkedit: &CommandLi
     };
     put(out, offset, bytemuck::bytes_of(&command));
 }
-pub struct SegmentInputs<'a> {
-    pub name: &'a str,
-    pub vmaddr: u64,
-    pub vmsize: u64,
-    pub fileoff: u64,
-    pub filesize: u64,
-    pub maxprot: i32,
-    pub initprot: i32,
-    pub flags: u32,
-    pub members: &'a [OutputSectionId],
+struct SegmentInputs<'a> {
+    name: &'a str,
+    vmaddr: u64,
+    vmsize: u64,
+    fileoff: u64,
+    filesize: u64,
+    maxprot: i32,
+    initprot: i32,
+    flags: u32,
+    members: &'a [OutputSectionId],
 }
 
 /// Write one segment command followed by its section records.
-pub fn write_segment_with_sects(
+fn write_segment_with_sects(
     out: &mut [u8],
     off: &mut usize,
     out_secs: &[OutSec],

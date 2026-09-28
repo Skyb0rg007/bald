@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use bald_codeview_types::*;
 
 #[cfg(test)]
-pub fn merge(modules: &[Module<'_>], output_dir: Option<&Path>) -> Result<Merged> {
+pub(crate) fn merge(modules: &[Module<'_>], output_dir: Option<&Path>) -> Result<Merged> {
     merge_timed(modules, output_dir, &mut |_| {})
 }
 
@@ -65,7 +65,7 @@ pub fn merge_sources_timed(
     merge_sequential(modules, output_dir)
 }
 
-pub fn merge_sequential(
+fn merge_sequential(
     modules: &[bald_pdb_model::TypeSource<'_>],
     output_dir: Option<&Path>,
 ) -> Result<Merged> {

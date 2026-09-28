@@ -278,7 +278,8 @@ pub fn gather(pieces: &[(usize, &[u8])], range: std::ops::Range<usize>) -> Vec<u
 
 /// The code-signing page hashes of `range` of the file `gather` describes;
 /// `range` starts on a page, and its last page may be short.
-pub fn page_hashes(pieces: &[(usize, &[u8])], range: std::ops::Range<usize>) -> Vec<[u8; 32]> {
+#[cfg(any(unix, test))]
+fn page_hashes(pieces: &[(usize, &[u8])], range: std::ops::Range<usize>) -> Vec<[u8; 32]> {
     use rayon::prelude::*;
     let page = 1usize << bald_macho::CS_PAGE_SIZE_LOG2;
     let pages = range.len().div_ceil(page);

@@ -93,7 +93,7 @@ pub enum ObjSym {
 }
 
 impl ObjSym {
-    pub fn value(&self, outsecs: &[OutputSection]) -> u64 {
+    fn value(&self, outsecs: &[OutputSection]) -> u64 {
         match *self {
             ObjSym::Abs(v) => v,
             ObjSym::Sec { sec, off, .. } => outsecs[sec.index()].addr.wrapping_add(off),

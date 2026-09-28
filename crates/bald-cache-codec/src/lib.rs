@@ -27,7 +27,7 @@ impl<'a> Cursor<'a> {
     }
 
     #[inline]
-    pub fn take(&mut self, size: usize) -> Option<&'a [u8]> {
+    fn take(&mut self, size: usize) -> Option<&'a [u8]> {
         self.0.take(size)
     }
 

@@ -436,12 +436,9 @@ pub fn put_reloc32(out: &mut [u8], r: &Rela, rela: bool) -> Result<usize, Elf32R
     }
 }
 
+#[cfg(test)]
 impl Rel32 {
-    pub fn try_new(
-        offset: u64,
-        symbol: u32,
-        relocation_type: u32,
-    ) -> Result<Self, Elf32RangeError> {
+    fn try_new(offset: u64, symbol: u32, relocation_type: u32) -> Result<Self, Elf32RangeError> {
         let relocation = Rela {
             r_offset: offset,
             r_info: (u64::from(symbol) << 32) | u64::from(relocation_type),
@@ -450,11 +447,11 @@ impl Rel32 {
         Self::try_from(&relocation)
     }
 
-    pub fn sym(&self) -> u32 {
+    fn sym(&self) -> u32 {
         self.r_info >> 8
     }
 
-    pub fn rel_type(&self) -> u32 {
+    fn rel_type(&self) -> u32 {
         self.r_info & 0xff
     }
 }

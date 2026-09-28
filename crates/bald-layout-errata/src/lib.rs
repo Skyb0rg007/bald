@@ -26,10 +26,10 @@ use rustc_hash::FxHashSet;
 /// The final layout state the scan reads.
 #[derive(Clone, Copy)]
 pub struct ErrataLayout<'view, 'link> {
-    pub outsecs: &'view [OutputSection],
-    pub placements: &'view [&'link mut [Placement]],
+    outsecs: &'view [OutputSection],
+    placements: &'view [&'link mut [Placement]],
     /// ICF-folded sections share their representative's bytes and address.
-    pub icf_folded: &'view FxHashSet<InputSectionId>,
+    icf_folded: &'view FxHashSet<InputSectionId>,
 }
 
 impl<'view, 'link> ErrataLayout<'view, 'link> {

@@ -305,7 +305,7 @@ pub fn build_msf(streams: &[Vec<u8>]) -> Result<Vec<u8>> {
     build_msf_with_block_size(streams, block_size)
 }
 
-pub fn build_msf_with_block_size(streams: &[Vec<u8>], block_size: usize) -> Result<Vec<u8>> {
+fn build_msf_with_block_size(streams: &[Vec<u8>], block_size: usize) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     write_msf(streams, Some(block_size), &mut |size, populate| {
         output.resize(size, 0);

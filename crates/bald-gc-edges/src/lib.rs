@@ -118,7 +118,7 @@ impl GcEdge {
     }
 
     #[inline]
-    pub fn local_section(self) -> SectionId {
+    fn local_section(self) -> SectionId {
         debug_assert!(self.global_index().is_none());
         if self.0 > u64::from(u32::MAX) {
             SectionId::from_u32((self.0 >> 32) as u32)

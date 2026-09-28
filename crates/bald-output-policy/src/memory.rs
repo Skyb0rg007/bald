@@ -256,7 +256,7 @@ impl MemoryPolicy {
     }
 
     #[inline]
-    pub fn streaming_prepopulate(self, mib: usize) -> bool {
+    fn streaming_prepopulate(self, mib: usize) -> bool {
         // Mid-size links (PyTorch, Clang and Firefox release) estimate at
         // least this much and are faster streamed (PyTorch by 4%).
         mib >= 256

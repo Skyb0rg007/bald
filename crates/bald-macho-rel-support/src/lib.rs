@@ -33,7 +33,7 @@ pub struct OutSect {
 
 /// Interning for the output string table.
 pub struct Strtab {
-    pub bytes: Vec<u8>,
+    bytes: Vec<u8>,
     map: FxHashMap<Vec<u8>, u32>,
 }
 

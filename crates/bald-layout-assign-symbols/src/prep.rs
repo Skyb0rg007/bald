@@ -24,10 +24,10 @@ pub struct GlobalPrep {
     pub other_mask: u8,
     /// ppc64 ELFv1: an IFUNC's address is its `.igot` descriptor slot, a
     /// function pointer the loader fills, rather than an `.iplt` stub.
-    pub ifunc_descriptors: bool,
+    ifunc_descriptors: bool,
     /// Bytes between `.iplt` stubs, which are IFUNCs' canonical addresses:
     /// ppc32's find their slots PC-relatively and take 36.
-    pub iplt_stride: u64,
+    iplt_stride: u64,
 }
 
 impl GlobalPrep {

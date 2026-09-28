@@ -80,7 +80,7 @@ pub struct OrderedLayout {
     pub segments: Vec<Segment>,
     /// Where EHDR put the ELF header, when the order maps it at all.
     pub headers_addr: Option<u64>,
-    pub headers_size: u64,
+    headers_size: u64,
     pub phnum: u64,
     /// Program-header slots reserved while the count settled and left over:
     /// they are written as PT_NULL.

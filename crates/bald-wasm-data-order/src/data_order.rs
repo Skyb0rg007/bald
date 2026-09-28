@@ -12,7 +12,7 @@ fn prefix(name: &str) -> u128 {
     u128::from_be_bytes(bytes)
 }
 
-pub fn by_name<'a>(
+fn by_name<'a>(
     data: &mut [Ref],
     name: impl Fn(Ref) -> &'a str + Sync,
     pool: Option<&rayon::ThreadPool>,

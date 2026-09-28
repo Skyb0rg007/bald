@@ -8,8 +8,8 @@ pub const PAGE: u64 = 0x1000;
 /// the thread pointer and the first static TLS block.
 pub const TCB_SIZE_AARCH64: u64 = 16;
 pub const EHDR_SIZE: u64 = 64;
-pub const PHDR_SIZE: u64 = 56;
-pub const SHDR_SIZE: u64 = 64;
+const PHDR_SIZE: u64 = 56;
+const SHDR_SIZE: u64 = 64;
 
 /// The same three, and the symbol entry, at the width the target writes.
 ///
@@ -49,7 +49,7 @@ impl PlacementTarget {
     pub const OUTPUT_SECTION_CAPACITY: u64 = Self::MERGE.0 as u64;
 
     #[inline]
-    pub const fn output(section: OutputSectionId) -> Self {
+    const fn output(section: OutputSectionId) -> Self {
         Self(section.get())
     }
 
@@ -131,7 +131,7 @@ pub struct SectionDels {
     /// deleted, each with the base register it now reads from: `gp` (x3) for
     /// a small-data access, `tp` (x4) for a thread-local one. Sorted by
     /// offset. Empty unless riscv64 relaxation rewrote such an access.
-    pub rebase: Vec<(u32, u8)>,
+    rebase: Vec<(u32, u8)>,
     cum: Vec<u32>,
 }
 

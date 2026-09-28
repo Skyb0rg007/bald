@@ -14,7 +14,7 @@ pub fn median(values: &[f64]) -> f64 {
 
 /// Upper order-statistic rank, with P(Binomial(n, 1/2) >= rank) <= alpha.
 /// Work in log space so large sample counts do not underflow the recurrence.
-pub fn rank(n: usize, alpha: f64) -> usize {
+fn rank(n: usize, alpha: f64) -> usize {
     assert!(alpha > 0.0 && alpha < 0.5);
     let (mut tail, mut log_probability, mut rank) = (0.0, -(n as f64) * 2.0_f64.ln(), n + 1);
     for i in (0..=n).rev() {

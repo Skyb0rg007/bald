@@ -129,7 +129,7 @@ pub struct EmitOutput {
 /// code-signature page hashes.
 pub struct EarlyWrite {
     pub start: usize,
-    pub hashes: Vec<[u8; 32]>,
+    hashes: Vec<[u8; 32]>,
 }
 
 /// What signing an emitted image needs besides its page hashes.

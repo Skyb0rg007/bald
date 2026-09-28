@@ -21,7 +21,7 @@ pub struct UnwindEntry {
 }
 
 /// Max regular-page entries: a page is 4 KiB; header 8 + 8 bytes/entry.
-pub const PAGE_ENTRIES: usize = (0x1000 - 8) / 8;
+const PAGE_ENTRIES: usize = (0x1000 - 8) / 8;
 
 /// Byte size of the `__unwind_info` section for the given counts. Must match
 /// what `encode` produces so the section can be sized before layout.

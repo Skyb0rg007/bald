@@ -58,12 +58,12 @@ impl<T> RaggedTable<T> {
     }
 
     #[inline]
-    pub fn row(&self, row: usize) -> &[T] {
+    fn row(&self, row: usize) -> &[T] {
         &self.entries[self.starts[row]..self.starts[row + 1]]
     }
 
     #[inline]
-    pub fn row_mut(&mut self, row: usize) -> &mut [T] {
+    fn row_mut(&mut self, row: usize) -> &mut [T] {
         let range = self.starts[row]..self.starts[row + 1];
         &mut self.entries[range]
     }

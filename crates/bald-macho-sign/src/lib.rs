@@ -68,7 +68,8 @@ pub fn rehash_pages(file: &[u8], hashes: &mut [[u8; 32]], range: std::ops::Range
 /// Build the embedded signature blob. `file` is the output up to `code_limit`
 /// (its bytes are hashed by page). `exec_base`/`exec_limit` describe the
 /// executable segment; `main_binary` sets CS_EXECSEG_MAIN_BINARY.
-pub fn build(
+#[cfg(test)]
+fn build(
     ident: &str,
     file: &[u8],
     code_limit: u64,

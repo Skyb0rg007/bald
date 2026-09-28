@@ -46,7 +46,7 @@ pub struct FdeIndex {
 }
 
 impl FdeIndex {
-    pub fn get(&self, section: SectionId) -> &[FdeRef] {
+    fn get(&self, section: SectionId) -> &[FdeRef] {
         let key = section.index() as u32;
         let start = self.sections.partition_point(|&s| s < key);
         let end = start + self.sections[start..].partition_point(|&s| s == key);
@@ -132,7 +132,7 @@ pub struct CandidateIds {
 
 impl CandidateIds {
     #[inline]
-    pub fn get(&self, section: InputSectionId) -> Option<CandidateId> {
+    fn get(&self, section: InputSectionId) -> Option<CandidateId> {
         let start = *self.starts.get(section.file().index())?;
         let end = self
             .starts

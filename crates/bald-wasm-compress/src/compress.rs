@@ -9,7 +9,7 @@ use bald_wasm_object::object::Reloc;
 pub struct Location {
     pub start: u32,
     // Original end offset and cumulative bytes removed (negative for growth).
-    pub removed: Box<[(usize, i64)]>,
+    removed: Box<[(usize, i64)]>,
 }
 impl Location {
     pub fn address(&self, addend: i64) -> Result<u64> {
@@ -29,7 +29,7 @@ fn address(start: u32, removed: &[(usize, i64)], addend: i64) -> Result<u64> {
 }
 
 #[cfg(test)]
-pub fn body(bytes: &[u8], relocs: &[Reloc]) -> Result<(Vec<u8>, Location)> {
+fn body(bytes: &[u8], relocs: &[Reloc]) -> Result<(Vec<u8>, Location)> {
     rewrite(bytes, relocs.iter().cloned(), vec![], true)
 }
 

@@ -134,7 +134,7 @@ const _: [(); 8] = [(); std::mem::size_of::<JobGap>()];
 /// preemptible PLT targets.
 #[derive(Clone, Copy)]
 pub struct DynamicLayout<'a> {
-    pub arch: Arch,
+    arch: Arch,
     pub shared: bool,
     pub preemptible: &'a GlobalSet,
     pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,

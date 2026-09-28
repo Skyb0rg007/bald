@@ -19,23 +19,23 @@ use bald_elf_m68k::{Op, classify};
 /// Values used to apply one m68k relocation, in the ELF ABI's notation.
 #[derive(Clone, Copy)]
 pub struct ApplyInput {
-    pub offset: usize,
-    pub rtype: u32,
+    offset: usize,
+    rtype: u32,
     /// S: for a call through a PLT, the PLT entry (L).
-    pub symbol: i64,
+    symbol: i64,
     /// A.
-    pub addend: i64,
+    addend: i64,
     /// P.
-    pub place: i64,
+    place: i64,
     /// TP: the thread pointer a TLS block image would have.
-    pub thread_pointer: i64,
+    thread_pointer: i64,
     /// DTP: the start of the TLS block plus the DTP bias.
-    pub dtp: i64,
+    dtp: i64,
     /// GOT: `_GLOBAL_OFFSET_TABLE_`, the start of `.got`.
-    pub got: i64,
+    got: i64,
     /// The address of the GOT slot (or tls_index pair) the type names;
     /// `None` for a GOT32/16/8 that means the GOT itself.
-    pub got_slot: Option<u64>,
+    got_slot: Option<u64>,
 }
 
 /// Which GOT entry a relocation names.
@@ -47,7 +47,7 @@ pub enum GotSlot {
     TlsLdIndex,
 }
 
-pub const fn got_slot_kind(op: Op) -> Option<GotSlot> {
+pub(crate) const fn got_slot_kind(op: Op) -> Option<GotSlot> {
     match op {
         Op::GotPc | Op::GotOff => Some(GotSlot::Addr),
         Op::TlsIe => Some(GotSlot::TpOff),
@@ -63,7 +63,11 @@ pub const fn is_call(rtype: u32) -> bool {
 }
 
 /// Apply one m68k relocation to `dst`.
-pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
+pub(crate) fn apply(
+    dst: &mut [u8],
+    input: ApplyInput,
+    err: &dyn Fn(&str) -> anyhow::Error,
+) -> Result<()> {
     let ApplyInput {
         offset,
         rtype,

@@ -8,24 +8,24 @@ use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
 pub struct GotLayout<'view, 'link> {
-    pub arch: Arch,
-    pub outsecs: &'view [OutputSection],
-    pub got_sec: Option<OutputSectionId>,
-    pub got: &'view GotTable,
-    pub values: &'view [&'link [SymbolValue]],
-    pub tls_base: u64,
-    pub tp_addr: u64,
-    pub shared: bool,
-    pub preemptible: Option<&'view GlobalSet>,
+    arch: Arch,
+    outsecs: &'view [OutputSection],
+    got_sec: Option<OutputSectionId>,
+    got: &'view GotTable,
+    values: &'view [&'link [SymbolValue]],
+    tls_base: u64,
+    tp_addr: u64,
+    shared: bool,
+    preemptible: Option<&'view GlobalSet>,
     /// No loader will fill module ids: a static image or static PIE.
-    pub no_loader: bool,
+    no_loader: bool,
     /// `_DYNAMIC`, or zero in a static image: s390x's and SPARC's GOT[0].
-    pub dynamic_addr: u64,
+    dynamic_addr: u64,
     /// `--no-apply-dynamic-relocs`: address slots the loader fills stay zero.
-    pub unapplied: Option<UnappliedPlaces<'view>>,
-    pub global_flags: &'view [u8],
-    pub files: &'view [FileRef<'link>],
-    pub pie: bool,
+    unapplied: Option<UnappliedPlaces<'view>>,
+    global_flags: &'view [u8],
+    files: &'view [FileRef<'link>],
+    pie: bool,
 }
 
 impl<'view, 'link> GotLayout<'view, 'link> {

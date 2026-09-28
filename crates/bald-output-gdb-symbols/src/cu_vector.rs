@@ -28,7 +28,7 @@ impl PartialEq for CuVector {
 impl Eq for CuVector {}
 
 impl CuVector {
-    pub fn push(&mut self, value: u32) {
+    pub(crate) fn push(&mut self, value: u32) {
         match &mut self.0 {
             Storage::Inline { values, len } => {
                 let used = usize::from(*len);
@@ -53,13 +53,13 @@ impl CuVector {
             }
         }
     }
-    pub fn as_slice(&self) -> &[u32] {
+    pub(crate) fn as_slice(&self) -> &[u32] {
         match &self.0 {
             Storage::Inline { values, len } => &values[..usize::from(*len)],
             Storage::Heap(values) => values,
         }
     }
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.as_slice().len()
     }
     pub fn is_empty(&self) -> bool {

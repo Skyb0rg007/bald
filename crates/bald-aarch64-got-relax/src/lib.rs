@@ -34,7 +34,7 @@ pub fn relaxed(
 /// LD64_GOT_LO12_NC on a 64-bit LDR, against the same symbol with zero
 /// addends, where the LDR loads into the register the ADRP wrote and it
 /// addresses from.
-pub fn in_relaxable_pair(relas: &[Rela], index: usize, section: &[u8]) -> bool {
+fn in_relaxable_pair(relas: &[Rela], index: usize, section: &[u8]) -> bool {
     let start = match relas.get(index).map(Rela::rtype) {
         Some(R_AARCH64_ADR_GOT_PAGE) => index,
         Some(R_AARCH64_LD64_GOT_LO12_NC) if index > 0 => index - 1,
@@ -60,7 +60,7 @@ pub fn in_relaxable_pair(relas: &[Rela], index: usize, section: &[u8]) -> bool {
 }
 
 /// `adrp xN, ...` then `ldr xN, [xN, #imm]` (64-bit, unsigned offset).
-pub const fn got_load(adrp: u32, ldr: u32) -> bool {
+const fn got_load(adrp: u32, ldr: u32) -> bool {
     let register = ldr & 0x1f;
     adrp & 0x9f00_0000 == 0x9000_0000
         && ldr & 0xffc0_0000 == 0xf940_0000

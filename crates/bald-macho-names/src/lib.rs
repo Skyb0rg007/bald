@@ -4,7 +4,7 @@ use hashbrown::HashTable;
 use std::borrow::Cow;
 use std::ops::Index;
 
-use bald_macho_ids::{InputSymbolId, ObjectId};
+use bald_macho_ids::InputSymbolId;
 use bald_name_table::hash_bytes as name_hash;
 
 /// Render a Mach-O symbol for a linker diagnostic.
@@ -33,7 +33,7 @@ pub struct NameId(u32);
 
 impl NameId {
     #[inline]
-    pub const fn from_usize_unchecked(value: usize) -> Self {
+    const fn from_usize_unchecked(value: usize) -> Self {
         debug_assert!(value <= u32::MAX as usize);
         Self(value as u32)
     }
@@ -134,9 +134,9 @@ impl ObjectNames {
         debug_assert!(symbol < self.starts[object + 1] - self.starts[object]);
         self.names[self.starts[object] + symbol]
     }
-
     #[inline]
-    pub fn object(&self, object: ObjectId) -> &[NameId] {
+    #[cfg(test)]
+    fn object(&self, object: bald_macho_ids::ObjectId) -> &[NameId] {
         let object = object.index();
         &self.names[self.starts[object]..self.starts[object + 1]]
     }
@@ -240,6 +240,7 @@ impl Index<NameId> for NameTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_macho_ids::ObjectId;
 
     #[test]
     fn interns_each_name_once() {

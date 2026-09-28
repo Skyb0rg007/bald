@@ -14,11 +14,11 @@ pub struct Plan {
     pub dlls: Vec<Dll>,
 }
 pub struct Dll {
-    pub descriptor: u64,
-    pub module: u64,
-    pub iat: u64,
-    pub int: u64,
-    pub resolver: u64,
+    descriptor: u64,
+    module: u64,
+    iat: u64,
+    int: u64,
+    resolver: u64,
     name: String,
     name_off: u64,
     imports: Vec<Import>,

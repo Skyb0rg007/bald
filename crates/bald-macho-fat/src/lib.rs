@@ -6,7 +6,7 @@ use bald_macho::{CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_X86_64_ALL, CPU_TYPE_ARM64, 
 use bald_macho::{MH_MAGIC_64, MH_OBJECT};
 
 pub const FAT_MAGIC: u32 = 0xcafe_babe;
-pub const FAT_MAGIC_64: u32 = 0xcafe_babf;
+const FAT_MAGIC_64: u32 = 0xcafe_babf;
 /// Capability bits (pointer auth, etc.) — not part of a subtype's identity.
 const CPU_SUBTYPE_MASK: i32 = 0xff00_0000u32 as i32;
 

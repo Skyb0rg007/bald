@@ -10,7 +10,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Eq)]
 pub struct ArchiveName<'a> {
     pub bytes: &'a [u8],
-    pub hash: u64,
+    hash: u64,
 }
 
 impl<'a> ArchiveName<'a> {

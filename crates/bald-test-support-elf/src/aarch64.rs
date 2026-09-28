@@ -18,7 +18,7 @@ pub fn tools() -> bool {
 }
 
 pub struct A {
-    pub dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 impl Default for A {
     fn default() -> Self {

@@ -6,7 +6,7 @@ pub mod decode;
 use anyhow::{Context, Result, ensure};
 use bald_llvm_lto_types::Resolutions;
 use std::{borrow::Cow, path::Path};
-pub const MAGIC: &[u8; 8] = b"BLDLTO\0\0";
+pub(crate) const MAGIC: &[u8; 8] = b"BLDLTO\0\0";
 pub const PROCESS_LIFETIME: u32 = 2;
 pub const PIC: u32 = 4;
 pub const DISABLE_VERIFY: u32 = 8;

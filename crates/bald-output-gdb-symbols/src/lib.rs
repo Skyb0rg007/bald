@@ -14,9 +14,9 @@ use units::Units;
 /// One relocated GNU pubnames/pubtypes entry.
 #[derive(Clone, Copy)]
 pub struct Pub<'a> {
-    pub name: &'a [u8],
-    pub flags: u8,
-    pub unit_offset: u64,
+    name: &'a [u8],
+    flags: u8,
+    unit_offset: u64,
 }
 
 type Symbol<'a> = (usize, &'a [u8], CuVector);

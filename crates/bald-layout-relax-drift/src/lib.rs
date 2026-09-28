@@ -54,7 +54,7 @@ const NONE: u32 = u32::MAX;
 
 /// What a pinned link holds back within one output section (see the module
 /// comment): a page, a thousandth of a `jal`'s reach.
-pub const PINNED_SLACK: u64 = 4096;
+const PINNED_SLACK: u64 = 4096;
 
 /// Distance margins for one unrelaxed layout (see the module comment).
 pub struct Drift {
@@ -83,7 +83,7 @@ impl Drift {
         )
     }
 
-    pub fn new(
+    fn new(
         outsecs: &[OutputSection],
         order: &[OutputSectionId],
         segments: &[Segment],

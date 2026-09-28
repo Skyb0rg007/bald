@@ -153,7 +153,8 @@ impl LazyTable {
     }
 
     #[inline]
-    pub fn state_and_members(
+    #[cfg(test)]
+    fn state_and_members(
         &self,
         hash: u64,
         confirm: u64,

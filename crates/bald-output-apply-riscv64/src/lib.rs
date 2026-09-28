@@ -438,12 +438,8 @@ pub fn apply_section<'link, const BE: bool>(
             // Low parts. A rebased one lost the high part that set up its
             // base register and now reads gp (or, for TPREL, tp) directly.
             // The planner decided that; its pair may be nowhere near it.
-            R_RISCV_LO12_I
-            | R_RISCV_LO12_S
-            | R_RISCV_PCREL_LO12_I
-            | R_RISCV_PCREL_LO12_S
-            | R_RISCV_TPREL_LO12_I
-            | R_RISCV_TPREL_LO12_S => {
+            R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S
+            | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
                 let (v, base) = match rtype {
                     R_RISCV_LO12_I | R_RISCV_LO12_S => {
                         let v = sym_val(rela.sym())? + rela.r_addend;

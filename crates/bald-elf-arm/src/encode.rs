@@ -23,7 +23,7 @@ fn sign_extend(v: u32, width: u32) -> i64 {
 }
 
 /// Decode the value a field holds (the REL addend).
-pub fn read(field: Field, word: u32) -> i64 {
+pub(crate) fn read(field: Field, word: u32) -> i64 {
     let (lo, hi) = (word & 0xffff, word >> 16);
     match field {
         Field::None => 0,

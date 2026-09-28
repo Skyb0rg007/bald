@@ -202,7 +202,8 @@ fn name_route_hash(name: &[u8]) -> u64 {
 }
 
 /// NUL-terminated name at `offset` plus its deterministic routing sample.
-pub fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
+#[cfg(test)]
+fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
     let offset = offset as usize;
     if offset >= strtab.len() {
         return (b"", name_hash_finish(0, 0));

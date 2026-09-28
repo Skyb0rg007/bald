@@ -83,15 +83,15 @@ pub enum GlobalRecords<'link> {
 }
 
 pub struct GlobalResolveContext<'a, 'link> {
-    pub files: &'a [FileRef<'link>],
-    pub layout: &'a PreparedLayout<'link>,
-    pub symbols: &'a PreparedSymbols,
-    pub prep: &'a GlobalPrep,
-    pub gnu_unique: bool,
-    pub emit_relocs: bool,
-    pub deletions: &'a Deletions,
-    pub by_addr: Vec<(u64, u64, u16)>,
-    pub absolute_syms: FxHashSet<Vec<u8>>,
+    files: &'a [FileRef<'link>],
+    layout: &'a PreparedLayout<'link>,
+    symbols: &'a PreparedSymbols,
+    prep: &'a GlobalPrep,
+    gnu_unique: bool,
+    emit_relocs: bool,
+    deletions: &'a Deletions,
+    by_addr: Vec<(u64, u64, u16)>,
+    absolute_syms: FxHashSet<Vec<u8>>,
 }
 
 #[derive(Clone, Copy)]
@@ -151,7 +151,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
     }
 
-    pub fn array_bounds(&self, name: &[u8]) -> (u64, u64) {
+    fn array_bounds(&self, name: &[u8]) -> (u64, u64) {
         self.symbols
             .by_name
             .get(name)
@@ -163,7 +163,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
 
     /// `array_bounds` for the section's load image (`--physical-image-base`).
-    pub fn load_bounds(&self, name: &[u8]) -> (u64, u64) {
+    fn load_bounds(&self, name: &[u8]) -> (u64, u64) {
         self.symbols
             .by_name
             .get(name)
@@ -174,7 +174,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .unwrap_or((0, 0))
     }
 
-    pub fn section_of_value(&self, value: u64) -> Option<u16> {
+    fn section_of_value(&self, value: u64) -> Option<u16> {
         let at = self.by_addr.partition_point(|&(addr, _, _)| addr <= value);
         let below = &self.by_addr[..at];
         // Inside one, first. Then the one that ENDS here — `_end` is the
@@ -622,7 +622,7 @@ pub fn build_file_symbols<'link>(
 }
 
 #[inline]
-pub fn build_object_symbols<'link, const CURSOR: bool>(
+fn build_object_symbols<'link, const CURSOR: bool>(
     context: &FileSymbolContext<'_, 'link, '_>,
     file_index: usize,
     object: FileRef<'link>,

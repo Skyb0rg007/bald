@@ -221,7 +221,7 @@ pub fn section(out: &mut Vec<u8>, id: u8, bytes: &[u8]) {
     out.push(id);
     blob(out, bytes);
 }
-pub fn constant(out: &mut Vec<u8>, n: u32) {
+fn constant(out: &mut Vec<u8>, n: u32) {
     out.push(0x41);
     sint(out, n as i32);
     out.push(0x0b);

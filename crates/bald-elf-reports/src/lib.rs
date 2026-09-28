@@ -146,7 +146,7 @@ pub fn write_extraction_reports<'a>(
 
 /// Fold the live mask over the archives the members came from, in the order
 /// the archives first appear on the command line.
-pub fn archive_extraction_counts<'a>(
+fn archive_extraction_counts<'a>(
     live: &[bool],
     units: usize,
     name_of: &dyn Fn(input::FileId) -> &'a str,

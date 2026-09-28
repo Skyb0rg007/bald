@@ -191,7 +191,7 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
 /// `.text.unknown`, `.text.unlikely`, `.text.startup` or `.text.exit` input
 /// section (or one of theirs with a further suffix) keeps to itself, so the
 /// code the compiler marked hot or cold stays together and apart.
-pub fn kept_text_prefix(name: &[u8]) -> Option<&'static [u8]> {
+fn kept_text_prefix(name: &[u8]) -> Option<&'static [u8]> {
     const KEPT: [&[u8]; 5] = [
         b".text.hot",
         b".text.unknown",

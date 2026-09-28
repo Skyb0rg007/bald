@@ -78,7 +78,7 @@ impl<'a> ArchiveNames<'a> {
     pub fn intern_owned(&mut self, name: Vec<u8>) -> usize {
         self.intern_cow(std::borrow::Cow::Owned(name))
     }
-    pub fn intern_cow(&mut self, name: std::borrow::Cow<'a, [u8]>) -> usize {
+    fn intern_cow(&mut self, name: std::borrow::Cow<'a, [u8]>) -> usize {
         let hash = bald_name_table::hash_slice(&name);
         bald_name_table::intern(&mut self.ids, &mut (), hash, name, |_, name, id| {
             Some(ArchiveName { hash, name, id })
@@ -148,7 +148,7 @@ pub fn cached_archive_symbols<'a>(
 /// by lazy archive extraction. A common symbol is a definition for this
 /// purpose: it satisfies an unresolved reference unless a real definition is
 /// already present, and must not spuriously pull an archive member.
-pub fn coff_archive_symbols<'a>(
+fn coff_archive_symbols<'a>(
     o: &coff::CoffObject<'a>,
     names: &mut ArchiveNames<'a>,
 ) -> ArchiveSymbols {

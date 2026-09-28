@@ -174,7 +174,7 @@ impl IdState {
 }
 
 /// Return the computed definition/reference state as well as selected members.
-pub fn extract_ids_with_state<M, D, I, F, S>(
+fn extract_ids_with_state<M, D, I, F, S>(
     symbol_count: usize,
     defined: D,
     roots: I,

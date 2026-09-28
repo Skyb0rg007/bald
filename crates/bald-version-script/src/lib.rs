@@ -64,7 +64,7 @@ impl Pattern {
 
     /// Is this a wildcard rather than a literal name? The exact names are
     /// answered by hash lookup elsewhere; these are the ones scanned.
-    pub fn is_wildcard(&self) -> bool {
+    fn is_wildcard(&self) -> bool {
         !matches!(self, Pattern::Exact(_))
     }
 
@@ -161,11 +161,11 @@ pub struct VersionNode {
     pub name: Option<String>,
     /// Parent version name (`} PARENT;`), if any.
     pub parent: Option<String>,
-    pub globals: Vec<Pattern>,
-    pub locals: Vec<Pattern>,
+    globals: Vec<Pattern>,
+    locals: Vec<Pattern>,
     /// Patterns inside `extern "C++"`, matched against demangled names.
-    pub cpp_globals: Vec<Pattern>,
-    pub cpp_locals: Vec<Pattern>,
+    cpp_globals: Vec<Pattern>,
+    cpp_locals: Vec<Pattern>,
 }
 
 #[derive(Debug, Clone, Default)]

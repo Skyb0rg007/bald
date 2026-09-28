@@ -60,7 +60,7 @@ pub fn add(
     Ok(named)
 }
 
-pub fn named_map(named: &[(String, u32)]) -> Result<Vec<u8>> {
+pub(crate) fn named_map(named: &[(String, u32)]) -> Result<Vec<u8>> {
     let mut strings = Vec::new();
     let mut entries = Vec::new();
     for (name, stream) in named {

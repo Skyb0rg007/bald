@@ -28,7 +28,7 @@ pub struct Plan {
     pub workloads: Vec<Workload>,
     pub seed: String,
     #[serde(default)]
-    pub blocks: Option<usize>,
+    blocks: Option<usize>,
     #[serde(default = "confidence")]
     pub confidence: f64,
     #[serde(default = "budget")]
@@ -48,7 +48,7 @@ pub struct Plan {
     #[serde(default)]
     pub inputs: Vec<PathBuf>,
     #[serde(default)]
-    pub provenance: Value,
+    provenance: Value,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -86,9 +86,9 @@ pub struct Options {
     pub report: Option<PathBuf>,
     pub blocks: usize,
     pub seconds: Option<f64>,
-    pub before: Option<String>,
-    pub after: Option<String>,
-    pub names: Vec<String>,
+    before: Option<String>,
+    after: Option<String>,
+    names: Vec<String>,
     pub estimate: bool,
 }
 

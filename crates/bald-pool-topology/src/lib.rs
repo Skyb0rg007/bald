@@ -80,7 +80,8 @@ impl TopologySnapshot {
         self.performance_cores
     }
 
-    pub fn placement(self) -> PerformancePlacement {
+    #[cfg(all(test, target_os = "linux"))]
+    fn placement(self) -> PerformancePlacement {
         self.placement
     }
 

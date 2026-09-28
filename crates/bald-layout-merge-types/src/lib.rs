@@ -200,7 +200,7 @@ impl<'link> MergeWrite<'link> {
     /// Both source ranges must belong to the same input mapping. Address
     /// adjacency alone cannot establish that allocation provenance.
     #[inline]
-    pub unsafe fn try_coalesce(&mut self, next: Self) -> bool {
+    unsafe fn try_coalesce(&mut self, next: Self) -> bool {
         let Some(out_end) = self.out_off.checked_add(self.len) else {
             return false;
         };
@@ -359,7 +359,7 @@ impl<'link> MergeWritePlanBuilder<'link> {
 /// Bucket granularity for `FragMap`'s lookup accelerator (64-byte windows).
 /// Smaller windows shorten lookups but cost more to build. The multi-workload
 /// sweep behind this choice is retained in docs/performance-notes.md.
-pub const FRAG_BUCKET_SHIFT: u32 = 6;
+const FRAG_BUCKET_SHIFT: u32 = 6;
 
 #[derive(Clone, Copy)]
 pub struct PreparedOffsetMap<'link> {

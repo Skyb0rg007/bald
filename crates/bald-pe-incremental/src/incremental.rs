@@ -342,8 +342,8 @@ pub struct Plan {
     pdb_patches: Vec<PdbPatch>,
     advanced: Vec<advanced::Change>,
     state_ranges: Vec<(usize, usize, usize)>,
-    pub old_guid: [u8; 16],
-    pub guid: [u8; 16],
+    old_guid: [u8; 16],
+    guid: [u8; 16],
     pub snapshot: Vec<u8>,
 }
 pub fn prepare(encoded: &[u8], changed: &BTreeMap<String, Vec<u8>>, image: &[u8]) -> Option<Plan> {

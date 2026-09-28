@@ -69,7 +69,7 @@ pub fn explicit_wide_route(
     PRODUCTION.explicit_wide_route(requested_workers, workload(inputs, bytes))
 }
 
-pub fn automatic_post_workers(inputs: usize, bytes: Option<u64>) -> Option<usize> {
+fn automatic_post_workers(inputs: usize, bytes: Option<u64>) -> Option<usize> {
     PRODUCTION.automatic_post_workers(workload(inputs, bytes))
 }
 

@@ -554,6 +554,10 @@ _start: ret
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let sections = Command::new(readelf()).arg("-SW").arg(&exe).output().unwrap();
+    let sections = Command::new(readelf())
+        .arg("-SW")
+        .arg(&exe)
+        .output()
+        .unwrap();
     assert!(String::from_utf8_lossy(&sections.stdout).contains(".ARM.attributes"));
 }

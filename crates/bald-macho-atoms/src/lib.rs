@@ -50,7 +50,7 @@ pub fn splittable(sec: &MachoSection) -> bool {
 /// no symbols to cut at; `__eh_frame` and `__compact_unwind`, which are
 /// records the unwinder walks in order; and zerofill, which has no bytes.
 #[doc(hidden)]
-pub fn can_split(sec: &MachoSection) -> bool {
+fn can_split(sec: &MachoSection) -> bool {
     if sec.is_zerofill() || sec.size == 0 || sec.segname == "__LD" {
         return false;
     }

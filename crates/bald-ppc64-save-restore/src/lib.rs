@@ -207,13 +207,13 @@ const ROUTINES: [(&str, u32); 180] = [
 ];
 
 /// The member's name in diagnostics and maps.
-pub const MEMBER_NAME: &str = "<bald: ppc64 register save/restore routines>";
+const MEMBER_NAME: &str = "<bald: ppc64 register save/restore routines>";
 
 /// The relocatable object that defines every routine, each a hidden global
 /// function at its offset in one `.text` section: little-endian ELFv2, or
 /// the transcoded image of a big-endian ELFv1 one (little-endian tables,
 /// big-endian code).
-pub fn object(big_endian: bool) -> Vec<u8> {
+fn object(big_endian: bool) -> Vec<u8> {
     let mut code = Vec::with_capacity(ROUTINES.len() * 4);
     let mut strtab = vec![0u8];
     let mut symbols: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];

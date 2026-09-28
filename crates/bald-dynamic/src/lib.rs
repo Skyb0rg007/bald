@@ -17,7 +17,7 @@ use bald_input_storage::LinkStorage;
 
 #[derive(Clone, Copy)]
 pub struct DsoSym<'link> {
-    pub weak: bool,
+    weak: bool,
     pub sym_type: u8,
     pub size: u64,
     /// Address within the DSO — used to find aliases for COPY relocations.
@@ -75,13 +75,8 @@ pub struct SharedObject<'link> {
     pub soname: String,
     /// Plain and versioned names share one link-owned symbol record.
     pub defs: FxHashMap<&'link [u8], &'link DsoSym<'link>>,
-    /// Names this library REFERENCES (undefined dynsym entries). An
-    /// executable linking against it must export its own regular
-    /// definitions of these names, or the runtime linker can't bind the
-    /// library's references to the executable's copy.
-    pub undefs: Vec<&'link [u8]>,
-    /// The subset of `undefs` this library needs someone to define: a weak
-    /// reference is allowed to stay unbound, a strong one is what
+    /// The undefined dynsym names this library needs someone to define: a
+    /// weak reference is allowed to stay unbound, a strong one is what
     /// `--no-allow-shlib-undefined` reports.
     pub strong_undefs: Vec<&'link [u8]>,
     /// This library's own DT_NEEDED entries and DT_RUNPATH/DT_RPATH, used to
@@ -174,7 +169,6 @@ impl<'link> SharedObject<'link> {
             .with_context(|| format!("{name}: bad section headers"))?;
 
         let mut defs: FxHashMap<&'link [u8], &'link DsoSym<'link>> = FxHashMap::default();
-        let mut undefs: Vec<&'link [u8]> = Vec::new();
         let mut strong_undefs: Vec<&'link [u8]> = Vec::new();
         let mut needed: Vec<&'link [u8]> = Vec::new();
         let mut runpath: Vec<&'link [u8]> = Vec::new();
@@ -249,7 +243,6 @@ impl<'link> SharedObject<'link> {
                             continue;
                         }
                         if sym.is_undef() {
-                            undefs.push(nm);
                             if sym.binding() != STB_WEAK {
                                 strong_undefs.push(nm);
                             }
@@ -420,7 +413,6 @@ impl<'link> SharedObject<'link> {
             big_endian: ehdr.e_ident[bald_elf::EI_TRANSCODED_MSB] == bald_elf::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
             defs,
-            undefs,
             strong_undefs,
             needed,
             runpath,

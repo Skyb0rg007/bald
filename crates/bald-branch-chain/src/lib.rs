@@ -41,7 +41,7 @@ impl FileEdges {
 /// interposable reference cannot accidentally match its local implementation.
 /// Only immutable executable bytes with an explicit jump relocation are edges;
 /// data references, unrelocated bytes, calls, and writable code are not decoded.
-pub fn collect(
+fn collect(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &RelocationLayout<'_, '_>,

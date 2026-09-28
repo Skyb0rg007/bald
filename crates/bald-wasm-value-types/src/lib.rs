@@ -6,7 +6,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_binary::binary::Reader;
 
-pub const MAX_TYPES: u32 = 1_000_000;
+const MAX_TYPES: u32 = 1_000_000;
 
 pub fn read_value(reader: &mut Reader<'_>) -> Result<u32> {
     let opcode = reader.byte()?;

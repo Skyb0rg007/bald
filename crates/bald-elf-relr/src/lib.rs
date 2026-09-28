@@ -1,7 +1,8 @@
 //! RELR bitmap encoding.
 
 /// Encode with 64-bit RELR words.
-pub fn encode_relr(addrs: &mut [u64]) -> Vec<u64> {
+#[cfg(test)]
+fn encode_relr(addrs: &mut [u64]) -> Vec<u64> {
     encode_relr_words(addrs, 8)
 }
 

@@ -58,8 +58,8 @@ fn code_offset(outsecs: &[OutputSection], addr: u64) -> Option<usize> {
 
 #[derive(Clone, Copy)]
 pub struct SectionValue<T> {
-    pub section: OutputSectionId,
-    pub value: T,
+    section: OutputSectionId,
+    value: T,
 }
 
 impl<T> SectionValue<T> {

@@ -20,22 +20,22 @@ use bald_elf_sh4::{
 /// Values used to apply one SH-4 relocation, in the ELF ABI's notation.
 #[derive(Clone, Copy)]
 pub struct ApplyInput {
-    pub offset: usize,
-    pub rtype: u32,
+    offset: usize,
+    rtype: u32,
     /// S: for a call through a PLT, the PLT entry.
-    pub symbol: i64,
+    symbol: i64,
     /// A.
-    pub addend: i64,
+    addend: i64,
     /// P.
-    pub place: i64,
+    place: i64,
     /// TP: the thread pointer a TLS block image would have.
-    pub thread_pointer: i64,
+    thread_pointer: i64,
     /// The start of the TLS block, which DTP-relative offsets count from.
-    pub tls_base: i64,
+    tls_base: i64,
     /// GOT: `.got`'s address.
-    pub got: i64,
+    got: i64,
     /// The address of the GOT slot (or tls_index pair) the type names.
-    pub got_slot: Option<u64>,
+    got_slot: Option<u64>,
 }
 
 /// Whether the type names a GOT entry, and which kind.
@@ -47,7 +47,7 @@ pub enum GotSlot {
     TlsLdIndex,
 }
 
-pub const fn got_slot_kind(rtype: u32) -> Option<GotSlot> {
+pub(crate) const fn got_slot_kind(rtype: u32) -> Option<GotSlot> {
     match rtype {
         R_SH_GOT32 => Some(GotSlot::Addr),
         R_SH_TLS_IE_32 => Some(GotSlot::TpOff),
@@ -64,7 +64,7 @@ pub const fn is_call(rtype: u32) -> bool {
 
 /// Apply one SH-4 relocation to `dst`, in the target's byte order (`BE`:
 /// sh4eb, code and data alike).
-pub fn apply<const BE: bool>(
+pub(crate) fn apply<const BE: bool>(
     dst: &mut [u8],
     input: ApplyInput,
     err: &dyn Fn(&str) -> anyhow::Error,

@@ -21,16 +21,16 @@
 use bald_elf_ppc64::{local_entry_offset, preserves_r2, uses_toc};
 
 /// A thunk's shape, in the low bits of its key (targets are 4-byte aligned).
-pub const THUNK_TOC: u64 = 0;
-pub const THUNK_PCREL: u64 = 1;
-pub const THUNK_SAVE_R2: u64 = 2;
+const THUNK_TOC: u64 = 0;
+const THUNK_PCREL: u64 = 1;
+const THUNK_SAVE_R2: u64 = 2;
 /// Set in the key of a thunk needed at any distance: the planner measures a
 /// branch against its key, and this puts the key out of every range.
-pub const THUNK_FORCED: u64 = 1 << 63;
+const THUNK_FORCED: u64 = 1 << 63;
 
 /// A thunk key's target and shape.
 #[inline]
-pub const fn thunk_parts(key: u64) -> (u64, u64) {
+const fn thunk_parts(key: u64) -> (u64, u64) {
     (key & !(THUNK_FORCED | 3), key & 3)
 }
 

@@ -57,7 +57,7 @@ pub fn build_module_stream(
     })
 }
 
-pub fn build_module_symbols(module: &Module<'_>) -> Result<Vec<u8>> {
+fn build_module_symbols(module: &Module<'_>) -> Result<Vec<u8>> {
     // Public symbols belong to the shared symbol-record stream and PSI,
     // emitted by index::build. Duplicating them in every module bloats the
     // PDB and forces the global-index pass to scan them a second time.

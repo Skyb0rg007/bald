@@ -74,7 +74,7 @@ pub fn compute(
 
 /// Use the link's existing name index. Atom splitting may change section
 /// identities, but the index must still describe these objects' symbol lists.
-pub fn compute_with_names(
+fn compute_with_names(
     objects: &[MachoObject],
     root_candidates: &[&[u8]],
     keep_all_globals: bool,

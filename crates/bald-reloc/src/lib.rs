@@ -159,7 +159,7 @@ pub fn base_relative_target_cached(
 /// Does a reference to this global bind through the loader: its definition
 /// lives in a DSO, or it is a preemptible export of this shared library?
 #[inline]
-pub fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: GlobalId) -> bool {
+fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: GlobalId) -> bool {
     matches!(
         resolution.globals[gidx.index()].def,
         Definition::Dynamic { .. }

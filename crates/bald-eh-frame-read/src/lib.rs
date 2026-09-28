@@ -90,8 +90,8 @@ pub enum Entry<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Error {
-    pub offset: usize,
-    pub kind: ErrorKind,
+    offset: usize,
+    kind: ErrorKind,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

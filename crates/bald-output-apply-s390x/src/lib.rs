@@ -29,32 +29,32 @@ const NOP6: [u8; 6] = [0xc0, 0x04, 0x00, 0x00, 0x00, 0x00];
 /// decided about the symbol.
 #[derive(Clone, Copy)]
 pub struct ApplyInput<'a> {
-    pub offset: usize,
-    pub rtype: u32,
-    pub symbol: i64,
-    pub addend: i64,
-    pub place: i64,
+    offset: usize,
+    rtype: u32,
+    symbol: i64,
+    addend: i64,
+    place: i64,
     /// The thread pointer: the end of the TLS block (variant 2).
-    pub thread_pointer: i64,
+    thread_pointer: i64,
     /// Start of the TLS block: what a DTP-relative offset is measured from.
-    pub tls_block: i64,
+    tls_block: i64,
     /// `_GLOBAL_OFFSET_TABLE_`: the start of `.got`.
-    pub got: i64,
+    got: i64,
     /// The GOT slot a GOT-relative form names (the address slot, the
     /// TP-offset slot, or the tls_index pair).
-    pub got_slot: Option<u64>,
+    got_slot: Option<u64>,
     /// What a general-dynamic access became.
-    pub tls: TlsForm,
+    tls: TlsForm,
     /// A local-dynamic access became local-exec (an executable).
-    pub ld_relaxed: bool,
+    ld_relaxed: bool,
     /// The symbol's address is a link-time constant relative to the PC, so
     /// a GOT load of it may become `larl`.
-    pub pc_relative_const: bool,
+    pc_relative_const: bool,
     /// A weak reference nothing defines: a call to it is not range-checked.
-    pub undef_weak: bool,
+    undef_weak: bool,
     /// The section's input bytes, to recognize a call a TLS relaxation
     /// has already replaced.
-    pub input: &'a [u8],
+    input: &'a [u8],
 }
 
 #[inline]
@@ -92,7 +92,7 @@ fn put20(dst: &mut [u8], off: usize, value: i64) {
 }
 
 /// Apply one relocation to `dst`, the section's output bytes.
-pub fn apply(
+pub(crate) fn apply(
     dst: &mut [u8],
     input: ApplyInput<'_>,
     err: &dyn Fn(&str) -> anyhow::Error,

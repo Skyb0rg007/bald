@@ -175,7 +175,7 @@ impl AddressIndex {
     }
 }
 
-pub fn append<'a>(
+fn append<'a>(
     segments: &mut Vec<Output<'a>>,
     name: &str,
     address: u64,

@@ -213,7 +213,7 @@ pub unsafe fn outside_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
 
 #[cfg(target_os = "linux")]
 #[inline(never)]
-pub fn advise_heap_pages(ptr: *mut u8, size: usize) {
+fn advise_heap_pages(ptr: *mut u8, size: usize) {
     let address = ptr as usize;
     let Some(end) = address.checked_add(size) else {
         return;

@@ -47,7 +47,7 @@ pub struct ExpandedWorkload {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PeRoute {
     pub bootstrap_workers: usize,
-    pub full_workers: usize,
+    full_workers: usize,
 }
 
 impl PeRoute {
@@ -89,10 +89,10 @@ pub struct AutomaticRoute {
 /// A post-expand refinement whose input is already produced by expansion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LatePostRoute {
-    pub min_command_inputs: usize,
-    pub min_expanded_units: usize,
-    pub min_expanded_bytes: u64,
-    pub volume_only_bytes: u64,
+    min_command_inputs: usize,
+    min_expanded_units: usize,
+    min_expanded_bytes: u64,
+    volume_only_bytes: u64,
     pub workers: usize,
 }
 

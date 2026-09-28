@@ -98,7 +98,7 @@ impl<'a> Definitions<'a> {
     }
 
     #[cfg(test)]
-    pub fn icf(&self, name: &[u8], kept: &[Vec<bool>]) -> Option<Definition> {
+    fn icf(&self, name: &[u8], kept: &[Vec<bool>]) -> Option<Definition> {
         Self::first_live(self.candidates(self.names.get(name)?), kept)
     }
 

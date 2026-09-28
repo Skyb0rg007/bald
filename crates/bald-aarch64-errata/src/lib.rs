@@ -45,7 +45,7 @@ impl Errata {
 
 /// `b` from `from` to `to`; callers check the range.
 #[inline]
-pub fn branch(from: u64, to: u64) -> u32 {
+fn branch(from: u64, to: u64) -> u32 {
     patch_field(
         0x1400_0000,
         0,
@@ -235,7 +235,7 @@ const fn writes_register(insn: u32, register: u32) -> bool {
 /// ADRP to Rn; a load or store not writing Rn; a load/store (unsigned
 /// immediate) based on Rn. The optional third instruction is checked by
 /// the caller.
-pub const fn is_843419_sequence(adrp: u32, second: u32, last: u32) -> bool {
+const fn is_843419_sequence(adrp: u32, second: u32, last: u32) -> bool {
     if !is_adrp(adrp) {
         return false;
     }
@@ -350,7 +350,7 @@ fn memory_operation(insn: u32) -> Option<(u32, u32, bool, bool)> {
 
 /// A memory operation followed by a multiply-accumulate it does not feed,
 /// as GNU ld's `aarch64_erratum_sequence` decides.
-pub fn is_835769_sequence(memory: u32, multiply: u32) -> bool {
+fn is_835769_sequence(memory: u32, multiply: u32) -> bool {
     if !is_multiply_accumulate(multiply) {
         return false;
     }

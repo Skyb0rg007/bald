@@ -394,7 +394,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
 }
 
 /// Map accumulated content/permission bits to a PE section's Characteristics.
-pub fn section_flags(os: &OutSec) -> u32 {
+fn section_flags(os: &OutSec) -> u32 {
     let mut f = os.chars & 0xFF00_0000; // MEM_* perms
     if os.chars & IMAGE_SCN_CNT_CODE != 0 {
         f |= IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ;

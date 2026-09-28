@@ -50,10 +50,10 @@ pub struct ScanOptions<'a> {
 /// can run it alongside `bin_core`, then hand the resulting dense symbol
 /// flags to the live-section relocation walk once placements exist.
 pub struct ScanPrepare {
-    pub exports: Vec<GlobalId>,
-    pub export_node: FxHashMap<GlobalId, usize>,
-    pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
-    pub preemptible: GlobalSet,
+    exports: Vec<GlobalId>,
+    export_node: FxHashMap<GlobalId, usize>,
+    explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
+    preemptible: GlobalSet,
     gflags: Vec<u8>,
     has_interposable: bool,
     has_ifuncs: bool,

@@ -13,10 +13,10 @@ pub fn is_archive(data: &[u8]) -> bool {
 
 pub const IMPORT_TYPE_CODE: u16 = 0;
 pub const IMPORT_TYPE_DATA: u16 = 1;
-pub const IMPORT_TYPE_CONST: u16 = 2;
+const IMPORT_TYPE_CONST: u16 = 2;
 pub const IMPORT_NAME_ORDINAL: u16 = 0;
 pub const IMPORT_NAME_NAME: u16 = 1;
-pub const IMPORT_NAME_NOPREFIX: u16 = 2;
+const IMPORT_NAME_NOPREFIX: u16 = 2;
 pub const IMPORT_NAME_UNDECORATE: u16 = 3;
 pub const IMPORT_NAME_EXPORTAS: u16 = 4;
 

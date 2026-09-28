@@ -17,7 +17,7 @@ impl<'a> Reader<'a> {
             bytes: bald_binary_read::Cursor::at(d, p).ok_or_else(short)?,
         })
     }
-    pub fn done(&self) -> bool {
+    fn done(&self) -> bool {
         self.bytes.is_done()
     }
     pub fn left(&self) -> usize {
@@ -35,7 +35,7 @@ impl<'a> Reader<'a> {
     pub fn u64(&mut self) -> Result<u64> {
         self.bytes.read_u64_le().ok_or_else(short)
     }
-    pub fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
+    fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
         self.bytes.take(n).ok_or_else(short)
     }
     pub fn uleb(&mut self) -> Result<u64> {

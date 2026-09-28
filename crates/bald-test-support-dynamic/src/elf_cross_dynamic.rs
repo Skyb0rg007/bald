@@ -135,7 +135,7 @@ pub fn cross_cxx_exceptions(prefix: &str, qemu: &str, sysroot: &str) {
 /// what this exercises: the vtable is a preemptible vague-linkage export, so
 /// its own GOT slot (the constructor loads the vtable address through it) needs
 /// a GLOB_DAT — a locally-defined-but-preemptible symbol, not a plain import.
-pub const DSO_LIB_CPP: &str = r#"
+const DSO_LIB_CPP: &str = r#"
 #include <stdexcept>
 struct Base { virtual ~Base(){} virtual int who(){ return 0; } };
 struct Derived : Base { int v = 7; int who() override { return 1; } };
@@ -143,7 +143,7 @@ Base* make(){ return new Derived(); }
 void do_throw(){ throw std::runtime_error("from-lib"); }
 "#;
 
-pub const DSO_MAIN_CPP: &str = r#"
+const DSO_MAIN_CPP: &str = r#"
 #include <cstdio>
 #include <stdexcept>
 struct Base { virtual ~Base(){} virtual int who(){ return 0; } };

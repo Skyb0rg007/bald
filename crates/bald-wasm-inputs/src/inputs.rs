@@ -208,7 +208,7 @@ impl<'a> EagerInputs<'a> {
         self.parse_in_pool(opts, pool.as_deref().filter(|_| parallel))
     }
 
-    pub fn parse_in_pool(
+    fn parse_in_pool(
         &mut self,
         opts: &Options,
         pool: Option<&rayon::ThreadPool>,
@@ -276,7 +276,7 @@ impl<'a> EagerInputs<'a> {
 pub struct LazyInputs<'a>(pub Vec<(&'a str, &'a [u8])>);
 
 impl<'a> LazyInputs<'a> {
-    pub fn parse(
+    fn parse(
         &mut self,
         lazy: &mut Vec<crate::archive::Lazy<'a>>,
         pool: Option<&rayon::ThreadPool>,

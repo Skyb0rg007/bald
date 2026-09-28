@@ -26,7 +26,8 @@ fn shard_of(site: u64) -> usize {
 impl VeneerRoutes {
     /// Build from (site, veneer) pairs. A repeated site keeps its last pair,
     /// as sequential insertion would.
-    pub fn from_pairs(pairs: &[(u64, u64)]) -> Self {
+    #[cfg(test)]
+    fn from_pairs(pairs: &[(u64, u64)]) -> Self {
         Self::from_parts(&[pairs])
     }
 
@@ -79,7 +80,8 @@ impl VeneerRoutes {
         self.shards[shard_of(site)].get(&site).copied()
     }
 
-    pub fn len(&self) -> usize {
+    #[cfg(test)]
+    fn len(&self) -> usize {
         self.shards.iter().map(FxHashMap::len).sum()
     }
 

@@ -30,7 +30,7 @@ use bald_veneer_routes::{VeneerRoutes, distinct_keys, first_use_targets};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-pub const VENEER_SIZE: u64 = 16;
+const VENEER_SIZE: u64 = 16;
 const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
 /// A branch shorter than the range by an eighth of it (16 MiB) stays in
 /// range however far the planned islands and section alignment move its
@@ -58,8 +58,8 @@ pub struct VeneerLayout<'view, 'link> {
 
 #[derive(Clone, Copy)]
 pub struct SharedPlt<'view, 'link> {
-    pub file_globals: &'view [&'link mut [GlobalId]],
-    pub dynamic: &'view DynInfo,
+    file_globals: &'view [&'link mut [GlobalId]],
+    dynamic: &'view DynInfo,
 }
 
 impl<'view, 'link> SharedPlt<'view, 'link> {

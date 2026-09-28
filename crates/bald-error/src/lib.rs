@@ -55,11 +55,12 @@ impl Diagnostic {
         }
     }
 
-    pub const fn kind(&self) -> ErrorKind {
+    const fn kind(&self) -> ErrorKind {
         self.kind
     }
 
-    pub const fn offset(&self) -> Option<usize> {
+    #[cfg(test)]
+    const fn offset(&self) -> Option<usize> {
         self.offset
     }
 
@@ -274,7 +275,8 @@ pub fn kind(error: &Error) -> ErrorKind {
 /// Return the structured subsystem diagnostic retained by this boundary, when
 /// the producer supplied one.
 #[inline]
-pub fn diagnostic(error: &Error) -> Option<&Diagnostic> {
+#[cfg(test)]
+fn diagnostic(error: &Error) -> Option<&Diagnostic> {
     error
         .0
         .chain()

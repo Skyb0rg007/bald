@@ -719,9 +719,9 @@ fn decode(bytes: &[u8]) -> Option<Context> {
 pub struct Change {
     pub object: Vec<u8>,
     pub name: String,
-    pub context: Context,
-    pub sizes: Vec<(u16, u32, u32, u32)>,
-    pub module: usize,
+    context: Context,
+    sizes: Vec<(u16, u32, u32, u32)>,
+    module: usize,
 }
 pub struct Patch {
     pub writes: Vec<(usize, Vec<u8>)>,

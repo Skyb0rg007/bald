@@ -108,8 +108,8 @@ pub struct EhFp {
 
 #[repr(C)]
 pub struct EhRecords {
-    pub struct_hash: u64,
-    pub fdes: Vec<FdeRec>,
+    struct_hash: u64,
+    fdes: Vec<FdeRec>,
 }
 
 const _: [(); std::mem::size_of::<(u64, Vec<FdeRec>)>()] = [(); std::mem::size_of::<EhRecords>()];

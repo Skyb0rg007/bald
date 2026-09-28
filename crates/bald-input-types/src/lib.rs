@@ -222,7 +222,7 @@ pub struct SectionRelocationId {
 
 impl SectionRelocationId {
     #[inline]
-    pub const fn new(section: SectionId, relocation: RelocationId) -> Self {
+    const fn new(section: SectionId, relocation: RelocationId) -> Self {
         Self {
             section,
             relocation,
@@ -406,7 +406,8 @@ impl SectionNameLength {
     pub const LAZY: Self = Self(0);
 
     #[inline]
-    pub fn try_known(length: usize) -> Option<Self> {
+    #[cfg(test)]
+    fn try_known(length: usize) -> Option<Self> {
         Some(Self(u32::try_from(length).ok()?.checked_add(1)?))
     }
 
@@ -419,7 +420,7 @@ impl SectionNameLength {
     }
 
     #[inline]
-    pub const fn get(self) -> Option<usize> {
+    const fn get(self) -> Option<usize> {
         if self.0 == 0 {
             None
         } else {

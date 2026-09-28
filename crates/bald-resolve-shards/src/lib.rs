@@ -18,12 +18,12 @@ use bald_resolve_types::{
 /// with COMDAT dedup: phase 1 reads only the symbol tables (never the
 /// discard masks, which only phase 2 consults).
 pub struct Phase1<'link> {
-    pub per_file: Vec<FileOccurrences<'link>>,
+    per_file: Vec<FileOccurrences<'link>>,
     /// Per file: (symbol index, renamed name, route, identity) for
     /// --wrap-redirected occurrences, in symbol order. The hashes let the
     /// counting and scatter passes share the one rename lookup. Empty on
     /// links without --wrap.
-    pub wrapped: Vec<Vec<WrappedOccurrence<'link>>>,
+    wrapped: Vec<Vec<WrappedOccurrence<'link>>>,
 }
 
 /// Phase 1 (parallel per file): resolve each global symbol's final name
@@ -222,8 +222,8 @@ fn record_displaced(
     }
 }
 
-pub const SHARD_SHIFT: u32 = 28;
-pub const LOCAL_MASK: u32 = (1 << SHARD_SHIFT) - 1;
+const SHARD_SHIFT: u32 = 28;
+const LOCAL_MASK: u32 = (1 << SHARD_SHIFT) - 1;
 // A global reference packs (shard, index-within-shard) into one u32, so the
 // shard count must fit in the bits above SHARD_SHIFT. Raising NSHARDS without
 // lowering SHARD_SHIFT silently overwrites the index field — release builds
@@ -238,34 +238,34 @@ const _: () = assert!(
 /// are concatenated into the final global table.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ShardGlobalId(pub u32);
+pub struct ShardGlobalId(u32);
 
 impl ShardGlobalId {
     #[inline(always)]
-    pub const fn from_u32(value: u32) -> Self {
+    const fn from_u32(value: u32) -> Self {
         Self(value)
     }
 
     /// Construct after the shard's occurrence-count bound has proved that
     /// every distinct-name index fits below `LOCAL_MASK`.
     #[inline(always)]
-    pub const fn from_usize_unchecked(value: usize) -> Self {
+    const fn from_usize_unchecked(value: usize) -> Self {
         debug_assert!(value <= LOCAL_MASK as usize);
         Self(value as u32)
     }
 
     #[inline(always)]
-    pub const fn get(self) -> u32 {
+    const fn get(self) -> u32 {
         self.0
     }
 
     #[inline(always)]
-    pub const fn index(self) -> usize {
+    const fn index(self) -> usize {
         self.0 as usize
     }
 
     #[inline(always)]
-    pub const fn rebase(self, base: u32) -> GlobalId {
+    const fn rebase(self, base: u32) -> GlobalId {
         GlobalId::from_u32(base + self.0)
     }
 }
@@ -276,23 +276,23 @@ const _: [(); 4] = [(); std::mem::size_of::<ShardGlobalId>()];
 /// symbol map between phase 2 and the final prefix-sum rebase.
 #[repr(transparent)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct ShardedGlobalId(pub u32);
+pub struct ShardedGlobalId(u32);
 
 impl ShardedGlobalId {
     #[inline(always)]
-    pub const fn new(shard: usize, local: ShardGlobalId) -> Self {
+    const fn new(shard: usize, local: ShardGlobalId) -> Self {
         debug_assert!(shard < NSHARDS);
         debug_assert!(local.get() <= LOCAL_MASK);
         Self(((shard as u32) << SHARD_SHIFT) | local.get())
     }
 
     #[inline(always)]
-    pub const fn shard(self) -> usize {
+    const fn shard(self) -> usize {
         (self.0 >> SHARD_SHIFT) as usize
     }
 
     #[inline(always)]
-    pub const fn local(self) -> ShardGlobalId {
+    const fn local(self) -> ShardGlobalId {
         ShardGlobalId(self.0 & LOCAL_MASK)
     }
 

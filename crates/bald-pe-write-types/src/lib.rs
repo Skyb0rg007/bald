@@ -19,7 +19,7 @@ pub struct InputSectionRef {
 
 impl InputSectionRef {
     #[inline]
-    pub const fn new(object: ObjectId, section: InputSectionId) -> Self {
+    const fn new(object: ObjectId, section: InputSectionId) -> Self {
         Self { object, section }
     }
 
@@ -54,7 +54,7 @@ pub struct RelocationSite {
 
 impl RelocationSite {
     #[inline]
-    pub const fn new(input: InputSectionRef, relocation: RelocationId) -> Self {
+    const fn new(input: InputSectionRef, relocation: RelocationId) -> Self {
         Self { input, relocation }
     }
 

@@ -54,24 +54,24 @@ use bald_resolve_types::{Definition, Resolution};
 /// Everything a planning pass reads.
 #[derive(Clone, Copy)]
 pub struct RelaxInputs<'a, 'link> {
-    pub files: &'a [FileRef<'link>],
-    pub resolution: &'a Resolution<'link>,
-    pub preemptible: Option<&'a GlobalSet>,
-    pub shared: bool,
+    files: &'a [FileRef<'link>],
+    resolution: &'a Resolution<'link>,
+    preemptible: Option<&'a GlobalSet>,
+    shared: bool,
     /// Whether the optional relaxations run; `R_LARCH_ALIGN` always does.
-    pub relax: bool,
-    pub outsecs: &'a [OutputSection],
-    pub placements: &'a [&'link mut [Placement]],
-    pub values: &'a [&'link [SymbolValue]],
-    pub merge_sym: &'a [&'link [bool]],
-    pub got: &'a GotTable,
-    pub got_addr: u64,
-    pub tp_addr: u64,
-    pub drift: &'a Drift,
+    relax: bool,
+    outsecs: &'a [OutputSection],
+    placements: &'a [&'link mut [Placement]],
+    values: &'a [&'link [SymbolValue]],
+    merge_sym: &'a [&'link [bool]],
+    got: &'a GotTable,
+    got_addr: u64,
+    tp_addr: u64,
+    drift: &'a Drift,
 }
 
 impl<'a, 'link> RelaxInputs<'a, 'link> {
-    pub fn from_layout(
+    fn from_layout(
         files: &'a [FileRef<'link>],
         resolution: &'a Resolution<'link>,
         layout: &'a Layout<'link>,
@@ -355,7 +355,7 @@ pub fn plan_layout<'link>(
 }
 
 /// Plan every executable section of the link, once, on the unrelaxed layout.
-pub fn plan(inputs: RelaxInputs<'_, '_>) -> Result<Deletions> {
+fn plan(inputs: RelaxInputs<'_, '_>) -> Result<Deletions> {
     let per_file: Vec<Result<Vec<(InputSectionId, SectionDels)>>> = inputs
         .files
         .par_iter()

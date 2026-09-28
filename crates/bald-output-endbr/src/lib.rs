@@ -27,23 +27,23 @@ const NOP_A64: [u8; 4] = [0x1f, 0x20, 0x03, 0xd5];
 
 #[derive(Clone, Copy)]
 pub struct EndbrLayout<'a, 'link> {
-    pub arch: Arch,
-    pub files: &'a [FileRef<'link>],
-    pub resolution: &'a Resolution<'link>,
-    pub outsecs: &'a [OutputSection],
-    pub placements: &'a [&'link mut [Placement]],
+    arch: Arch,
+    files: &'a [FileRef<'link>],
+    resolution: &'a Resolution<'link>,
+    outsecs: &'a [OutputSection],
+    placements: &'a [&'link mut [Placement]],
     /// Globals whose address leaves the image: exported symbols and the
     /// `-init`/`-fini` functions.
-    pub keep_globals: &'a [bald_input_types::GlobalId],
+    keep_globals: &'a [bald_input_types::GlobalId],
     /// Addresses reached indirectly: the entry point and veneer targets.
-    pub keep_addresses: &'a [u64],
+    keep_addresses: &'a [u64],
 }
 
 /// The file offsets of the function heads something reaches by address,
 /// sorted: every relocation except a direct call, plus what the loader, the
 /// kernel or a veneer jumps to. Reads only the inputs and the layout, so it
 /// runs while the image is being written.
-pub fn referenced(layout: EndbrLayout<'_, '_>) -> Vec<usize> {
+fn referenced(layout: EndbrLayout<'_, '_>) -> Vec<usize> {
     let mut kept: Vec<usize> = layout
         .files
         .par_iter()
@@ -67,7 +67,7 @@ pub fn referenced(layout: EndbrLayout<'_, '_>) -> Vec<usize> {
 
 /// Rewrite unreachable landing pads in `out`, the whole output image;
 /// `kept` is what `referenced` found.
-pub fn rewrite(out: &mut [u8], layout: EndbrLayout<'_, '_>, kept: &[usize]) -> Result<()> {
+fn rewrite(out: &mut [u8], layout: EndbrLayout<'_, '_>, kept: &[usize]) -> Result<()> {
     let (pad, nop) = match layout.arch {
         Arch::X86_64 => (ENDBR64, NOPL),
         Arch::Aarch64 | Arch::Aarch64Be => (BTI_C, NOP_A64),

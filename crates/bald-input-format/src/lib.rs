@@ -37,7 +37,8 @@ pub struct UnreadableInput<'input> {
 }
 
 impl<'input> UnreadableInput<'input> {
-    pub fn path(&self) -> &Path {
+    #[cfg(test)]
+    fn path(&self) -> &Path {
         self.path
     }
 
@@ -150,10 +151,8 @@ pub fn is_module_definition_input(definitions: &[PathBuf], path: &Path) -> bool 
 /// Determine the backend once. Archives are skipped while looking for an
 /// ordinary object because the same `!<arch>` magic is used by every format;
 /// only an archive-only invocation needs the member fallback above.
-pub fn detect<'input>(
-    inputs: &'input [Input<'_>],
-    pe_definitions: &[PathBuf],
-) -> Detection<'input> {
+#[cfg(test)]
+fn detect<'input>(inputs: &'input [Input<'_>], pe_definitions: &[PathBuf]) -> Detection<'input> {
     detect_with_elf_arch(inputs, pe_definitions).0
 }
 

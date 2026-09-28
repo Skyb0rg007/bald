@@ -353,7 +353,8 @@ impl InPlace {
 /// Transcode a big-endian 64-bit relocatable object where it lies (see
 /// `InPlace`), when it keeps its size. Returns whether it did; when not,
 /// the bytes are untouched.
-pub fn transcode_in_place(buf: &mut [u8]) -> bool {
+#[cfg(test)]
+fn transcode_in_place(buf: &mut [u8]) -> bool {
     match InPlace::new(buf) {
         Some(job) if job.room() == 0 => {
             let len = buf.len();

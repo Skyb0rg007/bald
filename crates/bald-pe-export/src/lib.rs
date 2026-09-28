@@ -47,7 +47,7 @@ struct FunctionPlan {
 /// The offset layout of a planned `.edata`, RVA-independent until `write`.
 pub struct Edata {
     pub size: u64,
-    pub dir_off: u64,
+    dir_off: u64,
     eat_off: u64,
     nameptr_off: u64,
     ord_off: u64,

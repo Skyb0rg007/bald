@@ -10,10 +10,10 @@ use bald_wasm_select::select::{definitions, select_comdats};
 use hashbrown::{HashMap, HashSet};
 #[derive(Default)]
 pub struct Runtime {
-    pub preselected: bool,
+    preselected: bool,
     pub needed: HashSet<usize>,
-    pub candidates: Vec<(usize, usize)>,
-    pub hint_cursor: usize,
+    candidates: Vec<(usize, usize)>,
+    hint_cursor: usize,
 }
 pub enum Action {
     SelectMore,

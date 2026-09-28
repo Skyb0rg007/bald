@@ -405,7 +405,7 @@ pub fn expand_undefined_globs<'link>(
 /// Only objects the command line named are consulted. Archive summaries do
 /// not carry `.deplibs`, and reading an extracted member's request after the
 /// fixpoint would be too late for that library to participate in extraction.
-pub fn dependent_library_inputs<'link>(
+fn dependent_library_inputs<'link>(
     enabled: bool,
     command_inputs: &[Input<'_>],
     link_static: bool,

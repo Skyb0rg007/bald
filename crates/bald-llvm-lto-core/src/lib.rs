@@ -160,20 +160,20 @@ impl<'session> Module<'session> {
     }
 
     #[inline]
-    pub fn num_symbols(&self) -> u32 {
+    fn num_symbols(&self) -> u32 {
         // SAFETY: `raw` is a live module created by `self.lib`.
         unsafe { (self.lib.module_get_num_symbols)(self.raw) }
     }
 
     #[inline]
-    pub fn symbol_attribute(&self, index: u32) -> u32 {
+    fn symbol_attribute(&self, index: u32) -> u32 {
         assert!(index < self.num_symbols());
         // SAFETY: callers obtain `index` from `0..self.num_symbols()` and the
         // module stays live for this call.
         unsafe { (self.lib.module_get_symbol_attribute)(self.raw, index) }
     }
 
-    pub fn symbol_name(&self, index: u32) -> Option<&[u8]> {
+    fn symbol_name(&self, index: u32) -> Option<&[u8]> {
         assert!(index < self.num_symbols());
         // SAFETY: callers obtain `index` from `0..self.num_symbols()` and the
         // module stays live for this call.

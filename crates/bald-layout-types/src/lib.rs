@@ -57,7 +57,7 @@ pub enum GotEntry {
 impl GotEntry {
     /// How many bytes this entry occupies, at the target's word size: one
     /// word for an address or a TP offset, two for the pairs.
-    pub fn size(self, word: u64) -> u64 {
+    fn size(self, word: u64) -> u64 {
         match self {
             GotEntry::Addr(_) | GotEntry::TpOff(_) => word,
             GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => word * 2,
@@ -268,7 +268,7 @@ impl PltSections {
     /// Offset of entry `index` from the start of the PLT section. Only
     /// SPARC's `.plt` is its own `.got.plt`, and its entries past the 1 MiB
     /// reach of a branch to the loader's resolver change shape.
-    pub fn entry_offset(&self, index: u64) -> u64 {
+    fn entry_offset(&self, index: u64) -> u64 {
         if self.got == self.code {
             return bald_elf_sparc64::plt_entry_offset(index);
         }
@@ -304,7 +304,7 @@ pub struct DynamicSymbolHash {
 
 impl DynamicSymbolHash {
     #[inline]
-    pub const fn new(elf: u32, gnu: u32) -> Self {
+    const fn new(elf: u32, gnu: u32) -> Self {
         Self { elf, gnu }
     }
 }

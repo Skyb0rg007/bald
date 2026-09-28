@@ -26,23 +26,23 @@ use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub struct PltStubs<'a> {
     /// The first call stub (entry 0's).
-    pub first: u64,
-    pub map: &'a FxHashMap<GlobalId, PltSlotId>,
+    first: u64,
+    map: &'a FxHashMap<GlobalId, PltSlotId>,
 }
 
 /// Everything a call's plan depends on.
 #[derive(Clone, Copy)]
 pub struct Calls<'a, 'link> {
-    pub resolution: &'a Resolution<'link>,
-    pub values: &'a [&'link [SymbolValue]],
-    pub global_flags: &'a [u8],
-    pub shared: bool,
-    pub plt: Option<PltStubs<'a>>,
+    resolution: &'a Resolution<'link>,
+    values: &'a [&'link [SymbolValue]],
+    global_flags: &'a [u8],
+    shared: bool,
+    plt: Option<PltStubs<'a>>,
     /// `.iplt`'s address and IFUNC count.
-    pub iplt: Option<(u64, u64)>,
+    iplt: Option<(u64, u64)>,
     /// ELFv1: the input objects, to read a callee's descriptor wherever it
     /// is defined, and `.igot`'s address (an IFUNC's value is its slot).
-    pub v1: Option<(&'a [FileRef<'link>], u64)>,
+    v1: Option<(&'a [FileRef<'link>], u64)>,
 }
 
 impl<'a, 'link> Calls<'a, 'link> {
@@ -156,7 +156,7 @@ impl<'a, 'link> Calls<'a, 'link> {
     }
 
     /// The flag byte of the global `sym` names, zero for a local.
-    pub fn flags(&self, file: usize, obj: &ObjectFile, sym: usize) -> u8 {
+    fn flags(&self, file: usize, obj: &ObjectFile, sym: usize) -> u8 {
         self.global(file, obj, sym)
             .map_or(0, |g| self.global_flags[g.index()])
     }

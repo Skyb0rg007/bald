@@ -121,21 +121,21 @@ pub struct PreClass<'link> {
 #[derive(Clone, Copy)]
 pub struct PreFile<'link> {
     pub active: ActiveSet<'link>,
-    pub stack_exec: bool,
+    stack_exec: bool,
     /// Distinct (output name, script spec rank) pairs of this file, in
     /// first-use order; `PreSec::Place` entries index it. Without a script
     /// every rank is `ORPHAN` and this is just the names.
-    pub names: &'link [(&'link [u8], ContribRank)],
+    names: &'link [(&'link [u8], ContribRank)],
     /// Init/fini-array contributors. GC pins these sections by name, so a
     /// list built before the mark remains valid afterwards.
-    pub priority_secs: &'link [SectionId],
+    priority_secs: &'link [SectionId],
     /// SHF_LINK_ORDER sections (see `FileBin::link_order_secs`).
-    pub link_order_secs: &'link [SectionId],
+    link_order_secs: &'link [SectionId],
     /// GNU warning records found in the same section-name walk. The section
     /// identity lets the later pack step apply any GC-expanded discard mask.
-    pub warning_secs: &'link [(SectionId, LinkWarning<'link>)],
+    warning_secs: &'link [(SectionId, LinkWarning<'link>)],
     /// `-z keep-text-section-prefix`, for names the pack step recomputes.
-    pub keep_text_prefix: bool,
+    keep_text_prefix: bool,
 }
 
 /// What layout will do with a section, decided by the name-heavy half of

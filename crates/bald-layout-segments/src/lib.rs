@@ -73,7 +73,7 @@ pub fn build_load_segments(
     (segments, one_segment)
 }
 
-pub fn empty_segment(flags: u32, pos: usize) -> Segment {
+fn empty_segment(flags: u32, pos: usize) -> Segment {
     Segment {
         flags,
         first: pos,

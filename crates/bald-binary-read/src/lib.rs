@@ -179,7 +179,8 @@ impl<'a, const N: usize> FixedRecordTable<'a, N> {
 
     /// Interpret a whole slice as a table, rejecting a partial final record.
     #[inline]
-    pub fn from_bytes(bytes: &'a [u8]) -> Option<Self> {
+    #[cfg(test)]
+    fn from_bytes(bytes: &'a [u8]) -> Option<Self> {
         if N == 0 || !bytes.len().is_multiple_of(N) {
             return None;
         }

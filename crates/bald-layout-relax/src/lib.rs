@@ -264,8 +264,8 @@ fn collect_pcrel_rebases(
 
 /// `gp` and `tp` as register numbers: the two bases a relaxed low part can
 /// end up reading from.
-pub const GP_REG: u8 = 3;
-pub const TP_REG: u8 = 4;
+const GP_REG: u8 = 3;
+const TP_REG: u8 = 4;
 
 /// Is a thread-local within the 2 KB an access off `tp` can reach? Unlike
 /// the gp window this needs no margin: a variable's offset inside the TLS
@@ -394,19 +394,19 @@ impl GpWindow {
 /// The unrelaxed layout the plan is measured on.
 #[derive(Clone, Copy)]
 pub struct RelaxLayout<'a, 'link> {
-    pub files: &'a [FileRef<'link>],
-    pub resolution: &'a Resolution<'link>,
-    pub outsecs: &'a [OutputSection],
-    pub placements: &'a [&'link mut [Placement]],
-    pub values: &'a [&'link [SymbolValue]],
-    pub gp_addr: Option<u64>,
-    pub tp_addr: u64,
+    files: &'a [FileRef<'link>],
+    resolution: &'a Resolution<'link>,
+    outsecs: &'a [OutputSection],
+    placements: &'a [&'link mut [Placement]],
+    values: &'a [&'link [SymbolValue]],
+    gp_addr: Option<u64>,
+    tp_addr: u64,
     /// Where RELRO ends, when the link has any: a page boundary.
-    pub relro_end: Option<u64>,
-    pub drift: &'a Drift,
+    relro_end: Option<u64>,
+    drift: &'a Drift,
     /// A shared library's PLT entry for (file, global offset): where a call
     /// to a preemptible export lands, as the relocation writer resolves it.
-    pub plt: Option<&'a (dyn Fn(usize, usize) -> Option<u64> + Sync)>,
+    plt: Option<&'a (dyn Fn(usize, usize) -> Option<u64> + Sync)>,
 }
 
 /// Whether each global's address moves with the section it lies in, so that
@@ -453,7 +453,7 @@ pub fn plan_layout<'link>(
 
 /// Plan every executable section's deletions once, on the unrelaxed layout
 /// (see the module comment).
-pub fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
+fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
     let files = layout.files;
     let gp = GpWindow::new(&layout);
     let movable = movable_globals(&layout);

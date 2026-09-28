@@ -101,12 +101,12 @@ impl<'a> SectionHeader<'a> {
     }
 
     #[inline(always)]
-    pub fn offset(self) -> u64 {
+    fn offset(self) -> u64 {
         self.record.u64_le::<24>()
     }
 
     #[inline(always)]
-    pub fn size(self) -> u64 {
+    fn size(self) -> u64 {
         self.record.u64_le::<32>()
     }
 
@@ -121,7 +121,7 @@ impl<'a> SectionHeader<'a> {
     }
 
     #[inline(always)]
-    pub fn entry_size(self) -> u64 {
+    fn entry_size(self) -> u64 {
         self.record.u64_le::<56>()
     }
 

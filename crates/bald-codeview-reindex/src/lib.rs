@@ -35,7 +35,7 @@ fn translate_into(
     Ok(())
 }
 
-pub fn inverse(mapping: &[Vec<u32>; 2], counts: [usize; 2]) -> Result<[Vec<u32>; 2]> {
+fn inverse(mapping: &[Vec<u32>; 2], counts: [usize; 2]) -> Result<[Vec<u32>; 2]> {
     let mut inverse = [vec![0; counts[0]], vec![0; counts[1]]];
     for space in 0..2 {
         for (i, &value) in mapping[space].iter().enumerate() {
