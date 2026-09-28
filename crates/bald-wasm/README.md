@@ -183,8 +183,9 @@ shared and PIE output. Order, duplicates, empty entries and colon-separated
 values are kept. `$ORIGIN` stays literal for the loader; quote it in the shell.
 Runtime paths do not add `-L` directories, and static and partial outputs
 carry none. Emscripten tests cover `$ORIGIN` lookup after runtime
-initialization; the SDK's startup preloading searches differently and is not
-covered.
+initialization. The SDK's startup preloading does not search rpaths, so
+startup loading is tested through explicit `locateFile` routing instead
+(`scripts/test-wasm-startup-path.py`).
 
 ### Threads and TLS in PIC modules
 
@@ -268,7 +269,7 @@ are rejected. Dynamic TLS requires `--shared-memory`.
 
 Full and ThinLTO need a helper matching the compiler's LLVM version; pass
 `--lto-library=PATH` when the SDK does not ship libLTO. [LTO.md](LTO.md) covers
-packaging, backend selection, SDK builds and the helper-only controls.
+packaging, backend selection, SDK builds and the helper.
 `--lto-O0`..`--lto-O3` set the optimization level. `--thinlto-jobs=N` sets
 backend concurrency independently of `--threads`. `--lto-obj-path=PATH` saves
 generated objects (extra objects get numbered suffixes). `--disable-verify`
