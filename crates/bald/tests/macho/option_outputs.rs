@@ -1,5 +1,7 @@
-use bald_test_support_macho::macho::Md;
-use bald_test_support_macho::macho::have_arm64_clang;
+//! Mach-O backend tests: option outputs.
+
+use bald_test_support_macho::macho::{Md, have_arm64_clang, sdk_path};
+use std::path::Path;
 use std::process::Command;
 
 fn success(command: &mut Command) -> String {
@@ -218,7 +220,7 @@ fn retained_lto_object_supports_debugging_and_is_recreated() {
             .arg(&object),
     );
     let clang = success(Command::new("xcrun").args(["-f", "clang"]));
-    let lto = std::path::Path::new(clang.trim())
+    let lto = Path::new(clang.trim())
         .parent()
         .unwrap()
         .parent()
@@ -272,7 +274,7 @@ fn binary_reexport_override_matches_apple_linker() {
         return;
     }
     let t = Md::new();
-    let sdk = bald_test_support_macho::macho::sdk_path().expect("macOS SDK");
+    let sdk = sdk_path().expect("macOS SDK");
     let nested = t.cc("nested.c", "int selected(void) { return 42; }");
     let umbrella = t.cc("umbrella.c", "int anchor(void) { return 0; }");
     let main = t.cc(
