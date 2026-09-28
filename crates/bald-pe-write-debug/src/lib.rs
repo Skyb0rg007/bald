@@ -93,18 +93,7 @@ fn collect_pdb_module<'a>(
     comdats: Option<&[Option<Comdat<'a>>]>,
     public_sources: Option<&[usize]>,
 ) -> Result<Module<'a>> {
-    let object_rvas = context.local_rvas.get(object_index).with_context(|| {
-        format!(
-            "{}: PDB symbol state is missing object {object_index}",
-            object.name
-        )
-    })?;
-    let object_placements = context.placements.get(object_index).with_context(|| {
-        format!(
-            "{}: PDB placement state is missing object {object_index}",
-            object.name
-        )
-    })?;
+    let (object_rvas, object_placements) = context.object(object, object_index, "PDB")?;
     let public_capacity =
         public_sources.map_or_else(|| object.defined_external_count(), <[_]>::len);
     let mut symbols = Vec::with_capacity(public_capacity);
@@ -284,6 +273,31 @@ struct DebugRelocationContext<'a, 'data> {
     pe_section_numbers: &'a [u16],
 }
 
+impl<'a> DebugRelocationContext<'a, '_> {
+    /// One object's local symbol RVAs and section placements; `state` names
+    /// the consumer in the error for a missing object.
+    fn object(
+        &self,
+        object: &CoffObject,
+        object_index: usize,
+        state: &str,
+    ) -> Result<(&'a [u64], &'a [Placement])> {
+        let rvas = self.local_rvas.get(object_index).with_context(|| {
+            format!(
+                "{}: {state} symbol state is missing object {object_index}",
+                object.name
+            )
+        })?;
+        let placements = self.placements.get(object_index).with_context(|| {
+            format!(
+                "{}: {state} placement state is missing object {object_index}",
+                object.name
+            )
+        })?;
+        Ok((rvas, placements))
+    }
+}
+
 fn relocate_debug_section(
     object: &CoffObject,
     section_index: usize,
@@ -291,18 +305,7 @@ fn relocate_debug_section(
     object_index: usize,
     context: &DebugRelocationContext<'_, '_>,
 ) -> Result<()> {
-    let local_rvas = context.local_rvas.get(object_index).with_context(|| {
-        format!(
-            "{}: debug symbol state is missing object {object_index}",
-            object.name
-        )
-    })?;
-    let placements = context.placements.get(object_index).with_context(|| {
-        format!(
-            "{}: debug placement state is missing object {object_index}",
-            object.name
-        )
-    })?;
+    let (local_rvas, placements) = context.object(object, object_index, "debug")?;
     // CodeView emits SECREL/SECTION relocation pairs for the same record and
     // symbol. Keep the immediately preceding resolution so the second half of
     // each pair need not repeat symbol, placement, and definition lookups.
