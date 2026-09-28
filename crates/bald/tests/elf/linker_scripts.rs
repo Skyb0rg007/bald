@@ -4,11 +4,51 @@
 
 use bald_test_support_base::elf_core::*;
 use bald_test_support_base::elf_libc::*;
-use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_harness::*;
 use bald_test_support_elf::elf_metadata::*;
 use bald_test_support_elf::elf_script::*;
 use std::{path::Path, process::Command};
+
+/// How [`SCRIPT_FIXTURE`] is compiled.
+const FIXTURE_FLAGS: &[&str] = &[
+    "-O2",
+    "-ffunction-sections",
+    "-fdata-sections",
+    "-fno-pic",
+    "-fno-asynchronous-unwind-tables",
+];
+
+type Section = (String, u64, u64);
+
+/// The `name` row of a section table.
+fn find<'a>(secs: &'a [Section], name: &str) -> &'a Section {
+    secs.iter()
+        .find(|s| s.0 == name)
+        .unwrap_or_else(|| panic!("no {name}:\n{secs:?}"))
+}
+
+/// `ld <args> -o <out> -T <script> <input>`, which must succeed.
+fn gnu_ld(ld: &str, args: &[&str], out: &Path, script: &Path, input: &Path) {
+    output_ok(
+        Command::new(ld)
+            .args(args)
+            .arg("-o")
+            .arg(out)
+            .arg("-T")
+            .arg(script)
+            .arg(input),
+        "GNU ld",
+    );
+}
+
+/// The sections with both an address and a size.
+fn allocated(exe: &Path) -> Vec<Section> {
+    section_table(exe)
+        .into_iter()
+        .filter(|s| s.1 != 0 && s.2 != 0)
+        .collect()
+}
 
 #[test]
 fn linker_script_sections_place_order_and_define_the_image() {
@@ -16,19 +56,8 @@ fn linker_script_sections_place_order_and_define_the_image() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "prog.c",
-        SCRIPT_FIXTURE,
-        &[
-            "-O2",
-            "-ffunction-sections",
-            "-fdata-sections",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-        ],
-    );
-    let script = t.path("image.ld");
-    std::fs::write(&script, SCRIPT_TEXT).unwrap();
+    t.compile("prog.c", SCRIPT_FIXTURE, FIXTURE_FLAGS);
+    let script = write_file(&t, "image.ld", SCRIPT_TEXT);
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
     // The program checks the script's work from the inside: the table it
     // gathered sums to 5, the bounds symbols bracket it, .bss is real.
@@ -42,17 +71,12 @@ fn linker_script_sections_place_order_and_define_the_image() {
     assert_eq!(String::from_utf8_lossy(&r.stdout), "script hello\n");
 
     let secs = section_table(&exe);
-    let at = |n: &str| {
-        secs.iter()
-            .find(|s| s.0 == n)
-            .unwrap_or_else(|| panic!("no {n}:\n{secs:?}"))
-    };
     // The script's addresses, exactly: .text just past the headers at 2 MiB,
     // then a page boundary before each of .rodata and .data.
-    assert!(at(".text").1 >= 0x200000 && at(".text").1 < 0x201000);
-    assert_eq!(at(".rodata").1, 0x201000);
-    assert_eq!(at(".data").1, 0x202000);
-    assert!(at(".bss").1 >= at(".data").1 + at(".data").2);
+    assert!(find(&secs, ".text").1 >= 0x200000 && find(&secs, ".text").1 < 0x201000);
+    assert_eq!(find(&secs, ".rodata").1, 0x201000);
+    assert_eq!(find(&secs, ".data").1, 0x202000);
+    assert!(find(&secs, ".bss").1 >= find(&secs, ".data").1 + find(&secs, ".data").2);
     // Discarded by the script, present in the input.
     assert!(
         !secs
@@ -65,10 +89,12 @@ fn linker_script_sections_place_order_and_define_the_image() {
     let te = symbol_value(&exe, "table_end").expect("table_end");
     assert_eq!(te - ts, 8, "the KEEP'd table should hold two ints");
     assert_eq!(ts % 64, 0, "`. = ALIGN(64)` inside the body should hold");
-    assert!(ts >= at(".rodata").1 && te <= at(".rodata").1 + at(".rodata").2);
+    assert!(
+        ts >= find(&secs, ".rodata").1 && te <= find(&secs, ".rodata").1 + find(&secs, ".rodata").2
+    );
     let end = symbol_value(&exe, "_end").expect("_end");
     assert_eq!(end % 16, 0);
-    assert!(end >= at(".bss").1 + at(".bss").2);
+    assert!(end >= find(&secs, ".bss").1 + find(&secs, ".bss").2);
 }
 
 #[test]
@@ -81,39 +107,17 @@ fn linker_script_layout_matches_gnu_ld() {
         return;
     };
     let mut t = TestDir::new();
-    let obj = t.compile(
-        "prog.c",
-        SCRIPT_FIXTURE,
-        &[
-            "-O2",
-            "-ffunction-sections",
-            "-fdata-sections",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-        ],
-    );
+    let obj = t.compile("prog.c", SCRIPT_FIXTURE, FIXTURE_FLAGS);
     // Absolute addresses, so the comparison does not turn on SIZEOF_HEADERS
     // (the two linkers emit a different number of program headers).
-    let script = t.path("image.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "image.ld",
         SCRIPT_TEXT.replace("0x200000 + SIZEOF_HEADERS", "0x200200"),
-    )
-    .unwrap();
+    );
     let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
     let theirs = t.path("gnu.out");
-    let out = Command::new(ld)
-        .arg("-o")
-        .arg(&theirs)
-        .args(["-T", script.to_str().unwrap()])
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    gnu_ld(ld, &[], &theirs, &script, &obj);
     let want: Vec<_> = section_table(&theirs)
         .into_iter()
         .filter(|s| [".text", ".rodata", ".data", ".bss"].contains(&s.0.as_str()))
@@ -165,12 +169,11 @@ fn linker_script_input_specs_order_across_files() {
         ".globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n",
         &[],
     );
-    let script = t.path("order.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "order.ld",
         "SECTIONS { . = 0x300000; .text : { *(.text.zeta) *(.text.alpha) *(.text) } }",
-    )
-    .unwrap();
+    );
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
     let v = |n: &str| symbol_value(&exe, n).unwrap_or_else(|| panic!("no {n}"));
     assert!(v("zeta_a") < v("zeta_b"), "same spec keeps file order");
@@ -185,25 +188,13 @@ fn linker_script_keep_survives_gc_sections() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile(
-        "prog.c",
-        SCRIPT_FIXTURE,
-        &[
-            "-O2",
-            "-ffunction-sections",
-            "-fdata-sections",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-        ],
-    );
-    let kept = t.path("kept.ld");
-    std::fs::write(&kept, SCRIPT_TEXT).unwrap();
-    let dropped = t.path("dropped.ld");
-    std::fs::write(
-        &dropped,
+    t.compile("prog.c", SCRIPT_FIXTURE, FIXTURE_FLAGS);
+    let kept = write_file(&t, "kept.ld", SCRIPT_TEXT);
+    let dropped = write_file(
+        &t,
+        "dropped.ld",
         SCRIPT_TEXT.replace("KEEP(*(SORT_BY_NAME(.mytable)))", "*(.mytable)"),
-    )
-    .unwrap();
+    );
 
     let with_keep = t.link_ok(&["-T", kept.to_str().unwrap(), "--gc-sections"]);
     assert_eq!(
@@ -211,18 +202,12 @@ fn linker_script_keep_survives_gc_sections() {
         Some(0),
         "KEEP did not hold the table"
     );
-    // Nothing references the table, so without KEEP the collector takes it —
-    // and the program notices, which is what makes the first assertion mean
-    // something.
+    // Nothing references the table, so without KEEP it goes, and the
+    // program notices.
     let without = t.link_ok(&["-T", dropped.to_str().unwrap(), "--gc-sections"]);
     assert_eq!(run(&without).status.code(), Some(1));
     // Either way the unreferenced function goes.
-    let out = Command::new(readelf())
-        .args(["-sW"])
-        .arg(&with_keep)
-        .output()
-        .unwrap();
-    assert!(!String::from_utf8_lossy(&out.stdout).contains("dead_function"));
+    assert!(!readelf_stdout(&["-sW"], &with_keep).contains("dead_function"));
 }
 
 #[test]
@@ -241,14 +226,13 @@ fn linker_script_entry_and_orphan_sections() {
          .section .orphan.rw,\"aw\"\n.long 2\n",
         &[],
     );
-    let script = t.path("e.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "e.ld",
         "ENTRY(begin_here)\nSECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n\
          .text : { *(.text) }\n  . = ALIGN(4096);\n  .rodata : { *(.rodata) }\n\
          . = ALIGN(4096);\n  .data : { *(.data) }\n}\n",
-    )
-    .unwrap();
+    );
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
     assert_eq!(
         run(&exe).status.code(),
@@ -256,18 +240,13 @@ fn linker_script_entry_and_orphan_sections() {
         "ENTRY() should pick the entry symbol"
     );
     let secs = section_table(&exe);
-    let at = |n: &str| {
-        secs.iter()
-            .find(|s| s.0 == n)
-            .unwrap_or_else(|| panic!("no {n}:\n{secs:?}"))
-    };
     // The read-only orphan joins the read-only run and the writable one the
     // writable run — not the other way round. Both are packed where the
     // script's location counter had reached, as GNU ld packs an orphan: the
     // script owns the addresses, so the linker inserts no pages of its own.
-    assert!(at(".text").1 < at(".orphan.ro").1);
-    assert!(at(".orphan.ro").1 < at(".data").1);
-    assert!(at(".data").1 <= at(".orphan.rw").1);
+    assert!(find(&secs, ".text").1 < find(&secs, ".orphan.ro").1);
+    assert!(find(&secs, ".orphan.ro").1 < find(&secs, ".data").1);
+    assert!(find(&secs, ".data").1 <= find(&secs, ".orphan.rw").1);
     if let Some(ld) = system_ld() {
         let theirs = t.path("gnu.out");
         let out = Command::new(ld)
@@ -280,15 +259,9 @@ fn linker_script_entry_and_orphan_sections() {
         if out.status.success() {
             // Zero-size sections aside — ld drops the empty `.data` an
             // object carries, bald keeps it — every address must agree.
-            let alloc = |e: &Path| -> Vec<(String, u64, u64)> {
-                section_table(e)
-                    .into_iter()
-                    .filter(|s| s.1 != 0 && s.2 != 0)
-                    .collect()
-            };
             assert_eq!(
-                alloc(&exe),
-                alloc(&theirs),
+                allocated(&exe),
+                allocated(&theirs),
                 "orphan placement differs from GNU ld"
             );
         }
@@ -306,21 +279,15 @@ fn linker_script_memory_regions_and_load_addresses() {
     // links, flashes, and starts executing garbage.
     let mut t = TestDir::new();
     let obj = t.compile("fw.s", FIRMWARE_FIXTURE, &[]);
-    let script = t.path("fw.ld");
-    std::fs::write(&script, FIRMWARE_SCRIPT).unwrap();
+    let script = write_file(&t, "fw.ld", FIRMWARE_SCRIPT);
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
 
     let secs = section_table(&exe);
-    let at = |n: &str| {
-        secs.iter()
-            .find(|s| s.0 == n)
-            .unwrap_or_else(|| panic!("no {n}:\n{secs:?}"))
-    };
-    assert_eq!(at(".vectors").1, 0x08000000);
-    assert_eq!(at(".vectors").2, 16, "two LONGs and a QUAD");
-    assert_eq!(at(".text").1, 0x08000010);
-    assert_eq!(at(".data").1, 0x20000000, ".data runs from RAM");
-    assert_eq!(at(".bss").1, 0x20000008);
+    assert_eq!(find(&secs, ".vectors").1, 0x08000000);
+    assert_eq!(find(&secs, ".vectors").2, 16, "two LONGs and a QUAD");
+    assert_eq!(find(&secs, ".text").1, 0x08000010);
+    assert_eq!(find(&secs, ".data").1, 0x20000000, ".data runs from RAM");
+    assert_eq!(find(&secs, ".bss").1, 0x20000008);
     // .bss is NOLOAD: address space, no file content.
     assert!(
         secs.iter().any(|s| s.0 == ".bss"),
@@ -349,18 +316,7 @@ fn linker_script_memory_regions_and_load_addresses() {
         return;
     };
     let theirs = t.path("gnu.out");
-    let out = Command::new(ld)
-        .arg("-o")
-        .arg(&theirs)
-        .args(["-T", script.to_str().unwrap()])
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    gnu_ld(ld, &[], &theirs, &script, &obj);
     let alloc_only = |e: &Path| -> Vec<(String, u64, u64)> {
         section_table(e).into_iter().filter(|s| s.1 != 0).collect()
     };
@@ -421,9 +377,9 @@ fn linker_script_empty_orphan_keeps_its_file_offset_in_bounds() {
             "-fno-asynchronous-unwind-tables",
         ],
     );
-    let script = t.path("empty-orphan.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "empty-orphan.ld",
         "MEMORY {\n\
            flash (rx) : ORIGIN = 0x08000000, LENGTH = 64K\n\
            ram  (rw) : ORIGIN = 0x20000000, LENGTH = 32K\n\
@@ -432,21 +388,10 @@ fn linker_script_empty_orphan_keeps_its_file_offset_in_bounds() {
            .text : { *(.text*) } > flash\n\
            .payload : { *(.payload) } > ram AT> flash\n\
          }\n",
-    )
-    .unwrap();
+    );
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
 
-    let output = Command::new(readelf())
-        .arg("-SW")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "readelf failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let data = String::from_utf8_lossy(&output.stdout);
+    let data = readelf_ok(&["-SW"], &exe);
     let file_size = std::fs::metadata(&exe).unwrap().len();
     let data_line = data
         .lines()
@@ -475,35 +420,27 @@ fn linker_script_data_commands_and_fill_write_bytes() {
          .text\n.globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n",
         &[],
     );
-    let script = t.path("d.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "d.ld",
         "SECTIONS {\n  . = 0x300000;\n  .out : {\n    BYTE(0x11)\n    LONG(0x22334455)\n\
          *(.a)\n    . = ALIGN(8);\n    QUAD(0x66778899aabbccdd)\n    SHORT(0x7788)\n\
          *(.b)\n  } =0x90\n  .text : { *(.text) }\n}\n",
-    )
-    .unwrap();
+    );
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
     let secs = section_table(&exe);
     let out_sec = secs.iter().find(|s| s.0 == ".out").expect(".out");
     // Read the section's bytes out of the file.
     let file = std::fs::read(&exe).unwrap();
-    let off = {
-        let o = Command::new(readelf())
-            .args(["-SW"])
-            .arg(&exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .find(|l| l.contains(".out "))
-            .and_then(|l| {
-                let f: Vec<&str> = l.split_whitespace().collect();
-                let at = f.iter().position(|c| *c == ".out")?;
-                u64::from_str_radix(f[at + 3], 16).ok()
-            })
-            .expect("the .out file offset")
-    };
+    let off = readelf_stdout(&["-SW"], &exe)
+        .lines()
+        .find(|l| l.contains(".out "))
+        .and_then(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            let at = f.iter().position(|c| *c == ".out")?;
+            u64::from_str_radix(f[at + 3], 16).ok()
+        })
+        .expect("the .out file offset");
     let body = &file[off as usize..(off + out_sec.2) as usize];
     // Little-endian values, no alignment of their own, the input sections
     // between them, and 0x90 where the ALIGN(8) left a hole.
@@ -540,38 +477,21 @@ fn linker_script_phdrs_declares_the_program_headers() {
          .section .rodata\n.quad 1\n.data\n.quad 2\n",
         &[],
     );
-    let script = t.path("p.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "p.ld",
         "ENTRY(_start)\nPHDRS {\n  text PT_LOAD FILEHDR PHDRS FLAGS(5);\n\
          data PT_LOAD FLAGS(6);\n  note PT_NOTE;\n  stack PT_GNU_STACK FLAGS(6);\n}\n\
          SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) } :text\n\
          .rodata : { *(.rodata) } :text\n  . = ALIGN(0x1000);\n\
          .data : { *(.data) } :data\n  .bss : { *(.bss) } :data\n}\n",
-    )
-    .unwrap();
+    );
     let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
     assert_eq!(run(&ours).status.code(), Some(9));
     let theirs = t.path("gnu.out");
-    let out = Command::new(ld)
-        .arg("-o")
-        .arg(&theirs)
-        .args(["-T", script.to_str().unwrap()])
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    gnu_ld(ld, &[], &theirs, &script, &obj);
     let headers = |exe: &Path| -> String {
-        let o = Command::new(readelf())
-            .args(["-lW"])
-            .arg(exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&o.stdout)
+        readelf_stdout(&["-lW"], exe)
             .lines()
             .skip_while(|l| !l.starts_with("Program Headers"))
             .take_while(|l| !l.contains("Section to Segment"))
@@ -609,18 +529,14 @@ fn linker_script_handles_gnu_lds_own_default_script() {
         return;
     };
     let t = TestDir::new();
-    let script = t.path("default.ld");
-    std::fs::write(&script, script_text).unwrap();
-    let src = t.path("h.c");
-    std::fs::write(
-        &src,
+    let script = write_file(&t, "default.ld", script_text);
+    let src = write_file(
+        &t,
+        "h.c",
         "#include <stdio.h>\nint main(void){ printf(\"ok\\n\"); return 3; }\n",
-    )
-    .unwrap();
-    let bdir = bald_as_ld(&t);
+    );
     let exe = t.path("h.out");
-    let build = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let build = driver(&t, "gcc")
         .args(["-no-pie", "-O1", "-o"])
         .arg(&exe)
         .arg(&src)
@@ -643,12 +559,7 @@ fn linker_script_handles_gnu_lds_own_default_script() {
     // The script's DATA_SEGMENT_RELRO_END is what a PT_GNU_RELRO comes from,
     // and its region has to end on a page boundary or the loader would make
     // the wrong pages read-only.
-    let phdrs = Command::new(readelf())
-        .args(["-lW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let phdrs = String::from_utf8_lossy(&phdrs.stdout);
+    let phdrs = readelf_stdout(&["-lW"], &exe);
     let relro = phdrs
         .lines()
         .find(|l| l.contains("GNU_RELRO"))
@@ -692,8 +603,7 @@ fn linker_script_errors_name_what_they_cannot_do() {
         ("SECTIONS { . = DATA_SEGMENT_ALIGN(1); }", "expected `,`"),
         ("frobnicate { }", "unknown script command"),
     ] {
-        let path = t.path("bad.ld");
-        std::fs::write(&path, script).unwrap();
+        let path = write_file(&t, "bad.ld", script);
         let out = Command::new(env!("CARGO_BIN_EXE_bald"))
             .args(["-o", "/dev/null", "-T"])
             .arg(&path)
@@ -746,8 +656,7 @@ fn linker_script_layout_errors_name_the_script_construct() {
             "INSERT",
         ),
     ] {
-        let path = t.path("bad.ld");
-        std::fs::write(&path, script).unwrap();
+        let path = write_file(&t, "bad.ld", script);
         let (_, out) = t.link(&["-T", path.to_str().unwrap()]);
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(!out.status.success(), "`{script}` should be rejected");
@@ -773,17 +682,16 @@ fn memory_attributes_place_unassigned_output_sections() {
          .bss\n.zero 32\n",
         &[],
     );
-    let script = t.path("regions.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "regions.ld",
         "MEMORY {
            rom (rx)  : ORIGIN = 0x10000, LENGTH = 64K
            ram (w!x) : ORIGIN = 0x30000, LENGTH = 64K
          }
          SECTIONS { .text : { *(.text) } }
         ",
-    )
-    .unwrap();
+    );
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
     let sections = section_table(&exe);
     let address = |name: &str| {
@@ -800,19 +708,7 @@ fn memory_attributes_place_unassigned_output_sections() {
 
     if let Some(ld) = system_ld() {
         let reference = t.path("regions-gnu");
-        let output = Command::new(ld)
-            .arg("-o")
-            .arg(&reference)
-            .arg("-T")
-            .arg(&script)
-            .arg(&object)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "GNU ld rejected the comparison script: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        gnu_ld(ld, &[], &reference, &script, &object);
         let reference_sections = section_table(&reference);
         for name in [".text", ".rodata", ".data", ".bss"] {
             let expected = reference_sections
@@ -855,33 +751,19 @@ fn linker_script_include_and_sorting() {
          .packed : { *(SORT_BY_ALIGNMENT(.p*)) }\n",
     )
     .unwrap();
-    let script = t.path("main.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "main.ld",
         "SECTIONS {\n  . = 0x300000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
          . = ALIGN(256);\n  INCLUDE part.ld\n}\n",
-    )
-    .unwrap();
+    );
     // GNU ld looks for an INCLUDEd file in the working directory and the -L
     // path; bald looks next to the including script first, then the same -L
     // path, which is how it resolves INPUT() too. Give ld the -L it needs.
     let dir = t.path(".");
     let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
     let theirs = t.path("gnu.out");
-    let out = Command::new(ld)
-        .arg("-o")
-        .arg(&theirs)
-        .arg("-L")
-        .arg(&dir)
-        .args(["-T", script.to_str().unwrap()])
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    gnu_ld(ld, &["-L", dir.to_str().unwrap()], &theirs, &script, &obj);
     // The bytes are the check: constructor priorities in numeric order, and
     // the most strictly aligned input first.
     let contents = |exe: &Path, section: &str| -> String {
@@ -927,41 +809,24 @@ fn linker_script_overlays_share_an_address() {
          lea __load_stop_over1(%rip), %rbx\n ret\n",
         &[],
     );
-    let script = t.path("o.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "o.ld",
         "MEMORY { flash : ORIGIN = 0x08000000, LENGTH = 512K\n\
          ram : ORIGIN = 0x20000000, LENGTH = 128K }\n\
          REGION_ALIAS(\"CODE\", \"flash\");\n\
          SECTIONS {\n  .text : { *(.text) } > CODE\n\
          OVERLAY 0x20001000 : AT ( 0x08010000 )\n  {\n    .over0 { *(.ov0) }\n\
          .over1 { *(.ov1) }\n  }\n  _after = .;\n}\n",
-    )
-    .unwrap();
+    );
     let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
     let theirs = t.path("gnu.out");
-    let out = Command::new(ld)
-        .arg("-o")
-        .arg(&theirs)
-        .args(["-T", script.to_str().unwrap()])
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    gnu_ld(ld, &[], &theirs, &script, &obj);
 
     let secs = section_table(&ours);
-    let at = |n: &str| {
-        secs.iter()
-            .find(|s| s.0 == n)
-            .unwrap_or_else(|| panic!("no {n}"))
-    };
-    assert_eq!(at(".over0").1, 0x20001000);
+    assert_eq!(find(&secs, ".over0").1, 0x20001000);
     assert_eq!(
-        at(".over1").1,
+        find(&secs, ".over1").1,
         0x20001000,
         "both members run at one address"
     );
@@ -973,13 +838,7 @@ fn linker_script_overlays_share_an_address() {
     // Stored one after the other, and the copy symbols say where.
     assert_eq!(symbol_value(&ours, "__load_start_over0"), Some(0x08010000));
     assert_eq!(symbol_value(&ours, "__load_stop_over1"), Some(0x08010018));
-    let alloc = |e: &Path| -> Vec<(String, u64, u64)> {
-        section_table(e)
-            .into_iter()
-            .filter(|s| s.1 != 0 && s.2 != 0)
-            .collect()
-    };
-    assert_eq!(alloc(&ours), alloc(&theirs));
+    assert_eq!(allocated(&ours), allocated(&theirs));
     assert_eq!(
         load_segments(&ours),
         load_segments(&theirs),
@@ -1009,9 +868,9 @@ fn linker_script_top_level_commands_are_applied() {
         &[],
     );
     let out = t.path("named-by-the-script.out");
-    let script = t.path("all.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "all.ld",
         format!(
             "OUTPUT_FORMAT(\"elf64-x86-64\")\nOUTPUT_ARCH(i386:x86-64)\nOUTPUT(\"{}\")\nSTARTUP({})\nEXTERN(_start)\n\
              SECTIONS {{\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : {{ *(.text) }}\n\
@@ -1019,28 +878,22 @@ fn linker_script_top_level_commands_are_applied() {
             out.display(),
             obj.display()
         ),
-    )
-    .unwrap();
+    );
     // No -o and no input on the command line: the script supplies both.
     let result = Command::new(env!("CARGO_BIN_EXE_bald"))
         .args(["-T", script.to_str().unwrap()])
         .output()
         .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert_success(&result);
     assert!(out.exists(), "OUTPUT() should have named the file");
     assert_eq!(run(&out).status.code(), Some(7));
 
     // A script for another machine is refused, not half-applied.
-    let wrong = t.path("wrong.ld");
-    std::fs::write(
-        &wrong,
+    let wrong = write_file(
+        &t,
+        "wrong.ld",
         "OUTPUT_FORMAT(\"elf64-x86-64\")\nOUTPUT_ARCH(aarch64)\nSECTIONS { .text : { *(.text) } }\n",
-    )
-    .unwrap();
+    );
     let result = Command::new(env!("CARGO_BIN_EXE_bald"))
         .args(["-o", "/dev/null", "-T", wrong.to_str().unwrap()])
         .arg(&obj)
@@ -1064,19 +917,13 @@ fn linker_script_version_and_nocrossrefs() {
         "int public_one(void){ return 1; }\nint private_one(void){ return 2; }\n",
         &["-fPIC", "-O1"],
     );
-    let script = t.path("v.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "v.ld",
         "VERSION {\n  MYLIB_1.0 { global: public_one; local: *; };\n}\n",
-    )
-    .unwrap();
+    );
     let so = t.link_ok(&["-shared", "-T", script.to_str().unwrap()]);
-    let out = Command::new(readelf())
-        .args(["--dyn-syms", "-W"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let dynsyms = String::from_utf8_lossy(&out.stdout);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &so);
     assert!(dynsyms.contains("public_one@@MYLIB_1.0"), "{dynsyms}");
     assert!(
         !dynsyms.contains("private_one"),
@@ -1094,14 +941,13 @@ fn linker_script_version_and_nocrossrefs() {
          .text\n.globl _start\n_start: ret\n",
         &[],
     );
-    let crossing = t.path("cross.ld");
-    std::fs::write(
-        &crossing,
+    let crossing = write_file(
+        &t,
+        "cross.ld",
         "SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
          OVERLAY 0x500000 : NOCROSSREFS\n  {\n    .over0 { *(.ov0) }\n\
          .over1 { *(.ov1) }\n  }\n}\n",
-    )
-    .unwrap();
+    );
     let (_, out) = t.link(&["-T", crossing.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -1111,14 +957,13 @@ fn linker_script_version_and_nocrossrefs() {
     assert!(err.contains("NOCROSSREFS") && err.contains("f1"), "{err}");
 
     // Without the crossing reference the same script links.
-    let apart = t.path("apart.ld");
-    std::fs::write(
-        &apart,
+    let apart = write_file(
+        &t,
+        "apart.ld",
         std::fs::read_to_string(&crossing)
             .unwrap()
             .replace(".ov0", ".nothing"),
-    )
-    .unwrap();
+    );
     t.link_ok(&["-T", apart.to_str().unwrap()]);
 }
 
@@ -1133,28 +978,17 @@ fn linker_script_automatic_binning_paths_agree() {
     // changing the image, so this checks the real dispatch conditions rather
     // than a test-only environment override.
     let mut t = TestDir::new();
-    t.compile(
-        "prog.c",
-        SCRIPT_FIXTURE,
-        &[
-            "-O2",
-            "-ffunction-sections",
-            "-fdata-sections",
-            "-fno-pic",
-            "-fno-asynchronous-unwind-tables",
-        ],
-    );
+    t.compile("prog.c", SCRIPT_FIXTURE, FIXTURE_FLAGS);
     let mut padding = String::new();
     for index in 0..9000 {
         padding.push_str(&format!(".section .bald_padding_{index},\"\"\n"));
     }
     t.compile("padding.s", &padding, &[]);
-    let script = t.path("image.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "image.ld",
         SCRIPT_TEXT.replace("*(.eh_frame)", "*(.eh_frame) *(.bald_padding_*)"),
-    )
-    .unwrap();
+    );
 
     let mut images = Vec::new();
     for (name, selection) in [
@@ -1196,22 +1030,10 @@ fn oformat_binary_writes_the_image_itself() {
     // sections at their LOAD addresses and nothing else.
     let mut t = TestDir::new();
     let obj = t.compile("fw.s", FIRMWARE_FIXTURE, &[]);
-    let script = t.path("fw.ld");
-    std::fs::write(&script, FIRMWARE_SCRIPT).unwrap();
+    let script = write_file(&t, "fw.ld", FIRMWARE_SCRIPT);
     let ours = t.link_ok(&["--oformat", "binary", "-T", script.to_str().unwrap()]);
     let theirs = t.path("gnu.bin");
-    let out = Command::new(ld)
-        .args(["--oformat", "binary", "-o"])
-        .arg(&theirs)
-        .args(["-T", script.to_str().unwrap()])
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    gnu_ld(ld, &["--oformat", "binary"], &theirs, &script, &obj);
     let (a, b) = (
         std::fs::read(&ours).unwrap(),
         std::fs::read(&theirs).unwrap(),
@@ -1229,8 +1051,7 @@ fn print_memory_usage_reports_each_region() {
     }
     let mut t = TestDir::new();
     let obj = t.compile("fw.s", FIRMWARE_FIXTURE, &[]);
-    let script = t.path("fw.ld");
-    std::fs::write(&script, FIRMWARE_SCRIPT).unwrap();
+    let script = write_file(&t, "fw.ld", FIRMWARE_SCRIPT);
     let exe = t.path("out");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
         .args(["--print-memory-usage", "-o"])
@@ -1239,11 +1060,7 @@ fn print_memory_usage_reports_each_region() {
         .arg(&obj)
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
     let table = String::from_utf8_lossy(&out.stdout);
     assert!(table.contains("Memory region"), "{table}");
     assert!(
@@ -1281,13 +1098,12 @@ fn overlapping_sections_are_named_not_asserted() {
         ".text\n.globl _start\n_start: ret\n.section .rodata\n.quad 1\n.quad 2\n",
         &[],
     );
-    let script = t.path("overlap.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "overlap.ld",
         "SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
          .rodata 0x400000 + SIZEOF_HEADERS : { *(.rodata) }\n}\n",
-    )
-    .unwrap();
+    );
     let (_, out) = t.link(&["-T", script.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "the overlap should fail the link");
@@ -1325,11 +1141,7 @@ fn trace_symbol_and_cref_report_who_uses_a_name() {
             .args(["-e", "main"])
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert_success(&out);
         (
             String::from_utf8_lossy(&out.stdout).into_owned(),
             String::from_utf8_lossy(&out.stderr).into_owned(),
@@ -1422,12 +1234,7 @@ fn emit_relocs_describes_what_the_linker_wrote() {
     let exe = t.link_ok(&["--emit-relocs", "-e", "main"]);
 
     // The sections are there, non-alloc, pointing at what they relocate.
-    let out = Command::new(readelf())
-        .args(["-SW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let sections = String::from_utf8_lossy(&out.stdout);
+    let sections = readelf_stdout(&["-SW"], &exe);
     assert!(sections.contains(".rela.text"), "{sections}");
     assert!(sections.contains(".rela.data"), "{sections}");
     // And every record describes the bytes the linker wrote.
@@ -1467,9 +1274,9 @@ fn emit_relocs_names_imports_and_merged_strings() {
     // into merged string data must name the section and the offset the
     // fragment ended up at.
     let t = TestDir::new();
-    let src = t.path("cpp.cc");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "cpp.cc",
         "#include <string>\n#include <vector>\n\
          struct T { virtual ~T(){} virtual int v(){ return 7; } };\n\
          struct U : T { int v() override { return 9; } };\n\
@@ -1477,12 +1284,9 @@ fn emit_relocs_names_imports_and_merged_strings() {
          int run(){ U u; std::string s = \"hello world, a longer string\";\n\
            return u.v() + (int)s.size() + vec[1]; }\n\
          int main(){ try { return run(); } catch (...) { return 1; } }\n",
-    )
-    .unwrap();
-    let bdir = bald_as_ld(&t);
+    );
     let exe = t.path("cpp.out");
-    let build = Command::new("g++")
-        .arg(format!("-B{}", bdir.display()))
+    let build = driver(&t, "g++")
         .args(["-O1", "-o"])
         .arg(&exe)
         .arg(&src)
@@ -1494,12 +1298,7 @@ fn emit_relocs_names_imports_and_merged_strings() {
         return;
     }
     assert_eq!(run(&exe).status.code(), Some(39));
-    let out = Command::new(readelf())
-        .args(["-rW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let relocs = String::from_utf8_lossy(&out.stdout);
+    let relocs = readelf_stdout(&["-rW"], &exe);
     assert!(
         relocs
             .lines()
@@ -1528,12 +1327,11 @@ fn linker_script_region_overflow_is_an_error() {
     // an image whose sections quietly overlap.
     let mut t = TestDir::new();
     t.compile("fw.s", FIRMWARE_FIXTURE, &[]);
-    let script = t.path("small.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "small.ld",
         FIRMWARE_SCRIPT.replace("LENGTH = 128K", "LENGTH = 4"),
-    )
-    .unwrap();
+    );
     let (_, out) = t.link(&["-T", script.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "the overflowing link should fail");
@@ -1547,8 +1345,7 @@ fn a_positional_script_with_sections_says_to_pass_it_with_dash_t() {
     // out has to arrive through -T, where layout can see it — and saying so
     // beats applying half of it.
     let t = TestDir::new();
-    let path = t.path("full.ld");
-    std::fs::write(&path, "SECTIONS { .text : { *(.text) } }").unwrap();
+    let path = write_file(&t, "full.ld", "SECTIONS { .text : { *(.text) } }");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
         .args(["-o", "/dev/null"])
         .arg(&path)
@@ -1587,13 +1384,12 @@ fn linker_script_insert_adds_to_the_built_in_layout() {
          }\n",
         &["-O1", "-fno-pic", "-fno-asynchronous-unwind-tables"],
     );
-    let script = t.path("insert.ld");
-    std::fs::write(
-        &script,
+    let script = write_file(
+        &t,
+        "insert.ld",
         "SECTIONS {\n  .mystuff ALIGN(4096) : { start_here = .; KEEP(*(.mytable)) end_here = .; }\n}\n\
          INSERT AFTER .data;\n",
-    )
-    .unwrap();
+    );
     let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
     let r = run(&exe);
     assert_eq!(
@@ -1603,53 +1399,36 @@ fn linker_script_insert_adds_to_the_built_in_layout() {
     );
 
     let secs = section_table(&exe);
-    let at = |n: &str| {
-        secs.iter()
-            .find(|s| s.0 == n)
-            .unwrap_or_else(|| panic!("no {n}:\n{secs:?}"))
-    };
     // Placed after .data, page-aligned as the script asked, and the built-in
     // sections are still where the linker puts them.
-    assert!(at(".mystuff").1 > at(".data").1);
-    assert_eq!(at(".mystuff").1 % 4096, 0);
-    assert_eq!(at(".mystuff").2, 8);
-    assert!(at(".text").1 < at(".data").1);
+    assert!(find(&secs, ".mystuff").1 > find(&secs, ".data").1);
+    assert_eq!(find(&secs, ".mystuff").1 % 4096, 0);
+    assert_eq!(find(&secs, ".mystuff").2, 8);
+    assert!(find(&secs, ".text").1 < find(&secs, ".data").1);
 }
 
-/// Every allocated note must be inside a PT_NOTE.
-///
-/// A note is only reachable at runtime through the program headers — that is
-/// how a crash handler finds `.note.package` and how a reader finds anything
-/// at all in an image with no section headers. bald used to cover only the
-/// build-id note, leaving `.note.ABI-tag` and `.note.gnu.property`
-/// unreachable.
+/// Every allocated note must be inside a PT_NOTE: at runtime notes are
+/// reachable only through the program headers.
 #[test]
 fn program_headers_cover_every_allocated_note() {
     if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
-    let src = t.path("n.c");
-    std::fs::write(
-        &src,
+    let src = write_file(
+        &t,
+        "n.c",
         "#include <stdio.h>\nint main(void){puts(\"note\");return 0;}\n",
-    )
-    .unwrap();
+    );
     let exe = t.path("n.out");
-    let bdir = bald_as_ld(&t);
-    let out = Command::new("gcc")
-        .arg(format!("-B{}", bdir.display()))
+    let out = driver(&t, "gcc")
         .args(["-o"])
         .arg(&exe)
         .arg(&src)
         .arg("-Wl,--build-id")
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_success(&out);
 
     let notes: Vec<(String, u64, u64)> = section_table(&exe)
         .into_iter()
@@ -1666,12 +1445,7 @@ fn program_headers_cover_every_allocated_note() {
     }
     // And a note segment's alignment must be one every note inside it
     // agrees with, or a reader walking the segment steps past a header.
-    let out = Command::new(readelf())
-        .args(["-lW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    for line in readelf_stdout(&["-lW"], &exe).lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         if f.first() != Some(&"NOTE") {
             continue;
