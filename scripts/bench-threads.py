@@ -10,47 +10,22 @@ otherwise its forked child can outlive cleanup and contaminate the next arm.
 Usage: bench-threads.py <workload>[,<workload>...] [runs] [n1,n2,...]
 """
 import os
-import subprocess
 import sys
 import statistics
 
+import bench_corpus
 import bench_exec
 import bench_env
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-BENCH = "/home/user/reference/bench"
-MOLDB = "/home/user/reference/mold/build"
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BALD = os.environ.get("BALD", f"{ROOT}/target/release/bald")
-MUSL = "/usr/lib/x86_64-linux-musl"
 OUTD = "/dev/shm/bthr"
-
-
-objs = bench_env.matching_files
-
-
-# (cwd, args, verify) — verify as in bench-stand.py
-WORKLOADS = {
-    "musl": (BENCH, [f"{MUSL}/crt1.o", f"{BENCH}/musl/main.o", f"{MUSL}/libc.a"], ("exit", 42)),
-    "w1":   (f"{BENCH}/w1", objs(f"{BENCH}/w1", "s*.o") + [f"{BENCH}/w1/main.o"], ("exit", 17)),
-    "w5":   (f"{BENCH}/cpp-dbg",
-             [f"{BENCH}/cpp-dbg/start.cpp.o"] + objs(f"{BENCH}/cpp-dbg", "tu*.cpp.o"), ("exit", 26)),
-    "w6":   (MOLDB, [f"@{BENCH}/mold-link.rsp"], ("version",)),
-    "w8":   (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], ("version",)),
-    "w10":  (BENCH, [f"@{BENCH}/rgd/link.rsp"], ("version",)),
-}
+WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.MOLD_BUILD)
 
 
 def run_one(wl, threads, tag):
-    cwd, args, verify = WORKLOADS[wl]
+    cwd, args, _, expected = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{threads}.{tag}"
-    for f in (out, out + ".bald-cache"):
-        try:
-            os.unlink(f)
-        except FileNotFoundError:
-            pass
-    cmd = [BALD]
+    bench_exec.remove_output(out)
+    cmd = [bench_corpus.BALD]
     if threads:
         cmd.append(f"--threads={threads}")
     cmd += args + ["-o", out]
@@ -58,16 +33,8 @@ def run_one(wl, threads, tag):
     ms, returncode, drained, _ = bench_exec.run(
         cmd, cwd=cwd, environment=env
     )
-    ok = returncode == 0 and drained
-    if ok:
-        probe = [out] if verify[0] == "exit" else [out, "--version"]
-        r = subprocess.run(probe, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        ok = r.returncode == (verify[1] if verify[0] == "exit" else 0)
-    for f in (out, out + ".bald-cache"):
-        try:
-            os.unlink(f)
-        except FileNotFoundError:
-            pass
+    ok = returncode == 0 and drained and bench_exec.verify_output(out, expected, env)
+    bench_exec.remove_output(out)
     return ms, ok
 
 

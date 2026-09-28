@@ -145,13 +145,13 @@ def main() -> None:
             kill = descendant / "cgroup.kill"
             if (descendant / "cgroup.procs").read_text().strip() and kill.exists():
                 kill.write_text("1")
-                scorecard.drain(descendant)
+                scorecard.bench_manifest.drain_cgroup(descendant)
             scorecard.remove_cgroup(descendant)
     finally:
         kill = cgroup / "cgroup.kill"
         if (cgroup / "cgroup.procs").read_text().strip() and kill.exists():
             kill.write_text("1")
-            scorecard.drain(cgroup)
+            scorecard.bench_manifest.drain_cgroup(cgroup)
         scorecard.remove_cgroup(cgroup)
 
     ratio, low, high = bench_stats.paired_ratio(

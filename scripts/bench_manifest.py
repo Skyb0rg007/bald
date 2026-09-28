@@ -275,6 +275,27 @@ def current_cgroup() -> Path | None:
     return Path("/sys/fs/cgroup") / relative
 
 
+def cgroup_cpu_usec(cgroup: str | os.PathLike[str]) -> tuple[int, int, int]:
+    """Return (total, user, system) CPU microseconds charged to a cgroup."""
+    values: dict[str, int] = {}
+    for line in (Path(cgroup) / "cpu.stat").read_text().splitlines():
+        key, _, value = line.partition(" ")
+        if key in ("usage_usec", "user_usec", "system_usec"):
+            values[key] = int(value)
+    return values["usage_usec"], values["user_usec"], values["system_usec"]
+
+
+def drain_cgroup(cgroup: str | os.PathLike[str], timeout: float = 30.0) -> bool:
+    """Wait until no process, including forked teardown, remains in a cgroup."""
+    processes = Path(cgroup) / "cgroup.procs"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not processes.read_text().strip():
+            return True
+        time.sleep(0.0005)
+    return False
+
+
 def linux_host_controls(cgroup: Path | None = None) -> dict[str, object]:
     """Capture effective cgroup, CPU-frequency, and scheduler controls."""
     if cgroup is None:

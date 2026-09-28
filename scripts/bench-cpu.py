@@ -35,60 +35,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_env
 import bench_exec
 import bench_corpus
+import bench_manifest
 
-BENCH = "/home/user/reference/bench"
-MOLDB = "/home/user/reference/mold/build"
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BALD = os.environ.get("BALD", f"{ROOT}/target/release/bald")
-WILD = os.environ.get(
-    "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
-)
-RELD = os.environ.get("RELD", "/home/user/reference/reld/target/release/reld")
-MOLD = "/home/user/reference/mold/target-bald-pgo/use/mold"
 OUTD = "/dev/shm/bcpu"
-LINKERS = {
-    "bald": [BALD],
-    "wild": [WILD],
-    "reld": [RELD, "--engine=reld"],
-    "mold": [MOLD],
-}
-
-
-WORKLOADS = bench_corpus.workloads(BENCH, MOLDB)
-
-
-def my_cgroup():
-    """The cgroup v2 directory this process is in."""
-    with open("/proc/self/cgroup") as f:
-        rel = f.read().strip().split("::")[1]
-    return "/sys/fs/cgroup" + rel
-
-
-def cpu_usec(cg):
-    """(total, user, system) CPU microseconds charged to the cgroup.
-
-    The user/system split matters as much as the total: kernel time is page
-    faults, mmap/munmap and futex/yield, none of which show up in an
-    instruction count.
-    """
-    vals = {}
-    with open(os.path.join(cg, "cpu.stat")) as f:
-        for line in f:
-            k, _, v = line.partition(" ")
-            if k in ("usage_usec", "user_usec", "system_usec"):
-                vals[k] = int(v)
-    return vals["usage_usec"], vals["user_usec"], vals["system_usec"]
-
-
-def drain(cg, timeout=10.0):
-    """Wait until no process remains in the cgroup (the forked teardown)."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with open(os.path.join(cg, "cgroup.procs")) as f:
-            if not f.read().strip():
-                return True
-        time.sleep(0.0005)
-    return False
+LINKERS = bench_corpus.reference_linkers()
+WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.MOLD_BUILD)
 
 
 def fork_exec(cmd, cwd, env, cg):
@@ -125,15 +76,18 @@ def fork_exec(cmd, cwd, env, cg):
         os.close(go_w)
         _, status = os.waitpid(pid, 0)
         return os.waitstatus_to_exitcode(status), 0.0, 0.0, False, 0, 0, 0
-    before = cpu_usec(cg)
+    # The user/system split matters as much as the total: kernel time is page
+    # faults, mmap/munmap and futex/yield, none of which an instruction count
+    # shows.
+    before = bench_manifest.cgroup_cpu_usec(cg)
     started = time.perf_counter()
     os.write(go_w, b"G")
     os.close(go_w)
     _, status = os.waitpid(pid, 0)
     wall = (time.perf_counter() - started) * 1000.0
-    drained = drain(cg)
+    drained = bench_manifest.drain_cgroup(cg, timeout=10.0)
     completion = (time.perf_counter() - started) * 1000.0
-    after = cpu_usec(cg)
+    after = bench_manifest.cgroup_cpu_usec(cg)
     delta = tuple(max(0, end - start) for start, end in zip(before, after))
     return os.waitstatus_to_exitcode(status), wall, completion, drained, *delta
 
@@ -141,11 +95,7 @@ def fork_exec(cmd, cwd, env, cg):
 def run_one(cg, linker, wl, tag):
     cwd, args, needs_entry, expected = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{linker}.{tag}"
-    for f in (out, out + ".bald-cache"):
-        try:
-            os.unlink(f)
-        except FileNotFoundError:
-            pass
+    bench_exec.remove_output(out)
     base, _, threads = linker.partition("@")
     cmd = list(LINKERS[base])
     if threads:
@@ -163,11 +113,7 @@ def run_one(cg, linker, wl, tag):
     ok = rc == 0 and drained and bench_exec.verify_output(out, expected, environment)
     # The cgroup is drained before cleanup so forked teardown cannot overlap
     # the next arm.
-    for f in (out, out + ".bald-cache"):
-        try:
-            os.unlink(f)
-        except FileNotFoundError:
-            pass
+    bench_exec.remove_output(out)
     return (
         wall,
         completion,
@@ -183,7 +129,7 @@ def main():
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 7
     arms = sys.argv[3].split(",") if len(sys.argv) > 3 else list(LINKERS)
     os.makedirs(OUTD, exist_ok=True)
-    cg = os.path.join(my_cgroup(), "lnkcpu")
+    cg = os.path.join(bench_manifest.current_cgroup(), "lnkcpu")
     os.makedirs(cg, exist_ok=True)
     with open(os.path.join(cg, "cgroup.procs")) as processes:
         occupied = processes.read().strip()

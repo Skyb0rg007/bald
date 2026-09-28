@@ -38,22 +38,8 @@ import bench_env
 import bench_exec
 import bench_corpus
 
-BENCH = "/home/user/reference/bench"
-MOLDB = "/home/user/reference/mold/build"
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BALD = os.environ.get("BALD", f"{ROOT}/target/release/bald")
-WILD = os.environ.get(
-    "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
-)
-RELD = os.environ.get("RELD", "/home/user/reference/reld/target/release/reld")
-MOLD = "/home/user/reference/mold/target-bald-pgo/use/mold"
 OUTD = "/dev/shm/bperf"
-LINKERS = {
-    "bald": [BALD],
-    "wild": [WILD],
-    "reld": [RELD, "--engine=reld"],
-    "mold": [MOLD],
-}
+LINKERS = bench_corpus.reference_linkers()
 
 PERF = os.environ.get("PERF") or next(
     (p for p in (
@@ -85,8 +71,7 @@ PASSES = {
                 "cpu_core/topdown-be-bound/,cpu_core/topdown-mem-bound/",
 }
 
-
-WORKLOADS = bench_corpus.workloads(BENCH, MOLDB)
+WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.MOLD_BUILD)
 
 
 def cgroups():
@@ -138,11 +123,7 @@ def blocked_linker(command, cwd, environment, cgroup):
 def run_one(cg, cgrel, linker, wl, tag, events):
     cwd, args, needs_entry, expected = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{linker}.{tag}"
-    for f in (out, out + ".bald-cache"):
-        try:
-            os.unlink(f)
-        except FileNotFoundError:
-            pass
+    bench_exec.remove_output(out)
     base, _, threads = linker.partition("@")
     cmd = list(LINKERS[base])
     if threads:
@@ -204,11 +185,7 @@ def run_one(cg, cgrel, linker, wl, tag, events):
         and counters
         and bench_exec.verify_output(out, expected, environment)
     )
-    for path in (out, out + ".bald-cache"):
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
+    bench_exec.remove_output(out)
     v["_wall"] = wall
     return v, ok
 

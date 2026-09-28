@@ -59,33 +59,23 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_corpus
 import bench_env
+import bench_exec
+import bench_manifest
 
-BENCH = "/home/user/reference/bench"
-MOLDB = "/home/user/reference/mold/build"
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BALD = os.environ.get("BALD", f"{ROOT}/target/release/bald")
+BENCH = bench_corpus.BENCH
+BALD = bench_corpus.BALD
 OUTD = "/dev/shm/bpar"
 
 # (cwd, args, check) -- check is "version" (run with --version) or the exit
-# code the linked program is expected to return. Same corpus as bench-ab.py.
+# code the linked program is expected to return.
 WORKLOADS = {
-    "w1": (f"{BENCH}/w1", sorted(glob.glob(f"{BENCH}/w1/s*.o")) + [f"{BENCH}/w1/main.o"], 17),
-    "w5": (f"{BENCH}/cpp-dbg", [f"{BENCH}/cpp-dbg/start.cpp.o"]
-           + sorted(glob.glob(f"{BENCH}/cpp-dbg/tu*.cpp.o")), 26),
-    "w6": (MOLDB, [f"@{BENCH}/mold-link.rsp"], "version"),
-    "w8": (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], "version"),
-    "w10": (BENCH, [f"@{BENCH}/rgd/link.rsp"], "version"),
-    "musl": (BENCH, ["/usr/lib/x86_64-linux-musl/crt1.o", f"{BENCH}/musl/main.o",
-                     "/usr/lib/x86_64-linux-musl/libc.a"], 42),
+    name: (cwd, args, check)
+    for name, (cwd, args, _, check) in bench_corpus.workloads(
+        BENCH, bench_corpus.MOLD_BUILD
+    ).items()
 }
-
-
-def my_cgroup():
-    """The cgroup v2 directory this process is in (see bench-cpu.py)."""
-    with open("/proc/self/cgroup") as f:
-        rel = f.read().strip().split("::")[1]
-    return "/sys/fs/cgroup" + rel
 
 
 def safe(name):
@@ -120,37 +110,6 @@ def make_cgroup(parent, name):
     path = os.path.join(parent, name)
     os.makedirs(path, exist_ok=True)
     return path
-
-
-def remove_cgroup(path):
-    os.rmdir(path)
-
-
-def cpu_usec(cg):
-    """(total, user, system) CPU microseconds charged to the cgroup.
-
-    The user/system split is the point: kernel time is page faults, mmap and
-    futex/yield, none of which an instruction count can see -- and a cold link
-    on this box spends more time in the kernel than in userspace.
-    """
-    vals = {}
-    with open(os.path.join(cg, "cpu.stat")) as f:
-        for line in f:
-            k, _, v = line.partition(" ")
-            if k in ("usage_usec", "user_usec", "system_usec"):
-                vals[k] = int(v)
-    return vals["usage_usec"], vals["user_usec"], vals["system_usec"]
-
-
-def drain(cg, timeout=30.0):
-    """Wait until the cgroup empties, including forked teardown."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with open(os.path.join(cg, "cgroup.procs")) as f:
-            if not f.read().strip():
-                return True
-        time.sleep(0.0005)
-    return False
 
 
 def pcore_cpus():
@@ -242,9 +201,9 @@ def stop_load(load):
             p.wait(timeout=30)
         except subprocess.TimeoutExpired:
             p.kill()
-    drain(load["cg"])
-    cpu = cpu_usec(load["cg"])[0] / 1000.0
-    remove_cgroup(load["cg"])
+    bench_manifest.drain_cgroup(load["cg"])
+    cpu = bench_manifest.cgroup_cpu_usec(load["cg"])[0] / 1000.0
+    os.rmdir(load["cg"])
     for f in glob.glob(f"{load['dir']}/*"):
         os.unlink(f)
     os.rmdir(load["dir"])
@@ -278,11 +237,7 @@ def run_batch(parent, wl, arm, jobs, tag, load=None):
     env = bench_env.cold_link_environment()
     outs = [f"{OUTD}/{wl}.{tag}.{i}" for i in range(jobs)]
     for o in outs:
-        for f in (o, o + ".bald-cache"):
-            try:
-                os.unlink(f)
-            except FileNotFoundError:
-                pass
+        bench_exec.remove_output(o)
 
     # Fork each launcher and let it finish Python setup before the measured
     # boundary.  Releasing every child through a pipe at once both avoids
@@ -317,7 +272,7 @@ def run_batch(parent, wl, arm, jobs, tag, load=None):
 
         if any(os.read(ready_r, 1) != b"1" for _, ready_r, _ in children):
             raise RuntimeError("a linker launcher failed before the ready barrier")
-        baseline = cpu_usec(cg)
+        baseline = bench_manifest.cgroup_cpu_usec(cg)
         compiles_before = compiles_done(load) if load else 0
         t0 = time.perf_counter()
         for _, _, go_w in children:
@@ -331,8 +286,8 @@ def run_batch(parent, wl, arm, jobs, tag, load=None):
         for _, ready_r, go_w in children:
             os.close(ready_r)
             os.close(go_w)
-    drained = drain(cg)
-    final = cpu_usec(cg)
+    drained = bench_manifest.drain_cgroup(cg)
+    final = bench_manifest.cgroup_cpu_usec(cg)
     tot, usr, sysd = (max(0, end - start)
                       for end, start in zip(final, baseline))
 
@@ -342,12 +297,8 @@ def run_batch(parent, wl, arm, jobs, tag, load=None):
     # Only safe to unlink now: the cgroup is drained, so no surviving cache
     # child can recreate these files under the next measurement (trap 7).
     for o in outs:
-        for f in (o, o + ".bald-cache"):
-            try:
-                os.unlink(f)
-            except FileNotFoundError:
-                pass
-    remove_cgroup(cg)
+        bench_exec.remove_output(o)
+    os.rmdir(cg)
     compile_rate = (
         (compiles_after - compiles_before) / (makespan / 1000.0)
         if load and makespan > 0
@@ -373,7 +324,7 @@ def main():
         sys.exit(f"bench-parallel: unknown workload {wl!r} "
                  f"(have {', '.join(sorted(WORKLOADS))})")
     os.makedirs(OUTD, exist_ok=True)
-    parent = my_cgroup()
+    parent = bench_manifest.current_cgroup()
 
     arms = [a for a in arms if arm_spec(a) is not None] or sys.exit(
         "bench-parallel: no usable arms (pcore needs an Intel hybrid host)")

@@ -401,24 +401,6 @@ def parent_cgroup() -> Path:
     return parent
 
 
-def cpu_stat(cgroup: Path) -> tuple[int, int, int]:
-    vals: dict[str, int] = {}
-    for line in (cgroup / "cpu.stat").read_text().splitlines():
-        key, _, value = line.partition(" ")
-        if key in ("usage_usec", "user_usec", "system_usec"):
-            vals[key] = int(value)
-    return vals["usage_usec"], vals["user_usec"], vals["system_usec"]
-
-
-def drain(cgroup: Path, timeout: float = 30.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not (cgroup / "cgroup.procs").read_text().strip():
-            return True
-        time.sleep(0.0005)
-    return False
-
-
 def remove_cgroup(cgroup: Path, timeout: float = 2.0) -> None:
     """Remove an empty cgroup after the kernel finishes task teardown."""
     deadline = time.monotonic() + timeout
@@ -728,7 +710,7 @@ class Runner:
 
         # Subtract the forked Python child's cgroup-join and pipe setup. Wall
         # starts at the ready/go boundary below; CPU must start there too.
-        before_total, before_user, before_system = cpu_stat(cgroup)
+        before_total, before_user, before_system = bench_manifest.cgroup_cpu_usec(cgroup)
         stop = threading.Event()
         monitor_started = threading.Event()
         peak_rss = [0]
@@ -779,14 +761,14 @@ class Runner:
             if kill.exists():
                 kill.write_text("1")
         _, status = os.waitpid(pid, 0)
-        drained = drain(cgroup)
+        drained = bench_manifest.drain_cgroup(cgroup)
         if not drained:
             kill = cgroup / "cgroup.kill"
             if kill.exists():
                 kill.write_text("1")
-                drain(cgroup)
+                bench_manifest.drain_cgroup(cgroup)
         completion_ms = (time.perf_counter() - start) * 1000.0
-        total, user, system = cpu_stat(cgroup)
+        total, user, system = bench_manifest.cgroup_cpu_usec(cgroup)
         total = max(0, total - before_total)
         user = max(0, user - before_user)
         system = max(0, system - before_system)

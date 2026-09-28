@@ -2,23 +2,15 @@
 """Interleaved standings for a captured run-with link, execing the linker
 DIRECTLY (no bash): the capture script costs 4.53 ms per sample, identical
 for every linker, which compresses the very ratios it is used to measure."""
-import os, sys, statistics, subprocess
+import os, sys, statistics
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_rwargs as rwargs
 import bench_exec
 import bench_env
+import bench_corpus
 RW = sys.argv[1]; N = int(sys.argv[2]) if len(sys.argv) > 2 else 15
 OUTD = os.environ.get("OUTD", "/dev/shm/rwd"); os.makedirs(OUTD, exist_ok=True)
-BALD = os.environ.get("BALD", os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target/release/bald"))
-L = {"bald": [BALD],
-     "wild": [os.environ.get(
-         "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
-     )],
-     "reld": [os.environ.get(
-         "RELD", "/home/user/reference/reld/target/release/reld"
-     ), "--engine=reld"],
-     "mold": [os.environ.get("MOLD", "/home/user/reference/mold/target-bald-pgo/use/mold")]}
+L = bench_corpus.reference_linkers(os.environ.get("MOLD", bench_corpus.MOLD))
 names = list(L)
 
 
@@ -31,13 +23,9 @@ def run(n, tag):
         cwd=os.getcwd(),
         environment=environment,
     )
-    ok = returncode == 0 and drained and subprocess.run(
-        [out, "--version"], env=environment, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ).returncode == 0
-    for f in (out, out + ".bald-cache"):
-        try: os.unlink(f)
-        except FileNotFoundError: pass
+    ok = (returncode == 0 and drained
+          and bench_exec.verify_output(out, "version", environment))
+    bench_exec.remove_output(out)
     return ms, ok
 res = {n: [] for n in names}
 for n in names:

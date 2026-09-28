@@ -76,9 +76,7 @@ def run(binary, wl, tag, threads=None):
     ok = returncode == 0 and drained
     if ok and expect is not None:
         ok = bench_exec.verify_output(out, expect, env)
-    for f in (out, out + ".bald-cache"):
-        try: os.unlink(f)
-        except FileNotFoundError: pass
+    bench_exec.remove_output(out)
     return ms, ok
 
 

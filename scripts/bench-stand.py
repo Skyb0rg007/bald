@@ -18,29 +18,15 @@ import bench_exec
 import bench_env
 import bench_corpus
 
-BENCH = "/home/user/reference/bench"
-MOLDB = "/home/user/reference/mold/build"
-BALD = os.environ.get("BALD", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target/release/bald"))
-WILD = os.environ.get(
-    "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
-)
-RELD = os.environ.get("RELD", "/home/user/reference/reld/target/release/reld")
-MOLD = "/home/user/reference/mold/target-bald-pgo/use/mold"
 OUTD = os.environ.get("OUTD", "/dev/shm/bstand")
 
 os.makedirs(OUTD, exist_ok=True)
 
-WORKLOADS = bench_corpus.workloads(BENCH, MOLDB)
-
-LINKERS = {
-    "bald": [BALD],
-    "wild": [WILD],
-    "reld": [RELD, "--engine=reld"],
-    "mold": [MOLD],
-}
+WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.MOLD_BUILD)
+LINKERS = bench_corpus.reference_linkers()
 
 # Rust archive inputs replayed from a captured linker invocation.
-RG_RUNWITH = f"{BENCH}/rg/run-with"
+RG_RUNWITH = f"{bench_corpus.BENCH}/rg/run-with"
 
 
 def run_rg(linker, tag):
@@ -52,9 +38,7 @@ def run_rg(linker, tag):
         command, cwd=os.getcwd(), environment=env
     )
     ok = returncode == 0 and drained and bench_exec.verify_output(out, "version", env)
-    for f in (out, out + ".bald-cache"):
-        try: os.unlink(f)
-        except FileNotFoundError: pass
+    bench_exec.remove_output(out)
     return ms, ok
 
 
@@ -76,9 +60,7 @@ def run_one(linker, wl, tag):
     ok = returncode == 0 and drained
     if ok:
         ok = bench_exec.verify_output(out, verify, env)
-    for f in (out, out + ".bald-cache"):
-        try: os.unlink(f)
-        except FileNotFoundError: pass
+    bench_exec.remove_output(out)
     return ms, ok
 
 

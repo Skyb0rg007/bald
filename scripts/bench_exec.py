@@ -13,6 +13,15 @@ import time
 from pathlib import Path
 
 
+def remove_output(out) -> None:
+    """Remove a link output and any reuse cache Bald left beside it."""
+    for path in (out, f"{out}.bald-cache"):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+
+
 def verify_output(out, expected, environment):
     """Execute a linked fixture after measurement and check its expected result."""
     if not os.path.isfile(out) or os.path.getsize(out) == 0:
