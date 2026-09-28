@@ -13,7 +13,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use bald_test_support_base::cross::{gcc_file, gnu_and_qemu};
+use bald_test_support_base::cross::{gnu_and_qemu, link_glibc, run_glibc};
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::{read_at_va, readelf, readelf_stdout, sym_addr};
 use bald_test_support_base::fs::make_file_link;
 
@@ -739,7 +740,7 @@ fn tls_global_dynamic_kept_in_shared_library() {
 // every reference to the section symbol, so the STT_GNU_IFUNC symbol never
 // reaches a relocation and no linker can know an IPLT is wanted (ld.lld
 // produces the same empty result bald does). See the matching note in
-// tests/aarch64.rs.
+// tests/aarch64/tls_ifunc.rs.
 const IFUNC_DEF_SRC: &str = r#"
 static int real(int x){ return x + 100; }
 static int (*resolve(void))(int) { return real; }
@@ -1100,65 +1101,21 @@ int main(int argc, char **argv) {
     let c = t.path("qemu.c");
     std::fs::write(&c, src).unwrap();
     let o = t.path("qemu.o");
-    let cc = Command::new(gcc)
-        .args(["-O2", "-c"])
-        .arg(&c)
-        .arg("-o")
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        cc.status.success(),
-        "cross compile failed:\n{}",
-        String::from_utf8_lossy(&cc.stderr)
+    output_ok(
+        Command::new(gcc)
+            .args(["-O2", "-c"])
+            .arg(&c)
+            .arg("-o")
+            .arg(&o),
+        "cross compile",
     );
-
-    let libgcc_dir = {
-        let out = Command::new(gcc)
-            .arg("-print-libgcc-file-name")
-            .output()
-            .unwrap();
-        PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
-            .parent()
-            .unwrap()
-            .to_path_buf()
-    };
-    let libc_dir = gcc_file(gcc, "libc.a").parent().unwrap().to_path_buf();
+    let want = "ok counter=42 tls 4095 argv";
 
     // Static first: everything is decided at link time, so a mis-relaxed
     // instruction has nowhere to hide.
     let exe = t.path("qemu_static");
-    let link = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-static", "-o"])
-        .arg(&exe)
-        .arg(gcc_file(gcc, "crt1.o"))
-        .arg(gcc_file(gcc, "crti.o"))
-        .arg(gcc_file(gcc, "crtbeginT.o"))
-        .arg(&o)
-        .arg(format!("-L{}", libgcc_dir.display()))
-        .arg(format!("-L{}", libc_dir.display()))
-        .args(["--start-group", "-lgcc", "-lgcc_eh", "-lc", "--end-group"])
-        .arg(gcc_file(gcc, "crtend.o"))
-        .arg(gcc_file(gcc, "crtn.o"))
-        .output()
-        .unwrap();
-    assert!(
-        link.status.success(),
-        "bald static riscv64 link failed:\n{}",
-        String::from_utf8_lossy(&link.stderr)
-    );
-    let run = Command::new(qemu).arg(&exe).output().unwrap();
-    assert!(
-        run.status.success(),
-        "static riscv64 program died: {:?}\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stderr)
-    );
-    let got = String::from_utf8_lossy(&run.stdout);
-    assert!(
-        got.starts_with("ok counter=42 tls 4095 argv"),
-        "unexpected output: {got:?}"
-    );
+    link_glibc(gcc, &o, &exe, None);
+    run_glibc(gcc, qemu, &exe, false, want);
 
     // The relaxed instructions must be the ones GNU ld produces, not merely
     // instructions that happen to work: same number of `jal`s (call
@@ -1200,44 +1157,8 @@ int main(int argc, char **argv) {
 
     // Then dynamic, where the loader resolves what the link left open.
     let dyn_exe = t.path("qemu_dynamic");
-    let dyn_link = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-pie", "-o"])
-        .arg(&dyn_exe)
-        .args(["-dynamic-linker", "/lib/ld-linux-riscv64-lp64d.so.1"])
-        .arg(gcc_file(gcc, "Scrt1.o"))
-        .arg(gcc_file(gcc, "crti.o"))
-        .arg(gcc_file(gcc, "crtbeginS.o"))
-        .arg(&o)
-        .arg(format!("-L{}", libgcc_dir.display()))
-        .arg(format!("-L{}", libc_dir.display()))
-        .args(["-lgcc", "--as-needed", "-lgcc_s", "--no-as-needed", "-lc"])
-        .arg(gcc_file(gcc, "crtendS.o"))
-        .arg(gcc_file(gcc, "crtn.o"))
-        .output()
-        .unwrap();
-    assert!(
-        dyn_link.status.success(),
-        "bald dynamic riscv64 link failed:\n{}",
-        String::from_utf8_lossy(&dyn_link.stderr)
-    );
-    let sysroot = libc_dir.parent().unwrap().to_path_buf();
-    let run = Command::new(qemu)
-        .arg("-L")
-        .arg(&sysroot)
-        .arg(&dyn_exe)
-        .output()
-        .unwrap();
-    assert!(
-        run.status.success(),
-        "dynamic riscv64 program died: {:?}\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert!(
-        String::from_utf8_lossy(&run.stdout).starts_with("ok counter=42 tls 4095 argv"),
-        "unexpected dynamic output: {:?}",
-        String::from_utf8_lossy(&run.stdout)
-    );
+    link_glibc(gcc, &o, &dyn_exe, Some("/lib/ld-linux-riscv64-lp64d.so.1"));
+    run_glibc(gcc, qemu, &dyn_exe, true, want);
 }
 
 /// `--no-relax` and `--no-relax-gp` are switches, not decoration: GNU ld

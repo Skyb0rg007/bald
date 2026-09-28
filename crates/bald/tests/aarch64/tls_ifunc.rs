@@ -1,8 +1,8 @@
 //! AArch64 ELF TLS and indirect-function tests.
 
-use bald_test_support_base::elf_tools::read_at_va;
-use bald_test_support_base::elf_tools::readelf;
-use bald_test_support_base::elf_tools::sym_addr;
+use bald_test_support_base::elf_tools::{
+    AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr,
+};
 use bald_test_support_elf::aarch64::*;
 use std::{
     path::{Path, PathBuf},
@@ -12,31 +12,34 @@ use std::{
 /// Compile with an explicit TLS model (initial-exec forces the GOT sequence
 /// even for module-local thread-locals).
 fn cc_tls(t: &A, name: &str, src: &str, model: &str, pic: &str) -> PathBuf {
-    let s = t.path(name);
-    std::fs::write(&s, src).unwrap();
-    let o = s.with_extension("o");
-    let out = Command::new("clang")
-        .args([
-            "-target",
-            "aarch64-linux-gnu",
-            "-O1",
-            pic,
-            &format!("-ftls-model={model}"),
-            "-ffreestanding",
-            "-fno-asynchronous-unwind-tables",
-            "-c",
-        ])
-        .arg(&s)
-        .arg("-o")
-        .arg(&o)
-        .output()
-        .unwrap();
+    let model = format!("-ftls-model={model}");
+    let flags = [
+        "-target",
+        "aarch64-linux-gnu",
+        "-O1",
+        pic,
+        &model,
+        "-ffreestanding",
+        "-fno-asynchronous-unwind-tables",
+    ];
+    clang_object(&t.path(name), src, &flags)
+}
+
+/// A shared library linked by ld.lld, the reference.
+fn lld_shared(t: &A, obj: &Path, soname: &str) -> PathBuf {
+    let so = t.path(soname);
     assert!(
-        out.status.success(),
-        "clang: {}",
-        String::from_utf8_lossy(&out.stderr)
+        Command::new("ld.lld")
+            .args(["-m", "aarch64linux", "-shared", "-o"])
+            .arg(&so)
+            .arg(obj)
+            .args(["-soname", soname])
+            .output()
+            .unwrap()
+            .status
+            .success()
     );
-    o
+    so
 }
 
 /// Sum the ADD immediates in `get_<name>` — the local-exec sequence is
@@ -196,18 +199,7 @@ fn tls_imported_from_shared_library() {
         "initial-exec",
         "-fpic",
     );
-    let so = t.path("libtls.so");
-    assert!(
-        Command::new("ld.lld")
-            .args(["-m", "aarch64linux", "-shared", "-o"])
-            .arg(&so)
-            .arg(&libo)
-            .args(["-soname", "libtls.so"])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
+    let so = lld_shared(&t, &libo, "libtls.so");
 
     let cli = cc_tls(
         &t,
@@ -217,66 +209,22 @@ fn tls_imported_from_shared_library() {
         "-fpic",
     );
     let exe = t.path("tc.elf");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-pie", "-e", "_start", "-o"])
-        .arg(&exe)
-        .arg(&cli)
-        .arg(&so)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald imported-TLS link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    bald_ok(&exe, &["-pie", "-e", "_start"], &[&cli, &so]);
 
-    let r = Command::new(readelf())
-        .args(["-rW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let rtext = String::from_utf8_lossy(&r.stdout);
+    let rtext = readelf_stdout(&["-rW"], &exe);
     assert!(
         rtext.contains("R_AARCH64_TLS_TPREL64") && rtext.contains("tv"),
         "no symbolic TPREL64 for tv:\n{rtext}"
     );
-    let d = Command::new(readelf())
-        .args(["-dW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
     assert!(
-        String::from_utf8_lossy(&d.stdout).contains("libtls.so"),
+        readelf_stdout(&["-dW"], &exe).contains("libtls.so"),
         "no DT_NEEDED"
     );
 }
 
 /// Compile with clang's default -fpic TLS (aarch64 dialect is TLSDESC).
 fn cc_tlsdesc(t: &A, name: &str, src: &str) -> PathBuf {
-    let s = t.path(name);
-    std::fs::write(&s, src).unwrap();
-    let o = s.with_extension("o");
-    let out = Command::new("clang")
-        .args([
-            "-target",
-            "aarch64-linux-gnu",
-            "-O1",
-            "-fpic",
-            "-ffreestanding",
-            "-fno-asynchronous-unwind-tables",
-            "-c",
-        ])
-        .arg(&s)
-        .arg("-o")
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "clang: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    o
+    clang_object(&t.path(name), src, AARCH64_PIC)
 }
 
 #[test]
@@ -360,36 +308,14 @@ fn tls_general_dynamic_relaxes_to_initial_exec() {
         "gdlib.c",
         "__thread int ev = 9;\nint touch(void){ return ev; }\n",
     );
-    let so = t.path("libev.so");
-    assert!(
-        Command::new("ld.lld")
-            .args(["-m", "aarch64linux", "-shared", "-o"])
-            .arg(&so)
-            .arg(&libo)
-            .args(["-soname", "libev.so"])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
+    let so = lld_shared(&t, &libo, "libev.so");
     let cli = cc_tlsdesc(
         &t,
         "gduse.c",
         "extern __thread int ev;\nint get_ev(void){ return ev; }\nvoid _start(void){ for(;;); }\n",
     );
     let exe = t.path("gdie.elf");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-pie", "-e", "_start", "-o"])
-        .arg(&exe)
-        .arg(&cli)
-        .arg(&so)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald TLSDESC-IE link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    bald_ok(&exe, &["-pie", "-e", "_start"], &[&cli, &so]);
 
     let dis = objdump(&exe, "get_ev");
     // Descriptor's ADD and CALL relax to nops; the sequence loads via GOT.
@@ -402,12 +328,7 @@ fn tls_general_dynamic_relaxes_to_initial_exec() {
         dis.contains("adrp") && dis.contains("mrs"),
         "not an IE sequence:\n{dis}"
     );
-    let r = Command::new(readelf())
-        .args(["-rW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let rtext = String::from_utf8_lossy(&r.stdout);
+    let rtext = readelf_stdout(&["-rW"], &exe);
     assert!(
         rtext.contains("R_AARCH64_TLS_TPREL64") && rtext.contains("ev"),
         "no TPREL64 for imported ev:\n{rtext}"
@@ -425,13 +346,9 @@ fn tls_general_dynamic_kept_in_shared_library() {
         return;
     }
     let t = A::new();
-    // The setters are load-bearing: a `static __thread` that is never written
-    // is provably the same value in every thread, and clang folds the read to
-    // a constant (`get_lv` became `mov w0, #7; ret`), leaving no TLSDESC
-    // sequence for the linker to keep. Exported writers make the value
-    // unknowable, so the access stays. They must stay `static` — a global
-    // thread-local in a -shared build is preemptible and would get a symbolic
-    // descriptor rather than the module-local block offset asserted below.
+    // The setters keep clang from folding reads of a never-written `static
+    // __thread` to a constant; the variables stay `static` so they get
+    // module-local descriptors rather than symbolic ones.
     let o = cc_tlsdesc(
         &t,
         "gdso.c",
@@ -447,17 +364,7 @@ void set_lv(int x){ lv = x; }
 "#,
     );
     let so = t.path("gd.so");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-shared", "-o"])
-        .arg(&so)
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald -shared TLSDESC failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    bald_ok(&so, &["-shared"], &[&o]);
 
     // The kept descriptor sequence: adrp/ldr/add/blr.
     let dis = objdump(&so, "get_lv");
@@ -466,12 +373,7 @@ void set_lv(int x){ lv = x; }
         "descriptor sequence not kept:\n{dis}"
     );
 
-    let r = Command::new(readelf())
-        .args(["-rW"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let rtext = String::from_utf8_lossy(&r.stdout);
+    let rtext = readelf_stdout(&["-rW"], &so);
     let descs: Vec<&str> = rtext
         .lines()
         .filter(|l| l.contains("R_AARCH64_TLSDESC"))
@@ -492,17 +394,10 @@ void set_lv(int x){ lv = x; }
     );
 }
 
-// The IFUNC definition and its uses must live in SEPARATE translation units.
-//
-// With both in one TU, the ifunc alias `myfn` and its resolver share an
-// address, and the assembler folds every reference to the section symbol
-// (`.text + 24`) — the STT_GNU_IFUNC symbol never appears in a relocation, so
-// no linker can know an IPLT is wanted. Measured on this input: clang 17 and
-// clang 22 both fold it, and `ld.lld` then produces exactly what bald does —
-// no .iplt, no .igot, no IRELATIVE. The single-TU fixture was testing the
-// compiler, not the linker, and only passed where an older toolchain happened
-// to emit the symbol relocation. Across TUs the reference must go through
-// `myfn`, which is also how real IFUNC users (glibc) are built.
+// The IFUNC definition and its uses live in separate translation units: in
+// one, the assembler folds every reference to `myfn` into its section symbol,
+// so no relocation names the STT_GNU_IFUNC symbol and no linker can know an
+// IPLT is wanted.
 const IFUNC_DEF_SRC: &str = r#"
 static int real(int x){ return x + 100; }
 static int (*resolve(void))(int) { return real; }
@@ -521,12 +416,7 @@ void _start(void){ int r = caller(5);
 /// Assert the input actually carries an IFUNC-symbol relocation before
 /// concluding anything about the linker's output from its absence.
 fn assert_reloc_names_ifunc(obj: &Path) {
-    let r = Command::new(readelf())
-        .args(["-rW"])
-        .arg(obj)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&r.stdout);
+    let text = readelf_stdout(&["-rW"], obj);
     assert!(
         text.lines().any(|l| l.contains("myfn")),
         "compiler folded the ifunc reference; the object never names myfn:\n{text}"
@@ -558,12 +448,7 @@ fn ifunc_static_iplt_and_irelative() {
 
     let myfn = sym_addr(&exe, "myfn");
     let resolve = sym_addr(&exe, "resolve");
-    let r = Command::new(readelf())
-        .args(["-rW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let rtext = String::from_utf8_lossy(&r.stdout);
+    let rtext = readelf_stdout(&["-rW"], &exe);
     let irel = rtext
         .lines()
         .find(|l| l.contains("R_AARCH64_IRELATIVE"))
@@ -644,36 +529,13 @@ fn ifunc_pie_emits_dynamic_irelative() {
     let usr = t.cc("ifpuse.c", IFUNC_USE_SRC);
     assert_reloc_names_ifunc(&usr);
     let exe = t.path("ifp.elf");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-pie", "-e", "_start", "-o"])
-        .arg(&exe)
-        .args([&def, &usr])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald PIE IFUNC failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    bald_ok(&exe, &["-pie", "-e", "_start"], &[&def, &usr]);
 
     assert!(
-        String::from_utf8_lossy(
-            &Command::new(readelf())
-                .arg("-h")
-                .arg(&exe)
-                .output()
-                .unwrap()
-                .stdout
-        )
-        .contains("DYN"),
+        readelf_stdout(&["-h"], &exe).contains("DYN"),
         "PIE must be ET_DYN"
     );
-    let r = Command::new(readelf())
-        .args(["-rW"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let rtext = String::from_utf8_lossy(&r.stdout);
+    let rtext = readelf_stdout(&["-rW"], &exe);
     let irel = rtext
         .lines()
         .find(|l| l.contains("R_AARCH64_IRELATIVE"))

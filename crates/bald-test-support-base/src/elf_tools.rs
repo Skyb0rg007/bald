@@ -1,5 +1,47 @@
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use crate::elf_core::output_ok;
+
+/// clang's flags for a freestanding position-independent aarch64 object.
+pub const AARCH64_PIC: &[&str] = &[
+    "-target",
+    "aarch64-linux-gnu",
+    "-O1",
+    "-fpic",
+    "-ffreestanding",
+    "-fno-asynchronous-unwind-tables",
+];
+
+/// Write `text` to `src` and compile it with `clang <flags> -c` to the object
+/// beside it.
+pub fn clang_object(src: &Path, text: &str, flags: &[&str]) -> PathBuf {
+    std::fs::write(src, text).unwrap();
+    let obj = src.with_extension("o");
+    output_ok(
+        Command::new("clang")
+            .args(flags)
+            .arg("-c")
+            .arg(src)
+            .arg("-o")
+            .arg(&obj),
+        "clang",
+    );
+    obj
+}
+
+/// Link `inputs` into `out` with `bald --no-fork <args>`, requiring success.
+pub fn bald_ok(out: &Path, args: &[&str], inputs: &[&Path]) -> Output {
+    output_ok(
+        Command::new(crate::bald_executable())
+            .arg("--no-fork")
+            .args(args)
+            .arg("-o")
+            .arg(out)
+            .args(inputs),
+        "bald",
+    )
+}
 
 /// Does `program --version` run and succeed?
 pub fn available(program: &str) -> bool {

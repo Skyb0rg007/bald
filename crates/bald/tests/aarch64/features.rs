@@ -1,7 +1,8 @@
 //! AArch64 ELF feature tests.
 
-use bald_test_support_base::elf_tools::readelf;
-use bald_test_support_base::elf_tools::sym_addr;
+use bald_test_support_base::elf_tools::{
+    AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr,
+};
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_elf::aarch64::*;
 use std::process::Command;
@@ -17,9 +18,8 @@ fn icf_folds_identical_aarch64_functions() {
         return;
     }
     let t = A::new();
-    let src = t.path("icf.c");
-    std::fs::write(
-        &src,
+    let o = clang_object(
+        &t.path("icf.c"),
         r#"
 extern int ext(int);
 extern int ext2(int);
@@ -31,40 +31,16 @@ int leaf_b(int x){ return x*7+3; }
 int leaf_d(int x){ return x*9+1; }
 int use(int x){ return call_a(x)+call_b(x)+call_c(x)+leaf_a(x)+leaf_b(x)+leaf_d(x); }
 "#,
-    )
-    .unwrap();
-    let o = t.path("icf.o");
-    let out = Command::new("clang")
-        .args([
+        &[
             "-target",
             "aarch64-linux-gnu",
             "-O1",
             "-ffunction-sections",
             "-fpic",
-            "-c",
-        ])
-        .arg(&src)
-        .arg("-o")
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "clang: {}",
-        String::from_utf8_lossy(&out.stderr)
+        ],
     );
     let so = t.path("icf.so");
-    let link = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-shared", "--icf=all", "-o"])
-        .arg(&so)
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        link.status.success(),
-        "bald --icf link failed:\n{}",
-        String::from_utf8_lossy(&link.stderr)
-    );
+    bald_ok(&so, &["-shared", "--icf=all"], &[&o]);
 
     // Valid AArch64 ELF that llvm-objdump fully parses.
     let dis = Command::new("llvm-objdump")
@@ -98,10 +74,7 @@ int use(int x){ return call_a(x)+call_b(x)+call_c(x)+leaf_a(x)+leaf_b(x)+leaf_d(
 fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
     // adrp/add builds an imported symbol's address inside the executable's
     // own image, so the linker owes it one: a canonical PLT for a function, a
-    // copy relocation for data. Bald recorded no import for those
-    // relocations, so an address-taken import disagreed with the library and
-    // a write through imported data faulted. GNU ld emits both, and so does
-    // Bald's RISC-V path now — the same gap existed on both.
+    // copy relocation for data, as GNU ld emits.
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
@@ -116,27 +89,10 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
         return;
     }
     let t = A::new();
-    let libsrc = t.path("lib.c");
-    std::fs::write(&libsrc, "int f(void){ return 5; }\nint shared_data = 7;\n").unwrap();
-    let libo = t.path("lib.o");
-    assert!(
-        Command::new("clang")
-            .args([
-                "-target",
-                "aarch64-linux-gnu",
-                "-O1",
-                "-fpic",
-                "-ffreestanding",
-                "-fno-asynchronous-unwind-tables",
-                "-c",
-            ])
-            .arg(&libsrc)
-            .arg("-o")
-            .arg(&libo)
-            .output()
-            .unwrap()
-            .status
-            .success()
+    let libo = clang_object(
+        &t.path("lib.c"),
+        "int f(void){ return 5; }\nint shared_data = 7;\n",
+        AARCH64_PIC,
     );
     let so = t.path("libimp.so");
     assert!(
@@ -163,32 +119,13 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
          register long x8 asm(\"x8\")=93, x0 asm(\"x0\")=0; asm volatile(\"svc #0\"::\"r\"(x8),\"r\"(x0)); }\n",
     );
     let exe = t.path("client.elf");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--no-pie", "-e", "_start", "-o"])
-        .arg(&exe)
-        .arg(&cli)
-        .arg(&so)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let readelf_out = |args: &[&str]| -> String {
-        let o = Command::new(readelf())
-            .args(args)
-            .arg(&exe)
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&o.stdout).to_string()
-    };
-    let relocs = readelf_out(&["-rW"]);
+    bald_ok(&exe, &["--no-pie", "-e", "_start"], &[&cli, &so]);
+    let relocs = readelf_stdout(&["-rW"], &exe);
     assert!(
         relocs.contains("R_AARCH64_COPY") && relocs.contains("shared_data"),
         "a non-PIC write to imported data needs a copy relocation:\n{relocs}"
     );
-    let dynsyms = readelf_out(&["--dyn-syms", "-W"]);
+    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
     assert!(
         dynsyms.lines().any(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
@@ -201,12 +138,9 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
 #[test]
 fn got_page_relative_loads_are_supported() {
     // R_AARCH64_LD64_GOTPAGE_LO15 is the second half of an adrp/ldr pair that
-    // addresses the GOT off its own page rather than the symbol's. GCC emits
-    // it for ordinary GOT access — nothing exotic, and nothing to do with TLS
-    // — and Bald refused it as "not yet supported", which took out a fifth of
-    // the aarch64 cases the TLS fuzzer generated. Clang prefers TLSDESC here,
-    // so the object comes from the cross GCC, and the test asserts the
-    // relocation is present before asserting the link.
+    // addresses the GOT off its own page rather than the symbol's; GCC emits
+    // it for ordinary GOT access. Clang prefers TLSDESC here, so the object
+    // comes from the cross GCC, and the relocation must be present first.
     let cc = "aarch64-linux-gnu-gcc";
     if Command::new(cc).arg("--version").output().is_err() {
         eprintln!("skipping: no aarch64 cross toolchain");
@@ -239,12 +173,7 @@ fn got_page_relative_loads_are_supported() {
             .status
             .success()
     );
-    let relocs = Command::new(readelf())
-        .args(["-rW"])
-        .arg(&obj)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&relocs.stdout);
+    let text = readelf_stdout(&["-rW"], &obj);
     if !text.contains("R_AARCH64_LD64_GOTPAGE_LO15") {
         eprintln!("skipping: this compiler does not emit LD64_GOTPAGE_LO15");
         return;
@@ -293,23 +222,8 @@ void _start(void) { __asm__ volatile("mov x8, #93\n mov x0, #0\n svc #0"); __bui
 "#,
     );
     let exe = a.path("xo");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--execute-only", "-e", "_start", "-o"])
-        .arg(&exe)
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let segments = Command::new(readelf())
-        .args(["-l", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&segments.stdout);
+    bald_ok(&exe, &["--execute-only", "-e", "_start"], &[&obj]);
+    let text = readelf_stdout(&["-l", "-W"], &exe);
     let loads: Vec<&str> = text
         .lines()
         .filter(|l| l.trim_start().starts_with("LOAD"))
@@ -378,31 +292,15 @@ fn android_memtag_note_is_the_one_the_loader_reads() {
     let a = A::new();
     let obj = a.cc("mt.c", "void _start(void){}\n");
     let exe = a.path("mt");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "--android-memtag-mode=sync",
-            "--android-memtag-heap",
-            "--android-memtag-stack",
-            "-e",
-            "_start",
-            "-o",
-        ])
-        .arg(&exe)
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let dump = Command::new(readelf())
-        .args(["-x", ".note.android.memtag", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let dump = String::from_utf8_lossy(&dump.stdout);
+    let memtag = [
+        "--android-memtag-mode=sync",
+        "--android-memtag-heap",
+        "--android-memtag-stack",
+        "-e",
+        "_start",
+    ];
+    bald_ok(&exe, &memtag, &[&obj]);
+    let dump = readelf_stdout(&["-x", ".note.android.memtag", "-W"], &exe);
     // namesz 8, descsz 4, type 4, "Android\0", then mode 2 (sync) | heap
     // (1<<2) | stack (1<<3) = 0x0e.
     assert!(
@@ -413,12 +311,7 @@ fn android_memtag_note_is_the_one_the_loader_reads() {
 
     // The note is allocated and inside a PT_NOTE, or the loader never sees
     // it.
-    let segments = Command::new(readelf())
-        .args(["-l", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let segments = String::from_utf8_lossy(&segments.stdout);
+    let segments = readelf_stdout(&["-l", "-W"], &exe);
     assert!(segments.contains("NOTE"), "{segments}");
 }
 
@@ -433,9 +326,8 @@ fn got_loads_of_image_addresses_relax_to_adrp_add() {
         return;
     }
     let t = A::new();
-    let src = t.path("relax.s");
-    std::fs::write(
-        &src,
+    let obj = clang_object(
+        &t.path("relax.s"),
         ".text\n.globl _start\n_start:\n\
          adrp x0, :got:hidden_data\nldr x0, [x0, :got_lo12:hidden_data]\n\
          adrp x1, :got:exported\nldr x1, [x1, :got_lo12:exported]\n\
@@ -443,23 +335,10 @@ fn got_loads_of_image_addresses_relax_to_adrp_add() {
          adrp x4, :got:abs_sym\nldr x4, [x4, :got_lo12:abs_sym]\nret\n\
          .data\n.globl hidden_data\n.hidden hidden_data\nhidden_data: .quad 1\n\
          .globl exported\nexported: .quad 2\n.globl other\n.hidden other\nother: .quad 3\n",
-    )
-    .unwrap();
-    let obj = t.path("relax.o");
-    let out = Command::new("clang")
-        .args(["-target", "aarch64-linux-gnu", "-c"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+        &["-target", "aarch64-linux-gnu"],
     );
     let word = |image: &std::path::Path, va: u64| {
-        let bytes = bald_test_support_base::elf_tools::read_at_va(image, va, 4);
+        let bytes = read_at_va(image, va, 4);
         u32::from_le_bytes(bytes.try_into().unwrap())
     };
     for (kind, flags, exported_relaxes) in [
@@ -468,18 +347,10 @@ fn got_loads_of_image_addresses_relax_to_adrp_add() {
         ("shared", &["-shared"][..], false),
     ] {
         let image = t.path(&format!("relax-{kind}"));
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "--defsym=abs_sym=0x1238"])
-            .args(flags)
-            .arg("-o")
-            .arg(&image)
-            .arg(&obj)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{kind}: {}",
-            String::from_utf8_lossy(&out.stderr)
+        bald_ok(
+            &image,
+            &[&["--defsym=abs_sym=0x1238"], flags].concat(),
+            &[&obj],
         );
         let start = sym_addr(&image, "_start");
         let relaxed_to = |pair: u64, register: u32| {
@@ -529,8 +400,8 @@ fn got_loads_of_image_addresses_relax_to_adrp_add() {
 #[test]
 fn aarch64_build_attributes_are_not_merged_as_arm_or_riscv_attributes() {
     // Clang 20+ gives AArch64 objects a `.ARM.attributes` section in the
-    // aeabi_feature_and_bits format (these are Chromium's bytes). Routing it
-    // to the 32-bit ARM/RISC-V merger failed every such link.
+    // aeabi_feature_and_bits format (these are Chromium's bytes), which is not
+    // the 32-bit ARM/RISC-V attribute format.
     if !tools() {
         eprintln!("skipping: clang unavailable");
         return;
@@ -554,10 +425,5 @@ _start: ret
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let sections = Command::new(readelf())
-        .arg("-SW")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(String::from_utf8_lossy(&sections.stdout).contains(".ARM.attributes"));
+    assert!(readelf_stdout(&["-SW"], &exe).contains(".ARM.attributes"));
 }

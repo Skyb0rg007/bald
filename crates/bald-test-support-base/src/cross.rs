@@ -25,6 +25,53 @@ pub fn gcc_file(gcc: &str, name: &str) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(&output.stdout).trim())
 }
 
+/// Link `obj` with bald against `gcc`'s glibc into `exe`: statically, or as a
+/// PIE loaded by `interp`.
+pub fn link_glibc(gcc: &str, obj: &Path, exe: &Path, interp: Option<&str>) {
+    let libgcc = Command::new(gcc)
+        .arg("-print-libgcc-file-name")
+        .output()
+        .unwrap();
+    let libgcc = PathBuf::from(String::from_utf8_lossy(&libgcc.stdout).trim());
+    let libc = gcc_file(gcc, "libc.a");
+    let mut link = Command::new(crate::bald_executable());
+    link.arg("--no-fork");
+    let (crt1, begin, end, libs) = match interp {
+        None => {
+            link.arg("-static");
+            let libs = ["--start-group", "-lgcc", "-lgcc_eh", "-lc", "--end-group"];
+            ("crt1.o", "crtbeginT.o", "crtend.o", libs)
+        }
+        Some(interp) => {
+            link.args(["-pie", "-dynamic-linker", interp]);
+            let libs = ["-lgcc", "--as-needed", "-lgcc_s", "--no-as-needed", "-lc"];
+            ("Scrt1.o", "crtbeginS.o", "crtendS.o", libs)
+        }
+    };
+    link.arg("-o").arg(exe);
+    link.args([crt1, "crti.o", begin].map(|crt| gcc_file(gcc, crt)));
+    link.arg(obj);
+    for dir in [&libgcc, &libc] {
+        link.arg(format!("-L{}", dir.parent().unwrap().display()));
+    }
+    link.args(libs)
+        .args([end, "crtn.o"].map(|crt| gcc_file(gcc, crt)));
+    crate::elf_core::output_ok(&mut link, "bald glibc link");
+}
+
+/// Run `exe` under `qemu` (against `gcc`'s sysroot when `dynamic`); it must
+/// succeed and print a line starting with `want`.
+pub fn run_glibc(gcc: &str, qemu: &str, exe: &Path, dynamic: bool, want: &str) {
+    let mut run = Command::new(qemu);
+    if dynamic {
+        let libc = gcc_file(gcc, "libc.a");
+        run.arg("-L").arg(libc.parent().unwrap().parent().unwrap());
+    }
+    let run = crate::elf_core::output_ok(run.arg(exe), "the glibc program");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(stdout.starts_with(want), "unexpected output: {stdout:?}");
+}
+
 /// The reference mold binary, when it exists (`BALD_MOLD` overrides the path).
 pub fn mold() -> Option<PathBuf> {
     let mold = std::env::var_os("BALD_MOLD")

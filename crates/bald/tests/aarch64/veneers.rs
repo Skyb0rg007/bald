@@ -1,7 +1,8 @@
 //! AArch64 ELF branch veneer tests.
 
-use bald_test_support_base::elf_tools::readelf;
-use bald_test_support_base::elf_tools::sym_addr;
+use bald_test_support_base::elf_tools::{
+    AARCH64_PIC, bald_ok, clang_object, readelf_stdout, sym_addr,
+};
 use bald_test_support_elf::aarch64::*;
 use std::{path::Path, process::Command};
 
@@ -178,11 +179,10 @@ fn veneer_distributed_islands_beyond_two_ranges() {
     );
 
     let t = A::new();
-    let s = t.path("many.c");
-    std::fs::write(&s, &src).unwrap();
-    let o = s.with_extension("o");
-    let cc = Command::new("clang")
-        .args([
+    let o = clang_object(
+        &t.path("many.c"),
+        &src,
+        &[
             "-target",
             "aarch64-linux-gnu",
             "-O1",
@@ -190,17 +190,7 @@ fn veneer_distributed_islands_beyond_two_ranges() {
             "-ffunction-sections",
             "-ffreestanding",
             "-fno-asynchronous-unwind-tables",
-            "-c",
-        ])
-        .arg(&s)
-        .arg("-o")
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        cc.status.success(),
-        "clang: {}",
-        String::from_utf8_lossy(&cc.stderr)
+        ],
     );
 
     let exe = t.path("many.elf");
@@ -313,26 +303,13 @@ __attribute__((section(".code.start"),used)) int _start(void){ int r=target(10);
     .unwrap();
 
     let base = t.path("custom.base");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-e", "_start", "-T"])
-        .arg(&script)
-        .args(["-o"])
-        .arg(&base)
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "baseline custom-section link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let script = script.to_str().unwrap();
+    bald_ok(&base, &["-e", "_start", "-T", script], &[&o]);
     let range = sym_addr(&base, "_start") - sym_addr(&base, "target") - 4;
 
     let exe = t.path("custom.elf");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-e", "_start", "-T"])
-        .arg(&script)
-        .args(["-o"])
+        .args(["--no-fork", "-e", "_start", "-T", script, "-o"])
         .arg(&exe)
         .arg(&o)
         .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", range.to_string())
@@ -346,16 +323,11 @@ __attribute__((section(".code.start"),used)) int _start(void){ int r=target(10);
 
     let vs = veneers(&exe);
     let target = sym_addr(&exe, "target");
-    let sections = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
     assert!(
         vs.values().any(|&value| value == target),
         "no veneer in the custom executable section targets target(): {vs:?}\n{}\n{}",
         objdump(&exe, "_start"),
-        String::from_utf8_lossy(&sections.stdout),
+        readelf_stdout(&["-S", "-W"], &exe),
     );
 }
 
@@ -370,51 +342,15 @@ fn shared_lib_call26_routes_through_plt() {
         return;
     }
     let t = A::new();
-    let libsrc = t.path("plib.c");
-    std::fs::write(
-        &libsrc,
+    let o = clang_object(
+        &t.path("plib.c"),
         "__attribute__((noinline)) int callee(int x){ return x + 1; }\nint caller(int x){ return callee(x) * 2; }\n",
-    )
-    .unwrap();
-    let o = t.path("plib.o");
-    assert!(
-        Command::new("clang")
-            .args([
-                "-target",
-                "aarch64-linux-gnu",
-                "-O1",
-                "-fpic",
-                "-ffreestanding",
-                "-fno-asynchronous-unwind-tables",
-                "-c"
-            ])
-            .arg(&libsrc)
-            .arg("-o")
-            .arg(&o)
-            .output()
-            .unwrap()
-            .status
-            .success()
+        AARCH64_PIC,
     );
     let so = t.path("plib.so");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-shared", "-o"])
-        .arg(&so)
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald -shared failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    bald_ok(&so, &["-shared"], &[&o]);
 
-    let rel = Command::new(readelf())
-        .args(["-r", "-W"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let rtext = String::from_utf8_lossy(&rel.stdout);
+    let rtext = readelf_stdout(&["-r", "-W"], &so);
     assert!(
         rtext
             .lines()
@@ -423,12 +359,7 @@ fn shared_lib_call26_routes_through_plt() {
     );
 
     // .plt bounds from the section table.
-    let sh = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let stext = String::from_utf8_lossy(&sh.stdout);
+    let stext = readelf_stdout(&["-S", "-W"], &so);
     let plt = stext
         .lines()
         .find(|l| l.contains(" .plt "))

@@ -1,10 +1,10 @@
 //! AArch64 ELF core linking tests.
 
-use bald_test_support_base::elf_tools::read_at_va;
-use bald_test_support_base::elf_tools::readelf;
-use bald_test_support_base::elf_tools::sym_addr;
+use bald_test_support_base::elf_tools::{
+    AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr,
+};
 use bald_test_support_elf::aarch64::*;
-use std::{path::PathBuf, process::Command};
+use std::process::Command;
 
 #[test]
 fn safe_icf_disables_folding_for_malformed_address_significance() {
@@ -64,13 +64,7 @@ b: ret
             object.clone()
         };
         let image = t.path(&format!("{name}.elf"));
-        let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "--icf=safe", "-e", "a", "-o"])
-            .arg(&image)
-            .arg(input)
-            .output()
-            .unwrap();
-        assert!(linked.status.success(), "{linked:?}");
+        bald_ok(&image, &["--icf=safe", "-e", "a"], &[&input]);
         assert_eq!(
             sym_addr(&image, "a") == sym_addr(&image, "b"),
             folds,
@@ -111,12 +105,7 @@ void _start(void) {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let h = Command::new(readelf())
-        .args(["-h", "-l", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&h.stdout);
+    let text = readelf_stdout(&["-h", "-l", "-W"], &exe);
     assert!(text.contains("AArch64"), "not AArch64:\n{text}");
     assert!(text.contains("EXEC"), "not ET_EXEC:\n{text}");
     assert!(text.contains("LOAD"), "no LOAD segments:\n{text}");
@@ -216,9 +205,8 @@ int use(int x) {
 
 #[test]
 fn branch_out_of_range_is_diagnosed() {
-    // A CALL26 whose target is beyond ±128MB must be reported, not silently
-    // truncated. We can't easily force that from C, so this just documents
-    // that the range check exists via a normal in-range link succeeding.
+    // Only the in-range half: an in-range CALL26 links. The out-of-range
+    // diagnostic is covered by veneers.rs.
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
@@ -245,32 +233,7 @@ fn got_relative_relocations_resolve() {
         return;
     }
     let t = A::new();
-    let cc_pic = |name: &str, src: &str| -> PathBuf {
-        let s = t.path(name);
-        std::fs::write(&s, src).unwrap();
-        let o = s.with_extension("o");
-        let out = Command::new("clang")
-            .args([
-                "-target",
-                "aarch64-linux-gnu",
-                "-O1",
-                "-fpic",
-                "-ffreestanding",
-                "-fno-asynchronous-unwind-tables",
-                "-c",
-            ])
-            .arg(&s)
-            .arg("-o")
-            .arg(&o)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "clang: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        o
-    };
+    let cc_pic = |name: &str, src: &str| clang_object(&t.path(name), src, AARCH64_PIC);
     let a = cc_pic(
         "ga.c",
         r#"
@@ -335,36 +298,14 @@ int call_it(int x){ return gptr(x) + (int)*arrptr; }
     );
     let b = t.cc("pb.c", "int target(int x){ return x+1; }\n");
     let exe = t.path("pie.elf");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-pie", "-o"])
-        .arg(&exe)
-        .args(["-e", "call_it"])
-        .arg(&a)
-        .arg(&b)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald -pie failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    bald_ok(&exe, &["-pie", "-e", "call_it"], &[&a, &b]);
 
-    let h = Command::new(readelf())
-        .arg("-h")
-        .arg(&exe)
-        .output()
-        .unwrap();
     assert!(
-        String::from_utf8_lossy(&h.stdout).contains("DYN"),
+        readelf_stdout(&["-h"], &exe).contains("DYN"),
         "PIE must be ET_DYN"
     );
 
-    let r = Command::new(readelf())
-        .args(["-r", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let rtext = String::from_utf8_lossy(&r.stdout);
+    let rtext = readelf_stdout(&["-r", "-W"], &exe);
     assert!(
         rtext.contains("R_AARCH64_RELATIV"),
         "no RELATIVE records:\n{rtext}"
@@ -386,13 +327,8 @@ int call_it(int x){ return gptr(x) + (int)*arrptr; }
         "no RELATIVE addend for arr ({arr:#x}): {addends:?}"
     );
 
-    let d = Command::new(readelf())
-        .args(["-d", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
     assert!(
-        String::from_utf8_lossy(&d.stdout).contains("(RELA)"),
+        readelf_stdout(&["-d", "-W"], &exe).contains("(RELA)"),
         "no DT_RELA"
     );
 }
@@ -409,31 +345,10 @@ fn dynamic_link_against_shared_library() {
     }
     let t = A::new();
     // Build the DSO with lld (bald building aarch64 .so is a later phase).
-    let libsrc = t.path("libfoo.c");
-    std::fs::write(
-        &libsrc,
+    let libo = clang_object(
+        &t.path("libfoo.c"),
         "int foo(int x){ return x*7; }\nint foo_data = 123;\n",
-    )
-    .unwrap();
-    let libo = t.path("libfoo.o");
-    assert!(
-        Command::new("clang")
-            .args([
-                "-target",
-                "aarch64-linux-gnu",
-                "-O1",
-                "-fpic",
-                "-ffreestanding",
-                "-fno-asynchronous-unwind-tables",
-                "-c"
-            ])
-            .arg(&libsrc)
-            .arg("-o")
-            .arg(&libo)
-            .output()
-            .unwrap()
-            .status
-            .success()
+        AARCH64_PIC,
     );
     let so = t.path("libfoo.so");
     assert!(
@@ -449,65 +364,22 @@ fn dynamic_link_against_shared_library() {
     );
 
     // -fpic so the imported data read goes through the GOT (GLOB_DAT).
-    let clisrc = t.path("client.c");
-    std::fs::write(
-        &clisrc,
+    let cli = clang_object(
+        &t.path("client.c"),
         "extern int foo(int);\nextern int foo_data;\nint run(int x){ return foo(x) + foo_data; }\n",
-    )
-    .unwrap();
-    let cli = t.path("client.o");
-    assert!(
-        Command::new("clang")
-            .args([
-                "-target",
-                "aarch64-linux-gnu",
-                "-O1",
-                "-fpic",
-                "-ffreestanding",
-                "-fno-asynchronous-unwind-tables",
-                "-c"
-            ])
-            .arg(&clisrc)
-            .arg("-o")
-            .arg(&cli)
-            .output()
-            .unwrap()
-            .status
-            .success()
+        AARCH64_PIC,
     );
     let exe = t.path("client.elf");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-pie", "-o"])
-        .arg(&exe)
-        .args(["-e", "run"])
-        .arg(&cli)
-        .arg(&so)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald DSO link failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    bald_ok(&exe, &["-pie", "-e", "run"], &[&cli, &so]);
 
     // DT_NEEDED records the soname.
-    let d = Command::new(readelf())
-        .args(["-d", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
     assert!(
-        String::from_utf8_lossy(&d.stdout).contains("libfoo.so"),
+        readelf_stdout(&["-d", "-W"], &exe).contains("libfoo.so"),
         "no DT_NEEDED"
     );
 
     // JUMP_SLOT for foo, GLOB_DAT for foo_data.
-    let r = Command::new(readelf())
-        .args(["-r", "-W"])
-        .arg(&exe)
-        .output()
-        .unwrap();
-    let rtext = String::from_utf8_lossy(&r.stdout);
+    let rtext = readelf_stdout(&["-r", "-W"], &exe);
     assert!(
         rtext.contains("R_AARCH64_JUMP_SLO") && rtext.contains("foo"),
         "no JUMP_SLOT:\n{rtext}"
@@ -586,48 +458,15 @@ fn shared_library_output() {
         return;
     }
     let t = A::new();
-    let libsrc = t.path("mylib.c");
-    std::fs::write(&libsrc, "static int counter = 10;\nint bump(int d){ counter += d; return counter; }\nint get_counter(void){ return counter; }\n").unwrap();
-    let o = t.path("mylib.o");
-    assert!(
-        Command::new("clang")
-            .args([
-                "-target",
-                "aarch64-linux-gnu",
-                "-O1",
-                "-fpic",
-                "-ffreestanding",
-                "-fno-asynchronous-unwind-tables",
-                "-c"
-            ])
-            .arg(&libsrc)
-            .arg("-o")
-            .arg(&o)
-            .output()
-            .unwrap()
-            .status
-            .success()
+    let o = clang_object(
+        &t.path("mylib.c"),
+        "static int counter = 10;\nint bump(int d){ counter += d; return counter; }\nint get_counter(void){ return counter; }\n",
+        AARCH64_PIC,
     );
     let so = t.path("mylib.so");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-shared", "-o"])
-        .arg(&so)
-        .args(["-soname", "mylib.so"])
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "bald -shared failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    bald_ok(&so, &["-shared", "-soname", "mylib.so"], &[&o]);
 
-    let h = Command::new(readelf())
-        .args(["-hd", "-W"])
-        .arg(&so)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&h.stdout);
+    let text = readelf_stdout(&["-hd", "-W"], &so);
     assert!(text.contains("DYN"), "not ET_DYN:\n{text}");
     assert!(text.contains("mylib.so"), "no SONAME:\n{text}");
     let dsyms = Command::new("llvm-nm").arg("-D").arg(&so).output().unwrap();

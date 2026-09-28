@@ -6,7 +6,7 @@
 //! instruction and a `b` back; running the program under QEMU proves the
 //! moved loads still compute the right value.
 
-use bald_test_support_base::elf_tools::{read_at_va, sym_addr};
+use bald_test_support_base::elf_tools::{clang_object, read_at_va, sym_addr};
 use bald_test_support_elf::aarch64::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -37,22 +37,7 @@ fn assert_patched(exe: &Path, site: u64, moved: u32) -> u64 {
 }
 
 fn assemble(t: &A, name: &str, src: &str) -> PathBuf {
-    let s = t.path(name);
-    std::fs::write(&s, src).unwrap();
-    let o = s.with_extension("o");
-    let out = Command::new("clang")
-        .args(["-target", "aarch64-linux-gnu", "-c"])
-        .arg(&s)
-        .arg("-o")
-        .arg(&o)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    o
+    clang_object(&t.path(name), src, &["-target", "aarch64-linux-gnu"])
 }
 
 fn link(t: &A, out: &str, objs: &[&Path], args: &[&str], range: Option<u64>) -> PathBuf {

@@ -14,14 +14,8 @@ pub fn output_ok(command: &mut Command, what: &str) -> Output {
     output
 }
 
-/// Can this host assemble the x86-64 Linux ELF these tests are built from?
-///
-/// The fixtures are x86-64 AT&T assembly with Linux syscall stubs, and 21 of
-/// them execute the linked binary. Neither works on an arm64 macOS host,
-/// where `cc` is an arm64 Mach-O compiler — the suite failed 172 times for
-/// one environmental reason. Probe once and skip VISIBLY instead:
-/// scripts/test-all.sh counts "skipping:" lines, so the census reports
-/// exactly what this host did not run.
+/// Can this host assemble (and run) the x86-64 Linux ELF these tests are
+/// built from? Callers skip visibly ("skipping:") when it cannot.
 pub fn elf_x86_64_host() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
