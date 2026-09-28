@@ -1,5 +1,7 @@
 //! Reading 64-bit little-endian Mach-O images straight from their bytes.
 
+use std::path::Path;
+
 pub const LC_SYMTAB: u32 = 0x2;
 pub const LC_LOAD_DYLIB: u32 = 0xc;
 pub const LC_ID_DYLIB: u32 = 0xd;
@@ -135,7 +137,7 @@ pub fn section(d: &[u8], name: &str) -> Option<MachoSection> {
 }
 
 /// The size of the image's first `name` section, or 0 when it has none.
-pub fn section_size(image: &std::path::Path, name: &str) -> u64 {
+pub fn section_size(image: &Path, name: &str) -> u64 {
     section(&std::fs::read(image).unwrap(), name).map_or(0, |s| s.size)
 }
 

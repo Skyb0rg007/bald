@@ -2,7 +2,7 @@
 
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_macho::macho::*;
-use std::process::Command;
+use std::{path::Path, process::Command};
 
 /// `-demangle` changes C++ spellings in diagnostics, not the stored names.
 /// Undefined references are reported while applying relocations, duplicates
@@ -209,7 +209,7 @@ fn map_init_strip_and_trace_are_honoured() {
         "int g_fn(int x){ return x+1; }\nint main(void){ return g_fn(5); }\n",
         &["-g", "-O0"],
     );
-    let stabs = |p: &std::path::Path| {
+    let stabs = |p: &Path| {
         nm_with(&["-a", "-p"], p)
             .lines()
             .filter(|l| l.contains(" - "))
