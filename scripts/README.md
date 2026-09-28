@@ -68,7 +68,7 @@ results collected during compiler builds.
   sampling policies stay in each harness.
 - `pgo-*` and `build-*pgo*` train, key, select, and consume optimization
   profiles. Their `test-pgo-*` files test that tooling itself.
-- `route-*`, `run-route-*`, `gen-route-*`, and `validate-*route*` capture,
+- `route-*`, `run-route-*` and `gen-route-*` capture,
   replay, analyze, and validate automatic performance-routing data. Production
   decisions live in Rust; these scripts only produce evidence.
 - `difftest-*` compare Bald with a reference linker for ELF cross targets,
