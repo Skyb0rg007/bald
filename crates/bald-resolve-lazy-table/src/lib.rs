@@ -149,6 +149,10 @@ impl LazyTable {
     #[inline]
     pub fn find_name(&self, keys: &NameHashKeys, name: &[u8]) -> Option<LazyMatch<'_>> {
         let hash = name_hash(name);
+        // Test the Bloom filter before paying for the confirmation hash.
+        if !self.may_contain(hash) {
+            return None;
+        }
         self.find(hash, name_confirm(keys, name), name.len())
     }
 
